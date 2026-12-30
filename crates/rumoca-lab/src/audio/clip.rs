@@ -31,7 +31,13 @@ trait AudioInput: std::io::Read + std::io::Seek + Send {}
 impl<T: std::io::Read + std::io::Seek + Send> AudioInput for T {}
 
 fn source(path: &Path) -> Result<Box<dyn AudioInput>> {
-    if let Some(bytes) = super::embedded_clip(path) {
+    // An installed pack can replace a synthesized shared effect with a recording.
+    if let Some(bytes) = super::embedded_clip(path)
+        && !(path
+            .ancestors()
+            .any(|p| p.ends_with("Resources/Audio/Effects"))
+            && path.is_file())
+    {
         return Ok(Box::new(std::io::Cursor::new(bytes)));
     }
     Ok(Box::new(BufReader::new(File::open(path)?)))
@@ -47,6 +53,7 @@ pub(super) struct OpusStream {
     scale: f32,
     skip: usize,
     position: usize,
+    page_offset: usize,
     ended: bool,
 }
 
@@ -76,6 +83,7 @@ impl OpusStream {
             scale: 10f32.powf(gain_db / 20.),
             skip,
             position: 0,
+            page_offset: 0,
             ended: false,
         })
     }
@@ -113,13 +121,22 @@ impl OpusStream {
         self.ended = packet.last_in_stream();
         let end = if self.ended {
             let last: usize = packet.absgp_page().try_into()?;
-            last.checked_sub(self.position)
+            last.checked_sub(self.page_offset)
+                .and_then(|n| n.checked_sub(self.position))
                 .filter(|n| *n <= count && *n >= begin)
                 .ok_or("Invalid final Opus granule")?
         } else {
             count
         };
         self.position += count;
+        // A page timestamp can jump ahead of the decoded PCM. Anchor the final
+        // trim to the preceding page while counting pre-skip in decoded samples.
+        if packet.last_in_page() && !self.ended {
+            let last: usize = packet.absgp_page().try_into()?;
+            self.page_offset = last
+                .checked_sub(self.position)
+                .ok_or("Invalid Opus page granule")?;
+        }
         let frame = &mut self.frame[begin * self.channels..end * self.channels];
         for sample in frame.iter_mut() {
             *sample *= self.scale;
@@ -170,19 +187,58 @@ fn wave(path: &Path) -> Result<(u32, Vec<f32>)> {
 }
 
 #[test]
+fn tower_calls_trim_the_last_packet_after_page_timestamp_gaps() {
+    let directory = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../modelica/packs/RumPakStd/Worlds/PurdueAirport/Resources/Audio");
+    // Decoded mono samples at 48 kHz, checked against FFmpeg.
+    for (name, length) in [
+        ("tower-approach.opus", 611_040),
+        ("tower-approach-sarah.opus", 620_640),
+        ("tower-go-around.opus", 425_040),
+        ("tower-go-around-sarah.opus", 432_240),
+        ("tower-landing.opus", 529_440),
+        ("tower-landing-sarah.opus", 531_840),
+        ("tower-takeoff.opus", 583_440),
+        ("tower-takeoff-sarah.opus", 589_440),
+    ] {
+        let clip = Clip::load(&directory.join(name)).unwrap();
+        assert_eq!(clip.samples.len(), length, "{name}");
+    }
+}
+
+#[test]
+fn mounted_rotor_recording_overrides_the_synthesized_fallback() -> Result<()> {
+    let root = std::env::temp_dir().join(format!("rumoca-rotor-{}", std::process::id()));
+    let path = root.join("RumPakStd/Resources/Audio/Effects/multirotor.opus");
+    let fallback = Clip::load(&path)?;
+    let recording = super::embedded_clip(&path.with_file_name("gear-lock.opus")).unwrap();
+    std::fs::create_dir(&root)?;
+    std::fs::create_dir_all(path.parent().unwrap())?;
+    std::fs::write(&path, recording)?;
+    let installed = Clip::load(&path);
+    std::fs::remove_dir_all(root)?;
+    assert_ne!(installed?.samples.len(), fallback.samples.len());
+    assert_eq!(Clip::load(&path)?.samples, fallback.samples);
+    Ok(())
+}
+
+#[test]
 fn native_player_can_open_source_only_packs() {
     let root = Path::new("unmounted/RumPakStd");
     for (name, length) in [
         ("Entities/F16/Resources/Audio/engine-idle.opus", 336_000),
         ("Entities/F16/Resources/Audio/engine-start.opus", 840_000),
-        ("Entities/F16/Resources/Audio/tracking.wav", 48_000),
-        ("Entities/F16/Resources/Audio/lock.wav", 48_000),
-        ("Entities/F16/Resources/Audio/incoming.wav", 48_000),
-        ("Entities/F16/Resources/Audio/chaff.wav", 48_000),
-        ("Entities/F16/Resources/Audio/flares.wav", 48_000),
-        ("Resources/Audio/Effects/gear-pump.wav", 144_000),
-        ("Resources/Audio/Effects/gear-lock.wav", 33_600),
-        ("Resources/Audio/Effects/impact.wav", 129_600),
+        ("Entities/F16/Resources/Audio/cabin-hit.opus", 130_560),
+        ("Entities/F16/Resources/Audio/cabin-launch.opus", 42_720),
+        ("Entities/F16/Resources/Audio/tracking.opus", 48_000),
+        ("Entities/F16/Resources/Audio/lock.opus", 48_000),
+        ("Entities/F16/Resources/Audio/incoming.opus", 48_000),
+        ("Entities/F16/Resources/Audio/chaff.opus", 48_000),
+        ("Entities/F16/Resources/Audio/flares.opus", 48_000),
+        ("Resources/Audio/Effects/gear-pump.opus", 144_000),
+        ("Resources/Audio/Effects/gear-lock.opus", 33_600),
+        ("Resources/Audio/Effects/impact.opus", 129_600),
+        ("Resources/Audio/Effects/multirotor.opus", 48_000),
     ] {
         let clip = Clip::load(&root.join(name)).expect("built-in sound");
         assert_eq!(clip.rate, 48_000);
@@ -202,5 +258,5 @@ fn native_player_can_open_source_only_packs() {
             (stream.duration(&path).unwrap() - clip.samples.len() as f32 / 48_000.).abs() < 0.001
         );
     }
-    assert!(Clip::load(Path::new("other-pack/Resources/Audio/Effects/impact.wav")).is_err());
+    assert!(Clip::load(Path::new("other-pack/Resources/Audio/Effects/impact.opus")).is_err());
 }

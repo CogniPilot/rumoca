@@ -23,7 +23,7 @@ impl Value {
                 let Some(&value) = levels.get(*i) else {
                     return String::new();
                 };
-                let (pressed, notice) = panel.adjustment_state(a, value);
+                let (pressed, notice) = panel.adjustment_state(a, value, readings);
                 if let Some(notice) = notice {
                     return notice;
                 }
@@ -61,14 +61,21 @@ fn quantity(n: f64, precision: usize, unit: &str) -> String {
     format!("{n:.precision$} {unit}")
 }
 
-pub(super) fn sample(live: Res<Runtime>, mut fields: Query<(&Value, &mut Text)>) {
-    if fields.is_empty() {
+pub(super) fn sample(
+    live: Res<Runtime>,
+    mut fields: Query<(&Value, &mut Text)>,
+    mut thumbs: Query<(&super::transmitter::Thumb, &mut Node)>,
+) {
+    if fields.is_empty() && thumbs.is_empty() {
         return;
     }
     let Some(panel) = live.controls() else {
         return;
     };
     let levels = panel.display_values();
+    for (thumb, mut node) in &mut thumbs {
+        thumb.paint(&mut node, &levels);
+    }
     for (field, mut text) in &mut fields {
         let next = field.text(panel, &levels, &live.instruments);
         if text.0 != next {

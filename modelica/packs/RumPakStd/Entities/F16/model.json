@@ -11,15 +11,15 @@
   ],
   "matchRadio": "RumPakStd.Entities.F16.PilotDialog",
   "matchAudio": [
-    {"cue":1,"clip":"audio/tracking.wav","volume":0.31},
-    {"cue":2,"clip":"audio/lock.wav","volume":0.28},
-    {"cue":3,"clip":"audio/incoming.wav","volume":0.43,"priority":true},
-    {"events":["chaff"],"clip":"audio/chaff.wav","referenceDistance":53,"maxDistance":480,"volume":0.96},
-    {"events":["flares"],"clip":"audio/flares.wav","referenceDistance":66,"maxDistance":620,"volume":1},
+    {"cue":1,"clip":"audio/tracking.opus","volume":0.31},
+    {"cue":2,"clip":"audio/lock.opus","volume":0.28},
+    {"cue":3,"clip":"audio/incoming.opus","volume":0.43,"priority":true},
+    {"events":["chaff"],"clip":"audio/chaff.opus","referenceDistance":53,"maxDistance":480,"volume":0.96},
+    {"events":["flares"],"clip":"audio/flares.opus","referenceDistance":66,"maxDistance":620,"volume":1},
     {"events":["flares"],"clip":"audio/alert-flare.opus","volume":0.9,"listener":true,"priority":true,"speech":true,"delay":0.25},
     {"events":["chaff"],"clip":"audio/alert-chaff.opus","volume":0.9,"listener":true,"priority":true,"speech":true,"delay":0.25},
-    {"events":["cabinHit"],"clip":"audio/cabin-hit.wav","volume":1,"listener":true,"priority":true},
-    {"events":["cabinLaunch"],"clip":"audio/cabin-launch.wav","volume":0.96,"listener":true},
+    {"events":["cabinHit"],"clip":"audio/cabin-hit.opus","volume":1,"listener":true,"priority":true},
+    {"events":["cabinLaunch"],"clip":"audio/cabin-launch.opus","volume":0.96,"listener":true},
     {"events":["cannon"],"clip":"audio/cannon.opus","repeat":0.68,"referenceDistance":96,"maxDistance":1600,"volume":0.86},
     {"events":["launch"],"clip":"audio/launch.opus","referenceDistance":125,"maxDistance":2700,"volume":0.94},
     {"events":["spark","detach"],"clip":"audio/burst.opus","referenceDistance":87,"maxDistance":1600,"volume":0.80},
@@ -27,6 +27,7 @@
   ],
   "notice": "Game-quality, low-fidelity model for game purposes only. Unsuitable for flight training, operational planning, weapons evaluation, or real-world use.",
   "sessionModel": "Flight",
+  "sessionAdapters": {"Rumoca.Simulation.Robotics.GroundPatchWorld": "GroundPatchFlight"},
   "sessionRk4Step": 0.02,
   "sessionFidelities": [
     {"id":"medium","label":"Medium","detail":"Full flight dynamics with a 25 ms maximum integration step.","rk4Step":0.025},
@@ -98,7 +99,7 @@
       "curve": [[0, 0.65, 0], [35, 0.75, 0.06], [120, 1, 0.22], [230, 1.2, 0.39], [420, 1.5, 0.63]]
     },
     {
-      "clip": "modelica://RumPakStd/Resources/Audio/Effects/gear-pump.wav",
+      "clip": "modelica://RumPakStd/Resources/Audio/Effects/gear-pump.opus",
       "output": "gearMotion",
       "muteAfter": "crashTime",
       "referenceDistance": 13,
@@ -106,7 +107,7 @@
       "curve": [[0, 0.65, 0], [0.2, 0.74, 0.09], [1, 1, 0.31]]
     },
     {
-      "clip": "modelica://RumPakStd/Resources/Audio/Effects/gear-lock.wav",
+      "clip": "modelica://RumPakStd/Resources/Audio/Effects/gear-lock.opus",
       "output": "gearLocked",
       "mode": "rising",
       "muteAfter": "crashTime",
@@ -115,7 +116,7 @@
       "curve": [[0, 1, 0.73]]
     },
     {
-      "clip": "modelica://RumPakStd/Resources/Audio/Effects/impact.wav",
+      "clip": "modelica://RumPakStd/Resources/Audio/Effects/impact.opus",
       "output": "crashTime",
       "mode": "once",
       "muteAfter": "ditchTime",

@@ -245,15 +245,14 @@ package EarthOptics "Spectral response and visibility of celestial, surface and 
 
   model ReflectionRay "Direction sampled by the cylindrical reflected-sky texture"
     input Real u,v;
-    output Real east,north,up;
+    output Real east,north,up,limit_m;
   protected
-    Real azimuth,elevation;
+    OceanDome.DomeDirection ray(u=u,v=v);
   equation
-    azimuth = (u - 0.5)*6.283185307179586;
-    elevation = v*1.6607963267948966 - 0.09;
-    east = cos(azimuth)*cos(elevation);
-    north = sin(azimuth)*cos(elevation);
-    up = sin(elevation);
+    east = ray.east;
+    north = ray.north;
+    up = ray.up;
+    limit_m = 1e9 "No opaque hit before the cloud deck";
   end ReflectionRay;
 
   model ReflectionColor "Cloud decks leave a residual transmission for reflected highlights"

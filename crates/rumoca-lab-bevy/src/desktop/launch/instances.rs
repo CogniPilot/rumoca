@@ -2,11 +2,15 @@
 use super::live::Runtime;
 use bevy::prelude::*;
 use rumoca_adapter_bevy::EntityPose;
-use rumoca_lab_bevy::Result;
 use rumoca_lab::instances::Set;
-use std::{fs, path::Path};
+use rumoca_lab_bevy::Result;
+use std::path::Path;
 
-pub(super) fn stage(library: &Path, dir: &Path, set: Set) -> Result<()> {
+pub(super) fn register(
+    library: &Path,
+    sources: &mut super::catalog::Sources,
+    set: Set,
+) -> Result<()> {
     let model = set.package()?;
     let resource = library
         .join("Resources/Visualization")
@@ -16,11 +20,32 @@ pub(super) fn stage(library: &Path, dir: &Path, set: Set) -> Result<()> {
         .join(model)
         .join("Resources/Visualization")
         .join(set.asset);
-    let source = if local.is_file() { local } else { resource };
-    fs::write(
-        dir.join(set.filename()),
-        crate::assets::native_glb(&crate::assets::scene_bytes(&source)?)?,
-    )?;
+    sources.add_first(set.filename(), &[&local, &resource])?;
+    Ok(())
+}
+
+#[test]
+fn secondary_entities_load_embedded_meshes_from_both_pack_layouts() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let library = dir.path().join("modelica/packs/RumPakStd/Entities");
+    for (model, asset) in [
+        ("Entities.Hobie16", "hobie-rigged.glb"),
+        ("Entities.Buoy", "Buoy.glb"),
+    ] {
+        let set = Set {
+            path: "world.render",
+            model,
+            asset,
+            first: 1,
+            count: 1,
+            show_with: "",
+        };
+        let mut sources = super::catalog::Sources::default();
+        register(&library, &mut sources, set)?;
+        let key = set.filename();
+        assert!(!dir.path().join(&key).exists());
+        assert!(sources.read(Path::new(&key))?.is_some());
+    }
     Ok(())
 }
 

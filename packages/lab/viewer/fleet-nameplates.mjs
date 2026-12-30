@@ -1,7 +1,8 @@
+import {swimmers} from './swimmer-bindings.mjs';
 // Heights above each model's origin, in scene metres. Remote position-only
 // packets already include the height of the marker.
 const heightByModel={hobie:8.5,sloop:10,motorboat:3.8,whaler:2.5,sub:.65,drone:.45,
-  whale:2.2,shark:1.35,manta:.5,diver:.65,gull:.45,microduck:.29};
+  ...Object.fromEntries(swimmers.map(({settings:s})=>[s.kind,s.nameHeight])),manta:.5,diver:.65,gull:.45,microduck:.29};
 const margin=6;
 
 export function fleetNameplates(T,overlay){

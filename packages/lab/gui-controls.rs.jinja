@@ -15,6 +15,18 @@ use crate::{Control, Gesture, Key, Panel, Readout};
 
 pub(super) fn panel() -> Panel {
     Panel {
+        {%- for name, var in flat.variables | items if name[-7:] == ".detent" %}
+        {%- set prefix = name[:-6] %}
+        transmitter: Some(crate::gamepad::Transmitter {
+            selector: {{ text(prefix, "selector") }},
+            detent: {{ var.binding.Literal.value.Integer }},
+            {%- for field in ["axes","positive","negative","labels"] %}
+            {{ field }}: [{% for t in flat.variables[prefix ~ field].binding.Array.elements %}{{ t.Literal.value.String | pprint }}, {% endfor %}],
+            {%- endfor %}
+        }),
+        {%- else %}
+        transmitter: None,
+        {%- endfor %}
         {%- for name, var in flat.variables | items if name[-12:] == ".sourceField" %}
         {%- set prefix = name[:-11] %}
         wake: Some(crate::water::Source {
@@ -161,6 +173,7 @@ pub(super) fn panel() -> Panel {
                 label: {{ text(prefix, "label") }},
                 active_label: {{ text(prefix, "activeLabel") }},
                 bank: {{ text(prefix, "bank") }},
+                show_in_telemetry: {% if flat.variables[prefix ~ "showInTelemetry"] is defined %}{{ flat.variables[prefix ~ "showInTelemetry"].binding.Literal.value.Boolean | tojson }}{% else %}false{% endif %},
                 options: &[
                     {%- if flat.variables[prefix ~ "options"] is defined %}
                     {%- for value in flat.variables[prefix ~ "options"].binding.Array.elements %}
@@ -174,13 +187,17 @@ pub(super) fn panel() -> Panel {
                 alternate: Key({{ text(prefix, "alternate") }}),
                 negative_alternate: Key({{ text(prefix, "negativeAlternate") }}),
                 latch: Key({{ text(prefix, "latch") }}),
+                latch_label: {{ text(prefix, "latchLabel") }},
                 pad_latch: Key({{ text(prefix, "padLatch") }}),
                 positive_left: {{ flat.variables[prefix ~ "positiveLeft"].binding.Literal.value.Boolean | tojson }},
                 endpoints: [{{ text(prefix, "lowLabel") }}, {{ text(prefix, "highLabel") }}],
                 requires_input: {{ text(prefix, "requiresInput") }},
                 inhibited_by: {{ text(prefix, "inhibitedBy") }},
+                confirmed_by: {{ text(prefix, "confirmedBy") }},
                 display_unit: {{ text(prefix, "displayUnit") }},
                 gain: {{ number(flat.variables[prefix ~ "gain"].binding) }},
+                shift_boost: {{ flat.variables[prefix ~ "shiftBoost"].binding.Literal.value.Boolean | tojson }},
+                key_gain: {{ number(flat.variables[prefix ~ "keyGain"].binding) }},
                 limit: {{ number(flat.variables[prefix ~ "limit"].binding) }},
                 neutral: {{ number(flat.variables[prefix ~ "neutral"].binding) }},
                 optional: {{ flat.variables[prefix ~ "optional"].binding.Literal.value.Boolean | tojson }},

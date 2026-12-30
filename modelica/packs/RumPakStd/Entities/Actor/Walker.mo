@@ -1,6 +1,7 @@
 within RumPakStd.Entities.Actor;
 model Walker "Ground-following human driven by planar velocity"
-  output Real jointAngles[14,2]=Momentum.jointAngles(2*Modelica.Constants.pi*distance/(.78*stature),walking,0,0);
+  output Real jointAngles[14,2]=Momentum.jointAngles(
+    Rumoca.Rendering.StreetView.gaitPhase(distance,stature),walking,0,0);
   extends Rumoca.Simulation.Robotics.Body(rendered(final maxLinks=linkCount));
   extends Character;
   output AnimationState animation=AnimationState(distance=distance,speed=stepLength/tick,seated=false,hike=0);
@@ -24,7 +25,7 @@ protected
   discrete Real distance(unit="m",start=0,fixed=true),stepLength(start=0,fixed=true);
   Real solids[nObstacles+nBodies+1,7];
 equation
-  der(walking)=(min(1,stepLength/(tick*.75))-walking)/.16;
+  der(walking)=(Rumoca.Rendering.StreetView.gaitWeight(stepLength/tick)-walking)/.16;
   for i in 1:nObstacles loop
     solids[i,:]=obstacles[i,:];
   end for;
@@ -43,5 +44,5 @@ equation
   rendered.pose.q={cos(heading/2),0,0,sin(heading/2)};
   rendered.nLinks=linkCount;
   rendered.linkPose=bodyPose(rendered.pose.r,rendered.pose.q,
-    .52*min(1,stepLength/tick)*sin(2*Modelica.Constants.pi*distance/1.45),scale=stature/1.72);
+    Rumoca.Rendering.StreetView.swing(distance,stepLength/tick),scale=stature/1.72);
 end Walker;

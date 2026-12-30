@@ -10,17 +10,24 @@ import {launcher, readyStep, startup} from '../viewer/gui-launcher.mjs';
 import {visibleImages, imageRect} from '../viewer/chart-imagery.mjs';
 import {layers, OverlayDensity, MapGesture, MapPinch, style} from '../viewer/gui-charts.mjs';
 import {paintRunways, runwayAxes} from '../viewer/chart-runways.mjs';
-import {drawerTransition, mapLayout as layout, moveChart, preferences, section} from '../viewer/session-controls.mjs';
+import {drawerTransition, instrumentPanel, mapLayout as layout, moveChart, preferences, section} from '../viewer/session-controls.mjs';
+import {instruments,liveHeading} from '../viewer/session-instruments.mjs';
 import {contacts, formation, FlightPad, pilotInputs} from '../viewer/gui-f16-deck.mjs';
-import {flightControls, flightInputs} from '../viewer/worlds/city/flight-controls.mjs';
+import {flightControls, flightInputs, flightReadouts, mountVehicleKeys} from '../viewer/worlds/city/flight-controls.mjs';
+import {mountDeckKeys} from '../viewer/worlds/city/flight-deck.mjs';
+import {telemetryAudio} from '../viewer/model-audio.mjs';
+import flightCommands from './flight-commands.json' with {type:'json'};
 import {flightReadout} from '../viewer/worlds/city/flight-instruments.mjs';
 
 import {readFile} from 'node:fs/promises';
+import {createRequire} from 'node:module';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
+import {parseArgs} from 'node:util';
 import {buildScene} from '../build-weather-runtime.mjs';
 
-const folder=buildScene();
+const {values} = parseArgs({options:{scene:{type:'string'}}});
+const folder=buildScene(values.scene);
 const runtime=await import(pathToFileURL(join(folder,'rumoca_scene.js')));
 await runtime.default({module_or_path:await readFile(join(folder,'rumoca_scene_bg.wasm'))});
 const mapLayout=layout.bind(null,runtime);
@@ -30,6 +37,49 @@ test('axis and lever controls share their key order, precision and endpoint dire
   assert.deepEqual(face(1,0,1),{slider:1,spring:1,reverseKeys:0,leftEnd:1,rightEnd:0,increment:.01});
   assert.deepEqual(face(0,1,0),{slider:1,spring:0,reverseKeys:1,leftEnd:0,rightEnd:1,increment:.01});
   assert.equal(face(0,0,0).reverseKeys,0);
+});
+
+test('a second command can press and release without centering an active axis', t=>{
+  const createElement = tag => Object.assign(new EventTarget(),{
+    tag,dataset:{},children:[],append(...nodes){this.children.push(...nodes);},
+    replaceWith(){}, matches(selector){return selector===':active' && this.active;},
+    setAttribute(name,value){this[name]=value;},
+    querySelectorAll(tag){return this.children.filter(child=>child.tag===tag);},
+    querySelector(tag){return this.querySelectorAll(tag)[0];},
+  });
+  globalThis.document={createElement};
+  t.after(()=>{delete globalThis.document;});
+  const list=createElement('div'), levels=[];
+  list.insertBefore=node=>list.append(node);
+  const adjustments=[
+    {id:'helmLever',bank:'Helm',gesture:'axis',positive_left:true,unit:'1',min:-1,max:1,neutral:0},
+    {id:'centerLamp',bank:'Lights',gesture:'button',unit:'1'},
+  ];
+  for (const {id} of adjustments) {
+    const row=createElement('div');
+    row.dataset.control=id;
+    row.firstChild={textContent:id,after:node=>row.append(node)};
+    list.append(row);
+  }
+  const [helm,lamp]=list.children;
+  const update=instrumentPanel(list,{adjustments,gauges:[]},(...entry)=>levels.push(entry),
+    ()=>{},new AbortController().signal);
+  const input=helm.querySelector('input');
+  input.active=true;
+  input.valueAsNumber=-.66;
+  input.dispatchEvent(new Event('input'));
+  for(const level of [0,1,0]){
+    update([-.66,level],[],[]);
+    assert.equal(lamp.querySelector('output').value,level.toFixed(legend.controlPrecision));
+  }
+  input.dispatchEvent(Object.assign(new Event('keyup'),{code:'KeyJ'}));
+  assert.deepEqual(levels,[['helmLever',-.66]]);
+  input.dispatchEvent(new Event('pointerup'));
+  assert.deepEqual(levels.at(-1),['helmLever',0]);
+  input.active=false;
+  input.dispatchEvent(new Event('input'));
+  input.dispatchEvent(Object.assign(new Event('keyup'),{code:'ArrowLeft'}));
+  assert.deepEqual(levels.at(-1),['helmLever',0]);
 });
 
 test('a local basin uses its own datum and muted effects leave music independent', () => {
@@ -46,14 +96,14 @@ test('a local basin uses its own datum and muted effects leave music independent
 
 test('a blocked command reports the first interlock and never appears pressed', () => {
   const gate = (level, requiredLevel, inhibitorLevel) => ControlGate({
-    level,hasRequirement:Number(requiredLevel !== undefined),requiredLevel:requiredLevel ?? 0,inhibitorLevel
+    level,hasRequirement:Number(requiredLevel !== undefined),requiredLevel:requiredLevel ?? 0,inhibitorLevel,
+    hasFeedback:0,feedbackKnown:0,feedback:0,
   });
-  assert.deepEqual(gate(1,0,1),{enableRequired:1,disableInhibitor:0,command:0,pressed:0});
-  assert.deepEqual(gate(1,1,-1),{enableRequired:0,disableInhibitor:1,command:0,pressed:0});
-  assert.deepEqual(gate(1,undefined,0),{enableRequired:0,disableInhibitor:0,command:1,pressed:1});
-  assert.deepEqual(gate(.5,1,0),{enableRequired:0,disableInhibitor:0,command:.5,pressed:0});
+  assert.deepEqual(gate(1,0,1),{blocker:1,notice:1,command:0,pressed:0});
+  assert.deepEqual(gate(1,1,-1),{blocker:2,notice:2,command:0,pressed:0});
+  assert.deepEqual(gate(1,undefined,0),{blocker:0,notice:0,command:1,pressed:1});
+  assert.deepEqual(gate(.5,1,0),{blocker:0,notice:0,command:.5,pressed:0});
   assert.equal(gate(-.75,1,0).command,-.75);
-  assert.ok(legend.enableText && legend.disableText);
 });
 
 test('scene actions restore focus while inline adjustments keep the drawer open', () => {
@@ -165,6 +215,159 @@ test('Ocean preview, online sailing and walking clocks preserve the unserved int
   assert.equal(WalkingPoll({...poll,hidden:1,elapsedMs:0}).delayMs,250);
 });
 
+test('the city pilot replays native switches, command limits, requests and brake latch', () => {
+  const variables = Object.values(pilotInputs).map(({id:name,neutral}) => ({name,causality:'input',start:[neutral]}));
+  const names = flightInputs(variables);
+  let held, hints, time=0, frame={};
+  const pilot = flightControls(variables,code=>Number(code===held),rows=>hints=new Map(rows),0,
+    {parked:true,read:name=>frame[name],clock:()=>time});
+  assert.equal(hints.get('J'),pilotInputs.headingHold.label);
+  assert.equal(hints.get('Y'),pilotInputs.altitudeHold.label);
+  assert.equal(hints.get('Shift + I'),'Flashlight');
+  assert.equal(hints.get('I'),'Map / ILS');
+  assert.deepEqual(pilot.holds.map(c=>c.feedback),['autopilotEngaged','headingHoldActive','altitudeHoldActive']);
+  for (const [code,expected,sample] of flightCommands) {
+    frame = {overSpeedAlert:0,...sample};
+    time += .02;
+    held = code;
+    if (code) pilot.toggle(code);
+    const commands = pilot.step(.02);
+    for (const [name,value] of Object.entries(expected)) {
+      const index = names.indexOf(name);
+      assert.equal(index<0 ? pilot.read(name) : commands[index],value,code+' '+name);
+    }
+  }
+  held = '';
+  pilot.reset();
+  assert.equal(pilot.read('overSpeedAlert'),0);
+  assert.equal(pilot.step(.02)[names.indexOf('fuelServiceRequest')],0);
+  assert.equal(pilot.parked,true);
+  pilot.holdBrake(true);
+  pilot.holdBrake(false);
+  assert.equal(pilot.step(.02)[names.indexOf('brakeCommand')],0);
+});
+
+test('the flight worker accepts its initial open message before loading scenery',async t=>{
+  const responses = [];
+  globalThis.self = {postMessage:message=>responses.push(message)};
+  t.after(()=>{delete globalThis.self;});
+  t.mock.method(globalThis,'fetch',async()=>({ok:false}));
+  // A top-level await anywhere in the worker graph can drop the first message.
+  createRequire(import.meta.url)('../viewer/worlds/city/flight-worker.mjs');
+  await self.onmessage({data:{open:{world:'purdue-airport'},steps:[]}});
+  assert.match(responses.at(-1).error,/no runtime for purdue-airport/);
+});
+
+test('deck lamps follow committed input readouts and omit unavailable switches and request counters',()=>{
+  const variables = Object.values(pilotInputs).filter(c=>c!==pilotInputs.strobes)
+    .map(({id:name,neutral})=>({name,causality:'input',start:[neutral]}));
+  variables.push({name:'landingGearExtension',causality:'output'},{name:'wheelLoad',causality:'output'});
+  const inputs = flightInputs(variables), names = flightReadouts(variables);
+  for (const name of ['gearCommand','throttle','brakeCommand','engineCutoffCommand','wheelLoad'])
+    assert.ok(names.includes(name),name);
+  for (const name of ['strobeCommand','towerRequest','fuelServiceRequest'])
+    assert.ok(!names.includes(name),name);
+  const sample = Float64Array.from(names,name=>Number(name==='gearCommand'||name==='landingGearExtension'));
+  const pilot = flightControls(variables,()=>0,()=>{},.55,{read:name=>sample[names.indexOf(name)]});
+  pilot.toggle('KeyG');
+  const commands = pilot.step(.02);
+  assert.equal(pilot.gearDown,false);
+  assert.equal(pilot.read('gearCommand'),1);
+  sample[names.indexOf('gearCommand')] = commands[inputs.indexOf('gearCommand')];
+  assert.equal(pilot.read('gearCommand'),0);
+  assert.equal(pilot.read('landingGearExtension'),1);
+});
+
+test('flight warnings retrigger on rejected edges and expire on the committed clock',async()=>{
+  const variables = Object.values(pilotInputs).map(({id:name,neutral}) => ({name,causality:'input',start:[neutral]}));
+  const landing = {landingGearExtension:0,launchParked:0,calibratedAirspeed:175,overSpeedAlert:0,crashTime:-1};
+  let time = 30;
+  const pilot = flightControls(variables,()=>0,()=>{},.55,{read:name=>landing[name],clock:()=>time});
+  const {audio} = JSON.parse(await readFile(new URL('../../../modelica/packs/RumPakStd/Entities/F16/model.json',import.meta.url)));
+  const alarm = audio.find(c=>c.output==='overSpeedAlert');
+  const {sample} = telemetryAudio([alarm],null,null,pilot.read).emitters[0];
+  assert.equal(pilot.gearDown,false);
+  assert.equal(pilot.parked,false);
+  assert.equal(sample().trigger,0);
+  pilot.toggle('KeyG');
+  assert.equal(pilot.gearDown,false);
+  assert.equal(sample().trigger,2);
+  assert.equal(landing.overSpeedAlert,0);
+  time += 1;
+  pilot.toggle('KeyC');
+  assert.equal(sample().trigger,3);
+  time += 1.75;
+  landing.overSpeedAlert = 1;
+  pilot.step(.02);
+  assert.equal(sample().trigger,3);
+  time += .25;
+  assert.equal(sample().trigger,1);
+  landing.calibratedAirspeed = 100;
+  pilot.toggle('KeyG');
+  assert.equal(pilot.gearDown,true);
+  pilot.reset();
+  assert.equal(pilot.gearDown,false);
+  assert.equal(sample().trigger,1);
+});
+
+test('cockpit shortcuts and pilot commands use distinct keys and skip browser shortcuts', () => {
+  const variables = Object.values(pilotInputs).map(({id:name,neutral}) => ({name,causality:'input',start:[neutral]}));
+  const names = flightInputs(variables);
+  const target = new EventTarget(), held = new Set(), buttons = [];
+  const pilot = flightControls(variables,code=>Number(held.has(code)),()=>{},0);
+  const heading = () => pilot.step(.02)[names.indexOf('headingHoldCommand')];
+  const {signal} = new AbortController();
+  const key = (code,options={}) => {
+    target.dispatchEvent(Object.assign(new Event('keydown',{cancelable:true}),{code,shiftKey:false,...options}));
+    target.dispatchEvent(Object.assign(new Event('keyup'),{code}));
+  };
+  let active = true;
+  mountVehicleKeys(target,pilot,null,held,signal);
+  mountDeckKeys(target,()=>active,id=>buttons.push(id),null,signal);
+  key('KeyI',{shiftKey:true});
+  key('KeyI');
+  assert.deepEqual(buttons,[69,88]);
+  assert.equal(heading(),0);
+  key('KeyJ');
+  assert.equal(heading(),1);
+  for (const modifier of ['ctrlKey','metaKey','altKey','repeat']) {
+    key('KeyJ',{[modifier]:true});
+    key('KeyI',{[modifier]:true});
+    assert.equal(heading(),1,modifier);
+  }
+  active = false;
+  key('KeyI');
+  key('KeyJ');
+  assert.deepEqual(buttons,[69,88]);
+  assert.equal(heading(),0);
+});
+
+test('the city pilot hides unavailable commands and disarms hold when SAS is disabled', () => {
+  const variables = Object.values(pilotInputs)
+    .filter(c=>![pilotInputs.headingHold,pilotInputs.fuelLoad,pilotInputs.tower].includes(c))
+    .map(({id:name,neutral})=>({name,causality:'input',start:[neutral]}));
+  let hints;
+  const pilot = flightControls(variables,()=>0,rows=>hints=new Map(rows),0);
+  for (const key of ['J','O','T']) assert.equal(hints.has(key),false,key);
+  assert.deepEqual(pilot.requests,[]);
+  const state = sample => pilot.gate(pilotInputs.hold,id=>id==='autopilotEngaged' ? sample : undefined);
+  pilot.toggle('KeyK');
+  assert.equal(state().pressed,1);
+  assert.equal(state().reason,'—');
+  assert.equal(state(0).reason,'Armed');
+  assert.equal(state(1).reason,'Active');
+  assert.equal(pilot.gate(pilotInputs.altitudeHold).reason,'Disable Heading and altitude hold');
+  pilot.setMode('SAS');
+  assert.equal(state().pressed,1);
+  pilot.setMode('Off');
+  assert.equal(state().pressed,0);
+  assert.equal(state(1).reason,'Enable Stability augmentation');
+  pilot.toggle('KeyK');
+  pilot.setMode('SAS');
+  assert.equal(state().pressed,0);
+  assert.equal(state(1).reason,'');
+});
+
 test('the city pilot uses the declared detents, resets every axis and limits trim to five degrees', () => {
   const variables = Object.values(pilotInputs).map(({id:name}) => ({name,causality:'input',start:[0]}));
   const names = flightInputs(variables);
@@ -198,11 +401,14 @@ test('pilot starts at the loaded pitch, separates parking from air brakes and ob
   };
   const parked = sample();
   assert.deepEqual([parked.throttle,parked.brakeCommand,parked.speedBrakeCommand],[0,1,0]);
+  assert.match(pilot.status(0,0,0),/Parking brake \(B\) · Engine off \(E\)/);
   pilot.toggle('KeyE');
   pilot.toggle('KeyB');
   pilot.holdBrake(true);
   const moving = sample();
   assert.deepEqual([moving.throttle,moving.brakeCommand,moving.speedBrakeCommand],[0.25,1,1]);
+  assert.match(pilot.status(0,0,0),/Wheels unloaded/);
+  assert.match(pilot.status(0,0,1),/Wheel brakes/);
   assert.equal(pilot.throttlePercent,25);
   assert.equal(moving.aileronCommand,10*Math.PI/180);
   assert.equal(moving.elevatorCommand,-0.025+8*Math.PI/180);
@@ -462,19 +668,66 @@ test('a missing inspection layer changes the effective choice without overwritin
   }
 });
 
+test('live telemetry separates the vehicle from the launch and restores the preview on disconnect', t => {
+  globalThis.document = {createElement:() => ({})};
+  t.after(() => { delete globalThis.document; });
+  const title = {textContent:'Model preview', replaceChildren(...nodes) { this.nodes = nodes; }};
+  for (const name of ['RDD2','F-16']) {
+    const lifetime = new AbortController();
+    liveHeading(title, {entity:{name},world:{name:'Survey'},point:{label:'Park'}}, lifetime.signal);
+    assert.equal(title.nodes[0],name);
+    assert.equal(title.nodes[1].textContent,'Survey · Park');
+    title.textContent = 'Live';
+    lifetime.abort();
+    assert.equal(title.textContent,'Model preview');
+  }
+});
+
+test('detailed telemetry keeps mode visible independently of position and motors', t => {
+  const createElement = () => Object.assign(new EventTarget(),{
+    style:{setProperty(){}},setAttribute(){},append(){},remove(){},
+  });
+  globalThis.document={createElement,querySelector:createElement};
+  globalThis.ResizeObserver=class {observe(){} disconnect(){}};
+  const lifetime=new AbortController();
+  t.after(()=>{lifetime.abort(); delete globalThis.document; delete globalThis.ResizeObserver;});
+  const body={position:{x:5,y:6,z:-7},quaternion:{x:0,y:0,z:0,w:1}};
+  const nodes=[], header={append:node=>nodes.push(node)};
+  const view=instruments({header,placement:{body,point:{},world:{}},signal:lifetime.signal,runtime});
+  const telemetry=nodes.find(n=>n.className.endsWith('session-telemetry'));
+  view.visible('telemetry',true);
+  view.detail('Flight mode   Acro','Front right 2500 RPM');
+  view.visible('telemetryPosition',true);
+  view.update(0,0);
+  assert.equal(telemetry.textContent,'East 5.0 m   North 7.0 m\nUp 6.0 m   HDG  090°  E\nFlight mode   Acro');
+  view.visible('telemetryPosition',false);
+  view.visible('telemetryMotors',true);
+  view.update(1,0);
+  assert.equal(telemetry.textContent,'HDG  090°  E\nFlight mode   Acro\nFront right 2500 RPM');
+  // A paused reset publishes its own sample before the next scheduled draw.
+  view.detail('Flight mode   Auto level','Front right 0 RPM');
+  view.update(2,0);
+  assert.equal(telemetry.textContent,'HDG  090°  E\nFlight mode   Auto level\nFront right 0 RPM');
+  view.detail('Flight mode   Auto level','');
+  view.update(2+legend.periodMs,0);
+  assert.equal(telemetry.textContent,'HDG  090°  E\nFlight mode   Auto level');
+  assert.equal(widgets.telemetryMotors.requiresService,'tachometers');
+});
+
 test('session switches, aliases and volume follow the same widget declarations on restore', () => {
   const saved = new Map(), storage = {
     getItem:key=>saved.get(key), setItem:(key,v)=>saved.set(key,v), removeItem:key=>saved.delete(key),
   };
   assert.equal(widgets.graphicsStats.mirrors,'stats');
-  assert.ok(widgets.stats.revealHeader);
+  assert.equal(widgets.stats.label,widgets.graphicsStats.label);
+  assert.equal(preferences(storage).display('stats',true).expandHeader,0);
   assert.ok(!widgets.sound.revealHeader);
   const prefs = preferences(storage);
-  for (const id of ['sound','voice']) {
+  for (const id of ['sound','voice','telemetryPosition']) {
     assert.ok(prefs.checked(id));
     prefs.setToggle(id,false);
   }
-  for (const id of ['stats','telemetry']) {
+  for (const id of ['stats','telemetry','telemetryMotors']) {
     assert.equal(prefs.checked(id),false);
     prefs.setToggle(id,true);
   }
@@ -486,12 +739,15 @@ test('session switches, aliases and volume follow the same widget declarations o
   assert.equal(restored.checked('voice'),false);
   assert.equal(restored.checked('stats'),true);
   assert.equal(restored.checked('telemetry'),true);
+  assert.equal(restored.checked('telemetryPosition'),false);
+  assert.equal(restored.checked('telemetryMotors'),true);
   assert.equal(restored.checked('sound'),false);
   assert.equal(restored.checked('bodyAxes'),true);
   restored.reset();
   assert.equal(saved.size,0);
   assert.ok(restored.checked('voice') && restored.checked('sound'));
   assert.ok(!restored.checked('stats') && !restored.checked('telemetry'));
+  assert.ok(restored.checked('telemetryPosition') && !restored.checked('telemetryMotors'));
   assert.equal(restored.value('musicVolume'),widgets.musicVolume.initialValue);
 });
 

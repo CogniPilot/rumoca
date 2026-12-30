@@ -1,4 +1,5 @@
 import {setMicroduckPose} from './microduck-skates.mjs';
+import {entityViews,swimmerHulls} from './generated/scene-projections.mjs';
 
 const boxEdges=[[0,1],[0,2],[0,4],[1,3],[1,5],[2,3],[2,6],[3,7],[4,5],[4,6],[5,7],[6,7]];
 const ringSteps=24;
@@ -194,18 +195,52 @@ export function microduckCollisionOverlay(T){
   };
 }
 
-// Triangulated swimmer collision pieces follow their GLTF joints.
-let swimmerHulls,loadingHulls;
-function loadSwimmerHulls(){
-  if(!loadingHulls){
-    const url=new URL('./assets/swimmer-hulls.json',import.meta.url);
-    url.search=new URL(import.meta.url).search;
-    loadingHulls=fetch(url).then(response=>{
-      if(!response.ok)throw Error(response.statusText);
-      return response.json();
-    }).then(hulls=>{swimmerHulls=hulls;}).catch(error=>console.warn('Swimmer collision mesh unavailable',error));
+// Each pair of faces has one common line. Clip it by all half-spaces to
+// display the true contact boundaries, without triangulation diagonals.
+const dot3=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+function supportWires(rows){
+  // The fixed-size contact table pads short hulls with copies of a face.
+  const planes=[...new Map(rows.map(row=>[row.join(','),row])).values()];
+  const lines=[];
+  for(let i=0;i<planes.length;i++)for(let j=0;j<i;j++){
+    const a=planes[i],b=planes[j];
+    const d=[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
+    const norm=dot3(d,d);
+    if(norm<1e-12)continue;
+    const u=(a[3]*dot3(b,b)-b[3]*dot3(a,b))/norm;
+    const v=(b[3]*dot3(a,a)-a[3]*dot3(a,b))/norm;
+    const origin=d.map((_,k)=>u*a[k]+v*b[k]);
+    let lo=-Infinity,hi=Infinity;
+    for(const plane of planes){
+      const slope=dot3(d,plane),room=plane[3]-dot3(origin,plane);
+      if(slope>1e-10)hi=Math.min(hi,room/slope);
+      else if(slope< -1e-10)lo=Math.max(lo,room/slope);
+      else if(room< -1e-8){hi=-Infinity;break;}
+      if(lo>=hi)break;
+    }
+    if(!(hi-lo>1e-7)||!Number.isFinite(hi-lo))continue;
+    for(const t of [lo,hi])for(let k=0;k<3;k++)lines.push(origin[k]+t*d[k]);
   }
+  return lines;
 }
+
+const inspectedSkins=new Map();
+function contactSkin(view){
+  if(inspectedSkins.has(view))return inspectedSkins.get(view);
+  const {joint,count,planes}=swimmerHulls;
+  const index=view.settings.contactType-1;
+  const bones=view.settings.contactBones??view.settings.jointNames;
+  const first=count.slice(0,index).reduce((a,b)=>a+b,0);
+  const stride=planes.length/joint.length;
+  const pieces=joint.slice(first,first+count[index]).map((slot,i)=>{
+    const start=(first+i)*stride;
+    const bone=slot?bones[slot-1]:null;
+    return {bone,wire:supportWires(planes.slice(start,start+stride))};
+  });
+  inspectedSkins.set(view,pieces);
+  return pieces;
+}
+
 export function drawAnimalCollision(painter,frame,kind){
   if(kind==='diver'){
     if(frame.userData.diverTriangles&&painter.lines){
@@ -238,10 +273,11 @@ export function drawAnimalCollision(painter,frame,kind){
     painter.rigCapsules(frame,posed);
     return;
   }
-  if(kind!=='whale'&&kind!=='shark')return;
-  frame.updateWorldMatrix(true,false);
-  if(!swimmerHulls){loadSwimmerHulls();return;}
-  painter.swimmerSkin(frame,swimmerHulls[kind]);
+  const view=entityViews[kind];
+  if(view?.settings.contactType){
+    frame.updateWorldMatrix(true,false);
+    painter.swimmerSkin(frame,contactSkin(view));
+  }
 }
 
 // Sailboat.contactWrench compares horizontal discs across a pair of boats,

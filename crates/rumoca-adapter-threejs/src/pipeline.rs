@@ -3,16 +3,15 @@ use anyhow::{Context, Result, ensure};
 use minijinja::{Environment, Value, context};
 use std::fmt::Write;
 
+pub(super) fn kernel(env: &Environment<'_>, name: &str) -> Result<Value> {
+    env.globals()
+        .find(|(key, _)| *key == name)
+        .map(|(_, code)| code)
+        .with_context(|| format!("missing material {name}"))
+}
+
 fn kernels(env: &Environment<'_>, names: &[&str]) -> Result<Vec<Value>> {
-    names
-        .iter()
-        .map(|name| {
-            env.globals()
-                .find(|(key, _)| key == name)
-                .map(|(_, code)| code)
-                .with_context(|| format!("missing material {name}"))
-        })
-        .collect()
+    names.iter().map(|name| kernel(env, name)).collect()
 }
 
 // A source is a named resource or a vector channel selection. Expand vector
@@ -227,7 +226,25 @@ enum Target {
 /// The atlas stores linear radiance and transmission. Only the dome uses the
 /// display transform. The same texture is sampled by reflective surfaces.
 pub fn ocean_dome(env: &mut Environment<'_>, out: &mut String) -> Result<()> {
-    let atlas = env.render_str(crate::STAGE, context!(part => "radiance"))?;
+    let functions = kernels(
+        env,
+        &[
+            "AtlasRay",
+            "VaporLookup",
+            "CloudSample",
+            "CloudOctaves",
+            "CloudEdge",
+            "DropletSite",
+            "CloudDetail",
+            "IceScatter",
+            "FairProbe",
+            "FairScatter",
+            "FairComposite",
+            "StormTransfer",
+            "StormResolve",
+        ],
+    )?;
+    let atlas = env.render_str(crate::STAGE, context!(part => "radiance", functions))?;
     env.add_global("radiance", atlas);
     emit_pair(
         env,

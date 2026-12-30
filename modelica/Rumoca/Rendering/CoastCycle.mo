@@ -89,6 +89,40 @@ package CoastCycle "Breaking-wave timing and surface displacement in the local c
     size_m=min(.68,max(.105,.105+.64*amplitude))*(.35+.65*facing)*(.48+.68*strength);
   end BreakerSize;
 
+  model Axis "Direction and length of the surveyed vector from the break to still water"
+    input Real x,y;
+    output Real nx,ny,span;
+  equation
+    span=max(.00001,sqrt(x*x+y*y));
+    nx=x/span;
+    ny=y/span;
+  end Axis;
+
+  model Profile "One wave clock for the incident surface, curling sheet and beach wash"
+    input Real x,y,spanX,spanY,originX,originY,swell,phase,waveX,waveY,wind,bearing,clock_s;
+    output Real nx,ny,span,amplitude,age,strength,ragged,facing,duration,run,sizeM;
+  protected
+    Axis contour(x=spanX,y=spanY);
+    Amplitude sea(swell=swell,wind=wind);
+    CoastalPacket packet(x=x,y=y,nx=contour.nx,ny=contour.ny,originX=originX,originY=originY,
+      swell=swell,phase=phase,waveX=waveX,waveY=waveY,wind=wind,bearing=bearing,clock_s=clock_s);
+    BoreDuration timing(span=contour.span,amplitude=sea.amplitude,waveX=waveX,waveY=waveY);
+    BoreTravel travel(phase=packet.age,span=contour.span,duration=timing.duration);
+    BreakerSize breaker(amplitude=sea.amplitude,strength=packet.strength,facing=packet.facing);
+  equation
+    nx=contour.nx;
+    ny=contour.ny;
+    span=contour.span;
+    amplitude=sea.amplitude;
+    age=packet.age;
+    strength=packet.strength;
+    ragged=packet.ragged;
+    facing=packet.facing;
+    duration=timing.duration;
+    run=travel.run;
+    sizeM=breaker.size_m;
+  end Profile;
+
   model LipOrigin "Follow the launch height while the lip is airborne"
     input Real x,y,crestX,crestY,lip,frame;
     output Real launchX,launchY;
@@ -103,10 +137,10 @@ package CoastCycle "Breaking-wave timing and surface displacement in the local c
   end LipOrigin;
 
   model TransectUV "Address the cyclic line survey at texel centres"
-    input Real x,y,columns;
+    input Real x,y,cx,cy,columns;
     output Real u,v;
   equation
-    u=atan2(y,x)/6.2831853+.5/columns;
+    u=atan2(y-cy,x-cx)/6.2831853+.5/columns;
     v=.5;
   end TransectUV;
 
@@ -124,22 +158,20 @@ package CoastCycle "Breaking-wave timing and surface displacement in the local c
 
   model Transect "Project a sample onto the measured normal from breaking to still water"
     input Real dx,dy,cx,cy,startX,startY,spanX,spanY;
-    output Real x,y,nx,ny,span,inland,enabledFlag;
+    output Real x,y,inland,enabledFlag;
+  protected
+    Axis contour(x=spanX,y=spanY);
   equation
     x=cx+startX;
     y=cy+startY;
-    span=max(.00001,sqrt(spanX*spanX+spanY*spanY));
-    nx=spanX/span;
-    ny=spanY/span;
-    inland=(dx-startX)*nx+(dy-startY)*ny;
-    enabledFlag=noEvent(if inland>=-7 and inland<=span+2 then 1 else 0);
+    inland=(dx-startX)*contour.nx+(dy-startY)*contour.ny;
+    enabledFlag=noEvent(if inland>=-7 and inland<=contour.span+2 then 1 else 0);
   end Transect;
 
   model BoreSurface "Steepening face and trough followed by a dissipating roller and setup"
-    input Real age,size_m,span,duration,inland;
+    input Real age,size_m,span,duration,inland,run;
     output Real height;
   protected
-    BoreTravel travel(phase=age,span=span,duration=duration);
     SurfaceDetail.Ramp tilt(value=age,lower=-.74,upper=-.16);
     SurfaceDetail.Ramp ridge(value=abs(face),lower=0,upper=noEvent(if face<0 then 1.94 else .82-.26*pitch));
     SurfaceDetail.Ramp hollow(value=abs(face-(1.12-.37*pitch)),lower=0,upper=1.18);
@@ -151,7 +183,7 @@ package CoastCycle "Breaking-wave timing and surface displacement in the local c
     SurfaceDetail.Ramp stop(value=inland,lower=span,upper=span+.5);
     Real ahead,pitch,face,shoal,setup,crest;
   equation
-    ahead=inland-travel.run;
+    ahead=inland-run;
     pitch=tilt.fraction;
     face=(ahead+.42*size_m*pitch)/(.34+1.52*size_m);
     shoal=growth.fraction*((.85-.51*pitch)*(1-ridge.fraction)-.16*(1-hollow.fraction));
@@ -162,7 +194,7 @@ package CoastCycle "Breaking-wave timing and surface displacement in the local c
 
   model WindShoulder "Active crest and trough probes on the wind-sea atlas"
     input Real x,y,cx,cy,enabled,patchX,patchY,available,wind,bearing;
-    output Real enabledFlag,u,v,s,t,gain;
+    output Real enabledFlag,u,v,s,t,gain,lod;
   protected
     Real dx,dy,rangeM;
     SurfaceDetail.Ramp breeze(value=wind,lower=3.4,upper=13);
@@ -177,6 +209,7 @@ package CoastCycle "Breaking-wave timing and surface displacement in the local c
     s=x-patchX-.61*dx;
     t=y-patchY-.61*dy;
     gain=(.045+.093*breeze.fraction)*(1-fade.fraction);
+    lod=.92;
   end WindShoulder;
 
   model WindRise "Add the local wind ridge without clipping the wave crest"

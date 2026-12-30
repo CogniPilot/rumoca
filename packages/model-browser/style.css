@@ -16,6 +16,7 @@ aside svg{flex:none;width:1.2rem;height:1.2rem;fill:none;stroke:currentColor;str
 .sidebar-brand button:hover,aside nav a:hover{background:var(--gui-field);color:var(--gui-text)}
 .brand,aside nav a,.library-links a{color:inherit;text-decoration:none}
 .brand{font-weight:720;font-size:1.45rem;letter-spacing:-.035em}
+.brand.lab{font-size:1.2rem;white-space:nowrap;gap:.6rem}
 .brand img{width:2.25rem;height:2.25rem}
 aside nav{display:grid;gap:.4rem}
 aside nav a{font-size:.94rem;line-height:1.35;padding:.7rem .75rem;border-radius:.52rem}
@@ -44,6 +45,7 @@ dialog code{display:block;overflow-wrap:anywhere;background:var(--gui-field);pad
 dialog li{margin:.4rem 0}
 @media(max-width:760px){
   body{display:block}
+  aside[data-sidebar=catalog]~#browser{overflow-anchor:none}
   aside[data-sidebar]{height:auto;gap:1rem;padding:.65rem 1rem;max-height:90dvh;border-right:none;border-bottom:1px solid var(--gui-line)}
   .sidebar-small aside[data-sidebar]{align-items:stretch}
   .sidebar-small aside nav{display:none}
@@ -217,3 +219,48 @@ dialog:has(#details){width:min(49rem,94vw);max-height:91dvh;padding:1.4rem 1.65r
 .hardware-panel footer{display:flex;gap:.5rem;flex-wrap:wrap;margin-top:1.3rem}
 .hardware-panel footer button:last-child{background:var(--gui-accent);color:var(--gui-onAccent);font-weight:600}
 .hardware-panel footer button:first-child{margin-right:auto}
+
+dialog:has(.earth-form){width:min(68rem,95vw)}
+#details:has(.earth-form){grid-template-columns:minmax(0,1.45fr) minmax(18rem,1fr);align-items:stretch;gap:1rem 1.5rem}
+.earth-form{grid-template-columns:repeat(2,minmax(0,1fr));align-self:center}
+.earth-form :is(input,select){width:100%;height:2.55rem;font-weight:400;color:var(--gui-text)}
+.earth-form input::placeholder{color:var(--gui-muted)}
+.earth-form button{min-height:2.75rem}
+.earth-form button:disabled{opacity:.48;cursor:default}
+.earth-form output:empty{display:none}
+.globe-panel{position:relative;background:#040b13;color:#d8e9fb;border-radius:.85rem;overflow:hidden;min-height:25rem;border:1px solid var(--gui-line)}
+.earth-globe{position:absolute;inset:0 0 1.7rem}
+.globe-panel small,.globe-readout{position:absolute;left:1rem;font-size:.8rem;pointer-events:none}
+.globe-panel small{bottom:.8rem;color:#adc0ce}
+.globe-readout{top:.9rem;letter-spacing:.025em;font:500 .82rem ui-monospace,monospace;background:#07131ec9;border-radius:.4rem;padding:.32rem .55rem}
+.globe-readout:empty{display:none}
+.runway-diagram{display:block;width:100%;max-height:8rem;background:#081620;border-radius:.55rem;object-fit:contain}
+#details:has(.earth-form) .related{font-size:.83rem}
+@media(max-width:740px){
+  #details:has(.earth-form){grid-template-columns:minmax(0,1fr)}
+  .globe-panel{min-height:15rem}
+  .globe-panel small{left:.6rem;font-size:.72rem}
+}
+dialog:has(.earth-form) form[method=dialog]{position:absolute;right:1.4rem;top:1.35rem}
+#details:has(.earth-form) .identity{padding-right:6rem}
+@media(min-width:741px) and (max-height:815px){
+  dialog:has(.earth-form){padding:1rem 1.3rem}
+  #details:has(.earth-form){gap:.7rem 1.3rem;padding-top:0}
+  .earth-form{gap:.5rem}
+  .earth-form :is(input,select){height:2.3rem;padding:.35rem .62rem}
+  .earth-form .runway-diagram{max-height:6rem}
+}
+.globe-mode{position:absolute;right:.9rem;top:.9rem;min-height:2rem;color:#f2f7fc;background:#0d202edb;font-size:.8rem;padding:.32rem .62rem;line-height:1.25}
+.globe-credits{position:absolute;bottom:.54rem;left:1rem;right:.5rem;display:flex;flex-wrap:wrap;gap:0 .5rem;line-height:1.2}
+.globe-credits a{font-size:.66rem;text-decoration:none;color:#a2bccd}
+.globe-credits a:hover{text-decoration:underline}
+.globe-panel small{bottom:1.72rem}
+.earth-globe{bottom:2.36rem}
+@media(max-width:500px){
+  .globe-readout{font-size:.68rem;left:.6rem;padding:.35rem .2rem}
+  .globe-mode{right:.45rem;top:.7rem}
+  .globe-credits{left:.6rem;gap:.15rem .35rem}
+  .globe-credits a{font-size:.59rem}
+}
+.globe-panel small{bottom:1.65rem;background:#07131ede;padding:.08rem .33rem;border-radius:.25rem}
+.earth-form .primary{background:var(--gui-accent);color:var(--gui-ink,#081620);font-weight:650}

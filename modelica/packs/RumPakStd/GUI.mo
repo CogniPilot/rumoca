@@ -211,6 +211,8 @@ package GUI "Standard world instruments and entity controls"
     import Rumoca.GUI.Control;
     import Rumoca.GUI.Readout;
     extends HullAudio;
+    parameter Rumoca.GUI.DisplacementWake wake(sourceField="system.bowSources",
+      headingField="system.heading",forwardField="system.surge",lateralField="system.sway");
     parameter Rumoca.GUI.Page helmPage(bankName="Helm",heading="Helm",detail="Steer and adjust the mainsheet");
     parameter Rumoca.GUI.Page sailPage(bankName="Sail trim",heading="Sail trim",detail="Running rigging and sail aerodynamics");
     parameter Rumoca.GUI.Page coursePage(bankName="Regatta",heading="Regatta",detail="Start sequence, marks and penalties");
@@ -292,10 +294,26 @@ package GUI "Standard world instruments and entity controls"
   end Sailing;
 
   partial model SubmergedAudio "Water passing a moving hull, diver or animal"
-    parameter Rumoca.Audio.Emitter waterFlow(clip="modelica://RumPakStd/Resources/Audio/Effects/swim-flow.wav",
+    parameter Rumoca.Audio.Emitter waterFlow(clip="modelica://RumPakStd/Resources/Audio/Effects/swim-flow.opus",
       drive="speed",referenceDistance=3,maxDistance=24,
       curve=[0,.47,0;.25,.52,.055;1,.66,.16;3,.85,.28;8,1.12,.47]);
   end SubmergedAudio;
+
+  model Walking "Signed walking commands and committed contact telemetry"
+    import Rumoca.GUI.Control;
+    import Rumoca.GUI.Readout;
+    parameter Control walk(id="stride",bank="Walking",label="Stride",gesture="axis",
+      lowLabel="Back",highLabel="Forward",key="KeyW",negativeKey="KeyS",
+      alternate="PadLeftUp",negativeAlternate="PadLeftDown");
+    parameter Control steer(id="turn",bank="Walking",label="Turn",gesture="axis",positiveLeft=true,
+      lowLabel="Right",highLabel="Left",key="KeyA",negativeKey="KeyD",
+      alternate="PadLeftLeft",negativeAlternate="PadLeftRight");
+    parameter Control fast(id="brisk",bank="Walking",label="Walk faster",gesture="hold",key="ShiftLeft",alternate="PadA");
+    parameter Readout motion(outputName="speed",label="Speed",displayUnit="m/s",precision=2);
+    parameter Readout traveled(outputName="distance",label="Distance",displayUnit="m",precision=1);
+    parameter Readout footfalls(outputName="steps",label="Steps");
+    parameter Readout stopped(outputName="blocked",label="Obstacle",annunciator=true,hideWhenZero=true);
+  end Walking;
 
   model Swimming "Common underwater steering and telemetry"
     import Rumoca.GUI.Control;
@@ -333,9 +351,9 @@ package GUI "Standard world instruments and entity controls"
     parameter Rumoca.Audio.Emitter pumpNoise(clip="modelica://RumPakStd/Resources/Audio/Effects/bilge-pump.opus",
       drive="drain",referenceDistance=10,maxDistance=40,
       curve=[0,1,0;.05,1,.42]);
-    parameter Control power(id="throttleLever",bank="Helm",label="Ahead or astern",gesture="axis",
+    parameter Control power(id="throttleLever",bank="Helm",label="Throttle",lowLabel="Astern",highLabel="Ahead",gesture="axis",
       key="KeyW",negativeKey="KeyS",alternate="ArrowUp",negativeAlternate="ArrowDown");
-    parameter Control wheel(id="helmLever",bank="Helm",label="Port or starboard",gesture="axis",
+    parameter Control wheel(id="helmLever",bank="Helm",label="Helm",lowLabel="Starboard",highLabel="Port",gesture="axis",
       key="KeyA",negativeKey="KeyD",positiveLeft=true,alternate="ArrowLeft",negativeAlternate="ArrowRight");
     parameter Readout speed(outputName="speed",label="Speed",displayUnit="kt",factor=1.94384449244,precision=1);
     parameter Readout airFlow(outputName="apparent",label="");
@@ -356,8 +374,10 @@ package GUI "Standard world instruments and entity controls"
   parameter Rumoca.GUI.Readout pumpRate(outputName="drain",label="Pump flow",bank="Bilge",displayUnit="L/s",precision=2);
     parameter Control spot(id="searchlight",bank="Lights",label="Searchlight",key="KeyZ");
     parameter Control underwater(id="sternLights",bank="Lights",label="Underwater lights",key="KeyX");
-    parameter Control pan(id="sweep",bank="Lights",label="Port or starboard",gesture="axis",key="KeyQ",negativeKey="KeyE");
-    parameter Control tilt(id="aim",bank="Lights",label="Raise or lower",gesture="axis",key="KeyR",negativeKey="KeyF");
+    parameter Control pan(id="sweep",bank="Lights",label="Pan",lowLabel="Starboard",highLabel="Port",gesture="axis",
+      key="KeyQ",negativeKey="KeyE",positiveLeft=true);
+    parameter Control tilt(id="aim",bank="Lights",label="Tilt",lowLabel="Lower",highLabel="Raise",gesture="axis",
+      key="KeyR",negativeKey="KeyF");
     parameter Control center(id="centerLamp",bank="Lights",label="Center searchlight",gesture="hold",key="KeyJ");
     parameter Readout yaw(outputName="lampYaw",label="Pan",displayUnit="°",factor=57.295779513,bank="Lights");
     parameter Readout elevation(outputName="lampElevation",label="Elevation",displayUnit="°",factor=57.295779513,bank="Lights");

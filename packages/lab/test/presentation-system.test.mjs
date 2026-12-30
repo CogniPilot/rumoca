@@ -9,7 +9,10 @@ import {walkingSite} from '../viewer/agibot-walking.mjs';
 import {createAudioSystem} from '../viewer/audio-system.mjs';
 import {telemetryAudio} from '../viewer/model-audio.mjs';
 import {mirrorView} from '../viewer/planar-mirrors.mjs';
+import {bevyLighting} from '../viewer/browser-bevy-viewport.mjs';
+import {mountEarthSky} from '../viewer/earth-sky.mjs';
 import {mountDaylight} from '../viewer/worlds/city/daylight.mjs';
+import {mountDistricts} from '../viewer/worlds/city/districts.mjs';
 import {illumination,skyModes,skyChoice} from '../viewer/weather-model.mjs';
 import controls,{pilotViews} from '../viewer/gui-actions.mjs';
 import {SessionTransport,SessionFrame,PilotSample,PlayerSample} from '../viewer/gui-launcher.mjs';
@@ -219,6 +222,163 @@ test('the sun shadow follows even small body and wheel movements', () => {
   }
 });
 
+test('survey sun offsets track texel width and dispose stale shadow targets', t => {
+  const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera();
+  const renderer = {shadowMap:{}, getDrawingBufferSize: size => size.set(800,600)};
+  const lifetime = new AbortController(), quality = {value:'balanced'};
+  t.after(() => lifetime.abort());
+  const survey = {shadows:{span:350, size:2048}, focus:new THREE.Vector3()};
+  const draw = mountEarthSky(scene, renderer, undefined, {value:'day'}, lifetime.signal,
+    quality, undefined, {}, undefined, false, survey);
+  const pack = bevyLighting(), data = new Float32Array(24);
+  const sun = draw.frame.sunLight, shadow = sun.shadow;
+  const local = scene.children.find(node=>node.isDirectionalLight && node!==sun);
+  function render(value, enabled) {
+    quality.value = value;
+    draw(camera,0,{utc:1704067200, values:{east:0,north:0,low:0,middle:0,high:0},
+      derived:{stormStrength:0,opticalRange:24000}});
+    pack(data, scene, {...draw.frame,sunLight:undefined});
+    assert.equal(data[17],Number(enabled));
+    assert.equal(sun.castShadow,enabled);
+    assert.equal(local.castShadow,enabled);
+    assert.equal(local.visible,enabled);
+  }
+  render('balanced',true);
+  const normal = shadow.normalBias, bias = shadow.bias;
+  // Less than one texel left the filter sampling the adjacent face on flat roads.
+  assert.ok(normal >= 350/2048 && normal < 2*350/2048);
+  assert.ok(bias < 0);
+  let released = 0;
+  shadow.map = {dispose(){released++;}};
+  render('balanced',true);
+  assert.equal(released,0);
+  render('high',true);
+  assert.equal(released,1);
+  assert.equal(shadow.mapSize.width,4096);
+  assert.equal(shadow.normalBias,normal/2);
+  assert.equal(shadow.bias,bias/2);
+  assert.equal(local.shadow.mapSize.width,2048);
+  local.shadow.map = {dispose(){released++;}};
+  render('low',false);
+  assert.equal(released,2);
+  assert.equal(local.shadow.map,null);
+  render('balanced',true);
+  assert.equal(shadow.mapSize.width,2048);
+});
+
+test('an aerial survey reuses the district map while local shadows follow the aircraft', t => {
+  const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera();
+  const renderer = {shadowMap:{}, getDrawingBufferSize: size => size.set(800,600)};
+  const lifetime = new AbortController(), quality = {value:'balanced'}, sky = {value:'day'};
+  t.after(() => lifetime.abort());
+  const focus = new THREE.Vector3(0, 490, 0);
+  const draw = mountEarthSky(scene, renderer, undefined, sky, lifetime.signal, quality, undefined,
+    {}, undefined, false, {shadows:{span:350}, focus});
+  const [district, subject] = scene.children.filter(light=>light.isDirectionalLight);
+  const weather = {utc:1704067200, values:{east:0,north:0,low:0,middle:0,high:0},
+    derived:{stormStrength:0,opticalRange:24000}};
+  function render(seconds, eye = focus.y) {
+    camera.position.y = eye;
+    district.shadow.needsUpdate = subject.shadow.needsUpdate = false;
+    draw(camera, seconds, weather);
+    assert.ok(subject.shadow.needsUpdate, 'the subject updates even within the same district sample');
+    return district.shadow.needsUpdate;
+  }
+  assert.equal(render(0),true);
+  assert.equal(render(.01),true,'no terrain height metadata');
+  draw.frame.terrainTop=216;
+  assert.equal(render(1),true);
+  assert.equal(subject.shadow.autoUpdate,false);
+  assert.equal(subject.shadow.camera.right,6);
+  assert.equal(subject.shadow.camera.far,24);
+  assert.equal(subject.shadow.mapSize.width,2048);
+  assert.equal(subject.intensity,0);
+  focus.x+=.8;
+  assert.equal(render(1.01),false);
+  assert.ok(subject.target.position.x>.5);
+  assert.equal(render(1.125),true,'update distant actors');
+  assert.equal(render(1.14),false);
+  draw.frame.sceneryRevision=1;
+  assert.equal(render(1.15),true,'a tile changed');
+  focus.z+=18;
+  assert.equal(render(1.16),true,'new projection center');
+  sky.value='sunset';
+  assert.equal(render(1.17),true,'new sun direction');
+  assert.equal(render(1.18),false);
+  quality.value='high';
+  assert.equal(render(1.19),true,'new shadow map size');
+  assert.equal(render(.25),true,'clock reset');
+  assert.equal(render(.26,221),true,'camera close to terrain');
+  draw.frame.terrainTop=480;
+  assert.equal(render(.27),true,'high-elevation terrain');
+  assert.equal(render(.28),true);
+});
+
+test('a direct Bevy survey launch matches Three daylight without any scene lights', t => {
+  const scene = new THREE.Scene(), empty = new THREE.Scene(), camera = new THREE.PerspectiveCamera();
+  const renderer = {shadowMap: {}, getDrawingBufferSize: size => size.set(800, 600)};
+  const lifetime = new AbortController(), preset = {value: 'day'};
+  t.after(() => lifetime.abort());
+  const survey = {shadows: {span: 350, size: 2048}, focus: new THREE.Vector3()};
+  const draw = mountEarthSky(scene, renderer, undefined, preset, lifetime.signal, {value:'balanced'},
+    undefined, {}, undefined, false, survey);
+  const ambient = scene.children.find(node => node.isHemisphereLight);
+  const pack = bevyLighting(), data = new Float32Array(24);
+  const values = {east: 2, north: 0, low: 0, middle: 0, high: 0};
+  for (const [mode, stormStrength] of [['day', 0], ['day', .8], ['sunset', 0], ['moonlit', 0], ['night', 0]]) {
+    preset.value = mode;
+    draw(camera, 0, {utc: 1704067200, values, derived: {stormStrength, opticalRange: 24000}});
+    const {sunLight, ...frame} = draw.frame;
+    pack(data, empty, frame);
+    const {skyRed, skyGreen, skyBlue} = frame.skyStyle;
+    const direction = sunLight.position.clone().sub(sunLight.target.position).normalize();
+    assert.deepEqual(data.slice(10, 22), Float32Array.of(...direction.toArray(), sunLight.intensity,
+      ...sunLight.color.toArray(), Number(sunLight.castShadow), ambient.intensity, skyRed, skyGreen, skyBlue));
+  }
+  assert.equal(data[13], 0);
+  pack(data, empty, {...draw.frame, sunLight: undefined, shadows: undefined});
+  assert.equal(data[17], 0);
+});
+
+test('Bevy keeps scene lights and the ENU sun for standalone ocean views', () => {
+  const scene = new THREE.Scene(), sun = new THREE.Vector3(.6, 0, .8);
+  const sunLight = new THREE.DirectionalLight(0xffccaa, 1.75);
+  scene.add(sunLight, new THREE.HemisphereLight(0xffffff, 0, .35));
+  const pack = bevyLighting(), data = new Float32Array(24);
+  pack(data, scene, {sun, sunLight, moonlight: 0});
+  assert.deepEqual(data.slice(10, 19), Float32Array.of(.6, 0, .8, 1.75, ...sunLight.color.toArray(), 0, .35));
+  pack(data, new THREE.Scene(), {});
+  assert.deepEqual(data.slice(13, 18), Float32Array.of(2.2, 1, 1, 1, 0));
+});
+
+test('catalog daylight lights preloaded survey layers and follows the subject without a pose array', () => {
+  const scene = new THREE.Scene(), renderer = {shadowMap: {}};
+  const lifetime = new AbortController();
+  const surface = new THREE.MeshStandardMaterial(), building = new THREE.MeshStandardMaterial();
+  surface.userData = {castsShadow:false, receivesShadow:true};
+  building.userData = {castsShadow:true, receivesShadow:true};
+  const terrain = new THREE.Mesh(new THREE.PlaneGeometry(), surface);
+  const facade = new THREE.Mesh(new THREE.BoxGeometry(), building);
+  scene.add(terrain, facade);
+  mountDistricts(scene, {tiles:[]}, undefined, lifetime.signal, undefined, undefined, []);
+  assert.equal(facade.castShadow, true);
+  assert.equal(terrain.castShadow, false);
+  assert.equal(terrain.receiveShadow, true);
+  assert.equal(terrain.userData.sceneryDetail, undefined);
+  const daylight = mountDaylight(scene, renderer);
+  daylight.setLighting(illumination('Day', 0));
+  daylight.shadows({span:350,size:2048});
+  daylight.follow(-468, 220, 323);
+  const sun = daylight.frame.sunLight;
+  assert.equal(renderer.shadowMap.enabled, true);
+  assert.equal(sun.castShadow, true);
+  assert.equal(sun.shadow.mapSize.width, 2048);
+  assert.ok(sun.target.position.distanceTo(new THREE.Vector3(-468, 220, 323)) < .25);
+  daylight.dispose();
+  assert.equal(sun.parent, null);
+  lifetime.abort();
+});
+
 function testAudioContext() {
   const sources = [];
   const parameter = () => ({value: 0, setTargetAtTime(value) {this.value = value;}});
@@ -361,16 +521,16 @@ test('shared pack sounds resolve once across entities and stay within the audio 
   const base = new URL('../../../modelica/packs/RumPakStd/Resources/Audio/',import.meta.url);
   const index = JSON.parse(await readFile(new URL('index.json',base)));
   const tracks = index.filter(t => t.file.startsWith('Effects/alert-') ||
-      ['Effects/airspeed.opus','Effects/impact.wav'].includes(t.file));
+      ['Effects/airspeed.opus','Effects/impact.opus'].includes(t.file));
   assert.equal(new Set(tracks.map(t => t.uri)).size,tracks.length);
-  for (const effect of ['alert-flight-control.opus','alert-terrain.opus','impact.wav','airspeed.opus']) {
+  for (const effect of ['alert-flight-control.opus','alert-terrain.opus','impact.opus','airspeed.opus']) {
     assert.ok(tracks.some(t => t.file === 'Effects/' + effect),effect);
   }
   const resolve = clip => telemetryAudio([{clip}], () => assert.fail('entity path used for shared sound')).emitters[0].settings.clip;
   for (const {uri, file, license} of tracks) {
     assert.ok(resolve(uri).pathname.endsWith('/library/audio/' + file));
     assert.equal(license,'Apache-2.0');
-    assert.equal((await readFile(new URL(file,base))).subarray(0,4).toString(),file.endsWith('.wav')?'RIFF':'OggS');
+    assert.equal((await readFile(new URL(file,base))).subarray(0,4).toString(),'OggS');
   }
   for (const invalid of ['../Music/a','%2e%2e/secret','/file','a?b','a#b','a\\b']) {
     assert.throws(() => resolve('modelica://RumPakStd/Resources/Audio/Effects/'+invalid), /shared audio/);
@@ -384,7 +544,7 @@ test('ground impact rearms on reset, suppresses water impacts and does not repla
   const audio = createAudioSystem({load: async () => {decoded++;return {duration: 2.7};}});
   audio.setOutput(ctx,{});
   const values = {time:-1, water:-1};
-  const defs = [{clip:'modelica://RumPakStd/Resources/Audio/Effects/impact.wav', output:'time',
+  const defs = [{clip:'modelica://RumPakStd/Resources/Audio/Effects/impact.opus', output:'time',
     once:true, muteAfter:'water', referenceDistance:2, maxDistance:20, curve:[[0,1,.4]]}];
   const component = telemetryAudio(defs, null, listener, key => values[key]);
   audio.attach(component);
@@ -510,6 +670,19 @@ test('slow cameras retain at most one spare and never replay a previous session'
   queue.clear();
   queue.present(draw);
   assert.deepEqual(seen,[[9,'gauge'],[.1,undefined]]);
+});
+
+test('slow draws keep RDD2 rotor speeds with the latest flight panel sample', () => {
+  const queue = presentationQueue();
+  const panel = {detail:'Flight mode   Acro', motors:'Front right 7200 RPM CCW', levels:[1,2], gauges:['16.2 V']};
+  queue.offer({time:1, detail:'Flight mode   Auto level', motors:'Front right 6500 RPM CCW', levels:[1,1], gauges:['16.4 V']});
+  queue.offer({time:2, ...panel});
+  queue.offer({time:3, poses:[3]});
+  queue.offer({time:4, poses:[4]});
+  const seen = [];
+  queue.present(frame => seen.push(frame));
+  queue.present(frame => seen.push(frame));
+  assert.deepEqual(seen, [{time:3, poses:[3], ...panel}, {time:4, poses:[4]}]);
 });
 
 test('presentation samples a committed pair without extrapolation, even after jitter', () => {

@@ -7,8 +7,39 @@ use bevy::{
 };
 use std::sync::LazyLock;
 
+#[cfg(all(feature = "desktop", not(target_arch = "wasm32")))]
+pub(crate) fn register(app: &mut App) {
+    // SpawnScene adds the imported materials after Update. The raster pass
+    // can replace them with extended materials in the very same frame.
+    app.add_systems(PostUpdate, loaded.before(crate::renderer::MaterialSync));
+    // An external PBR image can arrive before its scene or after the original
+    // material was replaced. Filter it at upload regardless of spawn order.
+    app.add_systems(PostUpdate, repeated.after(bevy::asset::AssetEventSystems));
+}
+
+#[cfg(all(feature = "desktop", not(target_arch = "wasm32")))]
+fn repeated(mut events: MessageReader<AssetEvent<Image>>, mut images: ResMut<Assets<Image>>) {
+    use bevy::image::{ImageAddressMode::Repeat, ImageSampler};
+    for event in events.read() {
+        let (AssetEvent::Added { id } | AssetEvent::Modified { id }) = *event else {
+            continue;
+        };
+        let Some(image) = images.get(id) else {
+            continue;
+        };
+        if matches!(&image.sampler, ImageSampler::Descriptor(s)
+            if s.address_mode_u == Repeat && s.address_mode_v == Repeat)
+            && eligible(image)
+            && let Some(image) = images.get_mut_untracked(id)
+        {
+            // This event already schedules extraction of the updated image.
+            generate(image);
+        }
+    }
+}
+
 #[cfg(feature = "desktop")]
-pub(crate) fn loaded(
+fn loaded(
     meshes: Query<&MeshMaterial3d<StandardMaterial>, Added<bevy::gltf::GltfMaterialName>>,
     materials: Res<Assets<StandardMaterial>>,
     mut images: ResMut<Assets<Image>>,
@@ -87,8 +118,7 @@ pub(crate) fn generate(image: &mut Image) {
         desc.mip_level_count += 1;
     }
     let sampler = image.sampler.get_or_init_descriptor();
-    sampler.mipmap_filter = ImageFilterMode::Linear;
-    sampler.anisotropy_clamp = sampler.anisotropy_clamp.max(4);
+    sampler.set_anisotropic_filter(sampler.anisotropy_clamp.max(4));
 }
 
 struct Transfer {
@@ -167,6 +197,120 @@ fn shrink(source: &[u8], level: &mut [u8], width: usize, height: usize, lut: &Tr
 mod tests {
     use super::*;
     use bevy::{asset::RenderAssetUsages, render::render_resource::Extent3d};
+
+    #[cfg(all(feature = "desktop", not(target_arch = "wasm32")))]
+    #[test]
+    fn streamed_scene_textures_are_filtered_before_material_replacement() {
+        use bevy::{app::SpawnScene, gltf::GltfMaterialName};
+        let mut app = App::new();
+        app.init_resource::<Assets<Image>>()
+            .add_message::<AssetEvent<Image>>()
+            .init_resource::<Assets<StandardMaterial>>();
+        register(&mut app);
+        let texture = app
+            .world_mut()
+            .resource_mut::<Assets<Image>>()
+            .add(Image::new_fill(
+                Extent3d {
+                    width: 64,
+                    height: 64,
+                    depth_or_array_layers: 1,
+                },
+                TextureDimension::D2,
+                &[128, 128, 255, 255],
+                TextureFormat::Rgba8Unorm,
+                RenderAssetUsages::default(),
+            ));
+        let material = app
+            .world_mut()
+            .resource_mut::<Assets<StandardMaterial>>()
+            .add(StandardMaterial {
+                normal_map_texture: Some(texture.clone()),
+                ..default()
+            });
+        app.add_systems(SpawnScene, move |mut commands: Commands| {
+            commands.spawn((
+                GltfMaterialName("Bark".into()),
+                MeshMaterial3d(material.clone()),
+            ));
+        });
+        app.add_systems(
+            PostUpdate,
+            (|mut commands: Commands, meshes: Query<Entity, With<GltfMaterialName>>| {
+                for entity in &meshes {
+                    commands
+                        .entity(entity)
+                        .remove::<MeshMaterial3d<StandardMaterial>>();
+                }
+            })
+            .in_set(crate::renderer::MaterialSync),
+        );
+        app.update();
+        let images = app.world().resource::<Assets<Image>>();
+        assert_eq!(
+            images
+                .get(&texture)
+                .unwrap()
+                .texture_descriptor
+                .mip_level_count,
+            7
+        );
+    }
+
+    #[cfg(all(feature = "desktop", not(target_arch = "wasm32")))]
+    #[test]
+    fn external_repeat_maps_get_filtered_even_without_a_live_standard_material() {
+        use bevy::image::{ImageAddressMode, ImageSampler, ImageSamplerDescriptor};
+        let mut app = App::new();
+        app.init_resource::<Assets<Image>>()
+            .add_message::<AssetEvent<Image>>()
+            .init_resource::<Assets<StandardMaterial>>();
+        register(&mut app);
+        app.update();
+        for (format, wrap, nearest, levels) in [
+            (TextureFormat::Rgba8UnormSrgb, true, false, 7),
+            (TextureFormat::Rgba8Unorm, true, false, 7),
+            (TextureFormat::Rgba8Unorm, true, true, 1),
+            (TextureFormat::Rgba8Unorm, false, false, 1),
+        ] {
+            let mut image = Image::new_fill(
+                Extent3d {
+                    width: 78,
+                    height: 78,
+                    depth_or_array_layers: 1,
+                },
+                TextureDimension::D2,
+                &[128, 128, 255, 255],
+                format,
+                RenderAssetUsages::default(),
+            );
+            let mut sampler = if nearest {
+                ImageSamplerDescriptor::nearest()
+            } else {
+                ImageSamplerDescriptor::linear()
+            };
+            if wrap {
+                sampler.address_mode_u = ImageAddressMode::Repeat;
+                sampler.address_mode_v = ImageAddressMode::Repeat;
+            }
+            image.sampler = ImageSampler::Descriptor(sampler);
+            let handle = app.world_mut().resource_mut::<Assets<Image>>().add(image);
+            app.world_mut()
+                .write_message(AssetEvent::Added { id: handle.id() });
+            app.update();
+            let images = app.world().resource::<Assets<Image>>();
+            let image = images.get(&handle).unwrap();
+            assert_eq!(image.texture_descriptor.mip_level_count, levels);
+            let ImageSampler::Descriptor(sampler) = &image.sampler else {
+                panic!("missing sampler")
+            };
+            if levels > 1 {
+                assert_eq!(sampler.mipmap_filter, ImageFilterMode::Linear);
+                assert_eq!(sampler.anisotropy_clamp, 4);
+                assert_eq!(sampler.address_mode_v, ImageAddressMode::Repeat);
+            }
+        }
+    }
 
     #[test]
     fn srgb_checker_filters_in_linear_light_and_preserves_the_base() {

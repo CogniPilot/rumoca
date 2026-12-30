@@ -30,3 +30,4 @@ lab = "run --locked --manifest-path crates/rumoca-lab/Cargo.toml --bin rumoca-la
 lab-bevy = "run --locked --manifest-path crates/rumoca-lab-bevy/Cargo.toml --features desktop --bin rumoca-lab-bevy --"
 sim-ecs = "run --package rumoca --example sim_ecs"
 lab-codegen = "run --package rumoca-lab-codegen --"
+terrain = "run --release --manifest-path crates/rumoca-terrain/Cargo.toml --"

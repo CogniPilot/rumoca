@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 within RumPakStd.Worlds.Ocean.Harbor;
 package SwimmerFrame "World-space dual of Rumoca.Marine.Wildlife.skinFrames"
+  model Packet "Shared solver observations in wire order"
+    parameter String outputs[15]={"state","whale","breathAge","swimmerState","wetSections",
+      "impact","fish","guidanceMemory","whaleSources","sharkSources","sharkFin",
+      "sharkTrunkFlex","sharkBankState","swimReserve","whaleShapeFrames"};
+  end Packet;
   model WakeLayout "Sampling geometry of the two SwimmerWake instances"
     parameter Integer size=64;
     parameter Real cell[2]={.42,.20};

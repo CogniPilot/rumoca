@@ -1,5 +1,8 @@
 use super::{Catalog, Picker, Screen, view::Subject};
-use bevy::{light::NotShadowCaster, prelude::*};
+use bevy::{
+    light::{CascadeShadowConfig, CascadeShadowConfigBuilder, NotShadowCaster},
+    prelude::*,
+};
 use rumoca_lab::{
     actions::{Id, SkyChoice, graphics_choice, sky_choice},
     earth::{Lighting, SkyStyle},
@@ -8,6 +11,43 @@ use rumoca_lab_bevy::{
     earth::{ambient_brightness, key_lux},
     ocean_water::OceanWaterMaterial,
 };
+
+super::view::camera!(
+    sun_shadow,
+    f32,
+    [span, size, sunUp],
+    [enabled, normalTexels, nearDepthOffset, nearSplit, farSplit]
+);
+
+pub(super) fn sun_cascades() -> CascadeShadowConfig {
+    // The split distances are independent of the selected map size and sky.
+    let fit = sun_shadow::project(0., 0., 0.);
+    CascadeShadowConfigBuilder {
+        num_cascades: 3,
+        first_cascade_far_bound: fit.nearSplit,
+        maximum_distance: fit.farSplit,
+        ..default()
+    }
+    .build()
+}
+
+fn fit_sun(lamp: &mut DirectionalLight, span: Option<f32>, size: usize, up: f32) {
+    let fit = sun_shadow::project(span.unwrap_or_default(), size as f32, up);
+    // Bevy shares a single light-axis offset across all cascades. A bias
+    // sized for the entire district lifts the receiver above tires and skids.
+    lamp.shadow_depth_bias = fit.nearDepthOffset;
+    if span.is_some() {
+        lamp.shadow_maps_enabled = fit.enabled > 0.;
+        // Bevy's default Gaussian kernel spans two texels on either side.
+        // It measures the bias in texel diagonals within each cascade.
+        const FILTER_RADIUS: f32 = 2.;
+        lamp.shadow_normal_bias =
+            fit.normalTexels * FILTER_RADIUS * std::f32::consts::FRAC_1_SQRT_2;
+    } else {
+        lamp.shadow_maps_enabled = size > 0 && up > 0.;
+        lamp.shadow_normal_bias = DirectionalLight::DEFAULT_SHADOW_NORMAL_BIAS;
+    }
+}
 
 #[derive(Component)]
 pub(super) struct Axes;
@@ -81,6 +121,7 @@ fn preview(choice: SkyChoice, seconds: f64) -> Option<Lighting> {
 
 pub(super) fn update(
     s: Res<Picker>,
+    catalog: Res<Catalog>,
     runtime: Res<super::live::Runtime>,
     earth: Res<rumoca_lab_bevy::earth::EarthView>,
     mut sky: ResMut<ClearColor>,
@@ -88,7 +129,7 @@ pub(super) fn update(
     mut sun: Query<(&mut DirectionalLight, &mut Transform)>,
     mut water: ResMut<Assets<OceanWaterMaterial>>,
     mut shadows: ResMut<bevy::light::DirectionalLightShadowMap>,
-    mut msaa: Query<&mut Msaa, With<Camera3d>>,
+    mut msaa: Query<&mut Msaa, With<super::SimulationCamera>>,
 ) {
     let settings = &s.overlay.preferences;
     let Some(choice) = sky_choice(settings.value(Id::Sky)) else {
@@ -123,8 +164,13 @@ pub(super) fn update(
     sky.0 = color(style.backdrop);
     ambient.brightness = ambient_brightness(power.y);
     let quality = graphics_choice(settings.value(Id::Quality)).expect("validated graphics preset");
+    let span = catalog
+        .worlds
+        .get(s.world)
+        .and_then(|world| world.preview.shadows.as_ref())
+        .map(|coverage| coverage.span);
     for (mut lamp, mut position) in &mut sun {
-        lamp.shadow_maps_enabled = quality.shadow > 0 && light.y > 0.;
+        fit_sun(&mut lamp, span, quality.shadow, light.y);
         lamp.illuminance = key_lux(power.x);
         lamp.color = color(style.lamp);
         *position = Transform::from_translation(light).looking_at(Vec3::ZERO, Vec3::Y);
@@ -147,6 +193,53 @@ pub(super) fn update(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn near_cascade_resolves_skid_contact_and_retains_the_distant_scene() {
+        let cascades = sun_cascades();
+        let [near, mid, far] = cascades.bounds[..] else {
+            panic!("expected a contact, street and distance cascade");
+        };
+        assert_eq!(near, 6.);
+        assert!(near < mid && mid < far);
+        assert!((far - 128.).abs() < 1e-4);
+        let mut lamp = DirectionalLight::default();
+        fit_sun(&mut lamp, Some(350.), 2048, 0.75);
+        // A 48 degree vertical field at 16:9 has a diagonal below twice the
+        // view distance. Include Bevy's normal offset in texel diagonals.
+        let texel = 2. * near / 2048.;
+        let normal = lamp.shadow_normal_bias * std::f32::consts::SQRT_2 * texel;
+        assert!(lamp.shadow_depth_bias > 0.);
+        assert!(normal + lamp.shadow_depth_bias < 0.020);
+    }
+
+    #[test]
+    fn survey_sun_offsets_follow_resolution_and_reset_on_world_change() {
+        let mut lamp = DirectionalLight::default();
+        fit_sun(&mut lamp, Some(350.), 2048, 0.75);
+        assert!(lamp.shadow_maps_enabled);
+        let depth = lamp.shadow_depth_bias;
+        let normal = lamp.shadow_normal_bias;
+        assert!((normal * std::f32::consts::SQRT_2 - 2.475).abs() < 1e-5);
+        fit_sun(&mut lamp, Some(350.), 4096, 0.75);
+        assert_eq!(lamp.shadow_normal_bias, normal);
+        assert_eq!(lamp.shadow_depth_bias, depth * 0.5);
+        fit_sun(&mut lamp, Some(350.), 2048, -0.2);
+        assert!(!lamp.shadow_maps_enabled);
+        fit_sun(&mut lamp, Some(350.), 0, 0.5);
+        assert!(!lamp.shadow_maps_enabled);
+        fit_sun(&mut lamp, Some(0.), 2048, 0.5);
+        assert!(!lamp.shadow_maps_enabled);
+        fit_sun(&mut lamp, None, 2048, 0.5);
+        assert!(lamp.shadow_maps_enabled);
+        assert_eq!(
+            lamp.shadow_normal_bias,
+            DirectionalLight::DEFAULT_SHADOW_NORMAL_BIAS
+        );
+        assert_eq!(lamp.shadow_depth_bias, depth);
+        fit_sun(&mut lamp, None, 0, 0.5);
+        assert!(!lamp.shadow_maps_enabled);
+    }
 
     #[test]
     fn previews_use_the_simulation_clock_and_wait_for_an_observer_in_utc_mode() {

@@ -189,10 +189,10 @@ impl Session {
     }
 
     fn readouts(&mut self, ui: &mut Ui, skin: Skin) {
-        if let Some([east, north]) = self.frame.point() {
+        if self.show_position && let [east, north, up, ..] = self.frame.poses.as_slice() {
             skin.text(
                 ui,
-                format!("East {east:.1} m   North {north:.1} m"),
+                crate::instruments::position_text(*east, *north, *up),
                 skin.theme.text,
             );
         }
@@ -211,8 +211,21 @@ impl Session {
             self.telemetry = !self.telemetry;
         }
         if self.telemetry {
-            skin.text(ui, &self.detail, skin.theme.muted);
-            if !self.frame.swept.is_empty() {
+            if !self.detail.is_empty() {
+                skin.text(ui, &self.detail, skin.theme.muted);
+            }
+            if skin.button(ui, Id::TelemetryPosition.widget().label, self.show_position) {
+                self.show_position = !self.show_position;
+            }
+            if !self.motors.is_empty()
+                && skin.button(ui, Id::TelemetryMotors.widget().label, self.show_motors)
+            {
+                self.show_motors = !self.show_motors;
+            }
+            if self.show_motors && !self.motors.is_empty() {
+                skin.text(ui, &self.motors, skin.theme.muted);
+            }
+            if self.show_motors && !self.frame.swept.is_empty() {
                 skin.text(
                     ui,
                     format!("{} moving links", self.frame.swept.len()),

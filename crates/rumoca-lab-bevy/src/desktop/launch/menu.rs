@@ -84,7 +84,7 @@ pub(super) fn selectors(p: &mut ChildSpawnerCommands, s: &Picker, c: &Catalog) {
     }
 }
 
-pub fn render(p: &mut ChildSpawnerCommands, s: &Picker, c: &Catalog) {
+pub fn render(p: &mut ChildSpawnerCommands, s: &Picker, c: &Catalog, mark: ImageNode) {
     for group in LAUNCHER.chunk_by(|l, r| l.row == r.row) {
         if group[0].binding == Binding::Options && s.can_measure(c) {
             s.execution_choices(p);
@@ -109,6 +109,18 @@ pub fn render(p: &mut ChildSpawnerCommands, s: &Picker, c: &Catalog) {
         }
         p.spawn(row()).with_children(|r| {
             for w in group {
+                if w.binding == Binding::Title {
+                    r.spawn((
+                        mark.clone(),
+                        Pickable::IGNORE,
+                        Node {
+                            width: px(40),
+                            height: px(40),
+                            flex_shrink: 0.,
+                            ..default()
+                        },
+                    ));
+                }
                 w.draw(r, s, c);
             }
         });
@@ -192,7 +204,7 @@ impl Widget {
             ),
             (Role::Primary, Binding::Start) => button(
                 r,
-                if entity.id == "Actor" {
+                if entity.opens_editor() {
                     self.active
                 } else {
                     name

@@ -11,42 +11,35 @@ mod coast;
 mod surface;
 mod training;
 
-const PLANET: &[&str] = &[
-    "ViewRay",
-    "Position",
-    "ShellRay",
-    "Location",
-    "ShellPlan",
-    "Interval",
-    "Transport",
-];
+const PLANET: &[&str] = &["Column", "Band", "Probe", "ColumnStep"];
 
 const VOLUME: &[&str] = &["CloudProfile", "Moisture"];
 
 const CLOUDS: &[&str] = &[
     "NoiseSite",
-    "Slabs",
-    "CloudBand",
+    "CloudSite",
     "Warp",
     "Curl",
-    "VaporMix",
-    "Erode",
+    "CloudCore",
+    "CloudFinish",
     "KeyLight",
-    "LightTap",
+    "LightProbe",
+    "PathSum",
     "Span",
-    "CloudMarch",
+    "CloudRay",
     "CloudStep",
     "CloudLighting",
-    "Jitter",
-    "SampleDepth",
-    "Over",
+    "CloudPoint",
+    "CloudScatter",
+    "DeckSpan",
     "DeckTap",
     "ShadowProbe",
     "Shaft",
     "RayTap",
+    "ShaftLight",
 ];
 
-const ATLAS: &[&str] = &["ShadowCapture", "ShadowLookup"];
+const ATLAS: &[&str] = &["ShadowCapture", "ShadowLookup", "ShadowBlend", "RayPoint"];
 
 const STARS: &[&str] = &[
     "StarCell",
@@ -60,15 +53,22 @@ const STARS: &[&str] = &[
 
 const SKY: &[&str] = &["SkyAlignment", "VeilPoint", "SkyRadiance"];
 
-const DOME: &[&str] = &["DomeRay", "DomePixel", "ReflectionRay", "ReflectionColor"];
+const REFLECTION: &[&str] = &["ReflectionRay", "ReflectionColor"];
+
+const PRECIPITATION: &[&str] = &[
+    "FallPlan",
+    "FallTap",
+    "Shelter",
+    "SnowCrystal",
+    "FallLight",
+    "Over",
+];
 
 const LAYER: &[&str] = &["LayerSample", "DisplayLayer"];
 
 const OPTICS: &[&str] = &[
     "GlareGate",
     "LampColor",
-    "VolumeRay",
-    "FlowTap",
     "LightFootprint",
     "LampRadiance",
     "LensPoint",
@@ -77,6 +77,7 @@ const OPTICS: &[&str] = &[
 ];
 
 const AERIAL: &[&str] = &["AerialColor"];
+const FLOW: &[&str] = &["RayPlan", "BillowTap", "EddyTap", "Transfer"];
 
 pub(crate) fn kernels(session: &mut Session, outputs: &Outputs, file: &str) -> Result<String> {
     let target = outputs.root.join(MATERIAL_PLAN);
@@ -84,22 +85,27 @@ pub(crate) fn kernels(session: &mut Session, outputs: &Outputs, file: &str) -> R
     let groups: &[(&str, &[&str])] = match file {
         "EarthView.wgsl" => &[
             ("EarthAtmosphere", CLOUDS),
+            ("EarthAtmosphere", PRECIPITATION),
             ("EarthOptics", STARS),
             ("EarthOptics", SKY),
+            ("EarthOptics", REFLECTION),
             ("OceanDome", &["DomeStars"]),
             ("EarthOptics", OPTICS),
-            ("Volume", &["FlowMode", "SegmentPlan"]),
+            ("Volume", FLOW),
             ("EarthOptics", AERIAL),
         ],
-        "Flow.glsl" => &[
-            ("EarthAtmosphere", &["NoiseSite"]),
-            ("EarthOptics", &["VolumeRay", "FlowTap"]),
-            ("Volume", &["FlowMode", "SegmentPlan", "StraightInk"]),
-        ],
+        "Flow.glsl" => &[("Volume", FLOW), ("Volume", &["StraightInk"])],
         "Astronomy.glsl" => &[("EarthOptics", STARS)],
-        "Dome.glsl" => &[("EarthOptics", SKY), ("EarthOptics", DOME)],
+        "Dome.glsl" => &[
+            ("EarthOptics", SKY),
+            ("EarthOptics", REFLECTION),
+            ("EarthOptics", &["DomeRay", "DomePixel"]),
+        ],
         "VolumeDepth.glsl" => &[("ViewSample", &["SurfaceDistance", "VolumeDepth"])],
-        "CloudLayer.glsl" => &[("EarthAtmosphere", LAYER)],
+        "CloudLayer.glsl" => &[
+            ("EarthAtmosphere", LAYER),
+            ("EarthAtmosphere", PRECIPITATION),
+        ],
         "CloudView.glsl" => &[("EarthAtmosphere", CLOUDS), ("EarthAtmosphere", ATLAS)],
         "PlanetView.glsl" | "planet.wesl" => &[("EarthPlanet", PLANET)],
         "PlanetView.wgsl" => &[("EarthPlanet", PLANET), ("EarthPlanet", VOLUME)],
@@ -113,16 +119,27 @@ pub(crate) fn kernels(session: &mut Session, outputs: &Outputs, file: &str) -> R
         for &name in models {
             let class = format!("Rumoca.Rendering.{package}.{name}");
             let (plan, inputs, fields) = material(session, &class, path)?;
-            let code = materials::emit(
-                &plan,
-                &format!("ev{name}"),
-                &inputs,
-                &fields,
-                !file.ends_with(".glsl"),
-            )
+            let wgsl = !file.ends_with(".glsl");
+            let symbol = format!("ev{name}");
+            let code = if (package, name) == ("Volume", "Transfer") {
+                let [count] = dimensions(session, "Rumoca.Rendering.Volume.Materials", ["count"])?;
+                materials::specialize(&plan, &symbol, &inputs, &fields, wgsl, "kind", 0..count)
+            } else {
+                materials::emit(&plan, &symbol, &inputs, &fields, wgsl)
+            }
             .with_context(|| class)?;
             writeln!(kernels, "{code}")?;
         }
+    }
+    if file.starts_with("PlanetView.") || file == "planet.wesl" {
+        let (plan, inputs, fields) = material(session, "Rumoca.Rendering.PlanetPixel", path)?;
+        kernels.push_str(&materials::emit(
+            &plan,
+            "evPlanetPixel",
+            &inputs,
+            &fields,
+            !file.ends_with(".glsl"),
+        )?);
     }
     Ok(kernels)
 }
@@ -132,23 +149,10 @@ pub(crate) fn planet(
     outputs: &Outputs,
     stages: &minijinja::Environment<'_>,
 ) -> Result<()> {
-    let target = outputs.root.join(MATERIAL_PLAN);
-    let path = target.to_str().context("non-Unicode shader target")?;
-    let mut materials = String::new();
-    for class in [
-        "Rumoca.Rendering.PlanetRay",
-        "Rumoca.Atmosphere.Earth.PlanetAir",
-        "Rumoca.Rendering.PlanetPixel",
-    ] {
-        let name = rumoca_core::top_level_last_segment(class);
-        let (plan, inputs, fields) = material(session, class, path)?;
-        let code = materials::emit(&plan, &format!("earth{name}"), &inputs, &fields, true)?;
-        writeln!(materials, "{code}")?;
-    }
     let kernels = kernels(session, outputs, "PlanetView.wgsl")?;
     let shader = stages.render_str(
         include_str!("../targets/material/planet.wesl.jinja"),
-        minijinja::context!(materials, kernels, orbital_volume => true),
+        minijinja::context!(kernels, orbital_volume => true),
     )?;
     outputs.write(&format!("{SHADERS_DIR}/PlanetView.wgsl"), shader)
 }
@@ -208,7 +212,6 @@ pub(crate) fn sky(
     out: &mut String,
 ) -> Result<()> {
     sensor_stages(session, outputs, stages, out)?;
-    subsea(session, outputs, stages, out)?;
     survey_instruments(session, outputs, stages, out)?;
     surface::generate(session, outputs, out)?;
     training::generate(session, outputs, stages, out)?;
@@ -258,12 +261,16 @@ fn ocean_lookup(
     Ok(())
 }
 
-fn dimensions(session: &mut Session, model: &str, keys: [&str; 3]) -> Result<[i64; 3]> {
+fn dimensions<const N: usize>(
+    session: &mut Session,
+    model: &str,
+    keys: [&str; N],
+) -> Result<[i64; N]> {
     use rumoca_core::{Expression, Literal, VarName};
     let layout = session
         .compile_model_flat_strict_reachable_uncached_with_recovery(model)
         .map_err(anyhow::Error::msg)?;
-    let mut result = [0; 3];
+    let mut result = [0; N];
     for (key, slot) in keys.into_iter().zip(&mut result) {
         let value = layout
             .variables
@@ -329,11 +336,11 @@ fn sensor_stages(
         let source = materials::emit(&plan, &format!("sensor{name}"), &inputs, &fields, false)?;
         sensor.insert(name, source);
     }
-    let depth = rumoca_adapter_threejs::depth_image(stages, &sensor["DepthPixel"])?;
-    let flow = stages.render_str(
-        rumoca_adapter_threejs::FLOW,
-        minijinja::context!(sensor, patch, search),
+    let depth = rumoca_adapter_threejs::depth_image(
+        stages,
+        &sensor.remove("DepthPixel").context("depth sensor kernel")?,
     )?;
+    let flow = rumoca_adapter_threejs::optical_flow(stages, &sensor, patch, search)?;
     for (name, source) in [("CameraDepthStage", depth), ("OpticalFlowStage", flow)] {
         writeln!(
             out,
@@ -341,47 +348,6 @@ fn sensor_stages(
             serde_json::to_string(&source)?
         )?;
     }
-    Ok(())
-}
-
-fn subsea(
-    session: &mut Session,
-    outputs: &Outputs,
-    stages: &mut minijinja::Environment<'_>,
-    out: &mut String,
-) -> Result<()> {
-    let target = outputs.root.join(MATERIAL_PLAN);
-    let path = target.to_str().context("non-Unicode material plan")?;
-    for name in [
-        "WindowAlpha",
-        "ParticleLamp",
-        "BubblePoint",
-        "BubblePixel",
-        "SiltPoint",
-        "SiltPixel",
-    ] {
-        let class = format!("Rumoca.Rendering.SubseaParticles.{name}");
-        let (plan, inputs, fields) = material(session, &class, path)?;
-        let code = materials::emit(&plan, &format!("ev{name}"), &inputs, &fields, false)?;
-        stages.add_global(name, code);
-    }
-    let adapter = rumoca_adapter_threejs::SUBSEA;
-    for stage in [
-        "SubseaWindow",
-        "SubseaWindowOutput",
-        "BubbleVertexStage",
-        "BubbleFragmentStage",
-        "SiltVertexStage",
-        "SiltFragmentStage",
-    ] {
-        let shader = stages.render_str(adapter, minijinja::context!(stage))?;
-        writeln!(
-            out,
-            "export const {stage} = {};",
-            serde_json::to_string(&shader)?
-        )?;
-    }
-    out.push_str(&stages.render_str(adapter, minijinja::context!(stage => "bind"))?);
     Ok(())
 }
 
@@ -393,59 +359,29 @@ fn survey_instruments(
 ) -> Result<()> {
     let target = outputs.root.join(MATERIAL_PLAN);
     let path = target.to_str().context("non-Unicode material plan")?;
+    crate::water_ops::control(
+        session,
+        path,
+        out,
+        "Rumoca.Rendering.SurveyInstrument.MastCalibration",
+        "mastCalibration",
+        false,
+    )?;
     for name in [
-        "MastCalibration",
-        "MastLens",
-        "PanoramaRay",
+        "MastRay",
         "MastLookup",
         "MastSample",
         "PanoramaColor",
-        "EchoPose",
-        "EchoVertex",
+        "EchoSplat",
         "EchoPixel",
     ] {
         let class = format!("Rumoca.Rendering.SurveyInstrument.{name}");
         let (plan, inputs, fields) = material(session, &class, path)?;
-        if name == "MastCalibration" {
-            let steps = plan["steps"].as_array().context("mast projection")?;
-            let inputs = materials::slots(&plan, &inputs)?;
-            let mut result = materials::slots(&plan, &fields)?;
-            writeln!(
-                out,
-                "export function mastCalibration({}) {{",
-                inputs.join(",")
-            )?;
-            materials::program(
-                out,
-                steps,
-                inputs,
-                name,
-                materials::Language::Javascript,
-                &mut result,
-            )?;
-            writeln!(
-                out,
-                "  return {{azimuthRad:{},fovDegrees:{}}};\n}}",
-                result[0], result[1]
-            )?;
-        } else {
-            let code = materials::emit(&plan, &format!("ev{name}"), &inputs, &fields, false)?;
-            stages.add_global(name, code);
-        }
+        let symbol = format!("ev{name}");
+        let code = materials::emit(&plan, &symbol, &inputs, &fields, false)?;
+        rumoca_adapter_threejs::bind_preview(stages, &symbol, &inputs, &fields, code)?;
     }
-    let adapter = rumoca_adapter_threejs::SURVEY_INSTRUMENT;
-    for stage in ["Mast", "Sonar", "TrainingLine"] {
-        for (suffix, vertex) in [("Vertex", true), ("Fragment", false)] {
-            let shader = stages.render_str(adapter, minijinja::context!(stage, vertex))?;
-            writeln!(
-                out,
-                "export const {stage}{suffix}Stage = {};",
-                serde_json::to_string(&shader)?
-            )?;
-        }
-    }
-    out.push_str(&stages.render_str(adapter, minijinja::context!(stage => "Lamp"))?);
-    Ok(())
+    rumoca_adapter_threejs::survey_preview(stages, out)
 }
 
 /// Emit a browser sampling method from the same solve plan as the shader.

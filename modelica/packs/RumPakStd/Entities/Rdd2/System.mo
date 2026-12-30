@@ -14,13 +14,15 @@ protected
     initialOrientation=spawn.orientation,windWorld=air[1,:],commands(motor=command.u));
 equation
   connect(plant.truth,navigation);
+  velocity = navigation.velocityWorldEnu_m_s;
+  angularVelocity = rotation*plant.truth.angularVelocityBodyFlu_rad_s;
   (acceleration,normalLoad,rollingSpeed)=Rumoca.Simulation.Systems.CoupledSurfaceContacts.solve(
     surface.witnesses,rotation,inertia,
     cat(1,plant.truth.angularVelocityBodyFlu_rad_s,transpose(rotation)*plant.truth.velocityWorldEnu_m_s),
     plant.freeAcceleration,zeros(Airframe.probeCount,3),fill(0.6,Airframe.probeCount,2),
     Airframe.skidReference,Airframe.skidImpedance,FlightControl.ratePeriod,0,true,surface.supportVelocity);
   sites[1,:]=plant.truth.positionWorldEnu_m;
-  // The truth quaternion is already the Pose convention: scalar first, body FLU to ENU.
-  rendered.pose.q=plant.truth.quaternionWorldBody;
+  // The continuous attitude can drift from unit length between solver steps.
+  rendered.pose.q=Rumoca.LieGroups.SO3.Quat.normalize(plant.truth.quaternionWorldBody);
   der(bladeAngle)=plant.rotorGeometry.spinDirection.*plant.motorOmega_rad_s;
 end System;

@@ -1,8 +1,9 @@
 // A host adapter offers a live session. The same catalog also describes
 // placements with no live system (including entities without a plant).
-import {discoverable, placementText, catalogLinks, TagRule, CameraAccess, CameraMenu,
+import {discoverable, placementText, catalogLinks, characterTag, TagRule, CameraAccess, CameraMenu,
   HostChoice, CatalogLink, PilotLink, PilotLaunch, PilotAccess} from './gui-launcher.mjs';
 import worlds from './world-hosts.json' with {type:'json'};
+import {installedCatalog} from './catalog-worlds.mjs';
 import {hostKey,placementWorld,variant,noEntity} from './scenario.mjs';
 
 const entityKeys = new Map(catalogLinks.entityKeys);
@@ -15,8 +16,10 @@ export function suggested(entity,point) {
   }).suggested);
 }
 
+export const isCharacter = entity => !!entity?.tags?.includes(characterTag);
+
 export function cameraAccess(entity, view) {
-  return CameraAccess({hasEntity:+!!entity, character:+(entity?.preview?.wardrobeScene!=null),
+  return CameraAccess({hasEntity:+!!entity, character:+isCharacter(entity),
     firstPerson:+(view?.mode==='firstPerson'), rootFrame:+(view?.frame==='root'),
     rootAnchor:+(view?.anchor==='root'), worldAnchor:+(view?.anchor==='world')});
 }
@@ -27,7 +30,7 @@ export function cameraMenu(entity,world,duel,presets) {
   const at=slot=>CameraMenu({seats:seats.length,observers:observers.length,formation:+duel,slot});
   return Array.from({length:at(0).count},(_,slot)=>{
     const view=at(slot);
-    if(view.onboard)return seats[view.seatIndex]??presets.onboard;
+    if(view.onboard)return {...(seats[view.seatIndex]??presets.onboard),onboard:true};
     if(view.overview)return presets.overview;
     if(view.sharedView)return presets.shared;
     return observers[view.observerIndex]??presets.follow;
@@ -97,7 +100,7 @@ export function placementAddress(here,world,entity,spawn){
 }
 
 export function placementSelection(catalog,params){
-  const world=placementWorld(catalog,params.get('placement'));
+  const world=placementWorld(installedCatalog(catalog),params.get('placement'));
   const requested=params.get('entity');
   const visible=catalog.filter(m=>m.kind==='Entities'&&discoverable(m));
   const exact=catalog.find(m=>m.id===requested);

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {openModelicaViewport} from '../viewer/modelica-viewport.mjs';
+import {displayPass} from '../viewer/modelica-textures.mjs';
 import {surfaces} from '../viewer/gui-f16-deck.mjs';
 import {Group, Mesh, PerspectiveCamera, PlaneGeometry} from '../viewer/vendor/three.module.mjs';
 import {mountCockpitDisplays} from '../viewer/worlds/city/flight-displays.mjs';
@@ -198,4 +199,74 @@ test('cockpit surfaces share a device and one display submission through viewpor
   assert.equal(cpu, surfaces.length, 'device loss restores software displays');
   assert.equal(live.size, 0);
   controller.abort();
+});
+
+test('moving charts use true heading on a rotated runway and follow each powered panel', t => {
+  const replace=globals(t), controller=new AbortController();
+  const model=new Group(), camera=new PerspectiveCamera(), requests=[], backgrounds=[];
+  const credit={remove(){this.removed=true;}};
+  const district={frame:{angle:Math.PI/2},flightMap:{
+    credit:()=>credit,
+    cockpit(...args){requests.push(args);return {canvas:map,revision:3};},
+  }};
+  const map={width:768,height:768};
+  replace('document',{createElement:()=>({}),querySelector:()=>({append(){}})});
+  const displays={paint(_,i,backdrop){backgrounds[i]=backdrop;},flush(){}};
+  let active=true;
+  const layers=surfaces.map(()=>({paint:1,brightness:1,angle:0,radius:0}));
+  for(const index of [1,2])model.add(Object.assign(new Mesh(new PlaneGeometry()),{name:surfaces[index].mesh}));
+  layers[1].radius=1852;
+  layers[2].radius=5556;
+  layers[2].angle=Math.PI/4;
+  const api={
+    runtime:{displayFrame:()=>[active,1,1],displayChart:(_angle,radius)=>[0,1,radius,0,0,0,4,14,21,.54]},
+    update:()=>({state:{layers},lamps:[],distance:0}),
+    displayList:i=>i,
+  };
+  const deck=mountCockpitDisplays(model,model,name=>name==='hudHeading'?315:-1,
+    controller.signal,{},{},{},{district,viewport:{selected:true,displays}});
+  const draw=()=>deck.draw(camera,api,0,0,false,false);
+  assert.equal(deck.read('hudHeading'),45);
+  assert.equal(deck.read('crashTime'),-1);
+  draw();
+  assert.deepEqual(requests,[[true,1852,0,1852,1],[true,5556,Math.PI/4,5556,2]]);
+  assert.deepEqual(backgrounds[2].images,[{image:map,revision:3,rect:[0,0,1,1]}]);
+  assert.deepEqual(backgrounds[2].turn,[1,0], 'live maps already rotate their runway labels');
+  layers[2].radius=0;
+  draw();
+  assert.deepEqual(requests.at(-1),[false,0,0,0,2]);
+  assert.equal(credit.hidden,false);
+  active=false;
+  draw();
+  assert.deepEqual(requests.at(-1),[false,0,0,0,1]);
+  assert.equal(credit.hidden,true);
+  active=true;
+  draw();
+  controller.abort();
+  assert.deepEqual(requests.at(-1),[false,0,0,0,1]);
+  assert.ok(credit.removed);
+});
+
+test('a live chart refreshes only changed pixels on the same GPU texture', async t => {
+  const replace=globals(t), uploads=[];
+  replace('fetch',async()=>({ok:true,text:async()=>''}));
+  replace('GPUTextureUsage',{RENDER_ATTACHMENT:1,TEXTURE_BINDING:2,COPY_SRC:4,COPY_DST:8});
+  replace('GPUBufferUsage',{UNIFORM:1,COPY_DST:2,VERTEX:4});
+  const pass={setPipeline(){},setBindGroup(){},setVertexBuffer(){},draw(){},end(){}};
+  const device={
+    queue:{writeBuffer(){},submit(){},copyExternalImageToTexture(_,target){uploads.push(target.texture);}},
+    createRenderPipelineAsync:async()=>({getBindGroupLayout(){}}),
+    createCommandEncoder:()=>({beginRenderPass:()=>pass,finish(){}}),
+    createTexture:()=>({createView(){}}), createBuffer:({size})=>({size}),
+    createShaderModule(){},createSampler(){},createBindGroup(){},
+  };
+  const deck=await displayPass(device,new AbortController().signal);
+  const target={image:{width:512,height:512},addEventListener(){}};
+  const image={width:768,height:768};
+  for(const revision of [0,0,1,1,2]){
+    deck.paint(target,[],{images:[{image,revision,rect:[0,0,1,1]}]});
+    deck.flush();
+  }
+  assert.equal(uploads.length,3);
+  assert.equal(new Set(uploads).size,1);
 });

@@ -3596,6 +3596,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "roxmltree"
+version = "0.21.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4a9cd7b33b8883867a277a43930e18c9ba8a6e0c4950fddc95e4bab50609787a"
+dependencies = [
+ "memchr",
+]
+
+[[package]]
 name = "rtrb"
 version = "0.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3851,6 +3860,7 @@ dependencies = [
  "ogg",
  "opus",
  "pollster",
+ "roxmltree",
  "rtrb",
  "rumoca-core",
  "rumoca-ir-solve",
@@ -3869,6 +3879,7 @@ dependencies = [
  "web-sys",
  "web-time",
  "winit",
+ "zeno",
 ]
 
 [[package]]
@@ -3882,6 +3893,8 @@ dependencies = [
  "glam",
  "hound",
  "minijinja",
+ "ogg",
+ "opus",
  "png",
  "rumoca",
  "rumoca-adapter-threejs",
@@ -6149,6 +6162,12 @@ dependencies = [
  "syn 3.0.10",
  "synstructure",
 ]
+
+[[package]]
+name = "zeno"
+version = "0.3.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6df3dc4292935e51816d896edcd52aa30bc297907c26167fec31e2b0c6a32524"
 
 [[package]]
 name = "zerocopy"

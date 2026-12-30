@@ -13,9 +13,9 @@ mod generated {
 }
 use generated::WIDGETS;
 pub use generated::{
-    FIDELITY_ORDER, Id, LAYOUT, LEGEND, LOADING, LOADING_RIG, PALETTES, PHASES, Phase, RANGES,
-    TIMELINE, WAVE_KEY, graphics_choice, inspection_layer, pad_label, service_available,
-    sky_choice, wave_view, weather_profile,
+    FIDELITY_ORDER, Id, LAYOUT, LEGEND, LOADING, LOADING_RIG, PALETTES, PHASES, PREPARING_FRAME,
+    Phase, RANGES, STARTUP_SECONDS, TIMELINE, WAVE_KEY, graphics_choice, inspection_layer,
+    pad_label, service_available, sky_choice, wave_view, weather_profile,
 };
 
 /// RGB values from the same Modelica color records as the browser and dialog.
@@ -65,24 +65,30 @@ pub struct SessionLegend {
     pub wait_hint: &'static str,
     pub restart_hint: &'static str,
     pub period_ms: u32,
-    pub enable_text: &'static str,
+    pub control_notices: [&'static str; 6],
     pub on_label: &'static str,
     pub off_label: &'static str,
     pub unavailable: &'static str,
-    pub disable_text: &'static str,
+    pub reset_trim: &'static str,
     pub control_precision: usize,
     pub precision: usize,
     pub heading: &'static str,
+    pub location_separator: &'static str,
     pub unit: &'static str,
     pub coordinates: [&'static str; 3],
     pub directions: [&'static str; 8],
     pub duel_camera: &'static str,
     pub cameras: [&'static str; 3],
     pub buttons: [&'static str; 14],
+    pub overrides: [&'static str; 14],
+    pub vertical: [&'static str; 2],
 }
 
 pub struct SessionLayout {
     pub heading_width: f32,
+    pub heading_title_size: f32,
+    pub heading_text_size: f32,
+    pub heading_gap: f32,
     pub dock_width: f32,
     pub margin: f32,
     pub dock_height: f32,
@@ -299,6 +305,36 @@ pub fn next_choice(current: usize, count: usize, skipped: usize) -> Option<usize
     (read("nextChoice") as usize).checked_sub(1)
 }
 
+pub(crate) fn selector_step(current: f64, count: usize, advance: bool, reverse: bool) -> f64 {
+    selector_step::project([
+        ("current", current),
+        ("count", count as f64),
+        ("advance", advance.into()),
+        ("reverse", reverse.into()),
+    ])("selected")
+}
+
+/// Convert a pointer on the stick face to commands and display applied deflection in percent.
+pub fn transmitter_stick(
+    [x, y]: [f64; 2],
+    [left, top, width, height]: [f64; 4],
+    positive_left: bool,
+    [horizontal, vertical]: [f64; 2],
+) -> [f64; 4] {
+    let read = transmitter_stick::project([
+        ("pointerX", x),
+        ("pointerY", y),
+        ("left", left),
+        ("top", top),
+        ("width", width),
+        ("height", height),
+        ("positiveLeft", positive_left.into()),
+        ("horizontal", horizontal),
+        ("vertical", vertical),
+    ]);
+    ["commandX", "commandY", "thumbLeft", "thumbTop"].map(read)
+}
+
 /// A move within the same entity can change the set and ordering of available tiers.
 pub struct Relaunch {
     pub formation: bool,
@@ -350,6 +386,7 @@ pub enum Role {
 pub struct Widget {
     pub id: Id,
     pub label: &'static str,
+    pub icon_path: &'static str,
     pub role: Role,
     pub key: &'static str,
     pub active_label: &'static str,
@@ -403,6 +440,8 @@ session_projection!(drawer_transition);
 session_projection!(switch_display);
 session_projection!(choice_access);
 session_projection!(choice_advance);
+session_projection!(selector_step);
+session_projection!(transmitter_stick);
 session_projection!(relaunch);
 session_projection!(wave_scope);
 session_projection!(inspection_mode);

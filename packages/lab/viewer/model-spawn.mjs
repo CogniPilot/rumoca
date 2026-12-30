@@ -2,7 +2,7 @@ import {threeMaterials} from './surface-appearance.mjs';
 import {revealClock,revealSpan} from './generated/scene-projections.mjs';
 
 // Register the visual root separately from scenery, camera targets and collision meshes.
-const spawnCue=new URL('./assets/audio/magic-smite.mp3',import.meta.url);
+const spawnCue=new URL('../library/audio/Effects/magic-smite.opus',import.meta.url);
 const scan=revealClock(0,0,0);
 const scenes=new WeakMap();
 const spawnedModels=new WeakSet();

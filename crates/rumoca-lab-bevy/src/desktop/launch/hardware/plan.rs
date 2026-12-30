@@ -1,7 +1,10 @@
 //! Inspect exact local placements in a worker before the CPU sessions start.
 //! The estimate is for one checked expression block per seat, never a frame.
 use super::{Catalog, HARDWARE as H, Picker, Profile};
-use crate::launch::{options::Host, prepared::Image};
+use crate::launch::{
+    options::Host,
+    prepared::{Image, Manifest},
+};
 use rumoca_lab::actions::Id;
 use rumoca_lab::timing::{
     predictor::{self, Summary},
@@ -9,7 +12,6 @@ use rumoca_lab::timing::{
 };
 use rumoca_sim::SimulationSession;
 use std::{
-    collections::BTreeMap,
     io,
     sync::{Arc, OnceLock},
     thread::JoinHandle,
@@ -18,7 +20,7 @@ use std::{
 #[derive(Clone)]
 struct Input {
     name: String,
-    source: String,
+    source: Manifest,
 }
 
 impl Input {
@@ -30,10 +32,14 @@ impl Input {
                 .map(|flight| {
                     Ok(Self {
                         name: flight.point.label.clone(),
-                        source: flight
-                            .point
-                            .scene(&flight.binding)
-                            .map_err(|e| e.to_string())?,
+                        source: Manifest::for_launch(
+                            c,
+                            p,
+                            flight.point,
+                            &flight.binding,
+                            flight.fidelity,
+                        )
+                        .map_err(|e| e.to_string())?,
                     })
                 })
                 .collect();
@@ -44,11 +50,11 @@ impl Input {
             .bindings
             .get(&c.entities[p.entity].id)
             .ok_or(H.unavailable)?;
-        let selected = p.selected_fidelity(c).map(|f| f.binding(base));
+        let fidelity = p.selected_fidelity(c);
+        let selected = fidelity.map(|f| f.binding(base));
         Ok(vec![Self {
             name: point.label.clone(),
-            source: point
-                .scene(selected.as_ref().unwrap_or(base))
+            source: Manifest::for_launch(c, p, point, selected.as_ref().unwrap_or(base), fidelity)
                 .map_err(|e| e.to_string())?,
         }])
     }
@@ -174,7 +180,7 @@ impl Estimate {
 
 #[derive(Default)]
 struct Plan {
-    images: BTreeMap<String, Image>,
+    images: Vec<(Manifest, Image)>,
     estimates: Vec<Estimate>,
     seats: usize,
 }
@@ -208,7 +214,9 @@ impl Plan {
                 for job in jobs {
                     let image = match previous
                         .images
-                        .remove(&job.source)
+                        .iter()
+                        .position(|(placement, _)| placement.matches(&job.source))
+                        .map(|index| previous.images.swap_remove(index).1)
                         .map_or_else(|| Image::for_plan(&host, &job.source), Ok)
                     {
                         Ok(image) => image,
@@ -222,7 +230,7 @@ impl Plan {
                             samples: previous
                                 .estimates
                                 .iter()
-                                .find(|r| r.job.source == job.source)
+                                .find(|r| r.job.source.matches(&job.source))
                                 .map(|r| r.samples.clone())
                                 .unwrap_or_default(),
                             job: job.clone(),
@@ -234,7 +242,7 @@ impl Plan {
                             bevy::log::warn!("Cannot project Solve block {}: {error}", job.name)
                         }
                     }
-                    plan.images.insert(job.source, image);
+                    plan.images.push((job.source, image));
                 }
                 plan
             })
@@ -343,12 +351,12 @@ impl Forecast {
         self.queue.is_some() || self.worker.is_some()
     }
 
-    pub fn watch(&self, source: &str) -> Option<Watch> {
+    pub fn watch(&self, source: &Manifest) -> Option<Watch> {
         self.result
             .as_ref()?
             .estimates
             .iter()
-            .find(|r| r.job.source == source)?
+            .find(|r| r.job.source.matches(source))?
             .watch()
     }
 
@@ -378,8 +386,13 @@ impl Forecast {
         }
     }
 
-    pub fn image(&self, source: &str) -> Option<&Image> {
-        self.result.as_ref()?.images.get(source)
+    pub fn image(&self, source: &Manifest) -> Option<&Image> {
+        self.result
+            .as_ref()?
+            .images
+            .iter()
+            .find(|(placement, _)| placement.matches(source))
+            .map(|(_, image)| image)
     }
 
     pub fn details(&self) -> Option<Vec<String>> {
@@ -422,7 +435,7 @@ mod tests {
         plan.estimates.push(Estimate {
             job: Input {
                 name: "Seat A".into(),
-                source: "seat".into(),
+                source: Manifest::default(),
             },
             samples: Default::default(),
             block: "derivative".into(),

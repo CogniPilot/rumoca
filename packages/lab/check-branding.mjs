@@ -49,11 +49,12 @@ for (const path of unpublished) {
   assert.equal((await fetch(new URL(path, base))).status, 404, path + ' is not published');
 }
 const tab = await get('rumoca-tab.svg');
-assert.deepEqual(Buffer.from(await tab.arrayBuffer()), await readFile(new URL('./viewer/rumoca-tab.svg', import.meta.url)));
+const mark = await readFile(new URL('./viewer/rumoca-tab.svg', import.meta.url));
+assert.deepEqual(Buffer.from(await tab.arrayBuffer()), mark);
 const manifest = await (await get('manifest.webmanifest')).json();
 assert.equal(manifest.icons[0].src, './favicon.svg?rumoca');
 const icon = await get(manifest.icons[0].src);
-assert.deepEqual(Buffer.from(await icon.arrayBuffer()), await readFile(new URL('../../assets/brand/rumoca.svg', import.meta.url)));
+assert.deepEqual(Buffer.from(await icon.arrayBuffer()), mark);
 assert.equal(manifest.name, 'Rumoca Lab');
 assert.equal(manifest.short_name, 'Rumoca Lab');
 console.log('Rumoca Lab branding passed for the viewer pages, runtime messages, scenario filename and manifest.');

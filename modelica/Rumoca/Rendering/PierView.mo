@@ -109,23 +109,55 @@ package PierView "Harbor jetty interaction with an incident wave already correct
     height=crest+.105*impact*exp(-7*abs(span-.12))*edge.fraction;
   end ReefPierCrest;
 
-  model ReefFender "One distance step along the water ray toward the rubber torus"
-    input Real east,north,up,dock,eyeX,eyeY,eyeZ,path;
-    output Real transmission,nextPath,done;
+  model ReefPierHeight "Restrict runup and spray to the moving deck footprint"
+    input Real east,north,up,dock,level,bearing,seconds;
+    output Real height;
+  protected
+    ReefPierDeck deck(east=east,north=north,up=up,dock=dock);
+    ReefPierPiles nearby(east=east,north=north);
+    ReefPierCrest crest(up=up,level=level,bearing=bearing,seconds=seconds,
+      top=deck.top,span=deck.span,dx=nearby.dx,dy=nearby.dy);
+  equation
+    height=noEvent(if deck.scatter>0 then crest.height else up);
+  end ReefPierHeight;
+
+  model ReefFenderSite "Locate the sample in the moving landing before tracing the rubber fenders"
+    input Real east,north,up,dock;
+    output Real x,y,z,inside;
+  equation
+    x=east-joints[1];
+    y=north-rings[3];
+    z=up-(dock-(panels[1,5]-rings[4]));
+    inside=noEvent(if abs(y)<=1.2 and abs(x)<=4.3 then 1 else 0);
+  end ReefFenderSite;
+
+  model FenderStep "Hold the first hit or stop beyond the finite water path"
+    input Real east,north,up,eyeX,eyeY,eyeZ,path;
+    output Real transmission,nextPath;
   protected
     Real x,y,z,dx,radial,gap;
-    Real outside;
     SurfaceDetail.Ramp farAway(value=path,lower=.03,upper=1);
   equation
-    outside=max(abs(north-rings[3])-1.2,abs(east-joints[1])-4.3);
-    x=abs(east-joints[1]-path*eyeX);
-    y=north-rings[3]-path*eyeY;
-    z=up-(dock-(panels[1,5]-rings[4]))-path*eyeZ;
+    x=abs(east-path*eyeX);
+    y=north-path*eyeY;
+    z=up-path*eyeZ;
     dx=min(abs(x-rings[1]),abs(x-rings[2]));
     radial=sqrt(dx*dx+z*z)-rings[5];
     gap=sqrt(radial*radial+y*y)-rings[6];
-    transmission=noEvent(if outside>0 then 0 elseif gap<.002 then .86*(1-farAway.fraction) else 0);
-    nextPath=path+gap;
-    done=noEvent(if outside>0 or gap<.002 or nextPath>1 then 1 else 0);
+    transmission=noEvent(if gap<.002 then .86*(1-farAway.fraction) else 0);
+    nextPath=noEvent(if path>1 or gap<.002 then path else path+gap);
+  end FenderStep;
+
+  model ReefFender "Resolve the seven-step fender ray inside the landing bounds"
+    input Real x,y,z,eyeX,eyeY,eyeZ;
+    output Real transmission;
+  protected
+    FenderStep ray[7](each east=x,each north=y,each up=z,each eyeX=eyeX,each eyeY=eyeY,each eyeZ=eyeZ);
+  equation
+    ray[1].path=0;
+    for i in 2:7 loop
+      ray[i].path=ray[i-1].nextPath;
+    end for;
+    transmission=ray[7].transmission;
   end ReefFender;
 end PierView;

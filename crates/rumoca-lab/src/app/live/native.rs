@@ -72,6 +72,7 @@ fn advance(player: &mut Player, inbox: &Inbox, dt: f64, speed: f64) -> Result<()
     let solve = start.elapsed();
     let frame = Frame { poses, status: player.status(), time: player.time(), swept: player.swept_links() };
     let detail = player.instrument_detail();
+    let motors = player.motor_detail();
     {
         let mut queue = inbox.write();
         if dt > 0. {
@@ -79,6 +80,7 @@ fn advance(player: &mut Player, inbox: &Inbox, dt: f64, speed: f64) -> Result<()
         }
         queue.frame = Some(frame);
         queue.detail = Some(detail);
+        queue.motors = Some(motors);
     }
     player.observe(dt, start.elapsed().as_secs_f64());
     Ok(())

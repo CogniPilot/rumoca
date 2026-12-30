@@ -107,7 +107,7 @@ package CruiserFinish "Reflections, flooded compartments and exposed laminate on
 
   model CruiserFracture "Interpolate adjacent teeth and finer splinters at a torn opening"
     input Real x,z,centerX,centerZ,radius,seed;
-    output Real lip,angle,width,tooth;
+    output Real lip,angle,width,tooth,cutout;
   protected
     Real sector,i,part,sub,j,torn,edge,splinter;
     CrackNoise a(slot=i-24*noEvent(floor(i/24))+seed);
@@ -126,6 +126,7 @@ package CruiserFinish "Reflections, flooded compartments and exposed laminate on
     edge=radius*(1+.112*sin(3*angle+seed)+.076*cos(7*angle-seed)+.28*torn+.047*splinter);
     lip=sqrt((x-centerX)*(x-centerX)+(z-centerZ)*(z-centerZ))-edge;
     width=min(.074,max(.023,.57*radius))*(.65+.55*tooth);
+    cutout=if noEvent(lip<0) then 1 else 0;
   end CruiserFracture;
 
   model CruiserLaminate "Short radial strands over dark wet resin around the exposed edge"

@@ -20,8 +20,10 @@ export function fleetFlow(slots) {
 
 // Same row layout as traffic/arena/frame.rs. Rigid-body observations, discrete
 // switches and the six eight-channel mount poses all belong to the same tick.
+export const carriedSlots = 6;
+const carriedChannels = carriedSlots * 8;
 export function fleetWriter(roster, firing) {
-  const stride = 7 + 6 + 6 * 8;
+  const stride = 7 + 6 + carriedChannels;
   const values = new Float64Array(stride * roster.length);
   return function pack(frames) {
     for (let i = 0; i < frames.length; i++) {
@@ -46,7 +48,7 @@ export function fleetWriter(roster, firing) {
       values[offset+11] = +(manual && firing('flare'));
       values[offset+12] = +(manual && firing('chaff'));
       if (carried) {
-        if (carried.length !== 48) throw Error('Incomplete mount poses');
+        if (carried.length !== carriedChannels) throw Error('Incomplete mount poses');
         values.set(carried, offset+13);
       } else values.fill(0, offset+13, offset+stride);
     }

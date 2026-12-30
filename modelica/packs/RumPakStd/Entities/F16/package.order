@@ -30,6 +30,7 @@ GameProjectile
 AIM9X
 CannonRound
 Flight
+GroundPatchFlight
 Controls
 FlightDeck
 FlightDirector

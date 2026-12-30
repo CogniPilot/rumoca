@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "source": "Summer shower",
+  "epoch": 1783011600,
+  "frames": [
+    {
+      "utc": 1783011600,
+      "values": {
+        "east": 3, "north": 4, "kelvin": 296, "rain": 0, "snow": 0,
+        "low": 0.15, "middle": 0.1, "high": 0, "visibility": 24000
+      }
+    },
+    {
+      "utc": 1783011620,
+      "values": {
+        "east": -3, "north": 4, "kelvin": 294, "rain": 18, "snow": 0,
+        "low": 0.95, "middle": 0.8, "high": 0.25, "visibility": 950
+      }
+    }
+  ],
+  "overrides": [
+    {"time": 45, "values": {"rain": 0, "low": 0.4, "visibility": 12000}},
+    {"time": 10, "values": {"east": 8}},
+    {"time": 30, "clear": true, "values": {"rain": 5}},
+    {"time": 30, "values": {"north": 7}}
+  ]
+}

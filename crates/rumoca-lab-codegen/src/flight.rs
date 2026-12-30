@@ -80,6 +80,17 @@ pub(crate) fn function(
     inputs: &str,
     outputs: &str,
 ) -> Result<()> {
+    write!(out, "export ")?;
+    local_function(out, plan, model, inputs, outputs)
+}
+
+pub(super) fn local_function(
+    out: &mut String,
+    plan: &Value,
+    model: &str,
+    inputs: &str,
+    outputs: &str,
+) -> Result<()> {
     let steps = plan["steps"]
         .as_array()
         .context("Expected display equations")?;
@@ -97,7 +108,7 @@ pub(crate) fn function(
     );
     writeln!(
         out,
-        "export function {model}({{ {} }}) {{",
+        "function {model}({{ {} }}) {{",
         fields(inputs, &parameters)
     )?;
     program(

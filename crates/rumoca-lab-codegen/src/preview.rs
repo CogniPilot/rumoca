@@ -7,12 +7,11 @@ use anyhow::{Context, Result};
 use rumoca_compile::Session;
 
 pub(super) const STUDIO: &[(&str, &[&str])] = &[
-    ("CartonFinish", &["Sheet", "Print", "Tape", "Ink", "Film"]),
+    ("CartonFinish", &["Sheet", "Print", "Ink", "Film", "Seal"]),
     (
         "MovingStudio",
         &[
             "Deck",
-            "Stock",
             "Paint",
             "Relief",
             "Enamel",
@@ -20,6 +19,7 @@ pub(super) const STUDIO: &[(&str, &[&str])] = &[
             "Gloss",
             "Grid",
             "Reflection",
+            "Mirror",
         ],
     ),
     (
@@ -27,7 +27,6 @@ pub(super) const STUDIO: &[(&str, &[&str])] = &[
         &[
             "Footprint",
             "Joint",
-            "GridLines",
             "Grout",
             "Tile",
             "Floor",
@@ -36,56 +35,43 @@ pub(super) const STUDIO: &[(&str, &[&str])] = &[
             "Projection",
             "Bands",
             "Blur",
+            "Tap",
             "Shadow",
         ],
     ),
 ];
 
-const CITY: &[(&str, &[&str])] = &[(
-    "CityFinish",
-    &["Sky", "Tree", "Pane", "Room", "Corner", "Glass"],
-)];
+const CITY: &[(&str, &[&str])] = &[("CityFinish", &["Sky", "Tree", "Pane", "Glass"])];
 
 pub(crate) fn render(session: &mut Session, outputs: &Outputs) -> Result<()> {
     let target = outputs.root.join(MATERIAL_PLAN);
     let target = target.to_str().context("non-Unicode material plan")?;
-    for (prefix, kernels, template, file) in [
-        (
-            "Studio",
-            STUDIO,
-            rumoca_adapter_threejs::MOVING_STOCK,
-            "moving-materials",
-        ),
-        (
-            "City",
-            CITY,
-            rumoca_adapter_threejs::CITY_STOCK,
-            "city-materials",
-        ),
+    for (prefix, kernels, file) in [
+        ("Studio", STUDIO, "moving-materials"),
+        ("City", CITY, "city-materials"),
     ] {
         if outputs.host == Host::Training && prefix != "Studio" {
             continue;
         }
         let mut env = minijinja::Environment::new();
         env.set_undefined_behavior(minijinja::UndefinedBehavior::Strict);
-        for &(package, kernels) in kernels {
-            for &name in kernels {
-                let class = format!("Rumoca.Rendering.{package}.{prefix}{name}");
-                let (plan, inputs, fields) = material(session, &class, target)?;
-                let code = materials::emit(
-                    &plan,
-                    &format!("{}{name}", prefix.to_ascii_lowercase()),
-                    &inputs,
-                    &fields,
-                    false,
-                )?;
-                env.add_global(name, code);
-            }
+        for (package, name) in kernels
+            .iter()
+            .flat_map(|&(group, names)| names.iter().map(move |&name| (group, name)))
+        {
+            let class = format!("Rumoca.Rendering.{package}.{prefix}{name}");
+            let (plan, inputs, fields) = material(session, &class, target)?;
+            let symbol = format!("{}{name}", prefix.to_ascii_lowercase());
+            let code = materials::emit(&plan, &symbol, &inputs, &fields, false)?;
+            rumoca_adapter_threejs::bind_preview(&mut env, &symbol, &inputs, &fields, code)?;
         }
-        let mut source = env.render_str(template, minijinja::context!())?;
-        if prefix == "Studio" {
+        let source = if prefix == "Studio" {
+            let mut source = rumoca_adapter_threejs::render(&env, "moving-materials.mjs")?;
             studio_controls(session, outputs, &mut source)?;
-        }
+            source
+        } else {
+            rumoca_adapter_threejs::city_preview(&env)?
+        };
         outputs.write(&format!("packages/lab/viewer/generated/{file}.mjs"), source)?;
     }
     Ok(())

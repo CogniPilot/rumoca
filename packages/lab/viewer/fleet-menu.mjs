@@ -128,7 +128,7 @@ export async function chooseVehicle(url){
     if(multi){
       launch.textContent=host?'Host server':differentVersion?'Different version':full?'Fleet full':choice()==='invite'?'Join this fleet':'Join fleet';
       if(count!==undefined)launch.textContent+=' · '+count+'/10';
-    }else launch.textContent=vehicles.value==='actor'?launcher.start.activeLabel:launcher.start.label;
+    }else launch.textContent=vehicles.selectedOptions[0]?.hasAttribute('data-editor')?launcher.start.activeLabel:launcher.start.label;
     const chooseSpawn=spawn.options.length>0;
     mapButton.hidden=!mapped.length;
     $('entrySpawnFields').hidden=!chooseSpawn;

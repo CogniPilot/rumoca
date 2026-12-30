@@ -10,7 +10,7 @@ protected
 algorithm
   state := mod(appearance.seed,65536);
   for i in 1:12 loop
-    state := mod(25173*state+13849,65536);
+    state := integer(Rumoca.Rendering.StreetView.wardrobeState(state));
     look[i] := if choices[i] == 0 then 1+div(state*counts[i],65536)
       else max(1,min(counts[i],choices[i]));
   end for;

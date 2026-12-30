@@ -109,7 +109,12 @@ pub(super) fn capture(
     picker: Res<Picker>,
     server: Res<AssetServer>,
     roots: Query<(&WorldAssetRoot, Has<Children>)>,
-    tiles: Query<(Entity, &super::view::SceneryTile)>,
+    transitions: Query<(), With<super::view::tiles::Transition>>,
+    tiles: Query<(
+        Entity,
+        &super::view::SceneryTile,
+        Has<super::view::tiles::Pending>,
+    )>,
     camera: Single<(&Projection, &Transform), With<super::SimulationCamera>>,
     mut subjects: Query<(&mut Visibility, &Transform), With<Subject>>,
 ) {
@@ -137,9 +142,16 @@ pub(super) fn capture(
         check.fail("No model files");
         return;
     }
-    let plan = super::view::tiles::plan(world, pose.translation, camera.1, camera.0, tiles.iter());
-    if plan.next.is_some()
-        || !plan.retired.is_empty()
+    let plan = super::view::tiles::plan(
+        world,
+        &default(),
+        [pose.translation; 2],
+        camera.1,
+        camera.0,
+        tiles.iter(),
+    );
+    if !plan.settled()
+        || !transitions.is_empty()
         || roots
             .iter()
             .any(|(r, spawned)| !spawned || !server.is_loaded_with_dependencies(r.0.id()))

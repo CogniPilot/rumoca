@@ -4,6 +4,8 @@ pub const SPECTRUM_SIDE: usize = 32;
 pub const SPECTRUM_CELLS: usize = SPECTRUM_SIDE * SPECTRUM_SIDE;
 
 pub mod beams;
+mod forecast;
+pub use forecast::Forecast;
 mod ephemeris;
 mod inspection;
 pub use inspection::{
@@ -90,11 +92,208 @@ mod sample {
 }
 
 #[allow(dead_code, non_snake_case)]
+mod forecast_clock {
+    include!(concat!(
+        env!("OUT_DIR"),
+        "/crates/rumoca-lab/src/earth/generated/forecast_clock.rs"
+    ));
+}
+
+#[allow(dead_code, non_snake_case)]
 mod forecast_source {
     include!(concat!(
         env!("OUT_DIR"),
         "/crates/rumoca-lab/src/earth/generated/forecast_source.rs"
     ));
+}
+
+crate::projection::scene_projection!(reflection, "reflection_capture");
+crate::projection::scene_projection!(reflection_inputs, "reflection_key");
+crate::projection::scene_projection!(tree, "tree_bend");
+crate::projection::scene_projection!(stand, "tree_range");
+crate::projection::scene_projection!(deposit, "surface_store");
+crate::projection::scene_projection!(season, "season");
+crate::projection::scene_projection!(fixture, "room_source");
+
+crate::projection::scene_projection!(pane, "room_lighting");
+
+/// Project a closed pane's glTF corner into its light gain and room key.
+pub fn room_lighting(anchor: [f32; 3]) -> [f32; 2] {
+    pane::sample(&anchor.map(f64::from), ["gain", "phase"])
+        .expect("CityFinish.RoomLighting")
+        .map(|v| v as f32)
+}
+
+/// Project an ENU glTF room fixture into shader position, radius, radiance and rank.
+pub fn room_source(eye: [f32; 3], source: [f32; 8], sun_up: f32, shelter:f32) -> [f32; 8] {
+    let [x, y, z] = eye;
+    let [e, n, u, radius, intensity, r, g, b] = source;
+    fixture::sample(
+        &[x, y, z, e, n, u, radius, intensity, r, g, b, sun_up, shelter].map(f64::from),
+        ["x", "y", "z", "radius", "red", "green", "blue", "priority"],
+    )
+    .expect("SurfaceDetail.RoomSource")
+    .map(|v| v as f32)
+}
+
+/// The local forecast clock selects the season unless an explicit appearance is requested.
+pub fn landscape_season(
+    weather: &Weather,
+    altitude_datum: f64,
+    winter_snowline: f64,
+    selected: &str,
+) -> [f32; 4] {
+    let choice = crate::actions::Id::Season
+        .widget()
+        .choices
+        .iter()
+        .position(|c| c.value == selected)
+        .unwrap_or_default();
+    let mut input = season::DEFAULT_P;
+    for (name, value) in [
+        ("utc", weather.utc),
+        ("latitude", weather.latitude),
+        ("kelvin", weather.kelvin),
+        ("altitudeDatum", altitude_datum),
+        ("choice", choice as f64),
+        ("winterSnowline", winter_snowline),
+    ] {
+        input[season::p_slot(name).expect("Season input")] = value;
+    }
+    season::sample(&input, ["spring", "autumn", "winter", "snowline"])
+        .expect("Timeline.Season")
+        .map(|v| v as f32)
+}
+
+/// One weather history per scene. Camera motion and tile loading do not restart it.
+#[derive(Default)]
+pub struct SurfaceStore {
+    previous: Option<f64>,
+    retained: [f64; 3],
+}
+
+impl SurfaceStore {
+    pub fn advance(&mut self, seconds: f64, rain: f64, snow: f64) -> [f32; 4] {
+        let [water, pack, dry] = self.retained;
+        let mut input = deposit::DEFAULT_P;
+        for (name, value) in [
+            ("seconds", seconds),
+            ("previous", self.previous.replace(seconds).unwrap_or(-1.)),
+            ("rain", rain),
+            ("snow", snow),
+            ("priorWater", water),
+            ("priorSnow", pack),
+            ("priorDry", dry),
+        ] {
+            input[deposit::p_slot(name).unwrap()] = value;
+        }
+        let [wet, ice, age, impact] =
+            deposit::sample(&input, ["water", "pack", "drySeconds", "impact"])
+                .expect("Timeline.SurfaceStore");
+        self.retained = [wet, ice, age];
+        [wet, ice, impact, seconds].map(|v| v as f32)
+    }
+}
+
+#[test]
+fn seasonal_cover_tracks_hemisphere_and_supports_alpine_overrides() {
+    let january = 1736899200.;
+    let at = |latitude, minimum, season: &str| {
+        let mut weather = Weather::at_site(january, 0., [latitude, 0.], [0.; 2], 0., 0.).unwrap();
+        weather.kelvin = 263.15;
+        landscape_season(&weather, 0., minimum, season)
+    };
+    let north = at(40., 0., "auto");
+    let south = at(-40., 0., "auto");
+    assert!(north[2] > 0.99 && north[3] < 0.);
+    assert!(south[2] < 0.01 && south[3] > 3600.);
+    assert!(at(0., 0., "auto")[3] > 4500.);
+    assert_eq!(at(37.8, 1800., "auto")[3], 1800.);
+    assert!(at(37.8, 1800., "winter")[3] < 0.);
+    let spring = at(40., 0., "spring");
+    let autumn = at(40., 0., "autumn");
+    assert_eq!(&spring[..3], &[1., 0., 0.]);
+    assert_eq!(&autumn[..3], &[0., 1., 0.]);
+    assert!(spring[3] < 2850. && (3000. ..3600.).contains(&autumn[3]));
+    assert_eq!(at(40., 0., "summer"), south);
+    assert_eq!(at(-40., 0., "winter"), north);
+}
+
+#[test]
+fn exposed_surfaces_hold_precipitation_for_twelve_hours_of_simulation_time() {
+    let mut state = SurfaceStore::default();
+    state.advance(0., 0., 0.);
+    let wet = state.advance(60., 18., 0.)[0];
+    assert!(wet > 0.95);
+    assert_eq!(state.advance(60., 0., 0.), [wet, 0., 0., 60.]);
+    assert_eq!(state.advance(60. + 21600., 0., 0.)[0], wet / 2.);
+    assert_eq!(state.advance(60. + 43200., 0., 0.)[0], 0.);
+    assert!(state.advance(0., 0., 2.2)[1] > 0.);
+    assert!(state.advance(120., 0., 2.2)[1] > 0.95);
+    assert_eq!(state.advance(0., 0., 0.), [0.; 4]);
+}
+
+/// Distance margins for renderers that handle ordered crossfades natively.
+pub fn tree_fade() -> std::ops::Range<f32> {
+    static MARGINS: std::sync::OnceLock<std::ops::Range<f32>> = std::sync::OnceLock::new();
+    MARGINS
+        .get_or_init(|| {
+            let [start, end] =
+                stand::sample(&[0.; 6], ["fadeStart", "fadeEnd"]).expect("SurfaceDetail.TreeRange");
+            start as f32..end as f32
+        })
+        .clone()
+}
+
+/// Branch coverage and sway gain relative to the camera, in Y-up metres.
+pub fn tree_range(eye: [f32; 3], root: [f32; 3]) -> (f32, f32) {
+    let [x, y, z] = eye;
+    let [e, u, s] = root;
+    let [near, gain] = stand::sample(&[x, y, z, e, u, s].map(f64::from), ["nearTree", "gain"])
+        .expect("SurfaceDetail.TreeRange");
+    (near as f32, gain as f32)
+}
+
+/// East and south crown displacement per metre above an instanced tree's root.
+pub fn tree_bend(seconds: f32, wind: [f32; 2], root: [f32; 2]) -> [f32; 2] {
+    let [east, north] = wind;
+    let [x, z] = root;
+    tree::sample(
+        &[seconds, east, north, x, z].map(f64::from),
+        ["leanX", "leanZ"],
+    )
+    .expect("SurfaceDetail.TreeBend")
+    .map(|n| n as f32)
+}
+
+/// Cache key for an ENU sun direction, low/middle/high cloud cover, storm strength and visibility.
+pub fn reflection_key(sun: [f32; 3], layers: [f32; 4], range: f32) -> [f64; 8] {
+    let [e, n, u] = sun.map(f64::from);
+    let [low, middle, high, storm] = layers.map(f64::from);
+    reflection_inputs::sample(
+        &[e, n, u, low, middle, high, storm, range.into()],
+        [
+            "east",
+            "north",
+            "up",
+            "lowCover",
+            "middleCover",
+            "highCover",
+            "strength",
+            "visibility",
+        ],
+    )
+    .expect("OceanDome.ReflectionKey")
+}
+
+/// Reuse flag, width and height of the placed Earth sky reflection.
+pub fn reflection_capture(now: f64, last: Option<f64>, storm: f64, unchanged: bool) -> [f64; 3] {
+    let valid = last.is_some() && unchanged;
+    reflection::sample(
+        &[now, last.unwrap_or(now), storm, valid.into()],
+        ["reuse", "width", "height"],
+    )
+    .expect("OceanDome.ReflectionCapture")
 }
 
 /// SI, with positive north/east degrees and water equivalent rates in mm/h.
@@ -105,6 +304,7 @@ pub struct Weather {
     pub longitude: f64,
     pub east: f64,
     pub north: f64,
+    pub kelvin: f64,
     pub rain: f64,
     pub snow: f64,
     pub hail: f64,
@@ -146,14 +346,37 @@ struct LocalSky {
 }
 
 impl Weather {
+    /// UTC epoch for a launch at this solver time and the forecast's sample boundary.
+    pub fn forecast_clock(utc: f64, seconds: f64) -> Option<[f64; 2]> {
+        use forecast_clock as model;
+        let mut p = model::DEFAULT_P;
+        p[model::p_slot("utc")?] = utc;
+        p[model::p_slot("seconds")?] = seconds;
+        let mut y = [0.; model::Y_LEN];
+        model::refresh_algebraics(0., &mut y, &p).ok()?;
+        Some([y[model::y_slot("epoch")?], y[model::y_slot("sampleTime")?]])
+    }
+
     /// Site defaults at a committed simulation instant, before condition overrides.
     pub fn at_site(
+        epoch: f64,
+        seconds: f64,
+        origin: [f64; 2],
+        wind: [f64; 2],
+        cover: f64,
+        visibility: f64,
+    ) -> Option<Self> {
+        Self::at_elevation(epoch, seconds, origin, wind, cover, visibility, 0.)
+    }
+
+    pub fn at_elevation(
         epoch: f64,
         seconds: f64,
         [latitude, longitude]: [f64; 2],
         [east, north]: [f64; 2],
         cover: f64,
         visibility: f64,
+        altitude_datum: f64,
     ) -> Option<Self> {
         use forecast_source as model;
         let mut p = model::DEFAULT_P;
@@ -164,6 +387,7 @@ impl Weather {
             ("siteNorth", north),
             ("siteCover", cover),
             ("siteVisibility", visibility),
+            ("altitudeDatum", altitude_datum),
         ] {
             p[model::p_slot(name)?] = value;
         }
@@ -176,6 +400,7 @@ impl Weather {
             longitude,
             east: value("east")?,
             north: value("north")?,
+            kelvin: value("kelvin")?,
             rain: value("rain")?,
             snow: value("snow")?,
             hail: value("hail")?,

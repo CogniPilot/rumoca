@@ -25,14 +25,30 @@
     ]
   },
   {%- endif %}
+  "limits": [
+    {%- for name, var in flat.variables | items if name[-10:] == ".commandId" %}
+    {%- set prefix = name[:-9] %}
+    {
+      "command": {{ var.binding.Literal.value.String | tojson }},
+      "watch": {{ flat.variables[prefix ~ "watchOutput"].binding.Literal.value.String | tojson }},
+      "maximum": {{ number(flat.variables[prefix ~ "maximum"].binding) }},
+      "warning": {{ flat.variables[prefix ~ "rejectionOutput"].binding.Literal.value.String | tojson }},
+      "on": {{ flat.variables[prefix ~ "switchingOn"].binding.Literal.value.Boolean | tojson }}
+    }{{ "," if not loop.last }}
+    {%- endfor %}
+  ],
   "controls": [
     {%- for name, var in flat.variables | items if name[-8:] == ".gesture" %}
     {%- set prefix = name[:-7] %}
     {
       "name": {{ name[:-8] | tojson }},
-      {%- for field in ["id","label","key","alternate","negativeKey","negativeAlternate","gesture","activeLabel","latch","lowLabel","highLabel"] %}
+      {%- for field in ["id","label","key","alternate","negativeKey","negativeAlternate","gesture","activeLabel","latch","latchLabel","lowLabel","highLabel","initialReadout"] %}
       "{{ field }}": {{ flat.variables[prefix ~ field].binding.Literal.value.String | tojson }},
       {%- endfor %}
+      "requires": {{ flat.variables[prefix ~ "requiresInput"].binding.Literal.value.String | tojson }},
+      "inhibits": {{ flat.variables[prefix ~ "inhibitedBy"].binding.Literal.value.String | tojson }},
+      "feedback": {{ flat.variables[prefix ~ "confirmedBy"].binding.Literal.value.String | tojson }},
+      "parked": {{ flat.variables[prefix ~ "parked"].binding.Literal.value.Boolean | tojson }},
       "limit": {{ number(flat.variables[prefix ~ "limit"].binding) }},
       "gain": {{ number(flat.variables[prefix ~ "gain"].binding) }},
       "neutral": {{ number(flat.variables[prefix ~ "neutral"].binding) }}

@@ -7,6 +7,9 @@ import {linkedVisual} from '../viewer/linked-visual.mjs';
 import * as T from '../viewer/vendor/three.module.mjs';
 import {entityLinks, entityPose, renderPrefix, renderedLayout, scalarOutputs} from '../viewer/render-system.mjs';
 import {renderedScene} from '../viewer/rendered.mjs';
+import {addCatalogEntity} from '../viewer/catalog-view.mjs';
+import {viewMaterials} from '../viewer/material-bindings.mjs';
+import {airframeShadow} from '../viewer/worlds/city/airfield-shadow.mjs';
 import {courseRenderFrame} from '../viewer/regatta-render-system.mjs';
 
 const variables = [
@@ -143,6 +146,65 @@ test('the missing mesh has a forward marker and clips live discs to the declared
   drawn.remove();
 });
 
+test('catalog RDD2 casts from the frame and sharp blades, never from the swept discs', async t => {
+  const base = new URL('../../../modelica/packs/RumPakStd/Entities/Rdd2/', import.meta.url);
+  const metadata = JSON.parse(await readFile(new URL('model.json', base), 'utf8'));
+  const file = metadata.preview.scene;
+  const bytes = await readFile(new URL('Resources/Visualization/' + file, base));
+  const saved = new Map(['self','createImageBitmap'].map(key => [key,globalThis[key]]));
+  t.after(() => {
+    for (const [key,value] of saved) {
+      if (value === undefined) delete globalThis[key];
+      else globalThis[key] = value;
+    }
+  });
+  globalThis.self = globalThis;
+  globalThis.createImageBitmap = async () => ({width:1,height:1});
+  const fetch = globalThis.fetch;
+  t.mock.method(globalThis, 'fetch', (url,options) => String(url).endsWith(file + '.gz')
+    ? new Response(bytes, {headers:{'content-encoding':'gzip'}}) : fetch(url,options));
+  const scene = new T.Scene(), scope = new AbortController();
+  t.after(() => scope.abort());
+  const entity = {...metadata, kind:'Entities', id:'Entities.Rdd2.Plant', resources:[{name:file}]};
+  const {body} = await addCatalogEntity(scene, entity, {}, {positionENU:[0,0,0]}, scope.signal);
+  viewMaterials(T, scene, undefined, scope.signal).apply(scene, true);
+  const frame = body.getObjectByName('RDD2_Airframe');
+  assert.ok(frame.castShadow && frame.receiveShadow);
+  for (const name of entity.visualization.links) {
+    const sharp = body.getObjectByName(name + '_Sharp'), swept = body.getObjectByName(name + '_Swept');
+    assert.ok(sharp.castShadow && sharp.receiveShadow);
+    assert.ok(swept.material.transparent && !swept.castShadow);
+  }
+});
+
+test('linked and replacement meshes keep material shadow roles across the airfield and scene passes', async t => {
+  const scene = new T.Scene(), layout = renderedLayout(variables);
+  const mesh = (userData, props = {}) => new T.Mesh(new T.BoxGeometry(), new T.MeshStandardMaterial({...props,userData}));
+  const body = mesh({castsShadow:false}), gear = mesh({receivesShadow:false});
+  const ghost = mesh({}, {transparent:true, opacity:.3, depthWrite:false});
+  const glass = mesh({castsShadow:true,receivesShadow:false}, {transparent:true,opacity:.6});
+  body.add(ghost,glass);
+  const visual = {body, links:[gear]};
+  const replacement = mesh({}, {alphaTest:.25}), wheel = mesh({castsShadow:false,receivesShadow:false});
+  replacement.add(wheel);
+  const loadMesh = async () => ({body:replacement, poseLinks:[wheel], update() {}});
+  const drawn = renderedScene(scene, layout, {visuals:[() => visual], shadows:true, loadMesh});
+  const roles = mesh => [mesh.castShadow,mesh.receiveShadow];
+  assert.deepEqual(roles(body), [false,true]);
+  assert.deepEqual(roles(gear), [true,false]);
+  assert.deepEqual(roles(glass), [true,false]);
+  assert.equal(ghost.castShadow, false);
+  const scope = new AbortController();
+  t.after(() => scope.abort());
+  airframeShadow(scene, {}, visual, drawn.body(0), scope.signal);
+  assert.deepEqual([body,gear,ghost,glass].map(m => m.layers.isEnabled(8)), [false,true,false,true]);
+  drawn.update(read(layout));
+  await Promise.resolve();
+  assert.equal(drawn.body(0).children[0], replacement);
+  assert.deepEqual(roles(replacement), [true,true]);
+  assert.deepEqual(roles(wheel), [false,false]);
+});
+
 async function defenderAsset() {
   const base = new URL('../../../modelica/packs/RumPakStd/Entities/Defender110/', import.meta.url);
   const {visualization} = JSON.parse(await readFile(new URL('model.json', base), 'utf8'));
@@ -197,6 +259,17 @@ test('a meshId the world computes is read each step; a parameter one comes from 
   drawn.update(values);
   assert.deepEqual(asked, [4], 'entity 1 asks once, at the step that names mesh 4; entity 2 (0) keeps its placeholder');
   assert.equal(renderedLayout(variables).offsets.meshId, -1, 'a parameter meshId is not read');
+});
+
+test('the root Render System stays primary alongside carried and nested entities',()=>{
+  const carried = [{name:'carried.pose',dimensions:[6,7]}, {name:'carried.id',dimensions:[6]}];
+  for (const fields of [[...carried,...variables],[...variables,...carried]]) {
+    const layout = renderedLayout(fields,renderPrefix(fields));
+    assert.equal(layout.prefix,'render');
+    assert.equal(layout.count,2);
+    assert.equal(layout.maxLinks,4);
+    assert.equal(renderedLayout(fields,'carried').count,6);
+  }
 });
 
 test('the one Render System is found by its shape, wherever the world puts it', () => {

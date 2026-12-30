@@ -4,7 +4,7 @@ import {
   style,MapScope,MapBounds,MapFrame,MapMotion,MapScreen,MapSize,MapWorld,
 } from './gui-charts.mjs';
 import widgets, {
-  ChoiceAccess, ChoiceChange, ControlFace, ControlGate, DrawerTransition, InspectionMode, SwitchDisplay, legend,
+  ChoiceAccess, ChoiceChange, ControlFace, controlState, DrawerTransition, InspectionMode, SwitchDisplay, TransmitterStick, legend,
 } from './gui-actions.mjs';
 
 export const section = name => Object.entries(widgets)
@@ -248,7 +248,7 @@ function linkControl(row, a, setLevel, signal) {
   const notice = document.createElement('small');
   notice.className = 'control-owner';
   notice.hidden = true;
-  if (a.requires || a.inhibits) row.append(notice);
+  if (a.requires || a.inhibits || a.feedback != null) row.append(notice);
   if (input?.type === 'range') {
     const ends = a.endpoints ?? [];
     if (face.leftEnd) input.dir = 'rtl';
@@ -275,37 +275,106 @@ function linkControl(row, a, setLevel, signal) {
   return {a, input, buttons, notice, value};
 }
 
-function updateBinding(binding, state, labels) {
+function updateBinding(binding, state, labels, readings) {
   const {a, input, buttons, notice, value} = binding;
   const level = state.get(a.id);
-  const gate = ControlGate({level,hasRequirement:Number(!!a.requires),
-    requiredLevel:state.get(a.requires) ?? 0,inhibitorLevel:state.get(a.inhibits) ?? 0});
-  const blocked = gate.enableRequired ? a.requires : gate.disableInhibitor ? a.inhibits : '';
+  const gate = controlState(a,id => state.get(id),labels,readings?.[a.feedback]);
+  const blocked = !!gate.blocker;
   if (input) {
-    if (input.disabled !== !!blocked) input.disabled = !!blocked;
+    if (input.disabled !== blocked) input.disabled = blocked;
     if (!input.matches(':active') && Number(input.value) !== level) input.value = String(level);
   }
   for (const node of buttons) {
-    if (node.disabled !== !!blocked) node.disabled = !!blocked;
+    if (node.disabled !== blocked) node.disabled = blocked;
   }
-  if (notice.hidden === !!blocked) notice.hidden = !blocked;
-  if (blocked) {
-    const reason = (gate.enableRequired ? legend.enableText : legend.disableText) + ' ' + labels.get(blocked);
-    if (notice.textContent !== reason) notice.textContent = reason;
-  }
+  if (notice.hidden === !!gate.reason) notice.hidden = !gate.reason;
+  if (notice.textContent !== gate.reason) notice.textContent = gate.reason;
   if (a.gesture === 'toggle' && buttons.length) {
     const pressed = String(!!gate.pressed);
     if (buttons[0].getAttribute('aria-pressed') !== pressed) buttons[0].setAttribute('aria-pressed', pressed);
   }
   if (value) {
-    const text = Number.isFinite(level) ? level.toFixed(legend.controlPrecision) + (a.unit === '1' ? '' : ' ' + a.unit) : legend.unavailable;
+    const text = Number.isFinite(level) ? level.toFixed(legend.controlPrecision) + (a.unit && a.unit !== '1' ? ' ' + a.unit : '') : legend.unavailable;
     if (value.value !== text) value.value = text;
   }
 }
 
-export function instrumentPanel(list, dashboard, setLevel, release, signal, mount) {
+function stickFace(parent, label, x, y, setLevel, signal) {
+  const face = document.createElement('div'), thumb = document.createElement('i');
+  face.className = 'stick-face';
+  face.setAttribute('role', 'group');
+  face.setAttribute('aria-label', label);
+  face.append(label, thumb);
+  parent.append(face);
+  const positiveLeft = Number(x.positive_left);
+  let owner;
+  function paint(horizontal, vertical) {
+    const view = TransmitterStick({pointerX:0,pointerY:0,left:0,top:0,width:1,height:1,
+      positiveLeft,horizontal,vertical});
+    thumb.style.left = view.thumbLeft + '%';
+    thumb.style.top = view.thumbTop + '%';
+  }
+  function send(horizontal, vertical) {
+    setLevel(x.id, horizontal);
+    setLevel(y.id, vertical);
+    paint(horizontal, vertical);
+  }
+  function move(event) {
+    if (owner !== event.pointerId) return;
+    const {left, top, width, height} = face.getBoundingClientRect();
+    const stick = TransmitterStick({pointerX:event.clientX,pointerY:event.clientY,
+      left,top,width,height,positiveLeft,horizontal:0,vertical:0});
+    send(stick.commandX, stick.commandY);
+  }
+  function release() {
+    if (owner === undefined) return;
+    const id = owner;
+    owner = undefined;
+    if (face.hasPointerCapture(id)) face.releasePointerCapture(id);
+    send(x.neutral, y.neutral);
+  }
+  face.addEventListener('pointerdown', event => {
+    if (owner !== undefined || event.button !== 0) return;
+    event.preventDefault();
+    face.setPointerCapture(event.pointerId);
+    owner = event.pointerId;
+    move(event);
+  }, {signal});
+  face.addEventListener('pointermove', move, {signal});
+  face.addEventListener('lostpointercapture', event => {
+    if (owner === event.pointerId) release();
+  }, {signal});
+  addEventListener('blur', release, {signal});
+  return (active, state) => {
+    if (!active) release();
+    else if (owner === undefined) paint(state.get(x.id), state.get(y.id));
+  };
+}
+
+export function transmitterPads(parent, dashboard, setLevel, signal, changeKeys) {
+  const layout = dashboard?.transmitter;
+  if (!layout) return;
+  const pads = document.createElement('div');
+  pads.className = 'transmitter-pads';
+  pads.hidden = true;
+  const [lx,ly,rx,ry] = layout.axes.map(id => dashboard.adjustments.find(a => a.id === id));
+  const left = stickFace(pads, layout.labels[0], lx, ly, setLevel, signal);
+  const right = stickFace(pads, layout.labels[1], rx, ry, setLevel, signal);
+  parent.append(pads);
+  signal.addEventListener('abort', () => pads.remove(), {once:true});
+  return state => {
+    const active = state.get(layout.selector) === layout.detent;
+    if (pads.hidden === active) changeKeys(active);
+    pads.hidden = !active;
+    left(active, state);
+    right(active, state);
+  };
+}
+
+export function instrumentPanel(list, dashboard, setLevel, release, signal, mount, changeKeys) {
   if (!dashboard?.adjustments?.length && !dashboard?.gauges?.length) return;
   const groups = new Map(), rows = new Map(), indicators = [], labels = new Map();
+  const pads = dashboard.transmitter && transmitterPads(list.closest('main'), dashboard, setLevel, signal, changeKeys);
   const state = new Map(), counts = new Map();
   function bank(name) {
     if (!groups.has(name)) {
@@ -336,10 +405,11 @@ export function instrumentPanel(list, dashboard, setLevel, release, signal, moun
     bank(gauge.bank).readings.append(cell);
     indicators.push(value);
   }
-  return (values, gauges) => {
+  return (values, gauges, readings) => {
     if (values) {
       dashboard.adjustments.forEach(({id},i) => state.set(id, values[i]));
-      for (const binding of bindings) updateBinding(binding, state, labels);
+      pads?.(state);
+      for (const binding of bindings) updateBinding(binding, state, labels, readings);
     }
     if (!gauges) return;
     indicators.forEach((node,i) => {
@@ -359,6 +429,12 @@ function adjustment(a, face, row, emit, signal) {
     row.firstChild.after(input);
     return input;
   }
+  if (face.slider || a.gesture === 'button') {
+    const value = document.createElement('output');
+    value.setAttribute('aria-label', label);
+    value.setAttribute('aria-live','off');
+    row.append(value);
+  }
   if (!face.slider) return;
   const input = document.createElement('input');
   input.type = 'range';
@@ -369,15 +445,15 @@ function adjustment(a, face, row, emit, signal) {
   input.setAttribute('aria-label', label);
   input.addEventListener('input', () => emit(input.valueAsNumber), {signal});
   if (face.spring) {
-    const reset = () => { input.value = a.neutral; emit(a.neutral); };
+    const reset = event => {
+      if (event.type === 'keyup' && input.matches(':active')) return;
+      input.value = a.neutral;
+      emit(a.neutral);
+    };
     for (const event of ['pointerup','pointercancel','lostpointercapture','keyup','blur']) {
       input.addEventListener(event, reset, {signal});
     }
   }
   row.firstChild.after(input);
-  const value = document.createElement('output');
-  value.setAttribute('aria-label', label);
-  value.setAttribute('aria-live','off');
-  row.append(value);
   return input;
 }

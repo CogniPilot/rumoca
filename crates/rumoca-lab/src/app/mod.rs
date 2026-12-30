@@ -74,7 +74,7 @@ struct View {
     target: Surface,
     window: Arc<Window>,
     display: Display,
-    icon: egui::TextureHandle,
+    icons: [egui::TextureHandle; 2],
     rate: FrameRate,
     #[cfg(any(feature = "local", target_arch = "wasm32"))]
     session: Option<live::Session>,
@@ -98,17 +98,15 @@ impl View {
         };
         #[cfg(not(feature = "gpu"))]
         let target = Surface::cpu(&window)?;
-        let image = image::load_from_memory(include_bytes!("../../../../assets/brand/rumoca.png"))?
-            .thumbnail(96, 96)
-            .to_rgba8();
-        let icon = ctx.load_texture(
-            "Rumoca",
-            egui::ColorImage::from_rgba_unmultiplied(
-                [image.width() as _, image.height() as _],
-                &image,
-            ),
-            egui::TextureOptions::LINEAR,
-        );
+        let icons = [false, true].map(|daylight| {
+            let size = crate::appearance::LAB_ICON_SIZE as usize;
+            let pixels = crate::appearance::lab_icon(daylight);
+            ctx.load_texture(
+                "Rumoca Lab",
+                egui::ColorImage::from_rgba_unmultiplied([size, size], &pixels),
+                egui::TextureOptions::LINEAR,
+            )
+        });
         let input = egui_winit::State::new(
             ctx,
             egui::ViewportId::ROOT,
@@ -122,7 +120,7 @@ impl View {
             input,
             window,
             target,
-            icon,
+            icons,
             rate: FrameRate::default(),
             #[cfg(any(feature = "local", target_arch = "wasm32"))]
             session: None,
@@ -153,7 +151,7 @@ impl View {
         if header_clear {
             let header = rect.min + vec2(22., 32.);
             p.image(
-                self.icon.id(),
+                self.icons[usize::from(settings.theme == "daylight")].id(),
                 Rect::from_center_size(header + vec2(16., 0.), vec2(32., 32.)),
                 Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.)),
                 egui::Color32::WHITE,
@@ -263,7 +261,9 @@ impl App {
         let start = async move {
             let mut view = View::new(window, display).await?;
             #[cfg(any(feature = "local", target_arch = "wasm32"))]
-            { view.session = session; }
+            {
+                view.session = session;
+            }
             view.window.request_redraw();
             view.target.resize(&view.window)?;
             *slot.borrow_mut() = Some(view);
@@ -298,7 +298,9 @@ impl ApplicationHandler for App {
             display.edit();
         }
         #[cfg(any(feature = "local", target_arch = "wasm32"))]
-        if self.session.is_some() { display.draft = None; }
+        if self.session.is_some() {
+            display.draft = None;
+        }
         if let Err(e) = self.start(events, display) {
             eprintln!("Could not open Rumoca Lab: {e}");
             events.exit();
@@ -343,7 +345,9 @@ impl ApplicationHandler for App {
             #[cfg(any(feature = "local", target_arch = "wasm32"))]
             {
                 self.session = view.session;
-                if let Some(session) = &mut self.session { session.display_changed(); }
+                if let Some(session) = &mut self.session {
+                    session.display_changed();
+                }
             }
             let display = view.display;
             drop(guard);
@@ -390,16 +394,25 @@ pub async fn web() -> std::result::Result<(), wasm_bindgen::JsValue> {
         .search()
         .unwrap_or_default();
     let args = web_sys::UrlSearchParams::new_with_str(&search)?;
-    let device = args.get("gui").filter(|s| ["cpu", "gpu", "auto"].contains(&s.as_str()));
+    let device = args
+        .get("gui")
+        .filter(|s| ["cpu", "gpu", "auto"].contains(&s.as_str()));
     let session = match live::web(&args).await {
         Ok(session) => session,
         Err(error) => {
-            if let Some(body) = web_sys::window().and_then(|w| w.document()).and_then(|d| d.body()) {
+            if let Some(body) = web_sys::window()
+                .and_then(|w| w.document())
+                .and_then(|d| d.body())
+            {
                 body.set_text_content(Some(&error));
             }
             return Err(error.into());
         }
     };
-    EventLoop::new().unwrap().spawn_app(App { device, session, ..App::default() });
+    EventLoop::new().unwrap().spawn_app(App {
+        device,
+        session,
+        ..App::default()
+    });
     Ok(())
 }

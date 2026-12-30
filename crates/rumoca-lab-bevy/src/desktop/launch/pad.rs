@@ -17,6 +17,7 @@ use std::collections::BTreeSet;
 #[derive(Default, Resource)]
 pub(super) struct Pad {
     pub controller: super::controller::Sample,
+    pub sticks: [Option<super::transmitter::Capture>; 2],
     capture: bool,
     cockpit: Option<&'static str>,
     over_widget: bool,
@@ -58,7 +59,7 @@ impl Pad {
     }
 
     pub fn active(&self) -> bool {
-        self.capture || !self.fingers.is_empty()
+        self.capture || !self.fingers.is_empty() || self.sticks.iter().any(Option::is_some)
     }
 
     pub fn zoom(&self, delta: f32) -> f32 {
@@ -66,7 +67,19 @@ impl Pad {
     }
 }
 
-pub(super) struct Inputs<'a>(pub Keyboard<'a>, pub &'a Pad);
+pub(super) struct Inputs<'a>(pub Keyboard<'a>, pub &'a mut Pad);
+
+impl Inputs<'_> {
+    /// Vehicle stick pressure and panel controls share the simulation clock.
+    /// Camera triggers and menu buttons continue to use the device poll clock.
+    pub(super) fn advance(&mut self, panel: &rumoca_lab::Panel, elapsed: f64, speed: f64) -> f64 {
+        let dt = elapsed * speed;
+        if dt > 0. {
+            self.1.controller.sticks.sample_for(panel, dt);
+        }
+        dt
+    }
+}
 
 impl Buttons for Inputs<'_> {
     fn held(&self, code: &str) -> bool {
@@ -192,10 +205,35 @@ mod tests {
         );
         pad.fingers.remove(0);
         let keys = ButtonInput::default();
-        let inputs = Inputs(Keyboard(&keys), &pad);
+        let inputs = Inputs(Keyboard(&keys), &mut pad);
         assert!(inputs.held("ShiftLeft"));
         assert!(!inputs.tapped("ShiftLeft"));
         assert!(inputs.tapped("ArrowLeft"));
         assert!(!inputs.held("ArrowUp"));
+    }
+
+    #[test]
+    fn stick_pressure_tracks_simulated_seconds_across_pause_and_speed_changes() {
+        let panel = rumoca_lab::Panel::for_entity("F16").unwrap();
+        let mut pad = Pad::default();
+        let keys = ButtonInput::default();
+        let mut inputs = Inputs(Keyboard(&keys), &mut pad);
+        let mut reference = rumoca_lab::gamepad::Sticks::default();
+        for (raw, speed, dt) in [
+            (-1., 0.25, 0.01),
+            (1., 0., 0.),
+            (0.6, 0., 0.),
+            (0.6, 2., 0.08),
+        ] {
+            inputs.1.controller.sticks.set(&[raw; 4]);
+            reference.set(&[raw; 4]);
+            if dt > 0. {
+                reference.sample(dt);
+            }
+            assert_eq!(inputs.advance(&panel, 0.04, speed), dt);
+            for key in ["PadLeftUp", "PadRightDown", "PadRightLeft", "PadLeftRight"] {
+                assert_eq!(inputs.pressure(key), reference.pressure(key));
+            }
+        }
     }
 }

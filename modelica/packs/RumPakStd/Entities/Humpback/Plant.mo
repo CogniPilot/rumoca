@@ -23,11 +23,11 @@ model Plant "Ten-metre humpback with a hinged caudal peduncle and oscillating hy
   output Real stations[6,3] "Section centre EN and effective displaced near-surface volume";
   output Real blowholeHeight, tailThrust, musclePower, portLift, starboardLift;
   constant Real g=9.81,rho=1025;
-  parameter Real mb(unit="kg")=7550,mt(unit="kg")=950,ib(unit="kg.m2")=56500,it(unit="kg.m2")=920;
+  extends MassProperties;
   parameter Real flukeArea(unit="m2")=3.85,pectoralArea(unit="m2")=1.48;
   parameter Real maxJointTorque(unit="N.m")=270000,burstPower(unit="W")=420000;
   Real rawTorque,shoreTurn,burstTorque,burstPowerLimit;
-  constant Real bx=-2.35, tx=1.30, flukeArm=-1.90;
+  constant Real flukeArm=-1.90;
   constant Real station[6]={-2,-.9,.2,1.3,2.4,3.45};
   constant Real radius[6]={.60,.93,1.06,1.00,.76,.45};
   // Relative slice volumes; their centre of buoyancy is near the torso COM.

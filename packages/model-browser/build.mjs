@@ -1,4 +1,5 @@
 import {generateViews,runCodegen} from '../lab/build-weather-runtime.mjs';
+import {geographicWorld} from '../lab/viewer/catalog-worlds.mjs';
 import { execFileSync } from 'node:child_process';
 import { cpSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { constants, gzipSync } from 'node:zlib';
@@ -130,6 +131,7 @@ function add(pack, kind, dir, parts, entry, metadata) {
   const environment = kind === 'Worlds' ? placementModel(qualified.join('.'), metadata) : undefined;
   const internal = new Set([metadata.matchAsset, ...(metadata.matchAudio ?? []).map(effect=>effect.clip)]);
   items.push({id, key: folder, variants, kind, tags: metadata.tags ?? [], name, description,
+    replaces: metadata.replaces,
     spawnPoints: placementPoints(dir,metadata), preview: metadata.preview, scenarios: metadata.scenarios,
     environment, systems: environment && checkedSystems(sceneIndex,environment),
     notice: metadata.notice, traffic: metadata.traffic,
@@ -203,15 +205,17 @@ if (training) {
 }
 mkdirSync(out, {recursive:true});
 items.sort((a,b) => a.name.localeCompare(b.name, 'en'));
-for (const f of ['index.html','catalog.mjs','training.mjs','configure.mjs','gui-browser.mjs','browser-theme.mjs','library-shell.mjs','style.css','audio.html','audio.mjs']) copyFileSync(join(here,f),join(out,f));
+for (const f of ['index.html','catalog.mjs','training.mjs','configure.mjs','geographic.mjs','earth-globe.mjs','gui-browser.mjs','browser-theme.mjs','library-shell.mjs','style.css','audio.html','audio.mjs']) copyFileSync(join(here,f),join(out,f));
 copyFileSync(catalog,join(out,'training-tasks.json'));
 if (training) {
   const index = join(out,'index.html');
   writeFileSync(index,readFileSync(index,'utf8').replace('<body>', '<body data-training-catalog>'));
 }
-copyFileSync(join(here,'../lab/viewer/gui-launcher.mjs'),join(out,'gui-launcher.mjs'));
+cpSync(join(here,'earth-globe'),join(out,'earth-globe'),{recursive:true});
+for (const file of ['gui-launcher.mjs','catalog-worlds.mjs'])
+  copyFileSync(join(here,'../lab/viewer',file),join(out,file));
 if (!training) cpSync(join(standard,'Resources/Audio'),join(out,'audio'),{recursive:true});
-copyFileSync(join(repo,'assets/brand/rumoca.svg'),join(out,'rumoca.svg'));
+copyFileSync(join(repo,'packages/lab/viewer/rumoca-tab.svg'),join(out,'rumoca.svg'));
 for (const file of ['LICENSE', 'NOTICE']) copyFileSync(join(repo,file), join(out,file+'.txt'));
 // The download is the release's archive, which the release job attaches to the
 // release (ci.yml). The site holds no copy of it. The workspace version is the
@@ -221,8 +225,11 @@ if (!version) throw Error('The workspace states no version');
 writeFileSync(join(out,'release.json'),JSON.stringify({version,
   archive:'https://github.com/CogniPilot/rumoca/releases/download/v'+version+'/rumoca-library-'+version+'.zip',
   standardArchive:'https://github.com/CogniPilot/rumoca/releases/download/v'+version+'/rumoca-standard-'+version+'.zip'}));
-writeFileSync(join(out,'catalog.json'),JSON.stringify(items));
-console.log('Built '+items.length+' catalog entries in '+out);
+// Keep the resources available to the terrain host, which installs its
+// own geographic entry once its scene builder and sessions are ready.
+const standalone = items.filter(item => !geographicWorld(item));
+writeFileSync(join(out,'catalog.json'),JSON.stringify(standalone));
+console.log('Built '+standalone.length+' catalog entries in '+out);
 if (catalogOnly) {
   buildPreviewReference({repo, out, browserSource:here});
 } else {

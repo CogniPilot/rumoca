@@ -49,17 +49,14 @@ package FlowProjection "Position and illuminate body-fixed flows and world-fixed
   end ImpactBounds;
 
   model FlowLight "Cloud key light in the local east, up, south frame"
-    input Real sunE,sunN,sunU,moonE,moonN,moonU,altitude;
-    output Real x,y,z,layerHeight;
+    input Real sunE,sunN,sunU,moonE,moonN,moonU;
+    output Real x,y,z;
   protected
-    Real norm;
     EarthAtmosphere.KeyLight key(sunX=sunE,sunY=sunN,sunZ=sunU,
-      moonX=moonE/norm,moonY=moonN/norm,moonZ=moonU/norm,illumination=moonU);
+      moonX=moonE,moonY=moonN,moonZ=moonU,illumination=moonU);
   equation
-    norm=max(1e-12,sqrt(moonE^2+moonN^2+moonU^2));
     x=key.x;
     y=key.z;
     z=-key.y;
-    layerHeight=altitude*.001;
   end FlowLight;
 end FlowProjection;

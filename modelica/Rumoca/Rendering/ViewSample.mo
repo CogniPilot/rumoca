@@ -8,14 +8,71 @@ package ViewSample "Coordinate, visibility and radiance equations for primary vi
     clipY = 1 - 2*py/height;
   end ScreenPoint;
 
+  model PrimaryRay "Unit direction from the eye to a sample in the same frame"
+    input Real x,y,z,eyeX,eyeY,eyeZ;
+    output Real rayX,rayY,rayZ,forwardCosine "The camera frame looks along negative Z";
+    Real rangeM;
+  protected
+    Real dx,dy,dz,inverse;
+  equation
+    dx = x-eyeX;
+    dy = y-eyeY;
+    dz = z-eyeZ;
+    rangeM = sqrt(dx*dx+dy*dy+dz*dz);
+    inverse = 1/max(1e-12,rangeM);
+    rayX = dx*inverse;
+    rayY = dy*inverse;
+    rayZ = dz*inverse;
+    forwardCosine = -rayZ;
+  end PrimaryRay;
+
+  model ViewportPixel "Map a physical pixel in a subviewport to upper-left Earth frame pixels"
+    input Real x,y,left,top,width,height,frameWidth,frameHeight;
+    output Real px,py,localX,localY,u,v,clipX,clipY;
+  protected
+    ScreenPoint screen(px=localX,py=localY,width=width,height=height);
+  equation
+    localX = x-left;
+    localY = y-top;
+    px = localX*frameWidth/width;
+    py = localY*frameHeight/height;
+    u = localX/width;
+    v = localY/height;
+    clipX = screen.clipX;
+    clipY = screen.clipY;
+  end ViewportPixel;
+
+  model RayLimit "Measure a reversed depth sample along its ray. Clear depth means sky"
+    input Real depth,forwardM,forwardCosine;
+    output Real rangeM,covered;
+  equation
+    covered = noEvent(if depth>0 then 1 else 0);
+    rangeM = noEvent(if covered>0 then forwardM/forwardCosine else -1);
+  end RayLimit;
+
+  model ProjectedDepth "Recover forward distance from the Z and W rows of a reversed clip transform"
+    input Real depth,clipZZ,clipZW,clipWZ,clipWW,viewRayZ,submerged;
+    output Real rangeM,water,occluded;
+  protected
+    Real d,forwardM;
+    RayLimit limit(depth=depth,forwardM=forwardM,forwardCosine=max(0.001,-viewRayZ));
+  equation
+    d = max(1e-9,depth);
+    forwardM = (clipWZ-d*clipWW)/(clipZZ-d*clipZW);
+    rangeM = limit.rangeM;
+    water = noEvent(if submerged>0.5 then 1 else 0);
+    occluded = water*limit.covered;
+  end ProjectedDepth;
+
   model DepthRange "Ray length from reversed perspective depth. Clear depth means sky"
     input Real depth,nearM,farM,forwardCosine;
     output Real rangeM;
   protected
     Real forwardM;
+    RayLimit limit(depth=depth,forwardM=forwardM,forwardCosine=max(1e-6,forwardCosine));
   equation
     forwardM = nearM/(depth + (1 - depth)*nearM/farM);
-    rangeM = noEvent(if depth <= 0 then -1 else forwardM/max(1e-6,forwardCosine));
+    rangeM = limit.rangeM;
   end DepthRange;
 
   model SurfaceDistance "Resolve opaque depth for clipping a translucent volume"
@@ -94,6 +151,84 @@ package ViewSample "Coordinate, visibility and radiance equations for primary vi
     green=g*(1+gain*(0.009*night+day+lampG-1));
     blue=b*(1+gain*(0.014*night+day+lampB-1));
   end SurfaceLight;
+
+  model RayCamera "World ray and stopping criteria for a layered local scene"
+    input Real x,y,z;
+    output Real rayX,rayY,rayZ,farM,layers,opaque,minThrough;
+  protected
+    PrimaryRay ray(x=x,y=y,z=z,eyeX=0,eyeY=0,eyeZ=0);
+  equation
+    rayX=ray.rayX;
+    rayY=ray.rayY;
+    rayZ=ray.rayZ;
+    farM=22000;
+    layers=8;
+    opaque=0.996;
+    minThrough=0.01;
+  end RayCamera;
+
+  model RayContact "Orient the hit face and spawn the shadow and reflection rays"
+    input Real ox,oy,oz,dx,dy,dz,distanceM,travelM,nx,ny,nz,sunX,sunY,sunZ;
+    output Real x,y,z,normalX,normalY,normalZ,shadowX,shadowY,shadowZ,shadowLimit;
+    output Real cosine,reflectX,reflectY,reflectZ,rangeM;
+  protected
+    RasterMaterial.FaceOrientation face(rasterFront=noEvent(if nx*dx+ny*dy+nz*dz>0 then 0 else 1),
+      winding=1,side=0,nx=nx,ny=ny,nz=nz,x=x,y=y,z=z,bias=max(0.001,distanceM*0.00002));
+  equation
+    x=ox+distanceM*dx;
+    y=oy+distanceM*dy;
+    z=oz+distanceM*dz;
+    normalX=face.normalX;
+    normalY=face.normalY;
+    normalZ=face.normalZ;
+    shadowX=face.shadowX;
+    shadowY=face.shadowY;
+    shadowZ=face.shadowZ;
+    shadowLimit=noEvent(if normalX*sunX+normalY*sunY+normalZ*sunZ>0 then 600 else 0);
+    cosine=-(normalX*dx+normalY*dy+normalZ*dz);
+    reflectX=dx+2*cosine*normalX;
+    reflectY=dy+2*cosine*normalY;
+    reflectZ=dz+2*cosine*normalZ;
+    rangeM=travelM+distanceM;
+  end RayContact;
+
+  model RayAdvance "Continue beyond a transparent layer while preserving camera distance"
+    input Real ox,oy,oz,dx,dy,dz,distanceM,travelM;
+    output Real nextX,nextY,nextZ,nextM;
+  protected
+    Real advance;
+  equation
+    advance=distanceM+max(0.0005,distanceM*1e-6);
+    nextX=ox+advance*dx;
+    nextY=oy+advance*dy;
+    nextZ=oz+advance*dz;
+    nextM=travelM+advance;
+  end RayAdvance;
+
+  model RayLight "Glass, scene lights and the distant sky at a ray contact"
+    input Real r,g,b,opacity,cutoff,cosine,reflectedR,reflectedG,reflectedB;
+    input Real placed,emission,sunUp,moon,lampR,lampG,lampB,distanceM,farM,skyR,skyG,skyB;
+    input Real haze,fill,submerged,opaque;
+    output Real red,green,blue,alpha;
+  protected
+    Real cr,cg,cb;
+    WindowLight glass(cosine=cosine,r=r,g=g,b=b,opacity=opacity,
+      skyR=reflectedR,skyG=reflectedG,skyB=reflectedB);
+    SurfaceLight lit(r=cr,g=cg,b=cb,emission=emission,sunUp=sunUp,moon=moon,
+      lampR=lampR,lampG=lampG,lampB=lampB);
+    ScenePixel air(litRed=lit.red,litGreen=lit.green,litBlue=lit.blue,
+      glowRed=0,glowGreen=0,glowBlue=0,waterPath=0,fill=fill,
+      haze=noEvent(if submerged>0.5 or alpha<opaque then haze else 0));
+    SurfaceDetail.Ramp fade(value=distanceM,lower=2000,upper=farM);
+  equation
+    cr=noEvent(if cutoff<0 then glass.red else r);
+    cg=noEvent(if cutoff<0 then glass.green else g);
+    cb=noEvent(if cutoff<0 then glass.blue else b);
+    alpha=noEvent(if cutoff<0 then glass.alpha else 1);
+    red=noEvent(if placed>0.5 then air.red else cr+fade.fraction*(skyR-cr));
+    green=noEvent(if placed>0.5 then air.green else cg+fade.fraction*(skyG-cg));
+    blue=noEvent(if placed>0.5 then air.blue else cb+fade.fraction*(skyB-cb));
+  end RayLight;
 
   model RayLayer "Front-to-back accumulation through partly transparent surfaces"
     input Real frontR,frontG,frontB,through,r,g,b,opacity;

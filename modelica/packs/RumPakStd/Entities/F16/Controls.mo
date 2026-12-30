@@ -13,7 +13,8 @@ model Controls "Flight commands and readouts for the F-16"
   parameter Control roll(bank="Flight", lowLabel="Right", highLabel="Left", alternate="PadRightLeft", negativeAlternate="PadRightRight", id="aileronCommand", label="Bank left or right", gesture="axis", key="ArrowLeft", negativeKey="ArrowRight",positiveLeft=true, displayUnit="deg", gain=10);
   parameter Control pitch(bank="Flight", lowLabel="Up", highLabel="Down", alternate="PadRightUp", negativeAlternate="PadRightDown", id="elevatorCommand", label="Pitch down or up", gesture="axis", key="ArrowUp", negativeKey="ArrowDown", displayUnit="deg", gain=8, neutral=-0.7588);
   parameter Control yaw(bank="Flight", lowLabel="Right", highLabel="Left", alternate="PadLeftLeft", negativeAlternate="PadLeftRight", id="rudderCommand", label="Rudder left or right", gesture="axis", key="KeyA", negativeKey="KeyD",positiveLeft=true, displayUnit="deg", gain=8);
-  parameter Control alternateFlaps(bank="Airframe", id="flapCommand", label="Alternate flaps", activeLabel="Alternate flaps (F)", key="KeyF");
+  parameter Control alternateFlaps(bank="Airframe", id="flapCommand", label="Alternate flaps", activeLabel="Alternate flaps (F)", key="KeyF",
+    lowLabel="Flaps auto", highLabel="ALT FLAPS EXT");
   parameter Rumoca.GUI.CommandLimit canopyLimit(commandId="canopyCommand",
     watchOutput="calibratedAirspeed",maximum=36.01111111111111,rejectionOutput="overSpeedAlert");
   parameter Rumoca.GUI.CommandLimit gearLimit(commandId="gearCommand",
@@ -22,23 +23,28 @@ model Controls "Flight commands and readouts for the F-16"
     watchOutput="mach",maximum=0.65,rejectionOutput="overSpeedAlert");
   parameter Rumoca.GUI.CommandLimit weightOnWheels(commandId="gearCommand",
     switchingOn=false,watchOutput="wheelLoad",maximum=4000);
-  parameter Control gear(bank="Airframe", alternate="PadY", id="gearCommand", label="Landing gear", activeLabel="Gear down (G)", key="KeyG", neutral=1, initialReadout="landingGearExtension");
+  parameter Control gear(bank="Airframe", alternate="PadY", id="gearCommand", label="Landing gear", activeLabel="Gear down (G)", key="KeyG", neutral=1, initialReadout="landingGearExtension",
+    lowLabel="up", highLabel="down");
   parameter Control canopy(bank="Airframe", alternate="PadX", id="canopyCommand", label="Canopy", key="KeyC");
-  parameter Control brakes(bank="Airframe", alternate="PadA", id="brakeCommand", label="Wheel brakes", activeLabel="Brakes (B)", gesture="hold", key="Space", latch="KeyB", padLatch="PadB", parked=true, initialReadout="launchParked");
+  parameter Control brakes(bank="Airframe", alternate="PadA", id="brakeCommand", label="Wheel brakes", activeLabel="Brakes (B)", gesture="hold", key="Space", latch="KeyB", padLatch="PadB", parked=true, initialReadout="launchParked",
+    latchLabel="Parking brake", lowLabel="Set parking brake", highLabel="Release parking brake");
   parameter Control speedBrakes(bank="Airframe", alternate="PadA", id="speedBrakeCommand", label="Speed brakes", activeLabel="Speed brakes", gesture="hold", key="Space");
-  parameter Control stability(bank="Autopilot", id="sasCommand", label="Stability augmentation", key="KeyX", neutral=1);
-  parameter Control hold(bank="Autopilot", id="autopilotCommand", label="Heading and altitude hold", key="KeyK", requiresInput="sasCommand");
+  parameter Control stability(bank="Autopilot", id="sasCommand", label="Stability augmentation", key="KeyX", neutral=1,
+    lowLabel="Off", highLabel="SAS");
+  parameter Control hold(bank="Autopilot", id="autopilotCommand", label="Heading and altitude hold", key="KeyK",
+    requiresInput="sasCommand", confirmedBy="autopilotEngaged");
   parameter Control headingHold(bank="Autopilot", id="headingHoldCommand", optional=true, label="Heading hold", key="KeyJ",
-    requiresInput="sasCommand", inhibitedBy="autopilotCommand");
+    requiresInput="sasCommand", inhibitedBy="autopilotCommand", confirmedBy="headingHoldActive");
   parameter Control altitudeHold(bank="Autopilot", id="altitudeHoldCommand", optional=true, label="Altitude hold", key="KeyY",
-    requiresInput="sasCommand", inhibitedBy="autopilotCommand");
+    requiresInput="sasCommand", inhibitedBy="autopilotCommand", confirmedBy="altitudeHoldActive");
   parameter Control tower(bank="Systems", alternate="PadUp", id="towerRequest", optional=true, label="Contact Lafayette Tower", gesture="count", key="KeyT");
   parameter Control lights(bank="Systems", id="exteriorLightCommand", label="Exterior lights", key="KeyL", neutral=1);
   parameter Control navigation(bank="Systems", id="positionLightCommand", label="Navigation lights", key="KeyN", neutral=1);
   parameter Control strobes(bank="Systems", id="strobeCommand", label="Strobe lights", key="KeyZ", neutral=1);
   parameter Control recognition(bank="Systems", id="recognitionCommand", label="Recognition lights", key="KeyU", neutral=1);
   parameter Control fuelLoad(bank="Airframe", id="fuelServiceRequest", optional=true, label="Fuel 50/100% (parked, engine off)", gesture="count", key="KeyO");
-  parameter Control engine(bank="Flight", alternate="PadLeftStick", id="engineCutoffCommand", label="Engine cutoff", activeLabel="Engine off (E)", key="KeyE", parked=true, initialReadout="launchParked");
+  parameter Control engine(bank="Flight", alternate="PadLeftStick", id="engineCutoffCommand", label="Engine cutoff", activeLabel="Engine off (E)", key="KeyE", parked=true, initialReadout="launchParked",
+    lowLabel="Stop engine", highLabel="Start engine");
   parameter Control pitchTrim(bank="Trim", alternate="PadRightUp", negativeAlternate="PadRightDown", id="elevatorTrim", label="Pitch trim", lowLabel="Up", highLabel="Down", gesture="trim", key="ArrowUp", negativeKey="ArrowDown", displayUnit="deg", gain=0.1, limit=5);
   parameter Control rollTrim(bank="Trim", alternate="PadRightLeft", negativeAlternate="PadRightRight", id="aileronTrim", label="Roll trim", lowLabel="Right", highLabel="Left", gesture="trim", key="ArrowLeft", negativeKey="ArrowRight",positiveLeft=true, displayUnit="deg", gain=0.1, limit=5);
   parameter Control yawTrim(bank="Trim", id="rudderTrim", label="Yaw trim", lowLabel="Right", highLabel="Left", gesture="trim", key="KeyA", negativeKey="KeyD",positiveLeft=true, displayUnit="deg", gain=0.1, limit=5);
@@ -150,11 +156,11 @@ model Controls "Flight commands and readouts for the F-16"
   parameter Rumoca.Audio.Emitter windNoise(clip="modelica://RumPakStd/Resources/Audio/Effects/airspeed.opus", drive="airspeed", muteAfter="crashTime",
     referenceDistance=35, maxDistance=170,
     curve=[0, 0.65, 0; 35, 0.75, 0.06; 120, 1, 0.22; 230, 1.2, 0.39; 420, 1.5, 0.63]);
-  parameter Rumoca.Audio.Emitter pump(clip="modelica://RumPakStd/Resources/Audio/Effects/gear-pump.wav", drive="gearMotion",
+  parameter Rumoca.Audio.Emitter pump(clip="modelica://RumPakStd/Resources/Audio/Effects/gear-pump.opus", drive="gearMotion",
     muteAfter="crashTime", referenceDistance=13, maxDistance=90, curve=[0, 0.65, 0; 0.2, 0.74, 0.09; 1, 1, 0.31]);
-  parameter Rumoca.Audio.Emitter lock(clip="modelica://RumPakStd/Resources/Audio/Effects/gear-lock.wav", drive="gearLocked",
+  parameter Rumoca.Audio.Emitter lock(clip="modelica://RumPakStd/Resources/Audio/Effects/gear-lock.opus", drive="gearLocked",
     mode="rising", muteAfter="crashTime", referenceDistance=15, maxDistance=100, curve=[0, 1, 0.73]);
-  parameter Rumoca.Audio.Emitter impact(clip="modelica://RumPakStd/Resources/Audio/Effects/impact.wav", drive="crashTime", mode="once",
+  parameter Rumoca.Audio.Emitter impact(clip="modelica://RumPakStd/Resources/Audio/Effects/impact.opus", drive="crashTime", mode="once",
     muteAfter="ditchTime", referenceDistance=75, maxDistance=950, curve=[0, 1, 0.94]);
   parameter Rumoca.Audio.Emitter voiceCheck(clip="modelica://RumPakStd/Resources/Audio/Effects/alert-flight-control.opus",
     drive="jetIntensity", mode="rising", voice=true, muteAfter="crashTime", curve=[0, 1, 0.8]);

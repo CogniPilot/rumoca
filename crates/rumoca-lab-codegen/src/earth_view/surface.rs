@@ -13,16 +13,17 @@ const PROBES: &[&str] = &[
     "LocalAxes",
     "HarborGain",
     "Exposure",
-    "SurfaceLevel",
     "WindMode",
     "WaveDetail",
     "Lift",
 ];
 const GRID: &[&str] = &[
     "SwimmerTap",
+    "SwimmerSample",
     "FinTrace",
-    "BowMargin",
-    "Slope",
+    "BowFoamTap",
+    "BowCoverage",
+    "SurfaceGradient",
     "Precipitation",
     "Streak",
     "CloudLight",
@@ -35,56 +36,73 @@ const FOAM: &[&str] = &[
     "GroupDetail",
     "GroupCrossing",
     "HistorySpread",
-    "FilmTexel",
-    "Sheet",
-    "Packet",
+    "ModePhase",
+    "ContactWindow",
+    "ContactFilm",
+    "PacketAt",
     "Compression",
+    "CrestWindow",
+    "CrestCurvature",
     "Spill",
-    "Advection",
+    "HistoryUV",
+    "HistoryWindow",
     "Persistence",
-    "Deposit",
-    "Coverage",
-    "Gradient",
+    "EntryDeposit",
+    "FilmPixel",
 ];
 
 const OPTICS: &[&str] = &[
-    "MeshWeight",
     "BreakerTilt",
     "WindStreak",
+    "WrinkleTap",
     "RippleSlope",
+    "FoamTravel",
+    "FoamSwirl",
     "CapWindow",
     "CapSample",
     "CrossChop",
+    "CrossTap",
     "RollingFace",
     "SkyProbe",
+    "SkyLevel",
     "SkyReturn",
     "SunShadow",
     "Horizon",
     "Wind",
     "Scattering",
-    "Transmission",
+    "CaptureDepth",
+    "CaptureRay",
+    "CaptureClip",
+    "MirrorPoint",
+    "MirrorTap",
+    "MirrorFootprint",
+    "MirrorReturn",
+    "CaptureAxis",
+    "CaptureLine",
+    "CaptureRange",
+    "TransmissionTap",
+    "RefractionBend",
+    "TransmissionSpread",
+    "WetSample",
+    "CaptureBlend",
     "MirrorProbe",
     "MirrorHit",
     "MirrorCoverage",
-    "MirrorFilter",
     "TransmissionSample",
-    "TransmissionKernel",
     "AirRay",
     "DrySurface",
     "BubbleLayer",
     "BottomPaths",
     "RefractionPath",
-    "WetEdge",
-    "RefractionSlope",
     "RefractionHit",
-    "Refill",
+    "RefillRequest",
     "LampGlare",
     "Port",
     "WhalerEdge",
     "WhalerEnvelope",
     "WhalerMask",
-    "TransmissionBlur",
     "NearBody",
+    "AerationTap",
     "Aeration",
     "UnderSurface",
     "Facets",
@@ -94,6 +112,15 @@ const OPTICS: &[&str] = &[
     "ViewFog",
 ];
 const FILM: &[&str] = &[
+    "SternWindow",
+    "SternGrain",
+    "CrestCurl",
+    "CrestLace",
+    "ResidueGrain",
+    "BowDrift",
+    "BowShear",
+    "TrailGrain",
+    "PierOpacity",
     "CrestSample",
     "ShoreWash",
     "PierWash",
@@ -118,37 +145,36 @@ pub(super) fn generate(session: &mut Session, outputs: &Outputs, out: &mut Strin
     let mut stages = minijinja::Environment::new();
     stages.set_undefined_behavior(minijinja::UndefinedBehavior::Strict);
     out.push_str("export const oceanProbe = {\n");
-    for &name in PROBES {
-        let class = format!("Rumoca.Rendering.OceanMesh.{name}");
-        let (plan, inputs, fields) = material(session, &class, path)?;
-        super::probe_method(out, &class, name, &plan, &inputs, &fields)?;
-        stages.add_global(
-            name,
-            materials::emit(&plan, &format!("bay{name}"), &inputs, &fields, false)?,
-        );
-    }
-    for name in ["ShortPhase", "Encode", "Decode"] {
+    for name in ["ShortPhase", "Encode", "Decode", "PackedSample"] {
         let class = format!("Rumoca.Rendering.SeaSample.{name}");
         let (plan, inputs, fields) = material(session, &class, path)?;
         super::probe_method(out, &class, name, &plan, &inputs, &fields)?;
     }
-    out.push_str("};\n");
-    for (package, models) in [
-        ("SeaSample", ["Spectrum", "Tile"].as_slice()),
-        ("OceanMesh", GRID),
-        ("Whitecap", FOAM),
-        ("OceanFinish", OPTICS),
-        ("SeaFilm", FILM),
+    for (package, models, probe) in [
+        ("OceanMesh", PROBES, true),
+        ("WaterQuery", &["PeriodicCell"], true),
+        (
+            "SeaSample",
+            &["VesselPatch", "GridElevations", "HarborWave"],
+            true,
+        ),
+        ("SeaSample", &["Spectrum", "Tile"], false),
+        ("OceanMesh", GRID, false),
+        ("Whitecap", FOAM, false),
+        ("OceanFinish", &["MeshWeight"], false),
+        ("OceanFinish", OPTICS, false),
+        ("SeaFilm", FILM, false),
     ] {
         for &name in models {
             let class = format!("Rumoca.Rendering.{package}.{name}");
             let (plan, inputs, fields) = material(session, &class, path)?;
+            if probe {
+                super::probe_method(out, &class, name, &plan, &inputs, &fields)?;
+            }
             let code = materials::emit(&plan, &format!("bay{name}"), &inputs, &fields, false)?;
-            stages.add_global(name, code);
+            rumoca_adapter_threejs::bind_ocean_kernel(&mut stages, name, &inputs, &fields, code)?;
         }
     }
-    let grid = rumoca_adapter_threejs::OCEAN_GRID;
-    out.push_str(&stages.render_str(grid, ())?);
-    out.push_str(&stages.render_str(rumoca_adapter_threejs::OCEAN_FINISH, ())?);
-    Ok(())
+    out.push_str("};\n");
+    rumoca_adapter_threejs::ocean_stages(&stages, out, OPTICS, FILM)
 }

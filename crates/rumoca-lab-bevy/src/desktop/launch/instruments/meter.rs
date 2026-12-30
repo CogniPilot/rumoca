@@ -20,6 +20,7 @@ pub struct Meter {
     sample: Instant,
     last_time: f64,
     advanced: f64,
+    pub(super) fps: Option<f64>,
     pub status: String,
     pub pinned: Option<String>,
     pub lanes: [Summary; 2],
@@ -42,6 +43,7 @@ impl Default for Meter {
             sample: now,
             last_time: 0.,
             advanced: 0.,
+            fps: None,
             status: default(),
             pinned: None,
             lanes: default(),
@@ -84,6 +86,7 @@ impl Meter {
             online: 0.,
         }
         .project();
+        self.fps = Some(rates.fps);
         self.status = format!(
             "{:.1} {}   |   {:.1} {}   |   {:.2}{}",
             rates.fps, TIMELINE.fps, rates.updates, TIMELINE.new_states, rates.pace, TIMELINE.pace
@@ -175,6 +178,7 @@ mod tests {
             let t = f64::from(i / 5) / 8.;
             meter.cadence(start + Duration::from_millis(u64::from(i) * 25), t);
         }
+        assert_eq!(super::super::fps_label(meter.fps), "40 FPS");
         assert_eq!(
             meter.status,
             "40.0 FPS   |   8.0 new states/s   |   1.00× real time"

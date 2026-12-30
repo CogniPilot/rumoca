@@ -5,15 +5,60 @@ use wasm_bindgen::prelude::*;
 
 #[allow(dead_code, non_snake_case, unused_variables)]
 mod stick {
-    include!(concat!(env!("OUT_DIR"), "/crates/rumoca-lab/src/actions/generated/stick.rs"));
+    include!(concat!(
+        env!("OUT_DIR"),
+        "/crates/rumoca-lab/src/actions/generated/stick.rs"
+    ));
 }
 #[allow(dead_code, non_snake_case, unused_variables)]
 mod controller {
-    include!(concat!(env!("OUT_DIR"), "/crates/rumoca-lab/src/actions/generated/controller.rs"));
+    include!(concat!(
+        env!("OUT_DIR"),
+        "/crates/rumoca-lab/src/actions/generated/controller.rs"
+    ));
 }
 
 /// Display names used by the control legend on both hosts.
 pub use crate::actions::pad_label as label;
+
+#[derive(Clone, Copy, serde::Serialize)]
+pub struct Transmitter {
+    pub selector: &'static str,
+    pub detent: usize,
+    pub axes: [&'static str; 4],
+    pub positive: [&'static str; 4],
+    pub negative: [&'static str; 4],
+    pub labels: [&'static str; 2],
+}
+
+impl crate::Panel {
+    /// Session shortcuts yield only to commands present on this connected entity.
+    pub fn button_bindings(&self) -> [&'static str; 14] {
+        let mut bindings = LEGEND.buttons;
+        for (button, code) in bindings.iter_mut().zip(LEGEND.overrides) {
+            if !code.is_empty() && self.controls.iter().any(|c| c.alternate.0 == code) {
+                *button = code;
+            }
+        }
+        bindings
+    }
+
+    pub fn transmitter(&self) -> Option<Transmitter> {
+        self.transmitter.filter(|t| {
+            self.controls
+                .iter()
+                .any(|c| c.id == t.selector && c.options.len() > t.detent)
+        })
+    }
+
+    pub fn active_transmitter(&self) -> Option<Transmitter> {
+        self.transmitter().filter(|t| {
+            self.controls
+                .iter()
+                .any(|c| c.id == t.selector && c.value == t.detent as f64)
+        })
+    }
+}
 
 #[derive(Debug, Clone, Default)]
 pub struct Sticks {
@@ -21,10 +66,10 @@ pub struct Sticks {
     axes: [f64; 4],
 }
 
-fn response(axis: usize, raw: f32, prior: f64, dt: f64) -> [f64; 2] {
+fn response(axis: usize, raw: f32, prior: f64, dt: f64, transmitter: bool) -> [f64; 2] {
     let mut y = [0.; stick::Y_LEN];
     let value = if raw.is_finite() { f64::from(raw) } else { 0. };
-    let p = [(axis + 1) as f64, value, prior, dt];
+    let p = [(axis + 1) as f64, value, prior, dt, f64::from(transmitter)];
     stick::refresh_algebraics(0., &mut y, &p).expect("Session.Stick bindings");
     ["demand", "pressure"].map(|name| y[stick::y_slot(name).unwrap()])
 }
@@ -43,8 +88,18 @@ impl Sticks {
     }
 
     pub fn sample(&mut self, dt: f64) {
+        self.advance(dt, false);
+    }
+
+    /// The transmitter layout changes the keyboard in one detent. Physical
+    /// sticks remain the same four channels across all selector detents.
+    pub fn sample_for(&mut self, panel: &crate::Panel, dt: f64) {
+        self.advance(dt, panel.transmitter().is_some());
+    }
+
+    fn advance(&mut self, dt: f64, transmitter: bool) {
         for (i, axis) in self.axes.iter_mut().enumerate() {
-            *axis = response(i, self.raw[i], *axis, dt)[1];
+            *axis = response(i, self.raw[i], *axis, dt, transmitter)[1];
         }
     }
     pub fn pressure(&self, code: &str) -> f64 {
@@ -114,7 +169,7 @@ impl SessionController {
             && axes
                 .iter()
                 .enumerate()
-                .any(|(i, &x)| response(i, x, 0., 0.)[0] != 0.);
+                .any(|(i, &x)| response(i, x, 0., 0., false)[0] != 0.);
         let trim = LEGEND
             .buttons
             .iter()
@@ -156,6 +211,85 @@ impl SessionController {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rdd2_switches_to_two_sticks_without_losing_live_roll_or_pitch() {
+        struct Pilot<'a>(&'a [&'a str], Sticks);
+        impl crate::Buttons for Pilot<'_> {
+            fn tapped(&self, key: &str) -> bool {
+                self.0.contains(&key)
+            }
+            fn held(&self, _: &str) -> bool {
+                false
+            }
+            fn pressure(&self, code: &str) -> f64 {
+                self.1.pressure(code)
+            }
+        }
+        let mut panel = crate::Panel::for_entity("Rdd2").unwrap();
+        let mut sample = |codes: &[&str], axes: [f32; 4]| {
+            let mut sticks = Sticks::default();
+            sticks.set(&axes);
+            sticks.sample_for(&panel, 0.04);
+            panel.update(&Pilot(codes, sticks), 0.04);
+            let inputs = panel.inputs();
+            ["arm", "flightMode", "climb", "yaw", "right", "forward"]
+                .map(|id| inputs.iter().find(|(name, _)| name == id).unwrap().1)
+        };
+        assert_eq!(
+            sample(&["PadStart", "KeyW"], [0.; 4]),
+            [1., 0., 0., 0., 0., 0.5]
+        );
+        assert_eq!(
+            sample(&["PadDown"], [-1., -1., 1., -1.]),
+            [1., 2., 1., 1., 1., 1.]
+        );
+        assert_eq!(
+            sample(&["KeyW", "KeyA", "ArrowRight", "ArrowUp"], [0.; 4]),
+            [1., 2., 0.5, 0.5, 0.5, 0.5]
+        );
+        assert_eq!(sample(&["KeyR", "KeyE"], [0.; 4]), [1., 2., 0., 0., 0., 0.]);
+        assert_eq!(
+            sample(&["PadUp", "KeyR", "KeyQ"], [0.; 4]),
+            [1., 0., 0.5, 0., -0.5, 0.]
+        );
+        assert_eq!(
+            sample(&["PadUp", "KeyF", "KeyS"], [0.; 4]),
+            [1., 1., -0.5, 0., 0., -0.5]
+        );
+        assert_eq!(sample(&["PadStart"], [1.; 4]), [0., 1., 0., 0., 0., 0.]);
+    }
+
+    #[test]
+    fn stick_face_projects_commands_and_the_applied_thumb_position() {
+        let sample = |left| {
+            crate::actions::transmitter_stick([110., 20.], [10., 20., 100., 100.], left, [1., -1.])
+        };
+        let [x, y, u, v] = sample(true);
+        assert_eq!(x, -y);
+        assert!((x.hypot(y) - 1.).abs() < 1e-12);
+        assert_eq!([u, v], [10., 90.]);
+        assert_eq!(sample(false), [-x, y, 90., 90.]);
+    }
+
+    #[test]
+    fn transmitter_tracks_reversal_and_release_on_the_first_active_sample() {
+        let panel = crate::Panel::for_entity("Rdd2").unwrap();
+        let mut sticks = Sticks::default();
+        for dt in [0.0025, 0.01, 0.04] {
+            sticks.set(&[1.; 4]);
+            sticks.sample_for(&panel, dt);
+            assert_eq!(sticks.axes, [1.; 4]);
+            sticks.set(&[-1.; 4]);
+            sticks.sample_for(&panel, 0.);
+            assert_eq!(sticks.axes, [1.; 4]);
+            sticks.sample_for(&panel, dt);
+            assert_eq!(sticks.axes, [-1.; 4]);
+            sticks.set(&[0.09, -0.11, 0.05, -0.05]);
+            sticks.sample_for(&panel, dt);
+            assert_eq!(sticks.axes, [0.; 4]);
+        }
+    }
 
     #[test]
     fn captured_actuators_rearm_only_after_neutral() {

@@ -1,3 +1,5 @@
+import {entityViews} from './generated/scene-projections.mjs';
+import {swimmers,actorKinds,swimmerKinds} from './swimmer-bindings.mjs';
 import {harborBed,starts as harborStarts,sailingStart,startGate,windBearing,islandViews,islandMount,
   fixedSpawnPoints,entryPose,islandPad,committeePad,islandWalk} from './harbor-sites.mjs';
 import actions,{AxisCommand,BoatHelm,BoatReadout,oceanLegend,OceanFrame,OceanWindow,ShaftLever,StickDemand,TimingBatch,timeline,waterEffects} from './gui-actions.mjs';
@@ -1459,7 +1461,7 @@ async function run(saved=readReset(),carried){
     }
     for(const [id,{kind}] of remote.npc.animals){
       const position=visitors.cameraSubject(id)?.position;
-      if(position)record(id,2,position.x,position.y,position.z,kind==='whale'?3.2:kind==='manta'?2.75:kind==='diver'?.75:1.6,kind==='whale'?25000:kind==='manta'?420:kind==='diver'?90:870);
+      if(position)record(id,2,position.x,position.y,position.z,entityViews[kind]?.settings.impactRadius??(kind==='manta'?2.75:.75),entityViews[kind]?.settings.impactMass??(kind==='manta'?420:90));
     }
     for(const [i] of remote.npc.habitat.gulls.entries()){
       const id='gull-'+(i+1),position=visitors.cameraSubject(id)?.position;
@@ -1985,7 +1987,7 @@ async function run(saved=readReset(),carried){
     const windGradient=[dUde,gradientSample.x-gullWind.x,dVde,gradientSample.y-gullWind.y];
     return {wind,windGradient,gust:[gullWind.x-wind[0],gullWind.y-wind[1]],seaLevel,waterSlope};
   }
-  const whaleDirection=new T.Vector3(),listenerRight=new T.Vector3();
+  const callDirection=new T.Vector3(),listenerRight=new T.Vector3();
   const impactDrops=waterStreaks(T,scene,'Wave impact spray',3072,true,{sunDir:ocean.U.sunDir,storm:ocean.U.storm});
   cleanup(()=>impactDrops.dispose());
   const presentEntries=waveEntries(camera,audio,ocean.U,impactDrops);
@@ -2319,7 +2321,7 @@ async function run(saved=readReset(),carried){
   let running=true,manual=true;
   microduck?.startClock();
   const defaultDistance=motor?11.5:cat?14:5.7;
-  const wildlifeDefaults={microduck:{angle:-1.1,tilt:.37,distance:.86},agibot:{angle:-.9,tilt:.38,distance:4.15},diver:{angle:-.8,tilt:.12,distance:3.1},manta:{angle:.35,tilt:.14,distance:7.8},gull:{angle:-1,tilt:.36,distance:3.3},whale:{angle:-1.15,tilt:.20,distance:14},shark:{angle:-1.15,tilt:.12,distance:6}};
+  const wildlifeDefaults={microduck:{angle:-1.1,tilt:.37,distance:.86},agibot:{angle:-.9,tilt:.38,distance:4.15},diver:{angle:-.8,tilt:.12,distance:3.1},manta:{angle:.35,tilt:.14,distance:7.8},gull:{angle:-1,tilt:.36,distance:3.3},...Object.fromEntries(swimmers.map(({settings:s})=>[s.kind,{angle:s.orbitAngle,tilt:s.orbitTilt,distance:s.orbitDistance}]))};
   const vehicleViews=new Set(['deck','line','keel']);
   function orbitKey(view){
     if(vehicleViews.has(view)){
@@ -3400,7 +3402,7 @@ async function run(saved=readReset(),carried){
   const fleetPings=new Map();
   const nameplates=fleetNameplates(T,$('fleetNameplates'));
   let showNameplates=false,nameplateEntries=[];
-  const fleetModels={...vesselNpcNames,whaler:'Boston Whaler 190',gull:'Herring gull',whale:'Humpback whale',shark:'Great white shark',manta:'Manta ray',diver:'Scuba diver',microduck:'MicroDuck'};
+  const fleetModels={...vesselNpcNames,whaler:'Boston Whaler 190',gull:'Herring gull',...Object.fromEntries(swimmers.map(({settings:s})=>[s.kind,s.label])),manta:'Manta ray',diver:'Scuba diver',microduck:'MicroDuck'};
   function fleetModel(kind,id){
     const label=fleetModels[kind]??'—';
     const number=kind==='hobie'?remote.fleetNumber(id):undefined;
@@ -4626,7 +4628,7 @@ async function run(saved=readReset(),carried){
       return;
     }
     const gull=gullIndex(targetSelect.value);
-    if(gull>=0||remote.npc.animals.has(targetSelect.value)||['whale','shark','manta','diver'].includes(targetSelect.value)){
+    if(gull>=0||remote.npc.animals.has(targetSelect.value)||actorKinds.includes(targetSelect.value)){
       if(takeId&&!animalId&&!microduck)leaveVesselToAutopilot();
       if(!animalId)viewBeforeAnimal=$('cameraDepth').value;
       releaseMicroduck();
@@ -6053,7 +6055,7 @@ async function run(saved=readReset(),carried){
         const separate=Boolean(animalId||sub?.active||drone?.active&&mode!=='flight');
         let racer,trajectoryTime,heading,speed,velocity,droneNav,swimmerPosition;
         if(animalId){
-          const frame=visitors.frame(animalId),offset=flyingGull()?0:raceClass==='whale'?17:['manta','diver'].includes(raceClass)?1:9;
+          const frame=visitors.frame(animalId),offset=flyingGull()?0:entityViews[raceClass]?.settings.poseColumn??1;
           if(frame){
             racer=[frame[offset],frame[offset+1]];
             if(!flyingGull())swimmerPosition=[...racer,frame[offset+2]];
@@ -6100,7 +6102,7 @@ async function run(saved=readReset(),carried){
         if(sailing)observePenalties(stage);
         const eligible=Boolean(scorer&&controlled&&lapStartedHere&&timedLap&&(!sailing||!penaltyTurns));
         laps.observe(stage,lap,remote.playerName(),eligible,policyName);
-        const hunter=animalId&&['shark','whale','manta'].includes(raceClass)?remote.npc.animals.get(animalId):null;
+        const hunter=animalId&&(swimmerKinds.includes(raceClass)||raceClass==='manta')?remote.npc.animals.get(animalId):null;
         feedingReadout.hidden=!hunter;
         if(hunter){
           const hunterKey=[roomScope,laps.roomEpoch,animalId,policyName,controlled].join('/');
@@ -6215,7 +6217,7 @@ async function run(saved=readReset(),carried){
         if(mode==='habitat'&&animalId){
           const frame=visitors.frame(animalId);
           if(frame){
-            const offset=flyingGull()?0:animalKind()==='whale'?17:['manta','diver'].includes(animalKind())?1:9;
+            const offset=flyingGull()?0:entityViews[animalKind()]?.settings.poseColumn??1;
             world.set('animalPosition',frame.slice(offset,offset+3));
           }
         }
@@ -6509,7 +6511,7 @@ async function run(saved=readReset(),carried){
       let playerPosition=microduck?.subject.position;
       if(animalId&&remote.hasPeers){
         const frame=visitors.frame(animalId),kind=animalKind();
-        const offset=kind==='gull'?0:kind==='whale'?17:['manta','diver'].includes(kind)?1:9;
+        const offset=kind==='gull'?0:entityViews[kind]?.settings.poseColumn??1;
         if(frame?.length>=offset+3)playerPosition=networkPlayerAnchor.set(frame[offset],frame[offset+1],frame[offset+2]+1);
       }
       if(microduck&&remote.hasPeers){
@@ -6551,7 +6553,7 @@ async function run(saved=readReset(),carried){
           contactLoad??=loadInstance('HullWildlife',{hullClass:cat?1:2}).then(model=>{contactModel=model;}).catch(console.error);
         }
         const cameraSelect=$('cameraDepth');
-        for(const kind of ['whale','shark','manta','diver']){
+        for(const kind of actorKinds){
           const option=cameraSelect.querySelector('[value="'+kind+'"]');
           const hide=!remote.npc.animals.has(kind)&&animalId!==kind&&animalKind()!==kind;
           if(option.hidden!==hide)option.hidden=hide;
@@ -6674,21 +6676,21 @@ async function run(saved=readReset(),carried){
           $('readout').textContent=status+' · '+Math.abs(state[3]-ocean.sampleSurface(state[1],state[2])).toFixed(1)+
             (airborne?' m above water':' m deep')+' · '+Math.hypot(state[4],state[5],state[6]).toFixed(1)+' m/s';
         }else if(a&&state){
-          const w=a.kind==='whale';
+          const cfg=entityViews[a.kind].settings;
           const feedKey=wasd()?' (X)':' (F or X)';
-          $('animalFeed').textContent=(w?'Engulf fish':'Bite')+feedKey;
-          $('animalFeed').disabled=!own||(a.feedAt!=null&&state[0]-a.feedAt<(w?3.2:1.2));
+          $('animalFeed').textContent=cfg.feedLabel+feedKey;
+          $('animalFeed').disabled=!own||(a.feedAt!=null&&state[0]-a.feedAt<cfg.feedingInterval);
           $('fishCaught').textContent=(a.caught??0)+' fish caught';
           if(now-lastFishPing>=200){
             fishDisplay(visitors.ping(a),remote.npc.habitat.restock,remote.npc.latest?.frame[0]??0);
             lastFishPing=now;
           }
-          let status=own?(w?'Manual swim':(fastControl()||touchFastSwim)&&!fineControl()?'Sprint swim':'Learned swim'):a.seat?'Piloted by another player':'Autopilot';
+          let status=own?(cfg.manualLabel??((fastControl()||touchFastSwim)&&!fineControl()?'Sprint swim':'Learned swim')):a.seat?'Piloted by another player':'Autopilot';
           if(breaching){
             const elapsed=state[0]-a.breachAt;
-            status=elapsed<(w?15.8:5)?(w?'Breach · Building speed':'Breach · Target 15 m/s'):elapsed<(w?22:7)?'Breach · Climbing':'Breach · Recovering';
+            status=elapsed<cfg.buildSeconds?cfg.buildLabel:elapsed<cfg.climbSeconds?'Breach · Climbing':'Breach · Recovering';
           }
-          $('readout').textContent=status+' · '+Math.max(0,state[23]-state[w?19:11]).toFixed(1)+' m deep · '+Math.hypot(state[w?27:65]??0,state[w?28:66]??0).toFixed(1)+' m/s';
+          $('readout').textContent=status+' · '+Math.max(0,state[23]-state[cfg.poseColumn+2]).toFixed(1)+' m deep · '+Math.hypot(state[cfg.surgeColumn]??0,state[cfg.verticalColumn]??0).toFixed(1)+' m/s';
         }
       }
       let localHull;
@@ -7164,13 +7166,14 @@ async function run(saved=readReset(),carried){
       audio.updateEntityAudio(camera,wetSound,running&&!document.hidden);
       audio.submarineSound(sub,camera,wetSound,running&&!document.hidden,remote.submarines);
       if(audio.enabled){
-        const singer=eyeHeight<0&&running&&audio.audible?visitors.nearestHumpback(camera.position,70):undefined;
-        if(singer){
-          whaleDirection.subVectors(singer,camera.position);
-          const range=whaleDirection.length();
-          const pan=range>0?Math.max(-1,Math.min(1,whaleDirection.dot(listenerRight.set(1,0,0).applyQuaternion(camera.quaternion))/range)):0;
-          audio.whaleSong(range,pan,-eyeHeight,running);
-        }else audio.whaleSong(Infinity,0,0,false);
+        for(const {settings,vocals} of swimmers){
+          if(!vocals)continue;
+          const singer=eyeHeight<0&&running&&audio.audible?
+            visitors.nearestSubmerged(settings.kind,camera.position,vocals.settings.range):undefined;
+          const range=singer?callDirection.subVectors(singer,camera.position).length():0;
+          const pan=range>0?Math.max(-1,Math.min(1,callDirection.dot(listenerRight.set(1,0,0).applyQuaternion(camera.quaternion))/range)):0;
+          audio.submergedCall(settings.kind,range,pan,-eyeHeight,Boolean(singer));
+        }
       }
       if(audio.audible){
         const sailLuff=running&&cat&&s&&targetSelect.value==='boat'?model.get('sailLuff'):null;
@@ -7210,8 +7213,8 @@ async function run(saved=readReset(),carried){
               const {swell,swellCenter,boat:displayed}=ocean.U;
               const {x,y,z,w}=swell.value, center=swellCenter.value;
               const hull=displayed.value;
-              environment.surface=world.waterFrame([x,y-center.x*z-center.y*w,z,w],wind,
-                [hull.x,hull.y,hull.z]);
+              environment.surface=world.waterFrame([hull.x,hull.y,hull.z],
+                [x,y-center.x*z-center.y*w,z,w],wind);
             }
             if(modelicaOcean)Object.assign(environment,{
               eyeHeight,waveTime:opticalTime,waves:ocean.readIncidentWaveFrame(),bed:island.userData.bed,

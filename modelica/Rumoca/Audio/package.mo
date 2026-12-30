@@ -61,6 +61,52 @@ package Audio "Sound driven by committed simulation observations"
     balance = (dx*rightX + dy*rightY + dz*rightZ)/max(2, distance);
   end ListenerProjection;
 
+  model LandscapeCell "Listener coordinates in a north-up sound map with a zero-based host buffer"
+    input Real x, z, width, side;
+    output Real first, second, third, fourth, u, v;
+  protected
+    Real column, row, i, j;
+  equation
+    column = min(side-1,max(0,(0.5+x/width)*(side-1)));
+    row = min(side-1,max(0,(0.5+z/width)*(side-1)));
+    i = min(side-2,noEvent(floor(column)));
+    j = min(side-2,noEvent(floor(row)));
+    first = j*side+i;
+    second = first+1;
+    third = first+side;
+    fourth = third+1;
+    u = column-i;
+    v = row-j;
+  end LandscapeCell;
+
+  model LandscapeMix "Fade from garden or street ambience to open air with height above local ground"
+    input Real altitude, u, v;
+    input Real ground1, ground2, ground3, ground4;
+    input Real urban1, urban2, urban3, urban4;
+    input Real sunUp "Vertical component of the unit solar direction";
+    input Real windEast, windNorth "Local horizontal wind including gusts in m/s";
+    output Real outdoor, city, wind, crickets, gale;
+  protected
+    Real ground, urban, height, climb, exposure, twilight, day, speed, blend, strong, air;
+  equation
+    ground = (1-v)*((1-u)*ground1+u*ground2)+v*((1-u)*ground3+u*ground4);
+    urban = min(1,max(0,(1-v)*((1-u)*urban1+u*urban2)+v*((1-u)*urban3+u*urban4)));
+    height = max(0,altitude-ground);
+    climb = min(1,max(0,(height-4)/80));
+    exposure = climb*climb*(3-2*climb);
+    twilight = min(1,max(0,(sunUp+0.10)/0.18));
+    day = twilight*twilight*(3-2*twilight);
+    outdoor = 0.34*sqrt(1-urban)*(1-exposure)^2*sqrt(day);
+    crickets = 0.25*(1-urban)^2*(1-exposure)^2*sqrt(1-day);
+    city = 0.31*sqrt(urban)*(1-exposure);
+    speed = sqrt(windEast^2+windNorth^2);
+    blend = max(0,min(1,(speed-4)/12));
+    strong = blend^2*(3-2*blend);
+    air = 0.025+0.30*exposure+0.19*min(1,speed/16);
+    wind = air*sqrt(1-strong);
+    gale = air*sqrt(strong);
+  end LandscapeMix;
+
   model CueMix "Pressure or intensity falloff, cabin, gate attack and underwater filtering"
     input Real distance, balance, referenceDistance, maxDistance, propagate;
     input Real cabinRadius, cabinGain, cabinCutoff, opening;

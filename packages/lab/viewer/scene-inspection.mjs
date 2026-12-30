@@ -2,11 +2,12 @@
 // is keyed by stream and row so it follows the part when the camera moves.
 import {enuToScene,sceneKit as T} from './frames.mjs';
 import {
-  InspectionCycle, InspectionHit, InspectionLegend, InspectionMarker, InspectionPath,
+  InspectionCycle, InspectionHit, InspectionLegend, InspectionMarker, InspectionPath, InspectionSphere,
   InspectionPoint, InspectionSpace, InspectionStrip, InspectionTag, InspectionTip, InspectionWake, OverlayDensity,
 } from './gui-charts.mjs';
 import widgets, {inspectionLayers, waveKey, WaveScope} from './gui-actions.mjs';
 import {inspectionMode} from './session-controls.mjs';
+import {worldInspection} from './world-inspection.mjs';
 
 const rgb = n => '#' + n.toString(16).padStart(6,'0');
 
@@ -205,7 +206,7 @@ export function inspectionLayer(canvas,body,redraw,signal,axisLength) {
   // Prefer a CPU backing store for the thin linework. On some Vulkan
   // drivers a GPU-backed 2D canvas above WebGPU presents transparent frames.
   const ink = overlay.getContext('2d',{willReadFrequently:true});
-  let enabled = new Set(), waveMode, sets = [], samples, selected, hover, drag, notify;
+  let enabled = new Set(), waveMode, sets = [], samples, boxes, selected, hover, drag, notify;
   function pin(id) {
     selected=id;
     notify?.(id);
@@ -270,7 +271,38 @@ export function inspectionLayer(canvas,body,redraw,signal,axisLength) {
       }
     }
   }
+  const rings=[[],[],[]];
+  function drawContacts(s) {
+    for(const [row,{first}] of s.lines.entries()) {
+      const index=s.offset+3*first;
+      const [cx,cy,cz,wx,wy,wz]=samples.subarray(index,index+6);
+      const gap=samples[s.offset+s.size+row];
+      for(const ring of rings) ring.length=0;
+      let vertex;
+      for(let station=0; !vertex || station<=vertex.count; station++) {
+        vertex=InspectionSphere({cx,cy,cz,wx,wy,wz,gap,station});
+        rings[0].push(vertex.x1,vertex.y1,vertex.z1);
+        rings[1].push(vertex.x2,vertex.y2,vertex.z2);
+        rings[2].push(vertex.x3,vertex.y3,vertex.z3);
+      }
+      for(const ring of rings) {
+        project(ring,0,vertex.count+1,local);
+        trace(ink,screen,0,1,vertex.count+1,vertex.touching?'#ff8f32':s.tint,1.5);
+      }
+    }
+    overlay.dataset.probes=String(s.strips);
+  }
+  const inspectWorld=worldInspection();
+  function drawBoxes(rows) {
+    const counts=inspectWorld(rows,body.position,boxes,(line,color,stroke)=>{
+      project(line,0,2,matrix);
+      trace(ink,screen,0,1,2,color,stroke);
+    });
+    overlay.dataset.collisionBoxes=String(counts.active);
+    overlay.dataset.nearbyBoxes=String(counts.nearby);
+  }
   function drawSet(s) {
+    if (s.layer==='collisionShapes') drawContacts(s);
     project(samples,s.offset,s.points,local);
     const mesh=s.layout==='grid';
     drawLines(ink,screen,s.lines,s.knots,s.tint,s.stripe,mesh);
@@ -301,12 +333,12 @@ export function inspectionLayer(canvas,body,redraw,signal,axisLength) {
       const current=sets=inspectionSets(paths);
       lifetime.addEventListener('abort',()=>{
         if(current!==sets)return;
-        samples=selected=hover=notify=undefined;
+        samples=boxes=selected=hover=notify=undefined;
         markers.length=0;
         sets=[];
         redraw();
       },{once:true});
-      return points=>{ if(current===sets) samples=points; };
+      return (points,solids)=>{ if(current===sets) {samples=points;boxes=solids;} };
     },
     configure(active,mode) {
       enabled=active;
@@ -318,7 +350,7 @@ export function inspectionLayer(canvas,body,redraw,signal,axisLength) {
         return inspectionMode(s.route,active,waterLayers(mode,sets).pontoons).visible;
       })) pin(undefined);
     },
-    draw(camera,earth,surface) {
+    draw(camera,earth,surface,rows) {
       if(overlay.hidden) return;
       width=canvas.clientWidth;
       height=canvas.clientHeight;
@@ -329,6 +361,10 @@ export function inspectionLayer(canvas,body,redraw,signal,axisLength) {
       markers.length=labels.length=count=0;
       camera.updateWorldMatrix(true,false);
       matrix.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
+      delete overlay.dataset.probes;
+      delete overlay.dataset.collisionBoxes;
+      delete overlay.dataset.nearbyBoxes;
+      if(enabled.has('worldCollisionShapes')) drawBoxes(rows);
       const water=enabled.has('waterGrid') && surface.water;
       const fields=waterLayers(waveMode,sets,!!surface?.waterFrame?.wake?.length);
       let measured=0, range, lineCount;

@@ -46,7 +46,7 @@ The swept surfaces use smooth airfoil sections. The fuselage, radome, intake, ca
 
 The simulator build samples [CueSample.mo](../CueSample.mo) at 48 kHz to
 produce the tracking, lock, incoming, chaff and flare sounds. The standard
-release archive includes those WAV files.
+release archive includes those Opus files.
 
 ### COM2 speech
 
@@ -89,7 +89,7 @@ The cockpit hit retains both channels and 2.72 seconds starting at 193 ms.
 The launch retains 0.89 seconds starting at 1.57 seconds. The
 [CabinMix model](../CabinMix.mo)
 removes rumble, softens the outside launch and fades the tails. Run
-`cargo lab-codegen --pack-assets` to prepare both playable WAVs offline.
+`cargo lab-codegen --pack-assets` to prepare both playable Opus clips offline.
 
 The exterior sounds in [Audio](Audio) are mono edits of separate 48 kHz
 stereo effects. The pack stores the finished Opus clips. The original stereo

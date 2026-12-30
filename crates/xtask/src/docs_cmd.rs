@@ -22,11 +22,11 @@ const WORKSPACE_CONFIG_FILE: &str = "rumoca-workspace.toml";
 const USER_GUIDE_AUDIO: &[(&str, &str)] = &[
     (
         "modelica/packs/RumPakStd/Resources/Audio/Effects/mild-wind.opus",
-        "docs/user-guide/book/assets/balloon/wind.ogg",
+        "docs/user-guide/book/assets/balloon/wind.opus",
     ),
     (
-        "modelica/packs/RumPakStd/Resources/Audio/Effects/balloon-burner.ogg",
-        "docs/user-guide/book/assets/balloon/burner.ogg",
+        "modelica/packs/RumPakStd/Resources/Audio/Effects/balloon-burner.opus",
+        "docs/user-guide/book/assets/balloon/burner.opus",
     ),
 ];
 

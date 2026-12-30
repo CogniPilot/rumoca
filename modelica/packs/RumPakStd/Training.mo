@@ -7,14 +7,13 @@ package Training "Policy inputs, actuators and scores shared by rollouts and liv
     constant Real dt=.01, seaStates[4]={0,.45,1.1,1.5};
     constant Integer sailSteps=80, piccardSteps=20, droneSteps=20, acroSteps=5, acroDecisions=48;
     constant Integer boatSteps=80, basinSteps=36, duckSteps=15, duckLanes=4;
-    constant Integer sharkSteps=32, gullSteps=16, mantaSteps=26, whaleSteps=28;
+    constant Integer sharkSteps=32, gullSteps=16, mantaSteps=26;
     constant Integer droneMode=0, acroMode=2;
     constant Real piccardSpawn[3]={-900,-200,-7};
     constant Real sharkSpawn[12]={0,-28,6,0,2,-25,2,6,0,-900,-200,-7};
     constant Real gullStroke=.3, mantaActuation[3]={.34,0,60};
     constant Real gullSpawn[3]={0,0,10}, gullPilot[4]={1,0,0,0};
     constant Real mantaSpawn[3]={0,0,-8}, mantaBed=-50;
-    constant Real whaleSpawn[3]={-900,-200,-10}, whalePilot[4]={1,0,.4,-1};
   end Rollout;
 
   model TrainingAngle
@@ -363,16 +362,16 @@ package Training "Policy inputs, actuators and scores shared by rollouts and liv
     strokeCos=cos(phase);
   end SwimObservation;
 
-  model SwimScore
-    input Real speed, turn, pitch, roll, forward, yawRate, elevation, bank, power, whale;
+  model SwimScore "Cruise and attitude tracking with configurable turn and effort scales"
+    constant Real turnGain=.4, effortGain=.00002, referencePower=1;
+    input Real speed, turn, pitch, roll, forward, yawRate, elevation, bank, power;
     output Real reward;
   protected
-    Real turnGain, pitchError, rollError, effort;
+    Real pitchError, rollError, effort;
   equation
-    turnGain=noEvent(if whale>0 then .3 else .4);
     pitchError=atan2(sin(pitch-elevation),cos(pitch-elevation));
     rollError=atan2(sin(roll-bank),cos(roll-bank));
-    effort=noEvent(if whale>0 then .03*max(0,power)/420000 else .00002*max(0,power));
+    effort=effortGain*max(0,power)/referencePower;
     reward=1-((speed-forward)/2)^2-(turnGain*turn-yawRate)^2-pitchError^2-rollError^2-effort;
   end SwimScore;
 
@@ -382,14 +381,6 @@ package Training "Policy inputs, actuators and scores shared by rollouts and liv
   equation
     speed=(east-currentE)*cos(heading)+(north-currentN)*sin(heading);
   end MantaTracking;
-
-  model WhaleTracking
-    input Real oscillator, clockSeconds, pitch, tail;
-    output Real phase, flex;
-  equation
-    phase=oscillator+2.4*clockSeconds;
-    flex=tail-pitch;
-  end WhaleTracking;
 
   model FinCommand
     input Real rate, sizeCommand;
@@ -528,18 +519,4 @@ package Training "Policy inputs, actuators and scores shared by rollouts and liv
     phase=6.28*h;
   end MantaStart;
 
-  model WhaleStart
-    input Real a,b,c,d,e,f,g,h,i;
-    output Real yaw,speed,turn,pitch,roll,surge,phase,currentE,currentN;
-  equation
-    yaw=pi*(2*a-1);
-    speed=1+2.5*b;
-    turn=2*c-1;
-    pitch=.35*(2*d-1);
-    roll=.45*(2*e-1);
-    surge=1.5+.8*f;
-    phase=6.28*g;
-    currentE=.3*(2*h-1);
-    currentN=.3*(2*i-1);
-  end WhaleStart;
 end Training;

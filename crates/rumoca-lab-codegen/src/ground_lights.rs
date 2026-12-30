@@ -102,8 +102,39 @@ impl Survey {
     }
 }
 
+/// Terrain exports already filter obstacles and position each light at its
+/// mesh diffuser. Preserve their published order and reject invalid records.
+fn street_lights(bytes: Vec<u8>) -> Result<Vec<u8>> {
+    let (rows, rest) = bytes.as_chunks::<20>();
+    ensure!(
+        !rows.is_empty() && rest.is_empty(),
+        "Invalid street light atlas length"
+    );
+    for row in rows {
+        let (position, _) = row[..12].as_chunks::<4>();
+        ensure!(
+            position
+                .iter()
+                .all(|bytes| f32::from_le_bytes(*bytes).is_finite())
+                && row[15] == 255
+                && row[16..18] == [0, 0]
+                && u16::from_le_bytes([row[18], row[19]]) > 0,
+            "Invalid street light record"
+        );
+    }
+    Ok(bytes)
+}
+
 fn bake(outputs: &Outputs, directory: &Path, runways: &[runway::Runway]) -> Result<Vec<u8>> {
     let root = outputs.root.join(directory);
+    let fixtures = root.join("street-lights.bin");
+    if fixtures.is_file() {
+        ensure!(
+            runways.is_empty(),
+            "A street light atlas cannot replace runway lighting"
+        );
+        return street_lights(fs::read(fixtures)?);
+    }
     let manifest: Value = serde_json::from_slice(&fs::read(root.join("manifest.json"))?)?;
     let mut lights = Survey::default();
     if let Some(tiles) = manifest["tiles"].as_str() {
@@ -165,6 +196,19 @@ pub(super) fn generate(outputs: &Outputs, session: &mut Session, sites: &str) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn terrain_atlas_keeps_urban_lights_and_rejects_incomplete_or_nonfinite_rows() {
+        let mut survey = Survey::default();
+        survey
+            .push([3., 205.56, -5.02], 0xffdeae, [0.; 2], 1.35, -1)
+            .unwrap();
+        assert_eq!(street_lights(survey.0.clone()).unwrap(), survey.0);
+        assert!(street_lights(vec![]).is_err());
+        assert!(street_lights(survey.0[1..].to_vec()).is_err());
+        survey.0[4..8].copy_from_slice(&f32::NAN.to_le_bytes());
+        assert!(street_lights(survey.0).is_err());
+    }
 
     #[test]
     fn lamp_records_reject_invalid_values_and_match_both_renderers() {

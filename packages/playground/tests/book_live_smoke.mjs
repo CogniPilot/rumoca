@@ -157,7 +157,7 @@ try {
     "balloon is silent before playback");
   await playBalloon.click();
   await page.waitForFunction(() =>
-    document.querySelector('.rumoca-live-surface audio[src$="/wind.ogg"]')?.currentTime > 0);
+    document.querySelector('.rumoca-live-surface audio[src$="/wind.opus"]')?.currentTime > 0);
   await page.getByRole("button", { name: "Pause animation" }).click();
   check(await sounds.evaluateAll(all => all.every(audio => audio.paused)),
     "pausing the animation silences the balloon");

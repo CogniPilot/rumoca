@@ -1,6 +1,6 @@
 import {scanEquipment} from './model-spawn.mjs';
-const equipCue=new URL('./microduck/Resources/Audio/skate-level-up.mp3',import.meta.url);
-const removeCue=new URL('./microduck/Resources/Audio/skate-level-down.mp3',import.meta.url);
+const equipCue=new URL('../library/models/Entities.Microduck.Robot/audio/skate-level-up.opus',import.meta.url);
+const removeCue=new URL('../library/models/Entities.Microduck.Robot/audio/skate-level-down.opus',import.meta.url);
 const files=['ankle_l_v1','ankle_r_v1','roller_blade','tire','rim'];
 let skateGeometry;
 

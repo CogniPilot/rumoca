@@ -1,7 +1,8 @@
 // Catalog placement and capability checks shared with the advanced setup page.
 import {discoverable, catalogLinks, placementText, Bookmark, HostSupply, SessionOffer,
   LaunchChoice, LaunchForm, LaunchTarget} from './gui-launcher.mjs';
-import {formationFor, placementAddress, placementCatalog, suggested} from './catalog-placements.mjs';
+import {formationFor, isCharacter, placementAddress, placementCatalog, suggested} from './catalog-placements.mjs';
+import {installedCatalog} from './catalog-worlds.mjs';
 import {fetchSessionIndex, sessionAt} from './session-index.mjs';
 import {emptyScenario, simWorlds} from './scenario.mjs';
 import {launchAddress, noEntity, pageWorld, stagedCoastalWorld, worlds} from './worlds.mjs';
@@ -21,7 +22,7 @@ export {rendererMenu, sessionBuild} from './renderer-choice.mjs';
 export {noEntity};
 
 export function availablePlacements(catalog, features, index) {
-  catalog = catalog.filter(discoverable);
+  catalog = installedCatalog(catalog.filter(discoverable));
   const live = [];
   let drive;
   for (const entry of simWorlds(catalog)) {
@@ -36,6 +37,7 @@ export function availablePlacements(catalog, features, index) {
   const results = placementCatalog(catalog,live,adapters,!!features.catalog);
   for (const world of results) {
     world.catalog = !!features.catalog;
+    world.actorStudio = !!features.actorStudio;
     for (const choice of world.choices?.values() ?? []) {
       if (!choice.entity || !index) continue;
       choice.sessions = new Map();
@@ -82,7 +84,7 @@ export function launchForm(world,key,spawn,optimize) {
   const choice=world.choices.get(key);
   const {active,passive}=capability(choice,spawn);
   return LaunchForm({active,passive,hasEntity:+(key!==noEntity),optimize:+optimize,
-    wardrobe:+(choice?.entity?.preview?.wardrobeScene!=null),catalogOnly:+!!world.catalog});
+    editor:launchTarget(world,key,spawn).editor,catalogOnly:+!!world.catalog});
 }
 
 export function worldRank(world, choice, point) {
@@ -98,8 +100,10 @@ export function preferredPoint(world, choice, requested) {
   return best;
 }
 
-function launchTarget(world,key,choice,spawn) {
+export function launchTarget(world,key,spawn) {
+  const choice = world.choices.get(key);
   return LaunchTarget({catalogOnly:+!!world.catalog,hasEntity:+(key!==noEntity),
+    character:+isCharacter(choice?.entity),studio:+!!world.actorStudio,
     direct:capability(choice,spawn).direct,wardrobe:+(choice?.entity?.preview?.wardrobeScene!=null),
     formation:+!!spawn,seatPrepared:+!!choice?.sessions?.has(spawn)});
 }
@@ -110,7 +114,7 @@ export function startAddress(world, key, spawn, renderer, from = new URL(locatio
   for (const pack of from.searchParams.getAll('pack')) here.searchParams.append('pack',new URL(pack,from).href);
   const choice = world.choices.get(key);
   if (!choice) throw Error(placementText.unknownEntity);
-  const {host,editor} = launchTarget(world,key,choice,spawn);
+  const {host,editor} = launchTarget(world,key,spawn);
   const url = host ? new URL(launchAddress(world.id,key,spawn,null,here.href))
     : placementAddress(here,world.entry,choice.entity,spawn);
   if (!host) for (const pack of here.searchParams.getAll('pack')) url.searchParams.append('pack',pack);
@@ -132,7 +136,7 @@ export function setupAddress(mode, world, key, spawn, renderer) {
 export function matchAddress(world, key, renderer, from) {
   const choice = world.choices.get(key);
   const spawn = formationFor(world.entry,choice?.entity)?.seats?.[0]?.[1];
-  if (!launchTarget(world,key,choice,spawn).match) return;
+  if (!launchTarget(world,key,spawn).canMatch) return;
   const url = startAddress(world,key,spawn,renderer,from);
   url.searchParams.set('camera','duel');
   url.searchParams.set('pilot','match');

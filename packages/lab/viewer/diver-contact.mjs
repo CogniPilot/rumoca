@@ -1,4 +1,5 @@
 import {sharkCollision} from './shark-contact.mjs';
+import {entityViews} from './generated/scene-projections.mjs';
 import {peerTriangles} from './diver-mesh-contact.mjs';
 // Spherical probes articulate with the same bones and blade-sole landmarks as
 // the dressed character. Coordinates in restPoint() are in its prone FLU frame.
@@ -75,10 +76,12 @@ export function diverLoad(start,end,kinds,body,dt,sweep,standing,offset=0){
 const actorHulls={
   sub:[[0,0,0,.365,.215,.19]],motorboat:[[0,0,-.14,3.8,1.4,.64]],
   sloop:[[0,0,-.25,5.25,1.63,.96]],hobie:[[0,-.95,-.02,2.52,.19,.24],[0,.95,-.02,2.52,.19,.24]],
-  whale:[[-1.2,0,0,5,1.45,1.45]],
   manta:[[0,0,0,1.40,.72,.30],[-.36,0,0,.70,2.75,.15]],
   gull:[[0,0,0,.32,.14,.17]],drone:[[0,0,0,.36,.30,.13]]
 };
+for(const {settings} of Object.values(entityViews)){
+  if(settings.diverEnvelope)actorHulls[settings.kind]=[settings.diverEnvelope];
+}
 function movingHit(h,x,y,z,ex,ey,ez,r,t,dt){
   const {axes,basis,center,velocity}=h;
   const origin=[x-center[0]-t*velocity[0],y-center[1]-t*velocity[1],z-center[2]-t*velocity[2]];
@@ -109,8 +112,9 @@ export function diverObstacles(actors,id,row,dt,world,otherProbes){
     const reach=2+dt*(Math.hypot(...v)+Math.hypot(row[4],row[5],row[6]));
     const bounds=actorHulls[a.kind==='boat'?(a.hull===2?'sloop':a.hull===3?'motorboat':'hobie'):a.kind];
     const dist=Math.hypot(a.x-row[1],a.y-row[2],a.z-row[3]);
-    if(a.kind==='shark'){
-      if(dist<=reach+2.8)sharks.push(sharkCollision(a));
+    const settings=entityViews[a.kind]?.settings;
+    if(settings?.contactJoints){
+      if(dist<=reach+settings.diverRange)sharks.push(sharkCollision(a));
       continue;
     }
     if(a.kind==='diver'){

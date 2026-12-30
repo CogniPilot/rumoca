@@ -26,7 +26,7 @@ model Controls "Command and readout bindings for a Defender110 session"
   parameter Rumoca.Audio.Emitter engineNoise(clip="audio/engine-loop.opus", drive="engineRPM",
     referenceDistance=12, maxDistance=95,
     curve=[0, 0.05, 0; 600, 0.229008, 0; 850, 0.324427, 0.42; 2620, 1, 0.55; 6500, 2.480916, 0.66]);
-  parameter Rumoca.Audio.Emitter roll(clip="audio/tire-roll.wav", drive="speed",
+  parameter Rumoca.Audio.Emitter roll(clip="audio/tire-roll.opus", drive="speed",
     referenceDistance=8, maxDistance=65,
     curve=[0, 0.75, 0; 2, 0.82, 0.02; 12, 1, 0.18; 32, 1.37, 0.39; 60, 1.7, 0.47]);
   parameter Rumoca.Audio.Emitter skid(clip="audio/tire-skid.opus", drive="tireSqueal",

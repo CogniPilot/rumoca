@@ -58,8 +58,10 @@ The engine-start and suspension-impact clips play once per event.
 
 The source recordings are in `Source/`. From the repository root, run
 `python3 packages/lab/authoring/Entities/Defender110/build-drive-audio.py`
-with FFmpeg and libopus installed to regenerate the effects. The rolling tire
-loop is synthesized in the same script.
+with FFmpeg and libopus installed to regenerate the effects. The script also
+synthesizes the rolling tire loop as PCM. In `Resources/Audio`, encode this
+intermediate with `ffmpeg -i tire-roll.wav -map_metadata -1 -bitexact -ar 48000 -c:a libopus -b:a 96k -compression_level 10 -y tire-roll.opus`.
+Keep only the Opus clip in the packaged audio directory.
 
 | Asset | Creator and source | License | Changes |
 | --- | --- | --- | --- |

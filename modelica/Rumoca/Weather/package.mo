@@ -8,12 +8,15 @@ package Weather "Evaluate decoded weather snapshots using the simulation clock"
     Real longitude(unit="deg",min=-180,max=180)=0.0;
     Real east(unit="m/s")=0.0;
     Real north(unit="m/s")=0.0;
+    Real gustiness(min=0,max=1)=1.0 "Fluctuations over the mean, zero for a world with its own wind field";
     Real cover(min=0,max=1)=0.45 "Default low cloud fraction";
     Real cloudBase(unit="m")=1050.0 "Height above local datum";
     Real cloudTop(unit="m")=2300.0;
     Real visibility(unit="m")=24000.0;
     String groundLights="" "Ground lamp atlas for the local survey";
     Boolean orbitalZoom=true;
+    Real altitudeDatum(unit="m")=0.0 "Height of the local ENU origin above mean sea level";
+    Real winterSnowline(unit="m",min=0)=0.0 "Optional regional minimum for seasonal snow above mean sea level";
   end Site;
 
   record Conditions "ENU winds and layered cloud and precipitation fields"

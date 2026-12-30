@@ -303,6 +303,7 @@ type Objects<'w, 's> = Query<
         &'static GlobalTransform,
         &'static InheritedVisibility,
         Option<&'static RenderLayers>,
+        Option<&'static bevy::mesh::MeshTag>,
     ),
 >;
 
@@ -314,14 +315,19 @@ fn collect(
     images: &Assets<Image>,
 ) {
     cache.objects.clear();
-    for (mesh, key, pose, visible, layers) in objects {
+    for (mesh, key, pose, visible, layers, tag) in objects {
         if !visible.get() || layers.is_some_and(|l| !l.intersects(&RenderLayers::default())) {
             continue;
         }
         let Some(material) = materials.get(key.id()) else {
             continue;
         };
-        let tint = material.base_color.to_linear().to_f32_array();
+        let mut tint = material.base_color.to_linear().to_f32_array();
+        if let Some([r, g, b, 255]) = tag.map(|t| t.value.to_le_bytes()) {
+            for (channel, multiplier) in tint.iter_mut().zip([r, g, b]) {
+                *channel *= f32::from(multiplier) / 255.;
+            }
+        }
         if tint[3] < 0.02 {
             continue;
         }
@@ -435,7 +441,7 @@ fn largest_binding(cache: &Cache) -> usize {
 }
 
 fn update(
-    earth: Single<&MeshMaterial3d<EarthMaterial>>,
+    earth: Single<&MeshMaterial3d<EarthMaterial>, With<crate::earth::Sky>>,
     skies: Res<Assets<EarthMaterial>>,
     level: Res<super::WaterLevel>,
     mut mode: ResMut<RenderMode>,
@@ -458,16 +464,14 @@ fn update(
     if *mode == RenderMode::Bevy && !cache.traced {
         return;
     }
-    let sun = lights
-        .iter()
-        .next()
-        .map(|light| light.back().as_vec3())
-        .unwrap_or(Vec3::Y);
     let tracing = *mode == RenderMode::Ray;
     let (key, blank) = *screen;
     let Some(sky) = skies.get(&earth.0) else {
         return;
     };
+    let sun = super::placed_sun(&sky.frame)
+        .or_else(|| lights.iter().next().map(|light| light.back().as_vec3()))
+        .unwrap_or(Vec3::Y);
     let mut repack = false;
     let faces = cache.meshes.faces.len();
     let textures = cache.textures.len();

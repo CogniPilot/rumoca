@@ -35,6 +35,7 @@ static LIGHTS: LazyLock<Lighting> = LazyLock::new(|| {
 struct Lens {
     channel: &'static str,
     color: LinearRgba,
+    surface: Handle<StandardMaterial>,
 }
 
 #[derive(Component)]
@@ -120,6 +121,7 @@ fn bind(
         commands.entity(id).insert(Lens {
             channel,
             color: Srgba::hex(color).expect("drive panel lens color").into(),
+            surface: handle.0.clone(),
         });
     }
 }
@@ -128,7 +130,7 @@ fn illuminate(
     runtime: Res<Runtime>,
     switch: Res<Switch>,
     mut view: ResMut<EarthView>,
-    lenses: Query<(&Lens, &MeshMaterial3d<StandardMaterial>)>,
+    lenses: Query<&Lens>,
     mounts: Query<&GlobalTransform, With<Pivot>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
@@ -142,12 +144,12 @@ fn illuminate(
         runtime.read("braking").unwrap_or_default(),
         runtime.read("gear").unwrap_or_default(),
     );
-    for (lens, handle) in &lenses {
+    for lens in &lenses {
         let color = lens.color * lights.channel(lens.channel);
         if materials
-            .get(&handle.0)
+            .get(&lens.surface)
             .is_some_and(|m| m.emissive != color)
-            && let Some(mut surface) = materials.get_mut(&handle.0)
+            && let Some(mut surface) = materials.get_mut(&lens.surface)
         {
             surface.emissive = color;
         }
@@ -224,6 +226,10 @@ mod tests {
                 .red
                 > 0.
         );
+        // Raster replaces the mesh material after the first illumination pass.
+        world
+            .entity_mut(meshes[0])
+            .remove::<MeshMaterial3d<StandardMaterial>>();
         world.resource_mut::<Switch>().mode = 1;
         world.run_system_once(illuminate).unwrap();
         assert_eq!(world.resource::<EarthView>().frame[7].z, 0.);

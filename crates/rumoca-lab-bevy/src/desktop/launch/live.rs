@@ -20,8 +20,11 @@ use std::f32::consts::FRAC_PI_2;
 #[derive(Default, Resource)]
 pub struct Runtime {
     pub(super) team: Option<Snapshot>,
+    pub(super) team_changed: bool,
+    next_links: LinkPoses,
     stores: Triggers,
     pub(super) session: Option<Session>,
+    launch: super::ready::Launch,
     profile: bool,
     panel: Panel,
     link_yaw: f32,
@@ -29,25 +32,52 @@ pub struct Runtime {
     pub(super) groups: Vec<rumoca_lab::instances::Set>,
     pub(super) instances: Vec<f64>,
     pub(super) points: Vec<f32>,
+    pub(super) boxes: Vec<[f64; 7]>,
     pub time: f64,
     pub(super) instruments: Vec<f64>,
     pub(super) audio: Option<rumoca_lab::audio::Output>,
     aftermath: f64,
     previous_view: Option<usize>,
     awaiting_reset: bool,
+    committed_epoch: Option<std::time::Instant>,
     pub motion: rumoca_lab::Tachometers,
     pub(super) environment: rumoca_lab::environment::Environment,
     pub(super) surface: Option<rumoca_lab::water::Surface>,
     last_reset: u32,
     point: Option<(usize, usize)>,
     message: String,
-    elapsed: f64,
+    startup: Option<std::time::Instant>,
     heading: Option<f32>,
     reset: bool,
     pub frame: Option<(Pose, Vec<Pose>)>,
 }
 
 impl Runtime {
+    pub(super) fn street_commit(&self) -> Option<(std::time::Instant, f64)> {
+        self.session.as_ref()?;
+        Some((self.committed_epoch?, self.time))
+    }
+
+    pub(super) fn loading(&self) -> bool {
+        self.startup.is_some()
+    }
+
+    fn status(&self) -> String {
+        use rumoca_lab::actions::{LOADING, PREPARING_FRAME, STARTUP_SECONDS};
+        let Some(start) = self.startup else {
+            return self.message.clone();
+        };
+        let phase = if self.heading.is_some() {
+            PREPARING_FRAME
+        } else {
+            LOADING
+        };
+        format!(
+            "{phase}   ·   {} {STARTUP_SECONDS}",
+            start.elapsed().as_secs()
+        )
+    }
+
     pub(super) fn failed(&self) -> bool {
         self.session.is_none() && !self.message.is_empty()
     }
@@ -89,15 +119,11 @@ impl Runtime {
         (self.session.is_some() && self.heading.is_some()).then_some(&self.panel)
     }
 
-    fn start(
-        &mut self,
-        c: &Catalog,
-        s: &Picker,
-        source: &Binding,
-        point: &Point,
-        item: &Item,
-        world: &Item,
-    ) {
+    pub(super) fn controls_mut(&mut self) -> Option<&mut Panel> {
+        (self.session.is_some() && self.heading.is_some()).then_some(&mut self.panel)
+    }
+
+    fn start(&mut self, c: &Catalog, s: &Picker, source: &Binding, point: &Point, item: &Item) {
         self.link_yaw = item.link_yaw();
         self.link_rotation = item.link_rotation();
         let preset = match source {
@@ -113,11 +139,12 @@ impl Runtime {
         let session = if s.formation.is_some() {
             Session::formation(c, s)
         } else {
-            Session::open(&c.host, source, point, fields, &world.tiles, &s.hardware)
+            Session::open(c, s, source, point, fields)
         };
         match session {
             Ok(session) => {
                 self.session = Some(session);
+                self.startup = Some(std::time::Instant::now());
             }
             Err(e) => self.message = format!("Cannot start Rumoca | {e}"),
         }
@@ -126,8 +153,8 @@ impl Runtime {
     fn present(
         &mut self,
         frame: Frame,
-        pose: &mut Transform,
-        links: &mut LinkPoses,
+        mut pose: Mut<'_, Transform>,
+        links: Mut<'_, LinkPoses>,
         look: &mut Look,
     ) -> Result<(), String> {
         if let Some(names) = frame.input_names {
@@ -141,8 +168,12 @@ impl Runtime {
         }
         self.instances = frame.instances;
         self.points = frame.points;
+        self.boxes = frame.boxes;
         self.time = frame.time;
         self.surface = frame.surface;
+        if self.awaiting_reset || self.committed_epoch.is_none() {
+            self.committed_epoch = Some(std::time::Instant::now());
+        }
         self.awaiting_reset = false;
         self.aftermath = 0.;
         self.instruments.clear();
@@ -150,25 +181,28 @@ impl Runtime {
         self.panel.feedback(&mut self.instruments);
         self.motion.sample(&self.panel, sample.readouts, frame.time);
         let root = *sample.pose;
-        *pose = asset_pose(&root, self.link_yaw)?;
-        links.0.clear();
+        pose.set_if_neq(asset_pose(&root, self.link_yaw)?);
+        self.next_links.0.clear();
         for row in sample.links {
             let mut part = body_pose(row)?;
             part.rotation *= self.link_rotation;
-            links.0.push(relative_pose(pose, part));
+            self.next_links.0.push(relative_pose(&pose, part));
         }
-        self.frame = Some((root, sample.links.to_vec()));
-        let back = -forward(pose, self.link_yaw);
+        self.next_links.commit(links);
+        let (recorded, rows) = self.frame.get_or_insert_with(|| (root, Vec::new()));
+        *recorded = root;
+        rows.clear();
+        rows.extend_from_slice(sample.links);
+        let back = -forward(&pose, self.link_yaw);
         let yaw = back.x.atan2(back.z);
         if let Some(last) = self.heading.replace(yaw) {
             let delta = yaw - last;
             if !look.fixed() {
                 look.yaw += delta.sin().atan2(delta.cos());
             }
-        } else {
-            self.elapsed = 0.;
         }
         self.team = frame.team;
+        self.team_changed = true;
         self.message = self.team.as_ref().map_or_else(
             || self.panel.message(sample.readouts, frame.time).0,
             Snapshot::status,
@@ -205,34 +239,30 @@ impl Runtime {
 
     fn update(
         &mut self,
-        pose: &mut Transform,
-        links: &mut LinkPoses,
+        pose: Mut<'_, Transform>,
+        links: Mut<'_, LinkPoses>,
         look: &mut Look,
-        keys: &impl rumoca_lab::Buttons,
+        keys: &mut super::pad::Inputs<'_>,
         elapsed: f64,
         speed: f64,
     ) -> Result<(), String> {
-        self.elapsed += elapsed;
+        self.team_changed = false;
         if let Some(frame) = self.session.as_ref().and_then(Session::poll) {
             self.present(frame?, pose, links, look)?;
         }
-        if self.session.is_none() || self.awaiting_reset {
+        if self.session.is_none() || self.awaiting_reset || self.heading.is_none() {
             return Ok(());
         }
-        if self.heading.is_none() {
-            self.message = format!("{}  |  {:.0} s", rumoca_lab::actions::LOADING, self.elapsed);
-            return Ok(());
-        }
+        let dt = keys.advance(&self.panel, elapsed, speed);
         if speed > 0. {
-            if let Some(team) = &self.team {
-                if team.arena.armed() && team.planes[0].body.manual {
-                    self.stores.sample(keys);
-                    self.reset |= self.panel.update(&AirframeKeys(keys), elapsed * speed);
-                } else {
-                    self.reset |= self.panel.update(keys, elapsed * speed);
-                }
+            if let Some(team) = &self.team
+                && team.arena.armed()
+                && team.planes[0].body.manual
+            {
+                self.stores.sample(keys);
+                self.reset |= self.panel.update(&AirframeKeys(keys), dt);
             } else {
-                self.reset |= self.panel.update(keys, elapsed * speed);
+                self.reset |= self.panel.update(keys, dt);
             }
         }
         let speed = self.playback_speed(elapsed, speed);
@@ -270,7 +300,8 @@ pub fn drive(
     mut look: ResMut<Look>,
     time: Res<Time>,
     keys: Res<ButtonInput<KeyCode>>,
-    pad: Res<super::pad::Pad>,
+    mut pad: ResMut<super::pad::Pad>,
+    scene: super::ready::Scene,
     mut subjects: Query<(&mut Transform, &mut LinkPoses), With<Subject>>,
     mut text: Query<&mut Text, With<Status>>,
 ) {
@@ -291,7 +322,7 @@ pub fn drive(
     if matches!(source, Binding::Missing(_)) {
         return;
     };
-    let Ok((mut pose, mut links)) = subjects.single_mut() else {
+    let Ok((pose, links)) = subjects.single_mut() else {
         return;
     };
     if state.point != Some((s.point, s.fidelity)) {
@@ -309,7 +340,6 @@ pub fn drive(
             model.as_ref().unwrap_or(source),
             &world.spawn_points[s.point],
             entity,
-            world,
         );
     }
     if s.overlay.reset != state.last_reset {
@@ -317,25 +347,33 @@ pub fn drive(
         state.panel.reset();
         state.reset = true;
     }
+    let local = !s.tuning.active() && benchmark.is_none() && s.formation.is_none();
+    let loading = local
+        && state.session.is_some()
+        && state.launch.waiting(&scene).unwrap_or_else(|error| {
+            state.session = None;
+            state.message = error;
+            false
+        });
     state.profile = s.overlay.timeline || benchmark.is_some();
     let idle;
-    let neutral;
-    let buttons = if s.tuning.active() {
+    let mut neutral;
+    let mut buttons = if s.tuning.active() {
         idle = ButtonInput::default();
         neutral = super::pad::Pad::default();
-        super::pad::Inputs(Keyboard(&idle), &neutral)
+        super::pad::Inputs(Keyboard(&idle), &mut neutral)
     } else {
-        super::pad::Inputs(Keyboard(&keys), &pad)
+        super::pad::Inputs(Keyboard(&keys), &mut pad)
     };
     if let Err(e) = state.update(
-        &mut pose,
-        &mut links,
+        pose,
+        links,
         &mut look,
-        &buttons,
+        &mut buttons,
         time.delta_secs_f64(),
         if s.tuning.active() {
             1.
-        } else if s.paused {
+        } else if loading || s.paused {
             0.
         } else {
             s.overlay.speed()
@@ -349,8 +387,11 @@ pub fn drive(
         s.overlay.view = view;
         s.overlay.camera_reset += 1;
     }
+    if state.session.is_none() || (!loading && state.heading.is_some()) {
+        state.startup = None;
+    }
     if let Ok(mut label) = text.single_mut() {
-        let mut message = state.message.clone();
+        let mut message = state.status();
         if s.paused {
             message.push_str("\nPaused   |   P to resume");
         }
@@ -391,6 +432,16 @@ pub fn relative_pose(parent: &Transform, child: Transform) -> Transform {
 
 #[derive(Component, Default)]
 pub struct LinkPoses(pub Vec<Transform>);
+
+impl LinkPoses {
+    // Keep both buffers reusable and preserve Bevy's change tick on identical samples.
+    pub(super) fn commit(&mut self, mut target: Mut<'_, Self>) {
+        if self.0 != target.0 {
+            std::mem::swap(self, &mut *target);
+        }
+    }
+}
+
 #[derive(Component)]
 pub struct ArticulatedLink {
     owner: Entity,
@@ -479,22 +530,24 @@ pub fn bind_links(
 pub fn move_links(
     s: Res<Picker>,
     runtime: Res<Runtime>,
-    owners: Query<(&LinkPoses, Has<Subject>)>,
-    mut nodes: Query<(&ArticulatedLink, &mut Transform, &mut Visibility)>,
+    owners: Query<(Ref<LinkPoses>, Has<Subject>)>,
+    mut nodes: Query<(Ref<ArticulatedLink>, &mut Transform, &mut Visibility)>,
 ) {
     for (link, mut t, mut visibility) in &mut nodes {
         let Ok((poses, local)) = owners.get(link.owner) else {
             continue;
         };
         if matches!(link.part, Part::Link) {
-            if let Some(pose) = link.local_pose(poses, t.scale) {
-                *t = pose;
+            if (poses.is_changed() || link.is_changed() || t.is_changed())
+                && let Some(pose) = link.local_pose(&poses, t.scale)
+            {
+                t.set_if_neq(pose);
             }
             continue;
         }
         let swept = local && !s.paused && runtime.motion.swept(link.slot);
         let visible = matches!(link.part, Part::Swept) == swept;
-        if visible {
+        if visible && t.scale != Vec3::ONE {
             t.scale = Vec3::ONE;
         }
         visibility.set_if_neq(if visible {
@@ -508,6 +561,66 @@ pub fn move_links(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn idle_links_stay_clean_while_late_and_animated_parts_update() {
+        let mut world = World::new();
+        world.init_resource::<Picker>();
+        world.init_resource::<Runtime>();
+        let mut schedule = Schedule::default();
+        schedule.add_systems(move_links);
+        let pose = Transform::from_xyz(3., 1., -2.);
+        let owner = world.spawn(LinkPoses(vec![pose])).id();
+        let add = |world: &mut World, part| {
+            let link = ArticulatedLink {
+                owner,
+                slot: 0,
+                part,
+                parent: None,
+                parent_from_anchor: GlobalTransform::IDENTITY,
+            };
+            let initial = Transform::from_scale(Vec3::new(1., 1., 0.5));
+            world.spawn((link, initial, Visibility::Inherited)).id()
+        };
+        let first = add(&mut world, Part::Link);
+        let sharp = add(&mut world, Part::Sharp);
+        schedule.run(&mut world);
+        assert_eq!(world.get::<Transform>(sharp).unwrap().scale, Vec3::ONE);
+        world.clear_trackers();
+        let mut next = LinkPoses(vec![pose]);
+        next.commit(world.get_mut::<LinkPoses>(owner).unwrap());
+        let late = add(&mut world, Part::Link);
+        schedule.run(&mut world);
+        assert!(
+            !world
+                .entity(owner)
+                .get_ref::<LinkPoses>()
+                .unwrap()
+                .is_changed()
+        );
+        for node in [first, sharp] {
+            assert!(
+                !world
+                    .entity(node)
+                    .get_ref::<Transform>()
+                    .unwrap()
+                    .is_changed()
+            );
+        }
+        assert_eq!(
+            world.get::<Transform>(late).unwrap().translation,
+            pose.translation
+        );
+        let turn = Quat::from_rotation_z(0.5);
+        next.0[0].rotation = turn;
+        next.commit(world.get_mut::<LinkPoses>(owner).unwrap());
+        schedule.run(&mut world);
+        for node in [first, late] {
+            let current = world.get::<Transform>(node).unwrap();
+            assert!(current.rotation.abs_diff_eq(turn, 1e-5));
+            assert_eq!(current.scale, Vec3::new(1., 1., 0.5));
+        }
+    }
 
     #[test]
     fn nozzle_motion_follows_the_focused_panel_without_rotating_the_body() {

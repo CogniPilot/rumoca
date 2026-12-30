@@ -36,19 +36,29 @@ package MovingFloor "Studio surface markings, contact shade and height-dependent
     amount=min(1,max(0,(width-abs(distance))/pixel+.5))*min(1,2*width/pixel);
   end Seam;
 
-  model StudioJoint "Return signed distances before evaluating the pixel derivatives"
+  model Joint "Return signed distances before evaluating the pixel derivatives"
     input Real x,y,stepX,stepY;
     output Real dx,dy;
   equation
     dx=(x/stepX-noEvent(floor(x/stepX+.5)))*stepX;
     dy=(y/stepY-noEvent(floor(y/stepY+.5)))*stepY;
+  end Joint;
+
+  model StudioJoint "The landing and the floor share an 800 mm tile"
+    input Real x,y;
+    output Real dx,dy;
+  protected
+    Joint tile(x=x,y=y,stepX=.8,stepY=.8);
+  equation
+    dx=tile.dx;
+    dy=tile.dy;
   end StudioJoint;
 
   model StudioGridLines
     input Real x,y,dx,dy,pitchX,pitchY,width;
     output Real ink;
   protected
-    StudioJoint joint(stepX=pitchX,stepY=pitchY,x=x,y=y);
+    Joint joint(stepX=pitchX,stepY=pitchY,x=x,y=y);
     Seam a(distance=joint.dx,width=width,span=dx);
     Seam b(distance=joint.dy,width=width,span=dy);
   equation
@@ -67,7 +77,7 @@ package MovingFloor "Studio surface markings, contact shade and height-dependent
 
   model StudioTile "Separate movement of the reflected image from wear fixed to the floor"
     input Real east,north,anchorE,anchorN,zoneE,zoneN,blur;
-    output Real x,y,gridX,gridY,corner,mask,lod,noise,variation;
+    output Real x,y,gridX,gridY,corner,mask,lod,noise,variation,clearance;
   protected
     Real dx,dy;
     SurfaceDetail.Ramp tip(value=min(dx,dy),lower=.18,upper=.19);
@@ -85,20 +95,25 @@ package MovingFloor "Studio surface markings, contact shade and height-dependent
     noise=wear.value;
     variation=.018*tile.value;
     lod=blur+.14*noise;
+    clearance=100;
   end StudioTile;
 
   model StudioFloor "Combine the reflected floor, grid, drop zone and soft shadows"
-    input Real r,g,b,mr,mg,mb,east,north,range_m,viewZ,blue,batch,boundary,grid;
+    input Real r,g,b,mr,mg,mb,east,north,range_m,eyeZ,blue,batch;
+    input Real gridX,gridY,dx,dy,pitchX,pitchY;
     input Real noise,variation,ao,gap,grout,corner,span,mask;
     output Real red,green,blueOut;
   protected
-    Real joint,light,ink,fade,gloss,drop,weight,gain,shine,paint,shade,contact;
+    Real joint,light,ink,fade,gloss,drop,weight,gain,shine,paint,shade,contact,viewZ;
+    StudioGridLines boundary(x=gridX,y=gridY,dx=dx,dy=dy,pitchX=pitchX,pitchY=pitchY,width=.014);
+    StudioGridLines grid(x=gridX,y=gridY,dx=dx,dy=dy,pitchX=1,pitchY=1,width=.003);
     SurfaceDetail.Ramp worn(value=range_m,lower=16,upper=65);
     Seam outline(distance=corner,width=.013,span=span);
   equation
     joint=(1-blue)*grout;
     light=.958*batch+(1-batch)*(.935+.065*cos(east*.9+north*.6+.4));
-    ink=blue*max(.59*boundary,.135*grid);
+    ink=blue*max(.59*boundary.ink,.135*grid.ink);
+    viewZ=eyeZ/max(.000001,range_m);
     fade=1-worn.fraction;
     gloss=(.20+.035*(1-abs(viewZ))-.15*joint)*(1-blue+blue*(.35+.62*fade));
     drop=(1-batch)*outline.amount*mask*.95;
@@ -127,9 +142,10 @@ package MovingFloor "Studio surface markings, contact shade and height-dependent
 
   model StudioStepShade
     input Real x,y,up,edge,down,side,rear,edgeSpan,downSpan,riser,landing,top,gap,contact,grout;
-    output Real scale;
+    input Real r,g,b;
+    output Real red,green,blue;
   protected
-    Real crease,base,shade,trim,face;
+    Real crease,base,shade,trim,face,scale;
     SurfaceDetail.Ramp upper(value=down,lower=0,upper=.009);
     SurfaceDetail.Ramp front(value=edge,lower=0,upper=.009);
     SurfaceDetail.Ramp skirt(value=side,lower=0,upper=.009);
@@ -145,6 +161,9 @@ package MovingFloor "Studio surface markings, contact shade and height-dependent
       *(1-(.62*exp(-gap*48)+.18*exp(-gap*7))*face*top*contact);
     trim=stripe.amount*face*(1-landing);
     scale=shade*(1-.24*grout*landing*face-.22*trim)+.018*grain.value;
+    red=r*scale;
+    green=g*scale;
+    blue=b*scale;
   end StudioStepShade;
 
   model StudioProjection "Project the occluder along the key light onto the receiver"
@@ -184,13 +203,34 @@ package MovingFloor "Studio surface markings, contact shade and height-dependent
     knee=max(d,.019*density);
     body=max(d,.034*density);
     head=max(d,.049*density);
-    ambient=max(d,.086*density);
+    ambient=log(max(d,.086*density))/log(2);
   end StudioBlur;
 
-  model StudioShadow
-    input Real shoe,knee,body,head,ambient;
-    output Real occlusion;
+  model StudioTap "Four corners of the penumbra footprint for one height band"
+    input Real u,v,width,height,diameter;
+    output Real west,east,south,north,level;
+  protected
+    Real du,dv;
   equation
+    du=.38*diameter/width;
+    dv=.38*diameter/height;
+    west=u-du;
+    east=u+du;
+    south=v-dv;
+    north=v+dv;
+    level=log(max(1,diameter))/log(2);
+  end StudioTap;
+
+  model StudioShadow "Combine four samples of each band and a broad ambient sample"
+    input Real s1,s2,s3,s4,k1,k2,k3,k4,b1,b2,b3,b4,h1,h2,h3,h4,ambient;
+    output Real occlusion;
+  protected
+    Real shoe,knee,body,head;
+  equation
+    shoe=s1+s2+s3+s4;
+    knee=k1+k2+k3+k4;
+    body=b1+b2+b3+b4;
+    head=h1+h2+h3+h4;
     occlusion=min(.45,(.56*shoe+.42*knee+.41*body+.39*head)*.25)+.23*ambient;
   end StudioShadow;
 end MovingFloor;

@@ -45,6 +45,21 @@ package SurveyInstrument "Mast survey cameras and the imaging sonar"
     up=sin(altitude);
   end PanoramaRay;
 
+  model MastRay "Address the world cubes for an exposure or the body-frame atlas for a panorama"
+    input Real u,v,mode,selected;
+    input Real xx,yx,zx,xy,yy,zy,xz,yz,zz "Body-to-world attitude columns";
+    output Real x,y,z,index,panorama;
+  protected
+    MastLens lens(u=u,v=v,mode=mode,selected=selected);
+    PanoramaRay atlas(u=u,v=v);
+  equation
+    panorama=noEvent(if mode>.5 and mode<1.5 then 1 else 0);
+    index=lens.index;
+    x=noEvent(if panorama>0 then atlas.forward else xx*lens.forward+xy*lens.port+xz*lens.up);
+    y=noEvent(if panorama>0 then atlas.port else yx*lens.forward+yy*lens.port+yz*lens.up);
+    z=noEvent(if panorama>0 then atlas.up else zx*lens.forward+zy*lens.port+zz*lens.up);
+  end MastRay;
+
   model MastLookup "Project onto one camera and taper the outer 0.22 radians"
     input Real forward,port,up,camera;
     output Real u,v,weight;
@@ -114,6 +129,29 @@ package SurveyInstrument "Mast survey cameras and the imaging sonar"
     x=axisX*sigma*along-axisY*widthM*across;
     y=axisY*sigma*along+axisX*widthM*across;
   end EchoVertex;
+
+  model EchoSplat "Place each return at its acquisition pose before projecting its uncertainty"
+    input Real u,v,centerX,centerY,centerZ,x,y,z,heading;
+    input Real xx,yx,zx,xy,yy,zy,xz,yz,zz,x0,y0,z0 "Affine view transform from the ping map";
+    output Real right,up,depth,along,across,red,green,blue;
+  protected
+    EchoPose echo(x=x,y=y,z=z,heading=heading);
+    EchoVertex quad(u=u,v=v,directionX=xx*echo.east+xy*echo.north+xz*z,
+      directionY=yx*echo.east+yy*echo.north+yz*z,rangeM=echo.rangeM,widthM=echo.widthM);
+    Real east,north,height;
+  equation
+    east=centerX+echo.east;
+    north=centerY+echo.north;
+    height=centerZ+z;
+    right=xx*east+xy*north+xz*height+x0+quad.x;
+    up=yx*east+yy*north+yz*height+y0+quad.y;
+    depth=zx*east+zy*north+zz*height+z0;
+    along=quad.along;
+    across=quad.across;
+    red=echo.red;
+    green=echo.green;
+    blue=echo.blue;
+  end EchoSplat;
 
   model EchoPixel "Gaussian return clipped to its measured footprint"
     input Real u,v,r,g,b;

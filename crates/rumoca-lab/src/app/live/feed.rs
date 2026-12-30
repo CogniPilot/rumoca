@@ -43,6 +43,7 @@ pub(super) struct Updates {
     pub charts: Vec<(&'static str, Vec<u8>)>,
     pub controls: Option<Controls>,
     pub detail: Option<String>,
+    pub motors: Option<String>,
     pub frame: Option<Frame>,
     pub phase: Option<String>,
     pub error: Option<String>,

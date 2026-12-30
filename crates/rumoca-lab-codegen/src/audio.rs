@@ -1,5 +1,7 @@
 //! Build pack effects for the desktop player, static library and release archives.
 mod cabin;
+#[cfg(feature = "recordings")]
+mod codec;
 mod gear;
 mod impact;
 
@@ -7,7 +9,9 @@ use crate::{Host, Outputs};
 use anyhow::{Context, Result, ensure};
 use rumoca_compile::{Session, compile::CompilationResult};
 use rumoca_solver::SolveRuntime;
-use std::{fmt::Write, fs};
+#[cfg(feature = "recordings")]
+use std::fmt::Write;
+use std::fs;
 
 const RATE: usize = 48_000;
 const PACK: &str = "modelica/packs/RumPakStd";
@@ -74,40 +78,35 @@ fn normalize(samples: &mut [f32]) {
     }
 }
 
-// Web Audio accepts interleaved PCM. The native effects mixer downmixes on load.
-fn wave(channels: u16, samples: &[f32]) -> Result<Vec<u8>> {
-    ensure!(samples.iter().any(|x| x.abs() > 0.0), "silent effect");
-    let mut wav = Vec::with_capacity(44 + samples.len() * 2);
-    let spec = hound::WavSpec {
-        channels,
-        sample_rate: RATE as u32,
-        bits_per_sample: 16,
-        sample_format: hound::SampleFormat::Int,
-    };
-    let mut writer = hound::WavWriter::new(std::io::Cursor::new(&mut wav), spec)?;
-    for &sample in samples {
-        ensure!(sample.abs() <= 1., "invalid effect sample {sample}");
-        writer.write_sample((sample * i16::MAX as f32).round() as i16)?;
-    }
-    writer.finalize()?;
-    Ok(wav)
-}
-
 pub(super) fn render(outputs: &Outputs) -> Result<()> {
     let mut registry = String::from("&[\n");
+    let mut effects = Vec::new();
     let mut emit = |folder: &str, name: &str, channels: u16, samples: &[f32]| -> Result<()> {
         let file = format!("{PACK}/{folder}/{name}");
+        ensure!(samples.iter().any(|x| x.abs() > 0.0), "silent effect");
+        ensure!(
+            samples.iter().all(|x| x.abs() <= 1.),
+            "invalid effect samples"
+        );
+        ensure!(
+            matches!(channels, 1 | 2) && samples.len().is_multiple_of(usize::from(channels)),
+            "invalid effect channels"
+        );
+        effects.push(format!("{folder}/{name}.opus"));
         if let Some(index) = &outputs.tracked {
             ensure!(
-                !index.contains(&format!("{file}.opus")),
-                "obsolete generated sound {file}.opus is tracked"
+                !index.contains(&format!("{file}.wav")),
+                "obsolete generated sound {file}.wav is tracked"
             );
         }
-        outputs.write(&format!("{file}.wav"), wave(channels, samples)?)?;
-        writeln!(
-            registry,
-            r#"("RumPakStd/{folder}/{name}.wav", include_bytes!(concat!(env!("OUT_DIR"), "/{file}.wav"))),"#
-        )?;
+        #[cfg(feature = "recordings")]
+        {
+            outputs.write(&format!("{file}.opus"), codec::encode(channels, samples)?)?;
+            writeln!(
+                registry,
+                r#"("RumPakStd/{folder}/{name}.opus", include_bytes!(concat!(env!("OUT_DIR"), "/{file}.opus"))),"#
+            )?;
+        }
         Ok(())
     };
     for clip in cabin::render(&outputs.root)? {
@@ -146,6 +145,10 @@ pub(super) fn render(outputs: &Outputs) -> Result<()> {
         emit(EFFECTS, name, 1, &samples)?;
     }
     if outputs.includes(Host::View) {
+        outputs.write(
+            "crates/rumoca-lab/src/audio/generated/effect_paths.rs",
+            format!("&{effects:?}"),
+        )?;
         registry.push_str("]\n");
         outputs.write("crates/rumoca-lab/src/audio/generated.rs", registry)?;
     }

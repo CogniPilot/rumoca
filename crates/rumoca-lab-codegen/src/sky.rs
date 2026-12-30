@@ -6,13 +6,10 @@ use rumoca_compile::Session;
 use std::fmt::Write;
 
 pub(crate) const ABI: &[&str] = &[
-    "Rumoca.Rendering.OceanCloud.VaporLookup",
     "Rumoca.Rendering.OceanCloud.SkyLookup",
     "Rumoca.Rendering.OceanCloud.SkyComposite",
     "Rumoca.Rendering.OceanCloud.CloudDirection",
     "Rumoca.Rendering.OceanCloud.CloudInterval",
-    "Rumoca.Rendering.OceanCloud.CloudSample",
-    "Rumoca.Rendering.OceanCloud.CloudOctaves",
     "Rumoca.Rendering.OceanCloud.CloudDensity",
     "Rumoca.Rendering.OceanCloud.CloudTransfer",
     "Rumoca.Rendering.OceanCloud.CloudResolve",

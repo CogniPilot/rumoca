@@ -24,8 +24,8 @@ export function mountWorldTimeline(options) {
   });
 }
 
-export function frameMeter(output = byId('runStats'), signal, runtime) {
-  if (output) output.title = timeline.stateHint;
+export function frameMeter(output = byId('runStats'), signal, runtime, {fpsOnly=false}={}) {
+  if (output && !fpsOnly) output.title = timeline.stateHint;
   let counter;
   function connect({FrameMeter}){
     if(signal?.aborted)return;
@@ -38,8 +38,11 @@ export function frameMeter(output = byId('runStats'), signal, runtime) {
     const result=counter?.sample(now,time,rendered);
     if (!result) return;
     const [fps,updates,rate]=result;
-    if (output) output.textContent = fps.toFixed(0) + ' ' + timeline.fps + ' · ' +
-      updates.toFixed(0) + ' ' + timeline.newStates + ' · ' + rate.toFixed(2) + timeline.pace;
+    if (output) {
+      const label = fps.toFixed(0) + ' ' + timeline.fps;
+      output.textContent = fpsOnly ? label : label + ' · ' +
+        updates.toFixed(0) + ' ' + timeline.newStates + ' · ' + rate.toFixed(2) + timeline.pace;
+    }
     return fps;
   };
 }

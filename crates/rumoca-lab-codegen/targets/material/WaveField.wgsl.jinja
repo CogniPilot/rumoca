@@ -29,25 +29,28 @@ fn decode_spectrum(values: vec4f) -> f32 {
     return earthSpectrum(values.r,values.g,values.b,values.a,water_camera.wave_drift.w).x;
 }
 
-fn vessel_waves(point: vec2<f32>) -> f32 {
+fn vessel_waves(point: vec2<f32>) -> vec2f {
     let period = water_camera.wave_drift.z;
-    if (period <= 0.0) { return 0.0; }
-    let uv = (point - water_camera.wave_drift.xy) / period + 0.5 / 64.0;
+    if (period <= 0.0) { return vec2f(0.0); }
+    let relative = point - water_camera.wave_drift.xy;
+    let uv = earthPeriodicCell(relative.x,relative.y,period,64.).zw;
     let full = decode_spectrum(textureSampleLevel(spectrum, incident_sampler, uv, 0.0));
-    let delta = point - water_camera.vessel.xy;
-    let sampling = earthVesselPatch(delta.x,delta.y,water_camera.vessel.z,water_camera.vessel.w,period,water_camera.wave_modes.z);
-    var low = full;
-    if (water_camera.wave_modes.x > 0.0) {
-        low = decode_spectrum(textureSampleLevel(base_spectrum, incident_sampler, uv, 0.0));
-        if (water_camera.wave_modes.y > 0.0) { low = 0.0; }
-        low = mix(full,low,sampling.x);
+    let modes = water_camera.wave_modes;
+    let vessel = water_camera.vessel;
+    var base = 0.;
+    if modes.x > 0. && modes.y <= 0. {
+        base = decode_spectrum(textureSampleLevel(base_spectrum, incident_sampler, uv, 0.0));
     }
-    if sampling.w > 0.0 {
-        let uv_bow = sampling.yz + water_camera.bow_origin;
+    let weight = earthWakeWindow(distance(point,vessel.xy),period).x;
+    let long_wave = earthGridElevations(0.,full,base,modes.x,modes.y,weight).x;
+    let sampling = earthVesselPatch(point.x,point.y,vessel.x,vessel.y,vessel.z,vessel.w,modes.z);
+    var local_bow = 0.;
+    if sampling.z > 0.0 {
+        let uv_bow = sampling.xy + water_camera.bow_origin;
         let packed = textureSampleLevel(bow, seabed_sampler, uv_bow / vec2<f32>(textureDimensions(bow)), 0.0);
-        low += decode_spectrum(packed);
+        local_bow = decode_spectrum(packed);
     }
-    return low;
+    return vec2f(long_wave,local_bow);
 }
 
 fn placed_surface() -> bool {
@@ -58,11 +61,13 @@ fn wave_height(point: vec2<f32>) -> f32 {
     if placed_surface() {
         return surface_at(point,water_camera.eye_and_tide.xy,grid_cell(point)).x - water.tide.x;
     }
-    let encoded = textureSampleLevel(incident, incident_sampler, point / 64.0 + vec2<f32>(0.5 / 32.0), 0.0);
-    let value = earthSpectrum(encoded.r,encoded.g,encoded.b,encoded.a,water_camera.sun_and_blend.w);
+    let uv = earthPeriodicCell(point.x,point.y,64.,32.).zw;
+    let encoded = textureSampleLevel(incident, incident_sampler, uv, 0.0);
+    let tile = earthTile(encoded.r,encoded.g,encoded.b,encoded.a,water_camera.sun_and_blend.w).x;
+    let waves = vessel_waves(point);
     let swell = water_camera.swell;
-    return earthHarborWave(point.x,point.y,water_camera.incident_ready,value.x,swell.x,swell.y,
-        water_camera.swell_center.x,water_camera.swell_center.y,swell.z,swell.w,vessel_waves(point)).x;
+    return earthHarborWave(point.x,point.y,0.,water_camera.incident_ready*tile+waves.x,swell.x,swell.y,
+        water_camera.swell_center.x,water_camera.swell_center.y,swell.z,swell.w,waves.y).x;
 }
 
 fn water_depth(point: vec2<f32>, surface: f32) -> f32 {

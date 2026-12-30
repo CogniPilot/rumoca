@@ -4,7 +4,6 @@ import {boatReadout} from './keyboard-sticks.mjs';
 import {openWorld} from './world-view.mjs';
 import {islandViews,islandMount} from './harbor-sites.mjs';
 import {cameraVesselMount} from './generated/scene-projections.mjs';
-import {enuEulerQuaternion, worldRenderPose, yawOf} from './render-system.mjs';
 import {courseRenderFrame} from './regatta-render-system.mjs';
 import {illumination} from './weather-model.mjs';
 import {numberedFrameQueue} from './frame-queue.mjs';
@@ -20,18 +19,11 @@ addEventListener('pagehide', () => lifetime.abort(), {once:true});
 function setView(view, camera, pose, time, tide, actor) {
   const preset = Object.hasOwn(islandViews,camera) && islandViews[camera];
   const frame=preset?islandMount(preset,tide):actor?actor.camera(camera):
-    cameraVesselMount(...pose.r,yawOf(pose.q),Number(camera==='helm'));
+    cameraVesselMount(...pose.r,pose.heading,Number(camera==='helm'));
   view.set([frame.eyeE,frame.eyeN,frame.eyeU,frame.aimE,frame.aimN,frame.aimU]);
   view.set([frame.upE,frame.upN,frame.upU,frame.field],12);
   const lighting=illumination($('sky').value,time);
   view.set([...lighting.sun,time,tide,.45],6);
-}
-
-function vesselPose(world) {
-  const published=worldRenderPose(world);
-  if(published)return published;
-  const [e,n,u,roll,pitch,yaw] = world.get('boatPose');
-  return {r:[e,n,u],q:enuEulerQuaternion(roll,pitch,yaw)};
 }
 
 function frameEntities(world, pose, output) {
@@ -212,7 +204,7 @@ async function run() {
         step:clock.step,limit:0,online:0}).remainder;
     }else pending=clock.budget;
 
-    const pose=vesselPose(world);
+    const pose=world.vesselFrame();
     if(lastTime!==world.time||!ready){
       lastTime=world.time;
       api.ocean_entities(frameEntities(world,pose,entities));
@@ -224,7 +216,7 @@ async function run() {
       document.body.dataset.simTime=world.time;
     }
     setView(view,input.camera.value,pose,world.time,world.get('boatWater.tide'),actor);
-    const surface=world.waterFrame();
+    const {surface}=pose;
     api.ocean_view(view,surface.observe(sampler),surface.wind.x,surface.wind.y);
     // Asked during an animation callback, winit would put off to the next one the
     // update it is about to make. A timer runs after this frame's callbacks.

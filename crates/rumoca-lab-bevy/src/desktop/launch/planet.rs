@@ -6,7 +6,9 @@ use super::{
 };
 use bevy::{
     asset::{RenderAssetUsages, uuid_handle},
-    image::{CompressedImageFormats, ImageSampler, ImageType},
+    image::{
+        CompressedImageFormats, ImageAddressMode, ImageSampler, ImageSamplerDescriptor, ImageType,
+    },
     input::mouse::AccumulatedMouseMotion,
     math::DVec3,
     prelude::*,
@@ -79,10 +81,8 @@ pub(super) fn zoom(distance: f32) -> world_zoom::Output {
 
 const SHADER: Handle<Shader> = uuid_handle!("8e49fa1e-8dd2-411a-bb2e-599471339ada");
 
-pub fn available(model: &str) -> bool {
-    weather::sites()
-        .get(model)
-        .is_some_and(|site| site.orbital_zoom)
+pub fn available(world: &super::catalog::Item) -> bool {
+    world.site.as_ref().is_some_and(|site| site.orbital_zoom)
 }
 
 #[derive(Asset, TypePath, Clone, AsBindGroup)]
@@ -102,13 +102,21 @@ impl UiMaterial for Planet {
     }
 }
 
+const SURFACE: &[u8] =
+    include_bytes!("../../../../../packages/lab/viewer/assets/planet/earth-july.webp");
+const CLOUDS: &[u8] =
+    include_bytes!("../../../../../packages/lab/viewer/assets/planet/clouds.webp");
+
 fn texture(data: &[u8], srgb: bool) -> Image {
     Image::from_buffer(
         data,
         ImageType::Extension("webp"),
         CompressedImageFormats::NONE,
         srgb,
-        ImageSampler::linear(),
+        ImageSampler::Descriptor(ImageSamplerDescriptor {
+            address_mode_u: ImageAddressMode::Repeat,
+            ..ImageSamplerDescriptor::linear()
+        }),
         RenderAssetUsages::RENDER_WORLD,
     )
     .expect("packaged NASA imagery")
@@ -120,13 +128,10 @@ fn mount(
     materials: &mut Assets<Planet>,
     frame: [Vec4; 7],
 ) {
-    let surface =
-        include_bytes!("../../../../../packages/lab/viewer/assets/planet/earth-july.webp");
-    let clouds = include_bytes!("../../../../../packages/lab/viewer/assets/planet/clouds.webp");
     let material = Planet {
         frame,
-        surface: images.add(texture(surface, true)),
-        clouds: images.add(texture(clouds, false)),
+        surface: images.add(texture(SURFACE, true)),
+        clouds: images.add(texture(CLOUDS, false)),
     };
     commands.spawn((
         Node {
@@ -249,7 +254,7 @@ fn draw(
     mut nav: Local<Navigation>,
 ) {
     let world = zoom(look.distance);
-    let site = weather::sites().get(&catalog.worlds[picker.world].model);
+    let site = catalog.worlds[picker.world].site.as_ref();
     let Some(site) =
         site.filter(|s| s.orbital_zoom && picker.screen == Screen::Running && world.opacity > 0.)
     else {
@@ -303,6 +308,22 @@ pub fn register(app: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bevy::image::ImageFilterMode;
+
+    #[test]
+    fn globe_maps_filter_across_the_antimeridian_and_clamp_at_the_poles() {
+        for (data, srgb) in [(SURFACE, true), (CLOUDS, false)] {
+            let map = texture(data, srgb);
+            assert_eq!(map.texture_descriptor.format.is_srgb(), srgb);
+            let ImageSampler::Descriptor(sampler) = map.sampler else {
+                panic!("globe maps require an explicit sampler");
+            };
+            assert_eq!(sampler.address_mode_u, ImageAddressMode::Repeat);
+            assert_eq!(sampler.address_mode_v, ImageAddressMode::ClampToEdge);
+            assert_eq!(sampler.min_filter, ImageFilterMode::Linear);
+            assert_eq!(sampler.mag_filter, ImageFilterMode::Linear);
+        }
+    }
 
     #[test]
     fn drag_limits_do_not_move_the_polar_home_site() {

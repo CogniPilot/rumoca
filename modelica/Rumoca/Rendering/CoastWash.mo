@@ -3,26 +3,13 @@ within Rumoca.Rendering;
 package CoastWash "The shallow sheet left on a surveyed beach and foam on the nearby rocks"
   model Daylight "Storm attenuation shared by spray, froth and the wet beach"
     input Real sunUp,storm;
-    output Real day;
+    output Real day,foamLight;
   protected
     SurfaceDetail.Ramp high(value=sunUp,lower=-.12,upper=.22);
   equation
     day=high.fraction*(1-.48*storm);
+    foamLight=.1+.9*day;
   end Daylight;
-
-  model SheetDirection "Inward survey ray and the separate normal to the breaking contour"
-    input Real x,y,centerX,centerY,normalX,normalY;
-    output Real dirX,dirY,nx,ny,span;
-  protected
-    Real inverse;
-  equation
-    inverse=1/max(.00001,sqrt((centerX-x)^2+(centerY-y)^2));
-    dirX=(centerX-x)*inverse;
-    dirY=(centerY-y)*inverse;
-    span=max(.00001,sqrt(normalX^2+normalY^2));
-    nx=normalX/span;
-    ny=normalY/span;
-  end SheetDirection;
 
   model SheetMotion "The bore deposits a slowing film that drains before the next crest"
     input Real phase,facing,strength,harbor,amplitude,span,duration,dirX,dirY,nx,ny,limit,travel;
@@ -53,26 +40,32 @@ package CoastWash "The shallow sheet left on a surveyed beach and foam on the ne
   end SheetMotion;
 
   model SheetVertex "Elevate the visible film and carry bubbles with the advancing edge"
-    input Real x,y,z,incident,shortWave,tide,travel,limit,dirX,dirY,clock_s;
-    input Real front,fade,climb,rangeM,film;
-    output Real up,visible,depth,highMark,remaining,u,v;
+    input Real x,y,z,incident,shortWave,tide,travel,limit,clock_s;
+    input Real shoreX,shoreY,centerX,centerY,phase,facing,strength,harbor,amplitude,span,duration,nx,ny;
+    output Real up,visible,depth,highMark,remaining,u,v,edge,back,power;
   protected
+    CoastCycle.Axis ray(x=centerX-shoreX,y=centerY-shoreY);
+    SheetMotion wave(phase=phase,facing=facing,strength=strength,harbor=harbor,amplitude=amplitude,
+      span=span,duration=duration,dirX=ray.nx,dirY=ray.ny,nx=nx,ny=ny,limit=limit,travel=travel);
     Real base;
     SurfaceDetail.Ramp land(value=z,lower=tide+.25,upper=tide+.75);
   equation
     base=incident+shortWave;
-    up=max(z,base)+.006+film;
-    visible=fade*(1-land.fraction);
+    up=max(z,base)+.006+wave.film;
+    visible=wave.fade*(1-land.fraction);
     depth=z-base;
-    highMark=(rangeM-travel)*.54+(climb+tide-z)*3.7*.46;
+    highMark=(wave.rangeM-travel)*.54+(wave.climb+tide-z)*3.7*.46;
     remaining=limit-travel;
-    u=x-dirX*front-.06*clock_s;
-    v=y-dirY*front+.087*clock_s;
+    u=x-ray.nx*wave.front-.06*clock_s;
+    v=y-ray.ny*wave.front+.087*clock_s;
+    edge=wave.edge;
+    back=wave.back;
+    power=wave.power;
   end SheetVertex;
 
   model SheetGrain "Fade both ends of each fitted strip and rotate the coarse foam sample"
     input Real u,v,travel,highMark,remaining,fade;
-    output Real broadX,broadY,visible;
+    output Real broadX,broadY,visible,bias;
   protected
     SurfaceDetail.Ramp first(value=travel,lower=0,upper=.62);
     SurfaceDetail.Ramp last(value=remaining,lower=0,upper=.24);
@@ -82,6 +75,7 @@ package CoastWash "The shallow sheet left on a surveyed beach and foam on the ne
     broadY=.074*u+.102*v;
     alpha=fade*first.fraction*last.fraction;
     visible=noEvent(if alpha<.002 or highMark<-.38 then 0 else alpha);
+    bias=3;
   end SheetGrain;
 
   model SheetCoverage "Displace the coverage lookup with the local grain"
@@ -204,7 +198,7 @@ package CoastWash "The shallow sheet left on a surveyed beach and foam on the ne
     SurfaceDetail.Ramp edge(value=depth,lower=.58,upper=1);
   equation
     fill=.68*cells+.45*lace+.15*(r-.5);
-    light=(.1+.9*sky.day)*(.74+.53*fill);
+    light=sky.foamLight*(.74+.53*fill);
     red=.87*light;
     green=.95*light;
     blue=.96*light;

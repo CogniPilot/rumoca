@@ -1,0 +1,11 @@
+BlackMarble_2016_01deg_gray.jpg
+NASA Earth Observatory, Earth at Night (Black Marble), 2016, grayscale, 0.1 degree.
+VIIRS observations from Suomi NPP. NASA Earth Observatory composite by Joshua Stevens,
+using data from Miguel Román at NASA Goddard Space Flight Center.
+https://science.nasa.gov/earth/earth-observatory/earth-at-night/maps/
+https://assets.science.nasa.gov/content/dam/science/esd/eo/images/imagerecords/144000/144897/BlackMarble_2016_01deg_gray.jpg
+Unmodified NASA imagery. NASA media usage guidelines apply.
+https://www.nasa.gov/nasa-brand-center/images-and-media/
+
+The day and cloud layers reuse the viewer's NASA Blue Marble textures.
+See ../../sim/assets/planet/NOTICE.txt for their sources and processing.

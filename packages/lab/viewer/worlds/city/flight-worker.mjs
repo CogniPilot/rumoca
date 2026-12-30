@@ -1,11 +1,9 @@
 import {bindWater,waterIndex} from './flight-water.mjs';
-import {bindPlacedObstacles} from '../../spawned-models.mjs';
-import {districtObstacles} from './districts.mjs';
 import {openRuntime} from './runtime.mjs';
 import {beginWorkerJob} from '../../worker-profile.mjs';
 import {scalarTable} from '../../fmu-session.mjs';
-import {renderedLayout,renderPrefix,scalarOutputs} from '../../render-system.mjs';
-import {flightInputs} from './flight-controls.mjs';
+import {renderedLayout,renderPrefix} from '../../render-system.mjs';
+import {flightInputs,flightReadouts} from './flight-controls.mjs';
 
 let session, inputs, outputs, updateObstacles, bind, crash, previousInputs, lastFrame;
 async function initialize({world,parameters,map}){
@@ -14,8 +12,12 @@ async function initialize({world,parameters,map}){
   const variables=runtime.index.variables;
   const layout=renderedLayout(variables,renderPrefix(variables));
   const sensors=variables.filter(v=>v.causality==='output' && v.dimensions?.length);
-  const names=[...new Set([...layout.names,...scalarOutputs(variables),...scalarTable(sensors).keys()])];
+  const names=[...new Set([...layout.names,...flightReadouts(variables),...scalarTable(sensors).keys()])];
 
+  // Install the message handler before scenery modules await their renderer.
+  const [placements,districts]=map ? await Promise.all([
+    import('../../spawned-models.mjs'),import('./districts.mjs'),
+  ]) : [];
   const water=map?.waterTriangles && variables.some(v=>v.name==='overWater') && waterIndex(map.waterTriangles);
   bind=()=>{
     previousInputs=undefined;
@@ -23,16 +25,16 @@ async function initialize({world,parameters,map}){
     inputs=session.bind_inputs(JSON.stringify(flightInputs(variables)));
     outputs=session.bind_outputs(JSON.stringify(names));
     lastFrame=session.read_bound(outputs);
-    const obstacles=bindPlacedObstacles(session,runtime.index);
-    const updateWater=water && bindWater(session,water,names);
     if(!map)return;
+    const obstacles=placements.bindPlacedObstacles(session,runtime.index);
+    const updateWater=water && bindWater(session,water,names);
     const pose=layout.offsets.pose;
     let previous;
     updateObstacles=()=>{
       const east=lastFrame[pose],north=lastFrame[pose+1];
       if(updateWater)updateWater(east,north,lastFrame);
       if(!obstacles)return;
-      const boxes=districtObstacles(map,east,north,obstacles.capacity);
+      const boxes=districts.districtObstacles(map,east,north,obstacles.capacity);
       if(previous?.length===boxes.length && boxes.every((box,i)=>box===previous[i]))return;
       obstacles.write(boxes);
       previous=boxes;

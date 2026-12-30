@@ -252,10 +252,11 @@ package BasinView "Reconstruct the ONRT basin waves and exclude the ship's weath
 
   model BasinStencil "Hull-relative wake coordinates shared by both snapshots"
     input Real east,north,originE,originN,period;
-    output Real lowE,lowN,highE,highN,weightE,weightN,gain;
+    output Real lowE,lowN,highE,highN,weightE,weightN,gain,stationU,stationV;
   protected
     CubicAxis x(position=east,origin=originE,period=period);
     CubicAxis y(position=north,origin=originN,period=period);
+    BasinStation train(east=east);
     SurfaceDetail.Ramp edge(value=max(abs(east-originE),abs(north-originN))/period,lower=.46,upper=.5);
   equation
     lowE=x.lo;
@@ -265,6 +266,8 @@ package BasinView "Reconstruct the ONRT basin waves and exclude the ship's weath
     weightE=x.weight;
     weightN=y.weight;
     gain=1-edge.fraction;
+    stationU=train.coordinate;
+    stationV=.5;
   end BasinStencil;
 
   model Pair "Bilinear interpolation of a physical elevation or one channel of packed heights"
@@ -308,6 +311,23 @@ package BasinView "Reconstruct the ONRT basin waves and exclude the ship's weath
     elevation=(1-blend)*first+blend*last+wake+amplitude*cos(ke*east+kn*north-omega*clock_s+phase);
   end BasinHeight;
 
+  model BasinPoint "Displace the mesh and carry the same wake component into its contour pass"
+    input Real east,north,a0,a1,a2,a3,b0,b1,b2,b3,c0,c1,c2,c3,d0,d1,d2,d3;
+    input Real weightE,weightN,scaleA,scaleB,blend,gain;
+    input Real firstHi,firstLo,lastHi,lastLo,amplitude,ke,kn,omega,phase,clock_s;
+    output Real elevation,wake;
+  protected
+    BasinWake field(a0=a0,a1=a1,a2=a2,a3=a3,b0=b0,b1=b1,b2=b2,b3=b3,
+      c0=c0,c1=c1,c2=c2,c3=c3,d0=d0,d1=d1,d2=d2,d3=d3,weightE=weightE,
+      weightN=weightN,scaleA=scaleA,scaleB=scaleB,blend=blend,gain=gain);
+    BasinHeight water(east=east,north=north,firstHi=firstHi,firstLo=firstLo,lastHi=lastHi,
+      lastLo=lastLo,blend=blend,wake=field.elevation,amplitude=amplitude,
+      ke=ke,kn=kn,omega=omega,phase=phase,clock_s=clock_s);
+  equation
+    elevation=water.elevation;
+    wake=field.elevation;
+  end BasinPoint;
+
   model BasinDeck "Coordinates of the deck-height survey in the hull frame"
     input Real x,z,x0,z0,scaleX,scaleZ;
     output Real u,v,inside;
@@ -325,23 +345,38 @@ package BasinView "Reconstruct the ONRT basin waves and exclude the ship's weath
   end BasinCover;
 
   model BasinMirror "Planar reflection perturbed by the local surface normal"
-    input Real nx,ny,nz,vx,vy,vz,projectX,projectY,projectW;
+    input Real ax,ay,az,bx,by,bz "Horizontal and vertical screen derivatives in the Y-up hall";
+    input Real x,y,z,eyeX,eyeY,eyeZ;
+    input Real xx,yx,wx,xz,yz,wz,x0,y0,w0 "Clip transform of the still-water plane";
+    input Real contours;
     output Real u,v,fresnel;
   protected
+    Real nx,ny,nz,vx,vy,vz,projectX,projectY,projectW;
     Real normalScale,eyeScale,incidence;
   equation
+    nx=ay*bz-az*by;
+    ny=az*bx-ax*bz;
+    nz=ax*by-ay*bx;
+    vx=eyeX-x;
+    vy=eyeY-y;
+    vz=eyeZ-z;
+    projectX=xx*x+xz*z+x0;
+    projectY=yx*x+yz*z+y0;
+    projectW=wx*x+wz*z+w0;
     normalScale=(if noEvent(ny<0) then -1 else 1)/max(1e-12,sqrt(nx*nx+ny*ny+nz*nz));
     eyeScale=1/max(.00001,sqrt(vx*vx+vy*vy+vz*vz));
     incidence=min(1,abs((nx*vx+ny*vy+nz*vz)*normalScale*eyeScale));
-    fresnel=.0204+.9796*(1-incidence)^5;
-    u=min(.999,max(.001,projectX/projectW*.5+.5+nx*normalScale*.055));
-    v=min(.999,max(.001,projectY/projectW*.5+.5+nz*normalScale*.055));
+    fresnel=noEvent(if eyeY>0 and projectW>0 and contours<.5 then .0204+.9796*(1-incidence)^5 else 0);
+    u=min(.999,max(.001,projectX/max(.00001,projectW)*.5+.5+nx*normalScale*.055));
+    v=min(.999,max(.001,projectY/max(.00001,projectW)*.5+.5+nz*normalScale*.055));
   end BasinMirror;
 
   model BasinWater "Reflected hall colour or anti-aliased five millimetre wake contours"
     input Real hallR,hallG,hallB,fresnel,front,contours,wake,pixel;
-    output Real red,green,blue,opacity;
+    input Real inside,deck,scale,water;
+    output Real red,green,blue,opacity,display;
   protected
+    BasinCover mask(height=deck,scale=scale,water=water);
     Real alpha,f,mm,t,level,width,line,mode,positive,intensity,r,g,b;
     SurfaceDetail.Ramp innerLine(value=level/width,lower=.25,upper=1.25);
     SurfaceDetail.Ramp unresolved(value=width,lower=.3,upper=.7);
@@ -363,6 +398,7 @@ package BasinView "Reconstruct the ONRT basin waves and exclude the ship's weath
     red=(1-mode)*(.014*(1-f)+hallR*f)+mode*(r*(1-line)+.94*line);
     green=(1-mode)*(.29*(1-f)+hallG*f)+mode*(g*(1-line)+.94*line);
     blue=(1-mode)*(.27*(1-f)+hallB*f)+mode*(b*(1-line)+.94*line);
-    opacity=mode*.94+(1-mode)*(front*alpha+(1-front)*.36);
+    opacity=(1-inside*mask.covered)*(mode*.94+(1-mode)*(front*alpha+(1-front)*.36));
+    display=1-mode;
   end BasinWater;
 end BasinView;

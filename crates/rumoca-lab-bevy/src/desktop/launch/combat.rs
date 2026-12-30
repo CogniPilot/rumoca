@@ -36,9 +36,10 @@ pub(super) fn register(app: &mut App) {
             .after(super::view::navigate)
             .before(super::view::stream_tiles),
     );
+    app.add_systems(Update, aircraft.after(live::drive).before(live::move_links));
     app.add_systems(
         Update,
-        (aircraft, bind, sections, equipment::draw)
+        (bind, sections, equipment::draw)
             .chain()
             .after(live::move_links),
     );
@@ -57,6 +58,7 @@ fn aircraft(
     s: Res<Picker>,
     server: Res<AssetServer>,
     runtime: Res<Runtime>,
+    mut next_links: Local<LinkPoses>,
     mut planes: Query<(
         Entity,
         &Participant,
@@ -72,8 +74,9 @@ fn aircraft(
         return;
     };
     let item = &c.entities[s.entity];
+    let yaw = item.link_yaw();
     let mut present = 0_u16;
-    for (id, subject, mut t, mut links, mut visibility) in &mut planes {
+    for (id, subject, mut t, links, mut visibility) in &mut planes {
         let i = subject.0;
         let Some(body) = team.planes.get(i) else {
             commands.entity(id).try_despawn();
@@ -81,25 +84,33 @@ fn aircraft(
         };
         present |= 1 << i;
         if i == team.focus || team.arena.pilots()[i].health == 0 {
-            *visibility = Visibility::Hidden;
+            visibility.set_if_neq(Visibility::Hidden);
             continue;
         }
-        if let Ok(root) = live::asset_pose(&body.pose, item.link_yaw()) {
-            *t = root;
-            links.0.clear();
+        if !runtime.team_changed
+            && !t.is_changed()
+            && !links.is_changed()
+            && *visibility == Visibility::Inherited
+        {
+            continue;
+        }
+        if let Ok(root) = live::asset_pose(&body.pose, yaw) {
+            t.set_if_neq(root);
+            next_links.0.clear();
             for row in &body.links {
-                if let Ok(part) = live::asset_pose(row, item.link_yaw()) {
-                    links.0.push(live::relative_pose(&root, part));
+                if let Ok(part) = live::asset_pose(row, yaw) {
+                    next_links.0.push(live::relative_pose(&root, part));
                 }
             }
-            *visibility = Visibility::Inherited;
+            next_links.commit(links);
+            visibility.set_if_neq(Visibility::Inherited);
         }
     }
     for (i, plane) in team.planes.iter().enumerate() {
         if i == team.focus || present & (1 << i) != 0 || team.arena.pilots()[i].health == 0 {
             continue;
         }
-        let Ok(root) = live::asset_pose(&plane.pose, item.link_yaw()) else {
+        let Ok(root) = live::asset_pose(&plane.pose, yaw) else {
             continue;
         };
         let mut owner = commands.spawn((

@@ -2,11 +2,12 @@ within RumPakStd.Entities.Rdd2;
 
 // SPDX-License-Identifier: Apache-2.0
 
-package Battery "Four-motor pack discharge"
-  constant Real capacityAh = 1.5;
+package Battery "4S 5 Ah LiPo with a cubic motor power estimate and load sag"
+  constant Integer cells = 4;
+  constant Real capacityAh(unit="A.h") = 5.0;
   constant Real avionics = 0.35;
-  constant Real motors = 30;
-  constant Real resistance(unit="Ohm") = 0.04;
+  constant Real motors(unit="A") = 52 "Estimated combined current at rated rotor speed";
+  constant Real resistance(unit="Ohm") = 0.028 "Estimated DC resistance of the charged pack";
 
   function currentDraw "Total pack current"
     input Real rotorFraction[4];
@@ -26,9 +27,13 @@ package Battery "Four-motor pack discharge"
     input Real current(unit="A");
     input Real packResistance(unit="Ohm") = resistance;
     output Real voltage(unit="V");
+  protected
+    Real q, openCell, effectiveResistance;
   algorithm
-    voltage := max(0, 4*(3.30 + 0.42*charge + 0.48*charge^8
-      + 0.23*(1 - (1-charge)^10) - 0.23*charge) - packResistance*current);
+    q := min(1, max(0, charge));
+    openCell := 3.25 + 0.34*(1-(1-q)^18) + 0.36*q + 0.25*q^6;
+    effectiveResistance := packResistance*(1 + 0.85*(1-q)^3);
+    voltage := max(0, cells*openCell - effectiveResistance*max(0,current));
     annotation(Inline=true);
   end terminalVoltage;
 end Battery;

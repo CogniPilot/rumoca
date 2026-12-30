@@ -373,6 +373,38 @@ test('live controllers and offline training keep the same random draw counts and
   for(const [i,value] of expected.entries())assert.ok(Math.abs(input[i]-value)<1e-12,acro.featureNames[i]);
 });
 
+test('Humpback cruise uses the same checkpoint, targets and stroke in training and play',async()=>{
+  const {getTrainingTask}=await import('../viewer/live-training-tasks.mjs');
+  const task=getTrainingTask('whale');
+  const {previewSize}=await import('../viewer/training-model-rig.mjs');
+  const draws=[.75,.5,.75,1,.25,.5,.5,1,0];
+  const {inputs,...commands}=task.scenario(()=>draws.shift());
+  assert.deepEqual(draws,[]);
+  assert.equal(task.dt,.01);
+  assert.equal(task.ticksPerDecision,28);
+  assert.deepEqual(task.outputs,['swimmerState','tailPower']);
+  assert.deepEqual(trainingPolicyShape(task),[5,13]);
+  assert.deepEqual(previewSize[task.id],{length:10,underwater:true});
+  assert.deepEqual(inputs,{
+    initialSwimmer:[-900,-200,-10,1.9,0,0,0,0,0,Math.PI/2,0,0,0,3.14,0,0,0,0],
+    currentVelocity:[.3,-.3],whalePilot:[1,0,.4,-1],whaleDirect:1
+  });
+  const live=task.target({whalePilot:[1,.35,.5,-1],whaleTurn:.5,whaleBank:-.225});
+  assert.deepEqual(live,{speed:2.25,turn:.5,pitch:.35,roll:-.225});
+  assert.deepEqual(commands,live);
+  const state=[3,-9,-7,2,0,.35,.11,-.15,.02,.9,.15,-.225,-.2,.6,.2,.31,-.24,.71];
+  const writes=[];
+  const model={time:.5,get:key=>({swimmerState:state,tailPower:210000})[key],set:(...pair)=>writes.push(pair)};
+  const observation=task.observe(model,live);
+  const expected=[1,2.25/4,.5,.35,-.225,.5,.15,.35,-.225,.11,-.2,Math.sin(1.8),Math.cos(1.8)];
+  for(const [i,v] of expected.entries())assert.ok(Math.abs(observation[i]-v)<1e-12,task.featureNames[i]);
+  assert.ok(Math.abs(task.reward(model,live)-(1-(.25/2)**2-.015))<1e-12);
+  assert.deepEqual(task.pose(model),[3,-9,-7,.9,.35,-.225]);
+  assert.deepEqual(task.rigPose(model),[-.5,.31,-.24,.71]);
+  task.act(model,live,[.8,-.6,.4,-.2,0]);
+  assert.deepEqual(writes,[['whaleActuators',[.8,-.6,.4,-.2,0]]]);
+});
+
 test('the common sailing, walking and powered-boat controls preserve limits and shaft reversal',async()=>{
   const {getTrainingTask}=await import('../viewer/live-training-tasks.mjs');
   const {microduckPace,microduckFast,walkCommand}=await import('../viewer/microduck-training.mjs');

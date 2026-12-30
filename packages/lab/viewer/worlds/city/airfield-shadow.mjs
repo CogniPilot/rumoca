@@ -1,4 +1,5 @@
 import {sceneKit as T} from '../../frames.mjs';
+import {vehicleShadowRoles} from '../../vehicle-shadows.mjs';
 
 // Render the moving airframe and gear from the sun, then project their mask
 // onto the surveyed ground. The same capture covers runway paint and grass.
@@ -11,7 +12,7 @@ export function airframeShadow(scene,renderer,visual,aircraft,signal){
   const casters=[];
   for(const root of [visual.body,...visual.links]){
     root?.traverse(mesh=>{
-      if(!mesh.isMesh || mesh.material.transparent || mesh.material.isMeshBasicMaterial)return;
+      if(!mesh.isMesh || !vehicleShadowRoles(mesh,true).cast)return;
       mesh.layers.enable(8);
       casters.push(mesh);
     });

@@ -1,7 +1,7 @@
-import {catalogSites,placementAddress,suggested} from './catalog-placements.mjs';
-import {loadPlacements} from './launch-catalog.mjs';
+import {catalogSites,suggested} from './catalog-placements.mjs';
+import {launchTarget,loadPlacements,startAddress} from './launch-catalog.mjs';
 import {catalogLanding} from './catalog-landing.mjs';
-import {rendererMenu,setRenderer} from './renderer-choice.mjs';
+import {rendererMenu} from './renderer-choice.mjs';
 import {renderLauncher} from './gui-launcher.mjs';
 import {emptyScenario, readScenario, writeScenario} from './scenario.mjs';
 import {noEntity, pageWorld} from './worlds.mjs';
@@ -182,6 +182,7 @@ function initialize(worlds) {
       const match=entity && suggested(entity,point);
       const option=(id===pageWorld() && initialOptions.get(key))||new Option(label,key);
       option.hidden=option.disabled=false;
+      option.toggleAttribute('data-editor',!!choices && !!launchTarget(selected(),key,point?.id).editor);
       if (!live || solo) option.dataset.solo = 'true';
       if(points.length && (!live || id!=='ocean'))catalogSites.set(option,points);
       else catalogSites.delete(option);
@@ -210,14 +211,12 @@ function initialize(worlds) {
   if ([...spawn.options].some(o=>o.value===requested.get('spawn'))) change(spawn,requested.get('spawn'));
   form.addEventListener('submit', event => {
     const choice=current();
-    if(choice?.live || (!choice && selected().bindings.has(vehicles.value)))return;
+    if(!choice && selected().bindings.has(vehicles.value))return;
+    if(choice && (fleet.ariaPressed==='true' || launchTarget(selected(),vehicles.value,spawn.value).host))return;
     event.preventDefault();
     event.stopImmediatePropagation();
     if(!choice)return;
-    const url=placementAddress(location.href,selected().entry,choice.entity,spawn.value);
-    if(choice.entity?.preview?.wardrobeScene != null) url.searchParams.set('edit','actor');
-    setRenderer(url,renderer.value);
-    location.assign(url);
+    location.assign(startAddress(selected(),vehicles.value,spawn.value,renderer.value));
   },{capture:true});
 
   load.disabled = false;

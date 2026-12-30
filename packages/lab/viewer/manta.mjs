@@ -1,4 +1,5 @@
-import {individualSwimmer,sharkForebodyOffset} from './npc-room.mjs';
+import {individualSwimmer} from './swimmer-bindings.mjs';
+import {entityViews} from './generated/scene-projections.mjs';
 import {loadMantaModel} from './manta-model.mjs';
 import {loadInstance} from './fmi3/instance.mjs';
 import {emitReentrySpray,surfaceSpray,waterStreaks} from './water-spray.mjs';
@@ -60,8 +61,13 @@ export function swimmerObservation(animal,base){
   if(!row)return;
   const {id,kind}=animal;
   if(individualSwimmer(kind))return {id,kind,x:row[1],y:row[2],z:row[3],ve:row[4],vn:row[5],vz:row[6],yaw:row[7],pitch:-row[8],heel:row[9]};
-  const whale=kind==='whale',k=whale?17:9,yaw=row[k+3],u=row[whale?27:65]??0,v=row[whale?38:74]??0;
-  return {id,kind,joints:whale?undefined:[row[202]??0,row[70]??0,row[72]??0,row[319]??row[201]??0,row[320]??row[201]??0,row[sharkForebodyOffset]??0],vz:row[whale?28:66]??0,gape:animal.gape??0,x:row[k],y:row[k+1],z:row[k+2],yaw,pitch:-(row[whale?21:67]??0),heel:row[whale?35:203]??0,
+  const settings=entityViews[kind]?.settings;
+  if(!settings)return;
+  const k=settings.poseColumn,yaw=row[settings.yawColumn];
+  const u=row[settings.surgeColumn]??0,v=row[settings.swayColumn]??0;
+  const joints=settings.contactJoints?.map((column,i)=>row[column]??((i===3||i===4)?row[settings.flexFallback]:0)??0);
+  return {id,kind,joints,vz:row[settings.verticalColumn]??0,gape:animal.gape??0,
+    x:row[k],y:row[k+1],z:row[k+2],yaw,pitch:-(row[settings.pitchColumn]??0),heel:row[settings.rollColumn]??0,
     ve:u*Math.cos(yaw)-v*Math.sin(yaw),vn:u*Math.sin(yaw)+v*Math.cos(yaw)};
 }
 
@@ -71,9 +77,13 @@ export function wildlifeActorId(id){
   return key||1;
 }
 
+const kinds={boat:1,hobie:1,sloop:1,motorboat:1,sub:2,drone:3,manta:4,diver:4,gull:4};
+for(const {settings} of Object.values(entityViews)){
+  if(settings.contactType)kinds[settings.kind]=4;
+}
+
 export function wildlifeObservations(actors,exclude,origin,manta=false,otherOrigin){
   const craft=new Float64Array(32*8),craftHull=new Float64Array(32*5);
-  const kinds={boat:1,hobie:1,sloop:1,motorboat:1,sub:2,drone:3,shark:4,whale:4,manta:4,diver:4,gull:4};
   let available=actors.filter(a=>!exclude.has(a.id)&&kinds[a.kind]&&Number.isFinite(a.x+a.y+a.z));
   if(available.length>32&&origin){
     const byDistance=p=>(a,b)=>Math.hypot(a.x-p[0],a.y-p[1],a.z-p[2])-Math.hypot(b.x-p[0],b.y-p[1],b.z-p[2]);

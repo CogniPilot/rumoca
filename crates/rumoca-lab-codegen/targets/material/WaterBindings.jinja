@@ -179,12 +179,17 @@ fn surface_color(p: vec3f, eye: vec3f, slope: vec2f, wind: vec2f, sun: vec3f, da
     {{ let(v4) }} wake=release_at(p.xy,footprint.pixel);
     {{ let("earthWaterReflectionResult") }} ray=earthWaterReflection(p.x,p.y,footprint.seconds,wind.x,wind.y,
         footprint.range_m,dx.x,dx.y,dy.x,dy.y,slope.x,slope.y,wake.y,wake.z,
-        footprint.viewE,footprint.viewN,footprint.viewU,sun.x,sun.y,sun.z);
+        footprint.viewE,footprint.viewN,footprint.viewU,sun.x,sun.y,sun.z,
+        waterFlow.x,waterFlow.y,waterFlow.z,waterFlow.w);
 {% if gl %}
-    vec2 uv=earthDomeAddress(ray.rayE,ray.rayN,ray.rayU).xy;
-    vec3 sky=hasSky ? textureLod(skyMap,uv,0.).rgb : earthWaterAmbient(ray.rayU,ray.sunUp,ray.cosine,daylight).rgb;
+    vec3 sky=hasSky ? textureLod(skyMap,vec2(ray.u,ray.v),0.).rgb : earthWaterAmbient(ray.rayU,ray.sunUp,ray.cosine,daylight).rgb;
 {% else %}
-    let sky=earthWaterAmbient(ray.rayU,ray.sunUp,ray.cosine,daylight);
+    var sky: vec3f;
+    if water.tide.z>0. {
+        sky=textureSampleLevel(sky_map,sky_sampler,vec2f(ray.u,ray.v),0.).rgb;
+    } else {
+        sky=earthWaterAmbient(ray.rayU,ray.sunUp,ray.cosine,daylight).rgb;
+    }
 {% endif %}
     {{ let(v4) }} rgba=earthWaterPixel(sky.r,sky.g,sky.b,ray.fresnel,ray.cosine,ray.sunUp,footprint.viewU,footprint.range_m);
     if(wake.w<=0.){return rgba;}

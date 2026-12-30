@@ -13,6 +13,7 @@ CollidablePort
 CollidableSlot
 Fields
 EarthWorld
+GroundPatchWorld
 LandWorld
 ShapeBatch
 FixedBatch

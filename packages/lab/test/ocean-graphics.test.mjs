@@ -933,6 +933,32 @@ test('lighthouse pulses only on the observer bearing and fades in daylight', () 
   assert.equal(beaconState(10,.3,5,1,1,1).visible,0);
 });
 
+test('harbor cloud sprites track the sun and moon through one live vector uniform', async t => {
+  const source = await readFile(new URL('../viewer/atmosphere.js', import.meta.url), 'utf8');
+  const context = {
+    createImageData: (w,h) => ({data: new Uint8ClampedArray(w*h*4)}),
+    putImageData() {},
+  };
+  const document = {createElement: () => ({getContext: () => context})};
+  const harborClouds = runInNewContext(source + '\nharborClouds', {document});
+  const scene = new T.Scene();
+  const update = harborClouds(T, scene, oceanSurface.materials);
+  const {material} = scene.getObjectByProperty('isSprite', true);
+  t.after(() => { material.map.dispose(); material.dispose(); });
+  const shader = {...T.ShaderLib.sprite, uniforms: {}};
+  material.onBeforeCompile(shader);
+  assert.match(shader.fragmentShader, /diffuseColor\.rgb\s*\*=\s*bayCloudLight\(/);
+  const light = shader.uniforms.cloudLight.value;
+  assert.ok(light instanceof T.Vector3);
+  const sky = {sunDir: {value: new T.Vector3(.6,0,.8)}, moonDir: {value: new T.Vector3(0,-.8,.6)}};
+  const travel = new T.Vector2(), eye = new T.Vector3(0,0,20);
+  update(travel, eye, false, sky);
+  assert.deepEqual(light, sky.sunDir.value);
+  sky.sunDir.value.z = -.8;
+  update(travel, eye, false, sky);
+  assert.deepEqual(light, sky.moonDir.value);
+});
+
 test('harbor sun shadows refresh only when the refracted direction changes', () => {
   const {harborSunRay} = oceanSurface.materials;
   const day = harborSunRay(10,1,.6,0,.8,.25,0,0,0);

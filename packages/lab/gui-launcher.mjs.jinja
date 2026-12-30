@@ -24,6 +24,7 @@ export function displayTags({tags = []}) {
   return tags.filter(tag => !privateTags.has(tag));
 }
 
+export const characterTag = {{ flat.variables["characterTag"].binding.Literal.value.String | tojson }};
 export const placementText = Object.freeze({
 {%- for name, var in flat.variables | items if name[:10] == "placement." %}
   {{ name[10:] }}: {{ var.binding.Literal.value.String | tojson }},

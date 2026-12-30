@@ -29,8 +29,17 @@ try {
   });
   for (const [name,[count,images]] of Object.entries(counts)) {
     assert.ok(count>0,name);
-    await page.click('nav #'+name.toLowerCase());
+    if (name==='Worlds') await page.evaluate(()=>window.scrollTo(0,460));
+    await page.click('#nav-'+name.toLowerCase());
     await page.waitForFunction(name=>document.getElementById('heading').textContent===name,name);
+    assert.equal(await page.evaluate(()=>window.scrollY),0,name+' opens at the heading');
+    if (name==='Worlds') {
+      await page.goBack();
+      assert.equal(await page.textContent('#heading'),'Entities');
+      assert.equal(await page.evaluate(()=>window.scrollY),460);
+      await page.goForward();
+      assert.equal(await page.textContent('#heading'),'Worlds');
+    }
     assert.equal(await page.locator('#cards .card').count(),count);
     assert.equal(await page.locator('#cards .thumb img').count(),images);
     await page.$$eval('#cards img',items=>Promise.all(items.map(item=>{item.loading='eager'; return item.decode();})));
@@ -43,11 +52,11 @@ try {
   assert.equal(await page.locator('.model-documentation header a').count(),2);
   assert.equal(await page.isVisible('#launchFleet'),false);
   await page.click('#closeDetails');
-  await page.click('#systems');
+  await page.click('#nav-systems');
   await page.click('[data-model="Rumoca.Simulation.Systems.Altimetry"]');
   await page.waitForSelector('.model-documentation article p');
   await page.click('#closeDetails');
-  await page.click('#entities');
+  await page.click('#nav-entities');
   await page.getByRole('button',{name:'Aircraft',exact:true}).click();
   assert.equal(await page.locator('#cards [data-model*=".Defender110."]').count(),0);
   await page.click('#cards [data-model="Entities.F16.F16"]');
@@ -61,7 +70,7 @@ try {
     assert.equal(match.searchParams.get('spawn'),'west-lead');
   }
   await page.click('#closeDetails');
-  await page.click('#worlds');
+  await page.click('#nav-worlds');
   await page.click('#cards [data-model="Worlds.PurdueAirport.World"]');
   await page.waitForSelector('.model-documentation article p');
   assert.equal(await page.inputValue('#vehicleType'),'none');

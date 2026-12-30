@@ -2,13 +2,18 @@ within Rumoca.Rendering;
 package SeaGlint "Sunlight reflected and masked by the ocean surface"
   constant Real waterIndex=1.333 "Refractive index relative to air";
 
+  model WaterOptics "Index used by both refracted rays and their Fresnel weights"
+    output Real indexWater;
+  equation
+    indexWater=waterIndex;
+  end WaterOptics;
+
   model Dielectric "Unpolarized Fresnel reflection at either face of a dielectric"
     input Real cosine,eta;
-    output Real reflected,indexWater;
+    output Real reflected;
   protected
     Real transmittedSquared,t,s,p;
   equation
-    indexWater=waterIndex;
     transmittedSquared=1-(1-cosine*cosine)/(eta*eta);
     t=sqrt(max(0,transmittedSquared));
     s=(cosine-eta*t)/max(1e-12,cosine+eta*t);
@@ -48,36 +53,40 @@ package SeaGlint "Sunlight reflected and masked by the ocean surface"
 
   model HarborFootprint "Depth bias and edge fade on the harbour's projected sun map"
     input Real x,y,z,texel;
-    output Real depth,weight,spacing;
+    output Real depth,weight,u0,u1,u2,v0,v1,v2,unshadowed;
   protected
-    Real edge;
+    Real edge,spacing;
     SurfaceDetail.Ramp fade(value=edge,lower=0.002,upper=0.085);
   equation
     edge=min(min(x,1-x),min(y,1-y));
     depth=z-0.00025;
     weight=noEvent(if texel<=0 or z<=0 or z>=1 then 0 else fade.fraction);
     spacing=1.45*texel;
+    u0=x-spacing;
+    u1=x;
+    u2=x+spacing;
+    v0=y-spacing;
+    v1=y;
+    v2=y+spacing;
+    unshadowed=1;
   end HarborFootprint;
 
-  model HarborSample "One position in the projected filter footprint"
-    input Real x,y,spacing,column,row;
-    output Real u,v;
-  equation
-    u=x+spacing*column;
-    v=y+spacing*row;
-  end HarborSample;
-
-  model HarborCompare "Compare a receiver to the nearest blocker along the sun ray"
-    input Real depth,blocker;
+  model HarborRow "Count visible taps at the biased receiver depth"
+    input Real depth,left,center,right;
     output Real visible;
   equation
-    visible=noEvent(if blocker>=depth then 1 else 0);
-  end HarborCompare;
+    visible=noEvent(if left>=depth then 1 else 0)
+      +noEvent(if center>=depth then 1 else 0)+noEvent(if right>=depth then 1 else 0);
+  end HarborRow;
 
   model HarborVisibility "Fraction of the sun visible over the three by three footprint"
-    input Real weight,total;
+    input Real depth,weight,a0,a1,a2,b0,b1,b2,c0,c1,c2;
     output Real visibility;
+  protected
+    HarborRow a(depth=depth,left=a0,center=a1,right=a2);
+    HarborRow b(depth=depth,left=b0,center=b1,right=b2);
+    HarborRow c(depth=depth,left=c0,center=c1,right=c2);
   equation
-    visibility=(1-weight)+weight*(total/9);
+    visibility=(1-weight)+weight*((a.visible+b.visible+c.visible)/9);
   end HarborVisibility;
 end SeaGlint;

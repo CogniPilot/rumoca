@@ -21,6 +21,7 @@ pub struct Effect {
     delay: f64,
     listener: bool,
     speech: bool,
+    priority: bool,
 }
 
 impl Effect {
@@ -131,7 +132,11 @@ impl Effects {
                 self.cabin_hit |= e.responds("cabinHit");
                 self.emitters.push(Source {
                     seat,
-                    track,
+                    track: if e.priority || e.speech {
+                        track.priority(e.speech)
+                    } else {
+                        track
+                    },
                     effect: e.clone(),
                     position: Vec3::ZERO,
                     at: None,

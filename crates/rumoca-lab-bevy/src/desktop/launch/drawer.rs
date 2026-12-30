@@ -4,14 +4,18 @@ use super::{
 };
 use bevy::prelude::*;
 use rumoca_lab::Panel;
-use rumoca_lab::actions::{Id, LEGEND};
+use rumoca_lab::actions::{Id, LAYOUT, LEGEND};
 
-pub(super) fn shortcuts(
-    p: &mut ChildSpawnerCommands,
+pub(super) fn toolbar(
+    root: &mut ChildSpawnerCommands,
     s: &Picker,
     c: &Catalog,
     panel: Option<&Panel>,
 ) {
+    if s.active(Id::Stats) {
+        super::instruments::fps(root);
+    }
+    let telemetry = s.active(Id::Telemetry) && s.supports(c, Id::Telemetry, panel);
     let pins = Id::shortcuts()
         .filter_map(|id| {
             let on = s.active(id);
@@ -22,6 +26,20 @@ pub(super) fn shortcuts(
             Some((id, on, label))
         })
         .collect::<Vec<_>>();
+    if !telemetry && pins.is_empty() {
+        return;
+    }
+    let (mut heading, bg, border) = super::overlay::card(LAYOUT.heading_width);
+    heading.row_gap = px(LAYOUT.heading_gap);
+    root.spawn((heading, bg, border)).with_children(|p| {
+        if telemetry {
+            super::ui::telemetry(p, s, c);
+        }
+        shortcuts(p, &pins);
+    });
+}
+
+fn shortcuts(p: &mut ChildSpawnerCommands, pins: &[(Id, bool, &str)]) {
     for chunk in pins.chunks(4) {
         let mut line = row();
         line.column_gap = px(5);
@@ -141,7 +159,9 @@ pub(super) fn render(
                 if s.supports(c, id, controls) {
                     let mut caption = id.caption(s.active(id));
                     let pad = id.widget().gamepad_hint;
-                    if s.controller && !pad.is_empty() {
+                    let assigned = id != Id::Pause
+                        || controls.is_none_or(|panel| panel.button_bindings().contains(&"pause"));
+                    if s.controller && assigned && !pad.is_empty() {
                         caption.push_str(" · ");
                         caption.push_str(pad);
                     }

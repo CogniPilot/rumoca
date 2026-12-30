@@ -205,7 +205,7 @@ body[data-gui=bevy] #bevyHud{opacity:1}
 #startupScreen{position:fixed;inset:0;z-index:20;display:grid;place-items:center;padding:20px;background:radial-gradient(ellipse at 50% 65%,#123c48,#081f2c 75%);text-align:center}
 #startupScreen h2{margin:0;font:normal clamp(26px,6vw,38px) Georgia,serif}
 #startupScreen .startup-brand{display:grid;justify-items:center;gap:14px;margin:14px 0 22px;color:#b7e8de}
-#startupScreen .startup-brand img{display:block;width:128px;height:128px}
+#startupScreen .startup-brand img{display:block;width:128px;height:128px;color-scheme:dark}
 #startupMeter{display:flex;align-items:center;gap:12px;width:min(80vw,320px);margin:18px auto 0;color:#fff}
 #startupProgress{display:block;flex:1;min-width:0;height:20px;appearance:none;border:2px solid #fff;background:#07131a;overflow:hidden}
 #startupProgress::-webkit-progress-bar{background:#07131a}
@@ -331,7 +331,7 @@ body[data-gui=bevy] #bevyHud{opacity:1}
 #seaReport dd{margin:0;text-align:right}
 #seaReport .selected{color:#ffca76;font-weight:bold}
 {% endraw %}</style><link rel="stylesheet" href="harbor-hud.css?v=47b0c91b988ee2da"><link rel="stylesheet" href="harbor-aux.css"><link rel="stylesheet" href="performance-timeline.css"><link rel="stylesheet" href="music-radio.css"><script type="importmap">{"imports":{"./harbor-hud.mjs":"./harbor-hud.mjs?v=019f3590171ef166"}}</script></head><body><section id="startupScreen" aria-labelledby="startupTitle">
-  <div><h2 id="startupTitle">Rumoca Lab</h2><div class="startup-brand"><img crossorigin="anonymous" src="https://cognipilot.com/brand/assets/rumoca/rumoca-logo-color-dark.svg?v=ac5137ca86f2" alt="" width="128" height="128" referrerpolicy="no-referrer"><span>Powered by Rumoca</span></div><p id="startupStatus" role="status">Loading model and scene</p>
+  <div><h2 id="startupTitle">Rumoca Lab</h2><div class="startup-brand"><img src="rumoca-tab.svg" alt="" width="128" height="128"><span>Powered by Rumoca</span></div><p id="startupStatus" role="status">Loading model and scene</p>
     <div id="startupMeter"><progress id="startupProgress" max="1" value="0" aria-label="Loading simulator"></progress>
       <span id="startupPercent" aria-hidden="true">0%</span></div>
     <button id="startupRetry" type="button" hidden>Reload simulator</button>

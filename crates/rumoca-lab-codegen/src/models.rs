@@ -6,6 +6,21 @@ use rumoca_core::Causality;
 use std::{fmt::Write, fs, path::Path};
 
 const VIEW: &[(&str, &str)] = &[
+    ("Rumoca.Audio.LandscapeCell", "audio/landscape_cell"),
+    ("Rumoca.Audio.LandscapeMix", "audio/landscape_mix"),
+    ("Rumoca.Rendering.SurfaceDetail.TreeBend", "scene/tree_bend"),
+    (
+        "Rumoca.Rendering.SurfaceDetail.TreeRange",
+        "scene/tree_range",
+    ),
+    (
+        "Rumoca.Rendering.SurfaceDetail.RoomSource",
+        "scene/room_source",
+    ),
+    (
+        "Rumoca.Rendering.CityFinish.RoomLighting",
+        "scene/room_lighting",
+    ),
     ("Rumoca.Audio.CueGate", "audio/cue_gate"),
     ("Rumoca.Audio.CueCurve", "audio/cue_curve"),
     ("Rumoca.Audio.CueTransition", "audio/cue_transition"),
@@ -23,9 +38,29 @@ const VIEW: &[(&str, &str)] = &[
     ("Rumoca.Rendering.GroundView.Layout", "scene/ground_layout"),
     ("Rumoca.Rendering.GroundView.Stripe", "scene/ground_stripe"),
     ("Rumoca.Rendering.GroundView.Paint", "scene/ground_paint"),
+    ("Rumoca.Rendering.Turf.Window", "scene/turf_window"),
+    ("Rumoca.Rendering.Turf.Plant", "scene/turf_plant"),
+    ("Rumoca.Rendering.Turf.Blade", "scene/turf_blade"),
+    (
+        "Rumoca.Rendering.WorldTiles.ShoreBounds",
+        "scene/shore_bounds",
+    ),
+    ("Rumoca.Rendering.WorldTiles.ShoreCell", "scene/shore_cell"),
+    (
+        "Rumoca.Rendering.WorldTiles.ShoreContact",
+        "scene/shore_contact",
+    ),
     ("Rumoca.Rendering.SceneFrame.Direction", "scene/direction"),
     ("Rumoca.Rendering.DuelCamera", "scene/duel_camera"),
     ("Rumoca.Rendering.ViewDepth", "scene/view_depth"),
+    (
+        "Rumoca.Rendering.OceanDome.ReflectionCapture",
+        "scene/reflection_capture",
+    ),
+    (
+        "Rumoca.Rendering.OceanDome.ReflectionKey",
+        "scene/reflection_key",
+    ),
     ("Rumoca.Rendering.RasterLamp", "scene/raster_lamp"),
     ("Rumoca.Rendering.RasterLighting", "scene/raster_lighting"),
     ("Rumoca.Rendering.JetView", "scene/jet_view"),
@@ -34,11 +69,16 @@ const VIEW: &[(&str, &str)] = &[
     ("Rumoca.GUI.Session.Stick", "actions/stick"),
     ("Rumoca.GUI.Session.Controller", "actions/controller"),
     ("Rumoca.GUI.Session.Bearing", "actions/bearing"),
+    ("Rumoca.Weather.Timeline.WindSample", "actions/wind_sample"),
+    (
+        "Rumoca.Weather.Timeline.SurfaceStore",
+        "scene/surface_store",
+    ),
+    ("Rumoca.Weather.Timeline.Season", "scene/season"),
     ("Rumoca.GUI.Session.WindSetting", "actions/wind_setting"),
     ("Rumoca.GUI.Session.ControlFace", "actions/control_face"),
     ("Rumoca.GUI.Session.EffectsLevel", "actions/effects_level"),
     ("Rumoca.GUI.Session.SceneSurface", "actions/scene_surface"),
-    ("Rumoca.GUI.Session.ControlGate", "actions/control_gate"),
     ("Rumoca.GUI.Session.ReadoutScale", "actions/readout_scale"),
     ("Rumoca.GUI.Session.AxisCommand", "actions/axis_command"),
     ("Rumoca.GUI.Session.ChoiceChange", "actions/choice_change"),
@@ -49,6 +89,11 @@ const VIEW: &[(&str, &str)] = &[
     ("Rumoca.GUI.Session.SwitchDisplay", "actions/switch_display"),
     ("Rumoca.GUI.Session.ChoiceAccess", "actions/choice_access"),
     ("Rumoca.GUI.Session.ChoiceAdvance", "actions/choice_advance"),
+    ("Rumoca.GUI.Session.SelectorStep", "actions/selector_step"),
+    (
+        "Rumoca.GUI.Session.TransmitterStick",
+        "actions/transmitter_stick",
+    ),
     ("Rumoca.GUI.Session.Relaunch", "actions/relaunch"),
     ("Rumoca.GUI.Session.WaveScope", "actions/wave_scope"),
     (
@@ -58,8 +103,24 @@ const VIEW: &[(&str, &str)] = &[
     ("Rumoca.GUI.Session.CloudTravel", "earth/cloud_travel"),
     ("Rumoca.GUI.Session.SkyStyle", "earth/sky_style"),
     (
+        "Rumoca.Weather.Timeline.ForecastClock",
+        "earth/forecast_clock",
+    ),
+    (
         "Rumoca.Weather.Timeline.ForecastSource",
         "earth/forecast_source",
+    ),
+    (
+        "Rumoca.Weather.Timeline.ForecastFields",
+        "scene/forecast_fields",
+    ),
+    (
+        "Rumoca.Weather.Timeline.ForecastFrame",
+        "scene/forecast_frame",
+    ),
+    (
+        "Rumoca.Weather.Timeline.ForecastEdit",
+        "scene/forecast_edit",
     ),
     ("Rumoca.Rendering.VisorView", "scene/visor_view"),
     ("Rumoca.Rendering.DisplayFrame", "scene/display_frame"),
@@ -202,6 +263,13 @@ fn checked(session: &mut Session, model: &str) -> Result<CompilationResult> {
 
 pub(crate) fn compile(session: &mut Session, model: &str, target: &str) -> Result<String> {
     render_one(&checked(session, model)?, model, target)
+}
+
+/// Compile an isolated Modelica source into the standard Rust ODE target.
+pub fn rust_ode(source: &Path, model: &str) -> Result<String> {
+    let mut session = Session::default();
+    load(&mut session, source)?;
+    compile(&mut session, model, "rust-ode")
 }
 
 fn scalar_channels<'a>(
@@ -385,12 +453,16 @@ fn instruments(session: &mut Session, outputs: &Outputs) -> Result<()> {
     let placement = crate::gui::PLACEMENT
         .iter()
         .map(|&name| (format!("Rumoca.GUI.Placement.{name}"), name, "f64"));
+    let commands = crate::gui::COMMANDS
+        .iter()
+        .map(|&name| (format!("Rumoca.GUI.Session.{name}"), name, "f64"));
     for (model, name, real) in display_instruments()
         .chain(audio)
         .chain(timing)
         .chain(combat)
         .chain(fleet)
         .chain(placement)
+        .chain(commands)
     {
         let compilation = checked(session, &model)?;
         let (inputs, fields) = scalar_channels(&compilation, &model)?;
@@ -616,6 +688,7 @@ pub(crate) fn render(outputs: &Outputs) -> Result<()> {
     };
     crate::display::render(&mut session, outputs)?;
     if outputs.includes(Host::View) {
+        crate::raster_ops::turf_names(&mut session, outputs)?;
         crate::identification::render(outputs)?;
         instruments(&mut session, outputs)?;
         outputs.write(
@@ -686,9 +759,26 @@ fn desktop_view(session: &mut Session, outputs: &Outputs) -> Result<()> {
         ("GeographicView.Axis", "camera_geo_axis"),
         ("GeographicView.Ground", "camera_geo_ground"),
         ("WorldTiles.Profile", "camera_tile_profile"),
+        ("WorldTiles.SunShadow", "camera_sun_shadow"),
         ("WorldTiles.Envelope", "camera_tile_envelope"),
         ("WorldTiles.Footprint", "camera_tile_footprint"),
+        ("WorldTiles.Launch", "camera_tile_launch"),
+        ("WorldTiles.Travel", "camera_tile_travel"),
+        ("WorldTiles.FlightTravel", "camera_tile_flight_travel"),
+        ("WorldTiles.FlightDetail", "camera_tile_flight_detail"),
+        ("WorldTiles.Transition", "camera_tile_transition"),
         ("WorldTiles.Choice", "camera_tile_choice"),
+        ("WorldTiles.Interior", "camera_tile_interior"),
+        ("WorldTiles.Queue", "camera_tile_queue"),
+        ("EarthAtmosphere.Shelter", "camera_precipitation_shelter"),
+        ("StreetView.Admission", "camera_street_admission"),
+        ("StreetView.Clock", "camera_street_clock"),
+        ("StreetView.Progress", "camera_street_progress"),
+        ("StreetView.Pose", "camera_street_pose"),
+        ("StreetView.WalkerJoint", "camera_street_walker_joint"),
+        ("StreetView.WalkerLook", "camera_street_walker_look"),
+        ("StreetView.WalkerFabric", "camera_street_walker_fabric"),
+        ("VehicleFleet.Actor", "camera_vehicle_actor"),
         ("WorldTiles.Spawn", "camera_tile_spawn"),
         ("WorldTiles.Surface", "camera_tile_surface"),
         ("EarthPlanet.ShellOffsets", "camera_shell_offsets"),

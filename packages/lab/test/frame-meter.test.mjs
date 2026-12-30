@@ -10,6 +10,14 @@ const folder=buildScene();
 const runtime=await import(pathToFileURL(join(folder,'rumoca_scene.js')));
 await runtime.default({module_or_path:await readFile(join(folder,'rumoca_scene_bg.wasm'))});
 
+test('the session FPS overlay omits simulation diagnostics even on a held state', () => {
+  const label={};
+  const frame=frameMeter(label,undefined,runtime,{fpsOnly:true});
+  for (let i=0;i<=60;i++) frame(1000*i/60,0);
+  assert.equal(label.textContent,'60 FPS');
+  assert.equal(label.title,undefined);
+});
+
 test('repainting behind a held state counts toward FPS only', () => {
   const label={};
   const frame=frameMeter(label,undefined,runtime);

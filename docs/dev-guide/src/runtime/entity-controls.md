@@ -18,15 +18,32 @@ compares both models on the same timed inputs, including disarm and water impact
 
 In the native launcher or a [prepared browser session](#check-a-live-session),
 choose **Boston Whaler 190 helipad**, **Island helipad** or **Island beach**
-to start on the skids. Press **E** to arm and hold **↑** to climb. **Harbor launch**
+to start on the skids. Press **Shift+C** to arm and hold **R** to climb. **Harbor launch**
 starts in a powered hover over water. The committee boat is stationary in this scenario.
 
-Check the browser address before testing the controls.
+In a prepared session, press **Start** on the gamepad or **Shift+C** on the
+keyboard to arm or disarm. Use **Controls → Flight → Flight mode**, **Z** or
+**D-pad ↑** to switch between **Position hold**, **Auto level** and **Acro**.
+**D-pad ↓** cycles in reverse. Left and right change the camera. **F7** pauses.
 
-| Browser route | Arm and climb from the ground | Readouts |
-| --- | --- | --- |
-| `/sim/?placement=Worlds.Ocean.World&entity=Entities.Rdd2.Plant&spawn=committee-pad` with a prepared session | **E**, then **↑** | The status line shows charge. Open **Controls → Flight** for battery voltage and base station RSSI. |
-| `/sim/ocean.html?system=drone` in the standalone Ocean build | **Shift+C**, then **R** with the default WASD layout | The first-person display shows voltage and RSSI. **E** strafes right in position hold. |
+Both sticks use the full Mode 2 range. The browser also displays two touch
+sticks in Acro. Drag either stick independently and release it to center.
+
+| Command | Position hold / Auto level | Acro | Gamepad |
+| --- | --- | --- | --- |
+| Climb or descend in position hold, adjust throttle in manual modes | R / F | W / S | Left stick up / down |
+| Yaw left or right | A / D | A / D | Left stick left / right |
+| Move forward or back, pitch in manual modes | W / S | ↑ / ↓ | Right stick up / down |
+| Strafe left or right, roll in manual modes | Q / E | ← / → | Right stick left / right |
+
+Releasing the sticks in position hold commands a stop. In auto level the drone
+returns to level flight. In acro, centering the right stick stops rotation at the current
+attitude. Both manual modes retain the throttle setting when the left stick
+centers. Holding **Shift** in position hold builds up horizontal speed over
+three seconds. Shift also gives full keyboard yaw travel.
+
+In a prepared session, open **Controls → Flight** for battery voltage and base
+station RSSI. The standalone Ocean build shows them in the first-person display.
 
 The [Pages build](../../../../.github/workflows/ci.yml) uses `--ocean` without prepared sessions.
 When a build includes both `--ocean` and `--sessions`, the

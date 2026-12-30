@@ -1,6 +1,8 @@
+import {swimmerPacket} from './generated/scene-projections.mjs';
+import {swimmerKinds} from './swimmer-bindings.mjs';
 import {beginWorkerJob} from './worker-profile.mjs';
 import {createPlayablePolicy} from './live-policy-actor.mjs';
-import {mantaTask,whaleTask} from './wildlife-training-tasks.mjs';
+import {mantaTask,swimmerTasks} from './wildlife-training-tasks.mjs';
 import {appendDiverRig} from './diver-frame.mjs';
 import {decisionSteps,loadSwimPolicy} from './diver-swim-policy.mjs';
 import {loadInstance} from './fmi3/instance.mjs';
@@ -18,7 +20,8 @@ async function loadSharkPolicy(){
 }
 const individualModels={manta:'MantaRay',diver:'ScubaDiver'};
 const optionalDiverInputs=new Set(['contactRelativeVelocity','contactMomentArm','contactLink','contactWitness','patrolOrigin','meshCollision','meshSelfContact','vestValve','lateralPilot','verticalPilot','torchEquipped']);
-const outputs=['state','whale','breathAge','swimmerState','wetSections','impact','fish','guidanceMemory','whaleSources','sharkSources','sharkFin','sharkTrunkFlex','sharkBankState','swimReserve','whaleShapeFrames'];
+const {outputs}=swimmerPacket;
+const currentInputs=new Set(swimmerKinds.map(kind=>kind+'Water'));
 
 async function advance({actors,environment,steps},job){
   const frames=[];
@@ -48,7 +51,7 @@ async function advance({actors,environment,steps},job){
     }
     const legacyObservers=actor.inputs.observerIds&&!model.has('observerIds');
     for(const [name,value] of Object.entries(actor.inputs)){
-      if((name==='whaleWater'||name==='sharkWater')&&!model.has(name))continue;
+      if(currentInputs.has(name)&&!model.has(name))continue;
       if(legacyObservers&&name==='observerIds')continue;
       if(optionalDiverInputs.has(name)&&!model.has(name))continue;
       if(legacyObservers&&name==='craft'){
@@ -71,17 +74,12 @@ async function advance({actors,environment,steps},job){
           actor.inputs.lateralPilot??0,actor.inputs.verticalPilot??0,model.has('torchDeployment')?model.get('torchDeployment')>.5:actor.inputs.torchEquipped>.5);
       }else model.swimDecision=undefined;
     }
-    const controls=actor.inputs,whalePolicy=actor.policies?.whale,mantaPolicy=actor.policies?.manta;
-    let swimTask,target,checkpoint;
-    if(actor.kind==='manta'){
-      swimTask=mantaTask;checkpoint=mantaPolicy;
-      const [,turn,pitch,effort,roll]=controls.pilot;
-      target={speed:3.5*Math.max(0,effort),turn,pitch:.5*pitch,roll:.6*roll,current:controls.currentVelocity};
-    }else if(!individualModels[actor.kind]){
-      swimTask=whaleTask;checkpoint=whalePolicy;
-      if(checkpoint)target={speed:1+2.5*controls.whalePilot[2],turn:controls.whaleTurn,pitch:controls.whalePilot[1],roll:controls.whaleBank};
-    }
-    if(swimTask&&checkpoint){
+    const swimTask=actor.kind==='manta'?mantaTask:!individualModels[actor.kind]?
+      swimmerTasks.find(task=>actor.policies?.[task.id]||model.swimTask===task.id):undefined;
+    if(swimTask)model.swimTask=swimTask.id;
+    let checkpoint=swimTask&&actor.policies?.[swimTask.id],target;
+    if(checkpoint){
+      target=swimTask.target(actor.inputs);
       // Each host message is a structured clone. Keep the same policy identity
       // between batches so the actor continues its decision clock.
       const key=JSON.stringify(checkpoint.weights);
@@ -93,7 +91,7 @@ async function advance({actors,environment,steps},job){
     for(let step=0;step<steps;step++){
       if(swimTask&&model.bestSwimPolicy){
         const applied=model.bestSwimPolicy(model,target,checkpoint);
-        model.set(swimTask===mantaTask?'directDrive':'whaleDirect',Number(applied));
+        model.set(swimTask.directInput,Number(applied));
       }
       if(actor.learned){
         const state=model.get('state');
@@ -131,7 +129,7 @@ async function advance({actors,environment,steps},job){
     const [state,animal,age,...rest]=model.getMany(hasForebody?[...outputs,'sharkForebody']:outputs);
     const forebody=hasForebody?rest.pop():[];
     const finAngles=actor.inputs.sharkDirect===2?model.getMany(['whiteShark.portAngle','whiteShark.starboardAngle']):[rest[7],rest[7]];
-    // The host samples the live sea at the resulting whale position.
+    // The empty channel is filled by the host after sampling the live sea.
     frames.push({id:actor.id,loads:actor.inspect?.map(([id,kind])=>[id,sampleLoads(model,kind)]),attempt:model.get('feedingAttempt'),frame:[...state,...animal,age,0,...rest.flat(),...finAngles,...forebody]});
     job?.phase('Pose and loads', 'io');
   }

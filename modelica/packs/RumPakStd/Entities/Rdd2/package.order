@@ -34,6 +34,7 @@ Flight
 PilotStep
 PilotSystem
 InteractiveFlight
+GroundPatchFlight
 Controls
 ArduPilotPlant
 TaxiRope

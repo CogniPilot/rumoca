@@ -1,23 +1,28 @@
 import {BubbleVertexStage,BubbleFragmentStage,SiltVertexStage,SiltFragmentStage}
   from './generated/earth-materials.mjs';
+import {particleLayout,siltSeed,siltFrame,siltCoordinate,
+  propellerSpin,bubbleJet,bubbleOutlet,bubbleWet,bubbleSeed,bubbleStep}
+  from './generated/scene-projections.mjs';
 import {currentVelocities} from './physics-view.mjs';
 
 export function waterParticleLighting(T){
-  const lampCount=2,aim=new T.Vector3();
-  const uniforms={ambientLight:{value:1},
-    lampPosition:{value:Array.from({length:lampCount},()=>new T.Vector3())},
-    lampDirection:{value:Array.from({length:lampCount},()=>new T.Vector3())},
-    beam:{value:Array.from({length:lampCount},()=>new T.Vector2())}};
-  return {uniforms,bubbleVertex:BubbleVertexStage,bubbleFragment:BubbleFragmentStage,update(lights,ambient){
+  const uniforms={ambientLight:{value:1}};
+  const lamps=['left','right'].map(side=>{
+    const position=new T.Vector3(),aim=new T.Vector3(),beam=new T.Vector2();
+    uniforms[side+'Position']={value:position};
+    uniforms[side+'Aim']={value:aim};
+    uniforms[side+'Beam']={value:beam};
+    return {position,aim,beam};
+  });
+  const bubbles={limit:particleLayout({},0).bubbles,propellerSpin,bubbleJet,bubbleOutlet,bubbleWet,bubbleSeed,bubbleStep};
+  return {uniforms,bubbles,bubbleVertex:BubbleVertexStage,bubbleFragment:BubbleFragmentStage,update(lights,ambient){
     uniforms.ambientLight.value=ambient;
-    for(let i=0;i<lampCount;i++){
-      const light=lights?.[i],beam=uniforms.beam.value[i];
-      beam.set(light?Math.cos(light.angle):1,light?.distance??0);
+    for(let i=0;i<lamps.length;i++){
+      const light=lights?.[i],{position,aim,beam}=lamps[i];
+      beam.set(light?.angle??0,light?.distance??0);
       if(!light)continue;
-      const position=uniforms.lampPosition.value[i];
       light.getWorldPosition(position);
       light.target.getWorldPosition(aim);
-      uniforms.lampDirection.value[i].subVectors(aim,position).normalize();
     }
   }};
 }
@@ -26,12 +31,16 @@ export function waterParticleLighting(T){
 // Wrapping the fixed pool at the far edges keeps the water still in world
 // coordinates as the camera pans, without allocating particles during a dive.
 export function marineSnow(T,scene,mobile,lighting){
-  const batch=125,count=batch*(mobile?10:20),radius=6.5,span=2*radius;
+  const {batch,blocks,count,radius,span}=particleLayout({},Number(mobile));
   const position=new Float32Array(count*3),velocity=new Float32Array(count*3);
   const grain=new Float32Array(count),query=new Float64Array(batch*3);
+  const probes=Array.from({length:blocks},(_,i)=>{
+    const start=i*batch*3,end=start+query.length;
+    return {points:position.subarray(start,end),flow:velocity.subarray(start,end)};
+  });
   for(let i=0;i<count;i++){
     grain[i]=Math.random();
-    for(let j=0;j<3;j++)position[3*i+j]=(Math.random()-.5)*span;
+    for(let j=0;j<3;j++)position[3*i+j]=siltSeed(Math.random(),span);
   }
   const geometry=new T.BufferGeometry();
   const coordinates=new T.BufferAttribute(position,3).setUsage(T.DynamicDrawUsage);
@@ -45,36 +54,34 @@ export function marineSnow(T,scene,mobile,lighting){
   const cloud=new T.Points(geometry,material);
   cloud.name='Suspended sediment';cloud.frustumCulled=false;cloud.visible=false;
   scene.add(cloud);
-  let lastTime,nextSample=-Infinity,cursor=0;
+  const frame={nextBlock:0,nextSample:0};
   const center=new T.Vector3(),uniforms=material.uniforms;
-  function sample(start,probe,environment,ambient){
+  function sample({points,flow},probe,environment,ambient){
     if(probe&&environment?.every(Number.isFinite)){
-      query.set(position.subarray(start*3,(start+batch)*3));
-      currentVelocities(probe,query,environment,velocity.subarray(start*3,(start+batch)*3));
+      query.set(points);
+      currentVelocities(probe,query,environment,flow);
     }else{
-      for(let i=start;i<start+batch;i++){
-        velocity[3*i]=ambient[0];velocity[3*i+1]=ambient[1];velocity[3*i+2]=ambient[2]??0;
+      for(let i=0;i<flow.length;i+=3){
+        flow[i]=ambient[0];flow[i+1]=ambient[1];flow[i+2]=ambient[2]??0;
       }
     }
   }
   return {
     update(time,eye,surface,pixels,probe,environment,ambient){
-      cloud.visible=eye.z<surface-.025;
-      if(!cloud.visible){lastTime=undefined;return;}
-      const reset=lastTime===undefined||time<lastTime||center.distanceToSquared(eye)>radius*radius;
-      const dt=reset?0:Math.max(0,Math.min(.15,time-lastTime));
-      center.copy(eye);lastTime=time;
-      for(let i=0;i<count;i++)for(let axis=0;axis<3;axis++){
-        const j=i*3+axis,c=axis===0?eye.x:axis===1?eye.y:eye.z;
-        const offset=position[j]+dt*velocity[j]-c;
-        position[j]=c+offset-span*Math.floor((offset+radius)/span);
+      siltFrame(frame,time,uniforms.time.value,Number(cloud.visible),eye.x,eye.y,eye.z,
+        center.x,center.y,center.z,surface,radius,blocks,frame.nextBlock,frame.nextSample);
+      cloud.visible=!!frame.visible;
+      if(!cloud.visible)return;
+      center.copy(eye);
+      const {dt}=frame;
+      for(let i=0;i<position.length;i+=3){
+        position[i]=siltCoordinate(position[i],velocity[i],dt,eye.x,radius,span);
+        position[i+1]=siltCoordinate(position[i+1],velocity[i+1],dt,eye.y,radius,span);
+        position[i+2]=siltCoordinate(position[i+2],velocity[i+2],dt,eye.z,radius,span);
       }
       coordinates.needsUpdate=true;
-      if(reset){
-        for(let i=0;i<count;i+=batch)sample(i,probe,environment,ambient);
-        cursor=0;nextSample=time+.22;
-      }else if(time>=nextSample){
-        sample(cursor,probe,environment,ambient);cursor=(cursor+batch)%count;nextSample=time+.22;
+      for(let i=0;i<frame.samples;i++){
+        sample(probes[frame.first+i],probe,environment,ambient);
       }
       uniforms.surface.value=surface;uniforms.pixels.value=pixels;uniforms.time.value=time;
     },

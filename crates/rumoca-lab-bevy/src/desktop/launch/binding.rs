@@ -63,6 +63,18 @@ impl Index {
                 physics,
             });
         }
+        // A specialised environment is an opt-in interface. A generic
+        // controller can lack its inputs even if the ordinary fields match.
+        if let Some(environment) = &world.session_environment {
+            return entity
+                .session_adapters
+                .get(environment)
+                .map(|model| Binding::Preset {
+                    model: model.clone(),
+                    world: Some(world.model.clone()),
+                    physics,
+                });
+        }
         let services = self.worlds.get(&world.model)?;
         let mut missing: Option<&Vec<String>> = None;
         for model in &entity.adapters {
@@ -120,6 +132,35 @@ pub fn load(root: &Path, worlds: &mut [Item], entities: &[Item]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_session_adapter_follows_its_environment_across_worlds() {
+        let index = Index {
+            schema: 1,
+            variants: vec!["Generic".into()],
+            worlds: BTreeMap::from([("A".into(), BTreeMap::new())]),
+        };
+        let mut world = Item::default();
+        world.model = "A".into();
+        world.session_environment = Some("LocalGround".into());
+        let mut entity = Item::default();
+        entity.session_model = Some("Ordinary".into());
+        entity.session_rk4_step = Some(0.02);
+        entity.adapters.push("Generic".into());
+        assert_eq!(index.resolve(&world, &entity), None);
+        entity
+            .session_adapters
+            .insert("LocalGround".into(), "LocalFlight".into());
+        for site in ["A", "B"] {
+            world.model = site.into();
+            let binding = index.resolve(&world, &entity).unwrap();
+            assert_eq!(binding.rk4_step(), Some(0.02));
+            assert!(
+                matches!(binding, Binding::Preset {model, world: Some(w), ..}
+                if model == "LocalFlight" && w == site)
+            );
+        }
+    }
 
     #[test]
     fn missing_and_unchecked_are_distinct_and_an_alternate_can_run() {

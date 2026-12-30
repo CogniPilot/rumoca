@@ -55,26 +55,49 @@ package CartonFinish "Kraft board, printing and the packing film across the lid"
   end StudioTape;
 
   model StudioInk "Printed outer face, exposed edge and corrugated liner"
-    input Real face,r,g,b,inkR,inkG,inkB,gain,shadow,tape,liner,tapeRoughness;
-    output Real red,green,blue,roughness;
+    input Real face,u,v,x,y,spanX,spanY,across,pixel,footprint,r,g,b,inkR,inkG,inkB;
+    output Real red,green,blue,roughness,tape,film;
   protected
-    Real kraftR,kraftG,kraftB;
+    StudioTape packing(face=face,u=u,v=v,x=x,y=y,spanX=spanX,spanY=spanY,
+      across=across,pixel=pixel,footprint=footprint);
+    Real kraftR,kraftG,kraftB,gain,shadow,liner;
   equation
+    gain=packing.gain;
+    shadow=packing.shadow;
+    liner=packing.liner;
+    tape=packing.tape;
+    film=packing.film;
     kraftR=r*(1-gain+gain*(inkR^1.38*.96+.04))*shadow;
     kraftG=g*(1-gain+gain*(inkG^1.38*.96+.04))*shadow;
     kraftB=b*(1-gain+gain*(inkB^1.38*.96+.04))*shadow;
     red=noEvent(if face>3.5 then .38*liner elseif face>2.5 then .024 else kraftR+tape*(.025-.16*kraftR));
     green=noEvent(if face>3.5 then .19*liner elseif face>2.5 then .011 else kraftG+tape*(.025-.12*kraftG));
     blue=noEvent(if face>3.5 then .075*liner elseif face>2.5 then .006 else kraftB+tape*(.025-.09*kraftB));
-    roughness=(1-tape)*(.89+.08*green)+tape*tapeRoughness;
+    roughness=(1-tape)*(.89+.08*green)+tape*packing.roughness;
   end StudioInk;
 
   model StudioFilm "Convert wrinkle height derivatives to tangent-plane slopes"
-    input Real dx,dy,width,height,tape;
-    output Real slopeX,slopeY,blend;
+    input Real dx,dy,width,height;
+    output Real slopeX,slopeY;
   equation
     slopeX=dx/max(.000001,width);
     slopeY=dy/max(.000001,height);
-    blend=tape*.82;
   end StudioFilm;
+
+  model StudioSeal "Only the transparent strip takes the ridged film normal and gloss"
+    input Real nx,ny,nz,fx,fy,fz,tape,gloss;
+    output Real x,y,z,coat;
+  protected
+    Real blend,a,b,c,n;
+  equation
+    blend=tape*.82;
+    a=(1-blend)*nx+blend*fx;
+    b=(1-blend)*ny+blend*fy;
+    c=(1-blend)*nz+blend*fz;
+    n=max(.000001,sqrt(a*a+b*b+c*c));
+    x=a/n;
+    y=b/n;
+    z=c/n;
+    coat=tape*gloss;
+  end StudioSeal;
 end CartonFinish;

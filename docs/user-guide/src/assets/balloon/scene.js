@@ -10,8 +10,8 @@ export async function createBalloonScene(THREE, host) {
     const { horizon, balloon, flame, shadow, textures } = createBalloonWorld(THREE, scene, renderer, () => {
         if (!disposed) renderer.render(scene,camera);
     });
-    const playBurner = audioLoop(host, 'burner.ogg', 0.45);
-    const playWind = audioLoop(host, 'wind.ogg', 0.22);
+    const playBurner = audioLoop(host, 'burner.opus', 0.45);
+    const playWind = audioLoop(host, 'wind.opus', 0.22);
     let isPlaying = false;
     function updateSound() {
         const audible = isPlaying && host.isConnected && !document.hidden;

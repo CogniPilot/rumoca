@@ -1,0 +1,63 @@
+[workspace]
+members = ["preview"]
+default-members = ["."]
+resolver = "2"
+
+[package]
+name = "rumoca-terrain"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "Build versioned terrain and city layers for Rumoca worlds"
+license = "Apache-2.0"
+
+[features]
+default = ["survey"]
+survey = [
+    "dep:ab_glyph", "dep:clap", "dep:flate2", "dep:las", "dep:nalgebra",
+    "dep:proj", "dep:sha2", "dep:tempfile", "dep:tiff", "dep:ureq", "dep:image",
+]
+native-runtime = ["dep:rumoca-lab-codegen"]
+
+[[bin]]
+name = "rumoca-terrain"
+path = "src/main.rs"
+required-features = ["survey"]
+
+[build-dependencies]
+rumoca-lab-codegen = { path = "../rumoca-lab-codegen", default-features = false, optional = true }
+
+[dependencies]
+anyhow = "1"
+earcutr = "0.4"
+glam = "0.30"
+geo = { version = "0.32", default-features = false }
+png = "0.18"
+miniz_oxide = "=0.9.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+test = false
+doctest = false
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+getrandom = { version = "0.2", features = ["js"] }
+wasm-bindgen = "=0.2.130"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"], optional = true }
+ab_glyph = { version = "0.2", optional = true }
+clap = { version = "4.5", features = ["derive"], optional = true }
+flate2 = { version = "1", optional = true }
+las = { version = "0.11", features = ["laz"], optional = true }
+nalgebra = { version = "0.34", default-features = false, features = ["std"], optional = true }
+proj = { version = "0.31", default-features = false, features = ["pkg_config"], optional = true }
+sha2 = { version = "0.10", optional = true }
+tempfile = { version = "3", optional = true }
+tiff = { version = "0.11.3", optional = true }
+ureq = { version = "2.12", optional = true }
+
+[profile.dev]
+opt-level = 1

@@ -113,7 +113,7 @@ impl Radio {
             .zip(teams)
             .map(|(slot, &team)| {
                 let (take, named) = slot?;
-                let sound = track(dir, &bank.voices[take].clip, false)?;
+                let sound = track(dir, &bank.voices[take].clip, false)?.priority(true);
                 Some(Voice {
                     sound,
                     take,

@@ -1,3 +1,4 @@
+import {geographicForm} from './geographic.mjs';
 import {browserWidgets as gui, browserChoices} from './gui-browser.mjs';
 
 export const groupNames = new Map(browserChoices.filter(c=>c.owner==='types').map(c=>[c.value,c.label]));
@@ -137,6 +138,8 @@ export function buildConfiguration(sim, catalog, address) {
     const available=options.get(item);
     if (!available?.length) return;
     const entityFirst=item.kind==='Entities';
+    if(!entityFirst && item.tags.includes('Geographic'))
+      return geographicForm(parent,available[0],sim,address.searchParams.get('selected'));
     const controls=sim.launcher;
     const form=node('form');
     form.className='configuration';
@@ -203,8 +206,8 @@ export function buildConfiguration(sim, catalog, address) {
       tip.hidden=target.parentElement.hidden=!access.showTuning;
       status.textContent=empty?gui.clearEntity.activeLabel:gui[state].label;
       if (!empty && state==='preview' && choice.missing?.length) status.textContent+=' · '+choice.missing.join(', ');
-      submit.textContent=empty?gui.configure.activeLabel:access.preview?gui.viewPreview.label:
-        access.createCharacter?controls.start.activeLabel:controls.start.label;
+      submit.textContent=empty?gui.configure.activeLabel:access.createCharacter?controls.start.activeLabel:
+        access.preview?gui.viewPreview.label:controls.start.label;
       source(choice.sessions?.get(spawn.value));
       advanced.hidden=!access.showAdvanced;
       if (access.showAdvanced) advanced.href=sim.setupAddress('configure',world,key,spawn.value,renderer.value);
@@ -223,6 +226,13 @@ export function buildConfiguration(sim, catalog, address) {
     form.onsubmit=event=>{
       event.preventDefault();
       const {world,key}=selected();
+      if(entityFirst && world.entry.tags?.includes('Geographic')){
+        const url=new URL(address);
+        url.searchParams.set('model',world.entry.id);
+        url.searchParams.set('selected',key);
+        url.hash='worlds';
+        return location.assign(url);
+      }
       location.assign(withMode(sim.startAddress(world,key,spawn.value,renderer.value)));
     };
     setPoints(!entityFirst || address.searchParams.get('choose')===selector.value ? address.searchParams.get('spawn') : undefined);

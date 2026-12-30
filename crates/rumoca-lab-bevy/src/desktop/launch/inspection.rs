@@ -92,6 +92,31 @@ impl View<'_> {
         self.camera.world_to_viewport(self.transform, position).ok()
     }
 
+    fn solid(&self, image: &mut Canvas, row: [f64; 7]) {
+        let point = |[x, y, z]: [f32; 3]| self.project(Vec3::new(x, z, -y));
+        inspection::solid(row, |a, b| {
+            if let (Some(p), Some(q)) = (point(a), point(b)) {
+                image.line(p.to_array(), q.to_array(), 1.35, color(0xffdc69));
+            }
+        });
+    }
+
+    fn probes(&self, image: &mut Canvas, set: &Set, points: &[f32], readings: &[f32]) {
+        let point =
+            |[x, y, z]: [f32; 3]| self.project(self.root.transform_point(Vec3::new(x, z, -y)));
+        for (strip, &gap) in points.chunks_exact(3 * set.knots).zip(readings) {
+            let Some(&probe) = strip.first_chunk() else {
+                continue;
+            };
+            inspection::sphere(probe, gap, |a, b, touching| {
+                if let (Some(p), Some(q)) = (point(a), point(b)) {
+                    let tint = color(if touching { 0xff8f32 } else { set.color });
+                    image.line(p.to_array(), q.to_array(), 1.5, tint);
+                }
+            });
+        }
+    }
+
     fn inspect(
         &mut self,
         image: &mut Canvas,
@@ -100,6 +125,9 @@ impl View<'_> {
         selected: Option<(&str, usize)>,
     ) {
         let (points, readings) = points.split_at(lines.strips * lines.knots * 3);
+        if lines.layer == "collisionShapes" {
+            self.probes(image, lines, points, readings);
+        }
         let rows: Vec<_> = points
             .chunks_exact(3)
             .map(|p| self.project(self.root.transform_point(Vec3::new(p[0], p[2], -p[1]))))
@@ -349,6 +377,11 @@ pub(super) fn update(
             }
         } else {
             view.waves(image, surface, earth::WaveLayer::Combined);
+        }
+    }
+    if view.settings.layer(Id::WorldCollisionShapes) {
+        for &row in &live.boxes {
+            view.solid(image, row);
         }
     }
     let mut offset = 0;

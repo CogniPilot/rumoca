@@ -5,7 +5,10 @@ use super::{Frame, Frames, OutputQuery, Port, Process, Request, Session, obstacl
 use rumoca_lab::{
     Panel,
     actions::Phase,
-    scenery::Scenery,
+    scenery::{
+        Scenery,
+        shore::{Shore, WaterContacts},
+    },
     timing::{Measurement, Work, WorkerSchedule},
     traffic::{
         arena::{Aircraft, Arena, Pilot},
@@ -32,6 +35,7 @@ struct Member {
     seat: Seat,
     port: Port,
     scenery: Scenery,
+    contacts: WaterContacts,
     names: Vec<String>,
     fields: OutputQuery,
     query: String,
@@ -59,6 +63,7 @@ impl Session {
             .ok_or_else(|| io::Error::other("Missing flight panel"))?;
         let links = entity.links.len();
         let solids = obstacles(&c.worlds[s.world].tiles);
+        let shore = c.worlds[s.world].shore.clone();
         let armed = !s.unarmed;
         let mut children = Vec::new();
         let mut ports = Vec::new();
@@ -66,9 +71,10 @@ impl Session {
             seat,
             point,
             binding,
+            fidelity,
         } in flights
         {
-            let (child, port) = Process::spawn(&c.host, &binding, point, &s.hardware)?;
+            let (child, port) = Process::spawn(c, s, &binding, point, fidelity)?;
             children.push(child);
             ports.push((seat, port));
         }
@@ -81,6 +87,7 @@ impl Session {
                     panel.clone(),
                     links,
                     solids.clone(),
+                    &shore,
                     armed,
                 )?);
             }
@@ -96,10 +103,12 @@ impl Member {
         mut panel: Panel,
         links: usize,
         solids: Vec<[f64; 7]>,
+        shore: &Shore,
         armed: bool,
     ) -> io::Result<Self> {
         panel.reset();
         let (scenery, names, mut fields) = port.setup(panel.outputs(true, links), solids)?;
+        let contacts = shore.bind(&names, &mut fields).map_err(io::Error::other)?;
         panel.connect(&names).map_err(io::Error::other)?;
         let observation = Aircraft::default();
         if armed {
@@ -113,6 +122,7 @@ impl Member {
             seat,
             port,
             scenery,
+            contacts,
             names,
             fields,
             step_and_read: format!("\n{}\n{query}\n", json!({"command":"step","dt":tick})),
@@ -138,6 +148,7 @@ impl Member {
         let readback = Instant::now();
         let (_, values) = self.port.observe()?;
         let mut row = self.fields.decode(values).map_err(io::Error::other)?;
+        self.contacts.observe(&mut row).map_err(io::Error::other)?;
         if self.armed {
             let carried = row
                 .len()
@@ -232,6 +243,7 @@ impl Member {
         self.scenery
             .update(position, &mut inputs)
             .map_err(io::Error::other)?;
+        self.contacts.append(&mut inputs);
         if command.sendDamage > 0. {
             self.losses = state.components;
             for (k, health) in self.losses.into_iter().enumerate() {
@@ -249,6 +261,7 @@ impl Member {
 
     fn reset(&mut self) -> io::Result<()> {
         self.scenery.reset();
+        self.contacts.reset();
         self.panel.reset();
         self.losses = [100; 7];
         self.seat.pilot.clone_from(&self.initial_pilot);

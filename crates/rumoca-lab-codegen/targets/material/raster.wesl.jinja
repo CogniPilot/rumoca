@@ -2,15 +2,27 @@ import bevy_pbr::render::{
     forward_io::{VertexOutput, FragmentOutput},
     pbr_fragment::pbr_input_from_standard_material,
     pbr_functions::{alpha_discard, main_pass_post_lighting_processing},
-    pbr_types::STANDARD_MATERIAL_FLAGS_UNLIT_BIT,
+    pbr_types::{STANDARD_MATERIAL_FLAGS_UNLIT_BIT, STANDARD_MATERIAL_FLAGS_BASE_COLOR_TEXTURE_BIT},
     mesh_view_bindings as bindings,
+    mesh_functions::get_tag,
+    mesh_types::MESH_FLAGS_SHADOW_RECEIVER_BIT,
     mesh_view_types::DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT,
     shadows::fetch_directional_shadow,
 };
+@if(VISIBILITY_RANGE_DITHER)
+import bevy_pbr::render::pbr_functions::visibility_range_dither;
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> medium: vec4f;
 
-@group(constants::MATERIAL_BIND_GROUP) @binding(101) var<storage, read> lamps: array<vec4f, 13>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(101) var<storage, read> lamps: array<vec4f, 51>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(102) var<uniform> detail: vec4f;
+@group(constants::MATERIAL_BIND_GROUP) @binding(103) var room_map: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(104) var room_sampler: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(105) var<uniform> tree: vec4f;
+
+{{ gpu.LocalSurface }}
+{{ gpu.TileCoverage }}
+{{ gpu.FacadeFinish }}
 
 fn lamp_sample(point: vec3f, normal: vec3f, sun_up: f32) -> vec3f {
     var lux = vec3f(0.0);
@@ -27,47 +39,142 @@ fn lamp_sample(point: vec3f, normal: vec3f, sun_up: f32) -> vec3f {
 
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOutput {
+    @if(VISIBILITY_RANGE_DITHER)
+    visibility_range_dither(in.position, in.visibility_range_dither);
     let info = pbr_input_from_standard_material(in, front);
-    let base = alpha_discard(info.material.flags, info.material.alpha_cutoff, info.material.base_color);
+    var base = alpha_discard(info.material.flags, info.material.alpha_cutoff, info.material.base_color);
+    @if(VERTEX_OUTPUT_INSTANCE_INDEX)
+    {
+        let tag = get_tag(in.instance_index);
+        let instance = unpack4x8unorm(tag);
+        if instance.a > 0. {
+            base = vec4f(base.rgb * instance.rgb, base.a);
+        }
+        let mask = tag >> 24u;
+        if mask > 0u && mask < 255u {
+            let cut = f32((mask-1u)%127u)/126.;
+            let outgoing = mask >= 128u;
+            if earthTileCoverage(in.position.x,in.position.y,select(0.,cut,outgoing),select(cut,1.,outgoing)).x < 0.5 {
+                discard;
+            }
+        }
+    }
+    let pixel_width = max(length(dpdx(info.world_position.xz)),length(dpdy(info.world_position.xz)));
+    @if(VERTEX_UVS_A && VERTEX_UVS_B)
+    let dx = dpdx(info.world_position.xyz);
+    @if(VERTEX_UVS_A && VERTEX_UVS_B)
+    let dy = dpdy(info.world_position.xyz);
+    @if(VERTEX_UVS_A)
+    let ux = dpdx(in.uv);
+    @if(VERTEX_UVS_A)
+    let uy = dpdy(in.uv);
     var out: FragmentOutput;
     var color = base;
     if ((info.material.flags & STANDARD_MATERIAL_FLAGS_UNLIT_BIT) == 0u) {
-        var facing = 0.0;
-        var sun_up = 1.0;
+        let weather = lamps[0];
+        let placed = weather.w > 0.5;
+        var visibility = weather.w;
         var source = vec3f(0., 1., 0.);
         if (bindings::lights.n_directional_lights > 0u) {
             let sun = bindings::lights.directional_lights[0];
             source = sun.direction_to_light;
-            facing = dot(info.N, source);
-            sun_up = sun.direction_to_light.y;
-            if ((sun.flags & DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) != 0u) {
+            visibility = 1.0;
+            if ((info.flags & MESH_FLAGS_SHADOW_RECEIVER_BIT) != 0u &&
+                (sun.flags & DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) != 0u) {
                 let view_z = (bindings::view.view_from_world * info.world_position).z;
-                facing *= fetch_directional_shadow(0u, info.world_position, info.world_normal, view_z, info.frag_coord.xy);
+                visibility = fetch_directional_shadow(0u, info.world_position, info.world_normal, view_z, info.frag_coord.xy);
             }
         }
+        if placed { source = lamps[13].xyz; }
+        let wave_time = select(bindings::globals.time,lamps[13].w,placed);
+        let air_overlay = select(0.,weather.z,medium.z>0.5);
         let point = info.world_position.xyz;
-        let offset = bindings::view.world_position - point;
-        let height = select(1.0, point.y - medium.x, medium.y > 0.0);
-        let eye = select(1.0, bindings::view.world_position.y - medium.x, medium.y > 0.0);
-        let path = earthWaterPath(eye, height, length(offset), sun_up);
-        let rgb = base.rgb * path.z;
-        var lit = earthSurface(rgb.r, rgb.g, rgb.b, info.N.y, facing, 0.0, 0.0,
-            height, path.x, path.y, path.z, 0.0, point.x, -point.z, bindings::globals.time,
-            0.0, 1.0, 0.0, 0.0, 0.0, 0.0);
-        var opacity = base.a;
-        let rough = info.material.perceptual_roughness;
-        let metal = info.material.metallic;
-        if earthReflection(metal, rough, 1.0 - base.a).x > 0.0 {
-            let finish = surface_finish(rgb, lit.rgb, base.a, metal, rough,
-                -normalize(offset), info.N, front, facing, source, vec3f(0., 1., 0.));
-            lit = finish;
-            opacity = finish.a;
+        let eye = bindings::view.world_position;
+        var rough = info.material.perceptual_roughness;
+        var metal = info.material.metallic;
+        var normal = info.N;
+        var puddle = 0.;
+        let film = lamps[14];
+        if detail.x > 0. {
+            let grain = earthPavementGrain(point.x,point.z,pixel_width,distance(eye,point));
+            base = vec4f(base.rgb * grain.rgb,base.a);
+            if grain.a > 0. {
+                let seal = earthPavementFissures(point.x,point.z,pixel_width).x;
+                let wear = earthPavementTint(point.x,point.z,pixel_width,grain.a,seal,rough);
+                base = vec4f(base.rgb * wear.rgb,base.a);
+                rough = wear.a;
+            }
+        } else if placed && medium.w == 2. && tree.x < 2.5 {
+            let baked = select(0.,1.,(info.material.flags & STANDARD_MATERIAL_FLAGS_BASE_COLOR_TEXTURE_BIT) != 0u);
+            let grass = earthGrassTint(point.x,point.z,pixel_width,distance(eye,point),baked);
+            base = vec4f(base.rgb * grass.rgb,base.a);
         }
-        let glow = info.material.emissive.rgb;
-        let lamp = lamp_sample(point, info.N, sun_up);
+        var pack = film.y;
+        if placed && medium.w>0. && any(lamps[48] != vec4f(0.)) {
+            let season = lamps[48];
+            let tint = earthSeasonCover(point.x,point.y,point.z,medium.w,detail.z,
+                base.r,base.g,base.b,film.y,season.x,season.y,season.z,season.w);
+            base = vec4f(tint.rgb,base.a);
+            pack = tint.w;
+        }
+        if medium.w>0. && (film.x>0. || pack>0.) {
+            let d = earthDeposit(point.x,point.z,pixel_width,normal.x,normal.y,normal.z,
+                base.r,base.g,base.b,rough,metal,medium.w,film.x,pack,film.z,film.w);
+            base = vec4f(d.red,d.green,d.blue,base.a);
+            normal = vec3f(d.normalX,d.normalY,d.normalZ);
+            rough = d.roughness;
+            metal = d.metallic;
+            puddle = d.reflection;
+        }
+        let surface = earthLocalSurface(point.x,point.y,point.z,eye.x,eye.y,eye.z,medium.x,medium.y,
+            normal.x,normal.y,normal.z,source.x,source.y,source.z,visibility,
+            base.r,base.g,base.b,base.a,metal,rough,0.,wave_time,0.,
+            air_overlay,weather.y,0.,1.,0.,0.,0.,0.);
+        var lit = vec4f(surface.red,surface.green,surface.blue,base.a);
+        @if(VERTEX_UVS_A)
+        if detail.w < 0. {
+            let bays = earthFacadeFinish(in.uv.x,in.uv.y,ux.x,ux.y,uy.x,uy.y,
+                wave_time,source.y,lit.r,lit.g,lit.b);
+            lit = vec4f(bays.rgb,lit.a);
+        }
+        @if(VERTEX_UVS_A && VERTEX_UVS_B)
+        if detail.w > 0. {
+            let ray = earthReflectionRay(surface.viewX,surface.viewY,surface.viewZ,
+                normal.x,normal.y,normal.z,select(0.,1.,front),source.x,source.y,source.z,0.,1.,0.);
+            let sky = earthEarthSky(ray.elevation,ray.solarHeight,ray.solarCosine,ray.lunarCosine,0.);
+            let view = point-eye;
+            let site = earthCityPane(in.uv.x,in.uv.y,ux.x,ux.y,uy.x,uy.y,
+                view.x,view.y,view.z,dx.x,dx.y,dx.z,dy.x,dy.y,dy.z,
+                point.x,point.y,point.z,dx.x,dx.y,dx.z,dy.x,dy.y,dy.z);
+            let room = textureSampleGrad(room_map,room_sampler,vec2f(site.texU,site.texV),ux,uy);
+            let pane = earthPaneFinish(in.uv_b.x,in.uv_b.y,distance(point,eye),rough,wave_time,
+                site.widthM,site.heightM,in.uv.y,site.pixelV,
+                lit.r,lit.g,lit.b,room.r,room.g,room.b,sky.r,sky.g,sky.b,
+                ray.viewCos,surface.facing,ray.elevation,ray.solarCosine,ray.solarHeight);
+            lit = vec4f(pane.rgb,lit.a);
+        }
+        if detail.w == 0. && (surface.reflective > 0.0 || puddle > 0.0) {
+            let finish = surface_finish(vec3f(surface.baseR,surface.baseG,surface.baseB),lit.rgb,base.a,metal,rough,
+                vec3f(surface.viewX,surface.viewY,surface.viewZ),normal,front,surface.facing,source,vec3f(0.,1.,0.));
+            let film_rgb = earthFilmBlend(lit.r,lit.g,lit.b,finish.r,finish.g,finish.b,surface.reflective,puddle);
+            lit = vec4f(film_rgb.rgb,finish.a);
+        }
+        var glow = info.material.emissive.rgb;
+        var lamp = lamp_sample(point, normal, surface.sunUp);
+        if detail.y > 0. {
+            @if(VERTEX_COLORS)
+            { lit = vec4f(lit.rgb * in.color.a, lit.a); }
+            for (var i=0u; i<u32(lamps[15].x); i++) {
+                let fixture = lamps[16u + 2u*i];
+                let rgb = lamps[17u + 2u*i];
+                lamp = earthRoomLight(point.x,point.y,point.z,normal.x,normal.y,normal.z,
+                    fixture.x,fixture.y,fixture.z,fixture.w,rgb.x,rgb.y,rgb.z,lamp.x,lamp.y,lamp.z).rgb;
+            }
+            glow = earthRoomGlow(glow.r,glow.g,glow.b,surface.sunUp).rgb;
+        }
         let pixel = earthSurfaceEmission(lit.r, lit.g, lit.b, base.r, base.g, base.b,
-            glow.r, glow.g, glow.b, lamp.r, lamp.g, lamp.b, path.x, path.z, select(0.0, path.w, medium.y > 0.0));
-        color = vec4f(pixel.rgb, opacity);
+            glow.r, glow.g, glow.b, lamp.r, lamp.g, lamp.b, surface.path, surface.fill, surface.haze);
+        color = vec4f(pixel.rgb, lit.a);
     }
     out.color = main_pass_post_lighting_processing(info, color);
     return out;

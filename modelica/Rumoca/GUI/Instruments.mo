@@ -126,6 +126,16 @@ package Instruments "Continuous flight display projections in logical pixels"
     distance = sqrt(east*east + north*north);
   end ChartDistance;
 
+  model ChartBearing "True compass heading in a local frame aligned with a departure course"
+    input Real heading(unit="deg"), course(unit="rad");
+    output Real bearing(unit="deg");
+  protected
+    Real angle(unit="deg");
+  equation
+    angle = heading + course*57.29577951308232;
+    bearing = noEvent(angle - 360*floor(angle/360));
+  end ChartBearing;
+
   model ChartFrame "Chart scale and track-up rotation shared by imagery, ownship and traffic"
     input Real heading, trackUp, rangeNm;
     output Real rotation(unit="rad"), radius(unit="m");
@@ -289,8 +299,8 @@ package Instruments "Continuous flight display projections in logical pixels"
   end FlightReadout;
 
   model FlightSurface "Whole degrees of surface travel on the cockpit status strip"
-    input Real extension, leadingEdge, airBrake, throttle, flapFactor, leverFactor;
-    output Real trailing, leading, brakeAngle, showBrake, power;
+    input Real extension, leadingEdge, airBrake, throttle, flapFactor, leverFactor, mainLoad;
+    output Real trailing, leading, brakeAngle, showBrake, power, wheelsLoaded;
   protected
     constant Real degrees=180/3.141592653589793;
   equation
@@ -298,6 +308,7 @@ package Instruments "Continuous flight display projections in logical pixels"
     leading = noEvent(floor(leadingEdge*degrees + 0.5));
     brakeAngle = noEvent(floor(airBrake*degrees + 0.5));
     showBrake = noEvent(if airBrake > 0.01 then 1 else 0);
+    wheelsLoaded = noEvent(if mainLoad > 0 then 1 else 0);
     power = noEvent(floor(throttle*leverFactor + 0.5));
   end FlightSurface;
 

@@ -1,14 +1,9 @@
 //! Bind the harbor's scalar projections to stock materials and sampled textures.
-use std::collections::BTreeMap;
-use std::fmt::Write;
-
-pub(crate) fn render(
+pub(crate) fn bind(
     session: &mut rumoca_compile::Session,
     path: &str,
-    env: &minijinja::Environment<'_>,
-    glsl: &mut String,
+    env: &mut minijinja::Environment<'_>,
 ) -> anyhow::Result<()> {
-    let mut stages = BTreeMap::new();
     for name in [
         "FluxSite",
         "SkinLight",
@@ -25,6 +20,7 @@ pub(crate) fn render(
         "MistPoint",
         "MistColor",
         "CurtainColor",
+        "TerrainPoint",
         "BedZone",
         "Sediment",
         "RockPlane",
@@ -34,21 +30,25 @@ pub(crate) fn render(
         "Pavement",
         "ShoreBlend",
         "LampRefract",
-        "ReliefNormal",
     ] {
         let package = match name {
             "LampRefract" => "SubmergedLamp",
-            "ReliefNormal" => "RasterMaterial",
             _ => "HarborField",
         };
         let model = format!("Rumoca.Rendering.{package}.{name}");
-        let (plan, inputs, fields) = crate::models::material(session, &model, path)?;
-        let code =
-            crate::materials::emit(&plan, &format!("harbor{name}"), &inputs, &fields, false)?;
-        stages.insert(name, code);
+        projection(session, path, env, &model, &format!("harbor{name}"))?;
     }
-    let template = rumoca_adapter_threejs::HARBOR;
-    let source = env.render_str(template, minijinja::context!(stages))?;
-    writeln!(glsl, "{source}")?;
     Ok(())
+}
+
+pub(crate) fn projection(
+    session: &mut rumoca_compile::Session,
+    path: &str,
+    env: &mut minijinja::Environment<'_>,
+    model: &str,
+    symbol: &str,
+) -> anyhow::Result<()> {
+    let (plan, inputs, fields) = crate::models::material(session, model, path)?;
+    let code = crate::materials::emit(&plan, symbol, &inputs, &fields, false)?;
+    rumoca_adapter_threejs::bind_preview(env, symbol, &inputs, &fields, code)
 }

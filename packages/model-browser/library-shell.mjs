@@ -26,14 +26,16 @@ export function mountSidebar(root, definition, widgets, active) {
   const {id,preference,edge,label} = definition;
   const members = Object.values(widgets).filter(w=>w.section===id).sort((a,b)=>a.row-b.row);
   root.dataset.edge=edge;
+  const simulation = new URLSearchParams(location.search).get('sim')==='1';
+  const name = simulation ? widgets.launch.label : 'Rumoca';
   const brand = element('a');
-  brand.href='./';
-  brand.className='brand';
-  brand.setAttribute('aria-label','Rumoca');
+  brand.href=simulation?'./?sim=1':'./';
+  brand.className=simulation?'brand lab':'brand';
+  brand.setAttribute('aria-label',name);
   const mark=element('img');
   mark.src='rumoca.svg';
   mark.alt='';
-  brand.append(mark,element('span','Rumoca'));
+  brand.append(mark,element('span',name));
   const nav=element('nav'), resources=element('div'), header=element('div');
   nav.id=id;
   nav.setAttribute('aria-label',label);
@@ -69,11 +71,11 @@ export function mountSidebar(root, definition, widgets, active) {
     if(document.body.hasAttribute('data-training-catalog')&&
        (w.role==='tab'&&w.choiceSource!=='Entities'||w.id==='sounds'||w.id==='launch'))continue;
     const link=element('a');
-    link.id=w.id;
-    const home = active==='catalog';
-    const simulation = new URLSearchParams(location.search).get('sim')==='1';
-    link.href=home && w.role==='tab' ? '#'+w.id : w.href??'';
-    if (simulation && (w.role==='link' || w.role==='tab') && w.id!=='launch' && !(home && w.role==='tab')) {
+    const tab=active==='catalog' && w.role==='tab';
+    // Catalog fragments select views. They must not scroll to a sticky sidebar link.
+    link.id=tab?'nav-'+w.id:w.id;
+    link.href=tab?'#'+w.id:w.href??'';
+    if (simulation && (w.role==='link' || w.role==='tab') && w.id!=='launch' && !tab) {
       const destination = new URL(link.href);
       destination.searchParams.set('sim','1');
       link.href=destination.href;

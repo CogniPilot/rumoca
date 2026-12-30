@@ -8,7 +8,7 @@ description = "Build-time Modelica projections for Rumoca Lab"
 
 [features]
 default = ["charts", "recordings"]
-recordings = ["dep:sha2"]
+recordings = ["dep:ogg", "dep:opus"]
 charts = ["dep:gltf", "dep:image"]
 
 [dependencies]
@@ -21,6 +21,8 @@ gltf = { workspace = true, features = ["extensions", "KHR_texture_transform"], o
 hound = "3.5"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"], optional = true }
 minijinja.workspace = true
+ogg = { version = "0.9", optional = true }
+opus = { version = "0.4", optional = true }
 png = "0.18"
 rumoca.workspace = true
 rumoca-adapter-threejs = { path = "../rumoca-adapter-threejs" }
@@ -30,7 +32,7 @@ rumoca-ir-flat.workspace = true
 rumoca-sim.workspace = true
 rumoca-solver.workspace = true
 serde_json.workspace = true
-sha2 = { workspace = true, optional = true }
+sha2.workspace = true
 tempfile.workspace = true
 
 [lints]

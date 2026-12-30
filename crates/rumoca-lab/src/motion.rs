@@ -2,6 +2,27 @@
 use crate::{Panel, deck::instruments::ShaftExposure};
 use std::fmt::Write;
 
+impl Panel {
+    pub fn has_tachometers(&self) -> bool {
+        self.readouts.iter().any(|r| r.rotation.is_some())
+    }
+
+    /// Use the connected selector's labels and current value, including keyboard changes.
+    pub fn instrument_detail(&self) -> String {
+        let mut text = String::new();
+        for control in self.controls.iter().filter(|c| c.show_in_telemetry) {
+            let Some(option) = control.options.get(control.value as usize) else {
+                continue;
+            };
+            if !text.is_empty() {
+                text.push('\n');
+            }
+            let _ = write!(text, "{}   {option}", control.label);
+        }
+        text
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct Rotation {
     pub link: u32,
@@ -114,6 +135,28 @@ mod tests {
                 None => 0.,
             })
             .collect()
+    }
+
+    #[test]
+    fn selector_telemetry_tracks_the_connected_flight_mode_without_motor_speeds() {
+        let mut panel = Panel::for_entity("Rdd2").unwrap();
+        assert!(panel.has_tachometers());
+        assert_eq!(panel.instrument_detail(), "Flight mode   Position hold");
+        panel.set_level("flightMode", 1.).unwrap();
+        assert_eq!(panel.instrument_detail(), "Flight mode   Auto level");
+        panel.set_level("flightMode", 2.).unwrap();
+        assert_eq!(panel.instrument_detail(), "Flight mode   Acro");
+        panel.reset();
+        assert_eq!(panel.instrument_detail(), "Flight mode   Position hold");
+        let inputs = panel
+            .controls
+            .iter()
+            .filter(|c| c.id != "flightMode")
+            .map(|c| c.id.to_owned())
+            .collect::<Vec<_>>();
+        panel.connect(&inputs).unwrap();
+        assert!(panel.instrument_detail().is_empty());
+        assert!(!Panel::default().has_tachometers());
     }
 
     #[test]

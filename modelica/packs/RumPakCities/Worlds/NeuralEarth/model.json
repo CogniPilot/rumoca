@@ -1,0 +1,14 @@
+{
+  "name": "NeuralEarth",
+  "thumbnail": "models/RumPakCities.Worlds.NeuralEarth.World/preview.webp",
+  "replaces": ["Worlds.PurdueAirport.World", "RumPakCities.Worlds.Indianapolis.World", "Worlds.McAllisterPark.World", "Worlds.CoastalDrive.World"],
+  "description": "Upscales open data to multiple levels of detail in real time.",
+  "tags": ["Outdoor", "Aircraft", "Robotics", "Geographic"],
+  "sessionEnvironment": "Rumoca.Simulation.Robotics.GroundPatchWorld",
+  "preview": {"shadows":{"span":350,"size":2048}},
+  "spawnPoints": [
+    {"id":"runway","label":"Runway","positionENU":[0,0,0],"heading":0,"suggest":[{"any":["Aircraft","Fixed wing"]}]},
+    {"id":"airborne","label":"Airborne","positionENU":[0,0,500],"heading":0},
+    {"id":"hover","label":"Hover","positionENU":[0,0,80],"heading":0,"suggest":[{"any":["Multirotor"]}]}
+  ]
+}

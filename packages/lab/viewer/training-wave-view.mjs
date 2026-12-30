@@ -1,21 +1,21 @@
 import {forEachGridEdge,surfaceGridColor} from './physics-geometry.mjs';
 import {TrainingWaveVertexStage,TrainingWaveFragmentStage,TrainingGridVertexStage,
-  TrainingGridFragmentStage,packSwellVector} from './generated/earth-materials.mjs';
+  TrainingGridFragmentStage,swellLayout,swellNode,swellVector} from './generated/earth-materials.mjs';
 
 // Draw the surface and its grid from the same Modelica swell samples.
 export function trainingWaveView(T,scene,capacity,halfWidth){
-  const divisions=12,side=divisions+1,positions=[],strength=[];
+  const layout=swellLayout({},halfWidth,0),sample={};
+  const {divisions,side}=layout,positions=[],strength=[];
   forEachGridEdge(side,side,(i,j,line)=>{
-    const major=Number(line%3===0);
     for(const node of [i,j]){
-      positions.push(2*(node%side)/divisions-1,2*Math.floor(node/side)/divisions-1,0);
+      const {u,v,major}=swellNode(sample,divisions,node,line);
+      positions.push(u,v,0);
       strength.push(major);
     }
   });
-  const centers=new Float32Array(2*capacity),swells=new Float32Array(4*capacity);
-  const center=new T.InstancedBufferAttribute(centers,2).setUsage(T.DynamicDrawUsage);
-  const swell=new T.InstancedBufferAttribute(swells,4).setUsage(T.DynamicDrawUsage);
-  const patchRadius={value:halfWidth};
+  const center=new T.InstancedBufferAttribute(new Float32Array(2*capacity),2).setUsage(T.DynamicDrawUsage);
+  const swell=new T.InstancedBufferAttribute(new Float32Array(4*capacity),4).setUsage(T.DynamicDrawUsage);
+  const patchRadius={value:layout.radius};
   function geometry(position,index){
     const shape=new T.InstancedBufferGeometry();
     shape.setAttribute('position',position);
@@ -38,10 +38,11 @@ export function trainingWaveView(T,scene,capacity,halfWidth){
   for(const mesh of [surface,grid])mesh.frustumCulled=false;
   scene.add(surface,grid);
   return {set(i,x,y,amplitude,k,bearing,phase){
-    centers[2*i]=x;centers[2*i+1]=y;
-    swells[4*i]=amplitude;packSwellVector(k,bearing,swells,4*i+1);swells[4*i+3]=phase;
+    const {waveX,waveY}=swellVector(sample,k,bearing);
+    center.setXY(i,x,y);
+    swell.setXYZW(i,amplitude,waveX,waveY,phase);
   },flush(count,focused){
-    patchRadius.value=focused?12:halfWidth;
+    patchRadius.value=swellLayout(layout,halfWidth,Number(Boolean(focused))).radius;
     surface.geometry.instanceCount=grid.geometry.instanceCount=count;
     center.needsUpdate=swell.needsUpdate=true;
   },dispose(){

@@ -1,6 +1,10 @@
 //! Bevy adapter for the Modelica Earth material used by both web GPU paths.
+mod reflection;
+
 use bevy::{
     asset::{RenderAssetUsages, uuid_handle},
+    camera::visibility::{RenderLayers, VisibilityRange},
+    core_pipeline::prepass::{DepthPrepass, NormalPrepass},
     image::{ImageAddressMode, ImageSampler, ImageSamplerDescriptor},
     light::{NotShadowCaster, NotShadowReceiver},
     mesh::MeshVertexBufferLayoutRef,
@@ -15,18 +19,74 @@ use bevy::{
 
 #[allow(dead_code, non_snake_case)]
 mod beam {
-    include!(concat!(env!("OUT_DIR"), "/crates/rumoca-lab-bevy/src/beam_sample.rs"));
+    include!(concat!(
+        env!("OUT_DIR"),
+        "/crates/rumoca-lab-bevy/src/beam_sample.rs"
+    ));
 }
 
 const SHADER: Handle<Shader> = uuid_handle!("0124da63-b338-43b4-87f0-7ba966673bf4");
 
-// EarthView.wgsl preserves the base and formation layouts, then appends two lights.
+/// All variants use the same root, independent of their differing canopy bounds.
+pub fn tree_visibility(near: bool) -> VisibilityRange {
+    let fade = rumoca_lab::earth::tree_fade();
+    let (start_margin, end_margin) = if near {
+        (0.0..0.0, fade)
+    } else {
+        (fade, f32::MAX..f32::MAX)
+    };
+    VisibilityRange {
+        start_margin,
+        end_margin,
+        use_aabb: false,
+    }
+}
+
+#[derive(Component)]
+struct CrossfadeNormals;
+
+// Bevy 0.20 applies visibility dithering in pbr_prepass only with a fragment
+// target. Depth-only draws leave discarded branches in front of the background.
+fn crossfade_prepass(
+    mut commands: Commands,
+    ranges: Query<&VisibilityRange>,
+    views: Query<
+        (
+            Entity,
+            Option<&RenderLayers>,
+            Has<NormalPrepass>,
+            Has<CrossfadeNormals>,
+        ),
+        With<DepthPrepass>,
+    >,
+) {
+    let fading = ranges.iter().any(|range| !range.is_abrupt());
+    for (entity, layers, normals, owned) in &views {
+        let needed = fading
+            && layers
+                .unwrap_or_default()
+                .intersects(&RenderLayers::default());
+        if needed && !normals {
+            commands
+                .entity(entity)
+                .insert((NormalPrepass, CrossfadeNormals));
+        } else if !needed && owned {
+            commands
+                .entity(entity)
+                .remove::<(NormalPrepass, CrossfadeNormals)>();
+        }
+    }
+}
+
+// Keep the shorter layouts for frames without extra lamps or precipitation shelters.
 pub(crate) const BASE_ROWS: usize = 64;
 pub const FLEET_ROWS: usize = BASE_ROWS + 14 * 6;
 pub const BODY_BEAMS: usize = 4;
 const EXTRA_BEAMS: usize = 2;
 const BEAM_ROWS: usize = 3;
-pub(crate) const FRAME_ROWS: usize = FLEET_ROWS + EXTRA_BEAMS * BEAM_ROWS;
+const LAMP_ROWS: usize = FLEET_ROWS + EXTRA_BEAMS * BEAM_ROWS;
+const SHELTERS: usize = 16;
+pub(crate) const FRAME_ROWS: usize = LAMP_ROWS + SHELTERS * 2;
 
 fn beam_offset(slot: usize) -> usize {
     if slot < BODY_BEAMS {
@@ -50,11 +110,14 @@ pub(crate) struct EarthMaterial {
     pub(crate) catalog: Handle<Image>,
     #[texture(6, sample_type = "u_int")]
     pub(crate) lamps: Handle<Image>,
+    #[uniform(7)]
+    reflection_pass: u32,
 }
 
 impl EarthMaterial {
     pub(crate) fn empty(images: &mut Assets<Image>) -> Self {
         Self {
+            reflection_pass: 0,
             frame: [Vec4::ZERO; FRAME_ROWS],
             field: images.add(image([2, 2, 2], TextureFormat::R8Unorm, vec![0; 8])),
             atlas: images.add(image([1, 1, 1], TextureFormat::Rgba8Unorm, vec![0; 4])),
@@ -103,6 +166,7 @@ impl Material for EarthMaterial {
 #[derive(Resource)]
 pub struct EarthView {
     pub frame: [Vec4; FRAME_ROWS],
+    pub season: Vec4,
     pub catalog: Option<Image>,
     pub lamps: Option<Image>,
     pub atlas: Option<Image>,
@@ -113,6 +177,7 @@ impl Default for EarthView {
     fn default() -> Self {
         Self {
             frame: [Vec4::ZERO; FRAME_ROWS],
+            season: Vec4::ZERO,
             catalog: None,
             lamps: None,
             atlas: None,
@@ -154,6 +219,21 @@ fn image(size: [u32; 3], format: TextureFormat, data: Vec<u8>) -> Image {
 }
 
 impl EarthView {
+    pub fn set_shelters(&mut self, nearby: impl Iterator<Item = (bool, [f32; 8])>) {
+        let mut count = 0;
+        for (inside, volume) in nearby {
+            if count == SHELTERS && !inside {
+                continue;
+            }
+            // Preserve the occupied room even in unusually dense neighbourhoods.
+            let start = LAMP_ROWS + 2 * count.min(SHELTERS - 1);
+            self.frame[start] = Vec4::from_slice(&volume[..4]);
+            self.frame[start + 1] = Vec4::from_slice(&volume[4..]);
+            count = (count + 1).min(SHELTERS);
+        }
+        self.frame[8].w = count as f32;
+    }
+
     pub fn push_beam(&mut self, position: Vec4, axis: Vec4, tint: Vec4) {
         let slot = self.frame[7].z as usize;
         if slot >= BODY_BEAMS + EXTRA_BEAMS {
@@ -167,13 +247,20 @@ impl EarthView {
     #[cfg(any(target_arch = "wasm32", test))]
     pub(crate) fn receive_frame(&mut self, data: &[f32]) {
         let rows = data.len() / 4;
-        if data.len() != rows * 4 || !matches!(rows, BASE_ROWS | FLEET_ROWS | FRAME_ROWS) {
+        if data.len() != rows * 4
+            || !matches!(rows, BASE_ROWS | FLEET_ROWS | LAMP_ROWS | FRAME_ROWS)
+        {
             return;
         }
         for (target, values) in self.frame.iter_mut().zip(data.chunks_exact(4)) {
             *target = Vec4::from_slice(values);
         }
-        let extra = if rows == FRAME_ROWS { EXTRA_BEAMS } else { 0 };
+        self.frame[8].w = if rows == FRAME_ROWS {
+            self.frame[8].w.clamp(0., SHELTERS as f32)
+        } else {
+            0.
+        };
+        let extra = if rows >= LAMP_ROWS { EXTRA_BEAMS } else { 0 };
         self.frame[7].z = self.frame[7].z.clamp(0., (BODY_BEAMS + extra) as f32);
         self.frame[7].w = self.frame[7]
             .w
@@ -319,6 +406,9 @@ fn project_beams(view: Res<EarthView>, mut beams: Query<BeamSlot>) {
     }
 }
 
+#[derive(Component)]
+pub(crate) struct Sky;
+
 fn prepare(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -326,8 +416,17 @@ fn prepare(
     mut images: ResMut<Assets<Image>>,
 ) {
     let material = EarthMaterial::empty(&mut images);
+    let cube = meshes.add(Cuboid::from_size(Vec3::splat(64.)));
+    reflection::mount(
+        &mut commands,
+        &mut images,
+        &mut materials,
+        &material,
+        cube.clone(),
+    );
     commands.spawn((
-        Mesh3d(meshes.add(Cuboid::from_size(Vec3::splat(64.)))),
+        Sky,
+        Mesh3d(cube),
         MeshMaterial3d(materials.add(material)),
         NotShadowCaster,
         NotShadowReceiver,
@@ -339,11 +438,14 @@ fn update(
     mut scene: ResMut<EarthView>,
     mut materials: ResMut<Assets<EarthMaterial>>,
     mut images: ResMut<Assets<Image>>,
-    sky: Single<(
-        &MeshMaterial3d<EarthMaterial>,
-        &mut Transform,
-        &mut Visibility,
-    )>,
+    sky: Single<
+        (
+            &MeshMaterial3d<EarthMaterial>,
+            &mut Transform,
+            &mut Visibility,
+        ),
+        With<Sky>,
+    >,
 ) {
     if !scene.is_changed() {
         return;
@@ -376,8 +478,7 @@ fn update(
 }
 
 pub fn register_earth(app: &mut App) {
-    #[cfg(feature = "desktop")]
-    app.add_systems(Update, crate::mipmaps::loaded);
+    reflection::register(app);
     let shader = include_str!(concat!(
         env!("OUT_DIR"),
         "/packages/lab/generated/shaders/earth.wesl"
@@ -390,6 +491,7 @@ pub fn register_earth(app: &mut App) {
     app.init_resource::<EarthView>()
         .add_plugins(MaterialPlugin::<EarthMaterial>::default())
         .add_systems(Startup, (prepare, prepare_beams))
+        .add_systems(Last, crossfade_prepass)
         .add_systems(
             PostUpdate,
             (update, project_beams).before(TransformSystems::Propagate),
@@ -399,6 +501,31 @@ pub fn register_earth(app: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn crossfading_trees_need_matching_depth_coverage_only_in_scene_views() {
+        let mut app = App::new();
+        app.add_systems(Last, crossfade_prepass);
+        let view = app.world_mut().spawn(DepthPrepass).id();
+        let reflection = app
+            .world_mut()
+            .spawn((DepthPrepass, RenderLayers::layer(30)))
+            .id();
+        let existing = app.world_mut().spawn((DepthPrepass, NormalPrepass)).id();
+        app.world_mut().spawn(VisibilityRange::abrupt(0., 100.));
+        app.update();
+        assert!(app.world().get::<NormalPrepass>(view).is_none());
+        let crown = app.world_mut().spawn(tree_visibility(true)).id();
+        let proxy = app.world_mut().spawn(tree_visibility(false)).id();
+        app.update();
+        assert!(app.world().get::<NormalPrepass>(view).is_some());
+        assert!(app.world().get::<NormalPrepass>(reflection).is_none());
+        app.world_mut().despawn(crown);
+        app.world_mut().despawn(proxy);
+        app.update();
+        assert!(app.world().get::<NormalPrepass>(view).is_none());
+        assert!(app.world().get::<NormalPrepass>(existing).is_some());
+    }
 
     fn active(app: &mut App) -> Vec<(bool, f32)> {
         let world = app.world_mut();
@@ -429,11 +556,25 @@ mod tests {
     }
 
     #[test]
-    fn extended_frames_preserve_both_shorter_earth_layouts() {
+    fn occupied_shelter_survives_nearby_capacity_and_clears_on_exit() {
+        let mut view = EarthView::default();
+        let room = [10., 20., 190., 0., 1., 8., 4., 3.];
+        let others = std::iter::repeat_n((false, [0.; 8]), SHELTERS);
+        view.set_shelters(others.chain([(true, room)]));
+        assert_eq!(view.frame[8].w, SHELTERS as f32);
+        assert_eq!(view.frame[FRAME_ROWS - 2], Vec4::from_slice(&room[..4]));
+        assert_eq!(view.frame[FRAME_ROWS - 1], Vec4::from_slice(&room[4..]));
+        view.set_shelters(std::iter::empty());
+        assert_eq!(view.frame[8].w, 0.);
+    }
+
+    #[test]
+    fn extended_frames_preserve_shorter_earth_layouts() {
         let mut data = [0.; FRAME_ROWS * 4];
         data[7] = 1.;
         data[30] = 6.;
         data[31] = 19.;
+        data[35] = 1.;
         let mut view = EarthView::default();
         for slot in 0..6 {
             let i = beam_offset(slot) * 4;
@@ -444,6 +585,7 @@ mod tests {
             data[i + 11] = 0.99;
         }
         view.receive_frame(&data);
+        assert_eq!(view.frame[8].w, 1.);
         let mut app = App::new();
         app.add_systems(Startup, prepare_beams)
             .add_systems(Update, project_beams)
@@ -452,12 +594,16 @@ mod tests {
         let lit = active(&mut app);
         assert_eq!(lit.len(), 6);
         assert!(lit.contains(&(true, 14.)) && lit.contains(&(false, 15.)));
-        for (size, volumes) in [(FLEET_ROWS, 19.), (BASE_ROWS, 5.)] {
+        for (size, volumes) in [(LAMP_ROWS, 19.), (FLEET_ROWS, 19.), (BASE_ROWS, 5.)] {
             app.world_mut()
                 .resource_mut::<EarthView>()
                 .receive_frame(&data[..size * 4]);
             app.update();
-            assert_eq!(active(&mut app).len(), BODY_BEAMS);
+            assert_eq!(
+                active(&mut app).len(),
+                if size == LAMP_ROWS { 6 } else { BODY_BEAMS }
+            );
+            assert_eq!(app.world().resource::<EarthView>().frame[8].w, 0.);
             assert_eq!(app.world().resource::<EarthView>().frame[7].w, volumes);
         }
     }

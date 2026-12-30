@@ -13,7 +13,6 @@ pub(super) struct Display {
     pub section: Option<Id>,
     pub page: usize,
     pub bank: &'static str,
-    pub compact: bool,
     pub hidden: bool,
     pub dock_closed: bool,
     pub preferences: Preferences,
@@ -90,7 +89,6 @@ impl Display {
     }
     fn restore(&mut self) {
         let checked = |id: Id| id.widget().display(false, true, None, None).checked;
-        self.compact = checked(Id::Minimize);
         self.hidden = false;
         self.dock_closed = false;
         self.preferences = default();
@@ -130,13 +128,6 @@ impl Picker {
         if matches!(id, Id::Root | Id::Header) {
             return;
         }
-        if id
-            .widget()
-            .display(!self.active(id), true, None, None)
-            .expand_header
-        {
-            self.overlay.compact = false;
-        }
         let d = &mut self.overlay;
         d.toggle(id);
         match id {
@@ -174,6 +165,8 @@ impl Picker {
                 d.part = None;
             }
             Id::BodyAxes
+            | Id::CollisionShapes
+            | Id::WorldCollisionShapes
             | Id::SailPanels
             | Id::RigLines
             | Id::FoilPanels
@@ -191,6 +184,7 @@ impl Picker {
             | Id::Speed
             | Id::Sky
             | Id::Conditions
+            | Id::Season
             | Id::Wind
             | Id::WindFrom
             | Id::Waves
@@ -213,9 +207,9 @@ impl Picker {
             | Id::PreviousTrack
             | Id::NextTrack
             | Id::Shuffle => d.music_control(id),
-            Id::Minimize => d.compact = !d.compact,
-            Id::Telemetry => d.preferences.telemetry = !d.preferences.telemetry,
-            Id::Stats => d.preferences.stats = !d.preferences.stats,
+            Id::Telemetry => d.preferences.toggle_telemetry(),
+            Id::TelemetryPosition | Id::TelemetryMotors => d.preferences.toggle_telemetry_field(id),
+            Id::Stats => d.preferences.toggle_stats(),
             Id::Timeline => {
                 d.timeline = !d.timeline;
                 d.freeze = false;
@@ -235,7 +229,7 @@ impl Picker {
             Id::MainMenu => self.apply(Action::Back, catalog),
             Id::Remeasure => self.hardware.apply(super::hardware::Command::Recalibrate),
             Id::Deployment | Id::Execution | Id::Mismatch | Id::Cadence => {}
-            Id::GraphicsStats | Id::Root | Id::Header => {}
+            Id::Minimize | Id::GraphicsStats | Id::Root | Id::Header => {}
         }
     }
 
@@ -259,8 +253,9 @@ impl Picker {
             "inspection" => controls.is_some_and(|p| p.paths.iter().any(|s| !s.layer.is_empty())),
             "radio" => self.overlay.station.is_some(),
             "pose" => item.id != "none",
+            "tachometers" => controls.is_some_and(Panel::has_tachometers),
             "explorer" => true,
-            "weather" => super::weather::sites().contains_key(&world.model),
+            "weather" => world.site.is_some(),
             "openWater" => world.preview.surface().open_water,
             "water" => world.preview.surface().level.is_some(),
             layer => controls.is_some_and(|p| p.paths.iter().any(|s| s.layer == layer)),
@@ -287,6 +282,8 @@ impl Picker {
             Id::Pause => self.paused,
             Id::Physics => self.overlay.physics,
             Id::BodyAxes
+            | Id::CollisionShapes
+            | Id::WorldCollisionShapes
             | Id::SailPanels
             | Id::RigLines
             | Id::FoilPanels
@@ -301,8 +298,11 @@ impl Picker {
             Id::Compass => self.overlay.compass,
             Id::Sticks => self.overlay.sticks,
             Id::Map => self.overlay.map,
-            Id::Telemetry => self.overlay.preferences.telemetry,
-            Id::Stats => self.overlay.preferences.stats,
+            Id::Telemetry => self.overlay.preferences.telemetry(),
+            Id::TelemetryPosition | Id::TelemetryMotors => {
+                self.overlay.preferences.telemetry_field(id)
+            }
+            Id::Stats => self.overlay.preferences.stats(),
             Id::Timeline => self.overlay.timeline,
             Id::Freeze => self.overlay.freeze,
             _ => {
@@ -396,19 +396,71 @@ pub(super) fn card(width: f32) -> (Node, BackgroundColor, BorderColor) {
             flex_direction: FlexDirection::Column,
             padding: UiRect::all(px(LAYOUT.panel_inset)),
             row_gap: px(6),
-            border: UiRect {
-                left: px(3),
-                ..UiRect::all(px(1))
-            },
-            border_radius: BorderRadius::all(px(7)),
+            border: UiRect::all(px(1)),
+            border_radius: BorderRadius::all(px(12)),
             ..default()
         },
         BackgroundColor(CARD.with_alpha(0.95)),
-        BorderColor {
-            left: ui::HIGHLIGHT,
-            ..BorderColor::all(EDGE)
-        },
+        BorderColor::all(EDGE),
     )
+}
+
+type TabImages<'a> = (&'a mut ui::icons::TabIcons, &'a mut Assets<Image>);
+
+fn tab(tabs: &mut ChildSpawnerCommands, picker: &Picker, id: Id, images: &mut TabImages) {
+    let brand = id == Id::DockToggle;
+    let active = !brand && picker.active(id);
+    let palette = super::skin::palette(picker);
+    let icon = if brand {
+        Some(images.0.mark(images.1, palette))
+    } else {
+        let ink = super::skin::rgb(if active {
+            palette.on_accent
+        } else {
+            palette.muted
+        });
+        images.0.image(id, images.1, ink)
+    };
+    let mut node = Node {
+        height: px(LAYOUT.tab_height),
+        flex_direction: FlexDirection::Column,
+        align_items: AlignItems::Center,
+        justify_content: JustifyContent::Center,
+        border_radius: BorderRadius::all(px(8)),
+        row_gap: px(3),
+        ..default()
+    };
+    if brand {
+        node.width = px(LAYOUT.tab_height);
+        node.flex_shrink = 0.;
+    } else {
+        node.flex_grow = 1.;
+    }
+    let bg = if active { MINT } else { Color::NONE };
+    ui::clickable(tabs, Action::Hud(id), bg, node)
+        .insert(Name::new(id.caption(picker.active(id))))
+        .with_children(|button| {
+            if let Some(image) = icon {
+                let extent = px(if brand { 34. } else { 20. });
+                button.spawn((
+                    image,
+                    Pickable::IGNORE,
+                    Node {
+                        width: extent,
+                        height: extent,
+                        ..default()
+                    },
+                ));
+            }
+            if !brand {
+                let fg = if active { ui::BASE } else { ui::MUTED };
+                button.spawn((
+                    ui::label(id.widget().label, 12., fg),
+                    Pickable::IGNORE,
+                    TextLayout::default().with_no_wrap(),
+                ));
+            }
+        });
 }
 
 pub(super) fn render(
@@ -418,6 +470,7 @@ pub(super) fn render(
     runtime: &super::live::Runtime,
     viewport: ui::Viewport,
     server: &AssetServer,
+    mut images: TabImages,
 ) {
     if s.overlay.hidden {
         return;
@@ -428,11 +481,16 @@ pub(super) fn render(
     let timeline = s.overlay.timeline && !(stacked && drawer);
     let navigation = !drawer || !stacked;
     let occupied = drawer || timeline || s.overlay.map;
+    if !drawer
+        && !timeline
+        && !s.paused
+        && !s.tuning.active()
+        && let Some(panel) = controls
+    {
+        super::transmitter::mount(root, panel, viewport);
+    }
     if !(occupied && stacked) {
-        root.spawn(card(LAYOUT.heading_width)).with_children(|p| {
-            ui::heading(p, s, c);
-            drawer::shortcuts(p, s, c, controls);
-        });
+        drawer::toolbar(root, s, c, controls);
     }
     if navigation
         && (!timeline
@@ -466,27 +524,17 @@ pub(super) fn render(
         }
         let (mut base, bg, border) = card(LAYOUT.dock_width);
         base.flex_direction = FlexDirection::Row;
-        base.padding = UiRect::all(px(5));
+        let inset = (LAYOUT.dock_height - LAYOUT.tab_height) * 0.5 - 1.;
+        base.padding = UiRect::all(px(inset.max(0.)));
         base.column_gap = px(LAYOUT.tab_gap);
         if s.overlay.dock_closed {
-            base.width = Val::Auto;
+            base.width = px(LAYOUT.dock_height);
+            base.border_radius = BorderRadius::MAX;
             base.align_self = AlignSelf::Start;
         }
         dock.spawn((base, bg, border)).with_children(|tabs| {
-            let closed = s.overlay.dock_closed;
-            button(
-                tabs,
-                if closed {
-                    Id::DockToggle.widget().label
-                } else {
-                    "‹"
-                },
-                Action::Hud(Id::DockToggle),
-                FIELD,
-                TEXT,
-                LAYOUT.tab_height,
-            );
-            if closed {
+            tab(tabs, s, Id::DockToggle, &mut images);
+            if s.overlay.dock_closed {
                 return;
             }
             for id in Id::Root
@@ -494,15 +542,7 @@ pub(super) fn render(
                 .into_iter()
                 .filter(|id| s.supports(c, *id, controls))
             {
-                let tint = if s.active(id) { SELECT } else { CARD };
-                button(
-                    tabs,
-                    id.widget().label,
-                    Action::Hud(id),
-                    tint,
-                    TEXT,
-                    LAYOUT.tab_height,
-                );
+                tab(tabs, s, id, &mut images);
             }
         });
     });
@@ -524,6 +564,71 @@ mod tests {
         }
     }
 
+    fn toolbar(picker: &Picker, catalog: &Catalog) -> World {
+        let mut world = World::new();
+        world.commands().spawn_empty().with_children(|root| {
+            drawer::toolbar(root, picker, catalog, None);
+        });
+        world.flush();
+        world
+    }
+
+    #[test]
+    fn startup_hides_the_nameplate_and_keeps_fps_independent() {
+        let mut catalog = empty_catalog();
+        catalog.entities.push(default());
+        catalog.entities[0].id = "f16".into();
+        catalog.entities[0].name = "F-16".into();
+        catalog.worlds.push(default());
+        catalog.worlds[0].name = "Purdue Airport".into();
+        catalog.worlds[0].spawn_points.push(default());
+        let mut picker = Picker::default();
+        let mut hidden = toolbar(&picker, &catalog);
+        assert_eq!(hidden.query::<&Node>().iter(&hidden).count(), 0);
+
+        picker.hud(Id::GraphicsStats, &catalog);
+        let saved = toml::to_string(&picker.overlay.preferences).unwrap();
+        let mut picker = Picker::default();
+        picker.overlay.preferences = toml::from_str(&saved).unwrap();
+        let mut fps = toolbar(&picker, &catalog);
+        let node = fps.query::<&Node>().single(&fps).unwrap();
+        assert_eq!(node.width, Val::Auto);
+        assert_eq!(fps.query::<&Text>().single(&fps).unwrap().0, "— FPS");
+
+        picker.hud(Id::Stats, &catalog);
+        picker.hud(Id::Telemetry, &catalog);
+        let mut detail = toolbar(&picker, &catalog);
+        let labels = detail
+            .query::<&Text>()
+            .iter(&detail)
+            .map(|t| t.0.as_str())
+            .collect::<Vec<_>>();
+        assert!(labels.contains(&"F-16"));
+        assert!(labels.iter().any(|t| t.contains("Purdue Airport")));
+        assert!(!labels.contains(&"Collapse"));
+        picker.hud(Id::Defaults, &catalog);
+        let mut reset = toolbar(&picker, &catalog);
+        assert_eq!(reset.query::<&Node>().iter(&reset).count(), 0);
+    }
+
+    #[test]
+    fn empty_world_keeps_only_the_requested_shortcuts() {
+        let mut catalog = empty_catalog();
+        catalog.entities.push(default());
+        catalog.entities[0].id = "none".into();
+        catalog.worlds.push(default());
+        let mut picker = Picker::default();
+        picker.hud(Id::Telemetry, &catalog);
+        let mut unavailable = toolbar(&picker, &catalog);
+        assert_eq!(unavailable.query::<&Node>().iter(&unavailable).count(), 0);
+        picker.overlay.preferences.switch_pin(Id::MainMenu);
+        let mut pinned = toolbar(&picker, &catalog);
+        assert_eq!(
+            pinned.query::<&Text>().single(&pinned).unwrap().0,
+            Id::MainMenu.widget().shortcut
+        );
+    }
+
     #[test]
     fn restoring_the_display_leaves_a_paused_session_and_drawer_in_place() {
         let catalog = empty_catalog();
@@ -534,6 +639,10 @@ mod tests {
             Id::Voice,
             Id::Map,
             Id::Sticks,
+            Id::Stats,
+            Id::Telemetry,
+            Id::TelemetryPosition,
+            Id::TelemetryMotors,
             Id::BodyAxes,
             Id::Timeline,
         ];

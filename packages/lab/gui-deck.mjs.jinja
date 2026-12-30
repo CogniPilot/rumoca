@@ -45,6 +45,12 @@ export const flightTraining = Object.freeze({
   featureNames:{{ labels(".featureIndex", "label", flat.variables["training.features"].binding.Literal.value.Integer) }},
 });
 
+export const pilotLabels = Object.freeze({
+  {%- for name, var in flat.variables | items if name[:12] == "pilotLabels." %}
+  {{ name[12:] }}:{{ var.binding.Literal.value.String | tojson }},
+  {%- endfor %}
+});
+
 export const tapeHousing = Object.freeze({
   {%- for name, var in flat.variables | items if name[:5] == "tape." %}
   {{ name[5:] }}:{{ var.binding.Literal.value.String | tojson }},
@@ -59,6 +65,8 @@ export const transportKeys = Object.freeze([
   {%- endfor %}
   {%- endfor %}
 ]);
+
+export const chartHeading = {{ flat.variables["rose.heading"].binding.Literal.value.String | tojson }};
 
 export const surfaces = Object.freeze([
     {%- for index in range(6) %}
@@ -91,7 +99,12 @@ export const cockpitLighting = Object.freeze({
 export const deckShortcuts = Object.freeze([
   {%- for name, var in flat.variables | items if name[-8:] == ".keyCode" and var.binding.Literal.value.String != "" %}
   {%- set id = name[:-7] %}
-  Object.freeze({code:{{ var.binding.Literal.value.String | tojson }},shift:{{ flat.variables[id ~ "withShift"].binding.Literal.value.Boolean | tojson }},button:{{ flat.variables[id ~ "position"].binding.Literal.value.Integer }}}),
+  Object.freeze({
+    code:{{ var.binding.Literal.value.String | tojson }},
+    shift:{{ flat.variables[id ~ "withShift"].binding.Literal.value.Boolean | tojson }},
+    button:{{ flat.variables[id ~ "position"].binding.Literal.value.Integer }},
+    label:{{ flat.variables[id ~ "label"].binding.Literal.value.String | tojson }},
+  }),
   {%- endfor %}
 ]);
 

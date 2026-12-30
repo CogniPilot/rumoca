@@ -25,10 +25,10 @@ model Surface "One rasterized surface sample with linear color and directional l
   output Real outRed;
   output Real outGreen;
   output Real outBlue;
-protected
   Real linearRed;
   Real linearGreen;
   Real linearBlue;
+protected
   Real illumination;
   Real dryBand;
   Real sandLight;

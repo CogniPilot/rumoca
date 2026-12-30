@@ -87,6 +87,51 @@ package EarthPlanet "Geodetic projection and radiative transfer on the oblate pl
     cloudCells = noEvent(if pixelAngle > 0 then floor(24-17*phase*phase*(3-2*phase)) else 8);
   end ShellPlan;
 
+  model Column "Clip a viewport ray and plan its front-to-back integration"
+    input Real u,v,verticalSign,eyeX,eyeY,eyeZ;
+    input Real forwardX,forwardY,forwardZ,rightX,rightY,rightZ,upX,upY,upZ;
+    input Real sunX,sunY,sunZ,polarRatio,eyeOffset,airOffset,baseOffset,topOffset;
+    input Real cloudEnabled,pixelAngle,radius;
+    output Real rayX,rayY,rayZ,eyeAlong,scatter,displayExponent,groundDistance;
+    output Real startDistance,finishDistance,cloudStart,cloudEnd,bands,clearCells,cloudCells,concentrate;
+  protected
+    ViewRay view(u=u,v=v,verticalSign=verticalSign,eyeX=eyeX,eyeY=eyeY,eyeZ=eyeZ,
+      forwardX=forwardX,forwardY=forwardY,forwardZ=forwardZ,rightX=rightX,rightY=rightY,rightZ=rightZ,
+      upX=upX,upY=upY,upZ=upZ,sunX=sunX,sunY=sunY,sunZ=sunZ);
+    ShellRay shell(eyeX=eyeX,eyeY=eyeY,eyeZ=eyeZ,rayX=rayX,rayY=rayY,rayZ=rayZ,polarRatio=polarRatio);
+    PlanetRay hit(raySquared=shell.raySquared,eyeDotRay=shell.eyeDotRay,impactSquared=shell.impactSquared,
+      eyeSquaredOffset=eyeOffset,atmosphereOffset=airOffset,cloudBaseOffset=baseOffset,cloudTopOffset=topOffset);
+    ShellPlan plan(cloudStart=cloudStart,cloudEnd=cloudEnd,cloudEnabled=cloudEnabled,
+      pixelAngle=pixelAngle,radius=radius);
+  equation
+    rayX=view.rayX;
+    rayY=view.rayY;
+    rayZ=view.rayZ;
+    eyeAlong=view.eyeAlong;
+    scatter=view.scatter;
+    displayExponent=shell.displayExponent;
+    groundDistance=hit.groundDistance;
+    startDistance=hit.atmosphereStart;
+    finishDistance=hit.atmosphereEnd;
+    cloudStart=hit.cloudStart;
+    cloudEnd=hit.cloudEnd;
+    bands=noEvent(if finishDistance<=startDistance then 0 elseif plan.cloudy>0 then 3 else 1);
+    clearCells=plan.clearCells;
+    cloudCells=plan.cloudCells;
+    concentrate=plan.concentrate;
+  end Column;
+
+  model Band "One clear interval or clear air on each side of a cloud layer"
+    input Real index,startDistance,finishDistance,cloudStart,cloudEnd,bands,clearCells,cloudCells,concentrate;
+    output Real lower,upper,cells,cloud,focus;
+  equation
+    lower=noEvent(if index<1 then startDistance elseif index<2 then cloudStart else cloudEnd);
+    upper=noEvent(if bands<2 or index>=2 then finishDistance elseif index<1 then cloudStart else cloudEnd);
+    cloud=noEvent(if index>=1 and index<2 then 1 else 0);
+    cells=noEvent(if upper<=lower then 0 elseif cloud>0 then cloudCells else clearCells);
+    focus=noEvent(if cloud>0 then 0 else concentrate);
+  end Band;
+
   model Interval "Midpoint quadrature with optional concentration in the lower atmosphere"
     input Real startRadius,endRadius,index,radius,count,eyeAlong,concentrate;
     output Real distance,lengthM;
@@ -101,6 +146,28 @@ package EarthPlanet "Geodetic projection and radiative transfer on the oblate pl
     distance = startRadius + (endRadius-startRadius)*(lower+upper)/2;
     lengthM = (endRadius-startRadius)*(upper-lower)*radius;
   end Interval;
+
+  model Probe "Geodetic coordinates and optical path length at a quadrature point or the ground"
+    input Real eyeX,eyeY,eyeZ,rayX,rayY,rayZ,eyeAlong;
+    input Real lower,upper,index,cells,focus,polarRatio,radius,base,top,sunX,sunY,sunZ;
+    output Real x,y,z,u,v,heightM,incidence,fraction,depthM,lengthM;
+  protected
+    Interval cell(startRadius=lower,endRadius=upper,index=index,radius=radius,
+      count=cells,eyeAlong=eyeAlong,concentrate=focus);
+    Position point(eyeX=eyeX,eyeY=eyeY,eyeZ=eyeZ,rayX=rayX,rayY=rayY,rayZ=rayZ,distance=cell.distance);
+    Location site(x=x,y=y,z=z,polarRatio=polarRatio,radius=radius,base=base,top=top,sunX=sunX,sunY=sunY,sunZ=sunZ);
+  equation
+    x=point.x;
+    y=point.y;
+    z=point.z;
+    u=site.u;
+    v=site.v;
+    heightM=site.heightM;
+    incidence=site.incidence;
+    fraction=site.fraction;
+    depthM=site.depthM;
+    lengthM=cell.lengthM;
+  end Probe;
 
   model CloudProfile "Forecast grid registration and local cloud volume filter footprint"
     input Real u,v,width,height,forecast,cloudFraction;
@@ -164,4 +231,36 @@ package EarthPlanet "Geodetic projection and radiative transfer on the oblate pl
     throughBlue = tb*passB;
     opaque = noEvent(if max(max(throughRed,throughGreen),throughBlue) < 0.005 then 1 else 0);
   end Transport;
+
+  model ColumnStep "Accumulate one illuminated air sample or evaluate the incident ground light"
+    input Real heightM,lengthM,radius,incidence,scatter,fraction,moisture,storm,coverage,scale,detail,depthM;
+    input Real r,g,b,tr,tg,tb;
+    output Real red,green,blue,throughRed,throughGreen,throughBlue,opaque,groundLight;
+  protected
+    Rumoca.Atmosphere.Earth.PlanetAir air(height_m=heightM,step_m=lengthM,planetRadius_m=radius,
+      solarZenithCosine=incidence,scatteringCosine=scatter,cloudHeight=fraction,moisture=moisture,
+      storm=storm,satelliteCloud=coverage*scale,detailWeight=detail,cloudThickness_m=depthM);
+    Transport accumulated(r=r,g=g,b=b,tr=tr,tg=tg,tb=tb,
+      cellR=air.lightRed,cellG=air.lightGreen,cellB=air.lightBlue,
+      passR=air.throughRed,passG=air.throughGreen,passB=air.throughBlue);
+  equation
+    red=accumulated.red;
+    green=accumulated.green;
+    blue=accumulated.blue;
+    throughRed=accumulated.throughRed;
+    throughGreen=accumulated.throughGreen;
+    throughBlue=accumulated.throughBlue;
+    opaque=accumulated.opaque;
+    groundLight=air.groundLight;
+  end ColumnStep;
+
+  annotation(Documentation(info="<html>
+<p>Each pixel starts with <code>Column</code>. A ray into space has no air samples.
+A ray intersecting clouds visits the near clear air, the cloud deck and the far clear air in order.
+<code>Band</code> skips empty spans, including a span behind the observer or below ground.</p>
+<p>For each cell, <code>Probe</code> supplies the map coordinates and the distance travelled in metres.
+The renderer samples the maps there and feeds the channels to <code>ColumnStep</code>.
+Start with zero radiance and unit transmission. A zero-length probe at the first ground hit
+gives the surface illumination without adding another layer of air.</p>
+</html>"));
 end EarthPlanet;

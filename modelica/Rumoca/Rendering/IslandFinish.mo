@@ -9,7 +9,7 @@ package IslandFinish "Harbor reef, shoreline vegetation, torch flame and wreck s
     w=84*z;
   end ReefColony;
 
-  model ReefCalix "Staggered cups with a raised lip, fading below pixel resolution"
+  model ReefCup "Staggered cups with a raised lip, fading below pixel resolution"
     input Real u,v,du,dv;
     output Real contrast;
   protected
@@ -25,43 +25,50 @@ package IslandFinish "Harbor reef, shoreline vegetation, torch flame and wreck s
     y=row-i-.5;
     r=sqrt(x*x+y*y);
     contrast=(.19*(1-rim.fraction)-.32*(1-cup.fraction))*(1-blur.fraction);
-  end ReefCalix;
+  end ReefCup;
 
-  model ReefPolyp "Blend the three projections over curved coral"
-    input Real nx,ny,nz,yz,xz,xy;
-    output Real gain;
+  model ReefCalix "Blend three filtered projections over the original coral color"
+    input Real u,v,w,du,dv,dw,nx,ny,nz,r,g,b;
+    output Real red,green,blue;
   protected
-    Real x,y,z;
+    ReefCup yz(u=v,v=w,du=dv,dv=dw),xz(u=u,v=w,du=du,dv=dw),xy(u=u,v=v,du=du,dv=dv);
+    Real x,y,z,gain;
   equation
     x=abs(nx)^4;
     y=abs(ny)^4;
     z=abs(nz)^4;
-    gain=1+(x*yz+y*xz+z*xy)/max(.001,x+y+z);
-  end ReefPolyp;
+    gain=1+(x*yz.contrast+y*xz.contrast+z*xy.contrast)/max(.001,x+y+z);
+    red=r*gain;
+    green=g*gain;
+    blue=b*gain;
+  end ReefCalix;
 
   model ReefLeaf "Diffuse light transmitted through the thin leaf"
-    input Real incidence,red,green,blue,sunR,sunG,sunB;
+    input Real nx,ny,nz,sunX,sunY,sunZ,red,green,blue,sunR,sunG,sunB,baseR,baseG,baseB;
     output Real r,g,b;
   protected
-    Real gain;
+    Real gain,incidence;
   equation
+    incidence=nx*sunX+ny*sunY+nz*sunZ;
     gain=.095*max(0,-incidence);
-    r=gain*red*sunR;
-    g=gain*green*sunG;
-    b=gain*blue*sunB;
+    r=baseR+gain*red*sunR;
+    g=baseG+gain*green*sunG;
+    b=baseB+gain*blue*sunB;
   end ReefLeaf;
 
   model ReefFlamePosition "Face the viewer and bend the tip with the wind"
-    input Real eyeX,eyeY,leanX,leanY,x,h;
+    input Real eyeX,eyeY,rootX,rootY,rootZ,leanX,leanY,x,h;
     output Real east,north,up;
   protected
-    Real d,inv;
+    Real dx,dy,d,inv;
   equation
-    d=sqrt(eyeX*eyeX+eyeY*eyeY);
+    dx=eyeX-rootX;
+    dy=eyeY-rootY;
+    d=sqrt(dx*dx+dy*dy);
     inv=1/max(.001,d);
-    east=x*noEvent(if d>.001 then eyeY*inv else 1)+leanX*h*h;
-    north=x*noEvent(if d>.001 then -eyeX*inv else 0)+leanY*h*h;
-    up=.18*h;
+    east=rootX+(x*noEvent(if d>.001 then dy*inv else 1)+leanX*h*h);
+    north=rootY+(x*noEvent(if d>.001 then -dx*inv else 0)+leanY*h*h);
+    up=rootZ+.18*h;
   end ReefFlamePosition;
 
   model ReefFlameColor "Blue base and luminous core with two oscillating length scales"
@@ -91,12 +98,16 @@ package IslandFinish "Harbor reef, shoreline vegetation, torch flame and wreck s
   end ReefFlameColor;
 
   model ReefSediment "Prefer upward-facing wreck surfaces close to the seabed"
-    input Real x,y,tile,clearance,nx,ny,nz;
+    input Real x,y,tile,clearance,dxX,dxY,dxZ,dyX,dyY,dyZ,front;
     output Real u,v,dust;
   protected
+    Real nx,ny,nz;
     SurfaceDetail.Ramp slope(value=nz/max(1e-10,sqrt(nx*nx+ny*ny+nz*nz)),lower=.55,upper=.88);
     SurfaceDetail.Ramp above(value=clearance,lower=.45,upper=1.35);
   equation
+    nx=dxY*dyZ-dxZ*dyY;
+    ny=dxZ*dyX-dxX*dyZ;
+    nz=front*(dxX*dyY-dxY*dyX);
     u=x/tile;
     v=y/tile;
     dust=slope.fraction*(1-above.fraction);
@@ -123,14 +134,16 @@ package IslandFinish "Harbor reef, shoreline vegetation, torch flame and wreck s
     height=.0035*grain;
   end ReefWreckGrain;
 
-  model ReefWreckSlope "Project the sand height gradient into a signed surface frame"
-    input Real area,dust,dx,dy;
-    output Real along,across;
+  model ReefWreckSlope "Apply the same measured bed-normal perturbation to terrain and wrecks"
+    input Real nx,ny,nz,dxX,dxY,dxZ,dyX,dyY,dyZ,dust,dx,dy;
+    output Real normalX,normalY,normalZ;
   protected
-    Real scale;
+    RasterMaterial.ReliefNormal relief(nx=nx,ny=ny,nz=nz,dxX=dxX,dxY=dxY,dxZ=dxZ,
+      dyX=dyX,dyY=dyY,dyZ=dyZ,ux=0,vx=0,uy=0,vy=0,layer=1,scaleX=1,scaleY=1,
+      bump=dust,r=0,g=dx,b=dy);
   equation
-    scale=noEvent(if area>0 then dust elseif area<0 then -dust else 0)/max(abs(area),1e-12);
-    along=scale*dx;
-    across=scale*dy;
+    normalX=noEvent(if dust>0 then relief.normalX else nx);
+    normalY=noEvent(if dust>0 then relief.normalY else ny);
+    normalZ=noEvent(if dust>0 then relief.normalZ else nz);
   end ReefWreckSlope;
 end IslandFinish;

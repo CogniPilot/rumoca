@@ -61,6 +61,11 @@ pub struct OceanWaterMaterial {
     jets: [Vec4; 8],
     #[uniform(0)]
     tracks: [Vec4; 48],
+    #[texture(1)]
+    #[sampler(2)]
+    pub(crate) sky: Option<Handle<Image>>,
+    #[uniform(3)]
+    flow: Vec4,
 }
 
 const WATER_SHADER: Handle<Shader> = uuid_handle!("e61ca815-6d78-4ef8-b8cc-c1898908f93e");
@@ -82,6 +87,11 @@ impl OceanWaterMaterial {
     }
 
     pub fn set_surface(&mut self, frame: Option<&rumoca_lab::water::Surface>) {
+        if self.flow != Vec4::ZERO {
+            // Keep the surveyed elevations and shoreline instead of attaching
+            // the open-water grid and the active boat's wake.
+            return;
+        }
         self.basis = Vec4::ZERO;
         self.motion = Vec4::ZERO;
         let Some(surface) = frame else {
@@ -111,8 +121,15 @@ impl OceanWaterMaterial {
         self.sun = sun.extend(day);
     }
 
+    pub(crate) fn bind_sky(&mut self, sky: Option<Handle<Image>>) {
+        self.tide.z = f32::from(sky.is_some());
+        self.sky = sky;
+    }
+
     fn frame(sun: Vec3, day: f32, wind_enu: Vec2, z_up: bool, seconds: f32) -> Self {
         Self {
+            sky: None,
+            flow: Vec4::ZERO,
             sun: sun.extend(day),
             tide: Vec4::ZERO,
             swell: Vec4::ZERO,
@@ -187,6 +204,38 @@ pub fn spray_mesh() -> Mesh {
     .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, points)
 }
 
+#[cfg(all(feature = "desktop", not(target_arch = "wasm32")))]
+fn bind_channels(
+    mut commands: Commands,
+    imported: Query<
+        (Entity, &bevy::gltf::GltfMaterialExtras),
+        Added<bevy::gltf::GltfMaterialExtras>,
+    >,
+    mut materials: ResMut<Assets<OceanWaterMaterial>>,
+) {
+    #[derive(serde::Deserialize)]
+    struct Channel {
+        #[serde(rename = "waterFlow")]
+        flow: [f32; 4],
+    }
+    for (entity, extras) in &imported {
+        let Ok(Channel { flow }) = serde_json::from_str(&extras.value) else {
+            continue;
+        };
+        let mut material = OceanWaterMaterial::new(Vec3::Y, 1., 0., false);
+        material.flow = Vec4::from_array(flow);
+        commands
+            .entity(entity)
+            .remove::<MeshMaterial3d<StandardMaterial>>()
+            .insert((
+                Water::Surface,
+                crate::renderer::shared_layers(),
+                bevy::light::NotShadowCaster,
+                MeshMaterial3d(materials.add(material)),
+            ));
+    }
+}
+
 pub fn register_water(app: &mut App) {
     let source = include_str!(concat!(
         env!("OUT_DIR"),
@@ -198,4 +247,9 @@ pub fn register_water(app: &mut App) {
         .insert(&WATER_SHADER, shader)
         .expect("embedded water shader handle");
     app.add_plugins(MaterialPlugin::<OceanWaterMaterial>::default());
+    #[cfg(all(feature = "desktop", not(target_arch = "wasm32")))]
+    app.add_systems(
+        PostUpdate,
+        bind_channels.before(crate::renderer::MaterialSync),
+    );
 }

@@ -1,4 +1,5 @@
 import {sceneKit as T} from './frames.mjs';
+import {sha256Hex} from './vendor/sha256.mjs';
 
 // The library publishes each 3D model only gzip-compressed, as x.glb.gz
 // (packages/model-browser/build.mjs), and leaves the textures beside it plain.
@@ -10,12 +11,21 @@ export function libraryModel(address) {
 }
 
 // The bytes of a model at address: a library model's from its x.glb.gz.
-export async function modelBytes(address, {signal, onProgress} = {}) {
+export async function modelBytes(address, {signal, onProgress, digest} = {}) {
+  const bytes = await fetchModel(address, signal, onProgress);
+  if (digest !== undefined && await sha256Hex(new Uint8Array(bytes)) !== digest) {
+    throw Error('Terrain data mismatch for '+address);
+  }
+  signal?.throwIfAborted();
+  return bytes;
+}
+
+async function fetchModel(address, signal, onProgress) {
   const url = new URL(address);
   if (libraryModel(url)) url.pathname += '.gz';
   const response = await fetch(url, {signal});
   if (!response.ok) throw Error(`The model ${address} could not be loaded (${response.status}).`);
-  if (!libraryModel(address)) return response.arrayBuffer();
+  if (!libraryModel(address) || response.headers.get('content-encoding') === 'gzip') return response.arrayBuffer();
   let stream = response.body;
   const total = Number(response.headers.get('content-length'));
   if (onProgress && total > 0) {
@@ -66,7 +76,7 @@ export function modelLoader(signal,manager) {
 
 export async function loadModel(address, loader, options) {
   loader??=modelLoader(options?.signal);
-  if (!libraryModel(address) && loader.loadAsync) return loader.loadAsync(String(address));
+  if (!libraryModel(address) && loader.loadAsync && options?.digest === undefined) return loader.loadAsync(String(address));
   return loader.parseAsync(await modelBytes(address, options), new URL('./', address).href);
 }
 
@@ -111,6 +121,7 @@ function sceneMaterials({materials,textures,samplers},images) {
 function instances(geometry,material,attributes,read){
   const count=read(Object.values(attributes)[0]).count;
   const mesh=new T.InstancedMesh(geometry,material,count);
+  if(attributes._COLOR_0!=null)mesh.instanceColor=read(attributes._COLOR_0);
   const local=new T.Object3D();
   for(let i=0;i<count;i++){
     for(const [key,target] of [['TRANSLATION',local.position],['ROTATION',local.quaternion],['SCALE',local.scale]]){
@@ -178,6 +189,7 @@ function bindScene(asset,document,images) {
   }
   const initial=document.scenes[document.scene??0], scene=new T.Group();
   scene.name=initial.name;
+  scene.userData={...initial.extras};
   scene.add(...initial.nodes.map(resolve));
   scene.updateMatrixWorld();
   return {scene};

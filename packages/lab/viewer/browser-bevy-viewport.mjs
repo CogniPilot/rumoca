@@ -99,8 +99,37 @@ function earthScene(api) {
   };
 }
 
+// SceneView takes a linear lamp colour and an sRGB backdrop. An Earth frame
+// carries these even when no Three.js lights have been mounted.
+export function bevyLighting() {
+  const sunDefault = new Vector3(.4, .8, 1).normalize();
+  const white = new Color(1, 1, 1), key = new Color();
+  return (cameraFrame, scene, frame) => {
+    const {yUp, sun, sunLight, moonlight = 1} = frame;
+    if (yUp && sun) cameraFrame.set([sun.x, sun.z, -sun.y], 10);
+    else (sun ?? sunDefault).toArray(cameraFrame, 10);
+    const casts = frame.shadows?.fit?.enabled ?? frame.shadows;
+    cameraFrame[17] = Number(Boolean(sunLight?.castShadow || (frame.earth && casts)));
+    if (frame.earth && frame.light) {
+      const {light} = frame;
+      const {skyRed, skyGreen, skyBlue} = light.style;
+      cameraFrame[13] = light.key;
+      key.setHex(light.color).toArray(cameraFrame, 14);
+      cameraFrame.set([light.fill, skyRed, skyGreen, skyBlue], 18);
+      return;
+    }
+    cameraFrame[13] = sunLight?.intensity ?? 2.2;
+    (sunLight?.color ?? white).toArray(cameraFrame, 14);
+    const sky = Math.max(0, Math.min(1, ((sun ?? sunDefault).z + .12) / .5));
+    const nightSky = .3 + .7 * moonlight;
+    const fill = scene.children.find(light => light.isHemisphereLight)?.intensity ?? (.04 + sky);
+    cameraFrame.set([fill, .075 * nightSky + .48 * sky, .12 * nightSky + .56 * sky,
+      .23 * nightSky + .63 * sky], 18);
+  };
+}
+
 function bevyScene(api, signal) {
-  const atmosphere=earthScene(api);
+  const atmosphere = earthScene(api), lighting = bevyLighting();
   const geometries = new WeakMap(), materials = new WeakMap(), textures = new WeakMap(), instances = new WeakMap();
   const batches = new WeakMap(), normalTransform = new Matrix3(), vertex = new Vector3(), normal = new Vector3();
   const world = new Matrix4(), local = new Matrix4(), projection = new Matrix4();
@@ -109,8 +138,7 @@ function bevyScene(api, signal) {
   let sampler;
   signal.addEventListener('abort', () => sampler?.free(), {once:true});
   const position = new Vector3(), scale = new Vector3(), rotation = new Quaternion();
-  const sunDefault = new Vector3(.4, .8, 1).normalize();
-  const sunColor = new Color(1, 1, 1), tint = new Color();
+  const tint = new Color();
   const addressMode = mode => mode === RepeatWrapping ? 1 : mode === MirroredRepeatWrapping ? 2 : 0;
   const materialValues = new Float32Array(11);
   const image = document.createElement('canvas'), pixels = image.getContext('2d', {willReadFrequently: true});
@@ -226,7 +254,9 @@ function bevyScene(api, signal) {
     rotation.toArray(rows, used + 3);
     scale.toArray(rows, used + 7);
     used += 10;
-    rows[used++] = Number(object.castShadow) + 2 * Number(object.receiveShadow);
+    const detail = object.userData?.treeTransition && object.material?.userData?.treeDetail;
+    rows[used++] = Number(object.castShadow) + 2 * Number(object.receiveShadow)
+      + (detail === 'near' ? 4 : detail === 'far' ? 8 : 0);
   }
 
   // Nearby foliage and rubble already arrive in static spatial groups. Keep
@@ -293,7 +323,8 @@ function bevyScene(api, signal) {
     const geometry = object.geometry;
     if (object.frustumCulled && !frustum.intersectsObject(object)) return;
     const count = object.isInstancedMesh ? object.count : 1;
-    if (object.isInstancedMesh && count >= 16 && !Array.isArray(object.material) && !object.material.transparent &&
+    if (object.isInstancedMesh && count >= 16 && !object.userData?.treeTransition &&
+        !Array.isArray(object.material) && !object.material.transparent &&
         !object.material.isShaderMaterial && object.material.visible && object.instanceMatrix.usage === StaticDrawUsage &&
         geometry.drawRange.start === 0 && geometry.drawRange.count === Infinity) {
       appendBatch(object);
@@ -316,7 +347,7 @@ function bevyScene(api, signal) {
 
   return {
     render(scene, camera, frame = {}) {
-      const {yUp, sun, sunLight, tide, seaState = 0.45, moonlight = 1} = frame;
+      const {tide, seaState = 0.45} = frame;
       camera.updateMatrixWorld();
       scene.updateWorldMatrix(true, true);
       frustum.setFromProjectionMatrix(projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
@@ -326,15 +357,8 @@ function bevyScene(api, signal) {
       position.toArray(cameraFrame, 0);
       rotation.toArray(cameraFrame, 3);
       cameraFrame.set([camera.fov * Math.PI / 180, camera.near, camera.far], 7);
-      if (yUp && sun) cameraFrame.set([sun.x, sun.z, -sun.y], 10);
-      else (sun ?? sunDefault).toArray(cameraFrame, 10);
-      cameraFrame[13] = sunLight?.intensity ?? 2.2;
-      (sunLight?.color ?? sunColor).toArray(cameraFrame, 14);
-      const sky = Math.max(0, Math.min(1, ((sun ?? sunDefault).z + .12) / .5));
-      const nightSky = .3 + .7 * moonlight;
-      const fill = scene.children.find(light => light.isHemisphereLight)?.intensity ?? (.04 + sky);
-      cameraFrame.set([Number(Boolean(sunLight?.castShadow)), fill, .075 * nightSky + .48 * sky,
-        .12 * nightSky + .56 * sky, .23 * nightSky + .63 * sky, tide ?? Number.NaN, seaState], 17);
+      lighting(cameraFrame, scene, frame);
+      cameraFrame.set([tide ?? Number.NaN, seaState], 22);
       atmosphere(scene,camera,frame);
       const {packed, wind, time, observe} = frame.surface ?? {};
       api.scene_frame(cameraFrame, rows.subarray(0, used), packed ?? dry,

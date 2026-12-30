@@ -19,7 +19,7 @@ output {bottom:49%; padding:12px 20px}
 [hidden],.clean header,.clean nav,.clean aside {display:none}
 @media(max-width:600px) {header {left:14px} header span {display:none} aside {right:14px} nav button {padding:0 13px} nav {bottom:15px}}
 #dimensions {position:fixed;top:84px;right:28px;border-radius:16px;padding:15px 19px;background:#fffffff2;box-shadow:0 6px 24px #1d354315}
-header {padding:4px 14px 4px 6px;border-radius:15px;background:#f8fafcec;box-shadow:0 2px 8px #1e31400c}
+header {padding:4px 14px 4px 6px;border-radius:15px;background:#f8fafcec;color-scheme:light;box-shadow:0 2px 8px #1e31400c}
 nav {white-space:nowrap}
 .clean #dimensions {display:none}
 @media(max-width:670px){header span{display:none}nav button{font-size:12px;padding:0 10px}}

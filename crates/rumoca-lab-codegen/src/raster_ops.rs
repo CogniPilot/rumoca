@@ -9,6 +9,7 @@ use rumoca_ir_flat::Model;
 use std::fmt::Write;
 
 pub(crate) const ABI: &[&str] = &[
+    "Rumoca.Rendering.SurfaceDetail.TreeDither",
     "Rumoca.Rendering.RayMaterial.RayTint",
     "Rumoca.Rendering.RayMaterial.RayExposure",
     "Rumoca.Rendering.RayMaterial.RayIrradiance",
@@ -59,6 +60,85 @@ fn literal<'a>(model: &'a Model, key: &str) -> Result<&'a str> {
     }
 }
 
+/// Bind both players to the same Modelica clock, route sampling and actor rules.
+pub(crate) fn street_rules(outputs: &crate::Outputs, out: &mut String) -> Result<()> {
+    use sha2::{Digest, Sha256};
+    let mut hash = Sha256::new();
+    for name in ["StreetView.mo", "VehicleFleet.mo"] {
+        let path = outputs.root.join("modelica/Rumoca/Rendering").join(name);
+        let text = std::fs::read_to_string(path)?.replace("\r\n", "\n");
+        hash.update((text.len() as u64).to_le_bytes());
+        hash.update(text);
+    }
+    let id = format!("{:x}", hash.finalize());
+    if outputs.includes(crate::Host::Bevy) {
+        outputs.write("crates/rumoca-lab-bevy/src/street-rules.txt", &id)?;
+    }
+    if outputs.includes(crate::Host::Web) {
+        writeln!(out, "export const streetRules = '{id}';")?;
+    }
+    Ok(())
+}
+
+pub(crate) fn turf_names(session: &mut Session, outputs: &crate::Outputs) -> Result<()> {
+    let names = session
+        .compile_model_flat_strict_reachable_uncached_with_recovery(
+            "Rumoca.Rendering.SurfaceRules.Names",
+        )
+        .map_err(anyhow::Error::msg)?;
+    let lawn = literal(&names, "turf")?;
+    let mask = literal(&names, "turfMask")?;
+    outputs.write(
+        "crates/rumoca-lab/src/scene/generated/turf_names.rs",
+        format!("const LAWN: &str = {lawn:?};\nconst MASK: &str = {mask:?};\n"),
+    )?;
+    Ok(())
+}
+
+pub(crate) fn exposure_names(
+    session: &mut Session,
+    outputs: &crate::Outputs,
+    out: &mut String,
+) -> Result<()> {
+    let names = session
+        .compile_model_flat_strict_reachable_uncached_with_recovery(
+            "Rumoca.Rendering.SurfaceRules.Names",
+        )
+        .map_err(anyhow::Error::msg)?;
+    let groups = ["sheltered", "hardscape", "soil", "rooftop", "canopy"]
+        .map(|key| literal(&names, key))
+        .into_iter()
+        .collect::<Result<Vec<_>>>()?;
+    let room = literal(&names, "room")?;
+    if outputs.includes(crate::Host::Bevy) {
+        let asphalt = literal(&names, "pavement.pattern")?;
+        outputs.write(
+            "crates/rumoca-lab-bevy/src/renderer/exposure.rs",
+            format!(
+                "const SURFACES: [&str; {}] = {groups:?};\nconst ASPHALT: &str = {asphalt:?};\nconst ROOM: &str = {room:?};\n",
+                groups.len()
+            ),
+        )?;
+    }
+    if outputs.includes(crate::Host::Web) {
+        let room = serde_json::to_string(room)?;
+        writeln!(
+            out,
+            "const room={room}.split('|');\nexport const roomReceiver=material=>room.some(key=>(material.name??'').toLowerCase().startsWith(key));"
+        )?;
+        writeln!(
+            out,
+            "const surfaces={}.map(list=>list.split('|'));",
+            serde_json::to_string(&groups)?
+        )?;
+        writeln!(
+            out,
+            "export function surfaceExposure(material) {{\n  const name=(material.name??'').toLowerCase();\n  return Math.max(0,surfaces.findIndex(keys=>keys.some(key=>name.includes(key))));\n}}"
+        )?;
+    }
+    Ok(())
+}
+
 // Mesh and material names are supplied by the glTF host. Compile their
 // selectors once, then project the material's numeric priority equations.
 pub(crate) fn surface_rules(session: &mut Session, path: &str, out: &mut String) -> Result<()> {
@@ -69,9 +149,12 @@ pub(crate) fn surface_rules(session: &mut Session, path: &str, out: &mut String)
         .map_err(anyhow::Error::msg)?;
     let class = "Rumoca.Rendering.SurfaceRules.Selection";
     let plan = serde_json::from_str(&compile(session, class, path)?)?;
-    let fields = "pavement terrain foliage markings shelter river scenery";
+    let fields = "pavement terrain foliage markings shelter river scenery bark leaves";
     let inputs = slots(&plan, fields)?;
-    let mut results = slots(&plan, "detail ground visible water distant coated")?;
+    let mut results = slots(
+        &plan,
+        "detail ground visible water distant coated treeMotion",
+    )?;
     let mut args = String::new();
     for (field, slot) in fields.split_whitespace().zip(&inputs) {
         let text = |key| literal(&names, &format!("{field}.{key}"));
@@ -108,6 +191,14 @@ pub(crate) fn surface_rules(session: &mut Session, path: &str, out: &mut String)
     {
         write!(out, ",{key}:{value}>0")?;
     }
-    writeln!(out, "}};\n}}")?;
+    writeln!(out, ",treeMotion:{}}};\n}}", results[6])?;
+    let class = "Rumoca.Rendering.SurfaceDetail.TreeRange";
+    let plan = serde_json::from_str(&compile(session, class, path)?)?;
+    let inputs = slots(&plan, "eyeX eyeY eyeZ originX originY originZ")?;
+    let mut result = slots(&plan, "nearTree")?;
+    let steps = plan["steps"].as_array().context("Missing tree range")?;
+    writeln!(out, "export function nearTree({}) {{", inputs.join(","))?;
+    program(out, steps, inputs, class, Language::Javascript, &mut result)?;
+    writeln!(out, "  return {};\n}}", result[0])?;
     Ok(())
 }

@@ -35,7 +35,7 @@ test('the sphere runner keeps the pelvis between the sole and body planes', () =
 test('A3 servo audio rejects rigid motion, duplicate ticks and stale limb poses', () => {
   const names = ['hip_roll','hip_yaw','knee','ankle_pitch','ankle_roll'];
   const bodies = names.map(name => ({name: 'left_'+name+'_Link', quaternion: {w:1,x:0,y:0,z:0}}));
-  const motion = agibotServoMotion(bodies, [{id:'servo',clip:'servo.wav'}]);
+  const motion = agibotServoMotion(bodies, [{id:'servo',clip:'servo.opus'}]);
   assert.equal(motion.audio.emitters.length,1);
   const [limb] = motion.audio.emitters;
   assert.equal(limb.transform,bodies[3]);

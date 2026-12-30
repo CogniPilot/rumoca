@@ -79,10 +79,9 @@ test('the core and Standard Pack release zips each install independently', () =>
     for (const [world, file] of standardCharts) {
       verifyChart(join(standard, 'Worlds', world, 'Resources/Visualization', file));
     }
-    for (const file of ['Entities/F16/Resources/Audio/chaff.wav', 'Resources/Audio/Effects/impact.wav']) {
-      assert.equal(readFileSync(join(standard, file)).toString('ascii', 0, 4), 'RIFF');
-    }
     for (const file of ['Entities/F16/Resources/Audio/engine-start.opus',
+      'Entities/F16/Resources/Audio/chaff.opus', 'Resources/Audio/Effects/impact.opus',
+      'Resources/Audio/Effects/multirotor.opus',
       'Entities/F16/Resources/Audio/com2-af-bella.opus', 'Entities/F16/Resources/Audio/alert-chaff.opus',
       'Resources/Audio/Effects/alert-stall.opus']) {
       assert.equal(readFileSync(join(standard, file)).toString('ascii', 0, 4), 'OggS');
@@ -242,9 +241,12 @@ test('the model browser publishes the library recordings as files, byte for byte
     execFileSync(process.execPath, [join(repo, 'packages/model-browser/build.mjs'), out, '--catalog-only']);
     const audio = join(repo, 'modelica/packs/RumPakStd/Resources/Audio');
     const files = readdirSync(audio, { recursive: true }).filter(file => !lstatSync(join(audio, file)).isDirectory());
-    assert.ok(files.some(file => file.endsWith('.mp3')));
-    assert.ok(files.includes('Effects/gear-lock.wav'));
-    assert.equal(readFileSync(join(out, 'models/Entities.F16.F16/audio/lock.wav')).toString('ascii', 0, 4), 'RIFF');
+    assert.deepEqual(files.filter(file => /^Effects\/.*\.(wav|ogg|flac|mp3)$/i.test(file)), []);
+    assert.ok(files.includes('Effects/gear-lock.opus'));
+    for (const path of ['Entities.F16.F16/audio/lock.opus', 'Worlds.Ocean.World/audio/glass-breaking.opus',
+      'Entities.Microduck.Robot/audio/skate-level-up.opus', 'Entities.Defender110.Plant/audio/tire-roll.opus']) {
+      assert.equal(readFileSync(join(out, 'models', path)).toString('ascii', 28, 36), 'OpusHead');
+    }
     assert.ok(!lstatSync(join(out, 'audio')).isSymbolicLink());
     for (const file of files) {
       const published = join(out, 'audio', file);

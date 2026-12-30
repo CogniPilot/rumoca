@@ -111,6 +111,11 @@ class BufferAttribute extends Resource {
   getW(i){return this.array[i*this.itemSize+3];}
   setXYZ(i,x,y,z){const at=i*this.itemSize;this.array[at]=x;this.array[at+1]=y;this.array[at+2]=z;return this;}
   setUsage(usage){this.usage=usage;return this;}
+  copyAt(index,source,i){
+    const offset=i*source.itemSize;
+    this.array.set(source.array.subarray(offset,offset+this.itemSize),index*this.itemSize);
+    return this;
+  }
   clone(){return new BufferAttribute(this.array.slice(),this.itemSize,this.normalized).setUsage(this.usage);}
 }
 

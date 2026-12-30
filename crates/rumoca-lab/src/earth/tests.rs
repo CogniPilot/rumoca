@@ -1,5 +1,49 @@
 use super::*;
 
+#[test]
+fn surveyed_tree_bend_uses_enu_wind_and_a_local_phase() {
+    let range = |height| tree_range([5., height, 4.], [5., 200., 4.]);
+    assert_eq!(range(201.), (1., 1.));
+    assert_eq!(range(240.), (1., 0.5));
+    let fade = tree_fade();
+    assert_eq!(range(200. + fade.start), (1., 0.));
+    assert_eq!(range(200. + fade.start.midpoint(fade.end)), (0.5, 0.));
+    assert_eq!(range(200. + fade.end), (0., 0.));
+    let bend = |t, wind| tree_bend(t, wind, [-310., 140.]);
+    assert_eq!(bend(2., [0., 0.]), [0., 0.]);
+    let east = bend(2., [5., 0.]);
+    let north = bend(2., [0., 5.]);
+    assert!(east[0] > 0. && north[1] < 0.);
+    assert_eq!(east[0], -north[1]);
+    assert!(bend(2., [20., 0.])[0] > east[0]);
+    assert_ne!(east, bend(3., [5., 0.]));
+    assert_ne!(east, tree_bend(2., [5., 0.], [-300., 140.]));
+}
+
+#[test]
+fn reflection_key_tracks_light_and_weather_at_the_capture_resolution() {
+    let key = |east, low, middle, storm| {
+        reflection_key([east, 0.125, -0.125], [low, middle, 0.25, storm], 12000.)
+    };
+    let capture = key(-0.25, 0.4, 0.5, 0.1);
+    assert_eq!(capture, [-25., 13., -13., 40., 0.5, 0.25, 10., 12000.]);
+    assert_eq!(capture, key(-0.254, 0.404, 0.5, 0.104));
+    assert_ne!(capture, key(-0.256, 0.4, 0.5, 0.1));
+    assert_ne!(capture, key(-0.25, 0.4, 0.501, 0.1));
+}
+
+#[test]
+fn reflection_capture_expires_on_weather_changes_rewind_and_storm_flashes() {
+    assert_eq!(reflection_capture(0., None, 0., true), [0., 256., 96.]);
+    let reuse = |now, storm, same| reflection_capture(now, Some(0.), storm, same)[0] > 0.;
+    assert!(reuse(0.349, 0., true));
+    assert!(!reuse(0.35, 0., true));
+    assert!(reuse(0.074, 0.8, true));
+    assert!(!reuse(0.075, 0.8, true));
+    assert!(!reuse(-0.01, 0., true));
+    assert!(!reuse(0., 0., false));
+}
+
 fn sample() -> Weather {
     Weather::at_site(
         1798333200.,
@@ -22,6 +66,31 @@ fn site_clock_and_defaults_match_the_browser_forecast() {
     assert_eq!([site.rain, site.snow, site.hail], [0.; 3]);
     let fog = Weather::at_site(100., 1., [0.; 2], [0.; 2], 0.75, 350.).unwrap();
     assert_eq!(fog.visibility, 350.);
+}
+
+#[test]
+fn automatic_snow_uses_local_temperature_and_world_height() {
+    let utc = 1798588800.;
+    let origin = [37.62, -122.38];
+    let clear = |datum| Weather::at_elevation(utc, 0., origin, [0.; 2], 0., 0., datum).unwrap();
+    let coast = landscape_season(&clear(0.), 0., 0., "auto")[3];
+    let alpine = landscape_season(&clear(3000.), 3000., 0., "auto")[3];
+    assert!((2300. ..2310.).contains(&coast));
+    assert!((coast - alpine - 3000.).abs() < 0.001);
+    assert!(landscape_season(&clear(0.), 0., 1800., "winter")[3] < 0.);
+    let pinned: Forecast = serde_json::from_value(serde_json::json!({
+        "version":1, "frames":[{"utc":utc,"values":{"kelvin":286.15,
+            "east":0,"north":0,"rain":0,"snow":0,"low":0,"middle":0,"high":0}}],
+        "overrides":[{"time":4,"values":{"kelvin":268.15}},{"time":8,"clear":true,"values":{}}]
+    }))
+    .unwrap();
+    let line = |time| {
+        let weather = pinned.at(time, origin, |_| {}).unwrap();
+        landscape_season(&weather, 300., 0., "auto")[3]
+    };
+    assert_eq!(line(0.), 2000.);
+    assert!(line(4.) < 0.);
+    assert_eq!(line(8.), line(0.));
 }
 
 #[test]

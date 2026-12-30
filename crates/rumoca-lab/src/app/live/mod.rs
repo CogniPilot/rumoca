@@ -35,6 +35,7 @@ pub(super) struct Session {
     frame: Frame,
     controls: Controls,
     detail: String,
+    motors: String,
     state: String,
     failed: bool,
     held: BTreeMap<String, BTreeSet<String>>,
@@ -42,6 +43,8 @@ pub(super) struct Session {
     paused: bool,
     collapsed: bool,
     telemetry: bool,
+    show_position: bool,
+    show_motors: bool,
     panel: Option<Id>,
     chart: map::Chart,
     pub meter: Meter,
@@ -55,9 +58,11 @@ impl Session {
             catalog, source, index, connection, inbox,
             frame: Frame::default(),
             controls: Controls::default(),
-            detail: String::new(), state: crate::actions::LOADING.into(), failed: false,
+            detail: String::new(), motors: String::new(), state: crate::actions::LOADING.into(), failed: false,
             held: BTreeMap::new(), speed: Id::Speed.widget().initial_value,
             paused: false, collapsed: false, telemetry: true, panel: None,
+            show_position: Id::TelemetryPosition.widget().initial_value == "true",
+            show_motors: Id::TelemetryMotors.widget().initial_value == "true",
             chart: map::Chart::default(), meter: Meter::default(),
         })
     }
@@ -72,6 +77,8 @@ impl Session {
                 next.paused = self.paused;
                 next.speed = self.speed;
                 next.telemetry = self.telemetry;
+                next.show_position = self.show_position;
+                next.show_motors = self.show_motors;
                 *self = next;
             }
             Err(e) => self.state = e,
@@ -84,6 +91,7 @@ impl Session {
         if let Some(phase) = pending.phase { self.state = phase; }
         if let Some(frame) = pending.frame { self.frame = frame; }
         if let Some(detail) = pending.detail { self.detail = detail; }
+        if let Some(motors) = pending.motors { self.motors = motors; }
         if let Some(controls) = pending.controls {
             self.controls = controls;
             self.state.clear();

@@ -1,6 +1,9 @@
 import bevy_pbr::render::{mesh_functions::get_world_from_local, mesh_view_bindings::{view, globals}};
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> water: Water;
+@group(constants::MATERIAL_BIND_GROUP) @binding(1) var sky_map: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(2) var sky_sampler: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(3) var<uniform> waterFlow: vec4f;
 
 // The catalogue and desktop cameras expose different world-up axes.
 fn water_enu(vector: vec3<f32>) -> vec3<f32> {

@@ -17,6 +17,7 @@ model Flight "Piloted F-16 in an Earth world. Game-quality, low-fidelity model f
   input Real elevatorCommand(unit="rad")=-0.7588*radiansPerDegree;
   input Real rudderCommand(unit="rad")=0;
   input Real aileronTrim(unit="rad")=0 "Surface bias, positive rolls left";
+  parameter Real trimDatum(unit="rad")=0 "Elevator bias about which the pilot adjusts trim";
   input Real elevatorTrim(unit="rad")=0 "Surface bias, positive pitches down";
   input Real rudderTrim(unit="rad")=0 "Rudder bias independent of nosewheel steering";
   input Real flapCommand(min=0,max=1)=0 "ALT FLAPS, normal or extend";
@@ -132,7 +133,7 @@ model Flight "Piloted F-16 in an Earth world. Game-quality, low-fidelity model f
     fuelServiceRequest=fuelServiceRequest,
     throttle=throttle,
     aileronCommand=sas.command[1]+autopilot.command[1]-aileronCommand+aileronTrim,
-    elevatorCommand=sas.command[2]+autopilot.command[2]-elevatorCommand+elevatorTrim,
+    elevatorCommand=sas.command[2]+autopilot.command[2]-elevatorCommand+elevatorTrim+trimDatum,
     rudderCommand=sas.command[3]+autopilot.command[3]-rudderCommand+rudderTrim,
     stickRight=min(1,max(-1,-aileronCommand/(10*radiansPerDegree))),
     stickForward=min(1,max(-1,(elevatorCommand/radiansPerDegree+0.7588)/8)),

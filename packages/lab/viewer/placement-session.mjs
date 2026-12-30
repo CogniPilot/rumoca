@@ -58,7 +58,7 @@ function bindControls(worker, info, signal, toggle, hud) {
     }
     hud.held([...held.keys()]);
   }
-  const recenter=bindGamepad({signal,codes,change,worker,hud});
+  const recenter=bindGamepad({signal,codes,change,worker,hud,bindings:info.dashboard?.buttons});
   function release({keepTaps = false} = {}) {
     recenter?.();
     // Changing control banks must release held inputs while preserving
@@ -69,23 +69,37 @@ function bindControls(worker, info, signal, toggle, hud) {
     hud.held([]);
     for (const button of list.querySelectorAll('button.held')) button.classList.remove('held');
   }
+  const layouts = [];
   for (const {id, label, buttons} of info.shortcuts) {
     const row = document.createElement('div');
     if (id) row.dataset.control = id;
     const title = document.createElement('span');
     title.textContent = label;
     row.append(title);
-    for (const chord of buttons) {
+    const manual = info.dashboard?.transmitter_shortcuts?.find(row => row.id === id);
+    for (const [index, initial] of buttons.entries()) {
+      let chord = initial;
       const key = document.createElement('button');
       key.type = 'button';
-      key.textContent = chord.label;
+      const text = document.createTextNode(chord.label);
+      key.append(text);
       key.setAttribute('aria-label', label + ' (' + chord.label + ')');
+      if (manual && manual.buttons[index]?.label !== initial.label) layouts.push(active => {
+        chord = active ? manual.buttons[index] : initial;
+        text.data = chord.label;
+        key.dataset.key = chord.label;
+        key.title = label + ' (' + chord.label + ')';
+        key.setAttribute('aria-label', key.title);
+      });
       if (chord.pad) {
         key.dataset.pad=chord.pad;
         key.dataset.command=label;
       }
+      const pressed = new Map();
       const press = (id,down) => {
-        change(id, chord.keys, down);
+        if (down) pressed.set(id, chord.keys);
+        change(id, pressed.get(id) ?? chord.keys, down);
+        if (!down) pressed.delete(id);
         key.classList.toggle('held', down);
       };
       key.addEventListener('pointerdown', e => {
@@ -121,7 +135,9 @@ function bindControls(worker, info, signal, toggle, hud) {
   addEventListener('blur',release,{signal});
   const update = instrumentPanel(list, info.dashboard, (levelId, value) => {
     worker.postMessage({levelId, value});
-  },() => release({keepTaps:true}),signal,hud.mountPage);
+  },() => release({keepTaps:true}),signal,hud.mountPage,active => {
+    for (const changeKeys of layouts) changeKeys(active);
+  });
   return {release,update,tapKey(code,down){
     if(!codes.has(code))return;
     if(down!==undefined)return change('cockpit',[code],down);
@@ -145,6 +161,7 @@ export async function openSession(placement,canvas,signal,redraw,hud,connectInst
   const selected = selectPhysics(entries,requested);
   function switchModel(entry) {
     current?.abort();
+    surface?.setSurface();
     current = new AbortController();
     const lifetime = current.signal;
     const id = entry.fidelity?.id ?? 'full';
@@ -154,7 +171,8 @@ export async function openSession(placement,canvas,signal,redraw,hud,connectInst
     // The worker takes ownership of the collision buffer. Keep the original
     // with the scene when another session may be started without reloading it.
     const solids = variants.length ? placement.solids?.slice() : placement.solids;
-    return runSession({index,entry,placement,canvas,signal:lifetime,redraw,hud,connectInstruments,surface,solids});
+    const shore = variants.length ? placement.district?.shore?.slice() : placement.district?.shore;
+    return runSession({index,entry,placement,canvas,signal:lifetime,redraw,hud,connectInstruments,surface,solids,shore});
   }
   signal.addEventListener('abort',() => current?.abort(),{once:true});
   hud.fidelities(variants.map(row=>row.fidelity), selected.fidelity?.id ?? 'full', id => {
@@ -176,7 +194,7 @@ export async function openSession(placement,canvas,signal,redraw,hud,connectInst
   return switchModel(selected);
 }
 
-async function runSession({index,entry,placement,canvas,signal,redraw,hud,connectInstruments,surface,solids}) {
+async function runSession({index,entry,placement,canvas,signal,redraw,hud,connectInstruments,surface,solids,shore}) {
   const help = document.getElementById('cameraHelp');
   const params=new URL(location.href).searchParams;
   const request=params.get('pilot');
@@ -232,9 +250,9 @@ async function runSession({index,entry,placement,canvas,signal,redraw,hud,connec
   const name=optimize ? placement.entity.name+' · '+hardwareText.localCount+' '+total : placement.entity.name;
   let loading=sessionLoading(canvas,lifetime.signal,name,total);
   if(optimize)loading.update({phase:hardwareText.optimize});
-  function show(text) {
+  function show(text, live = false) {
     placement.systemStatus = text;
-    help.textContent = placement.point.label + ' · ' + text;
+    help.textContent = live ? text : placement.point.label + ' · ' + text;
   }
   function stop(error) {
     worker.onmessage = worker.onerror = null;
@@ -279,7 +297,7 @@ async function runSession({index,entry,placement,canvas,signal,redraw,hud,connec
     canvas.dataset.session = paused ? 'paused' : 'live';
     bind.exposure(transport().expose ? swept : []);
     hud.pause(paused);
-    show((paused ? 'Paused · ' : '') + message);
+    show((paused ? 'Paused · ' : '') + message, true);
   }
   function toggle() {
     paused = !paused;
@@ -331,16 +349,18 @@ async function runSession({index,entry,placement,canvas,signal,redraw,hud,connec
     if (match) bind.pose(data.poses);
     updateMatch?.pose(data);
     updateInstruments?.(data.instruments,data.terminal);
-    canvas.dataset.presentationTime = data.presentationTime ?? data.time;
+    placement.poseTime = data.presentationTime ?? data.time;
+    canvas.dataset.presentationTime = placement.poseTime;
+    placement.district?.contact?.(data.poses,worker);
     canvas.dataset.enu = data.poses.slice(0,3).join(',');
   }
   function present(data,queuePose = false) {
     try {
       if (!match) bind.pose(data.poses);
       updateMatch?.commit(data);
-      if (data.water?.length) surface?.setSurface(data.water);
+      surface?.setSurface(data.water,data.time);
       swept = data.swept ?? [];
-      if (data.detail != null) hud.detail(data.detail);
+      if (data.detail != null) hud.detail(data.detail,data.motors);
       if (data.info) {
         if(match?.[0]?.manual && armed)arena.matchControls(data.info);
         if (data.info.dashboard?.symbols?.length) {
@@ -376,14 +396,14 @@ async function runSession({index,entry,placement,canvas,signal,redraw,hud,connec
         const sets = data.info.paths ?? [];
         const paths = sets.length ? bindPaths(placement.body,sets,lifetime.signal,surface) : undefined;
         const inspect = hud.bindInspection(sets,lifetime.signal,!!surface?.waterFrame?.wake?.length);
-        updatePaths = points => { paths?.(points); inspect?.(points); };
+        updatePaths = (points,boxes) => { paths?.(points); inspect?.(points,boxes); };
       }
-      updatePaths?.(data.points);
+      updatePaths?.(data.points,data.boxes);
       if (placement.chart) {
         placement.chart.values = data.instruments;
         if (data.gauges) placement.chart.message = data.gauges[placement.chart.gauge];
       }
-      updateControls?.(data.levels,data.gauges);
+      updateControls?.(data.levels,data.gauges,data.instruments);
       if (queuePose) frames.offer(data, updateMatch.prepare);
       else drawSample(data);
       canvas.dataset.time = data.time;
@@ -420,7 +440,8 @@ async function runSession({index,entry,placement,canvas,signal,redraw,hud,connec
       }
     }
     if(signal.aborted)return;
-    worker.postMessage({entry,version:index.version,solids,pilot,pilotPeriod,law,weights,match,armed,optimize:profile||optimize},solids ? [solids.buffer] : []);
+    const transfers = [solids, shore].filter(Boolean).map(values => values.buffer);
+    worker.postMessage({entry,version:index.version,solids,shore,pilot,pilotPeriod,law,weights,match,armed,optimize:profile||optimize},transfers);
   } catch (error) {
     if(!signal.aborted)stop(error);
   }

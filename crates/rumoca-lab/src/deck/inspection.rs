@@ -1,12 +1,67 @@
 //! Logical-pixel inputs for the physics overlay. Stream order stays stable as the camera moves.
 use super::instruments::{
-    InspectionArrow, InspectionCycle, InspectionHit, InspectionLegend, InspectionMarker,
-    InspectionSpace, InspectionTag,
+    InspectionArrow, InspectionBox, InspectionCycle, InspectionHit, InspectionLegend,
+    InspectionMarker, InspectionSpace, InspectionSphere, InspectionTag,
 };
 
 pub use InspectionLegend::Output as Legend;
 pub use InspectionMarker::Output as Style;
 pub use InspectionTag::Output as Label;
+
+/// Trace all three body-local great circles. The distance to the witness is the radius.
+pub fn sphere(
+    [cx, cy, cz, wx, wy, wz]: [f32; 6],
+    gap: f32,
+    mut draw: impl FnMut([f32; 3], [f32; 3], bool),
+) {
+    let vertex = |station| {
+        InspectionSphere::Input {
+            cx,
+            cy,
+            cz,
+            wx,
+            wy,
+            wz,
+            gap,
+            station,
+        }
+        .project()
+    };
+    let rings =
+        |v: &InspectionSphere::Output| [[v.x1, v.y1, v.z1], [v.x2, v.y2, v.z2], [v.x3, v.y3, v.z3]];
+    let start = vertex(0.);
+    let mut previous = rings(&start);
+    for i in 1..=start.count as usize {
+        let next = rings(&vertex(i as f32));
+        for (a, b) in previous.into_iter().zip(next) {
+            draw(a, b, start.touching > 0.);
+        }
+        previous = next;
+    }
+}
+
+pub fn solid(row: [f64; 7], mut draw: impl FnMut([f32; 3], [f32; 3])) {
+    let [east, north, up, hx, hy, hz, yaw] = row.map(|v| v as f32);
+    let mut edge = 0.;
+    loop {
+        let p = InspectionBox::Input {
+            east,
+            north,
+            up,
+            hx,
+            hy,
+            hz,
+            yaw,
+            edge,
+        }
+        .project();
+        draw([p.ax, p.ay, p.az], [p.bx, p.by, p.bz]);
+        edge += 1.;
+        if edge >= p.count {
+            break;
+        }
+    }
+}
 
 pub fn legend(width: usize, index: usize, count: usize) -> Legend {
     InspectionLegend::Input {
@@ -132,6 +187,31 @@ impl Hits {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn contact_wireframes_follow_the_measured_witness_and_box_yaw() {
+        let mut edges = 0;
+        sphere([0., 0., 0., 0., 0., -0.01], -0.1, |a, _, touching| {
+            assert!(touching);
+            assert!((a.into_iter().map(|v| v * v).sum::<f32>() - 0.0001).abs() < 1e-9);
+            edges += 1;
+        });
+        assert_eq!(edges, 72);
+        let mut count = 0;
+        solid(
+            [3., 4., 8., 2., 1., 5., std::f64::consts::FRAC_PI_2],
+            |a, b| {
+                for [x, y, z] in [a, b] {
+                    assert!(((x - 3.).abs() - 1.).abs() < 1e-6);
+                    assert!(((y - 4.).abs() - 2.).abs() < 1e-6);
+                    assert_eq!((z - 8.).abs(), 5.);
+                }
+                count += 1;
+            },
+        );
+        assert_eq!(count, 12);
+    }
+
     #[test]
     fn tag_corners_and_wake_scale_fit_the_viewport() {
         let mut occupied = Vec::new();

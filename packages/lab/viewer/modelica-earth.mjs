@@ -1,7 +1,7 @@
 import {reflective} from './generated/scene-projections.mjs';
 import {sceneKit as T} from './frames.mjs';
 import {solarProjection} from './earth-flare.mjs';
-import {oceanVaporTexture} from './modelica-sky.mjs';
+import {oceanVaporTexture,shelterFloats,writeShelters} from './modelica-sky.mjs';
 
 // Auxiliary cameras sample the last published atmosphere for this scene.
 const published = new WeakMap();
@@ -21,13 +21,14 @@ export async function loadEarthShader(signal, names=['earth', 'EarthView']) {
 const baseFloats=64*4, baseVolumes=5, extraVolumes=14, volumeFloats=24;
 const fleetFloats=baseFloats+extraVolumes*volumeFloats;
 const baseBeams=4, extraBeams=2, beamFloats=12;
-const frameFloats=fleetFloats+extraBeams*beamFloats;
+const beamEnd=fleetFloats+extraBeams*beamFloats, frameFloats=beamEnd+shelterFloats;
 
 // Packed EarthFrame is shared by the Bevy and WebGPU adapters. All celestial
 // directions are ENU, while lamps and instances keep their world transforms.
 export function earthFrame() {
   const data = new Float32Array(frameFloats), base=data.subarray(0,baseFloats);
   const fleet = data.subarray(0,fleetFloats);
+  const beams=data.subarray(0,beamEnd), shelters=data.subarray(beamEnd);
   const inverse = new T.Matrix4(), origin = new T.Vector3(), direction = new T.Vector3();
   const frustum=new T.Frustum(), unitBox=new T.Sphere(new T.Vector3(),Math.sqrt(3)/2);
   const bounds=new T.Sphere();
@@ -104,7 +105,9 @@ export function earthFrame() {
     data[247]=direction.y;
     data[251]=Number(!!frame.waves && frame.eyeHeight<0);
     data.set([width,height,0,direction.z],252);
-    if(data[30]>baseBeams)return data;
+    data[35]=writeShelters(shelters,camera,weather,frame.shelters);
+    if(data[35])return data;
+    if(data[30]>baseBeams)return beams;
     return data[31]>baseVolumes ? fleet : base;
   };
 }

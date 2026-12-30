@@ -1,5 +1,5 @@
 import {worldChart} from '../../chart-imagery.mjs';
-import {cameraFeed, surfaces} from '../../gui-f16-deck.mjs';
+import {cameraFeed, chartHeading, ChartBearing, surfaces} from '../../gui-f16-deck.mjs';
 import {style} from '../../gui-charts.mjs';
 import {sceneKit as T,sceneToEnu} from '../../frames.mjs';
 import {requestAdapter} from '../../frame-queue.mjs';
@@ -219,16 +219,46 @@ function drawChart(paint,{images,turn:[c,s],shade,labels}){
   paint.restore();
   paint.fillStyle='rgba('+shade.join(',')+')';
   paint.fillRect(0,0,width,height);
-  paint.drawImage(labels,0,0);
+  if(labels)paint.drawImage(labels,0,0);
 }
 
-export function mountCockpitDisplays(visual, aircraft, read, signal, scene, renderer, quality, {world,redraw,layer=9,viewport}={}) {
+export function mountCockpitDisplays(visual, aircraft, instrument, signal, scene, renderer, quality, {world,redraw,layer=9,viewport,district}={}) {
   const parts=panelMeshes(visual,signal);
   let compositor, evaluator, dirty=true;
-  function chart(api,radius,angle,canvas){
+  const {flightMap,frame}=district??{};
+  const charts=new Set();
+  const credit=flightMap?.credit();
+  if(credit){
+    credit.className='planet-credit chart-credit';
+    credit.hidden=true;
+    document.querySelector('main').append(credit);
+    signal.addEventListener('abort',()=>credit.remove(),{once:true});
+  }
+  function read(name) {
+    const value=instrument(name);
+    if(name!==chartHeading || !frame?.angle || !Number.isFinite(value))return value;
+    return ChartBearing({heading:value,course:frame.angle}).bearing;
+  }
+  function hide(index) {
+    if(!charts.delete(index))return;
+    flightMap.cockpit(false,0,0,0,index);
+    if(!charts.size)credit.hidden=true;
+  }
+  const hideCharts=()=>charts.forEach(hide);
+  signal.addEventListener('abort',hideCharts,{once:true});
+  function chart(api,index,{radius,angle},canvas){
     const images=[];
     const [east,north]=sceneToEnu(position);
     const [c,s,extent,r,g,b,...shade]=api.runtime.displayChart(angle,radius,parseInt(style.water,16));
+    if(flightMap){
+      // The live map already turned its tiles and thresholds together. The
+      // deck draws its compass, ownship and contacts over this one image.
+      charts.add(index);
+      credit.hidden=false;
+      const tile=flightMap.cockpit(true,radius,angle,extent,index);
+      if(tile?.canvas)images.push({image:tile.canvas,revision:tile.revision,rect:[0,0,1,1]});
+      return {images,turn:[1,0],shade,clearValue:[r,g,b,1]};
+    }
     const project=([e,n])=>api.runtime.displayPoint(e,n,east,north,radius);
     region?.draw([east,north],extent,extent,0,project,(image,rect)=>images.push({image,rect}));
     const labels=api.chart(world?.environment??world?.model,east,north,radius,angle,canvas);
@@ -237,7 +267,7 @@ export function mountCockpitDisplays(visual, aircraft, read, signal, scene, rend
   const screens=surfaces.map(spec=>surface(visual,spec,signal));
   const output=displayOutput(viewport,screens,signal,redraw);
   const consoles=screens.slice(4);
-  const region=world && worldChart(world,signal,redraw);
+  const region=world && !flightMap && worldChart(world,signal,redraw);
   const video=forwardCamera(scene,aircraft,renderer,screens.slice(1,3).filter(Boolean),signal,quality,layer);
   const {width,height}=surfaces[1];
   let overlay;
@@ -246,6 +276,7 @@ export function mountCockpitDisplays(visual, aircraft, read, signal, scene, rend
 
   function draw(camera,api,hover,pressed,webgl,changed) {
     if(api!==evaluator){
+      hideCharts();
       evaluator=api;
       state=undefined;
       dirty=true;
@@ -259,10 +290,10 @@ export function mountCockpitDisplays(visual, aircraft, read, signal, scene, rend
     if(next?.ready?.()===false)return state;
     const eye=aircraft.worldToLocal(center.copy(camera.position));
     const [active,due,all]=api.runtime.displayFrame([eye.x,eye.y,eye.z,
-      Number(Number.isFinite(read('hudHeading'))),read('crashTime'),Number(!!compositor),
+      Number(Number.isFinite(read(chartHeading))),read('crashTime'),Number(!!compositor),
       Number(!!dirty),now,paintedAt,instrumentsAt]);
     for (const screen of screens)if(screen)screen.mesh.visible=!!active;
-    if(!active){dirty=true;state=undefined;return;}
+    if(!active){hideCharts();dirty=true;state=undefined;return;}
     if(!due || compositor===null)return state;
     paintedAt=now;
     const [east,north]=sceneToEnu(aircraft.getWorldPosition(position));
@@ -277,12 +308,13 @@ export function mountCockpitDisplays(visual, aircraft, read, signal, scene, rend
       const {canvas,texture,mesh,raw}=screen;
       const layer=state.layers[i];
       if(!layer.paint)continue;
+      if(!layer.radius)hide(i);
       const level=layer.brightness;
       mesh.material.color.setRGB(level,level,level);
       texture.image=canvas;
       if(compositor){
         let backdrop;
-        if(layer.radius)backdrop=chart(api,layer.radius,layer.angle);
+        if(layer.radius)backdrop=chart(api,i,layer);
         if(layer.video)backdrop={video:video(api.runtime,now,gain,contrast,compositor.device),gain,contrast};
         compositor.paint(texture,api.displayList(i,distance),backdrop);
         mesh.material.map=texture;
@@ -301,7 +333,7 @@ export function mountCockpitDisplays(visual, aircraft, read, signal, scene, rend
       const paint=canvas.getContext('2d',{willReadFrequently:!!T.native});
       overlay??=Object.assign(document.createElement('canvas'),{width,height}).getContext('2d',{willReadFrequently:!!T.native});
       if(layer.radius){
-        drawChart(paint,chart(api,layer.radius,layer.angle,overlay));
+        drawChart(paint,chart(api,i,layer,overlay));
       }else{
         const source=video(api.runtime,now,gain,contrast);
         paint.drawImage(source,0,0,paint.canvas.width,paint.canvas.height);

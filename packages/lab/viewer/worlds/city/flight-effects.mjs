@@ -55,7 +55,7 @@ function volume(parent, kind, scene) {
     solidDepth:{value:null}, clipToSolid:{value:false},
     solarSine:{value:1}, moonlight:{value:0},
     sunlight:{value:new T.Vector3(0,1,0)}, localSun:{value:new T.Vector3(0,1,0)},
-    layerHeight:{value:1}, cloudStorm:{value:0},
+    cloudStorm:{value:0},
     waterImpact:{value:0}, floorY: {value:-1}, kind: {value: kind}, strength: {value: 0}, time: {value: 0}, eye: {value: new T.Vector3()},
   };
   const proxy=volumeProxy({kind});
@@ -90,12 +90,10 @@ function volume(parent, kind, scene) {
         const {sun,moon}=light;
         uniforms.solarSine.value=sun.z;
         uniforms.moonlight.value=moon.z;
-        const key=FlowLight({sunE:sun.x,sunN:sun.y,sunU:sun.z,moonE:moon.x,moonN:moon.y,
-          moonU:moon.z,altitude:mesh.matrixWorld.elements[13]});
+        const key=FlowLight({sunE:sun.x,sunN:sun.y,sunU:sun.z,moonE:moon.x,moonN:moon.y,moonU:moon.z});
         uniforms.sunlight.value.set(key.x,key.y,key.z);
         uniforms.localSun.value.copy(uniforms.sunlight.value).transformDirection(inverse);
         uniforms.cloudStorm.value=light.clouds?.strength ?? 0;
-        uniforms.layerHeight.value=key.layerHeight;
       }
       uniforms.time.value = time;
       uniforms.strength.value = strength;

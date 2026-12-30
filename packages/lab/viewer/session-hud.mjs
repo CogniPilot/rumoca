@@ -6,7 +6,7 @@ import widgets, {ChoiceAdvance, DrawerInset, EffectsLevel, inspectionLayers, lay
 import {localTimeline} from './world-hud.mjs';
 import {acceptsSceneKey} from './presentation-system.mjs';
 import {drawerTransition, inspectionMode, preferences, section} from './session-controls.mjs';
-import {instruments} from './session-instruments.mjs';
+import {instruments,liveHeading} from './session-instruments.mjs';
 
 const byId = id => document.getElementById(id);
 const entries = Object.entries(widgets);
@@ -474,7 +474,7 @@ export function sessionHud({canvas, signal, camera, gl, redraw, placement, envir
   const padHint=element('p','session-hint session-pad-hint',legend.controllerHint);
   padHint.hidden=true;
   controls.before(padHint);
-  function gamepad(connected) {
+  function gamepad(connected, bindings=legend.buttons) {
     padHint.hidden=!connected;
     for(const key of drawer.querySelectorAll('.session-controls button[data-pad]')) {
       const pad=key.dataset.pad;
@@ -486,13 +486,14 @@ export function sessionHud({canvas, signal, camera, gl, redraw, placement, envir
     }
     for(const [id,{gamepadHint:pad}] of entries){
       if(!pad)continue;
+      const assigned=connected && (!legend.buttons.includes(id) || bindings.includes(id));
       const row=panels.get('keyboard').querySelector('[data-binding="'+id+'"]');
       row?.querySelector('.pad-key')?.remove();
-      if(connected)row?.append(element('kbd','pad-key',pad));
+      if(assigned)row?.append(element('kbd','pad-key',pad));
       for(const button of [actions.get(id),pinButtons.get(id)]) {
         if(!button)continue;
         button.dataset.keyHint??=button.title||widgets[id].label;
-        button.title=button.dataset.keyHint+(connected?' · '+legend.padName+' '+pad:'');
+        button.title=button.dataset.keyHint+(assigned?' · '+legend.padName+' '+pad:'');
       }
     }
   }
@@ -668,6 +669,8 @@ export function sessionHud({canvas, signal, camera, gl, redraw, placement, envir
     },
     connect(stop,toggle,respawn,lifetime,syncSpeed,sample) {
       session = {stop,toggle,respawn,syncSpeed,sample};
+      if (active.has('minimize')) set('minimize',false);
+      liveHeading(header.querySelector('h1'),placement,lifetime);
       header.classList.add('live');
       services.add('session');
       if (controls.children.length) services.add('commands');
@@ -681,6 +684,8 @@ export function sessionHud({canvas, signal, camera, gl, redraw, placement, envir
         pages.clear();
         services.delete('commands');
         services.delete('session');
+        services.delete('tachometers');
+        readouts.detail('','');
         if (!signal.aborted) {
           restoreToggles('commands');
           refresh();
@@ -694,7 +699,13 @@ export function sessionHud({canvas, signal, camera, gl, redraw, placement, envir
       radio.pause(paused);
       set('pause',paused);
     },
-    detail:readouts.detail,
+    detail(text,motors) {
+      readouts.detail(text,motors);
+      if (services.has('tachometers') === !!motors) return;
+      if (motors) services.add('tachometers');
+      else services.delete('tachometers');
+      refresh();
+    },
     held:readouts.held,
     speed:() => Number(prefs.value('speed')),
     quality:()=>prefs.value('quality'),

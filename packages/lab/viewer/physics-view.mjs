@@ -3,6 +3,11 @@ import {rigSelection} from './rig-selection.mjs';
 import {battenPath} from './board/sail-battens.mjs';
 import {forEachSection} from './hull-sections.mjs';
 import {forEachGridEdge,surfaceGridColor} from './physics-geometry.mjs';
+import {entityViews} from './generated/scene-projections.mjs';
+
+function wakeLabel(kind){
+  return entityViews[kind]?.settings.label??'Hull';
+}
 
 // All geometry is projected from the current boat and water state. Keeping the
 // annotations in a separate canvas also keeps them out of water captures.
@@ -442,7 +447,8 @@ export function physicsView(T,canvas,status,viewport,select,signal){
     }
     picker.update(group,catalog.parts,camera,width,height);
     rigidMarkers(group,joints);
-    drawJoints(joints,group.userData.physicsJointLength??(kind==='gull'?.07:kind==='drone'?.09:kind==='motorboat'?.34:kind==='shark'?.19:kind==='diver'?.085:.35));
+    const length=group.userData.physicsJointLength??entityViews[kind]?.settings.jointLength;
+    drawJoints(joints,length??(kind==='gull'?.07:kind==='drone'?.09:kind==='motorboat'?.34:kind==='diver'?.085:.35));
     if(kind==='sub'){
       const rotors=group.userData.rotors;
       for(const [i,rotor] of rotors.entries()){
@@ -596,7 +602,7 @@ export function physicsView(T,canvas,status,viewport,select,signal){
       }
       ink.stroke();
     }
-    const name=kind==='whale'?'Humpback wake':kind==='shark'?'Great white wake':'Hull wake';
+    const name=wakeLabel(kind)+' wake';
     return `${name} ${(100*wakeContours.low).toFixed(2)} to ${(100*wakeContours.high).toFixed(2)} cm`;
   }
   function drawPontoonTraces({points,sections}){
@@ -634,7 +640,7 @@ export function physicsView(T,canvas,status,viewport,select,signal){
         for(let i=0;i<sources.length;i+=5){
           if(sources[i+2]>.0003)dot(a.set(sources[i],sources[i+1],tide),null,colors.near,2.4);
         }
-        const name=swimmerKind==='whale'?'Humpback':'Great white';
+        const name=wakeLabel(swimmerKind);
         captions.push('Local displacement wake · '+name+' · '+dimensions+' Modelica grid · alternate nodes · elevations relative to tide');
         captions.push('Gold · displaced-water sources');
       }else if(layer==='swimmer'||fields?.swimmerKind){

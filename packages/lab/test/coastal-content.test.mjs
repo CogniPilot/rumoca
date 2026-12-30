@@ -1,18 +1,46 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {fileURLToPath,pathToFileURL} from 'node:url';
-import {mkdtemp,rm} from 'node:fs/promises';
+import {mkdtemp,readFile,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {stageCityViewer} from '../stage-actor-preview.mjs';
-import {drivingMetadata,modelMetadata} from '../../../infra/modelica_models/model-metadata.mjs';
+import {drivingMetadata,modelMetadata,visualFiles} from '../../../infra/modelica_models/model-metadata.mjs';
 import {controlGain, driverControls, keyboardAxisKey, keyboardSticks, pilotSticks} from '../viewer/keyboard-sticks.mjs';
 import {launchAssets} from '../viewer/asset-pack-catalog.mjs';
-import {streamTiles} from '../viewer/world-tile-streaming.mjs';
-import {districtObstacles, mountDistricts} from '../viewer/worlds/city/districts.mjs';
+import {groundTrack, launchTiles, streamTiles} from '../viewer/world-tile-streaming.mjs';
+import {districtRuntime} from '../viewer/district-runtime.mjs';
+import {districtObstacles, mountActivity, mountDistricts} from '../viewer/worlds/city/districts.mjs';
+import {modelLoader} from '../viewer/library-model.mjs';
 import {cameraPlacement, tileProfile} from '../viewer/generated/scene-projections.mjs';
 import {ShoreIndex,ShoreLine,Section,Resolution,DropSeed,programs} from '../viewer/generated/coastal-view.mjs';
 import {sceneKit} from '../viewer/frames.mjs';
+
+test('a ground spawn includes both sides of a seam, the road and the room only once', () => {
+  const box = {minX:-100, maxX:0, minZ:-100, maxZ:-10, minY:140, maxY:150};
+  const tiles = [
+    {...box, id:'west', interior:'room'},
+    {...box, id:'east', minX:0, maxX:100},
+    {...box, id:'road', minX:-20, maxX:20},
+    {...box, id:'building', recipe:'district.json.gz'},
+    {...box, id:'remote', maxX:-50},
+  ];
+  const map = {tiles, streaming:{initialGround:true}};
+  const launch = up => launchTiles(map, [0.001, 50, up], true);
+  const initial = launch(151).map(({tile,level})=>({tile,level,payload:tile.id+'/'+level}));
+  assert.deepEqual(initial.map(x=>x.payload), ['west/near','west/interior','east/near','road/near']);
+  assert.deepEqual(launch(350).map(x=>x.tile.id), ['west','east','road']);
+  assert.deepEqual(launchTiles({tiles}, [0,50,151], true), []);
+  assert.equal(launchTiles({tiles}, [0,50,151], false).length, 4);
+  assert.deepEqual(launchTiles(map, [-3100,50,151], true), []);
+  const released = [];
+  const stream = streamTiles(tiles.slice(0,3), {initial, load:assert.fail, mount:assert.fail,
+    release:payload=>released.push(payload)});
+  stream.update(0.001,-50);
+  assert.deepEqual(stream.stats(), {near:3, far:0, interior:1, loading:0});
+  stream.close();
+  assert.deepEqual(released.sort(), initial.map(x=>x.payload).sort());
+});
 
 test('coastal sections cover whole tiles across the origin and reproduce the spray sequence',async()=>{
   const {SurfMesh,SurfExtent}=await import('../authoring/generated/coastal.mjs');
@@ -145,6 +173,228 @@ test('launch combines a remote world and entity while resolving each against its
   await assert.rejects(launchAssets(launch,'pack.json',url=>files[url.href]),/Unknown world or entity/);
 });
 
+test('street activity animates independent dressed Actor skeletons at the simulation clock and solar elevation',async t=>{
+  const dir=fileURLToPath(new URL('../../../modelica/packs/RumPakStd/Entities/Actor/',import.meta.url));
+  const source=join(dir,'Resources/Visualization/Momentum/Person.glb');
+  assert.ok(visualFiles(join(dir,'Resources/Visualization'),modelMetadata(dir)).includes('Momentum/Person.glb'));
+  // Node has no browser image decoder. Keep the real GLB, texture references, rig and materials.
+  const saved=new Map(['self','createImageBitmap'].map(name=>[name,globalThis[name]]));
+  t.after(()=>{for(const [name,value] of saved)if(value===undefined)delete globalThis[name];else globalThis[name]=value;});
+  globalThis.self=globalThis;
+  globalThis.createImageBitmap=async blob=>({size:blob.size,width:1,height:1});
+  const {scene:person}=await modelLoader().parseAsync(new Uint8Array(await readFile(source)).buffer,'');
+  const route={speed:1,offset:0,threshold:.5,activity:[0,1],points:[[0,0,2,0],[10,0,3,10],[0,0,2,20]]};
+  const scene=new sceneKit.Group(), dispose=new AbortController();
+  const update=mountActivity(scene,[{...route,id:1,walk:true},{...route,id:2,walk:false},{...route,id:3,walk:true,offset:.65}],
+    person,new sceneKit.Group(),dispose.signal);
+  const eye={x:0,y:2,z:0};
+  update(eye,.25,-1);
+  assert.equal(scene.getObjectByName('Route 1'),undefined);
+  update(eye,.25,1);
+  const walker=scene.getObjectByName('Route 1'),car=scene.getObjectByName('Route 2');
+  assert.ok(Math.abs(walker.position.x-.25609375)<1e-7);
+  assert.ok(Math.abs(car.position.y-2.025609375)<1e-7);
+  assert.equal(car.quaternion.y<0,true);
+  const body=walker.getObjectByName('Body'),other=scene.getObjectByName('Route 3');
+  const left=walker.getObjectByName('l_upleg'),right=walker.getObjectByName('r_upleg');
+  assert.ok(body.isSkinnedMesh && body.skeleton.bones.includes(left));
+  assert.notEqual(body.skeleton,other.getObjectByName('Body').skeleton);
+  assert.ok(body.geometry.attributes.normal && body.material.map.image.size>0);
+  assert.ok(body.geometry.index.count < person.getObjectByName('Body').geometry.index.count);
+  const shirts=['clothing_tshirt','clothing_hoodie'].map(name=>walker.getObjectByName(name)).filter(m=>m.visible);
+  assert.equal(shirts.length,1);
+  assert.equal(shirts[0].skeleton,body.skeleton);
+  assert.ok(left.quaternion.x*right.quaternion.x<0 && other.getObjectByName('l_upleg').quaternion.x>.1);
+  assert.ok(walker.getObjectByName('r_lowleg').quaternion.x>walker.getObjectByName('l_lowleg').quaternion.x);
+  assert.notEqual(walker.scale.y,other.scale.y);
+  assert.notEqual(walker.getObjectByName('clothing_jeans').material.color.getHex(),
+    other.getObjectByName('clothing_jeans').material.color.getHex());
+  assert.ok(new sceneKit.Vector3(0,0,1).applyQuaternion(walker.quaternion).x>.99);
+  const initial=left.quaternion.x;
+  update(eye,.25,1);
+  assert.equal(left.quaternion.x,initial);
+  update(eye,12,1);
+  assert.notEqual(left.quaternion.x,initial);
+  assert.ok(Math.abs(walker.position.x-9.28)<1e-7);
+  assert.ok(car.quaternion.y>0);
+  update(eye,20.25,1);
+  assert.ok(Math.abs(walker.position.x-.25609375)<1e-7);
+  update({...eye,x:350},20.25,1);
+  assert.ok(!walker.visible && car.visible);
+  update(eye,20.25,-1);
+  assert.ok(!walker.visible && !car.visible);
+  dispose.abort();
+  assert.equal(scene.children.length,0);
+});
+
+test('traffic changes detail and lights while the wheels follow measured travel',()=>{
+  const scene=new sceneKit.Group(), fleet=new sceneKit.Group(), dispose=new AbortController();
+  for(const level of [0,1,2]){
+    const car=new sceneKit.Group(), wheel=new sceneKit.Group();
+    car.name='Car0'+level;
+    wheel.name='Wheel0'+level+'0';
+    car.add(wheel);
+    for(const name of ['Running lights','Tail lights']){
+      car.add(new sceneKit.Mesh(undefined,new sceneKit.MeshStandardMaterial({name})));
+    }
+    fleet.add(car);
+  }
+  const route={id:2,walk:false,speed:1,offset:0,activity:[1,1],threshold:.5,
+    points:[[0,0,2,0],[5,0,2,10],[5,0,2,15]],wheelTravel:[0,5,5]};
+  const update=mountActivity(scene,[route],null,fleet,dispose.signal);
+  const at=(x,time,sunUp)=>{
+    update({x,y:2,z:0},time,sunUp);
+    const root=scene.getObjectByName('Route 2');
+    assert.equal(root.children.length,1);
+    return root.children[0];
+  };
+  const near=at(0,10,1), angle=near.children[0].rotation.x;
+  assert.equal(near.name,'Car00');
+  assert.ok(angle<0);
+  assert.equal(near.children[1].material.emissiveIntensity,0);
+  const mid=at(85,11,.06);
+  assert.equal(mid.name,'Car01');
+  assert.equal(mid.children[0].rotation.x,angle);
+  assert.equal(mid.children[1].material.emissiveIntensity,.5);
+  const far=at(220,14,-1);
+  assert.equal(far.name,'Car02');
+  assert.equal(far.children[0].rotation.x,angle);
+  assert.equal(far.children[2].material.emissiveIntensity,1);
+  assert.equal(Math.abs(at(0,0,1).children[0].rotation.x),0);
+  dispose.abort();
+});
+
+function districtWorkers(t) {
+  const original = globalThis.Worker, workers = [], lifetime = new AbortController();
+  t.after(() => {
+    lifetime.abort();
+    if (original === undefined) delete globalThis.Worker;
+    else globalThis.Worker = original;
+  });
+  globalThis.Worker = class {
+    sent = [];
+    constructor(url, options) {
+      assert.equal(url.href, new URL('../viewer/district-builder.mjs', import.meta.url).href);
+      assert.equal(options.type, 'module');
+      workers.push(this);
+    }
+    postMessage(message) { this.sent.push(message); }
+    terminate() { this.closed = true; }
+    reply(id, mesh) { this.onmessage({data:{id,mesh}}); }
+  };
+  const build = districtRuntime(file => new URL(file,'https://fixture.invalid/'), 'weights.json', lifetime.signal);
+  return {build, workers, lifetime};
+}
+
+test('lawn generation uses the vegetation response instead of fetching a second page', async t => {
+  const {build, workers, lifetime} = districtWorkers(t);
+  const bytes = new TextEncoder().encode(JSON.stringify({side:4,lawn:[[0,1,3]]}));
+  const pending = build(bytes, 'lawn', lifetime.signal);
+  const [worker] = workers, [request] = worker.sent;
+  assert.equal(request.recipe, bytes);
+  assert.equal(request.digest, undefined);
+  worker.reply(request.id, new Uint8Array(0));
+  assert.equal((await pending).byteLength, 0);
+});
+
+test('district worker cancels one recipe independently and drains remaining work on shutdown', async t => {
+  const {build, workers, lifetime} = districtWorkers(t);
+  const a = new AbortController(), b = new AbortController();
+  const first = build('a.json.gz','far',a.signal), second = build('b.json.gz','near',b.signal);
+  const [worker] = workers, [far, near] = worker.sent;
+  assert.deepEqual([workers.length, far.near, near.near], [1,false,true]);
+  assert.equal(near.source.weights, 'https://fixture.invalid/weights.json');
+  a.abort();
+  await assert.rejects(first,{name:'AbortError'});
+  assert.deepEqual(worker.sent[2], {id:far.id,cancel:true});
+  worker.reply(far.id, new Uint8Array([1]));
+  const mesh = new Uint8Array([2]);
+  worker.reply(near.id, mesh);
+  assert.equal(await second, mesh.buffer);
+  const last = build('c.json.gz','far',b.signal);
+  lifetime.abort();
+  await assert.rejects(last,{name:'AbortError'});
+  assert.ok(worker.closed);
+  assert.throws(() => build('d.json.gz','near',b.signal),{name:'AbortError'});
+});
+
+test('district worker restart ignores old errors and cleans up failed sends', async t => {
+  const {build, workers} = districtWorkers(t);
+  const job = signal => build('tile.json.gz','near',signal);
+  const a = new AbortController(), first = job(a.signal);
+  workers[0].onerror({message:'crash'});
+  await assert.rejects(first,/crash/);
+  const retry = job(a.signal), fresh = workers[1];
+  workers[0].onerror({message:'late error'});
+  fresh.reply(fresh.sent[0].id, new Uint8Array([1]));
+  assert.equal((await retry).byteLength, 1);
+  assert.ok(!fresh.closed);
+  const b = new AbortController();
+  t.mock.method(fresh, 'postMessage', () => { throw Error('send failed'); }, {times:1});
+  await assert.rejects(job(b.signal),/send failed/);
+  b.abort();
+  assert.equal(fresh.sent.length,1);
+  const pending = job(a.signal);
+  fresh.onmessageerror({});
+  await assert.rejects(pending,/message/i);
+});
+
+test('turning the camera gives the visible district the pending worker slot', async t => {
+  const {build, workers} = districtWorkers(t);
+  const tiles = ['a','b'].map(id => ({id,minX:0,maxX:12,minZ:0,maxZ:12}));
+  const mounted = [];
+  const stream = streamTiles(tiles,{
+    concurrency:1,
+    load:(tile,level,signal) => build(tile.id,level,signal),
+    mount:mesh => mounted.push(mesh),
+    release() {},
+  });
+  const face = async id => {
+    stream.update(0,0,0,0,undefined,{visible:tile => tile.id === id});
+    await new Promise(resolve => setImmediate(resolve));
+  };
+  await face('a');
+  await face('b');
+  const [worker] = workers, [a, cancel, b] = worker.sent;
+  assert.deepEqual(cancel, {id:a.id,cancel:true});
+  assert.equal(b.recipe,'https://fixture.invalid/b');
+  const mesh = new Uint8Array([2]);
+  worker.reply(a.id, new Uint8Array([1]));
+  worker.reply(b.id, mesh);
+  await face('b');
+  assert.deepEqual(mounted,[mesh.buffer]);
+  stream.close();
+});
+
+test('tile cancellation immediately frees a single slot even during uncancellable decoding', async () => {
+  const jobs = [], released = [], mounted = [];
+  const stream = streamTiles([{id:'a',minX:0,maxX:12,minZ:0,maxZ:12}],{
+    concurrency:1,
+    load:(_,level,signal) => new Promise(resolve => jobs.push({level,signal,resolve})),
+    mount:payload => mounted.push(payload),
+    release:payload => released.push(payload),
+  });
+  const tick = () => new Promise(resolve => setImmediate(resolve));
+  stream.update(-400,0);
+  await tick();
+  stream.update(0,0);
+  await tick();
+  assert.equal(jobs[0].signal.aborted,true);
+  assert.deepEqual(jobs.map(j => j.level), ['far','near']);
+  jobs[0].resolve('late far');
+  await tick();
+  assert.equal(stream.stats().loading,1);
+  jobs[1].resolve('near');
+  await tick();
+  stream.update(-400,0);
+  stream.close();
+  await tick();
+  assert.equal(jobs.length,2);
+  assert.deepEqual(mounted,['near']);
+  assert.deepEqual(released,['late far','near']);
+  assert.deepEqual(stream.stats(),{near:0,far:0,loading:0});
+});
+
 test('LOD replacement keeps the current scene visible and releases stale loads',async()=>{
   const jobs=[],attached=new Set(),released=[];
   const stream=streamTiles([{id:'a',minX:0,maxX:192,minZ:0,maxZ:192}],{
@@ -206,6 +456,111 @@ test('district detail and retirement use distinct entry and exit ranges', async 
   assert.equal(stream.stats().far, 0);
 });
 
+test('unstarted shells have no detail or visibility hysteresis', async () => {
+  const tile = (id, minX) => ({id, minX, maxX:minX+10, minZ:0, maxZ:10});
+  const requests = [];
+  const stream = streamTiles([tile('current',0), tile('queued',190), tile('culled',620)], {
+    concurrency:1,
+    load:async ({id},level) => requests.push([id,level]),
+    mount() {}, release() {},
+  });
+  const tick = () => new Promise(resolve => setImmediate(resolve));
+  stream.update(0,0,0,0,undefined,{visible:tile => tile.id !== 'culled'});
+  await tick();
+  assert.deepEqual(requests, [['current','near']]);
+  for (let i=0; i<2; i++) {
+    stream.update(-50,0);
+    await tick();
+  }
+  assert.deepEqual(requests, [['current','near'],['queued','far']]);
+  stream.close();
+});
+
+test('cancelled upgrades fall back to the resident shell for detail hysteresis', async () => {
+  const tile = {id:'tile', minX:0, maxX:10, minZ:0, maxZ:10};
+  const jobs = [];
+  const stream = streamTiles([tile], {
+    initial:[{tile, level:'far', payload:'coarse'}],
+    load:(_,level,signal) => new Promise(resolve => jobs.push({level,signal,resolve})),
+    mount() {}, release() {},
+  });
+  const move = async (distance, visible=true) => {
+    stream.update(-distance,0,-distance,0,undefined,{visible:()=>visible});
+    await new Promise(resolve => setImmediate(resolve));
+  };
+  await move(190);
+  await move(240);
+  assert.equal(jobs[0].signal.aborted, false);
+  await move(240,false);
+  assert.equal(jobs[0].signal.aborted, true);
+  jobs[0].resolve('late detail');
+  await move(240);
+  assert.deepEqual(jobs.map(job => job.level), ['near']);
+  assert.deepEqual(stream.stats(), {near:0, far:1, loading:0});
+  stream.close();
+});
+
+test('offscreen rooms use the entry distance until an interior request starts', async () => {
+  const tile = {id:'house', minX:0, maxX:10, minZ:0, maxZ:10, interior:'rooms.glb'};
+  const requests = [];
+  const stream = streamTiles([tile], {
+    initial:[{tile,level:'near',payload:'shell'}],
+    load:async (_,level) => requests.push(level),
+    mount() {}, release() {},
+  });
+  const move = async (distance, visible) => {
+    stream.update(0,0,-distance,0,undefined,{visible:()=>visible});
+    await new Promise(resolve => setImmediate(resolve));
+  };
+  await move(42,false);
+  await move(60,true);
+  assert.deepEqual(requests, []);
+  await move(42,true);
+  assert.deepEqual(requests, ['interior']);
+  stream.close();
+});
+
+test('interiors wait for the shell and retire independently on camera departure or loss of detail', async () => {
+  const tile = {id:'house', minX:0, maxX:200, minZ:-200, maxZ:0, interior:'rooms.glb'};
+  const jobs=[], mounted=new Set(), released=[];
+  const stream = streamTiles([tile], {
+    load:(_, level, signal)=>new Promise(resolve=>jobs.push({level, signal, resolve})),
+    mount:level=>mounted.add(level),
+    release:level=>{ mounted.delete(level); released.push(level); },
+  });
+  const tick=()=>new Promise(resolve=>setImmediate(resolve));
+  const move = async (distance, high=false) => {
+    stream.update(0, 0, -distance, 0, undefined, {high, visible:()=>true});
+    await tick();
+  };
+  await move(0);
+  await move(0);
+  assert.deepEqual(jobs.map(job=>job.level), ['near']);
+  jobs[0].resolve('shell');
+  await tick();
+  await move(43);
+  assert.equal(jobs.length, 1);
+  await move(42);
+  assert.equal(jobs[1].level, 'interior');
+  jobs[1].resolve('rooms');
+  await tick();
+  await move(60);
+  assert.deepEqual([...mounted], ['shell','rooms']);
+  await move(61);
+  assert.deepEqual([...mounted], ['shell']);
+  await move(12);
+  await move(12, true);
+  assert.equal(jobs[2].signal.aborted, true);
+  assert.equal(jobs[3].level, 'far');
+  jobs[2].resolve('late rooms');
+  jobs[3].resolve('coarse');
+  await tick();
+  assert.deepEqual([...mounted], ['coarse']);
+  assert.deepEqual(released, ['rooms','late rooms','shell']);
+  stream.close();
+  assert.equal(mounted.size, 0);
+});
+
 test('district culling keeps distant forward scenery and switches detail above the ceiling', async t => {
   const map = {streaming:{near:520,far:4500,frustum:true,height:120},tiles:[
     {id:'near',minX:0,maxX:50,minZ:-500,maxZ:-499,near:'detail',far:'coarse'},
@@ -230,6 +585,28 @@ test('district culling keeps distant forward scenery and switches detail above t
   }
 });
 
+test('alpine cameras load measured terrain and legacy tiles at their actual elevation', async t => {
+  const tile={minX:0,maxX:50,minZ:-80,maxZ:-70,near:'detail',far:'coarse'};
+  const map={streaming:{frustum:true},tiles:[
+    {...tile,id:'alpine',minY:2800,maxY:3290,near:'alpine'},
+    {...tile,id:'legacy',near:'legacy'},
+    {...tile,id:'valley',minY:160,maxY:210,near:'offscreen'},
+  ]};
+  const camera=new sceneKit.PerspectiveCamera(45,2,.1,5000);
+  camera.position.y=2890;
+  const requested=[];
+  t.mock.method(globalThis,'fetch',async url=>{
+    requested.push(url.pathname);
+    return new Response(null,{status:404});
+  });
+  const lifetime=new AbortController();
+  const tiles=mountDistricts(new sceneKit.Group(),map,file=>new URL(file,'https://fixture.invalid/'),lifetime.signal);
+  tiles.update(0,0,0,0,undefined,camera);
+  await new Promise(resolve=>setImmediate(resolve));
+  lifetime.abort();
+  assert.deepEqual(requested,['/alpine','/legacy']);
+});
+
 test('district failures defer the next request for twenty update ticks', async () => {
   let attempts = 0;
   const stream = streamTiles([{id:'tile', minX:0, maxX:1, minZ:0, maxZ:1}], {
@@ -249,6 +626,25 @@ test('district failures defer the next request for twenty update ticks', async (
   await tick();
   assert.equal(attempts, 2);
   assert.equal(stream.stats().near, 1);
+  stream.close();
+});
+
+test('a failed detail request keeps its own retry delay without blocking a distant shell', async () => {
+  const levels = [];
+  const stream = streamTiles([{id:'tile', minX:0, maxX:10, minZ:0, maxZ:10}], {
+    async load(_, level) {
+      levels.push(level);
+      if (level === 'near') throw Error('missing detail');
+      return 'shell';
+    },
+    mount() {}, release() {},
+  });
+  for (const distance of [190,240,300]) {
+    stream.update(-distance,0);
+    await new Promise(resolve => setImmediate(resolve));
+    if (distance === 240) assert.deepEqual(levels, ['near']);
+  }
+  assert.deepEqual(levels, ['near','far']);
   stream.close();
 });
 
@@ -312,6 +708,36 @@ test('the explorer offers compatible runtimes from the built-in and configured p
     ['delivery','roads','https://packs.test/cars/delivery.json'],
   ]);
   assert.equal(choices.find(choice=>choice.name==='boat').notice,'Sailing dynamics are inactive.');
+});
+
+test('the tile ground track survives redraws and drops stale motion after stops and resets', () => {
+  const ahead = groundTrack();
+  assert.deepEqual(ahead(0,0,3), {x:0,z:0});
+  assert.deepEqual(ahead(3,-4,3.25), {x:51,z:-68});
+  assert.deepEqual(ahead(3,-4,3.25), {x:51,z:-68});
+  assert.deepEqual(ahead(3,36,3.5), {x:3,z:236});
+  assert.deepEqual(ahead(3,36,3.75), {x:3,z:36});
+  assert.deepEqual(ahead(0,0,0), {x:0,z:0});
+  assert.deepEqual(ahead(900,0,.25), {x:900,z:0});
+  assert.deepEqual(ahead(901,0,5), {x:901,z:0});
+});
+
+test('district prefetch upgrades only the approaching shell and leaves its rooms unloaded', async t => {
+  const map = {tiles:[220,-230].map((x,id)=>({
+    id, minX:x, maxX:x+10, minZ:-5, maxZ:5, near:'detail'+id, far:'coarse'+id, interior:'rooms'
+  }))};
+  const lifetime = new AbortController();
+  const requested = [];
+  t.mock.method(globalThis,'fetch',async url => {
+    requested.push(url.pathname);
+    return new Response(null,{status:404});
+  });
+  const tiles = mountDistricts(new sceneKit.Group(),map,file=>new URL(file,'https://fixture.invalid/'),lifetime.signal);
+  tiles.update(-5,0,-5,0,0);
+  tiles.update(0,0,0,0,.25);
+  await new Promise(resolve=>setImmediate(resolve));
+  lifetime.abort();
+  assert.deepEqual(requested.sort(), ['/coarse1','/detail0']);
 });
 
 test('driving lookahead requests upcoming tiles after the visible area', async () => {

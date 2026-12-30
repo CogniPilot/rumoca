@@ -2,13 +2,15 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {scalarTable} from '../viewer/fmu-session.mjs';
 import {withWorldComponentObservations} from '../viewer/ocean-world-observations.mjs';
+import {openWorld} from '../viewer/world-view.mjs';
 import * as T from '../viewer/vendor/three.module.mjs';
 import {sonarFaces,sonarView,sonarRanges,sonarMount,sonarHalfBearing} from '../viewer/cruiser-sonar-view.mjs';
 import {nearestSonarContact,imagingBeepInterval} from '../viewer/cruiser-sonar.mjs';
 import {SonarChart,SonarFix,SonarReturn,SonarSelect,SonarRing} from '../viewer/gui-charts.mjs';
 import {sonarMap} from '../viewer/sonar-map.mjs';
+import {underwaterLamp} from '../viewer/sub-lamp.mjs';
 import {trainingWaveView} from '../viewer/training-wave-view.mjs';
-import {mastCalibration, SonarVertexStage, SonarFragmentStage, submergedLampFragment,
+import {mastCalibration, SonarVertexStage, SonarFragmentStage, submergedLampFragment, lampLayout,
   bindDiverUpdate, decisionReturn}
   from '../viewer/generated/earth-materials.mjs';
 
@@ -29,6 +31,57 @@ test('Ocean workers resolve nested Modelica observations to their FMI references
   assert.equal(withWorldComponentObservations(observations), observations);
 });
 
+test('the water sampler follows the rendered hull between wake and incident-grid samples', async t => {
+  const scope = new AbortController();
+  globalThis.document = {hidden:false};
+  t.after(() => {
+    scope.abort();
+    delete globalThis.Worker;
+    delete globalThis.document;
+  });
+  const field = (name,offset,count) => ({name,offset,count,shape:count===1 ? [] : [count]});
+  const grid = [field('boatWater.tile',0,1024)];
+  const wake = [field('waves.height',0,2),field('bowFrame',2,4),field('bowSpeed',6,2),field('bowSources',8,84)];
+  const sampler = {observe:(time,east,north,fields,tile,single) => ({time,east,north,fields,tile,single})};
+  for (const ecs of [false,true]) {
+    const outputs = [field('boatPose',0,6),field('swell',6,4),field('boatWater.tide',10,1)];
+    if (ecs) outputs.push(field('render.pose',11,7),field('boatWater.gridStamp',18,1));
+    globalThis.Worker = class {
+      terminate(){}
+      postMessage({id,type,inputs},[profile]=[]) {
+        if (profile) return profile.close();
+        const first = type==='open';
+        const layout = {outputs,sampled:[grid,wake],inputs:inputs?.map((name,i)=>field(name,i,1))};
+        const values = new Float64Array([4,3,0,0,0,-.45, .5,-1.5,.12,.04,.25, 8,9,0,.5,.5,.5,.5, .4]);
+        const sampled = first ? [new Float64Array(1024).fill(.15),new Float64Array(92)] : [];
+        if (first) {
+          values.set([2,3,0,0,0,0]);
+          values.set([2,3,0,1,0,0,0],11);
+          sampled[1].set([2,3,1,0,6,.1,4,.65,.12],2);
+        }
+        this.onmessage({data:{id,time:first ? .42 : .47,layout,values,sampled}});
+      }
+    };
+    const world = await openWorld('whaler',.45,0,1,{signal:scope.signal});
+    const initial = world.vesselFrame();
+    const next = Promise.withResolvers();
+    world.setAfterAdvance(next.resolve);
+    world.advance(5);
+    await next.promise;
+    assert.equal(initial.surface.observe(sampler).east,2);
+    const sample = world.vesselFrame().surface.observe(sampler);
+    assert.deepEqual([sample.time,sample.east,sample.north],[.47,...(ecs ? [8,9] : [4,3])]);
+    assert.ok(Math.abs(sample.fields[6]-(ecs ? Math.PI/2 : -.45))<1e-12);
+    assert.deepEqual(sample.fields.slice(0,6),[ecs ? .4 : .42,.25,.5,-1.5,.12,.04]);
+    assert.deepEqual(sample.fields.slice(7,12),[6,.1,4,.65,.12]);
+    assert.equal(sample.tile[0],.15);
+    assert.equal(sample.single,true);
+    world.setWakeEnabled(false);
+    world.setWakeEnabled(true);
+    assert.equal(world.vesselFrame().surface.observe(sampler).fields.length,6);
+  }
+});
+
 test('survey captures publish the four calibrated axes and bind their local light field', () => {
   for (let i = 0; i < 4; i++) {
     assert.deepEqual(mastCalibration(i), {azimuthRad:i*Math.PI/2, fovDegrees:200});
@@ -36,6 +89,56 @@ test('survey captures publish the four calibrated axes and bind their local ligh
   const lamp = submergedLampFragment('local wave field');
   assert.equal(lamp.split('local wave field').length, 2);
   assert(!lamp.includes('ocean_light_field'));
+});
+
+test('submerged lights and hulls use the same current camera pose and fit their atlas', t => {
+  const scene=new T.Scene(), occluders=new T.Scene(), camera=new T.PerspectiveCamera(60,2,.045,20);
+  const mount=new T.Group(), hull=new T.Group(), sunStrength={value:.8};
+  mount.add(camera);
+  mount.position.set(9,1,2);
+  camera.position.set(3,0,3);
+  hull.position.set(2,0,0);
+  const light=new T.SpotLight(0xffcc66,40,20,Math.PI/6,.35);
+  light.position.set(2,2,5);
+  light.target.position.set(1,3,0);
+  const shadows=[];
+  let uniforms,destination=null;
+  const renderer={
+    capabilities:{isWebGL2:false},getContext(){return {};},
+    getRenderTarget(){return destination;},setRenderTarget(target){destination=target;},
+    getDrawingBufferSize(size){size.set(960,480);},
+    render(pass,eye){
+      if(pass===occluders)shadows.push(eye.projectionMatrix.clone());
+      else if(pass!==scene)uniforms=pass.children[0].material.uniforms;
+    }
+  };
+  const draw=underwaterLamp(T,renderer,{occluders,uniforms:{sunStrength}},
+    {lightField:{glsl:'',uniforms:{}},U:{tide:{value:0}}});
+  t.after(draw.dispose);
+  const fleet=Array(lampLayout.slots+1).fill(hull), lights=Array(fleet.length).fill(light);
+  const capture=()=>draw(scene,camera,{shafts:40,detail:3},lights,-1,false,fleet);
+  capture();
+  assert.equal(uniforms.glowCount.value,lampLayout.slots);
+  assert.equal(uniforms.lampCount.value,lampLayout.slots);
+  assert.equal(uniforms.shaftSteps.value,lampLayout.maxShafts);
+  assert.equal(uniforms.steps.value,lampLayout.maxSteps);
+  assert.equal(shadows.length,lampLayout.slots);
+  assert.deepEqual(uniforms.eyeToWorld.value.elements.slice(12,15),[12,1,5]);
+  assert.deepEqual(uniforms.eyeToHull.value.at(-1).elements.slice(12,15),[10,1,5]);
+  assert.deepEqual(uniforms.lampProjection.value[0].toArray(),[0,5,10,14].map(i=>shadows[0].elements[i]));
+  assert.ok(Math.abs(uniforms.beam.value[0].x-Math.tan(light.angle))<1e-12);
+  mount.position.set(-4,3,1);
+  hull.position.set(1,3,2);
+  capture();
+  assert.deepEqual(uniforms.eyeToHull.value[0].elements.slice(12,15),[-2,0,2]);
+  assert.equal(shadows.length,lampLayout.slots,'a moving camera reuses unchanged shadow poses');
+  light.angle*=.75;
+  draw(scene,camera,{shafts:12,detail:1},[light],0,true,[]);
+  assert.equal(shadows.length,lampLayout.slots+1,'changing the lens invalidates the projection');
+  assert.equal(uniforms.glowCount.value,0);
+  assert.equal(uniforms.shaftSteps.value,0);
+  assert.equal(uniforms.steps.value,6);
+  assert.equal(destination,null);
 });
 
 test('sonar uploads each valid return in body axes exactly once, retaining each ping pose', () => {

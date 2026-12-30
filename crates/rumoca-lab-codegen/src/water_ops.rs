@@ -1,5 +1,9 @@
 //! Scalar interfaces for recorded hull tracks and shore mesh sampling.
 pub(crate) const ABI: &[&str] = &[
+    "Rumoca.Rendering.OceanCloud.VaporLookup",
+    "Rumoca.Rendering.OceanCloud.CloudSample",
+    "Rumoca.Rendering.OceanCloud.CloudOctaves",
+    "Rumoca.Rendering.WaterQuery.PeriodicCell",
     "Rumoca.Rendering.WaterQuery.WaterCell",
     "Rumoca.Rendering.WaterQuery.WaterSprayPoint",
     "Rumoca.Rendering.WaterQuery.WaterOffset",
@@ -34,30 +38,29 @@ pub(crate) const RAY_ABI: &[&str] = &[
 // These basin and camera programs are specific to the browser's split medium
 // and ship-model views. Keep them out of the shared planetary shader.
 const WEB_ABI: &[&str] = &[
-    "Rumoca.Rendering.OceanFacets.FacetSeed",
-    "Rumoca.Rendering.OceanFacets.FacetLattice",
-    "Rumoca.Rendering.OceanFacets.FacetBlend",
+    "Rumoca.Rendering.SubseaParticles.WindowAlpha",
+    "Rumoca.Rendering.SubseaParticles.BubblePoint",
+    "Rumoca.Rendering.SubseaParticles.BubblePixel",
+    "Rumoca.Rendering.SubseaParticles.SiltPoint",
+    "Rumoca.Rendering.SubseaParticles.SiltPixel",
+    "Rumoca.Rendering.OceanFacets.FacetNoise",
     "Rumoca.Rendering.OceanFacets.RippleAdvection",
-    "Rumoca.Rendering.OceanFacets.RippleWarp",
-    "Rumoca.Rendering.OceanFacets.RippleOctave",
-    "Rumoca.Rendering.OceanFacets.RippleSample",
-    "Rumoca.Rendering.OceanFacets.RippleSlope",
+    "Rumoca.Rendering.OceanFacets.WindFacets",
     "Rumoca.Rendering.SurfaceGrid.TileVertex",
     "Rumoca.Rendering.SurfaceGrid.LaceGrain",
     "Rumoca.Rendering.SurfaceGrid.LaceNetwork",
     "Rumoca.Rendering.SurfaceGrid.LaceCoverage",
     "Rumoca.Rendering.SurfaceGrid.BreakerResidue",
+    "Rumoca.Rendering.SurfaceGrid.LightSample",
     "Rumoca.Rendering.SurfaceGrid.RefractedEntry",
+    "Rumoca.Rendering.SeaGlint.WaterOptics",
     "Rumoca.Rendering.SeaGlint.Dielectric",
     "Rumoca.Rendering.SeaGlint.SunGlint",
     "Rumoca.Rendering.SeaGlint.HarborFootprint",
-    "Rumoca.Rendering.SeaGlint.HarborSample",
-    "Rumoca.Rendering.SeaGlint.HarborCompare",
     "Rumoca.Rendering.SeaGlint.HarborVisibility",
-    "Rumoca.Rendering.OceanCloud.IceLayer",
-    "Rumoca.Rendering.OceanCloud.IceSample",
     "Rumoca.Rendering.OceanCloud.IceScatter",
     "Rumoca.Rendering.OceanCloud.CloudEdge",
+    "Rumoca.Rendering.OceanCloud.DropletSite",
     "Rumoca.Rendering.OceanCloud.CloudDetail",
     "Rumoca.Rendering.OceanCloud.FairProbe",
     "Rumoca.Rendering.OceanCloud.FairScatter",
@@ -82,11 +85,8 @@ const WEB_ABI: &[&str] = &[
     "Rumoca.Rendering.SurfaceDetail.RevealWire",
     "Rumoca.Rendering.SurfaceDetail.RevealSurface",
     "Rumoca.Rendering.BasinView.BasinStencil",
-    "Rumoca.Rendering.BasinView.BasinWake",
-    "Rumoca.Rendering.BasinView.BasinStation",
-    "Rumoca.Rendering.BasinView.BasinHeight",
+    "Rumoca.Rendering.BasinView.BasinPoint",
     "Rumoca.Rendering.BasinView.BasinDeck",
-    "Rumoca.Rendering.BasinView.BasinCover",
     "Rumoca.Rendering.BasinView.BasinMirror",
     "Rumoca.Rendering.BasinView.BasinWater",
     "Rumoca.Rendering.Waterline.PortIntersection",
@@ -112,16 +112,11 @@ const WEB_ABI: &[&str] = &[
     "Rumoca.Rendering.CruiserFinish.CruiserRoughness",
     "Rumoca.Rendering.CruiserFinish.CruiserRipple",
     "Rumoca.Rendering.CruiserFinish.CruiserSheen",
-    "Rumoca.Rendering.HarborField.BedShadow",
     "Rumoca.Rendering.SubmergedLamp.LampClip",
     "Rumoca.Rendering.SubmergedLamp.LampSight",
-    "Rumoca.Rendering.SubmergedLamp.LampSunVisible",
-    "Rumoca.Rendering.SubmergedLamp.LampSunSample",
-    "Rumoca.Rendering.SubmergedLamp.LampPoint",
+    "Rumoca.Rendering.SubmergedLamp.LampSunProbe",
     "Rumoca.Rendering.SubmergedLamp.LampFluxSite",
-    "Rumoca.Rendering.SubmergedLamp.LampAtlas",
     "Rumoca.Rendering.SubmergedLamp.LampSunPath",
-    "Rumoca.Rendering.SubmergedLamp.LampRefract",
     "Rumoca.Rendering.SubmergedLamp.LampShaft",
     "Rumoca.Rendering.SubmergedLamp.LampShaftColor",
     "Rumoca.Rendering.SubmergedLamp.LampEnvelope",
@@ -129,14 +124,9 @@ const WEB_ABI: &[&str] = &[
     "Rumoca.Rendering.SubmergedLamp.LampHullColor",
     "Rumoca.Rendering.SubmergedLamp.LampFrustum",
     "Rumoca.Rendering.SubmergedLamp.LampQuadrature",
-    "Rumoca.Rendering.SubmergedLamp.LampAbscissa",
+    "Rumoca.Rendering.SubmergedLamp.LampProbe",
     "Rumoca.Rendering.SubmergedLamp.LampScatter",
     "Rumoca.Rendering.SubmergedLamp.LampExposure",
-];
-
-const PROGRAMS: &[(&str, &str)] = &[
-    ("SubmergedLamp", rumoca_adapter_threejs::SUBMERGED_LAMP),
-    ("Basin", rumoca_adapter_threejs::BASIN),
 ];
 
 pub(crate) fn stages(
@@ -145,8 +135,6 @@ pub(crate) fn stages(
     session: &mut rumoca_compile::Session,
     path: &str,
 ) -> anyhow::Result<()> {
-    use anyhow::Context;
-    use std::fmt::Write;
     for &class in WEB_ABI {
         let model = rumoca_core::top_level_last_segment(class);
         anyhow::ensure!(
@@ -154,34 +142,32 @@ pub(crate) fn stages(
             "duplicate water stage name for {class}"
         );
         let (plan, inputs, fields) = crate::models::material(session, class, path)?;
-        let code =
-            crate::materials::emit(&plan, &format!("earth{model}"), &inputs, &fields, false)?;
-        rumoca_adapter_threejs::bind_material(env, glsl, model, &inputs, &fields, code)?;
+        let tile = class.starts_with("Rumoca.Rendering.OceanFacets.")
+            || class.starts_with("Rumoca.Rendering.SurfaceGrid.")
+            || class.starts_with("Rumoca.Rendering.SeaGlint.");
+        let symbol = if tile {
+            format!("earthGrid{model}")
+        } else {
+            format!("earth{model}")
+        };
+        let code = crate::materials::emit(&plan, &symbol, &inputs, &fields, false)?;
+        if tile
+            || class.starts_with("Rumoca.Rendering.BasinView.")
+            || class.starts_with("Rumoca.Rendering.SubmergedLamp.")
+        {
+            rumoca_adapter_threejs::bind_preview(env, &symbol, &inputs, &fields, code)?;
+        } else {
+            rumoca_adapter_threejs::bind_material(env, glsl, model, &inputs, &fields, code)?;
+        }
     }
-    let weather = rumoca_adapter_threejs::FAIR_WEATHER;
-    env.add_global(
-        "BasinFairWeather",
-        env.render_str(weather, minijinja::context!())?,
-    );
+    rumoca_adapter_threejs::basin_preview(env, glsl)?;
     rumoca_adapter_threejs::ocean_dome(env, glsl)?;
     rumoca_adapter_threejs::bind_waterline(env, glsl)?;
     cruiser(env, glsl, session)?;
-    crate::harbor::render(session, path, env, glsl)?;
-    finishes(env, glsl)?;
-    ocean_tiles(env, glsl)?;
-    for &(name, source) in PROGRAMS {
-        for (kind, vertex) in [("Vertex", true), ("Fragment", false)] {
-            let stage = env
-                .render_str(source, minijinja::context!(vertex))
-                .with_context(|| format!("binding {name}{kind}"))?;
-            writeln!(
-                glsl,
-                "export const {name}{kind}Stage = {};",
-                serde_json::to_string(&stage)?
-            )?;
-        }
-    }
-    Ok(())
+    rumoca_adapter_threejs::marine_materials(env, glsl)?;
+    rumoca_adapter_threejs::ocean_tiles(env, glsl)?;
+    let layout = crate::flight::recording_table(session, "Rumoca.Rendering.SubmergedLamp.Layout")?;
+    rumoca_adapter_threejs::submerged_lamp(env, glsl, layout)
 }
 
 pub(crate) fn survey<const N: usize>(
@@ -258,36 +244,10 @@ fn cruiser(
     rumoca_adapter_threejs::bind_instances(env, glsl)
 }
 
-fn ocean_tiles(env: &minijinja::Environment<'_>, glsl: &mut String) -> anyhow::Result<()> {
-    use std::fmt::Write;
-    let source = rumoca_adapter_threejs::SURFACE_GRID;
-    let mut bindings = std::collections::BTreeMap::new();
-    for stage in [
-        "facetNoise",
-        "ripples",
-        "foam",
-        "waveLight",
-        "waterOpticsGLSL",
-        "meshMorph",
-        "sunShadow",
-    ] {
-        let code = env.render_str(source, minijinja::context!(stage))?;
-        anyhow::ensure!(
-            !code.trim().is_empty(),
-            "missing surface grid binding {stage}"
-        );
-        bindings.insert(stage, code);
-    }
-    writeln!(
-        glsl,
-        "export const OceanTileStages = {};",
-        serde_json::to_string(&bindings)?
-    )?;
-    Ok(())
-}
-
 const CONTROLS: &[(&str, &str)] = &[
     ("OceanDome.AtlasRefresh", "oceanAtlasRefresh"),
+    ("OceanDome.ReflectionCapture", "reflectionCapture"),
+    ("OceanDome.ReflectionKey", "reflectionKey"),
     ("OceanMesh.GridRing", "oceanGridRing"),
     ("OceanMesh.GridProfile", "oceanGridProfile"),
     ("OceanMesh.BoundedLight", "boundedLight"),
@@ -325,6 +285,7 @@ const CONTROLS: &[(&str, &str)] = &[
     ("SprayRelease.ShoulderDrop", "shoulderDrop"),
     ("Volume.Variate", "volumeVariate"),
     ("Volume.CloudPass", "cloudPassLayout"),
+    ("Volume.AtmosphereOrder", "atmosphereOrder"),
     ("ReflectionBudget.Tier", "reflectionTier"),
     ("ReflectionBudget.Preset", "reflectionPreset"),
     ("ReflectionBudget.Frame", "reflectionFrame"),
@@ -503,9 +464,17 @@ const CONTROLS: &[(&str, &str)] = &[
     ("GeographicView.Arc", "geoArc"),
     ("GeographicView.Support", "geoSupport"),
     ("WorldTiles.Profile", "tileProfile"),
+    ("WorldTiles.SunShadow", "sunShadow"),
+    ("WorldTiles.ShadowSample", "shadowSample"),
     ("WorldTiles.Envelope", "tileEnvelope"),
     ("WorldTiles.Footprint", "tileFootprint"),
+    ("WorldTiles.Launch", "tileLaunch"),
+    ("WorldTiles.Travel", "tileTravel"),
+    ("WorldTiles.FlightTravel", "tileFlightTravel"),
+    ("WorldTiles.FlightDetail", "tileFlightDetail"),
+    ("WorldTiles.Transition", "tileTransition"),
     ("WorldTiles.Choice", "tileChoice"),
+    ("WorldTiles.Interior", "tileInterior"),
     ("WorldTiles.Queue", "tileQueue"),
     ("WorldTiles.Obstacle", "tileObstacle"),
     ("WorldTiles.ShoreBounds", "shoreBounds"),
@@ -547,13 +516,37 @@ const CONTROLS: &[(&str, &str)] = &[
     ("DeckMotion.Twist", "deckTwist"),
 ];
 
+// These bindings return a scalar or write into a caller-owned buffer in hot loops.
+const BUFFERED_CONTROLS: &[(&str, &str)] = &[
+    ("SurfaceDetail.RoomSource", "roomSource"),
+    ("EarthAtmosphere.Shelter", "precipitationShelter"),
+    ("StreetView.Admission", "streetAdmission"),
+    ("StreetView.Clock", "streetClock"),
+    ("StreetView.Progress", "streetProgress"),
+    ("StreetView.Pose", "streetPose"),
+    ("StreetView.WalkerJoint", "streetWalkerJoint"),
+    ("StreetView.WalkerLook", "streetWalkerLook"),
+    ("StreetView.WalkerFabric", "streetWalkerFabric"),
+    ("VehicleFleet.Actor", "vehicleActor"),
+    ("SubmergedLamp.Capture", "lampCapture"),
+    ("SubmergedLamp.Projector", "lampProjector"),
+    ("SubseaParticles.ParticleLayout", "particleLayout"),
+    ("SubseaParticles.SiltSeed", "siltSeed"),
+    ("SubseaParticles.SiltFrame", "siltFrame"),
+    ("SubseaParticles.SiltCoordinate", "siltCoordinate"),
+    ("SubseaParticles.PropellerSpin", "propellerSpin"),
+    ("SubseaParticles.BubbleJet", "bubbleJet"),
+    ("SubseaParticles.BubbleOutlet", "bubbleOutlet"),
+    ("SubseaParticles.BubbleWet", "bubbleWet"),
+    ("SubseaParticles.BubbleSeed", "bubbleSeed"),
+    ("SubseaParticles.BubbleStep", "bubbleStep"),
+];
+
 pub(crate) fn material_controls(
     session: &mut rumoca_compile::Session,
     path: &str,
     glsl: &mut String,
 ) -> anyhow::Result<()> {
-    use crate::materials::{Language, program, slots};
-    use anyhow::Context;
     use std::fmt::Write;
     for (class, name) in [
         (
@@ -561,6 +554,10 @@ pub(crate) fn material_controls(
             "battenCaps",
         ),
         ("RumPakStd.Worlds.Ocean.Harbor.Cavern.Survey", "caveSurvey"),
+        (
+            "RumPakStd.Worlds.Ocean.Harbor.SwimmerFrame.Packet",
+            "swimmerPacket",
+        ),
         (
             "RumPakStd.Worlds.Ocean.Harbor.SwimmerFrame.WakeLayout",
             "swimmerLayout",
@@ -585,114 +582,82 @@ pub(crate) fn material_controls(
         let table = crate::flight::recording_table(session, class)?;
         writeln!(glsl, "export const {name} = {table};")?;
     }
-    let controls = CONTROLS
-        .iter()
-        .map(|&(class, name)| (format!("Rumoca.Rendering.{class}"), name));
-    let plans = controls.chain([
+    let controls = |bindings: &'static [(&str, &str)]| {
+        bindings
+            .iter()
+            .map(|&(class, name)| (format!("Rumoca.Rendering.{class}"), name.to_owned()))
+    };
+    let plans = controls(CONTROLS).chain([
         (
             "RumPakStd.Entities.Piccard.PiccardSolids.Duct".into(),
-            "piccardDuct",
+            "piccardDuct".into(),
         ),
         (
             "RumPakStd.Entities.Piccard.Breach.Response".into(),
-            "piccardFlood",
+            "piccardFlood".into(),
         ),
     ]);
-    for (model, name) in plans
-        .map(|(model, name)| (model, name.to_owned()))
+    for ((model, name), reusable) in plans
         .chain(crate::island::controls())
+        .map(|binding| (binding, false))
+        .chain(controls(BUFFERED_CONTROLS).map(|binding| (binding, true)))
     {
-        let (plan, inputs, fields) = crate::models::material(session, &model, path)?;
-        let steps = plan["steps"]
-            .as_array()
-            .context("missing material controls")?;
-        let parameters = slots(&plan, &inputs)?;
-        let mut results = slots(&plan, &fields)?;
-        writeln!(glsl, "export function {name}({}) {{", parameters.join(","))?;
-        program(
-            glsl,
-            steps,
-            parameters,
-            &model,
-            Language::Javascript,
-            &mut results,
-        )?;
-        let properties = fields
-            .split_whitespace()
-            .zip(results)
-            .map(|(field, value)| format!("{field}:{value}"))
-            .collect::<Vec<_>>();
-        writeln!(glsl, "  return {{{}}};\n}}", properties.join(","))?;
+        control(session, path, glsl, &model, &name, reusable)?;
     }
     Ok(())
 }
 
-fn finishes(env: &minijinja::Environment<'_>, glsl: &mut String) -> anyhow::Result<()> {
+pub(crate) fn control(
+    session: &mut rumoca_compile::Session,
+    path: &str,
+    glsl: &mut String,
+    model: &str,
+    name: &str,
+    reusable: bool,
+) -> anyhow::Result<()> {
+    use crate::materials::{Language, program, slots};
+    use anyhow::Context;
     use std::fmt::Write;
-    let hooks = finish_hooks(
-        env,
-        &[
-            "bubble",
-            "bubbleAlpha",
-            "basinVertex",
-            "basinTile",
-            "basinPoint",
-            "basinFragment",
-            "basinDiffuse",
-            "flagBacklight",
-            "sailVertex",
-            "sailFragment",
-            "sailColor",
-            "denticleColor",
-            "beaconVertex",
-            "beaconFragment",
-            "wreckFragment",
-            "revealVertex",
-            "revealWire",
-            "revealSurface",
-            "deck",
-            "deckColor",
-            "glass",
-            "glassColor",
-            "acrylic",
-            "cabin",
-            "cabinVertex",
-            "cabinPoint",
-            "cabinColor",
-            "gelcoat",
-            "gelcoatColor",
-            "panel",
-            "panelPoint",
-            "meshPoint",
-            "panelVertex",
-            "panelColor",
-            "panelRoughness",
-            "pool",
-            "poolVertex",
-            "poolPoint",
-            "poolNormal",
-            "poolColor",
-        ],
+    let (plan, inputs, fields) = crate::models::material(session, model, path)?;
+    let steps = plan["steps"]
+        .as_array()
+        .context("missing material controls")?;
+    let parameters = slots(&plan, &inputs)?;
+    let mut results = slots(&plan, &fields)?;
+    let dest = if reusable && results.len() > 1 {
+        "out,"
+    } else {
+        ""
+    };
+    writeln!(
+        glsl,
+        "export function {name}({dest}{}) {{",
+        parameters.join(",")
     )?;
-    let binder = rumoca_adapter_threejs::STOCK_FINISH;
-    let source = env.render_str(binder, minijinja::context!(hooks))?;
-    writeln!(glsl, "{source}")?;
-    Ok(())
-}
-
-fn finish_hooks(
-    env: &minijinja::Environment<'_>,
-    stages: &[&'static str],
-) -> anyhow::Result<std::collections::BTreeMap<&'static str, String>> {
-    let source = rumoca_adapter_threejs::MARINE_FINISH;
-    let mut hooks = std::collections::BTreeMap::new();
-    for &stage in stages {
-        let binding = env.render_str(source, minijinja::context!(stage))?;
-        anyhow::ensure!(
-            !binding.trim().is_empty(),
-            "missing marine material binding {stage}"
-        );
-        hooks.insert(stage, binding);
+    program(
+        glsl,
+        steps,
+        parameters,
+        model,
+        Language::Javascript,
+        &mut results,
+    )?;
+    if reusable {
+        if let [scalar] = results.as_slice() {
+            writeln!(glsl, "  return {scalar};\n}}")?;
+            return Ok(());
+        }
+        for (field, value) in fields.split_whitespace().zip(results) {
+            writeln!(glsl, "  out.{field} = {value};")?;
+        }
+        writeln!(glsl, "  return out;\n}}")?;
+        return Ok(());
     }
-    Ok(hooks)
+    let properties = fields
+        .split_whitespace()
+        .zip(results)
+        .map(|(field, value)| format!("{field}:{value}"))
+        .collect::<Vec<_>>();
+    writeln!(glsl, "  return {{{}}};\n}}", properties.join(","))?;
+    Ok(())
 }

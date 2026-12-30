@@ -1,0 +1,87 @@
+import bevy_pbr::render::{mesh_functions, view_transformations::position_world_to_clip};
+@if(PREPASS_PIPELINE)
+import bevy_pbr::prepass::io as stage;
+@else
+import bevy_pbr::render::forward_io as stage;
+@if(PREPASS_PIPELINE && !PREPASS_FRAGMENT)
+import bevy_pbr::render::pbr_prepass_functions;
+@if(PREPASS_PIPELINE && !PREPASS_FRAGMENT && VISIBILITY_RANGE_DITHER)
+import bevy_pbr::render::pbr_functions::visibility_range_dither;
+
+@group(constants::MATERIAL_BIND_GROUP) @binding(101) var<storage, read> lamps: array<vec4f, 51>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(105) var<uniform> tree: vec4f;
+
+{{ gpu.Trees }}
+{{ gpu.TileCoverage }}
+
+// Use the main observer even for light views and planar reflections.
+@vertex
+fn vertex(input: stage::Vertex) -> stage::VertexOutput {
+    let id = input.instance_index;
+    let v = stage::decompress_vertex(input,id);
+    let basis = mesh_functions::get_world_from_local(id);
+    let root = basis[3].xyz;
+    let eye = lamps[49].xyz;
+    let wind = lamps[50].xy;
+    let range = earthTreeRange(eye.x,eye.y,eye.z,root.x,root.y,root.z);
+    var p = v.position;
+    if tree.x > 2.5 {
+        @if(VERTEX_UVS_A) {
+            let moved = earthBladeMotion(lamps[13].w,wind.x,wind.y,p.x,p.y,p.z,
+                v.uv.x,v.uv.y,eye.x,eye.y,eye.z,lamps[14].y,lamps[48].z,lamps[48].w);
+            p = vec3f(moved.x,moved.y,moved.z);
+        }
+    } else if tree.y >= 0. && range.y > 0. {
+        let moved = earthTreeMotion(lamps[13].w,wind.x,wind.y,tree.x,p.x,p.y,p.z,
+            root.x,root.y,root.z,basis[1].y,basis[0].x,basis[0].z,basis[2].x,basis[2].z,
+            eye.x,eye.y,eye.z);
+        p = vec3f(moved.x,p.y,moved.y);
+    }
+    var out: stage::VertexOutput;
+    out.world_position = mesh_functions::mesh_position_local_to_world(basis,vec4f(p,1.));
+    out.position = position_world_to_clip(out.world_position.xyz);
+    @if(PREPASS_PIPELINE && UNCLIPPED_DEPTH_ORTHO_EMULATION) {
+        out.unclipped_depth = out.position.z;
+        out.position.z = min(out.position.z,1.);
+    }
+    @if(!PREPASS_PIPELINE || NORMAL_PREPASS_OR_DEFERRED_PREPASS) {
+        @if(VERTEX_NORMALS)
+        out.world_normal = mesh_functions::mesh_normal_local_to_world(v.normal,id);
+        @if(VERTEX_TANGENTS)
+        out.world_tangent = mesh_functions::mesh_tangent_local_to_world(basis,v.tangent,id);
+    }
+    @if(PREPASS_PIPELINE && MOTION_VECTOR_PREPASS)
+    out.previous_world_position = mesh_functions::mesh_position_local_to_world(
+        mesh_functions::get_previous_world_from_local(id),vec4f(p,1.));
+    @if(VERTEX_UVS_A)
+    out.uv = v.uv;
+    @if(VERTEX_UVS_B)
+    out.uv_b = v.uv_b;
+    @if(VERTEX_COLORS)
+    out.color = v.color;
+    @if(VERTEX_OUTPUT_INSTANCE_INDEX)
+    out.instance_index = id;
+    @if(VISIBILITY_RANGE_DITHER)
+    out.visibility_range_dither = i32(earthTreeDither(range.x,tree.y).x);
+    return out;
+}
+
+// Bevy's normal prepass already applies the ordered mask. Depth-only
+// passes (including the sun's cascades) also need it before alpha testing.
+@if(PREPASS_PIPELINE && !PREPASS_FRAGMENT)
+@fragment
+fn fragment(input: stage::VertexOutput) {
+    @if(VISIBILITY_RANGE_DITHER)
+    visibility_range_dither(input.position,input.visibility_range_dither);
+    pbr_prepass_functions::prepass_sample_color_and_alpha_discard(input);
+    @if(VERTEX_OUTPUT_INSTANCE_INDEX) {
+        let mask = mesh_functions::get_tag(input.instance_index) >> 24u;
+        if mask > 0u && mask < 255u {
+            let cut = f32((mask-1u)%127u)/126.;
+            let outgoing = mask >= 128u;
+            if earthTileCoverage(input.position.x,input.position.y,select(0.,cut,outgoing),select(cut,1.,outgoing)).x < 0.5 {
+                discard;
+            }
+        }
+    }
+}

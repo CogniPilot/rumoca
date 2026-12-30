@@ -1,4 +1,5 @@
 import {collisionOverlay} from './collision-view.mjs';
+import {entityViews} from './generated/scene-projections.mjs';
 import {loadInstance} from './fmi3/instance.mjs?api=2';
 
 export const boatInertiaFields=['mass','rollInertia','pitchInertia','yawInertia','centerMassX',
@@ -44,14 +45,10 @@ export function cruiserInertia(read){
   return {mass:3250,moments:[roll,pitch,14000],ringCenters:[zero,[floatX,0,0],zero]};
 }
 
-async function wildlifeInertia(model){
-  const read=await loadInstance(model,{});
-  if(model==='HerringGull'){
-    const [mass,roll,pitch]=read.getMany(['mass','rollInertia','pitchInertia']);
-    return {gull:{mass,moments:[roll,pitch]}};
-  }
-  const [mass,tailMass,pitch,tailPitch,bx,tx]=read.getMany(['mb','mt','ib','it','bx','tx'].map(name=>'swimmer.'+name));
-  return {whale:{mass,moments:[0,pitch],tail:{mass:tailMass,moments:[0,tailPitch]},bx,tx}};
+async function gullInertia(){
+  const read=await loadInstance('HerringGull',{});
+  const [mass,roll,pitch]=read.getMany(['mass','rollInertia','pitchInertia']);
+  return {mass,moments:[roll,pitch]};
 }
 
 // Orthogonalize a symmetric inertia tensor in its body coordinates.
@@ -80,7 +77,7 @@ export function inertiaOverlay(T,selection){
   const painter=collisionOverlay(T,'Inertia shapes',1024);
   const cyan='#8df2ff',massMarker='#f4ffff',principal={matrixWorld:new T.Matrix4()},tailFrame={matrixWorld:new T.Matrix4()};
   const basis=new T.Matrix4(),axes=Array.from({length:3},()=>new T.Vector3()),pos=new T.Vector3(),euler=new T.Euler();
-  const wildlife={},requested=new Set();
+  let gull,gullRequested=false;
   let standaloneSub,subRequested=false;
 
   function draw(group,properties){
@@ -143,21 +140,29 @@ export function inertiaOverlay(T,selection){
       }
       return;
     }
-    const model=kind==='gull'?'HerringGull':'HarborTraffic';
-    if(!requested.has(model)){
-      requested.add(model);
-      wildlifeInertia(model).then(data=>Object.assign(wildlife,data)).catch(error=>console.warn('Inertia shapes',error));
+    if(kind==='gull'){
+      if(!gullRequested){
+        gullRequested=true;
+        gullInertia().then(data=>{gull=data;}).catch(error=>console.warn('Inertia shapes',error));
+      }
+      draw(group,gull);
+      return;
     }
-    const props=wildlife[kind];
-    draw(group,props);
+    const view=entityViews[kind];
+    if(!view?.inspection?.tailFrame)return;
+    const {mb,mt,ib,it,bx,tx}=view.inspection.settings;
+    draw(group,{mass:mb,moments:[0,ib]});
     const pose=group.userData.contactPose;
-    if(!props?.tail||!pose)return;
-    const [body,tail,heading]=[pose[29],pose[31],pose[20]];
-    const offset=props.bx*Math.cos(body)-props.tx*Math.cos(tail);
-    pos.copy(group.position).add(axes[0].set(offset*Math.cos(heading),offset*Math.sin(heading),
-      props.bx*Math.sin(body)-props.tx*Math.sin(tail)));
-    tailFrame.matrixWorld.makeRotationFromEuler(euler.set(0,-tail,heading,'ZYX')).setPosition(pos);
-    shape(tailFrame,props.tail);
+    const {yawColumn,pitchColumn,tailColumn,rollColumn}=view.settings;
+    if(!pose||pose.length<=Math.max(yawColumn,pitchColumn,tailColumn,rollColumn))return;
+    const {east,north,up,roll,pitch,yaw}=view.inspection.tailFrame({
+      bodyPitch:pose[pitchColumn],tailPitch:pose[tailColumn],heading:pose[yawColumn],
+      bank:pose[rollColumn],bodyArm:bx,tailArm:tx,
+    });
+    pos.set(east,north,up).add(group.position);
+    tailFrame.matrixWorld.makeRotationFromEuler(euler.set(roll,pitch,yaw,'ZYX')).setPosition(pos);
+    if(group.parent)tailFrame.matrixWorld.premultiply(group.parent.matrixWorld);
+    shape(tailFrame,{mass:mt,moments:[0,it]});
   }
   function drawStandaloneSub(group){
     if(!group?.visible)return;

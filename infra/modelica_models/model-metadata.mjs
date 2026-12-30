@@ -43,7 +43,14 @@ export function visualFiles(directory, metadata) {
   if (scene?.includes('/')) {
     if (!/^[\w.-]+(?:\/[\w.-]+)*\.glb$/.test(scene) || scene.split('/').includes('..'))
       throw Error('Invalid scene path in ' + directory);
-    if (existsSync(join(directory, scene))) files.push(scene);
+    if (existsSync(join(directory, scene))) {
+      // A nested preview can have a companion skinned scene in the same pack.
+      const prefix = scene.slice(0, scene.lastIndexOf('/') + 1);
+      const siblings = readdirSync(join(directory, prefix), {withFileTypes:true});
+      for (const entry of siblings) {
+        if (entry.isFile() && /^[\w.-]+\.glb$/.test(entry.name)) files.push(prefix + entry.name);
+      }
+    }
   }
   return files;
 }

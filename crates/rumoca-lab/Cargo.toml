@@ -37,7 +37,7 @@ audio = [
 chart-tools = ["dep:gltf"]
 glb-benchmark = ["scene", "chart-tools"]
 default = ["gpu"]
-display-store = ["dep:dirs", "dep:toml", "dep:web-sys", "dep:tempfile"]
+display-store = ["dep:dirs", "dep:toml", "dep:web-sys", "dep:tempfile", "dep:roxmltree", "dep:zeno"]
 solve-graph = ["dep:rumoca-ir-solve", "dep:serde_json", "serde_json/float_roundtrip"]
 hardware = ["dep:clap", "solve-graph"]
 window = [
@@ -55,6 +55,8 @@ browser = ["local", "solve-graph", "dep:js-sys", "rumoca-sim/precompiled-runtime
 rumoca-lab-codegen = { path = "../rumoca-lab-codegen", default-features = false }
 
 [dependencies]
+roxmltree = { version = "0.21", optional = true }
+zeno = { version = "0.3.3", optional = true }
 rumoca-core = { path = "../rumoca-core", optional = true }
 rumoca-ir-solve = { path = "../rumoca-ir-solve", optional = true }
 rumoca-pass-schedule = { path = "../rumoca-pass-schedule" }

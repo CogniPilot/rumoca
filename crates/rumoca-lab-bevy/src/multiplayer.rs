@@ -3,6 +3,7 @@
 mod config;
 mod directory;
 mod frame;
+pub mod street;
 
 pub use config::{Network,Profile,profile};
 pub use directory::{Directory,DirectoryState,Listing};

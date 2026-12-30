@@ -6,6 +6,9 @@ model FlightDeck "Instrument definitions for the simulated cockpit"
   parameter Integer inkOpacity(min=0,max=255)=240;
   parameter Display.KeyBank keys(keyPrefix="DeckKey", legendPrefix="DeckLegend",
     lampPrefix="DeckLamp", digits=3, keys=96, lamps=3, firstSwitch=65, lastSwitch=92, tapRadius=5);
+  parameter Display.PilotLabels pilotLabels(powerStick="Throttle / yaw", controlStick="Pitch / roll",
+    engine="Engine", park="Park", flaps="Alt flaps", brake="Brake", trim="Surface trim",
+    holdBrake="Hold brakes", braking="Brakes applied", unloaded="Wheels unloaded", leadingEdge="LEF");
   parameter Display.CockpitLighting cockpit(lampColor="ffe3b5", floodColor="8dffac",
     lampIntensity=5.0, floodIntensity=0.58, lampRange=2.3, floodRange=1.7,
     lampAngle=0.38, lampPenumbra=0.83,
@@ -275,7 +278,7 @@ model FlightDeck "Instrument definitions for the simulated cockpit"
   parameter Display.Button key68(position=68, caption="RECOG", action="Send", target="KeyU", signal="recognitionCommand",
     label="Recognition lights · U");
   parameter Display.Button key69(position=69, caption="LAMP", action="Lamp", keyCode="KeyI",
-    withShift=true, label="Flashlight · Shift + I");
+    withShift=true, label="Flashlight");
   parameter Display.Button key70(position=70, caption="FLOOD", action="Flood", label="Console flood");
   parameter Display.Button key71(position=71, caption="SIMPLE", action="Declutter", label="Simplified HUD");
   parameter Display.Button key72(position=72, caption="MFD", action="Brightness", label="Display brightness");
@@ -304,7 +307,7 @@ model FlightDeck "Instrument definitions for the simulated cockpit"
   parameter Display.Button key86(position=86, action="Entry", target="Com2", label="COM 2 channel");
   parameter Display.Button key87(position=87, action="Entry", target="List", label="Reference list");
   parameter Display.Button key88(position=88, action="RightToggle", target="Map", alternate="Guidance",
-    keyCode="KeyI", label="Map / ILS · I");
+    keyCode="KeyI", label="Map / ILS");
   parameter Display.Button key89(position=89, action="Send", target="KeyK", signal="autopilotEngaged",
     label="Heading and altitude hold · K");
   parameter Display.Button key90(position=90, action="Intensity", label="HUD intensity");

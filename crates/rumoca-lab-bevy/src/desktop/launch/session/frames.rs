@@ -53,6 +53,7 @@ mod tests {
             groups: None,
             instances: Vec::new(),
             points: Vec::new(),
+            boxes: Vec::new(),
             input_names: None,
             surface: None,
         })
