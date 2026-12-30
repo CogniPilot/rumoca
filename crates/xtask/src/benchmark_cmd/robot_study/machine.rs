@@ -169,16 +169,22 @@ impl Machine {
     }
 }
 
+fn version_major(version: &str) -> Result<u32> {
+    const VERSION_SEPARATOR: char = '.';
+    let major = version
+        .split_once(VERSION_SEPARATOR)
+        .map_or(version, |(major, _)| major);
+    major
+        .parse()
+        .with_context(|| format!("invalid major version in {version:?}"))
+}
+
 // Linux driver branches for CUDA minor compatibility, not full feature support.
 // https://docs.nvidia.com/deploy/cuda-compatibility/latest/minor-version-compatibility.html
 // Blackwell support starts with the 12.8 toolkit and R570.
 // https://docs.nvidia.com/cuda/cuda-toolkit-release-notes/index.html#cuda-driver
 fn check_driver(driver: &str, major: u32, arch: &str) -> Result<()> {
-    let branch = driver
-        .split('.')
-        .next()
-        .context("missing driver version")?
-        .parse::<u32>()?;
+    let branch = version_major(driver)?;
     let minimum = match major {
         12 if arch == "sm_120" => 570,
         12 => 525,
@@ -203,11 +209,7 @@ fn toolkit(version: &str, targets: &str, arch: &str, driver: &str) -> Result<Str
         targets.split_whitespace().any(|target| target == arch),
         "NVCC {release} cannot emit {arch}. Select a toolkit with native support using NVCC (12.8+ for sm_120)"
     );
-    let major = release
-        .split('.')
-        .next()
-        .context("missing NVCC version")?
-        .parse::<u32>()?;
+    let major = version_major(release)?;
     check_driver(driver, major, arch)?;
     Ok(release.to_owned())
 }

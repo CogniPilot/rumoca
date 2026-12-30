@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CogniPilot Foundation.
 
-//! Independent directional checks of the deployed forward map. Every probe
-//! stays in the report, including branch changes where the implicit accepted
-//! set derivative need not equal a central difference.
+//! The implicit pullback assumes a fixed active set. The report retains every
+//! two-sided probe, even when a constraint switches between the two runs.
 
 use super::{Input, JOINTS, LOAD, Mode, QV, RAW_BAR, Result, STATE, V, Walker};
 use crate::runtime::Output;
