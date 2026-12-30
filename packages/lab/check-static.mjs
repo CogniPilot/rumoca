@@ -185,11 +185,10 @@ try {
     // City shows Ocean's HUD: the readout that drives is the HUD's, and every
     // control Ocean's HUD shows, City shows too unless it hides it by name.
     const hud = await page.evaluate(hudCensus);
-    // The readout names each of the runtime's scalar outputs (viewer/worlds/city/city.mjs), in
-    // its index order: a domain-neutral page formats no units, so the speed reads "speed <value>".
+    // The dataset carries raw speed. The Defender panel supplies labels, units and precision.
     const readoutText = await page.locator('#hudReadouts #readout').textContent();
-    assert.match(readoutText, /(^| · )speed -?\d+(\.\d+)?( · |\n|$)/, "City's speed is in the HUD's readouts");
-    assert.match(readoutText, /(^| · )gear -?\d+( · |\n|$)/, "City's gear is in the HUD's readouts");
+    assert.match(readoutText, /(^| · )Speed -?\d+\.\d km\/h( · |\n|$)/, "City shows the Defender's speed in km/h");
+    assert.match(readoutText, /(^| · )Gear -?\d+( · |\n|$)/, "City shows the Defender's gear");
     for (const id of ['hudReadouts', 'readout', 'hudMinimize', 'collapsePanel', 'hudInstruments', 'hudMore']) assert.ok(hud.visible.includes(id), 'City shows ' + id);
     assert.deepEqual(oceanHud.visible.filter(id => !hud.visible.includes(id) && !hud.hidden.includes(id)), [],
       "City shows each control of Ocean's HUD it does not hide by name");
@@ -464,7 +463,10 @@ try {
     const page = await context.newPage();
     await page.goto(origin + prefix + 'library/#worlds');
     await page.locator('#cards button', {has: page.locator('strong', {hasText: /^City$/})}).click();
-    const [download] = await Promise.all([page.waitForEvent('download'), page.locator('#details a', {hasText: /^City\.glb$/}).click()]);
+    const model = page.locator('a', {hasText: /^City\.glb$/});
+    const resources = page.locator('#details details', {has: model});
+    await resources.locator('summary').click();
+    const [download] = await Promise.all([page.waitForEvent('download'), resources.locator(model).click()]);
     assert.equal(download.suggestedFilename(), 'City.glb', 'the library page saves a model under its own name');
     assert.equal((await readFile(await download.path())).subarray(0, 4).toString('latin1'), 'glTF', 'the library page saves a model unpacked');
     await context.close();

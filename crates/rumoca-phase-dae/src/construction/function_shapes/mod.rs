@@ -517,7 +517,29 @@ impl ShapeEnvironment {
         self.bind_integer_bounds(name, merged.0, merged.1);
     }
 
-    /// The proven translation-time value of an expression, if it has one.
+    /// An exact scalar for a guard or extent. A bounded run-time value,
+    /// even a singleton interval, cannot settle an extent (MLS §12.2).
+    fn settled_value(&self, expression: &Expression) -> Option<ProvenValue> {
+        let values = self.shape_aware_values();
+        // Borrow a plain reference through the same lexical lookup as
+        // eval_expr. A missing binding is routine in an affine proof.
+        if let Expression::VarRef {
+            name, subscripts, ..
+        } = expression
+            && subscripts.is_empty()
+        {
+            return values
+                .get_reference_value(name)
+                .as_deref()
+                .and_then(ProvenValue::from_settled);
+        }
+        eval_expr(expression, &values)
+            .ok()
+            .as_ref()
+            .and_then(ProvenValue::from_settled)
+    }
+
+    /// The proven translation-time value or Integer interval of an expression.
     ///
     /// Absence is a valid semantic outcome — MLS §4.5 lets a parameter be
     /// established by the initialization problem instead — so the caller
@@ -532,14 +554,10 @@ impl ShapeEnvironment {
     /// this view; they keep `size` symbolic so a loop bound stays a compact
     /// domain.
     pub(super) fn proven_value(&self, expression: &Expression) -> Option<ProvenValue> {
-        if let Some(value) = eval_expr(expression, &self.shape_aware_values())
-            .ok()
-            .as_ref()
-            .and_then(ProvenValue::from_settled)
-        {
+        if let Some(value) = self.settled_value(expression) {
             return Some(value);
         }
-        let interval = self.proven_integer_interval(expression);
+        let interval = self.unsettled_integer_interval(expression);
         (!interval.is_unbounded()).then_some(ProvenValue::IntegerRange(interval))
     }
 
@@ -1094,6 +1112,15 @@ struct DiscoveryCheckpoint {
     keyed_argument_reads: usize,
 }
 
+/// A statement can discard a value only when its resolved function declares
+/// one. Resultless procedures and predefined operators have separate owners.
+pub(super) fn has_call_result(flat: &flat::Model, callee: &rumoca_core::Reference) -> bool {
+    callee
+        .resolved_function()
+        .and_then(|reference| flat.get_function_instance(reference.instance_id))
+        .is_some_and(|function| !function.outputs.is_empty())
+}
+
 struct ShapeAnalyzer<'flat> {
     flat: &'flat flat::Model,
     analysis: FunctionShapeAnalysis,
@@ -1144,7 +1171,7 @@ impl ShapeAnalyzer<'_> {
             .iter()
             .chain(&self.flat.initial_algorithms)
         {
-            self.discover_statements(&algorithm.statements, &values)?;
+            self.discover_statements(&algorithm.statements, &values, false)?;
         }
         for chain in &self.flat.when_chains {
             for branch in chain.branches() {
@@ -1477,9 +1504,10 @@ impl ShapeAnalyzer<'_> {
         &mut self,
         statements: &[rumoca_core::Statement],
         values: &ShapeEnvironment,
+        in_when: bool,
     ) -> Result<(), ToDaeError> {
         for statement in statements {
-            self.discover_statement(statement, values)?;
+            self.discover_statement(statement, values, in_when)?;
         }
         Ok(())
     }
@@ -1488,6 +1516,7 @@ impl ShapeAnalyzer<'_> {
         &mut self,
         statement: &rumoca_core::Statement,
         values: &ShapeEnvironment,
+        in_when: bool,
     ) -> Result<(), ToDaeError> {
         match statement {
             rumoca_core::Statement::Assignment { comp, value, .. } => {
@@ -1502,11 +1531,11 @@ impl ShapeAnalyzer<'_> {
                     self.discover_calls(&index.range, &loop_values)?;
                     bind_discovered_loop_index(&mut loop_values, index);
                 }
-                self.discover_statements(equations, &loop_values)
+                self.discover_statements(equations, &loop_values, in_when)
             }
             rumoca_core::Statement::While { block, .. } => {
                 self.discover_calls(&block.cond, values)?;
-                self.discover_statements(&block.stmts, values)
+                self.discover_statements(&block.stmts, values, in_when)
             }
             rumoca_core::Statement::If {
                 cond_blocks,
@@ -1525,15 +1554,19 @@ impl ShapeAnalyzer<'_> {
                         Some(ordinal) => &cond_blocks[ordinal].stmts,
                         None => else_block.as_deref().unwrap_or_default(),
                     };
-                    self.discover_statements(selected, values)
+                    self.discover_statements(selected, values, in_when)
                 }
                 None => {
-                    self.discover_statement_blocks(cond_blocks, values)?;
-                    self.discover_statements(else_block.as_deref().unwrap_or_default(), values)
+                    self.discover_statement_blocks(cond_blocks, values, in_when)?;
+                    self.discover_statements(
+                        else_block.as_deref().unwrap_or_default(),
+                        values,
+                        in_when,
+                    )
                 }
             },
             rumoca_core::Statement::When { blocks, .. } => {
-                self.discover_statement_blocks(blocks, values)
+                self.discover_statement_blocks(blocks, values, true)
             }
             rumoca_core::Statement::FunctionCall {
                 comp,
@@ -1545,19 +1578,12 @@ impl ShapeAnalyzer<'_> {
                     .iter()
                     .map(|argument| self.discover_value_shape(argument, values))
                     .collect::<Result<Vec<_>, _>>()?;
-                // A call statement that binds no output produces no value any
-                // owner reads, so no specialization of the callee is executed.
-                // Two such statements reach here and both are owned without
-                // one: MLS §8.3.7 `assert`, a call to a predefined operator
-                // the Flat function table never registers, and an initial
-                // algorithm's checking call, which the initialization
-                // partition replays into the assertions its body raises. Every
-                // other zero-output call statement is rejected by the owner
-                // check of the section it appears in, so selecting a
-                // specialization here would only report a callee ahead of that
-                // rejection. The arguments are ordinary expressions and were
-                // discovered above either way.
-                if outputs.iter().all(Option::is_none) {
+                // A when action still executes the specialization when the
+                // caller discards its results. Initial assertion replay and
+                // terminal prints have their own owners.
+                if outputs.iter().all(Option::is_none)
+                    && !(in_when && has_call_result(self.flat, comp))
+                {
                     return Ok(());
                 }
                 let function = comp.var_name().clone();
@@ -1594,10 +1620,11 @@ impl ShapeAnalyzer<'_> {
         &mut self,
         blocks: &[rumoca_core::StatementBlock],
         values: &ShapeEnvironment,
+        in_when: bool,
     ) -> Result<(), ToDaeError> {
         for block in blocks {
             self.discover_calls(&block.cond, values)?;
-            self.discover_statements(&block.stmts, values)?;
+            self.discover_statements(&block.stmts, values, in_when)?;
         }
         Ok(())
     }

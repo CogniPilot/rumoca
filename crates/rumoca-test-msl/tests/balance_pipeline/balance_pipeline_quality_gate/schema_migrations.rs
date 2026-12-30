@@ -80,7 +80,7 @@ pub(super) fn reviewed_partial_classification_migration() -> MslPartialClassific
         to_quality_gate_version: 4,
         change: "source-static-partial-cohort-v1".to_string(),
         evidence_git_commit: "5394156facb1e5ff9f099f21c0e833c4870c506f".to_string(),
-        sim_target_models: 566,
+        sim_target_models: reviewed_compiler_census_size(),
         partial_models_before: 11,
         partial_models_after: 13,
         affected_diagnostic_cohort: "failed-before-success-with-null-partial-classification"

@@ -1,6 +1,7 @@
 //! Keep source-language capability failures distinct from checked IR failures.
 
-use rumoca_core::Span;
+use rumoca_core::{Span, VarName};
+use rumoca_ir_dae::{ExternalFunctionView, MatInterface};
 use rumoca_ir_solve as solve;
 
 /// A failure while issuing the finite, source-owned pure-call graph.
@@ -11,11 +12,26 @@ pub enum CallLoweringError {
         language: String,
         function: String,
         symbol: String,
+        mat_interface: Option<MatInterface>,
         provenance: Span,
     },
 }
 
 impl CallLoweringError {
+    pub(crate) fn unsupported_external(
+        function: &VarName,
+        external: ExternalFunctionView<'_>,
+        provenance: Span,
+    ) -> Self {
+        Self::UnsupportedExternal {
+            language: external.language().as_str().to_owned(),
+            function: function.to_string(),
+            symbol: external.symbol().to_string(),
+            mat_interface: external.mat_interface(),
+            provenance,
+        }
+    }
+
     #[must_use]
     pub fn source_span(&self) -> Option<Span> {
         match self {
@@ -54,11 +70,23 @@ impl std::fmt::Display for CallLoweringError {
                 language,
                 function,
                 symbol,
+                mat_interface,
                 ..
-            } => write!(
-                formatter,
-                "external {language} function `{function}` calls `{symbol}`, which the Solve runtime cannot execute"
-            ),
+            } => {
+                write!(
+                    formatter,
+                    "external {language} function `{function}` calls `{symbol}`, "
+                )?;
+                formatter.write_str(match mat_interface {
+                    Some(MatInterface::WriteRealMatrix) => {
+                        "which requires an ordered MAT write unavailable in Solve"
+                    }
+                    Some(MatInterface::Read(_)) => {
+                        "which requires a runtime MAT read unavailable in Solve"
+                    }
+                    None => "which the Solve runtime cannot execute",
+                })
+            }
         }
     }
 }
@@ -79,6 +107,7 @@ mod tests {
             language: "C".into(),
             function: "f".into(),
             symbol: "sin".into(),
+            mat_interface: None,
             provenance,
         };
         assert_eq!(foreign.source_span(), Some(provenance));

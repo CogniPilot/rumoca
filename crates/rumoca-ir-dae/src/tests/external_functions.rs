@@ -1,3 +1,5 @@
+mod mat_writer;
+
 use super::*;
 
 const EXTERNAL_SOURCE: &str = "pure function f input Real u; output Real y; output Real s; \
@@ -592,12 +594,17 @@ fn define_mat_external_body<'dae>(
     dae.functions(|functions| functions.define_external(reservation, body, at))
 }
 
-fn mat_reader(dae: &Dae) -> Option<rumoca_core::foreign_read::MatRead> {
+fn mat_interface(dae: &Dae) -> Option<MatInterface> {
+    mat_interface_with_purity(dae, FunctionPurity::Impure)
+}
+
+fn mat_interface_with_purity(dae: &Dae, expected: FunctionPurity) -> Option<MatInterface> {
     dae.inspect(|view| {
         let function = view.function(view.function_id(0).unwrap()).unwrap();
         let external = function.external().unwrap();
-        assert_eq!(external.purity(), FunctionPurity::Impure);
-        external.mat_read()
+        assert_eq!(external.purity(), expected);
+        assert!(external.native_body().is_none());
+        external.mat_interface()
     })
 }
 
@@ -618,10 +625,10 @@ fn checked_mat_reader_identity_is_derived_again_on_wire_replay() {
         ),
     ] {
         let dae = mat_external_fixture(kind, output, false);
-        assert_eq!(mat_reader(&dae), Some(kind));
+        assert_eq!(mat_interface(&dae), Some(MatInterface::Read(kind)));
         let encoded = serde_json::to_string(&dae).unwrap();
         let replayed: Dae = serde_json::from_str(&encoded).unwrap();
-        assert_eq!(mat_reader(&replayed), Some(kind));
+        assert_eq!(mat_interface(&replayed), Some(MatInterface::Read(kind)));
         assert_eq!(serde_json::to_string(&replayed).unwrap(), encoded);
     }
 }
@@ -653,7 +660,7 @@ fn a_mat_symbol_alone_does_not_prove_its_reader_interface() {
         ),
     ] {
         assert_eq!(
-            mat_reader(&mat_external_fixture(kind, shape, return_form)),
+            mat_interface(&mat_external_fixture(kind, shape, return_form)),
             None
         );
     }

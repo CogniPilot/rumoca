@@ -134,7 +134,9 @@ impl ImplicitProjectionModel for ParameterScaledCycle {
 fn partial_reconditioning_tracks_its_exact_predecessor_across_promotion() {
     let mut held = ParameterScaledCycle::new(true);
     let bits = |x: Vec<f64>| x.into_iter().map(f64::to_bits).collect::<Vec<_>>();
-    for pivot in [1.0, 3.5, 0.0, 0.75, -0.5] {
+    // A fresh gradient with identical bits keeps its revision. The signed
+    // zero change does issue one, even though the same pivot stays promoted.
+    for pivot in [1.0, 1.0, 3.5, 0.0, 0.0, -0.0, -0.0, 0.75, -0.5] {
         let mut fresh = ParameterScaledCycle::new(false);
         fresh.cycle.matrix[(0, 0)] = pivot;
         held.cycle.matrix[(0, 0)] = pivot;
@@ -143,7 +145,7 @@ fn partial_reconditioning_tracks_its_exact_predecessor_across_promotion() {
         assert_eq!(held.cycle.cache.borrow().torn_reduced_size(), Some(size));
     }
     let seen = held.revisions.borrow();
-    assert_eq!(seen.len(), 5);
+    assert_eq!(seen.len(), 6);
     for pair in seen.windows(2) {
         let changes = pair[1].changes_since(Some(pair[0].current()));
         assert_eq!(changes, Some([0].as_slice()));
@@ -177,6 +179,11 @@ fn a_certified_affine_linearization_is_reused_under_its_parameter_snapshot() {
     assert_eq!(refilled[2], reused);
     assert_eq!(refilled[3], all, "a changed snapshot forms every row again");
     assert_eq!(refilled[4], reused);
+    assert_eq!(
+        retaining.revisions.borrow().len(),
+        2,
+        "only a different scaled matrix needs a new revision"
+    );
     // The fixture answers the rest of the projection model contract from its
     // cycle, scaled by the parameter where the residual is.
     assert_eq!(retaining.algebraic_projection_plan().blocks.len(), 1);

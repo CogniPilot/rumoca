@@ -247,12 +247,7 @@ fn lower_initial_residual_program<'dae>(
         .with_derivative_definitions(context.derivatives)
         .with_parameter_substitutions(context.ownership.substitutions())
         .program(equation.residual(), scalar)
-        .map_err(|error| {
-            LowerError::non_computable(
-                format!("initial residual cannot resolve its derivative reads: {error}"),
-                equation.provenance().span(),
-            )
-        })
+        .map_err(|error| error.computation_context("lowering initial residual"))
 }
 
 /// Lower a structured initialization family. Its points' programs are
@@ -353,12 +348,7 @@ fn lower_initialization_family_point<'dae>(
         .with_derivative_definitions(context.derivatives)
         .with_parameter_substitutions(context.ownership.substitutions())
         .program(body, scalar)
-        .map_err(|error| {
-            LowerError::non_computable(
-                format!("structured initial residual cannot resolve its derivative reads: {error}"),
-                family.provenance().span(),
-            )
-        })?;
+        .map_err(|error| error.computation_context("lowering structured initial residual"))?;
         programs.push(program);
         incidence.push(initial_projection::InitialRowIncidence::Residual(
             ScalarRowSource {

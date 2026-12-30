@@ -38,6 +38,7 @@ pub(crate) struct LoweredLayout<'dae> {
     pub(crate) row_arithmetic: solve::SolveArithmeticProfile,
     pub(crate) layout: solve::VarLayout,
     pub(crate) solve_layout: solve::SolveLayout,
+    pub(crate) coefficient_bindings: std::sync::Arc<rumoca_eval_dae::ZeroCoefficientBindings<'dae>>,
     pub(crate) call_scoped_actions: std::cell::RefCell<CallScopedActionCollector<'dae>>,
     /// Exact pure-call owners issued atomically at the DAE expression boundary.
     pub(crate) pure_calls:
@@ -200,6 +201,7 @@ pub(crate) fn lower_layout_with_arithmetic<'dae>(
         row_arithmetic: arithmetic.rows,
         layout,
         solve_layout,
+        coefficient_bindings: Default::default(),
         call_scoped_actions: std::cell::RefCell::default(),
         pure_calls: std::cell::RefCell::new(
             crate::lower::typed_functions::PureCallRegistry::with_arithmetic(arithmetic.calls),

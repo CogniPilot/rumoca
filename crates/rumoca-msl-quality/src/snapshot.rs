@@ -179,6 +179,8 @@ pub fn judge_snapshot_with_certification_detail(
     let Some(after) = states_at(current, "current snapshot")? else {
         return Ok(None);
     };
+    crate::standalone::check_snapshot_rosters(current, baseline)
+        .map_err(|error| error.to_string())?;
     let before = previous_states(baseline, crossed, evidence_root)?;
     let reviewed = ReviewedChanges::load(crossed, evidence_root)?;
     let own_states = states_at(baseline, "baseline snapshot")?;
@@ -257,6 +259,8 @@ pub fn measured_accuracy_change(
 ) -> Result<Option<AccuracyChange>, String> {
     let after = states_at(current, "current snapshot")?
         .ok_or("the current snapshot records no model_states")?;
+    crate::standalone::check_snapshot_rosters(current, baseline)
+        .map_err(|error| error.to_string())?;
     let before = previous_states(baseline, crossed, evidence_root)?;
     Ok(accuracy_change(&before, &after))
 }

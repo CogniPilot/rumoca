@@ -417,13 +417,9 @@ fn own_clocked_targets<'dae>(
                     construction,
                     coordinates,
                     clock,
-                    &request.function_calls[&when_function_call_key(
-                        request.flat,
-                        receivers,
-                        *span,
-                    )
-                    .expect("analysis checked the receiver InstanceIds")]
-                        .outputs,
+                    request.function_calls[&when_function_call_key(request.flat, receivers, *span)
+                        .expect("analysis checked the receiver InstanceIds")]
+                        .outputs(),
                     *span,
                 )?;
             }
@@ -774,7 +770,7 @@ impl<'shape, 'dae> WhenLowering<'_, '_, 'shape, 'dae> {
             .collect::<Result<Vec<_>, _>>()?;
         let provenance = dae::DaeProvenance::source(span)?;
         let receivers = plan
-            .outputs
+            .outputs()
             .iter()
             .enumerate()
             .filter_map(|(ordinal, output)| output.as_ref().map(|output| (ordinal, output)))

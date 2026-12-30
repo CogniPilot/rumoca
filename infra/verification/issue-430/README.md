@@ -169,7 +169,7 @@ failure and exact log digest are retained in `gate-first-failure.json`; later
 gate steps were not attempted. Coverage requires an
 unmeasured fresh instrumented target (the tool estimates approximately 50 GB)
 and remains pending because available scratch capacity is below that bound.
-Full 566-model MSL validation remains pending. That earlier evidence-only update retained the measured revision’s compiler
+Full standalone MSL validation remains pending. That earlier evidence-only update retained the measured revision’s compiler
 and test source.
 
 ## eb515 Tier 1 canary delta (historical)
@@ -264,7 +264,7 @@ directory was replaced.
 The first broad gate failure stays preserved in gate-first-failure.json. The
 current library test that failed there now passes, but the broad gate’s later
 steps have not been completed. Remaining workspace/doc, literal all-features
-workspace clippy, coverage and full 566-model MSL validation are explicit gaps.
+workspace clippy, coverage and full standalone MSL validation are explicit gaps.
 The approximately 50 GB coverage estimate exceeds available owned storage.
 The stacked integration-base PR triggers DCO; standard PR CI is filtered to
 main-targeted PRs. The PR remains draft. Historical real-model reset evidence

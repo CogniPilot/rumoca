@@ -2,13 +2,13 @@
 
 use super::{
     MeError, SharedCoordinates, SolveMeKernel, StateTimeCoincidence, advance_states_to_event_probe,
-    event_right_limit_state_derivatives, event_update_application_time,
+    event_right_limit_state_derivatives, event_update_application_time, state_values_match,
 };
 use crate::{
     runtime::{
         schedule::{RuntimeEventStop, StopPhases},
         solve_ops::EventPreMode,
-        solve_runtime::EventUpdateRowFilter,
+        solve_runtime::{EventObservation, EventUpdateRowFilter},
     },
     timeline::bounded_event_right_limit_time,
 };
@@ -40,24 +40,30 @@ impl SolveMeKernel {
         if self.advance_state_to_event_right_limit {
             self.time = event_time;
         }
+        let right_time = bounded_event_right_limit_time(event_time, horizon);
+        let replay = !event.phases.has_terminal()
+            && event.observe_right_limit
+            && event.pre_mode == EventPreMode::FollowCurrent
+            && right_time > event_time;
         if event.phases != StopPhases::Terminal || self.state_time_coincidence.is_some() {
-            self.apply_event_time(event_time, event)?;
+            let observation = if replay {
+                EventObservation::Probe(event_time)
+            } else {
+                EventObservation::At(event_time)
+            };
+            self.apply_event_time(event_time, event, observation)?;
         }
         if event.phases.has_terminal() {
             if self.termination.is_none() && !self.state_time_coincidence.is_consumed() {
-                self.apply_terminal_event(event_time, event)?;
+                self.apply_terminal_event(event_time)?;
             }
             return Ok(EventBoundaryOutcome {
                 final_t: event_time,
                 right_limit_t: None,
             });
         }
-        let right_time = bounded_event_right_limit_time(event_time, horizon);
-        let right_limit_t = if event.observe_right_limit
-            && event.pre_mode == EventPreMode::FollowCurrent
-            && right_time > event_time
-        {
-            self.apply_event_right_limit(event_time, right_time, event)?;
+        let right_limit_t = if replay && self.termination.is_none() {
+            self.apply_event_right_limit(event_time, right_time)?;
             Some(right_time)
         } else if event.relation_right_limit
             && self.termination.is_none()
@@ -82,11 +88,7 @@ impl SolveMeKernel {
                 &mut self.state_time_coincidence,
                 StateTimeCoincidence::Unconsumed,
             );
-            let applied = self.apply_event_right_limit(
-                event_time,
-                right_time,
-                RuntimeEventStop::static_event(EventPreMode::FollowCurrent),
-            );
+            let applied = self.apply_event_right_limit(event_time, right_time);
             self.state_time_coincidence = coincidence;
             self.boundary_event_pre_y = entry_y;
             self.boundary_event_pre_p = entry_p;
@@ -116,11 +118,7 @@ impl SolveMeKernel {
 
     /// The final event (MLS §8.6) sees the completed stop-time event as
     /// its entry state. A coincident sample has already consumed its tick.
-    fn apply_terminal_event(
-        &mut self,
-        event_time: f64,
-        event: RuntimeEventStop,
-    ) -> Result<(), MeError> {
+    fn apply_terminal_event(&mut self, event_time: f64) -> Result<(), MeError> {
         let index = self
             .runtime
             .model()
@@ -138,8 +136,7 @@ impl SolveMeKernel {
         std::rc::Rc::make_mut(&mut self.params)[index] = 1.0;
         self.apply_discrete_event_updates(
             event_time,
-            event_time,
-            event,
+            EventObservation::At(event_time),
             EventUpdateRowFilter::Terminal,
             None,
         )
@@ -149,6 +146,7 @@ impl SolveMeKernel {
         &mut self,
         event_time: f64,
         event: RuntimeEventStop,
+        observation: EventObservation,
     ) -> Result<(), MeError> {
         let (event_pre_y, event_pre_p) = self.event_pre_for_update(event_time, event)?;
         self.begin_event_pass(event_pre_y, event_pre_p);
@@ -160,29 +158,37 @@ impl SolveMeKernel {
         } else {
             EventUpdateRowFilter::All
         };
-        self.apply_discrete_event_updates(application_time, event_time, event, row_filter, None)
+        self.apply_discrete_event_updates(application_time, observation, row_filter, None)
     }
 
-    fn apply_event_right_limit(
-        &mut self,
-        instant: f64,
-        right_time: f64,
-        event: RuntimeEventStop,
-    ) -> Result<(), MeError> {
+    pub(super) fn event_probe_derivatives(&self) -> Result<Vec<f64>, MeError> {
+        let retained = self.solver_y_guess.borrow();
+        if let Some(settled) = self.cached_algebraic_solver_y(self.time, &self.states, &self.params)
+            && state_values_match(&settled, &retained)
+            && let Some(derivatives) = self
+                .runtime
+                .scalar_execution()?
+                .derivatives_after_algebraic_settle(self.time, &settled, &self.params)?
+        {
+            return Ok(derivatives);
+        }
+        Ok(event_right_limit_state_derivatives(
+            &self.runtime,
+            &retained,
+            self.time,
+            &self.states,
+            &self.params,
+            self.numerics_settle(),
+        )?)
+    }
+
+    fn apply_event_right_limit(&mut self, instant: f64, right_time: f64) -> Result<(), MeError> {
         // The probe reads one side of the event: the committed post-event
         // states and parameters, a coherent coordinate.
         let event_time = self.time;
         let probe_derivatives =
             if self.advance_state_to_event_right_limit || self.state_time_coincidence.is_some() {
-                let settle = self.numerics_settle();
-                Some(event_right_limit_state_derivatives(
-                    &self.runtime,
-                    &self.solver_y_guess.borrow(),
-                    event_time,
-                    &self.states,
-                    &self.params,
-                    settle,
-                )?)
+                Some(self.event_probe_derivatives()?)
             } else {
                 None
             };
@@ -257,8 +263,7 @@ impl SolveMeKernel {
         };
         self.apply_discrete_event_updates(
             right_time,
-            instant,
-            event,
+            EventObservation::At(instant),
             row_filter,
             Some(iteration_y),
         )?;

@@ -10,7 +10,9 @@
 //! row 1 at that first activation.
 
 use rumoca::Compiler;
-use rumoca_sim::{SimOptions, SimResult, SimSolverMode, simulate_dae_with_diagnostics};
+use rumoca_sim::{
+    SimExecutionPolicy, SimOptions, SimResult, SimSolverMode, simulate_dae_with_diagnostics,
+};
 
 const SOURCE: &str = r#"
 package InactiveWhen
@@ -430,6 +432,106 @@ end Probe;
             let error = run(&checked).expect_err("the read must still fault");
             assert!(error.contains("is outside 1..=3"), "{error}");
         }
+    }
+}
+
+const MARKERS: &str = r#"
+function locate
+  input Integer marks[:];
+  output Integer position;
+algorithm
+  position := 0;
+  for i in 1:size(marks, 1) loop
+    if marks[i] > 0 then
+      assert(position == 0, "repeated marker");
+      position := i;
+    end if;
+  end for;
+end locate;
+model Markers
+  parameter Integer marks[4] = {0,1,0,1};
+  Integer pos(start=-1, fixed=true);
+algorithm
+  when sample(0.125,0.125) then
+    pos := locate(marks);
+  end when;
+end Markers;
+"#;
+
+fn run_markers(
+    source: &str,
+    execution_policy: SimExecutionPolicy,
+    t_end: f64,
+) -> Result<SimResult, String> {
+    let model = Compiler::new()
+        .model("Markers")
+        .compile_str(source, "markers.mo")
+        .unwrap();
+    simulate_dae_with_diagnostics(
+        &model.dae,
+        &SimOptions {
+            execution_policy,
+            t_end,
+            dt: Some(0.03125),
+            ..Default::default()
+        },
+    )
+    .map_err(|error| error.to_string())
+}
+
+#[test]
+fn a_sampled_call_stops_at_the_first_failing_iteration() {
+    let later = MARKERS.replace(
+        "end for;",
+        r#"end for;
+      assert(position < 4, "later check");"#,
+    );
+    let early_exit = MARKERS
+        .replace(
+            "for i in 1:size(marks, 1) loop",
+            "while i <= size(marks, 1) loop",
+        )
+        .replace(
+            "algorithm\n  position",
+            "protected Integer i=1;\nalgorithm\n  position",
+        )
+        .replace("end for;", "  i := i + 1;\n  end while;");
+    for execution_policy in [
+        SimExecutionPolicy::NativeRequired,
+        SimExecutionPolicy::Interpreter,
+    ] {
+        for source in [MARKERS, &later, &early_exit] {
+            let error = run_markers(source, execution_policy, 0.25)
+                .expect_err("the second positive marker must stop the call");
+            assert!(
+                error.contains("repeated marker"),
+                "{execution_policy:?}: {error}"
+            );
+        }
+    }
+}
+
+#[test]
+fn sampled_loop_checks_respect_activation_warning_and_success() {
+    let valid = MARKERS.replace("{0,1,0,1}", "{0,1,0,0}");
+    let warning = MARKERS.replace(
+        r#""repeated marker""#,
+        r#""repeated marker", AssertionLevel.warning"#,
+    );
+    for policy in [
+        SimExecutionPolicy::NativeRequired,
+        SimExecutionPolicy::Interpreter,
+    ] {
+        let inactive = run_markers(MARKERS, policy, 0.0625).unwrap();
+        assert_eq!(final_value(&inactive, "pos"), -1.0);
+        let result = run_markers(&valid, policy, 0.25).unwrap();
+        assert_eq!(final_value(&result, "pos"), 2.0);
+        assert!(result.diagnostics.is_empty());
+        let result = run_markers(&warning, policy, 0.1875).unwrap();
+        assert_eq!(final_value(&result, "pos"), 4.0);
+        assert_eq!(result.diagnostics.len(), 1, "{policy:?}");
+        assert_eq!(result.diagnostics[0].message, "repeated marker");
+        assert_eq!(result.diagnostics[0].time, 0.125);
     }
 }
 

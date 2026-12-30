@@ -743,7 +743,6 @@ fn delayed_value(
         return value;
     }
     trajectory::array_linear(lower.time, next.time, lower.value, next.value, query_time)
-        .expect("scalar history interpolation")
 }
 
 /// Cubic (or, near the ends of a smooth run, quadratic) Lagrange
@@ -937,7 +936,6 @@ fn discrete_delay_root(channel: &DelayChannelHistory, query_time: f64) -> f64 {
         right_distance,
         delay_root_interval_sign(channel, next),
     )
-    .expect("scalar delay indicator")
 }
 
 fn delay_root_interval_sign(channel: &DelayChannelHistory, interval: usize) -> f64 {

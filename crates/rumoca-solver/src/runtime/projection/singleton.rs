@@ -42,8 +42,7 @@ pub(super) fn singleton_assignment(
         row_tol,
         variable_tol,
         isolated,
-    )
-    .expect("scalar assignment");
+    );
     accepted.then_some(ProjectionBlockUpdate { changed, settled })
 }
 

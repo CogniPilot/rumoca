@@ -47,7 +47,9 @@ fn linked(shape: usize) -> Vec<u64> {
         .collect::<Vec<_>>();
     let entered_at = |values: &[f64], k: usize| positive(values[k]) != reference[k];
     let plan = RootLocationPlan::STANDARD;
-    let mut bracket: RootBracket = plan.open_bracket(LOW, LOW + WIDTH, TOLERANCE);
+    let mut bracket: RootBracket = plan
+        .open_bracket(LOW, LOW + WIDTH, TOLERANCE)
+        .expect("representable bracket budget");
     let mut at_low = indicators(shape, LOW);
     let mut at_high = indicators(shape, LOW + WIDTH);
     let mut follows = vec![true; at_high.len()];

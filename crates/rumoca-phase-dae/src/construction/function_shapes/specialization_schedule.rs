@@ -157,7 +157,7 @@ impl ShapeAnalyzer<'_> {
         self.active_specializations.push(index);
         let result = self
             .discover_parameter_defaults(function, &values)
-            .and_then(|()| self.discover_statements(&function.body, &values));
+            .and_then(|()| self.discover_statements(&function.body, &values, false));
         let completed = self.active_specializations.pop();
         debug_assert_eq!(completed, Some(index));
         result

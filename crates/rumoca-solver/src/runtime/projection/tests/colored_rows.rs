@@ -291,6 +291,7 @@ fn singular_seed_projection_without_a_named_mode_reports_the_singular_matrix() {
     let mut model = ColoredRows::new();
     model.vanishing_row = Some(3);
     let mut seed = [0.0, 8.0, 9.0, 0.0, 0.0, 0.0];
+    let original = seed;
     let error = project_algebraic_seed_with_plan(
         &model,
         &model.plan,
@@ -307,10 +308,11 @@ fn singular_seed_projection_without_a_named_mode_reports_the_singular_matrix() {
         &mut seed,
     )
     .expect_err("a vanishing row leaves the block singular");
+    assert_eq!(seed, original, "failed projection restores unknown seeds");
     assert!(
         matches!(
             error,
-            RuntimeSolveError::DirectionalDerivativeUnavailable { ref reason }
+            RuntimeSolveError::SingularProjectionSensitivity { ref reason }
                 if reason.contains("singular")
         ),
         "{error}"
@@ -367,6 +369,70 @@ fn a_structured_block_jacobian_stores_only_its_pattern_entries() {
         "one stored value per pattern entry, none for the rest of the block"
     );
     assert_eq!(jacobian.as_dense().into_owned(), expected_jacobian());
+}
+
+#[test]
+fn refreshed_rows_compare_only_the_projected_coefficient_bits() {
+    let model = ColoredRows::new();
+    let block = &model.plan.blocks.scalar_blocks()[0];
+    let pattern = model.structure.pattern();
+    for mut matrix in [
+        BlockJacobian::compact(model.structure.compact_layout()),
+        BlockJacobian::zeros(3, 3),
+    ] {
+        // Row 0 reads solver slots 2 and 0 in that order. Slot 1 is outside
+        // the row even though it belongs to the block.
+        let mut gradient = [3.0, 0.0, 2.0];
+        assert!(matrix.set_gradient_row(0, pattern, &block.y_indices, &gradient));
+        assert_eq!(matrix[(0, 0)], 2.0);
+        assert_eq!(matrix[(0, 1)], 3.0);
+        gradient[1] = f64::NAN;
+        assert!(!matrix.set_gradient_row(0, pattern, &block.y_indices, &gradient));
+        for bits in [
+            0,
+            (-0.0_f64).to_bits(),
+            f64::NAN.to_bits(),
+            f64::NAN.to_bits() + 1,
+        ] {
+            gradient[0] = f64::from_bits(bits);
+            assert!(matrix.set_gradient_row(0, pattern, &block.y_indices, &gradient));
+            assert_eq!(matrix[(0, 1)].to_bits(), bits);
+            assert!(!matrix.set_gradient_row(0, pattern, &block.y_indices, &gradient));
+        }
+    }
+}
+
+#[test]
+fn column_support_uses_current_values_in_the_issued_placement() {
+    let structure = ColoredRows::new().structure;
+    for mut matrix in [
+        BlockJacobian::compact(structure.compact_layout()),
+        BlockJacobian::zeros(3, 3),
+    ] {
+        matrix[(0, 0)] = 1.0;
+        matrix[(0, 1)] = -0.0;
+        for value in [0.0, f64::from_bits(1), -0.0, f64::NAN, f64::INFINITY, 0.0] {
+            matrix[(2, 1)] = value;
+            for view in [Some(&structure), None] {
+                assert!(!matrix.column_is_zero(0, view));
+                assert_eq!(matrix.column_is_zero(1, view), value == 0.0);
+                assert!(matrix.column_is_zero(2, view));
+            }
+        }
+    }
+}
+
+#[test]
+fn equal_coefficient_counts_do_not_authorize_foreign_column_slots() {
+    let structure = ColoredRows::new().structure;
+    // The last slot belongs to column 2 here and column 1 in the other layout.
+    let layout =
+        solve::CompactPatternLayout::packed_square(Box::new([0, 2, 3, 4]), Box::new([0, 1, 2, 2]))
+            .unwrap();
+    let mut matrix = BlockJacobian::compact(&std::sync::Arc::new(layout));
+    matrix[(2, 2)] = 1.0;
+    assert!(matrix.column_is_zero(1, Some(&structure)));
+    assert!(!matrix.column_is_zero(2, Some(&structure)));
 }
 
 #[test]

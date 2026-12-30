@@ -1,8 +1,12 @@
 //! Invariant-zero incidence proofs over the unchanged tensor expression owner.
 
+use std::sync::OnceLock;
+
 use super::*;
 
 mod pattern;
+#[cfg(test)]
+mod tests;
 pub use pattern::{ZeroCoefficientPattern, ZeroCoefficientPatternView};
 
 /// A checked literal/whole tensor selection shared by incidence and typed lowering.
@@ -16,6 +20,24 @@ pub fn literal_tensor_selection<'dae>(
     pattern::literal_pattern_indices(view, base, subscripts)
 }
 
+/// The declaration indexes for one DAE. Each kind has its own eligibility
+/// and duplicate-owner checks, independent of the program using the index.
+#[derive(Default)]
+pub struct ZeroCoefficientBindings<'dae> {
+    literals: OnceLock<Vec<Option<LiteralBinding<'dae>>>>,
+    owners: OnceLock<Vec<Option<LiteralBinding<'dae>>>>,
+}
+
+impl<'dae> ZeroCoefficientBindings<'dae> {
+    /// Start independent proofs with the same immutable declaration indexes.
+    pub fn proofs(self: &Arc<Self>) -> ZeroCoefficients<'dae> {
+        ZeroCoefficients {
+            bindings: Some(Arc::clone(self)),
+            ..Default::default()
+        }
+    }
+}
+
 /// Memoized proofs that one factor of a product is exactly zero.
 ///
 /// Structural incidence omits a Real factor multiplied by such a factor, and
@@ -24,14 +46,9 @@ pub fn literal_tensor_selection<'dae>(
 #[derive(Default)]
 pub struct ZeroCoefficients<'dae> {
     values: HashMap<(dae::ExprId<'dae>, usize, Reach), bool>,
-    /// The literal each declaration's own continuous owner binds it to, by
-    /// declaration ordinal, computed on first use.
-    bindings: Option<Vec<Option<dae::ExprId<'dae>>>>,
+    bindings: Option<Arc<ZeroCoefficientBindings<'dae>>>,
     patterns: HashMap<(dae::ExprId<'dae>, Reach), ZeroCoefficientPattern>,
     removable: HashMap<dae::ExprId<'dae>, bool>,
-    /// The expression each declaration's own continuous owner equates it to,
-    /// by declaration ordinal, computed on first use.
-    owners: Option<Vec<Option<dae::ExprId<'dae>>>>,
 }
 
 impl<'dae> ZeroCoefficients<'dae> {
@@ -264,13 +281,12 @@ impl<'dae> ZeroCoefficients<'dae> {
         view: dae::DaeView<'dae>,
         variable: usize,
     ) -> Option<dae::ExprId<'dae>> {
-        let bindings = self.bindings.get_or_insert_with(|| {
-            literal_bindings::literal_bindings(view)
-                .into_iter()
-                .map(|binding| binding.map(|binding| binding.value))
-                .collect()
-        });
-        bindings.get(variable).copied().flatten()
+        self.bindings
+            .get_or_insert_default()
+            .literals
+            .get_or_init(|| literal_bindings::literal_bindings(view))
+            .get(variable)?
+            .map(|binding| binding.value)
     }
 
     /// The expression a declaration's own continuous owner equates it to.
@@ -279,13 +295,12 @@ impl<'dae> ZeroCoefficients<'dae> {
         view: dae::DaeView<'dae>,
         variable: usize,
     ) -> Option<dae::ExprId<'dae>> {
-        let owners = self.owners.get_or_insert_with(|| {
-            literal_bindings::owner_bindings(view)
-                .into_iter()
-                .map(|binding| binding.map(|binding| binding.value))
-                .collect()
-        });
-        owners.get(variable).copied().flatten()
+        self.bindings
+            .get_or_insert_default()
+            .owners
+            .get_or_init(|| literal_bindings::owner_bindings(view))
+            .get(variable)?
+            .map(|binding| binding.value)
     }
 }
 

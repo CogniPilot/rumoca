@@ -112,7 +112,7 @@ impl PreparedKernelSource {
         &self,
         source: &crate::EventTransactionProgram,
     ) -> Result<String, String> {
-        self.key(&("event-transaction-v1", source))
+        self.key(&("event-transaction-v2", source))
     }
 
     pub fn retained_event(&self, source: &crate::RetainedEventProgram) -> Result<String, String> {

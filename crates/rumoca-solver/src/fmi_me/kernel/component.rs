@@ -11,6 +11,7 @@ use rumoca_ir_solve::ScalarSlot;
 
 use super::event_boundary::event_boundary_horizon;
 use super::*;
+use crate::runtime::solve_runtime::EventObservation;
 use rumoca_ir_solve::fmi::{FmiIndicatorPlan, IndicatorZeroSide};
 
 #[cfg(test)]
@@ -1490,14 +1491,13 @@ impl SolveMeKernel {
 
     // -- event boundary ----------------------------------------------------
 
-    /// `history_time` is the event instant the delay history records the
+    /// `observation` carries the instant the delay history records the
     /// settled values at; `event_time` is the coordinate they are applied at,
     /// which may be the superdense right limit one ulp after it.
     pub(super) fn apply_discrete_event_updates(
         &mut self,
         event_time: f64,
-        history_time: f64,
-        _event: RuntimeEventStop,
+        observation: EventObservation,
         row_filter: EventUpdateRowFilter,
         iteration_y: Option<Vec<f64>>,
     ) -> Result<(), MeError> {
@@ -1526,7 +1526,7 @@ impl SolveMeKernel {
             self.parameter_observation_stamp(),
         )?;
         let mut before = Vec::new();
-        let outcome = execution.apply_projected_event_update(
+        let outcome = execution.apply_event_at(
             ProjectedEventUpdateInput {
                 y: &mut solver_y,
                 p: Rc::make_mut(&mut self.params).as_mut_slice(),
@@ -1538,13 +1538,19 @@ impl SolveMeKernel {
                 row_filter,
                 root_relation_overrides: &mut root_overrides,
             },
+            observation,
             move |y, p| {
                 project_event_algebraics(&projection_runtime, &mut before, y, p, event_time, policy)
             },
         )?;
         // Settle the post-event relation and assignment consumers after
         // history advances. A public observation certifies its own closure.
-        self.commit_event_runtime_state(event_time, history_time, solver_y, &mut root_overrides)?;
+        self.commit_event_runtime_state(
+            event_time,
+            observation.instant(),
+            solver_y,
+            &mut root_overrides,
+        )?;
         self.record_event_action_outcome(outcome, event_time)?;
         // Only a full commit stamps the retained solver vector. Event actions
         // do not mutate storage, so only callback-result caches are stale here;

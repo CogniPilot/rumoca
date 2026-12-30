@@ -205,7 +205,8 @@ impl From<RuntimeSolveError> for SimError {
             RuntimeSolveError::NonFiniteDerivative { state_name } => Self::SolveIr(format!(
                 "non-finite derivative evaluation for state '{state_name}'"
             )),
-            RuntimeSolveError::DirectionalDerivativeUnavailable { reason } => {
+            RuntimeSolveError::DirectionalDerivativeUnavailable { reason }
+            | RuntimeSolveError::SingularProjectionSensitivity { reason } => {
                 Self::DirectionalDerivativeUnavailable { reason }
             }
             non_finite @ RuntimeSolveError::NonFiniteValue { .. } => {

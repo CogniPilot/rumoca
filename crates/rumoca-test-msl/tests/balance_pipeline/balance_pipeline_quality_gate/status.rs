@@ -4,25 +4,19 @@ pub(super) fn print_compile_and_sim_gate_pass(
     gate_input: MslQualityGateInput<'_>,
     baseline: &MslQualityBaseline,
 ) {
-    let denominator = gate_input.simulatable_attempted;
+    let coverage = |now, before| {
+        format!(
+            "{:.2}% (baseline {:.2}%)",
+            stage_percent(now, gate_input.simulatable_attempted),
+            stage_percent(before, baseline.simulatable_attempted),
+        )
+    };
     println!(
-        "MSL stage gate: PASS parse={}/{} ({:.2}%, baseline={}), flatten={}/{} ({:.2}%, baseline={}), dae={}/{} ({:.2}%, baseline={}), ir_solve={}/{} ({:.2}%, baseline={}).",
-        gate_input.parse_models,
-        denominator,
-        stage_percent(gate_input.parse_models, denominator),
-        baseline.parse_models,
-        gate_input.flatten_models,
-        denominator,
-        stage_percent(gate_input.flatten_models, denominator),
-        baseline.flatten_models,
-        gate_input.dae_models,
-        denominator,
-        stage_percent(gate_input.dae_models, denominator),
-        baseline.dae_models,
-        gate_input.solve_models,
-        denominator,
-        stage_percent(gate_input.solve_models, denominator),
-        baseline.solve_models
+        "MSL compiler checks across all classes: PASS parse={}, flatten={}, dae={}, ir_solve={}.",
+        coverage(gate_input.parse_models, baseline.parse_models),
+        coverage(gate_input.flatten_models, baseline.flatten_models),
+        coverage(gate_input.dae_models, baseline.dae_models),
+        coverage(gate_input.solve_models, baseline.solve_models),
     );
     let balance_rate =
         balance_success_rate(gate_input.balanced_models, gate_input.balance_denominator)

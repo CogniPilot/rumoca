@@ -4,9 +4,49 @@ use std::collections::BTreeSet;
 
 use super::*;
 
+impl ContinuousRefreshOwners {
+    /// Whether the algebraic owner settles every value stage needed by a
+    /// derivative projection at the same coordinate. A causal sweep and a
+    /// simultaneous fallback do not execute the staged inventory.
+    #[must_use]
+    pub fn algebraic_covers_derivative_projection(
+        &self,
+        structural: &crate::ContinuousStructuralArtifacts,
+    ) -> bool {
+        let certified = |plan: &RefreshPlan| {
+            !plan.causal_solution_certified
+                && plan.value_stage_schedule_is_certified(structural)
+                && self
+                    .staged_refresh_steps(plan, RefreshStageSchedule::Certified)
+                    .is_ok()
+        };
+        self.is_issued()
+            && self.derivative.requires_projection()
+            && self
+                .derivative
+                .projection_linearizations_are_repeatable(structural)
+            && certified(&self.derivative)
+            && certified(&self.algebraic)
+            && self
+                .derivative
+                .settled_stages()
+                .is_subset(&self.algebraic.settled_stages())
+    }
+}
+
 impl RefreshPlan {
+    // A replayed seed can cover another seed in an ordered remainder. It
+    // cannot establish the final value of an assignment or coupled block.
+    fn settled_stages(&self) -> BTreeSet<RefreshStageIdentity> {
+        let final_stages = self
+            .value_stages
+            .iter()
+            .filter(|stage| !matches!(stage, RefreshStage::CausalSeedSweep { .. }));
+        refresh_stage_coverage(self, final_stages)
+    }
+
     pub(super) fn issue_value_remainder_after(&self, settled: &Self) -> RefreshRemainderRelation {
-        let settled_stages = refresh_stage_coverage(settled);
+        let settled_stages = refresh_stage_coverage(settled, &settled.value_stages);
         let value_stages = self
             .value_stages
             .iter()
@@ -42,9 +82,12 @@ enum RefreshStageIdentity {
     ProjectionBlock(usize),
 }
 
-fn refresh_stage_coverage(plan: &RefreshPlan) -> BTreeSet<RefreshStageIdentity> {
+fn refresh_stage_coverage<'a>(
+    plan: &RefreshPlan,
+    stages: impl IntoIterator<Item = &'a RefreshStage>,
+) -> BTreeSet<RefreshStageIdentity> {
     let mut identities = BTreeSet::new();
-    for stage in &plan.value_stages {
+    for stage in stages {
         match stage {
             RefreshStage::CausalSeedSweep {
                 static_rows,

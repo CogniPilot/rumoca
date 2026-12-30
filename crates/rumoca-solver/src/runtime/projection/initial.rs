@@ -892,8 +892,7 @@ fn relax_initial_block_from_row_targets<M: AlgebraicProjectionModel>(
             jacobian[(row_pos, column)],
             ctx.variable_scales[column],
             ctx.tol,
-        )
-        .expect("scalar target correction");
+        );
         if !usable {
             continue;
         }
@@ -925,9 +924,10 @@ fn relax_initial_block_from_row_targets<M: AlgebraicProjectionModel>(
         let row_tol = row_pos
             .and_then(|position| ctx.row_scales.get(position).copied())
             .map_or(ctx.tol, |scale| scaled_tolerance(ctx.tol, scale));
-        residual_after.get(*row).copied().is_some_and(|after| {
-            scaling_math::array_decreases(*before, after, row_tol) == Some(true)
-        })
+        residual_after
+            .get(*row)
+            .copied()
+            .is_some_and(|after| scaling_math::array_decreases(*before, after, row_tol))
     });
     if target_rows_improved {
         trial.commit();
@@ -966,9 +966,9 @@ pub(super) fn residual_sort_key(value: f64) -> f64 {
 }
 
 pub(super) fn residual_converged(residual: &[f64], tol: f64) -> bool {
-    residual.iter().all(|&value| {
-        value.is_finite() && scaling_math::array_within_limit(value, tol) == Some(true)
-    })
+    residual
+        .iter()
+        .all(|&value| value.is_finite() && scaling_math::array_within_limit(value, tol))
 }
 
 pub(super) fn residual_norm(residual: &[f64]) -> f64 {
@@ -1157,14 +1157,15 @@ pub(super) fn algebraic_block_jacobian_by_rows_in(
 
 /// Refill rows `local_rows` of `jacobian` from their reverse gradients at
 /// `(y, p, t)`, exactly as [`algebraic_block_jacobian_by_rows_in`] fills them
-/// when every row has one. `false` when some row has no reverse gradient.
+/// when every row has one. Record only rows with changed coefficients.
+/// A missing gradient invalidates the entire refill.
 pub(super) fn refill_reverse_rows(
     model: &dyn ImplicitProjectionModel,
     point: (&[f64], &[f64], f64),
     (rows, y_indices): (&[usize], &[usize]),
     structure: &solve::StructuralPattern,
     local_rows: &[usize],
-    jacobian: &mut BlockJacobian,
+    (jacobian, changed): (&mut BlockJacobian, &mut Vec<usize>),
 ) -> Result<bool, RuntimeSolveError> {
     if local_rows.is_empty() {
         return Ok(true);
@@ -1175,17 +1176,9 @@ pub(super) fn refill_reverse_rows(
         if !reverse_row(model, point, residual_idx, y_indices, &mut reverse_gradient)? {
             return Ok(false);
         }
-        fill_reverse_projection_row(
-            jacobian,
-            ReverseProjectionRowInput {
-                row,
-                residual_idx,
-                y_indices,
-                gradient: &reverse_gradient,
-                structure: Some(structure),
-                model,
-            },
-        );
+        if jacobian.set_gradient_row(row, structure, y_indices, &reverse_gradient) {
+            changed.push(row);
+        }
     }
     Ok(true)
 }
@@ -1480,7 +1473,7 @@ fn fill_reverse_projection_row(jacobian: &mut BlockJacobian, input: ReverseProje
         }
         return;
     };
-    jacobian.set_row(row, structure, &mut |column| gradient[y_indices[column]]);
+    jacobian.set_gradient_row(row, structure, y_indices, gradient);
 }
 
 fn projection_entry_depends(

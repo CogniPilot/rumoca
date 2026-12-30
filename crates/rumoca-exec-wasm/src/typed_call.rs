@@ -20,21 +20,21 @@ pub(crate) mod program;
 mod promote;
 pub(crate) mod retained_event;
 mod runtime;
-#[cfg(feature = "precompiled-programs")]
-mod transaction;
-#[cfg(feature = "precompiled-programs")]
-pub use retained_event::PrecompiledRetainedEvent;
-pub use retained_event::{CompiledRetainedEventWasm, EmittedRetainedEventWasm};
-#[cfg(feature = "precompiled-programs")]
-pub use transaction::PrecompiledEventTransaction;
 mod scalars;
 mod tensor;
+mod transaction;
 mod value_assertions;
 mod views;
 
 #[cfg(host_engine)]
 pub use checked_assertions::PreparedCheckedAssertionHost;
+#[cfg(feature = "precompiled-programs")]
+pub use retained_event::PrecompiledRetainedEvent;
+pub use retained_event::{CompiledRetainedEventWasm, EmittedRetainedEventWasm};
 pub use runtime::PreparedTypedCallWasm;
+#[cfg(feature = "precompiled-programs")]
+pub use transaction::PrecompiledEventTransaction;
+pub use transaction::PreparedEventTransactionWasm;
 
 /// The module global a value form's failed trial-fault check writes (first
 /// wins): the first global the module defines, which is global 0 while the
@@ -190,37 +190,49 @@ pub fn compile_pure_call_wasm(
     table: &solve::SolvePureCallTable,
     site: &solve::SolvePureCallSite,
 ) -> Result<CompiledTypedCallWasm, TypedCallCompileError> {
-    compile_entry(table, site, link::AssertionMode::Standalone)
+    compile_entry(table, site, link::AssertionMode::Standalone).map(|(artifact, _)| artifact)
 }
 
 fn compile_entry(
     table: &solve::SolvePureCallTable,
     site: &solve::SolvePureCallSite,
     mode: link::AssertionMode,
-) -> Result<CompiledTypedCallWasm, TypedCallCompileError> {
-    let (linked, layout) = entry_layout(table, site, mode)?;
-    let (module_bytes, faults) = emit::compile(table, &linked, site.owner())?;
-    Ok(CompiledTypedCallWasm {
-        module_bytes,
-        layout,
-        faults,
-        math_imports: entry_imports(&linked),
-    })
+) -> Result<CompiledEntry, TypedCallCompileError> {
+    let entry = entry_layout(table, site, mode)?;
+    let (module, faults) = emit::compile(table, &entry.linked, site.owner())?;
+    Ok(entry.finish(module, faults))
 }
 
-fn entry_imports(linked: &link::LinkedOwners) -> Vec<&'static str> {
-    linked
-        .math_imports
-        .iter()
-        .map(|import| import.symbol())
-        .collect()
+type CompiledEntry = (CompiledTypedCallWasm, Option<observations::ObservationPlan>);
+
+struct LinkedEntry {
+    linked: link::LinkedOwners,
+    layout: TypedCallLayout,
+    carrier: Option<observations::ObservationPlan>,
+}
+
+impl LinkedEntry {
+    fn finish(self, module_bytes: Vec<u8>, faults: Vec<TypedCallFault>) -> CompiledEntry {
+        let artifact = CompiledTypedCallWasm {
+            module_bytes,
+            layout: self.layout,
+            faults,
+            math_imports: self
+                .linked
+                .math_imports
+                .iter()
+                .map(|import| import.symbol())
+                .collect(),
+        };
+        (artifact, self.carrier)
+    }
 }
 
 fn entry_layout(
     table: &solve::SolvePureCallTable,
     site: &solve::SolvePureCallSite,
     mode: link::AssertionMode,
-) -> Result<(link::LinkedOwners, TypedCallLayout), TypedCallCompileError> {
+) -> Result<LinkedEntry, TypedCallCompileError> {
     if !table.matches_site(site) {
         return Err(TypedCallCompileError::SiteMismatch);
     }
@@ -239,5 +251,10 @@ fn entry_layout(
         inputs: owner.inputs().to_vec(),
         outputs: owner.outputs().to_vec(),
     };
-    Ok((linked, layout))
+    let carrier = plan.observations.clone();
+    Ok(LinkedEntry {
+        linked,
+        layout,
+        carrier,
+    })
 }

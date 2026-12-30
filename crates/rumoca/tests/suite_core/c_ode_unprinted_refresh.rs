@@ -254,23 +254,30 @@ fn a_lane_derivative_of_a_model_with_only_states_reads_its_slots_in_place() {
 /// it, whichever route prints the call: a scalar row, a kernel row, a typed
 /// body, or a step kernel. In a c-ode unit the model decides which helpers
 /// are called; `pick` takes an Integer minimum, which needs no helper. An FMI
-/// unit also prints the step kernels its interface calls (`DoStep` checks its
-/// communication point with a Real maximum), so there only the rule itself is
-/// checked, in every file.
+/// unit takes a maximum to check its communication point and the
+/// adaptive step controller takes a minimum for models with states.
 #[test]
 fn a_unit_defines_exactly_the_real_extremum_helpers_it_calls() {
-    for (model, minimum, maximum) in [
-        ("RunTimeInteger", false, false),
-        ("EvaluatedInteger", false, false),
-        ("RealExtrema", true, false),
-        ("RealExtremumInCall", true, false),
-        ("Mixed", true, true),
-        ("MixedState", false, true),
+    for (model, minimum, maximum, has_states) in [
+        ("RunTimeInteger", false, false, false),
+        ("EvaluatedInteger", false, false, false),
+        ("StatesOnly", false, false, true),
+        ("RealExtrema", true, false, true),
+        ("RealExtremumInCall", true, false, false),
+        ("Mixed", true, true, false),
+        ("MixedState", false, true, true),
     ] {
         for target in ["c-ode", "fmi2", "fmi3"] {
             let files = render_for(target, &format!("UnprintedRefresh.{model}"))
                 .unwrap_or_else(|error| panic!("{target} {model}: {error}"));
-            check_helpers(target, model, &files, minimum, maximum);
+            let fmi = target != "c-ode";
+            check_helpers(
+                target,
+                model,
+                &files,
+                minimum || (fmi && has_states),
+                maximum || fmi,
+            );
             if target != "fmi2" {
                 compile_units(target, model, &files);
             }
@@ -278,8 +285,7 @@ fn a_unit_defines_exactly_the_real_extremum_helpers_it_calls() {
     }
 }
 
-/// Hold every file of `files` to the helper rule, and a c-ode unit also to
-/// the helpers its model calls.
+/// Check each definition and the expected calls across all units.
 fn check_helpers(
     target: &str,
     model: &str,
@@ -292,9 +298,7 @@ fn check_helpers(
             .iter()
             .filter(|file| calls_what_it_defines(file, helper))
             .count();
-        if target == "c-ode" {
-            assert_eq!(calling > 0, called, "{target} {model}: {helper}");
-        }
+        assert_eq!(calling > 0, called, "{target} {model}: {helper}");
     }
 }
 

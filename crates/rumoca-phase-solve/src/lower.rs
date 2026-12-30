@@ -964,18 +964,10 @@ fn lower_continuous_aggregate_call_group<'borrow, 'dae>(
         .with_derivative_definitions(context.derivatives)
         .aggregate_program(group.iter().map(|candidate| candidate.expression))
         .map_err(|error| {
-            LowerError::non_computable(
-                format!(
-                    "aggregate algebraic call group beginning at row {} cannot resolve its derivative reads: {error}",
-                    first.first_row
-                ),
-                context
-                    .view
-                    .expression(first.call)
-                    .expect("checked aggregate call resolves")
-                    .provenance()
-                    .span(),
-            )
+            error.computation_context(format_args!(
+                "lowering aggregate algebraic call group beginning at row {}",
+                first.first_row
+            ))
         })?;
     let outputs = group
         .iter()
@@ -1487,12 +1479,10 @@ fn lower_continuous_row<'dae>(
                     affine_derivatives.expect("continuous context owns affine systems"),
                 )
                 .program(expression, scalar)
-                .map_err(|error| match error {
-                    LowerError::Unsupported { .. } => error,
-                    error => LowerError::non_computable(
-                        format!("continuous algebraic row {row} cannot resolve its derivative reads: {error}"),
-                        span,
-                    ),
+                .map_err(|error| {
+                    error.computation_context(format_args!(
+                        "lowering continuous algebraic row {row}"
+                    ))
                 })?;
             output
                 .residual
@@ -2382,12 +2372,12 @@ pub(super) fn pre_variable_scalar_slot(
     Ok(solve::scalar_slot_p(index))
 }
 
-pub(super) fn previous_value_scalar_slot(
+pub(super) fn previous_value_index(
     layout: &LoweredLayout<'_>,
     previous: u32,
     scalar: usize,
     span: Span,
-) -> Result<solve::ScalarSlot, LowerError> {
+) -> Result<usize, LowerError> {
     let base = layout
         .previous_values
         .get(previous as usize)
@@ -2395,10 +2385,8 @@ pub(super) fn previous_value_scalar_slot(
         .ok_or_else(|| {
             LowerError::contract("previous value has no Solve history layout entry", span)
         })?;
-    let index = base
-        .checked_add(scalar)
-        .ok_or_else(|| LowerError::contract("previous-value scalar layout overflow", span))?;
-    Ok(solve::scalar_slot_p(index))
+    base.checked_add(scalar)
+        .ok_or_else(|| LowerError::contract("previous-value scalar layout overflow", span))
 }
 
 pub(super) fn delay_value_scalar_slot(

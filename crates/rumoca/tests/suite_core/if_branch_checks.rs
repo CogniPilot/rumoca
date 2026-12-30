@@ -136,6 +136,39 @@ end SampledCheck;
     }
 }
 
+/// A named periodic trigger and a vector of such triggers have the same
+/// activating tick as the underlying sample (MLS §3.7.5, §11.2.7).
+#[test]
+fn named_samples_check_the_guard_and_status_on_the_same_tick() {
+    for condition in ["tick", "{tick}", "{sample(0, 0.25)}", "{pulse, tick}"] {
+        let source = format!(
+            r#"
+model Capture
+  Boolean pulse, tick;
+  Integer position(start=0, fixed=true);
+  Integer status(start=-1, fixed=true);
+equation
+  pulse = sample(0, 0.25);
+  tick = pulse;
+algorithm
+  when {condition} then
+    position := pre(position) + 1;
+    if position == 4 then
+      status := 0;
+      assert(status == 0, "bad status " + String(status));
+    end if;
+  end when;
+end Capture;
+"#
+        );
+        simulate_source("Capture", &source).unwrap_or_else(|error| panic!("{condition}: {error}"));
+        let wrong = source.replace("status == 0", "status == -1");
+        let error = simulate_source("Capture", &wrong).unwrap_err();
+        assert!(error.contains("bad status 0"), "{condition}: {error}");
+        assert!(error.contains("t=0.75"), "{condition}: {error}");
+    }
+}
+
 #[test]
 fn a_sampled_guard_keeps_the_reaching_value_before_a_second_write() {
     let scalar = "count(start=0, fixed=true)";
@@ -199,6 +232,11 @@ end SampledHistory;
     let wrong = source.replace("pre(count) + 1 ==", "pre(count) ==");
     let error = simulate_source("SampledHistory", &wrong).unwrap_err();
     assert!(error.contains("previous count 1"), "{error}");
+    let named = source.replace(
+        "algorithm\n  when sample(0.25, 0.25)",
+        "  Boolean tick = sample(0.25, 0.25);\nalgorithm\n  when {tick}",
+    );
+    simulate_source("SampledHistory", &named).unwrap();
 }
 
 #[test]
@@ -208,6 +246,7 @@ fn only_a_sampled_targets_own_pre_can_read_through_a_later_write() {
         ("sample(0.25, 0.25)", "change(count)"),
         ("sample(0.25, 0.25)", "a[pre(count) + count] == 0"),
         ("time >= 0.25", "pre(count) == 0"),
+        ("{sample(0.25, 0.25), time >= 0.5}", "pre(count) == 0"),
     ] {
         let source = format!(
             r#"

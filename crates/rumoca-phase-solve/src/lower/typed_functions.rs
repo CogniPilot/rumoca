@@ -55,6 +55,7 @@ pub(crate) use scalar_expansion::{
     expressions_hold_inexact_integer, holds_assertion_or_loop, is_scalar_expandable,
 };
 pub(crate) use value_types::is_text_value;
+pub(in crate::lower) use value_types::omits_numeric_input;
 use value_types::{lower_primitive_type, lower_value_type_leaves, record_field_leaf_range};
 
 use std::{

@@ -104,7 +104,6 @@ impl DataSeries {
             .clamp(1, self.times.len() - 1);
         let (t0, t1) = (self.times[upper - 1], self.times[upper]);
         trajectory::array_linear(t0, t1, self.values[upper - 1], self.values[upper], t)
-            .expect("scalar data interpolation")
     }
 }
 
@@ -151,7 +150,6 @@ impl ResolvedKind {
             Self::SquaredError(data) => Some(data.value_at(t)),
         };
         trajectory::array_term(weight, value, target.unwrap_or_default(), target.is_some())
-            .expect("scalar objective contribution")
     }
 }
 
@@ -480,8 +478,7 @@ impl AdjointOde {
     fn evaluate(&self, tau: f64, state: &[f64], out: &mut [f64]) -> Result<(), TrajectoryError> {
         let problem = &self.problem;
         let n = problem.runtime.state_count();
-        let t = trajectory::array_reverse_time(problem.config.t_start, problem.config.t_end, tau)
-            .expect("scalar reverse time");
+        let t = trajectory::array_reverse_time(problem.config.t_start, problem.config.t_end, tau);
         let mut x = self.scratch.borrow_mut();
         self.path.state_at(t, &mut x);
         let settle = problem.settle;

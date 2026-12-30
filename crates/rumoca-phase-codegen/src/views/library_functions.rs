@@ -210,6 +210,9 @@ struct Procedure {
     index: usize,
     export: Option<String>,
     workspace: Option<String>,
+    /// Only Real and Boolean scalar operations, including every reachable helper.
+    /// This excludes checked indexing, integer operations and storage allocation.
+    scalar_only: bool,
     dimensions: usize,
     slots: Vec<Slot>,
     body: Vec<Step>,
@@ -221,6 +224,7 @@ struct Scope<'a, 'm> {
     slots: Vec<Slot>,
     ids: IndexMap<DefId, usize>,
     assigned: BTreeSet<usize>,
+    scalar_only: bool,
 }
 
 impl<'a, 'm> Scope<'a, 'm> {
@@ -231,6 +235,7 @@ impl<'a, 'm> Scope<'a, 'm> {
             slots: Vec::new(),
             ids: IndexMap::new(),
             assigned: BTreeSet::new(),
+            scalar_only: true,
         };
         let mut body = Vec::new();
         for p in &function.inputs {
@@ -250,6 +255,11 @@ impl<'a, 'm> Scope<'a, 'm> {
             index: 0,
             export: None,
             workspace: None,
+            scalar_only: scope.scalar_only
+                && scope
+                    .slots
+                    .iter()
+                    .all(|s| s.shape.is_empty() && s.scalar != Scalar::Integer),
             dimensions: scope.dimensions,
             slots: scope.slots,
             body,

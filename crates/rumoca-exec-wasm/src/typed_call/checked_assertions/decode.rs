@@ -94,20 +94,7 @@ impl<'model, 'proof> Decoder<'model, 'proof> {
         let Some(carrier) = &self.carrier else {
             return Ok(observations);
         };
-        let base = (carrier.range.offset / 8) as usize;
-        let initialized = usize::try_from(*scratch.get(base).ok_or_else(invalid_carrier)?)
-            .map_err(|_| invalid_carrier())?;
-        if initialized > carrier.capacity as usize {
-            return Err(invalid_carrier());
-        }
-        for index in 0..initialized {
-            let offset = base + 1 + index * (carrier.stride / 8) as usize;
-            let tag = usize::try_from(*scratch.get(offset).ok_or_else(invalid_carrier)?)
-                .map_err(|_| invalid_carrier())?;
-            let source = carrier.sources.get(tag).ok_or_else(invalid_carrier)?;
-            let payload = scratch
-                .get(offset + 1..offset + 1 + (source.payload_bytes / 8) as usize)
-                .ok_or_else(invalid_carrier)?;
+        visit_records(carrier, scratch, |source, payload| {
             for action in self
                 .invocation
                 .projections()
@@ -116,7 +103,8 @@ impl<'model, 'proof> Decoder<'model, 'proof> {
             {
                 observations.push(self.observation(source, action, input, payload)?);
             }
-        }
+            Ok(())
+        })?;
         Ok(observations)
     }
 
@@ -269,6 +257,30 @@ fn region_program<'model>(
     Ok(program)
 }
 
-fn invalid_carrier() -> WasmCompileError {
+pub(in crate::typed_call) fn visit_records<'plan>(
+    carrier: &'plan ObservationPlan,
+    scratch: &[u64],
+    mut visit: impl FnMut(&'plan ObservationSource, &[u64]) -> Result<(), WasmCompileError>,
+) -> Result<(), WasmCompileError> {
+    let base = (carrier.range.offset / 8) as usize;
+    let initialized = usize::try_from(*scratch.get(base).ok_or_else(invalid_carrier)?)
+        .map_err(|_| invalid_carrier())?;
+    if initialized > carrier.capacity as usize {
+        return Err(invalid_carrier());
+    }
+    for index in 0..initialized {
+        let offset = base + 1 + index * (carrier.stride / 8) as usize;
+        let tag = usize::try_from(*scratch.get(offset).ok_or_else(invalid_carrier)?)
+            .map_err(|_| invalid_carrier())?;
+        let source = carrier.sources.get(tag).ok_or_else(invalid_carrier)?;
+        let payload = scratch
+            .get(offset + 1..offset + 1 + (source.payload_bytes / 8) as usize)
+            .ok_or_else(invalid_carrier)?;
+        visit(source, payload)?;
+    }
+    Ok(())
+}
+
+pub(in crate::typed_call) fn invalid_carrier() -> WasmCompileError {
     WasmCompileError::Backend("issued native observation carrier is inconsistent".into())
 }

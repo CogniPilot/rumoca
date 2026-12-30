@@ -44,11 +44,11 @@ pub(in crate::runtime) fn scaled_residual_norm(residual: &[f64], scales: &[f64])
 }
 
 pub(in crate::runtime) fn valid_variable_scale(scale: f64) -> f64 {
-    kernels::array_effective(scale).expect("scalar scale")
+    kernels::array_effective(scale)
 }
 
 pub(super) fn scaled_coefficient(value: f64, column_scale: f64, row_scale: f64) -> f64 {
-    kernels::array_condition(value, column_scale, row_scale).expect("scalar coefficient")
+    kernels::array_condition(value, column_scale, row_scale)
 }
 
 pub(super) fn model_variable_scale<M: ImplicitProjectionModel + ?Sized>(
@@ -113,10 +113,25 @@ pub(super) struct BlockMeasures {
     pub(super) row_magnitudes: Vec<f64>,
     /// Whether each row's scale comes from a nonzero finite contribution
     /// rather than its fallback.
-    pub(super) row_derived: Vec<bool>,
+    row_derived: Vec<bool>,
+    /// Number of rows whose scale must still be read from a coordinate.
+    fallback_count: usize,
 }
 
 impl BlockMeasures {
+    pub(super) fn all_derived(&self) -> bool {
+        debug_assert_eq!(
+            self.fallback_count,
+            self.row_derived.iter().filter(|&&derived| !derived).count()
+        );
+        self.fallback_count == 0
+    }
+
+    #[cfg(debug_assertions)]
+    pub(super) fn derivations(&self) -> &[bool] {
+        &self.row_derived
+    }
+
     /// Measure the indicated Jacobian rows under the held variable scales.
     /// A fallback can read a coordinate outside the block, so it must be
     /// refreshed even if the entire Jacobian is unchanged. The return value
@@ -135,8 +150,13 @@ impl BlockMeasures {
             let measure = RowMeasure::of(jacobian, row, &self.variable_scales, structure);
             self.row_scales[row] = measure.contribution;
             self.row_magnitudes[row] = measure.magnitude;
-            self.row_derived[row] = measure.derived();
+            let old = std::mem::replace(&mut self.row_derived[row], measure.derived());
+            self.fallback_count -= usize::from(!old);
+            self.fallback_count += usize::from(!measure.derived());
             changed = true;
+        }
+        if self.all_derived() {
+            return changed;
         }
         for (row, &derived) in self.row_derived.iter().enumerate() {
             if derived {
@@ -174,6 +194,7 @@ pub(super) fn algebraic_block_measures<M: ImplicitProjectionModel + ?Sized>(
         variable_scales,
         row_magnitudes: vec![0.0; rows],
         row_derived: vec![false; rows],
+        fallback_count: rows,
     };
     measures.remeasure(model, y, targets, jacobian, structure, 0..rows);
     measures
@@ -248,8 +269,7 @@ pub(super) fn initial_block_row_scales<M: AlgebraicProjectionModel + ?Sized>(
             if let InitialScaleUse::Certification { tolerance } = purpose {
                 let rounding =
                     row_rounding_error(jacobian, offset, (y, &block.y_indices), structure);
-                cap = kernels::array_certification_cap(cap, rounding, tolerance, newton[offset])
-                    .expect("scalar certification bound");
+                cap = kernels::array_certification_cap(cap, rounding, tolerance, newton[offset]);
             }
             if cap < newton[offset] {
                 bounded.get_or_insert_with(|| newton.clone())[offset] = cap;
@@ -274,8 +294,7 @@ fn row_rounding_error(
         row,
         matching_pattern(jacobian, structure),
         &mut |column, value| {
-            error = kernels::array_rounding_error(error, value, y[unknowns[column]])
-                .expect("scalar rounding error");
+            error = kernels::array_rounding_error(error, value, y[unknowns[column]]);
         },
     );
     error
@@ -651,8 +670,7 @@ impl RowMeasure {
 
     fn include(&mut self, coefficient: f64, scale: f64) {
         (self.magnitude, self.contribution, self.derived) =
-            kernels::array_measure(self.magnitude, self.contribution, coefficient, scale)
-                .expect("scalar row contribution");
+            kernels::array_measure(self.magnitude, self.contribution, coefficient, scale);
     }
 
     /// The row's scale: its largest contribution, or `fallback` when none
@@ -690,7 +708,7 @@ pub(super) struct OriginRowScales<'a> {
 
 /// [`model_variable_scale`] of a coordinate with declared scale `declared`.
 fn declared_variable_scale(declared: f64, current_value: f64) -> f64 {
-    kernels::array_coordinate(declared, current_value, 0.0).expect("scalar coordinate")
+    kernels::array_coordinate(declared, current_value, 0.0)
 }
 
 /// Whether `residual` converges under the row scales [`algebraic_block_scales`]
@@ -725,7 +743,6 @@ pub(super) fn origin_bounded_residual_converged<M: ImplicitProjectionModel>(
         .enumerate()
         .fold(0.0, |held, (column, &index)| {
             kernels::array_coordinate(measures.variable_scales[column], y[index], held)
-                .expect("scalar coordinate")
         });
     // Only a row its origin scale does not bound forms its scale at `y`.
     for (row, &value) in residual.iter().enumerate() {
@@ -736,8 +753,7 @@ pub(super) fn origin_bounded_residual_converged<M: ImplicitProjectionModel>(
             value,
             measures.row_scales[row],
             tol,
-        ) == Some(true)
-        {
+        ) {
             continue;
         }
         let measure = RowMeasure::at_scales(origin.jacobian, row, variable_scale, origin.structure);
@@ -751,7 +767,7 @@ pub(super) fn origin_bounded_residual_converged<M: ImplicitProjectionModel>(
                 .get(row)
                 .map_or(1.0, |_| variable_scale(row))
         };
-        if kernels::array_accepts(value, scale, tol) != Some(true) {
+        if !kernels::array_accepts(value, scale, tol) {
             return false;
         }
     }

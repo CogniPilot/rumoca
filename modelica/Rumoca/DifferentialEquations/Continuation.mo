@@ -51,4 +51,17 @@ package Continuation "Adaptive continuation from a simplified system to the actu
     reduced := 0.5*step;
     exhausted := reduced < minimum;
   end retry;
+
+  function interiorStart "Bisect between an undefined start and a finite stalled projection"
+    input Real lower "Last point outside the residual domain";
+    input Real upper "First point with a finite residual that failed to converge";
+    input Real minimum;
+    output Real candidate;
+    output Boolean exhausted;
+  protected
+    Real step;
+  algorithm
+    (step,exhausted) := retry(upper-lower,minimum);
+    candidate := propose(lower,step);
+  end interiorStart;
 end Continuation;

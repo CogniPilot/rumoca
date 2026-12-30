@@ -329,6 +329,7 @@ fn compact_rows_track_signed_zero_and_outside_fallbacks() {
         assert_eq!(measures.row_scales, fresh.row_scales);
         assert_eq!(measures.row_magnitudes, fresh.row_magnitudes);
         assert_eq!(measures.row_derived, fresh.row_derived);
+        assert_eq!(measures.all_derived(), fresh.row_derived.iter().all(|&d| d));
         held = next;
     }
 }

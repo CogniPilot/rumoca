@@ -59,6 +59,46 @@ fn literal_lookup_tables_are_shared_only_until_a_write_is_possible() {
 }
 
 #[test]
+fn scalar_results_follow_the_operations_in_reachable_helpers() {
+    let model = flat(
+        "function twice
+           input Real x; output Real y;
+         algorithm y := x+x; end twice;
+         function truncateDown
+           input Real x; output Real y;
+         algorithm y := integer(x); end truncateDown;
+         function transform
+           input Real x; output Real y;
+         algorithm y := twice(x); end transform;
+         function checked
+           input Real x; output Real y;
+         algorithm y := twice(truncateDown(x)); end checked;
+         model Probe input Real x; Real y = transform(x) + checked(x); end Probe;",
+    );
+    let template = builtin_template_source("rust-ode", "model_ode.rs.jinja").unwrap();
+    let mut source = render_library_functions(
+        &model,
+        &[("transform", "direct"), ("checked", "checked")],
+        &[],
+        template,
+    )
+    .unwrap();
+    source.push_str(
+        r#"
+fn main() {
+    let direct: fn(f64) -> f64 = array_direct;
+    let checked: fn(f64) -> Option<f64> = array_checked;
+    assert_eq!(direct(1.25), 2.5);
+    assert!(direct(f64::NAN).is_nan());
+    assert_eq!(checked(-1.25), Some(-4.0));
+    assert_eq!(checked(f64::INFINITY), None);
+}
+"#,
+    );
+    run_generated("scalar", &source);
+}
+
+#[test]
 fn generated_binary_scale_checks_the_integer_before_scaling() {
     let model = flat(
         "function transform
@@ -94,7 +134,11 @@ fn main() {
 }
 "#,
     );
-    let dir = std::env::temp_dir().join(format!("rumoca-scale-{}", std::process::id()));
+    run_generated("scale", &source);
+}
+
+fn run_generated(name: &str, source: &str) {
+    let dir = std::env::temp_dir().join(format!("rumoca-{name}-{}", std::process::id()));
     std::fs::create_dir(&dir).unwrap();
     let path = dir.join("scale.rs");
     let binary = dir.join(format!("scale{}", std::env::consts::EXE_SUFFIX));

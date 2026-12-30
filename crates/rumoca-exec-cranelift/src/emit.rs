@@ -2106,23 +2106,6 @@ fn create_row_register_tape(
     if register_storage::can_use_direct_registers(row) {
         return Ok(None);
     }
-    if !row.iter().any(|operation| {
-        matches!(
-            operation,
-            LinearOp::DotProduct { .. }
-                | LinearOp::MatrixMultiply { .. }
-                | LinearOp::TensorBinary { .. }
-                | LinearOp::TensorIntegerPower { .. }
-                | LinearOp::TensorTranspose { .. }
-                | LinearOp::TensorConcatenate { .. }
-                | LinearOp::TensorUpdate { .. }
-                | LinearOp::TensorFill { .. }
-                | LinearOp::TensorIdentity { .. }
-                | LinearOp::TensorLoad { .. }
-        )
-    }) {
-        return Ok(None);
-    }
     create_register_tape(fb, pointer_type, row)
 }
 
@@ -3275,7 +3258,7 @@ impl<'a, 'b> RowLowerCtx<'a, 'b> {
         (output_slot, first_cell): (StackSlot, usize),
         dst: u32,
     ) -> Result<(), CompileError> {
-        if self.copy_taped_real_cells(
+        if self.copy_taped_call_cells(
             dst,
             output.value_type(),
             (output_slot, first_cell),
@@ -3707,46 +3690,16 @@ impl<'a, 'b> RowLowerCtx<'a, 'b> {
                 pointer,
                 start,
                 count,
-                stride: 1,
+                stride,
             } => {
-                let source_offset = i64::from(register_byte_offset(start)?);
-                let source = self.fb.ins().iadd_imm(pointer, source_offset);
                 let destination = scratch::stack_addr(
                     self.fb,
                     types::I64,
                     result_slot,
                     stack_element_byte_offset(output, "function-conditional result")?,
                 );
-                self.copy_pointer_range(source, destination, count)?;
+                self.copy_register_range(pointer, start, count, stride, destination)?;
                 output += count;
-            }
-            LoweredConditionalOutput::TapeRange {
-                pointer,
-                start,
-                count,
-                stride,
-            } => {
-                for ordinal in 0..count {
-                    let source = checked_strided_register(
-                        start,
-                        ordinal,
-                        stride,
-                        "function-conditional output",
-                    )?;
-                    let value = self.fb.ins().load(
-                        types::F64,
-                        self.flags,
-                        pointer,
-                        register_byte_offset(source)?,
-                    );
-                    scratch::stack_store(
-                        self.fb,
-                        value,
-                        result_slot,
-                        stack_element_byte_offset(output, "function-conditional result")?,
-                    );
-                    output += 1;
-                }
             }
         }
         Ok(output)
@@ -4511,58 +4464,6 @@ impl<'a, 'b> RowLowerCtx<'a, 'b> {
     ) -> Result<(), CompileError> {
         let source = scratch::stack_addr(self.fb, types::I64, source, 0);
         self.copy_pointer_range(source, destination, count)
-    }
-
-    fn copy_pointer_range(
-        &mut self,
-        source: cranelift_codegen::ir::Value,
-        destination: cranelift_codegen::ir::Value,
-        count: usize,
-    ) -> Result<(), CompileError> {
-        crate::expansion::moved(
-            count as u64,
-            "row-pointer-loop",
-            std::ptr::from_ref(&*self.fb.func) as usize,
-        );
-        if count == 0 {
-            return Ok(());
-        }
-        let count = i64::try_from(count)
-            .map_err(|_| CompileError::Backend("pointer range count exceeds i64".to_string()))?;
-        let header = self.fb.create_block();
-        let body = self.fb.create_block();
-        let exit = self.fb.create_block();
-        self.fb.append_block_param(header, types::I64);
-        let zero = self.fb.ins().iconst(types::I64, 0);
-        self.fb.ins().jump(header, &[zero.into()]);
-        self.fb.switch_to_block(header);
-        let ordinal = self.fb.block_params(header)[0];
-        let in_range = self
-            .fb
-            .ins()
-            .icmp_imm(IntCC::UnsignedLessThan, ordinal, count);
-        self.fb.ins().brif(in_range, body, &[], exit, &[]);
-        self.fb.switch_to_block(body);
-        self.fb.seal_block(body);
-        let byte_offset = self
-            .fb
-            .ins()
-            .imul_imm(ordinal, std::mem::size_of::<f64>() as i64);
-        let source_address = self.fb.ins().iadd(source, byte_offset);
-        let value = self
-            .fb
-            .ins()
-            .load(types::F64, self.flags, source_address, 0);
-        let destination_address = self.fb.ins().iadd(destination, byte_offset);
-        self.fb
-            .ins()
-            .store(self.flags, value, destination_address, 0);
-        let next = self.fb.ins().iadd_imm(ordinal, 1);
-        self.fb.ins().jump(header, &[next.into()]);
-        self.fb.seal_block(header);
-        self.fb.switch_to_block(exit);
-        self.fb.seal_block(exit);
-        Ok(())
     }
 
     fn lower_loaded_reg(

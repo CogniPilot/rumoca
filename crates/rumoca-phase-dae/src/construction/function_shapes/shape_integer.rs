@@ -96,7 +96,7 @@ pub(in crate::construction) fn evaluate_shape_integer(
             name, subscripts, ..
         } if subscripts.is_empty() && values.get(name.var_name()).is_some_and(Vec::is_empty) => {
             values
-                .proven_value(expression)
+                .settled_value(expression)
                 .and_then(ProvenValue::extent)
                 .ok_or_else(|| {
                     ToDaeError::unsupported_flat(
@@ -129,7 +129,7 @@ fn proven_extent(
     span: Span,
 ) -> Result<i64, ToDaeError> {
     values
-        .proven_value(expression)
+        .settled_value(expression)
         .and_then(ProvenValue::extent)
         .ok_or_else(|| {
             ToDaeError::unsupported_flat(

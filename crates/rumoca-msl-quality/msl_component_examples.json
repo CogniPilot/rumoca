@@ -1,0 +1,100 @@
+{
+  "msl_version": "v4.1.0",
+  "components": [
+    {
+      "model": "Modelica.Electrical.Analog.Examples.OpAmps.OpAmpCircuits.Add",
+      "requires": "input voltages and ground",
+      "example": "Modelica.Electrical.Analog.Examples.OpAmps.Adder"
+    },
+    {
+      "model": "Modelica.Electrical.Analog.Examples.OpAmps.OpAmpCircuits.Buffer",
+      "requires": "input voltages and ground",
+      "example": "Modelica.Electrical.Analog.Examples.OpAmps.NonInvertingAmplifier"
+    },
+    {
+      "model": "Modelica.Electrical.Analog.Examples.OpAmps.OpAmpCircuits.Der",
+      "requires": "parameter f",
+      "example": "Modelica.Electrical.Analog.Examples.OpAmps.Differentiator"
+    },
+    {
+      "model": "Modelica.Electrical.Analog.Examples.OpAmps.OpAmpCircuits.Derivative",
+      "requires": "parameter T",
+      "example": "Modelica.Electrical.Analog.Examples.OpAmps.HighPass"
+    },
+    {
+      "model": "Modelica.Electrical.Analog.Examples.OpAmps.OpAmpCircuits.Feedback",
+      "requires": "input voltages and ground",
+      "example": "Modelica.Electrical.Analog.Examples.OpAmps.Subtracter"
+    },
+    {
+      "model": "Modelica.Electrical.Analog.Examples.OpAmps.OpAmpCircuits.FirstOrder",
+      "requires": "parameter T",
+      "example": "Modelica.Electrical.Analog.Examples.OpAmps.LowPass"
+    },
+    {
+      "model": "Modelica.Electrical.Analog.Examples.OpAmps.OpAmpCircuits.Gain",
+      "requires": "input voltages and ground",
+      "example": "Modelica.Electrical.Analog.Examples.OpAmps.InvertingAmplifier"
+    },
+    {
+      "model": "Modelica.Electrical.Analog.Examples.OpAmps.OpAmpCircuits.Integrator",
+      "requires": "parameter f",
+      "example": "Modelica.Electrical.Analog.Examples.OpAmps.Integrator"
+    },
+    {
+      "model": "Modelica.Electrical.Analog.Examples.OpAmps.OpAmpCircuits.PI",
+      "requires": "parameter T",
+      "example": "Modelica.Electrical.Analog.Examples.OpAmps.ControlCircuit"
+    },
+    {
+      "model": "Modelica.Magnetic.FluxTubes.Examples.Hysteresis.Components.Transformer1PhaseWithHysteresis",
+      "requires": "primary and secondary circuits",
+      "example": "Modelica.Magnetic.FluxTubes.Examples.Hysteresis.SinglePhaseTransformerWithHysteresis2"
+    },
+    {
+      "model": "Modelica.Magnetic.FluxTubes.Examples.Hysteresis.Components.Transformer3PhaseYyWithHysteresis",
+      "requires": "primary and secondary circuits",
+      "example": "Modelica.Magnetic.FluxTubes.Examples.Hysteresis.ThreePhaseTransformerWithRectifier"
+    },
+    {
+      "model": "Modelica.Magnetic.FluxTubes.Examples.MovingCoilActuator.Components.ConstantActuator",
+      "requires": "electrical and mechanical connections",
+      "example": "Modelica.Magnetic.FluxTubes.Examples.MovingCoilActuator.ArmatureStroke"
+    },
+    {
+      "model": "Modelica.Magnetic.FluxTubes.Examples.MovingCoilActuator.Components.PermeanceActuator",
+      "requires": "electrical and mechanical connections",
+      "example": "Modelica.Magnetic.FluxTubes.Examples.MovingCoilActuator.ArmatureStroke"
+    },
+    {
+      "model": "Modelica.Magnetic.FluxTubes.Examples.SolenoidActuator.Components.AdvancedSolenoid",
+      "requires": "electrical and mechanical connections",
+      "example": "Modelica.Magnetic.FluxTubes.Examples.SolenoidActuator.ComparisonPullInStroke"
+    },
+    {
+      "model": "Modelica.Magnetic.FluxTubes.Examples.SolenoidActuator.Components.SimpleSolenoid",
+      "requires": "electrical and mechanical connections",
+      "example": "Modelica.Magnetic.FluxTubes.Examples.SolenoidActuator.ComparisonPullInStroke"
+    },
+    {
+      "model": "Modelica.Magnetic.QuasiStatic.FundamentalWave.Examples.ExampleUtilities.FieldWeakeningController",
+      "requires": "parameter VNominal",
+      "example": "Modelica.Magnetic.QuasiStatic.FundamentalWave.Examples.BasicMachines.SynchronousMachines.SMPM_FieldWeakening"
+    },
+    {
+      "model": "Modelica.Magnetic.QuasiStatic.FundamentalWave.Examples.ExampleUtilities.SpacePhasorLimiter",
+      "requires": "parameter yMax",
+      "example": "Modelica.Magnetic.QuasiStatic.FundamentalWave.Examples.BasicMachines.SynchronousMachines.SMPM_FieldWeakening"
+    },
+    {
+      "model": "Modelica.Media.Examples.TwoPhaseWater.BaseProperties",
+      "requires": "pressure and specific enthalpy inputs",
+      "example": "Modelica.Media.Examples.TwoPhaseWater.TestTwoPhaseStates"
+    },
+    {
+      "model": "Modelica.Media.Examples.TwoPhaseWater.ExtendedProperties",
+      "requires": "pressure and specific enthalpy inputs",
+      "example": "Modelica.Media.Examples.TwoPhaseWater.TestTwoPhaseStates"
+    }
+  ]
+}

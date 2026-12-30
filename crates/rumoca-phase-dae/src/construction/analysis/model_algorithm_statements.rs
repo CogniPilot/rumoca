@@ -8,6 +8,7 @@ pub(super) fn validate_model_algorithm(
     states: &HashSet<VarName>,
     model_values: &ShapeEnvironment,
     constants: &EvalContext,
+    events: &ExpressionEventPlans,
 ) -> Result<(), ToDaeError> {
     require_span(algorithm.span, "model algorithm")?;
     validate_algorithm_statements(
@@ -27,6 +28,7 @@ pub(super) fn validate_model_algorithm(
         &mut HashSet::new(),
         &mut HashSet::new(),
         SequentialScope {
+            events,
             parent: None,
             later_writes: &HashSet::new(),
             earlier_when_writes: &HashSet::new(),
@@ -45,6 +47,7 @@ enum SequentialParent<'scope> {
 /// Where one statement sequence of a model algorithm stands.
 #[derive(Clone, Copy)]
 struct SequentialScope<'scope> {
+    events: &'scope ExpressionEventPlans,
     /// Keep an enclosing `when` through any nested `if` branches.
     parent: Option<SequentialParent<'scope>>,
     /// Values some statement after this sequence, in an enclosing sequence,
@@ -128,7 +131,10 @@ fn reject_unrepresented_sequential_reads(
                     written,
                     unrepresented,
                     suffix_writes(index + 1),
-                    &earlier_when_writes,
+                    SequentialScope {
+                        earlier_when_writes: &earlier_when_writes,
+                        ..scope
+                    },
                 )?;
                 collect_algorithm_writes(std::slice::from_ref(statement), &mut earlier_when_writes);
             }
@@ -419,11 +425,11 @@ fn reject_sequential_when(
     written: &mut HashSet<VarName>,
     unrepresented: &mut HashSet<VarName>,
     later_writes: HashSet<VarName>,
-    earlier_when_writes: &HashSet<VarName>,
+    scope: SequentialScope<'_>,
 ) -> Result<(), ToDaeError> {
     let incoming = written.clone();
     let incoming_unrepresented = unrepresented.clone();
-    let writes = WhenWrites::new(blocks, later_writes);
+    let writes = WhenWrites::new(blocks, later_writes, scope.events);
     let unavailable = writes
         .later
         .iter()
@@ -445,7 +451,7 @@ fn reject_sequential_when(
             SequentialScope {
                 parent: Some(SequentialParent::When(&writes)),
                 later_writes: &writes.later,
-                earlier_when_writes,
+                ..scope
             },
         )?;
         let mut block_writes = HashSet::new();
@@ -458,7 +464,7 @@ fn reject_sequential_when(
     Ok(())
 }
 
-/// A direct time sample owns one periodic update. Only that update's own
+/// An exact periodic trigger owns one update per tick. Only that update's own
 /// targets can use its retained tick history. Lowering must also establish
 /// the exact clock ownership of each requested coordinate.
 pub(in crate::construction) struct WhenWrites {
@@ -471,18 +477,13 @@ impl WhenWrites {
     pub(in crate::construction) fn new(
         blocks: &[rumoca_core::StatementBlock],
         later: HashSet<VarName>,
+        events: &ExpressionEventPlans,
     ) -> Self {
         let mut targets = HashSet::new();
         for block in blocks {
             collect_algorithm_writes(&block.stmts, &mut targets);
         }
-        let sampled = matches!(
-            blocks,
-            [rumoca_core::StatementBlock {
-                cond: Expression::BuiltinCall { function: BuiltinFunction::Sample, args, .. },
-                ..
-            }] if args.len() == 2
-        );
+        let sampled = matches!(blocks, [block] if events.sample_trigger(&block.cond).is_some());
         Self {
             targets,
             later,
@@ -791,10 +792,11 @@ impl AlgorithmScope<'_> {
         outputs: &[Option<rumoca_core::ComponentReference>],
         span: Span,
     ) -> Result<(), ToDaeError> {
-        let Self { flat, roles, .. } = self;
         validate_function_call_callee(comp, span)?;
-        if (outputs.is_empty() || outputs.iter().all(Option::is_none))
-            && terminal_print_message(flat, comp, args).is_none()
+        if outputs.iter().all(Option::is_none)
+            && terminal_print_message(self.flat, comp, args).is_none()
+            && (self.when_clause == PreContext::Continuous
+                || !function_shapes::has_call_result(self.flat, comp))
         {
             return Err(ToDaeError::unsupported_algorithm(
                 "model",
@@ -806,7 +808,7 @@ impl AlgorithmScope<'_> {
             self.expression(argument)?;
         }
         for output in outputs.iter().flatten() {
-            validate_function_call_output(output, roles)?;
+            validate_function_call_output(output, self.roles)?;
         }
         Ok(())
     }

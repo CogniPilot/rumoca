@@ -22,8 +22,7 @@ use super::*;
 use baseline_io::json_f64_field_any;
 pub(super) use baseline_io::{
     json_f64_field, json_usize_field, load_msl_quality_baseline, msl_quality_baseline_path,
-    msl_quality_current_path, msl_simulation_targets_path, omc_parity_cache_dir,
-    omc_simulation_reference_path,
+    msl_quality_current_path, omc_parity_cache_dir, omc_simulation_reference_path,
 };
 use cache::*;
 use certified_cohort::*;
@@ -104,7 +103,6 @@ pub(super) const MSL_QUALITY_RUN_SCOPE_FULL: &str = "full";
 pub(super) const MSL_QUALITY_RUN_SCOPE_PARTIAL: &str = "partial";
 pub(super) const MSL_QUALITY_BASELINE_FILE_REL: &str = "tests/msl_tests/msl_quality_baseline.json";
 pub(super) const MSL_QUALITY_CURRENT_FILE_REL: &str = "msl_quality_current.json";
-pub(super) const MSL_SIM_TARGETS_FILE_REL: &str = "msl_simulation_targets.json";
 pub(super) const OMC_PARITY_CACHE_DIR_REL: &str = "omc_parity_cache";
 pub(super) const OMC_SIM_REFERENCE_FILE_REL: &str = "omc_simulation_reference.json";
 

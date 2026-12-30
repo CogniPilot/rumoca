@@ -1,10 +1,13 @@
 //! Storage of one projection block's Jacobian.
 
 use std::borrow::Cow;
+use std::ops::Range;
 use std::sync::Arc;
 
 use rumoca_eval_solve::linalg::{DenseMatrix, accumulate};
 use rumoca_ir_solve::CompactPatternLayout;
+
+use crate::runtime::execution_inputs::same_range;
 
 /// A projection block's Jacobian, stored densely when the block carries no
 /// structural pattern and compactly, one value per certified entry in the
@@ -27,6 +30,37 @@ enum Storage {
 
 /// The value every entry outside a compact pattern reads.
 static OUTSIDE: f64 = 0.0;
+
+/// Both the affine revision and the torn factor compare compact sources.
+/// Skip identical stretches in contiguous storage before looking up any rows.
+#[inline]
+pub(super) fn changed_row_span(
+    layout: &CompactPatternLayout,
+    held: &[f64],
+    next: &[f64],
+) -> Range<usize> {
+    debug_assert_eq!(held.len(), layout.len());
+    debug_assert_eq!(next.len(), layout.len());
+    // A fixed width lets the bit comparison use packed loads on either end.
+    const WIDTH: usize = 16;
+    let mut start = 0;
+    let mut end = held.len();
+    while start + WIDTH <= end
+        && same_range(&held[start..start + WIDTH], &next[start..start + WIDTH])
+    {
+        start += WIDTH;
+    }
+    while start + WIDTH <= end && same_range(&held[end - WIDTH..end], &next[end - WIDTH..end]) {
+        end -= WIDTH;
+    }
+    let mut entries = held[start..end].iter().zip(&next[start..end]).enumerate();
+    let differs = |&(_, (a, b)): &(usize, (&f64, &f64))| a.to_bits() != b.to_bits();
+    let Some((first, _)) = entries.find(differs) else {
+        return 0..0;
+    };
+    let last = entries.rfind(differs).map_or(first, |(slot, _)| slot);
+    layout.rows_covering_slots(start + first..start + last + 1)
+}
 
 impl BlockJacobian {
     pub(crate) fn dense(matrix: DenseMatrix) -> Self {
@@ -88,8 +122,12 @@ impl BlockJacobian {
             return None;
         }
         let (_, held) = previous.compact_storage()?;
-        Some((0..self.nrows()).filter(move |&row| {
-            let (slots, _) = layout.row(row);
+        let span = changed_row_span(layout, held, values);
+        Some(span.clone().filter(move |&row| {
+            if row == span.start || row + 1 == span.end {
+                return true;
+            }
+            let slots = layout.row_slots(row);
             values[slots.clone()]
                 .iter()
                 .zip(&held[slots])
@@ -123,6 +161,26 @@ impl BlockJacobian {
         }
     }
 
+    /// Only the slot addresses are invariant. A coefficient can vanish or
+    /// become nonzero at any new operating point.
+    pub(super) fn column_is_zero(
+        &self,
+        column: usize,
+        structure: Option<&rumoca_ir_solve::ColoredJacobianStructure>,
+    ) -> bool {
+        let values = match &self.storage {
+            Storage::Dense(matrix) => return matrix.column(column).iter().all(|&v| v == 0.0),
+            Storage::Compact { values, .. } => values,
+        };
+        if let Some(structure) = structure
+            && self.is_stored_in(structure.compact_layout())
+            && let Some(slots) = structure.column_slots()
+        {
+            return slots[column].iter().all(|&slot| values[slot] == 0.0);
+        }
+        (0..self.nrows()).all(|row| self[(row, column)] == 0.0)
+    }
+
     /// Visit every stored entry of `row` that can be nonzero, as `(column,
     /// value)`: the compact entries of compact storage, else the columns of
     /// `structure` (every column without one). An entry not visited is zero.
@@ -149,26 +207,35 @@ impl BlockJacobian {
         }
     }
 
-    /// Set every entry of `row` in `structure` to `value(column)`. A compact
-    /// matrix stores exactly its pattern's entries, so it writes its own row.
-    pub(crate) fn set_row(
+    /// Replace the structural entries with their reverse gradient and report
+    /// whether any stored bits changed, including the sign of zero.
+    pub(super) fn set_gradient_row(
         &mut self,
         row: usize,
         structure: &rumoca_ir_solve::StructuralPattern,
-        value: &mut dyn FnMut(usize) -> f64,
-    ) {
+        y_indices: &[usize],
+        gradient: &[f64],
+    ) -> bool {
+        let mut changed = false;
+        let mut replace = |column: usize, entry: &mut f64| {
+            let value = gradient[y_indices[column]];
+            changed |= entry.to_bits() != value.to_bits();
+            *entry = value;
+        };
         match &mut self.storage {
             Storage::Compact { layout, values } => {
                 let (slots, columns) = layout.row(row);
-                for (slot, &column) in slots.zip(columns) {
-                    values[slot] = value(column);
+                for (entry, &column) in values[slots].iter_mut().zip(columns) {
+                    replace(column, entry);
                 }
             }
             Storage::Dense(matrix) => {
-                structure
-                    .visit_row_columns(row, &mut |column| matrix[(row, column)] = value(column));
+                structure.visit_row_columns(row, &mut |column| {
+                    replace(column, &mut matrix[(row, column)])
+                });
             }
         }
+        changed
     }
 
     /// The compact layout and its values, when stored compactly.

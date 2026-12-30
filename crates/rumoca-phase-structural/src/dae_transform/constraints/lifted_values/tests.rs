@@ -220,7 +220,8 @@ fn remembering(
     question: &Question,
     controls: Controls,
 ) -> (Option<(usize, Vec<String>)>, usize) {
-    let mut walk = ValueWalk::new(facts, toy, question.owner, question.lifted);
+    let mut search = facts.search();
+    let mut walk = ValueWalk::new(&mut search, toy, question.owner, question.lifted);
     walk.remember_every_failure = controls.remember_every_failure;
     walk.ignore_new_proofs = controls.ignore_new_proofs;
     let root = walk.sum(question.definition, &operands(&question.operands), None);
@@ -233,11 +234,11 @@ fn remembering(
 
 /// The production entry point agrees with the walk driven here.
 fn through_prove_in(
-    facts: &AdditiveValueFacts,
+    search: &mut AdditiveValueSearch<'_>,
     toy: &Toy,
     question: &Question,
 ) -> Option<(usize, Vec<String>)> {
-    issued(facts.prove_in(
+    issued(search.prove_in(
         toy,
         question.owner,
         question.lifted,
@@ -450,12 +451,13 @@ fn all_cases() -> Vec<(AdditiveValueFacts, Toy, Vec<Question>)> {
 fn remembered_failures_issue_the_plain_walks_proofs_node_for_node() {
     let mut proved = 0;
     for (case, (facts, toy, questions)) in all_cases().iter().enumerate() {
+        let mut search = facts.search();
         for (index, question) in questions.iter().enumerate() {
             let (expected, _) = reference(facts, toy, question);
             let (actual, _) = remembering(facts, toy, question, Controls::default());
             assert_eq!(actual, expected, "case {case}, question {index}");
             assert_eq!(
-                through_prove_in(facts, toy, question),
+                through_prove_in(&mut search, toy, question),
                 expected,
                 "case {case}, question {index}"
             );
@@ -637,12 +639,13 @@ fn closure(facts: &AdditiveValueFacts, toy: &Toy, owner: u32, lifted: u32) -> Ve
 }
 
 fn check_exclusions(facts: &AdditiveValueFacts, toy: &Toy, mask: u32) {
+    let mut search = facts.search();
     for owner in facts.rows.iter().map(|r| r.residual).chain([u32::MAX]) {
         for lifted in 1..=3 {
             let expected = closure(facts, toy, owner, lifted);
             for target in 1..=3 {
                 let terms = operands(&row(&[(target, false)]));
-                let proof = facts.prove_in(toy, owner, lifted, 500, &terms);
+                let proof = search.prove_in(toy, owner, lifted, 500, &terms);
                 assert_eq!(
                     proof.is_some(),
                     expected[target as usize],
@@ -677,5 +680,53 @@ fn independent_proofs_match_closure_for_small_balance_graphs() {
             .map(|(_, balance)| balance.clone())
             .collect();
         check_exclusions(&facts(4, &rows), &toy, mask);
+    }
+}
+
+#[test]
+fn repeated_coordinates_check_dimensions_once_and_keep_all_signed_terms() {
+    struct CountingModel(std::cell::Cell<usize>);
+    impl ValueModel for CountingModel {
+        fn is_state(&self, variable: u32) -> Option<bool> {
+            Some(variable == 0)
+        }
+
+        fn same_shape(&self, _: u32, _: u32) -> bool {
+            self.0.set(self.0.get() + 1);
+            true
+        }
+    }
+
+    let model = CountingModel(std::cell::Cell::new(0));
+    let facts = facts(3, &[row(&[(1, false), (0, true)])]);
+    let terms = operands(&row(&[(1, false), (0, true), (1, true), (0, false)]));
+    let proof = facts
+        .search()
+        .prove_in(&model, 2000, 2, DEFINITION, &terms)
+        .unwrap();
+    let ValueNode::Sum { terms, .. } = &proof.nodes()[proof.root()] else {
+        panic!("expected a signed sum");
+    };
+    assert_eq!(
+        terms.as_ref(),
+        &[(1, false), (0, true), (1, true), (0, false)]
+    );
+    assert_eq!(model.0.get(), 2);
+}
+
+#[test]
+fn sparse_queries_reset_shape_refusals_and_lifted_coordinates() {
+    let count = 8_000;
+    let facts = facts(count, &[]);
+    let toy = Toy {
+        states: vec![true; count],
+        odd_shapes: BTreeSet::from([1]),
+    };
+    let mut search = facts.search();
+    let terms = operands(&row(&[(1, false)]));
+    for (source, lifted, expected) in [(2, 3, false), (1, 3, true), (1, 1, false), (1, 2, true)] {
+        let proof = search.prove_in(&toy, 2000, lifted, source, &terms);
+        assert_eq!(proof.is_some(), expected);
+        assert_eq!(search.touched.len(), if lifted == 1 { 1 } else { 2 });
     }
 }

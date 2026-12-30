@@ -15,6 +15,9 @@ use rumoca_core::{CheckedExtents, DefId, InstanceId};
 use rumoca_ir_flat as flat;
 use rustc_hash::FxHashMap;
 
+#[cfg(test)]
+mod tests;
+
 /// Bound on how many nested base-class occurrences a member lookup searches.
 ///
 /// Inherited members live under the base-class occurrence rather than the
@@ -22,11 +25,10 @@ use rustc_hash::FxHashMap;
 /// levels. The bound keeps a cyclic graph from looping.
 const MAX_INHERITED_SCOPE_DEPTH: u8 = 32;
 
-/// One occurrence in the Flat occurrence graph.
-struct Occurrence {
-    declaration: Option<DefId>,
+/// One scalar or array element under its owning scope and declaration.
+struct Member {
+    instance: InstanceId,
     indices: Box<[i64]>,
-    kind: flat::InstanceKind,
 }
 
 /// Position of a partially walked reference path.
@@ -48,42 +50,54 @@ pub(crate) enum PathCursor {
 
 /// Exact occurrence lookup for one flat model.
 pub(crate) struct OccurrenceGraph {
-    occurrences: FxHashMap<InstanceId, Occurrence>,
-    members: FxHashMap<InstanceId, Vec<InstanceId>>,
+    kinds: FxHashMap<InstanceId, flat::InstanceKind>,
+    /// Keep base classes in the order instantiation issued them.
+    bodies: FxHashMap<InstanceId, Vec<InstanceId>>,
+    /// Each nonempty group is in subscript order, including duplicates.
+    members: FxHashMap<(InstanceId, DefId), Vec<Member>>,
 }
 
 impl OccurrenceGraph {
     pub(crate) fn build(flat: &flat::Model) -> Self {
-        let mut occurrences =
-            FxHashMap::with_capacity_and_hasher(flat.instance_relations.len(), Default::default());
-        let mut members: FxHashMap<InstanceId, Vec<InstanceId>> = FxHashMap::default();
-        for (instance_id, relation) in &flat.instance_relations {
-            occurrences.insert(
-                *instance_id,
-                Occurrence {
-                    declaration: relation.declaration,
-                    indices: relation.indices.clone(),
-                    kind: relation.kind,
-                },
-            );
-            if let Some(owner) = relation.owner {
-                members.entry(owner).or_default().push(*instance_id);
+        let mut graph = Self {
+            kinds: FxHashMap::with_capacity_and_hasher(
+                flat.instance_relations.len(),
+                Default::default(),
+            ),
+            bodies: FxHashMap::default(),
+            members: FxHashMap::default(),
+        };
+        for (&instance, relation) in &flat.instance_relations {
+            graph.kinds.insert(instance, relation.kind);
+            let Some(owner) = relation.owner else {
+                continue;
+            };
+            if relation.kind == flat::InstanceKind::Class {
+                graph.bodies.entry(owner).or_default().push(instance);
+            }
+            if let Some(declaration) = relation.declaration {
+                graph
+                    .members
+                    .entry((owner, declaration))
+                    .or_insert_with(|| Vec::with_capacity(1))
+                    .push(Member {
+                        instance,
+                        indices: relation.indices.clone(),
+                    });
             }
         }
-        Self {
-            occurrences,
-            members,
+        for members in graph.members.values_mut() {
+            members.sort_unstable_by(|a, b| a.indices.cmp(&b.indices));
         }
+        graph
     }
 
     pub(crate) fn is_empty(&self) -> bool {
-        self.occurrences.is_empty()
+        self.kinds.is_empty()
     }
 
     pub(crate) fn kind(&self, instance_id: InstanceId) -> Option<flat::InstanceKind> {
-        self.occurrences
-            .get(&instance_id)
-            .map(|occurrence| occurrence.kind)
+        self.kinds.get(&instance_id).copied()
     }
 
     /// The class occurrence whose members a path may select next.
@@ -92,18 +106,12 @@ impl OccurrenceGraph {
     /// occurrence; a class-body occurrence is already the scope. A
     /// materialized leaf has no members.
     fn member_scope(&self, instance_id: InstanceId) -> Option<InstanceId> {
-        match self.occurrences.get(&instance_id)?.kind {
+        match self.kind(instance_id)? {
             flat::InstanceKind::Class => Some(instance_id),
-            flat::InstanceKind::Aggregate => {
-                let mut bodies = self
-                    .members
-                    .get(&instance_id)?
-                    .iter()
-                    .copied()
-                    .filter(|member| self.kind(*member) == Some(flat::InstanceKind::Class));
-                let body = bodies.next()?;
-                bodies.next().is_none().then_some(body)
-            }
+            flat::InstanceKind::Aggregate => match self.bodies.get(&instance_id)?.as_slice() {
+                [body] => Some(*body),
+                _ => None,
+            },
             flat::InstanceKind::Materialized => None,
         }
     }
@@ -147,22 +155,16 @@ impl OccurrenceGraph {
         let PathCursor::PendingIndices { scope, declaration } = cursor else {
             return None;
         };
-        let mut elements = self
-            .members
-            .get(&scope)?
-            .iter()
-            .filter_map(|&member| {
-                let occurrence = self.occurrences.get(&member)?;
-                (occurrence.declaration == Some(declaration))
-                    .then_some((occurrence.indices.as_ref(), PathCursor::At(member)))
-            })
-            .collect::<Vec<_>>();
-        elements.sort_unstable_by_key(|(indices, _)| *indices);
-        let shape =
-            CheckedExtents::from_dense_indices(elements.iter().map(|&(indices, _)| indices))?;
+        let elements = self.members.get(&(scope, declaration))?;
+        let shape = CheckedExtents::from_dense_indices(
+            elements.iter().map(|element| element.indices.as_ref()),
+        )?;
         Some((
             shape,
-            elements.into_iter().map(|(_, cursor)| cursor).collect(),
+            elements
+                .iter()
+                .map(|element| PathCursor::At(element.instance))
+                .collect(),
         ))
     }
 
@@ -193,47 +195,36 @@ impl OccurrenceGraph {
         if depth > MAX_INHERITED_SCOPE_DEPTH {
             return None;
         }
-        let members = self.members.get(&scope)?;
-        let declared: Vec<&Occurrence> = members
-            .iter()
-            .filter_map(|member| self.occurrences.get(member))
-            .filter(|occurrence| occurrence.declaration == Some(declaration))
-            .collect();
-        if declared.is_empty() {
+        let Some(members) = self.members.get(&(scope, declaration)) else {
             // MLS §7.1: an inherited member occurs under the base-class body,
             // so a lookup that found nothing here continues into the classes
             // this scope extends.
-            return members
+            return self
+                .bodies
+                .get(&scope)?
                 .iter()
                 .copied()
-                .filter(|member| self.kind(*member) == Some(flat::InstanceKind::Class))
                 .find_map(|base| self.select_in_scope(base, declaration, indices, depth + 1));
-        }
+        };
 
-        let mut exact = members
+        // Equal tuples are adjacent. A second match makes this element
+        // ambiguous even when the rest of the array is complete.
+        let first = members.partition_point(|member| member.indices.as_ref() < indices);
+        let mut exact = members[first..]
             .iter()
-            .copied()
-            .filter(|member| {
-                self.occurrences.get(member).is_some_and(|occurrence| {
-                    occurrence.declaration == Some(declaration) && *occurrence.indices == *indices
-                })
-            })
-            .fuse();
-        match (exact.next(), exact.next()) {
-            (Some(selected), None) => return Some(PathCursor::At(selected)),
-            // Two occurrences of one declaration share element indices: the
-            // path does not name a single occurrence.
-            (Some(_), Some(_)) => return None,
-            (None, _) => {}
+            .take_while(|member| member.indices.as_ref() == indices);
+        if let Some(member) = exact.next() {
+            return exact
+                .next()
+                .is_none()
+                .then_some(PathCursor::At(member.instance));
         }
 
         // No occurrence carries these indices. With none supplied this is an
         // array declaration whose element the enclosing `Index` node selects;
         // with indices supplied the element is out of range for this model.
-        (indices.is_empty()
-            && declared
-                .iter()
-                .all(|occurrence| !occurrence.indices.is_empty()))
-        .then_some(PathCursor::PendingIndices { scope, declaration })
+        indices
+            .is_empty()
+            .then_some(PathCursor::PendingIndices { scope, declaration })
     }
 }

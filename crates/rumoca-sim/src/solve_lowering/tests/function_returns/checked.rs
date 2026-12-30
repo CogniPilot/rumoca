@@ -94,10 +94,8 @@ fn guarded_return_round_trips_and_remains_computable() {
 }
 
 #[test]
-fn partial_return_definition_fails_at_the_function_owner() {
-    let error = compile_model(
-        "InvalidReturn",
-        r#"
+fn partial_return_checks_the_result_only_on_the_executed_path() {
+    const SOURCE: &str = r#"
 function partial_output
   input Real x;
   output Real y;
@@ -112,15 +110,28 @@ model InvalidReturn
 equation
   y = partial_output(1);
 end InvalidReturn;
-"#,
-        "invalid_return.mo",
-    )
-    .expect_err("return without a total output definition must fail closed");
-    let message = error.to_string();
+model ValidReturn
+  Real y = partial_output(-2);
+end ValidReturn;
+"#;
+    let compile = |name| {
+        compile_model(name, SOURCE, "partial_return.mo")
+            .expect("the conditional output carries an assigned-state check")
+    };
+    let error =
+        crate::simulate_dae_with_diagnostics(&compile("InvalidReturn").dae, &SimOptions::default())
+            .expect_err("the early exit never assigns y")
+            .to_string();
     assert!(
-        message.contains("function return") && message.contains("define every output"),
-        "the return owner should explain its missing definition: {message}"
+        error.contains("constant call of `partial_output`")
+            && error.contains("`y` is used without a value"),
+        "{error}"
     );
+    let result = simulate_dae(&compile("ValidReturn").dae, &SimOptions::default())
+        .expect("the continuation assigns y");
+    let y = result.names.iter().position(|name| name == "y").unwrap();
+    assert!(!result.data[y].is_empty());
+    assert!(result.data[y].iter().all(|&value| value == 2.0));
 }
 
 #[test]

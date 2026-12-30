@@ -2,39 +2,48 @@
 //! bracket arithmetic and location plan as every other executor.
 
 use rumoca_ir_solve::fmi::RootLocationPlan;
-use rumoca_phase_codegen::templates::builtin_target;
+use rumoca_phase_codegen::{render_flat_template_with_name, templates::builtin_target};
 
-fn event_runtime() -> &'static str {
-    builtin_target("rust-fixed-ode")
-        .and_then(|target| target.template_source("events.rs"))
-        .expect("rust-fixed-ode bundles its event runtime")
+fn runtime_source(file: &str) -> &'static str {
+    let source = builtin_target("rust-fixed-ode")
+        .and_then(|target| target.template_source(file))
+        .expect("rust-fixed-ode bundles its event runtime");
+    source
+        .strip_prefix("{% raw %}")
+        .and_then(|body| body.strip_suffix("{% endraw %}"))
+        .expect("a verbatim runtime partial")
 }
 
-/// The runtime carries `RootBracket` verbatim; only `open` is public there,
-/// because the generated module may be a crate root.
+/// The linked implementation alone has the unit-test module.
 #[test]
 fn the_event_runtime_carries_the_shared_root_bracket_verbatim() {
-    let shared = include_str!("../../../rumoca-ir-solve/src/fmi/root_location/bracket.rs");
-    let start = shared
-        .find("/// Which end of a bracket")
-        .expect("bracket.rs opens its items with BracketEnd");
-    let end = shared
-        .find("#[cfg(test)]")
-        .expect("bracket.rs ends its items before its tests");
-    let items = shared[start..end]
-        .trim_end()
-        .replace("    pub(super) fn open(", "    pub fn open(");
-    assert!(
-        event_runtime().contains(&items),
-        "events.rs must carry bracket.rs's items verbatim"
-    );
+    let source = include_str!("../../../rumoca-ir-solve/src/fmi/root_location/bracket.rs");
+    let (items, _) = source.split_once("\n#[cfg(test)]").unwrap();
+    assert_eq!(runtime_source("bracket.rs"), items);
+}
+
+/// Only the owning unit prints the Real helpers. Rendering the partial in
+/// isolation must yield exactly the linked helpers and Modelica arithmetic.
+#[test]
+fn the_location_partial_registers_its_extrema_with_the_rendering_unit() {
+    let rendered = render_flat_template_with_name(
+        &rumoca_ir_flat::Model::new(),
+        r#"{% set body %}{% include "rust-fixed-ode-location-kernels.jinja" %}{% endset %}{{ real_extremum_prelude("rust") }}
+{{ body }}"#,
+        "Probe",
+    )
+    .unwrap();
+    let (helpers, body) = rendered.split_once("\n\n").unwrap();
+    let (header, kernels) = body.split_once("\n\n").unwrap();
+    let linked = include_str!("../../../rumoca-ir-solve/src/fmi/root_location/kernels.rs");
+    assert_eq!(format!("{header}\n\n{helpers}\n\n{kernels}"), linked);
 }
 
 /// The runtime's location constants are the standard plan's.
 #[test]
 fn the_event_runtime_reads_the_standard_location_plan() {
     let plan = RootLocationPlan::STANDARD;
-    let runtime = event_runtime();
+    let runtime = runtime_source("events.rs");
     assert!(runtime.contains(&format!(
         "const MINMAX_SLACK: u32 = {};",
         plan.minmax_slack()

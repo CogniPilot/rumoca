@@ -9,7 +9,7 @@ fn modelica_exp(x: f64) -> f64 {
 
 #[inline]
 fn modelica_hypot(x: f64, y: f64) -> f64 {
-    super::kernels::array_hypotenuse(x, y).expect("valid norm operands")
+    super::kernels::array_hypotenuse(x, y)
 }
 
 macro_rules! operation {

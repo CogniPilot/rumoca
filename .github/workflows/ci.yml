@@ -2091,10 +2091,11 @@ jobs:
           do
             zstd --decompress --stdout "$archive" | nix-store --import
           done
-          "$BASH" .github/scripts/link-imported-nix-output.sh openmodelica-cli result-openmodelica
-          "$BASH" .github/scripts/link-imported-nix-output.sh msl-artifacts result-msl-artifacts
-          echo "$PWD/result-openmodelica/bin" >> "$GITHUB_PATH"
-          result-openmodelica/bin/omc --version
+          "$BASH" .github/scripts/link-imported-nix-output.sh openmodelica-cli target/nix-cache/openmodelica
+          "$BASH" .github/scripts/link-imported-nix-output.sh msl-artifacts target/nix-cache/msl-artifacts
+          echo "MSL_BIN=$PWD/target/nix-cache/msl-artifacts/bin" >> "$GITHUB_ENV"
+          echo "$PWD/target/nix-cache/openmodelica/bin" >> "$GITHUB_PATH"
+          target/nix-cache/openmodelica/bin/omc --version
 
       - name: Run MSL parity shard ${{ matrix.shard }}/${{ strategy.job-total }}
         run: |
@@ -2107,9 +2108,9 @@ jobs:
           cargo xtask verify msl-parity \
             --shard ${{ matrix.shard }}/${{ strategy.job-total }} \
             --promoted-asset target/msl/promoted/msl_quality_baseline.json \
-            --prebuilt-test-binary "$PWD/result-msl-artifacts/bin/msl_tests" \
-            --prebuilt-model-worker "$PWD/result-msl-artifacts/bin/rumoca-worker" \
-            --prebuilt-sim-worker "$PWD/result-msl-artifacts/bin/rumoca-sim-worker" \
+            --prebuilt-test-binary "$MSL_BIN/msl_tests" \
+            --prebuilt-model-worker "$MSL_BIN/rumoca-worker" \
+            --prebuilt-sim-worker "$MSL_BIN/rumoca-sim-worker" \
             --stage-parallelism 2 \
             --sim-parallelism 2 \
             --sim-worker-memory-mb 2048 \
@@ -2166,9 +2167,9 @@ jobs:
           # and the upload need the rest.
           cargo xtask verify msl-remeasure --results-dir target/msl/results --baseline target/msl/promoted/msl_quality_baseline.json "${tested_main[@]}" \
             --stop-starting-after "$(( MSL_JOB_STARTED + 45 * 60 ))" -- \
-            --prebuilt-test-binary "$PWD/result-msl-artifacts/bin/msl_tests" \
-            --prebuilt-model-worker "$PWD/result-msl-artifacts/bin/rumoca-worker" \
-            --prebuilt-sim-worker "$PWD/result-msl-artifacts/bin/rumoca-sim-worker" \
+            --prebuilt-test-binary "$MSL_BIN/msl_tests" \
+            --prebuilt-model-worker "$MSL_BIN/rumoca-worker" \
+            --prebuilt-sim-worker "$MSL_BIN/rumoca-sim-worker" \
             --stage-parallelism 1 \
             --sim-parallelism 1 \
             --sim-worker-memory-mb 2048 \
@@ -2180,9 +2181,9 @@ jobs:
               --refresh-parity \
               --omc-stop-starting-after "$(( MSL_JOB_STARTED + 55 * 60 ))" \
               --promoted-asset target/msl/promoted/msl_quality_baseline.json \
-              --prebuilt-test-binary "$PWD/result-msl-artifacts/bin/msl_tests" \
-              --prebuilt-model-worker "$PWD/result-msl-artifacts/bin/rumoca-worker" \
-              --prebuilt-sim-worker "$PWD/result-msl-artifacts/bin/rumoca-sim-worker" \
+              --prebuilt-test-binary "$MSL_BIN/msl_tests" \
+              --prebuilt-model-worker "$MSL_BIN/rumoca-worker" \
+              --prebuilt-sim-worker "$MSL_BIN/rumoca-sim-worker" \
               --stage-parallelism 2 \
               --sim-parallelism 2 \
               --sim-worker-memory-mb 2048 \
@@ -2582,6 +2583,7 @@ jobs:
           name: msl-compatibility-report
           path: |
             target/msl/results/msl_results.json
+            target/msl/results/msl_simulation_targets.json
             target/msl/results/omc_simulation_reference.json
             target/msl/results/sim_trace_comparison.json
             target/msl/results/msl_quality_current.json

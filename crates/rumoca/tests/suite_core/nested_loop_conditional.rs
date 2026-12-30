@@ -268,6 +268,14 @@ model ContinuedGate
 equation
   y = returnGate(stop, mask);
 end ContinuedGate;
+
+model MixedGate
+  input Boolean stop = false;
+  input Boolean mask[2] = {true, false};
+  output Real y;
+equation
+  y = returnGate(stop, mask);
+end MixedGate;
 "#;
 
 fn evaluate(model: &str, names: &[&str]) -> Vec<f64> {
@@ -366,4 +374,10 @@ fn every_branch_of_a_multibranch_selection_stays_frozen() {
 fn an_early_return_skips_and_a_continuation_keeps_the_nested_selection() {
     assert_eq!(evaluate("ReturnedGate", &["y"]), vec![0.0]);
     assert_eq!(evaluate("ContinuedGate", &["y"]), vec![-4.0]);
+}
+
+#[test]
+fn a_skipped_inner_loop_keeps_the_current_iteration_reset() {
+    // The first iteration contributes -2. The second resets s and skips the loop.
+    assert_eq!(evaluate("MixedGate", &["y"]), vec![-2.0]);
 }

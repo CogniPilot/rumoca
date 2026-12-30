@@ -398,23 +398,8 @@ impl<'dae> DaeView<'dae> {
 
     #[inline]
     pub fn expression(self, id: ExprId<'dae>) -> Option<ExpressionView<'dae>> {
-        let index = id.index() as usize;
-        Some(ExpressionView {
-            dae: self.dae,
-            node: self.dae.storage.expressions.nodes.get(index)?,
-            provenance: *self.dae.storage.expressions.provenance.get(index)?,
-            variability: *self.dae.storage.expressions.variability.get(index)?,
-            binder_domain: *self.dae.storage.expressions.binder_domains.get(index)?,
-            function_scope: *self.dae.storage.expressions.function_scopes.get(index)?,
-            value_type_id: ValueTypeId::from_raw(
-                *self.dae.storage.expressions.value_types.get(index)?,
-            ),
-            value_type: self
-                .dae
-                .storage
-                .value_types
-                .get(*self.dae.storage.expressions.value_types.get(index)? as usize)?,
-        })
+        ((id.index() as usize) < self.dae.storage.expressions.nodes.len())
+            .then_some(ExpressionView { dae: self.dae, id })
     }
 
     pub fn continuous_equation(self, index: usize) -> Option<ResidualEquationView<'dae>> {
@@ -955,9 +940,9 @@ impl<'dae> ExternalFunctionView<'dae> {
             .map(|binding| NativeBodyView { binding })
     }
 
-    /// A MAT reader whose declared external interface was checked at construction.
-    pub const fn mat_read(self) -> Option<rumoca_core::foreign_read::MatRead> {
-        self.entry.mat_read
+    /// Declaration evidence only. Execution requires an ordered file operation.
+    pub const fn mat_interface(self) -> Option<MatInterface> {
+        self.entry.mat_interface
     }
 
     /// Output bound by the MLS §12.9 `output = symbol(...)` return form.
@@ -1237,25 +1222,38 @@ impl<'dae> DomainView<'dae> {
     }
 }
 
+/// A checked row in one DAE's expression arena. Even a shorter lifetime
+/// cannot give its operands or type identity to another inspection.
+///
+/// ```compile_fail
+/// use rumoca_ir_dae::ExpressionView;
+/// fn rebrand<'a: 'b, 'b>(row: ExpressionView<'a>) -> ExpressionView<'b> {
+///     row
+/// }
+/// ```
 #[derive(Clone, Copy)]
 pub struct ExpressionView<'dae> {
     dae: &'dae Dae,
-    node: &'dae ExprNode,
-    provenance: DaeProvenance,
-    variability: ExpressionVariability,
-    binder_domain: Option<u32>,
-    function_scope: Option<u32>,
-    value_type_id: ValueTypeId<'dae>,
-    value_type: &'dae ValueType,
+    // Each insertion commits all columns together. Walks that only need the
+    // operation can leave the type, scope and source columns untouched.
+    id: ExprId<'dae>,
 }
 
 impl<'dae> ExpressionView<'dae> {
+    const fn index(self) -> usize {
+        self.id.index() as usize
+    }
+
+    fn node(self) -> &'dae ExprNode {
+        &self.dae.storage.expressions.nodes[self.index()]
+    }
+
     /// The source call and selected link that constructed a supplied derivative.
     pub fn call_derivative(self) -> Option<(ExprId<'dae>, FunctionDerivativeId<'dae>)> {
         let ExprNode::Call {
             derivative: Some((source, ordinal)),
             ..
-        } = self.node
+        } = self.node()
         else {
             return None;
         };
@@ -1270,18 +1268,22 @@ impl<'dae> ExpressionView<'dae> {
     }
 
     view_getters! {
-        const fn provenance -> DaeProvenance = |view| view.provenance;
-        const fn value_type -> &'dae ValueType = |view| view.value_type;
-        const fn value_type_id -> ValueTypeId<'dae> = |view| view.value_type_id;
-        const fn variability -> ExpressionVariability = |view| view.variability;
+        const fn provenance -> DaeProvenance =
+            |view| view.dae.storage.expressions.provenance[view.index()];
+        const fn value_type -> &'dae ValueType =
+            |view| &view.dae.storage.value_types[view.value_type_id().index() as usize];
+        const fn value_type_id -> ValueTypeId<'dae> =
+            |view| ValueTypeId::from_raw(view.dae.storage.expressions.value_types[view.index()]);
+        const fn variability -> ExpressionVariability =
+            |view| view.dae.storage.expressions.variability[view.index()];
         fn binder_domain -> Option<DomainId<'dae>> =
-            |view| view.binder_domain.map(DomainId::from_raw);
+            |view| view.dae.storage.expressions.binder_domains[view.index()].map(DomainId::from_raw);
         fn function_scope -> Option<FunctionId<'dae>> =
-            |view| view.function_scope.map(FunctionId::from_raw);
+            |view| view.dae.storage.expressions.function_scopes[view.index()].map(FunctionId::from_raw);
     }
 
     pub fn kind(self) -> ExpressionKind {
-        match self.node {
+        match self.node() {
             ExprNode::Literal(_) => ExpressionKind::Literal,
             ExprNode::Coordinate(_) => ExpressionKind::Coordinate,
             ExprNode::Unary { .. } => ExpressionKind::Unary,
@@ -1309,34 +1311,7 @@ impl<'dae> ExpressionView<'dae> {
 
     #[inline]
     pub fn operation(self) -> ExpressionOperation<'dae> {
-        match self.node {
-            ExprNode::Literal(_)
-            | ExprNode::Coordinate(_)
-            | ExprNode::Unary { .. }
-            | ExprNode::Binary { .. } => self.primitive_operation(),
-            ExprNode::Conditional { .. }
-            | ExprNode::Array { .. }
-            | ExprNode::Record { .. }
-            | ExprNode::Field { .. }
-            | ExprNode::PassAssigned { .. }
-            | ExprNode::AssignedParameter { .. }
-            | ExprNode::Range { .. }
-            | ExprNode::Comprehension { .. } => self.aggregate_operation(),
-            ExprNode::Index { .. }
-            | ExprNode::ArrayUpdate { .. }
-            | ExprNode::Builtin { .. }
-            | ExprNode::Call { .. }
-            | ExprNode::StringConversion { .. } => self.application_operation(),
-            ExprNode::ClockTransfer { .. } => self.application_operation(),
-            ExprNode::FunctionValue { .. }
-            | ExprNode::FunctionFoldParameter { .. }
-            | ExprNode::FunctionFoldOutput { .. }
-            | ExprNode::FunctionConditionalOutput { .. } => self.function_operation(),
-        }
-    }
-
-    fn primitive_operation(self) -> ExpressionOperation<'dae> {
-        match self.node {
+        match self.node() {
             ExprNode::Literal(value) => ExpressionOperation::Literal(value),
             ExprNode::Coordinate(coordinate) => {
                 ExpressionOperation::Coordinate(coordinate_view(*coordinate))
@@ -1350,12 +1325,29 @@ impl<'dae> ExpressionView<'dae> {
                 lhs: ExprId::from_raw(*lhs),
                 rhs: ExprId::from_raw(*rhs),
             },
-            _ => unreachable!("expression operation family is selected from its checked node"),
+            ExprNode::Conditional { .. }
+            | ExprNode::Array { .. }
+            | ExprNode::Record { .. }
+            | ExprNode::Field { .. }
+            | ExprNode::PassAssigned { .. }
+            | ExprNode::AssignedParameter { .. }
+            | ExprNode::Range { .. }
+            | ExprNode::Comprehension { .. } => self.aggregate_operation(),
+            ExprNode::Index { .. }
+            | ExprNode::ArrayUpdate { .. }
+            | ExprNode::Builtin { .. }
+            | ExprNode::Call { .. }
+            | ExprNode::StringConversion { .. }
+            | ExprNode::ClockTransfer { .. } => self.application_operation(),
+            ExprNode::FunctionValue { .. }
+            | ExprNode::FunctionFoldParameter { .. }
+            | ExprNode::FunctionFoldOutput { .. }
+            | ExprNode::FunctionConditionalOutput { .. } => self.function_operation(),
         }
     }
 
     fn aggregate_operation(self) -> ExpressionOperation<'dae> {
-        match self.node {
+        match self.node() {
             ExprNode::Conditional { operands } => {
                 ExpressionOperation::Conditional(self.expression_operands(*operands))
             }
@@ -1399,7 +1391,7 @@ impl<'dae> ExpressionView<'dae> {
     }
 
     fn application_operation(self) -> ExpressionOperation<'dae> {
-        match self.node {
+        match self.node() {
             ExprNode::Index { base, subscripts } => ExpressionOperation::Index {
                 base: ExprId::from_raw(*base),
                 subscripts: self.subscripts(*subscripts),
@@ -1466,7 +1458,7 @@ impl<'dae> ExpressionView<'dae> {
     }
 
     fn function_operation(self) -> ExpressionOperation<'dae> {
-        match self.node {
+        match self.node() {
             ExprNode::FunctionConditionalOutput {
                 function,
                 conditional,
@@ -1526,7 +1518,7 @@ impl<'dae> ExpressionView<'dae> {
     }
 
     pub fn variable_coordinate(self) -> Option<VariableId<'dae>> {
-        match self.node {
+        match self.node() {
             ExprNode::Coordinate(
                 Coordinate::Parameter(variable)
                 | Coordinate::Input(variable)

@@ -1536,6 +1536,14 @@ fn lower_event_actions<'dae>(
                     action_conditions,
                 )?;
             }
+            dae::EventActionOperation::Invoke { call } => {
+                let clock = condition_clock_owner(view, action.guard());
+                let memory =
+                    condition_memory(layout, action.trigger(), action.provenance().span())?;
+                layout
+                    .discrete_scalar_compiler(view, None)
+                    .schedule_event_call(clock, (action.trigger(), action.guard(), call, memory))?;
+            }
             dae::EventActionOperation::Reinitialize { state, value } => {
                 updates.push(EventUpdate {
                     trigger: action.trigger(),

@@ -20,7 +20,7 @@ fn header(omc_version: &str) -> MslQualityBaselineHeader {
         run_scope: "full".to_string(),
         git_commit: "fixture".to_string(),
         omc_version: omc_version.to_string(),
-        sim_target_models: 566,
+        sim_target_models: 600,
         omc_context_migration: None,
         metric_schema_migration: None,
         reference_boundary_migration: None,
@@ -28,9 +28,9 @@ fn header(omc_version: &str) -> MslQualityBaselineHeader {
         compiler_contract_migration: None,
         promoted_baseline_bridge: None,
         budget_metadata_correction: None,
-        simulatable_attempted: 566,
-        parse_models: 566,
-        flatten_models: 565,
+        simulatable_attempted: 600,
+        parse_models: 600,
+        flatten_models: 599,
         dae_models: 545,
         compiled_models: 545,
         solve_models: 446,
@@ -118,7 +118,7 @@ fn promoted_bridge() -> PromotedBaselineBridge {
         from_git_commit: "08fac54846fd73a3471bafc6609a0d34e74f9fe3".to_string(),
         from_sha256: "2b0a478b922583106342272bbf85411c539d50d9b9e0ca54c4dbb87621f05fe8".to_string(),
         to_quality_gate_version: 4,
-        sim_target_models: 566,
+        sim_target_models: 600,
         evidence_git_commits: [
             "a499eb8f15bf6af9d28f5a7011e82edfe73803b4",
             "3fc9a6cb9c60e1137eb6151f29cb87e9ad35064b",
@@ -135,7 +135,7 @@ fn compiler_contract_migration() -> CompilerContractMigrationHeader {
         from_contract: "permissive-dae-v1".to_string(),
         to_contract: "checked-dae-v1".to_string(),
         evidence_git_commit: "3fc9a6cb9c60e1137eb6151f29cb87e9ad35064b".to_string(),
-        sim_target_models: 566,
+        sim_target_models: 600,
     }
 }
 
@@ -143,7 +143,7 @@ fn migration(from: &str, to: &str) -> OmcContextMigration {
     OmcContextMigration {
         from_omc_version: from.to_string(),
         to_omc_version: to.to_string(),
-        sim_target_models: 566,
+        sim_target_models: 600,
     }
 }
 
@@ -170,7 +170,7 @@ fn partial_classification_migration() -> PartialClassificationMigration {
         to_quality_gate_version: 4,
         change: "source-static-partial-cohort-v1".to_string(),
         evidence_git_commit: "5394156facb1e5ff9f099f21c0e833c4870c506f".to_string(),
-        sim_target_models: 566,
+        sim_target_models: 600,
         partial_models_before: 11,
         partial_models_after: 13,
         affected_diagnostic_cohort: "failed-before-success-with-null-partial-classification"
@@ -488,7 +488,7 @@ fn changed_omc_context_requires_exact_migration_declaration() {
         .omc_context_migration
         .as_mut()
         .unwrap()
-        .sim_target_models = 565;
+        .sim_target_models = 599;
     assert!(choose_baseline(&promoted, &checked_in).is_err());
 }
 
@@ -506,7 +506,7 @@ fn migration_must_be_internally_consistent_without_promoted_baseline() {
         .omc_context_migration
         .as_mut()
         .unwrap()
-        .sim_target_models = 565;
+        .sim_target_models = 599;
     assert!(validate_context_migration(&baseline).is_err());
 }
 
@@ -521,7 +521,7 @@ fn baseline_header_rejects_missing_or_invalid_omc_version() {
             "quality_gate_version": 4,
             "run_scope": "full",
             "git_commit": "fixture",
-            "sim_target_models": 566
+            "sim_target_models": 600
         });
         if let Some(version) = version {
             baseline["omc_version"] = version;

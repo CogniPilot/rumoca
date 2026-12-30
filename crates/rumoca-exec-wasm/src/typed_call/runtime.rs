@@ -17,7 +17,7 @@ impl PreparedTypedCallWasm {
         table: &solve::SolvePureCallTable,
         site: &solve::SolvePureCallSite,
     ) -> Result<Self, crate::WasmCompileError> {
-        Self::prepare(table, site, link::AssertionMode::Standalone)
+        Self::prepare(table, site, link::AssertionMode::Standalone).map(|(call, _)| call)
     }
 
     pub fn compile_event_transaction(
@@ -26,21 +26,22 @@ impl PreparedTypedCallWasm {
     ) -> Result<Self, crate::WasmCompileError> {
         let site = program.site();
         Self::prepare(table, site, link::AssertionMode::Transaction(site.owner()))
+            .map(|(call, _)| call)
     }
 
-    fn prepare(
+    pub(super) fn prepare(
         table: &solve::SolvePureCallTable,
         site: &solve::SolvePureCallSite,
         mode: link::AssertionMode,
-    ) -> Result<Self, crate::WasmCompileError> {
+    ) -> Result<(Self, Option<observations::ObservationPlan>), crate::WasmCompileError> {
         Self::instantiate(|| {
             compile_entry(table, site, mode).map_err(crate::WasmCompileError::TypedAdmission)
         })
     }
 
     pub(super) fn instantiate(
-        build: impl FnOnce() -> Result<CompiledTypedCallWasm, crate::WasmCompileError>,
-    ) -> Result<Self, crate::WasmCompileError> {
+        build: impl FnOnce() -> Result<CompiledEntry, crate::WasmCompileError>,
+    ) -> Result<(Self, Option<observations::ObservationPlan>), crate::WasmCompileError> {
         #[cfg(not(any(all(target_arch = "wasm32", target_os = "unknown"), host_engine)))]
         {
             let _ = build;
@@ -50,13 +51,13 @@ impl PreparedTypedCallWasm {
         }
         #[cfg(any(all(target_arch = "wasm32", target_os = "unknown"), host_engine))]
         {
-            let artifact = build()?;
+            let (artifact, carrier) = build()?;
             #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
             let runtime =
                 crate::WasmKernelRuntime::new_named(artifact.module_bytes(), "eval_typed_call")?;
             #[cfg(host_engine)]
             let runtime = crate::host_typed_call_runtime::HostTypedCallRuntime::new(&artifact)?;
-            Ok(Self { artifact, runtime })
+            Ok((Self { artifact, runtime }, carrier))
         }
     }
 

@@ -146,6 +146,9 @@ fn event_action_view(entry: &EventActionEntry) -> EventActionView<'_> {
         EventActionKind::Print { message } => EventActionOperation::Print {
             message: ExprId::from_raw(message),
         },
+        EventActionKind::Invoke { call } => EventActionOperation::Invoke {
+            call: ExprId::from_raw(call),
+        },
         EventActionKind::Reinitialize { state, value } => EventActionOperation::Reinitialize {
             state: StateId::from_raw(state),
             value: ExprId::from_raw(value),

@@ -95,20 +95,19 @@ Failure classifications:
 | Tier | Cadence | Required evidence |
 |---|---|---|
 | 1 — focused + canary | Every capability change | Focused suites green, plus a canary delta in the working ledger |
-| 2 — cohort sweep | Every milestone, or nightly CI shards | One complete 566-model MSL/OMC sweep at a named commit |
+| 2 — cohort sweep | Every milestone, or nightly CI shards | One complete standalone MSL/OMC sweep at a named commit |
 
 | Rule | Owner/Where | Brief Justification |
 |---|---|---|
 | Verification MUST use `CARGO_BUILD_JOBS=4 RUST_TEST_THREADS=4 RAYON_NUM_THREADS=4` | local and agent workflows | Fixed concurrency budget |
-| A capability change is complete only with Tier 1 focused suites green | all capability work | Focused proof precedes every broader claim |
-| A capability change is complete only with its Tier 1 canary delta recorded in durable review evidence | PR / verification record | Deltas must outlive the session that produced them |
-| The canary target set is the fixed 20-model list in `infra/verification/msl-canary-20.json` | canary runs | A moving target set makes deltas meaningless |
-| Replacing a canary member MUST record the rationale and replacement in the same review evidence | PR / verification record | Keeps the fixed list auditable |
+| Capability changes require passing focused suites and a durable Tier 1 canary delta | PR / verification record | Reviewers need reproducible evidence |
+| Use the fixed 20 models in `infra/verification/msl-canary-20.json`. Document any replacement and rationale alongside the delta | canary runs | Stable membership preserves comparability |
 | Each non-simulation canary phase gets one 10-second attempt; `Sim` gets a 14-second parent watchdog around its 12-second solver budget | canary runs | One honest attempt per phase, no retry or default path |
 | A canary timeout, panic, unsupported operation, or non-finite result MUST be recorded as a failure | canary runs | Retries and fallbacks manufacture passes |
-| Tier 2 MUST cover the full 566-model set, either in one run or as CI shards merged by the fan-in job | CI / milestone | Cohort evidence without a serial CI long pole |
-| Tier 2 is the sole source of cohort parity claims | reports, PRs, specs | One cohort number, one origin |
-| A parity claim MUST come from the OMC trace comparator's agreement bands; `sim_ok` alone is completion, never parity | reports, PRs, specs | A trace nobody compared can be plausibly wrong |
+| Tier 2 MUST compile all root examples in one run or merged CI shards | CI / milestone | Preserve compiler coverage |
+| Before simulation, exclude only source-declared partials and reviewed components needing an enclosing model for the pinned MSL. Record names and reasons. Rumoca and OMC MUST use the same resulting roster | Tier 2 selection | Outcomes cannot influence selection |
+| Count every standalone example once, including failures and missing references | Tier 2 | Preserve the denominator |
+| Only Tier 2 OMC comparator bands establish cohort parity | reports, PRs, specs | Completion alone proves no agreement |
 | Initialization parity MUST use each trace's last row at the exact common start time; nearby positive-time rows remain trajectory behavior | trace comparator | Separates initialization from later events |
 | Trace production, lossless finite-value transport, publication, and malformed-evidence rejection MUST satisfy [SPEC_0050](SPEC_0050_TRACE_EVIDENCE_CATALOG.md) | trace producers/comparator | Detailed rows remain normative by reference |
 | The comparator's candidate set MUST be every `sim_ok` trace | `rumoca_model_is_trace_candidate` | Completion picks candidates; comparison decides parity |
@@ -127,16 +126,13 @@ Failure classifications:
 | Trace exceptions and the shrink-only soundness roster MUST satisfy [SPEC_0050](SPEC_0050_TRACE_EVIDENCE_CATALOG.md) | comparator, gate | If it compiles, it simulates correctly |
 | Every non-high result without such a boundary MUST be triaged as a refinement counterexample or harness defect | review evidence, issue/PR | Wrong traces falsify the claim |
 | A counterexample MUST yield a general semantic fix or typed profile rejection | compiler/runtime owners | Model exceptions cannot establish correctness |
-| Any actionable counterexample blocks merges, releases, and unrelated capability work until its count is zero | campaign planning, PR/release gates | False success outranks breadth |
-| The actionable counterexample count MUST be zero before compile-frontier or unrelated capability work resumes | campaign planning, review evidence | False success outranks breadth work |
+| Actionable counterexamples block merges, releases, compile-frontier work and unrelated capabilities until all are resolved | campaign planning, PR/release gates | Correctness takes priority |
 | Counterexample closure MUST be recorded per model as strict-high, typed refusal, or reasoned comparator exclusion | review evidence, issue/PR | Aggregates cannot close false success |
 | Every closed counterexample MUST retain a focused regression for the semantic defect, and the originating model MUST remain in the next complete Tier 2 comparison | focused suites, cohort sweep | A repaired proof obligation must not silently regress or disappear from evidence |
 | Tolerance changes, retries, and model-specific compiler/runtime branches MUST NOT close a counterexample | compiler/runtime owners | Exceptions in implementation cannot establish semantic correctness |
 | Pointwise-nonidentifiable traces and oracle-test limitations MUST be tallied separately as non-strict-high | comparator reports, review evidence | Separation manufactures neither proof nor falsification |
 | No validity check that reads simulation outcomes may run before the comparator stage | harness gate flow | A gate that aborts first destroys the measurement it judges |
-| Every quoted parity number MUST name the Tier 2 run and commit it came from | reports, PRs, specs | An unsourced number cannot be rechecked |
-| Parity numbers MUST NOT be quoted from a partial, single-shard, focused, or stale run | any claim | Partial snapshots are not cohort evidence |
-| A Tier 1 canary delta MUST NOT be reported as a cohort parity number | review evidence, PR text | Tier 1 is a tripwire, not a metric |
+| Every cohort parity claim MUST cite the current complete Tier 2 run and commit. Never quote partial, single-shard, focused, canary or stale results as cohort parity | reports, PRs, specs | Claims must be reproducible |
 
 ```bash
 # Tier 1 — fixed 20-model canary; the harness marks this snapshot partial.

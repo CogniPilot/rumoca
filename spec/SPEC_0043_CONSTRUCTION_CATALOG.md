@@ -65,13 +65,39 @@ valid LOC reductions.
 |---|---|---|---|
 | `dae-core-loc` | 11,000 | 23,000 | Retain checked conditional/tensor/loop-region, selected coordinate ownership, initialization parameter identity and MAT interface evidence. The `rumoca-ir-dae::model::external_functions` owner can consolidate native and MAT argument role and value-type lookup while preserving their separate extent checks. Retire downstream recovery during Solve Algorithm Block cutover. |
 | `dae-wire-loc` | 3,250 | 6,750 | Operation-shaped replay; consolidate correlation replay after construction coverage lands |
-| `dae-total-loc` | 14,250 | 29,500 | Both items above; total follows their sum |
+| `dae-total-loc` | 14,250 | 29,750 | Both items above. The total follows their sum |
 
 **Why:** the triggers were unenforced and all three were exceeded in silence.
 The gate makes exceedance loud without blocking a landing: any measured value is
 legal once its ledger row records it, and only crossing a 250-line step forces
 the row to be rewritten. Measured, checked, and stated as an acceptance contract
 in `crates/rumoca/tests/suite_gates/dae_loc_trigger_test.rs`.
+
+**2026-12-30 discarded call review**
+
+Relative to `db908db12`, core grew by 47 lines to 22,962 and wire by
+seven to 6,667, totaling 29,629. All three rounded ceilings hold.
+`events` checks the original call occurrence, its provenance and its
+activation. The view and schema 65 replay that expression identity through
+the same constructor. The existing call owns the arguments and result
+types. No receiver, second argument list or new file operation is needed.
+
+**2026-12-30 MAT interface review (#1169)**
+
+The §1a count rose from 29,476 at `19543773b` to 29,575. Core grew
+from 22,816 to 22,915 lines. Wire stayed at 6,660. Only the combined
+count crossed a rounding boundary.
+
+`model::external_functions` grew from 670 to 768 lines including its
+new MAT module. Both binders now share the checked declaration header.
+One interface field replaces the reader field. The reader checks ordered
+input and output roles. The writer additionally proves the Boolean return,
+parameter identities and both matrix extents. Wire replay derives those
+facts from the declaration. They grant no file access.
+
+`model.rs` adds one re-export. The crate root and view retain their
+previous sizes. Consolidating operand type lookup remains with the
+external function owner in the core ledger.
 
 **2026-12-28 model selection and table review (#1142)**
 

@@ -281,10 +281,18 @@ pub(super) fn lower_algorithm_function_call<'dae>(
         .map(|argument| lower_algorithm_expression(construction, context, argument))
         .collect::<Result<Vec<_>, _>>()?;
     let provenance = dae::DaeProvenance::source(call.span)?;
+    if matches!(call.plan, ModelEventFunctionCallPlan::Invoke) {
+        let occurrence = construction
+            .expressions(|expressions| expressions.at(provenance).call(function, 0, arguments))?;
+        construction.events(|events| {
+            events.invoke(guard.trigger, guard.condition, occurrence, provenance)
+        })?;
+        return Ok(Vec::new());
+    }
     let mut updates = Vec::new();
     let selected = call
         .plan
-        .outputs
+        .outputs()
         .iter()
         .enumerate()
         .filter_map(|(ordinal, plan)| plan.as_ref().map(|plan| (ordinal, plan)))
@@ -434,7 +442,7 @@ pub(super) fn lower_algorithm_tensor_loop<'dae>(
     Ok(updates)
 }
 
-fn lower_algorithm_expression<'dae>(
+pub(super) fn lower_algorithm_expression<'dae>(
     construction: &mut dae::DaeConstruction<'dae>,
     context: AlgorithmStatementContext<'_, '_, 'dae>,
     expression: &Expression,
@@ -465,7 +473,7 @@ pub(super) fn own_clocked_algorithm_targets<'dae>(
                         construction,
                         coordinates,
                         clock,
-                        &plan.outputs,
+                        plan.outputs(),
                         *span,
                     )?;
                     continue;
@@ -483,14 +491,13 @@ pub(super) fn own_clocked_algorithm_targets<'dae>(
                     own_clocked_coordinate(construction, clock, coordinates[&target], *span)?;
                 }
             }
-            rumoca_core::Statement::FunctionCall { outputs, span, .. } => {
+            rumoca_core::Statement::FunctionCall { span, .. } => {
                 let plan = &function_calls[span];
-                debug_assert_eq!(outputs.len(), plan.outputs.len());
                 own_clocked_function_outputs(
                     construction,
                     coordinates,
                     clock,
-                    &plan.outputs,
+                    plan.outputs(),
                     *span,
                 )?;
             }

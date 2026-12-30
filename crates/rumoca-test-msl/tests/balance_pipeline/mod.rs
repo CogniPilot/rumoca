@@ -468,7 +468,7 @@ struct MslSummary {
     /// Total per-model wall/system time including process overhead.
     #[serde(default)]
     total_sim_wall_seconds: f64,
-    /// Standalone root MSL example models selected as simulation targets.
+    /// Ordered standalone examples shared by the simulation and OMC stages.
     #[serde(default)]
     sim_target_models: Vec<String>,
     /// Models whose Solve lowering emitted a tensor-preservation report.
@@ -898,6 +898,7 @@ pub(crate) fn phase_error_result(
         error_code.or_else(|| derived_phase_unsupported_feature_code(&name, error.as_deref()));
     MslModelResult {
         model_name: name,
+        compile_shard: None,
         phase_reached: phase_reached.to_string(),
         error,
         error_code,
@@ -1065,6 +1066,7 @@ fn summarize_dae_success_fields(
     let balance_for_report = scalar_equations_for_report - scalar_unknowns_for_report;
     MslModelResult {
         model_name: name,
+        compile_shard: None,
         phase_reached: "Success".to_string(),
         error: None,
         error_code: None,

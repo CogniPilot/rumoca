@@ -86,6 +86,50 @@ fn external_c_include_does_not_change_the_diagnostic_category() {
 }
 
 #[test]
+fn discarded_event_call_retains_the_foreign_call_site() {
+    check_foreign_call(
+        "impure",
+        "external \"C\" y = sin(x);",
+        r#"function report
+  input Real t;
+  output Real value;
+algorithm
+  value := f(t);
+end report;
+Real x(start=0, fixed=true);
+equation
+  der(x) = 1;
+algorithm
+  when sample(0, 0.5) then
+    report(x);
+  end when;"#,
+        "f(t)",
+    );
+}
+
+#[test]
+fn a_text_argument_with_no_numeric_slot_still_checks_its_foreign_call() {
+    check_foreign_call(
+        "impure",
+        "external \"C\" y = sin(x);",
+        r#"function report
+  input String text;
+  output Boolean accepted;
+algorithm
+  accepted := true;
+end report;
+Real x(start=0, fixed=true);
+equation
+  der(x) = 1;
+algorithm
+  when initial() then
+    report(String(f(x)));
+  end when;"#,
+        "f(x)",
+    );
+}
+
+#[test]
 fn nested_external_c_call_names_the_foreign_leaf_not_the_wrapper() {
     check_foreign_call(
         "pure",
@@ -93,6 +137,78 @@ fn nested_external_c_call_names_the_foreign_leaf_not_the_wrapper() {
         "function wrapper\n  input Real t;\n  output Real value;\nalgorithm\n  value := f(t);\nend wrapper;\nReal z;\nequation\n  z = wrapper(time);",
         "f(t)",
     );
+}
+
+#[test]
+fn record_projection_preserves_the_foreign_leaf_and_its_call_site() {
+    check_foreign_call(
+        "pure",
+        "external \"C\" y = sin(x);",
+        r#"record Cell
+    Real value;
+  end Cell;
+  function fetch
+    input Real t;
+    output Cell entry;
+  algorithm
+    entry.value := f(t);
+  end fetch;
+  Cell entry = fetch(time);
+  Real result = entry.value;"#,
+        "f(t)",
+    );
+}
+
+#[test]
+fn initial_residual_preserves_the_foreign_call_site() {
+    check_foreign_call(
+        "pure",
+        "external \"C\" y = sin(x);",
+        "Real x(fixed=false);\ninitial equation\n  x = f(0);\nequation\n  der(x) = 1;",
+        "f(0)",
+    );
+}
+
+#[test]
+fn only_the_checked_writer_requires_an_ordered_mat_write() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("event.mat");
+    for (axes, checked) in [([1, 2], true), ([2, 1], false)] {
+        let [row, col] = axes;
+        let source = format!(
+            r#"model Writer
+  impure function store
+    input String path;
+    input String key;
+    input Real data[:,:];
+    input Boolean more = false;
+    input String version = "4";
+    output Boolean ok;
+    external "C" ok = ModelicaIO_writeRealMatrix(path, key, data,
+      size(data,{row}), size(data,{col}), more, version);
+  end store;
+  output Boolean accepted;
+algorithm
+  when initial() then
+    accepted := store("{}", "data", [1.5,time,0.5;3.0,-1.0,1.0]);
+  end when;
+end Writer;"#,
+            path.to_string_lossy().replace('\\', "/")
+        );
+        let compiled = Compiler::new()
+            .model("Writer")
+            .compile_str(&source, "writer.mo")
+            .expect("the foreign declaration is valid Modelica");
+        let error = simulate_dae_with_diagnostics(&compiled.dae, &SimOptions::default())
+            .expect_err("declaring an interface cannot enable a file write");
+        assert_eq!(error.diagnostic_code(), "EL001", "{error}");
+        let message = error.to_string();
+        assert!(message.contains("ModelicaIO_writeRealMatrix"), "{message}");
+        assert_eq!(message.contains("ordered MAT write"), checked, "{message}");
+        let span = error.source_span().unwrap();
+        assert!(source[span.start.0..span.end.0].starts_with("store("));
+        assert!(!path.exists());
+    }
 }
 
 #[test]

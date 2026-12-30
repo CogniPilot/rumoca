@@ -15,7 +15,10 @@ pub mod ranking;
 pub mod snapshot;
 pub mod speed;
 pub mod stage_drops;
+pub mod standalone;
 
+#[cfg(test)]
+mod tests;
 pub use stage_drops::{ReviewedStageDrop, ReviewedStageDrops};
 
 use serde::{Deserialize, Serialize};
@@ -1235,6 +1238,3 @@ pub fn verdict(transitions: &BTreeMap<String, Transition>) -> Verdict {
     }
     verdict
 }
-
-#[cfg(test)]
-mod tests;

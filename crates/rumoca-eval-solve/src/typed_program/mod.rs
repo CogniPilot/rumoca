@@ -41,6 +41,7 @@ use number::{
     eval_binary_element, eval_binary_typed, eval_compare_typed, eval_convert_typed,
     eval_unary_typed,
 };
+pub(crate) use observation::eval_transaction;
 pub use observation::{
     AssertionInvocationEvaluation, AssertionReport, eval_assertion_invocation,
     render_retained_message,

@@ -16,6 +16,41 @@ pub(super) enum TypedCallInvocation<'dae> {
 }
 
 impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
+    /// Check the entire call graph before discarding the value. A registered
+    /// pure body can only report assertions. Its arguments can raise their
+    /// own assertions even when the callee never reads the corresponding input.
+    pub(super) fn schedule_discarded_call(
+        &mut self,
+        call: dae::ExprId<'dae>,
+    ) -> Result<(), LowerError> {
+        let node = self.node(call);
+        let span = node.provenance().span();
+        let dae::ExpressionOperation::Call {
+            function,
+            arguments,
+            ..
+        } = node.operation()
+        else {
+            return Err(LowerError::contract("event invocation lost its call", span));
+        };
+        let registered = self
+            .layout
+            .pure_calls
+            .borrow_mut()
+            .register_root(self.view, call)
+            .map_err(|error| {
+                let source = error.source_span().unwrap_or(span);
+                error.into_lower_error(source)
+            })?;
+        self.layout
+            .pure_calls
+            .borrow_mut()
+            .check_omitted_inputs(self.view, arguments, span)?;
+        let invocation = TypedCallInvocation::Call { call, function };
+        self.pack_assertion_invocation_inputs(invocation, span)?;
+        self.schedule_typed_pure_call_assertions(invocation, &registered, span)
+    }
+
     pub(super) fn schedule_typed_pure_call_assertions(
         &self,
         invocation: TypedCallInvocation<'dae>,

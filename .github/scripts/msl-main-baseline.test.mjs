@@ -207,6 +207,21 @@ test('the parity run and its refresh cover the same complete set of stripes', ()
   assert.deepEqual(runs.map(match => match[1]), [stripe, stripe]);
 });
 
+test('imported tools stay under the build directory while shards record source provenance', () => {
+  const ci = fs.readFileSync(new URL('../workflows/ci.yml', import.meta.url), 'utf8');
+  const shards = job(ci, 'msl-shards');
+  const links = new Map([...shards.matchAll(/link-imported-nix-output\.sh (\S+) (\S+)/g)]
+    .map(([, name, link]) => [name, link]));
+  for (const name of ['openmodelica-cli', 'msl-artifacts']) {
+    assert.match(links.get(name), /^target\//, name);
+  }
+  assert.ok(shards.includes('$PWD/' + links.get('openmodelica-cli') + '/bin" >> "$GITHUB_PATH"'));
+  assert.ok(shards.includes('MSL_BIN=$PWD/' + links.get('msl-artifacts') + '/bin" >> "$GITHUB_ENV"'));
+  const binaries = [...shards.matchAll(/--prebuilt-\S+ "([^"]+)"/g)].map(match => match[1]);
+  assert.deepEqual(binaries, Array(3).fill(['$MSL_BIN/msl_tests', '$MSL_BIN/rumoca-worker',
+    '$MSL_BIN/rumoca-sim-worker']).flat());
+});
+
 test('each shard re-measures on its own runner from the one lookup', () => {
   const ci = fs.readFileSync(new URL('../workflows/ci.yml', import.meta.url), 'utf8');
   const shards = job(ci, 'msl-shards');
@@ -739,4 +754,30 @@ test('the exact download refuses another run, source, name, expiry or digest', a
   }
   await assert.rejects(downloadMainArtifact({ github: artifactApi([]), repo, dir: os.tmpdir(),
     binding: { sha: MAIN, runId: 7, artifactId: 'latest' } }), /invalid main artifact ID/);
+});
+
+test('standalone transition keeps compiler checks and compares the exact simulation roster', () => {
+  const partial = { ...row('Template', null), is_partial: true, ic_status: null };
+  const main = snapshot(MAIN, [partial, row('Example')]);
+  main.results.sim_target_models = ['Template', 'Example'];
+  const current = structuredClone(main);
+  current.quality.standalone_exclusions = { Template: { reason: 'partial' } };
+  current.quality.sim_target_models = 1;
+  current.results.sim_target_models = ['Example'];
+  current.results.model_results[0].ir_solve_seconds = null;
+  const result = compareModels(main, current);
+  assert.deepEqual(result.losses, []);
+  assert.deepEqual(result.counts['IR-Solve'], { main: 1, current: 1 });
+  assert.deepEqual(result.counts.Compiled, { main: 2, current: 2 });
+  const broken = structuredClone(current);
+  broken.results.model_results[0].phase_reached = 'ToDae';
+  assert.ok(compareModels(main, broken).losses.some(loss => loss.model === 'Template' && loss.stage === 'Compiled'));
+  const swapped = structuredClone(current);
+  swapped.results.sim_target_models = ['Template'];
+  assert.throws(() => compareModels(main, swapped), /incorrect simulation roster/);
+  const fake = structuredClone(current);
+  fake.quality.standalone_exclusions.Example = { reason: 'partial' };
+  assert.throws(() => compareModels(main, fake), /incorrect standalone exclusions/);
+  current.results.model_results[1].sim_status = 'sim_solver_fail';
+  assert.ok(compareModels(main, current).losses.some(loss => loss.model === 'Example' && loss.stage === 'Simulated'));
 });

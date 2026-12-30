@@ -1,6 +1,11 @@
 //! Reusable column-major storage for Rumoca.LinearAlgebra.ColumnLU.
 
-use super::{DenseMatrix, arrays};
+// SPEC_0021: Exception - preserve the generated column operations and their grouping.
+#[allow(clippy::excessive_nesting, clippy::assign_op_pattern, clippy::double_parens)]
+#[rustfmt::skip]
+pub(super) mod kernels;
+
+use super::DenseMatrix;
 
 /// An unsuccessful refactor keeps its buffers but invalidates the previous solve.
 #[derive(Clone, Debug)]
@@ -44,7 +49,7 @@ impl DenseLu {
     }
 
     fn factor(&mut self) -> bool {
-        self.accepted = arrays::array_factor(
+        self.accepted = kernels::array_factor(
             self.factors.nrows(),
             self.factors.as_mut_slice(),
             &mut self.pivots,
@@ -63,7 +68,7 @@ impl DenseLu {
 
     pub fn solve_mut(&self, rhs: &mut [f64]) -> bool {
         self.accepted
-            && arrays::array_solve(
+            && kernels::array_solve(
                 self.factors.nrows(),
                 self.factors.as_slice(),
                 &self.pivots,

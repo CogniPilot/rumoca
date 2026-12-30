@@ -3,7 +3,7 @@
 //! The ratchet judges a run by what happened to each model, not by aggregate
 //! counts: an aggregate cannot tell a model that got worse from one that newly
 //! compiles and then fails, or from one that is newly scored. So a snapshot
-//! records, for every sim target, the furthest stage it reached, how its trace
+//! records, for every compiler target, the furthest stage it reached, how its trace
 //! was judged (a band, or why it was not scored), how many channels were
 //! compared, whether it is certified or on the unexcepted roster, and each
 //! watchdog stage's elapsed time. The ratchet compares these per model against
@@ -96,7 +96,7 @@ fn timeout_phase_of(result: &MslModelResult) -> Result<Option<String>, String> {
         })
 }
 
-/// The state of every sim target, keyed by model name in target order.
+/// The state of each compiler target, with trace data for simulation targets.
 pub(super) fn model_states(
     targets: &[String],
     results: &[MslModelResult],
@@ -210,8 +210,27 @@ pub(super) fn insert_model_states(
     (certified, roster): (&IndexSet<String>, &IndexSet<String>),
     masses: &BTreeMap<String, f64>,
 ) -> io::Result<()> {
+    let classes: Vec<_> = summary
+        .model_results
+        .iter()
+        .map(|result| result.model_name.clone())
+        .collect();
+    if root.get("run_scope").and_then(|scope| scope.as_str()) == Some(MSL_QUALITY_RUN_SCOPE_FULL) {
+        let targets = rumoca_msl_quality::standalone::select(
+            &summary.msl_version,
+            classes.iter().map(String::as_str),
+            &summary.partial_model_names,
+        )?;
+        targets.validate_targets(&summary.sim_target_models, true)?;
+        let row_names: Vec<_> = rows.iter().map(|row| row.model_name.clone()).collect();
+        targets.validate_targets(&row_names, true)?;
+        root.insert(
+            "standalone_exclusions".into(),
+            serde_json::to_value(targets.exclusions)?,
+        );
+    }
     let states = model_states(
-        &summary.sim_target_models,
+        &classes,
         &summary.model_results,
         rows,
         certified,

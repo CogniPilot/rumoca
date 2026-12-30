@@ -21,7 +21,9 @@ fn locate(
 ) -> (RootBracket, usize) {
     let reference = shape(low).into_iter().map(positive).collect::<Vec<_>>();
     let entered_at = |values: &[f64], index: usize| positive(values[index]) != reference[index];
-    let mut bracket = RootLocationPlan::STANDARD.open_bracket(low, high, tolerance);
+    let mut bracket = RootLocationPlan::STANDARD
+        .open_bracket(low, high, tolerance)
+        .expect("representable bracket budget");
     let mut at_low = shape(low);
     let mut at_high = shape(high);
     let mut follows = vec![true; at_high.len()];
@@ -233,7 +235,9 @@ fn an_earlier_step_is_located_before_a_later_smooth_crossing() {
 /// quarter of the chord's change; one holding an end value does not.
 #[test]
 fn a_held_end_value_does_not_follow_its_chord() {
-    let bracket = RootLocationPlan::STANDARD.open_bracket(0.0, 1.0, 1.0e-12);
+    let bracket = RootLocationPlan::STANDARD
+        .open_bracket(0.0, 1.0, 1.0e-12)
+        .expect("representable bracket budget");
     assert!(bracket.follows_chord(0.25, -1.0, 3.0, 0.0));
     assert!(bracket.follows_chord(0.25, -1.0, 3.0, -0.6));
     assert!(!bracket.follows_chord(0.25, -1.0, 3.0, -1.0));
@@ -283,9 +287,13 @@ fn simultaneous_changes_are_located_at_the_earliest_crossing() {
 /// between adjacent coordinates has no trial.
 #[test]
 fn the_bound_and_the_representable_limit() {
-    let bracket = RootLocationPlan::STANDARD.open_bracket(0.0, 1.0, 0.25);
+    let bracket = RootLocationPlan::STANDARD
+        .open_bracket(0.0, 1.0, 0.25)
+        .expect("representable bracket budget");
     assert_eq!(bracket.evaluation_bound(), 2 + 4);
-    let narrow = RootLocationPlan::STANDARD.open_bracket(1.0, 1.0 + f64::EPSILON, 1.0e-300);
+    let narrow = RootLocationPlan::STANDARD
+        .open_bracket(1.0, 1.0 + f64::EPSILON, 1.0e-300)
+        .expect("representable bracket budget");
     assert_eq!(narrow.trial(0.5), None);
     assert!(!narrow.is_located());
 }
@@ -294,7 +302,9 @@ fn the_bound_and_the_representable_limit() {
 /// give the midpoint fraction.
 #[test]
 fn a_degenerate_secant_gives_the_midpoint_fraction() {
-    let bracket = RootLocationPlan::STANDARD.open_bracket(0.0, 1.0, 1.0e-3);
+    let bracket = RootLocationPlan::STANDARD
+        .open_bracket(0.0, 1.0, 1.0e-3)
+        .expect("representable bracket budget");
     assert_eq!(bracket.crossing_fraction(f64::MAX, -f64::MAX), 0.5);
     assert_eq!(bracket.crossing_fraction(-1.0, 3.0), 0.25);
 }
@@ -303,7 +313,9 @@ fn a_degenerate_secant_gives_the_midpoint_fraction() {
 /// moves toward the other end.
 #[test]
 fn an_end_retained_twice_has_its_weight_halved() {
-    let mut bracket = RootLocationPlan::STANDARD.open_bracket(0.0, 1.0, 1.0e-6);
+    let mut bracket = RootLocationPlan::STANDARD
+        .open_bracket(0.0, 1.0, 1.0e-6)
+        .expect("representable bracket budget");
     bracket.narrow(0.9, true);
     assert_eq!(bracket.crossing_fraction(-1.0, 1.0), 0.5);
     bracket.narrow(0.8, true);
@@ -329,6 +341,8 @@ fn the_application_window_ends_one_tolerance_after_the_low_end() {
             "{name}"
         );
     }
-    let bracket = RootLocationPlan::STANDARD.open_bracket(0.0, 0.5, 1.0);
+    let bracket = RootLocationPlan::STANDARD
+        .open_bracket(0.0, 0.5, 1.0)
+        .expect("representable bracket budget");
     assert_eq!(bracket.application_window(0.75), 0.75);
 }

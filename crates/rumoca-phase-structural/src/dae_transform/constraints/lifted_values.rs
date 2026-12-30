@@ -1,5 +1,8 @@
 //! Independent source equations supporting an additive coordinate lift.
 
+#[cfg(test)]
+mod tests;
+
 use rumoca_ir_dae as dae;
 
 use super::super::equalities::{AdditiveOperands, additive_operands};
@@ -128,14 +131,41 @@ impl AdditiveValueFacts {
         });
     }
 
+    pub(super) fn search(&self) -> AdditiveValueSearch<'_> {
+        AdditiveValueSearch {
+            facts: self,
+            marks: Vec::new(),
+            touched: Vec::new(),
+        }
+    }
+}
+
+/// Storage shared by searches on one immutable source system. A new owner
+/// or lifted coordinate invalidates every mark from the previous question.
+pub(super) struct AdditiveValueSearch<'facts> {
+    facts: &'facts AdditiveValueFacts,
+    marks: Vec<Mark>,
+    touched: Vec<usize>,
+}
+
+/// A non-additive definition keeps its source expression. An additive one
+/// can proceed only with an independent proof of its exact operands.
+pub(super) enum LiftedDefinition {
+    Direct,
+    Additive(LiftedValueProof),
+}
+
+impl AdditiveValueSearch<'_> {
     pub(super) fn prove<'dae>(
-        &self,
+        &mut self,
         view: dae::DaeView<'dae>,
         owner: u32,
         lifted: u32,
         definition: dae::ExprId<'dae>,
-    ) -> Option<LiftedValueProof> {
-        let operands = additive_operands(view, definition)?;
+    ) -> Option<LiftedDefinition> {
+        let Some(operands) = additive_operands(view, definition) else {
+            return Some(LiftedDefinition::Direct);
+        };
         self.prove_in(
             &ViewModel(view),
             owner,
@@ -143,12 +173,13 @@ impl AdditiveValueFacts {
             definition.index(),
             &operands,
         )
+        .map(LiftedDefinition::Additive)
     }
 
     /// [`Self::prove`] over any [`ValueModel`]; `definition` is the source
     /// expression whose additive `operands` define the lifted value.
     fn prove_in(
-        &self,
+        &mut self,
         model: &impl ValueModel,
         owner: u32,
         lifted: u32,
@@ -165,7 +196,7 @@ impl AdditiveValueFacts {
 trait ValueModel {
     /// Whether `variable` is a state; `None` when it does not resolve.
     fn is_state(&self, variable: u32) -> Option<bool>;
-    /// Whether two source expressions have the same dimensions.
+    /// Equality of source dimensions, an equivalence relation.
     fn same_shape(&self, left: u32, right: u32) -> bool;
 }
 
@@ -189,24 +220,27 @@ impl ValueModel for ViewModel<'_> {
     }
 }
 
-/// `on_path` mark of the lifted variable, which no proof may use.
-const LIFTED: u32 = u32::MAX;
 /// "No cut": a failed search met no variable on the path above it.
 const NO_CUT: u32 = u32::MAX;
 
-/// What is known about a variable whose search failed.
+/// The status of one coordinate within a single lift proof.
 #[derive(Clone, Copy)]
-enum Failure {
-    /// Never searched, or its failure no longer holds.
+enum Mark {
     Unknown,
-    /// The search met no variable on the path: no derivation exists at all.
-    Everywhere,
+    OnPath(u32),
+    Proved(usize),
+    /// The lifted coordinate, an incompatible shape, or a failure without a cut.
+    Unavailable,
     /// The search was cut at path variables, the shallowest at `depth`.
     /// It fails again while no variable has been proved since (`epoch`) and
     /// the frame at `depth` is still the one it was cut at (`frame`): every
     /// cut it rests on is then still on the path, or itself failed in the
     /// same epoch.
-    Cut { epoch: u64, depth: u32, frame: u64 },
+    Cut {
+        epoch: u64,
+        depth: u32,
+        frame: u64,
+    },
 }
 
 /// Today's depth-first walk, which takes for each variable the first
@@ -225,8 +259,8 @@ struct ValueWalk<'facts, 'model, M> {
     facts: &'facts AdditiveValueFacts,
     model: &'model M,
     owner: u32,
-    /// The depth of each variable on the current path (0: not on it).
-    on_path: Vec<u32>,
+    marks: &'facts mut [Mark],
+    touched: &'facts mut Vec<usize>,
     /// A unique id for the frame at each depth; index 0 is unused.
     frames: Vec<u64>,
     next_frame: u64,
@@ -234,8 +268,6 @@ struct ValueWalk<'facts, 'model, M> {
     epoch: u64,
     /// The shallowest path depth the current frame's search was cut at.
     low: u32,
-    proved: Vec<Option<usize>>,
-    failed: Vec<Failure>,
     nodes: Vec<ValueNode>,
     #[cfg(test)]
     row_attempts: usize,
@@ -246,21 +278,30 @@ struct ValueWalk<'facts, 'model, M> {
 }
 
 impl<'facts, 'model, M: ValueModel> ValueWalk<'facts, 'model, M> {
-    fn new(facts: &'facts AdditiveValueFacts, model: &'model M, owner: u32, lifted: u32) -> Self {
-        let count = facts.coordinates.len();
-        let mut on_path = vec![0; count];
-        on_path[lifted as usize] = LIFTED;
+    fn new(
+        search: &'facts mut AdditiveValueSearch<'_>,
+        model: &'model M,
+        owner: u32,
+        lifted: u32,
+    ) -> Self {
+        for index in search.touched.drain(..) {
+            search.marks[index] = Mark::Unknown;
+        }
+        search
+            .marks
+            .resize(search.facts.coordinates.len(), Mark::Unknown);
+        search.marks[lifted as usize] = Mark::Unavailable;
+        search.touched.push(lifted as usize);
         Self {
-            facts,
+            facts: search.facts,
             model,
             owner,
-            on_path,
+            marks: &mut search.marks,
+            touched: &mut search.touched,
             frames: vec![0],
             next_frame: 0,
             epoch: 0,
             low: NO_CUT,
-            proved: vec![None; count],
-            failed: vec![Failure::Unknown; count],
             nodes: Vec::new(),
             #[cfg(test)]
             row_attempts: 0,
@@ -275,21 +316,16 @@ impl<'facts, 'model, M: ValueModel> ValueWalk<'facts, 'model, M> {
         index
     }
 
-    fn variable(&mut self, variable: u32) -> Option<usize> {
+    fn variable(&mut self, source: u32, variable: u32) -> Option<usize> {
         let index = variable as usize;
-        match self.on_path[index] {
-            0 => {}
-            LIFTED => return None,
-            depth => {
+        let coordinate = self.facts.coordinates[index]?;
+        match self.marks[index] {
+            Mark::Unavailable => return None,
+            Mark::Proved(proof) => return Some(proof),
+            Mark::OnPath(depth) => {
                 self.low = self.low.min(depth);
                 return None;
             }
-        }
-        if let Some(proved) = self.proved[index] {
-            return Some(proved);
-        }
-        match self.failed[index] {
-            Failure::Everywhere => return None,
             // One depth is enough although a failure may rest on several
             // cuts: if the frame at the shallowest cut is the same, so is
             // every frame above it, and each frame between it and this
@@ -297,7 +333,7 @@ impl<'facts, 'model, M: ValueModel> ValueWalk<'facts, 'model, M> {
             // epoch), resting on cuts above itself that again still stand.
             // The epoch alone keeps a stored failure true; the frame check
             // keeps the depth it hands on from naming another variable.
-            Failure::Cut {
+            Mark::Cut {
                 epoch,
                 depth,
                 frame,
@@ -307,21 +343,28 @@ impl<'facts, 'model, M: ValueModel> ValueWalk<'facts, 'model, M> {
                 self.low = self.low.min(depth);
                 return None;
             }
-            Failure::Cut { .. } | Failure::Unknown => {}
-        }
-        let coordinate = self.facts.coordinates[index]?;
-        if self.model.is_state(variable)? {
-            let proof = self.source(coordinate);
-            self.proved[index] = Some(proof);
-            return Some(proof);
+            Mark::Cut { .. } => {}
+            Mark::Unknown => {
+                self.touched.push(index);
+                self.marks[index] = Mark::Unavailable;
+                // Every sum is entered through a coordinate of its parent's
+                // shape. By induction the whole walk has the root shape.
+                if !self.model.same_shape(source, coordinate) {
+                    return None;
+                }
+                if self.model.is_state(variable)? {
+                    let proof = self.source(coordinate);
+                    self.marks[index] = Mark::Proved(proof);
+                    return Some(proof);
+                }
+            }
         }
         let depth = u32::try_from(self.frames.len()).expect("path depth fits u32");
         self.next_frame += 1;
         self.frames.push(self.next_frame);
-        self.on_path[index] = depth;
+        self.marks[index] = Mark::OnPath(depth);
         let outer = std::mem::replace(&mut self.low, NO_CUT);
         let proof = self.definition(variable, coordinate);
-        self.on_path[index] = 0;
         self.frames.pop();
         let cut = if self.low < depth { self.low } else { NO_CUT };
         self.low = outer;
@@ -329,15 +372,15 @@ impl<'facts, 'model, M: ValueModel> ValueWalk<'facts, 'model, M> {
             Some(proof) => {
                 // A proof never rests on the path: it is final, and it may
                 // turn any failure that met a cut into a success.
-                self.proved[index] = Some(proof);
+                self.marks[index] = Mark::Proved(proof);
                 self.epoch += 1;
             }
             None => {
                 self.low = self.low.min(cut);
-                self.failed[index] = if cut == NO_CUT || self.remember_every_failure {
-                    Failure::Everywhere
+                self.marks[index] = if cut == NO_CUT || self.remember_every_failure {
+                    Mark::Unavailable
                 } else {
-                    Failure::Cut {
+                    Mark::Cut {
                         epoch: self.epoch,
                         depth: cut,
                         frame: self.frames[cut as usize],
@@ -387,11 +430,7 @@ impl<'facts, 'model, M: ValueModel> ValueWalk<'facts, 'model, M> {
             if solved.is_some_and(|(target, _)| variable == target) {
                 continue;
             }
-            let coordinate = self.facts.coordinates[variable as usize]?;
-            if !self.model.same_shape(source, coordinate) {
-                return None;
-            }
-            terms.push((self.variable(variable)?, negated != flip));
+            terms.push((self.variable(source, variable)?, negated != flip));
         }
         for invariant in &operands.invariants {
             if !invariant.zero {
@@ -406,9 +445,6 @@ impl<'facts, 'model, M: ValueModel> ValueWalk<'facts, 'model, M> {
         Some(index)
     }
 }
-
-#[cfg(test)]
-mod tests;
 
 fn whole_coordinates(view: dae::DaeView<'_>) -> Vec<Option<u32>> {
     let mut coordinates = vec![None; view.variable_count()];

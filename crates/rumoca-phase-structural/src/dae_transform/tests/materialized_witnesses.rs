@@ -129,7 +129,7 @@ fn assert_root_order_independent(view: dae::DaeView<'_>) {
 
 /// `a[0] = x + x` and
 /// `a[k] = a[k-1] + a[k-1]`; returns the right-hand side of every definition.
-fn definition_chain() -> (dae::Dae, Vec<u32>) {
+pub(in crate::dae_transform) fn definition_chain() -> (dae::Dae, Vec<u32>) {
     chain(
         CHAIN,
         dae::BinaryOperator::Add,

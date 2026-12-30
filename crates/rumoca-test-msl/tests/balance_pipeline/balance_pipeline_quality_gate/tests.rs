@@ -3,6 +3,7 @@ use super::*;
 mod gate_hole;
 mod reference_boundary;
 use reference_boundary::v14_below_the_v15_boundary;
+mod parity_cache;
 mod phase_budgets;
 mod runtime_evidence;
 mod timing_margin;
@@ -725,14 +726,14 @@ fn ic_completion_note_appears_when_sim_count_also_drops() {
 #[test]
 fn current_sharded_ic_accounting_shape_keeps_the_completion_report_quiet() {
     let baseline = MslQualityBaseline {
-        sim_target_models: 566,
+        sim_target_models: 500,
         ic_ok: 239,
         sim_ok: 170,
-        sim_success_rate: 170.0 / 566.0,
+        sim_success_rate: 170.0 / 500.0,
         ..baseline_quality_template()
     };
     let gate_input = MslQualityGateInput {
-        sim_target_models: 566,
+        sim_target_models: 500,
         ic_ok: 227,
         sim_ok: 170,
         ..gate_input_with_sim_rate(170, 413)
@@ -868,8 +869,8 @@ fn cumulative_stage_gate_rejects_balanced_count_drop() {
 #[test]
 fn full_run_stage_gate_allows_one_model_solve_and_ic_jitter() {
     let baseline = MslQualityBaseline {
-        simulatable_attempted: 566,
-        parse_models: 566,
+        simulatable_attempted: 600,
+        parse_models: 600,
         flatten_models: 560,
         dae_models: 487,
         compiled_models: 487,
@@ -877,14 +878,14 @@ fn full_run_stage_gate_allows_one_model_solve_and_ic_jitter() {
         balanced_models: 390,
         balance_denominator: 487,
         initial_balanced_models: 230,
-        sim_target_models: 566,
+        sim_target_models: 500,
         ic_ok: 230,
         sim_ok: 156,
         ..baseline_quality_template()
     };
     let gate_input = MslQualityGateInput {
-        simulatable_attempted: 566,
-        parse_models: 566,
+        simulatable_attempted: 600,
+        parse_models: 600,
         flatten_models: 560,
         dae_models: 487,
         compiled_models: 487,
@@ -892,10 +893,10 @@ fn full_run_stage_gate_allows_one_model_solve_and_ic_jitter() {
         balanced_models: 390,
         balance_denominator: 487,
         initial_balanced_models: 230,
-        sim_target_models: 566,
+        sim_target_models: 500,
         ic_ok: 229,
         sim_ok: 156,
-        ..gate_input_with_sim_rate(156, 566)
+        ..gate_input_with_sim_rate(156, 500)
     };
 
     let reasons = msl_quality_regression_reasons(gate_input, &baseline, None);
@@ -908,16 +909,16 @@ fn full_run_stage_gate_allows_one_model_solve_and_ic_jitter() {
 #[test]
 fn full_run_stage_gate_allows_one_timed_out_compile() {
     let baseline = MslQualityBaseline {
-        simulatable_attempted: 566,
-        parse_models: 566,
+        simulatable_attempted: 600,
+        parse_models: 600,
         flatten_models: 545,
         dae_models: 545,
         compiled_models: 545,
         ..baseline_quality_template()
     };
     let gate_input = MslQualityGateInput {
-        simulatable_attempted: 566,
-        parse_models: 566,
+        simulatable_attempted: 600,
+        parse_models: 600,
         flatten_models: 544,
         dae_models: 544,
         compiled_models: 544,
@@ -935,16 +936,16 @@ fn full_run_stage_gate_allows_one_timed_out_compile() {
 #[test]
 fn full_run_stage_gate_rejects_two_lost_compiles() {
     let baseline = MslQualityBaseline {
-        simulatable_attempted: 566,
-        parse_models: 566,
+        simulatable_attempted: 600,
+        parse_models: 600,
         flatten_models: 545,
         dae_models: 545,
         compiled_models: 545,
         ..baseline_quality_template()
     };
     let gate_input = MslQualityGateInput {
-        simulatable_attempted: 566,
-        parse_models: 566,
+        simulatable_attempted: 600,
+        parse_models: 600,
         flatten_models: 543,
         dae_models: 543,
         compiled_models: 543,
@@ -1212,7 +1213,7 @@ fn runtime_ratio_gate_allows_observed_ci_runner_delta() {
         ..baseline_quality_template()
     };
     let parity = MslParityGateInput {
-        total_models: Some(566),
+        total_models: Some(500),
         omc_version: Some("OpenModelica 1.26.8".to_string()),
         runtime_context: None,
         runtime_ratio_stats: Some(runtime_ratio_stats(0.887_313_1, 0.887_313_1)),
@@ -1525,12 +1526,12 @@ fn trace_fixed_denominator_gate_accepts_current_ci_delta() {
         ..trace_accuracy_baseline()
     };
     let baseline = MslQualityBaseline {
-        sim_target_models: 566,
+        sim_target_models: 500,
         trace_accuracy_stats: Some(baseline_trace),
         ..baseline_quality_template()
     };
     let parity = MslParityGateInput {
-        total_models: Some(566),
+        total_models: Some(500),
         omc_version: Some("OpenModelica 1.26.1".to_string()),
         runtime_context: None,
         runtime_ratio_stats: None,
@@ -1615,8 +1616,6 @@ fn soundness_parity(trace: MslTraceAccuracyStatsBaseline) -> MslParityGateInput 
         omc_assertion_failures: Some(Vec::new()),
     }
 }
-
-mod parity_cache;
 
 /// `flatten_models` is a *cumulative pass* count: it must include exactly the
 /// models that got past flattening, derived from the pipeline phase order.
@@ -1783,13 +1782,16 @@ fn checked_quality_baseline_has_versioned_oracle_policy_migration_and_tensor_kpi
         .expect("checked baseline must document the checked-DAE contract cutover");
     assert_eq!(contract.from_contract, "permissive-dae-v1");
     assert_eq!(contract.to_contract, "checked-dae-v1");
-    assert_eq!(contract.sim_target_models, 566);
+    assert_eq!(
+        contract.sim_target_models,
+        partial_migration.sim_target_models
+    );
     assert_eq!(contract.stage_counts_before.compiled_models, 545);
     assert_eq!(contract.stage_counts_after.compiled_models, 228);
     assert_eq!(
         contract.phase_failure_counts_after.values().sum::<usize>()
             + contract.stage_counts_after.compiled_models,
-        566
+        contract.sim_target_models
     );
 }
 

@@ -1205,15 +1205,7 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
     ) -> Result<solve::Reg, LowerError> {
         if let Some((start, registered)) = self
             .emit_typed_pure_call(call, function, arguments, span)
-            .map_err(|error| {
-                LowerError::non_computable(
-                    format!(
-                        "typed record field {field} of `{}` could not be invoked: {error}",
-                        self.function_name_for_diagnostic(function)
-                    ),
-                    span,
-                )
-            })?
+            .map_err(|error| error.computation_context(self.field_context(function, field)))?
         {
             return self.pack_typed_call_record_field(
                 call,
@@ -1531,15 +1523,7 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
         let (field, scalar) = projection;
         if let Some((start, registered)) = self
             .emit_typed_pure_call(call, function, arguments, span)
-            .map_err(|error| {
-                LowerError::non_computable(
-                    format!(
-                        "typed record field {field} of `{}` could not be invoked: {error}",
-                        self.function_name_for_diagnostic(function)
-                    ),
-                    span,
-                )
-            })?
+            .map_err(|error| error.computation_context(self.field_context(function, field)))?
         {
             let offset = typed_call_record_field_scalar(
                 self.view,
@@ -1604,15 +1588,7 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
         };
         let lowered = lowered
             .and_then(|()| self.record_field(result, field, scalar, span))
-            .map_err(|error| {
-                LowerError::non_computable(
-                    format!(
-                        "record field {field} of `{}` could not be projected: {error}",
-                        self.function_name_for_diagnostic(function)
-                    ),
-                    span,
-                )
-            });
+            .map_err(|error| error.computation_context(self.field_context(function, field)));
         if owns_assertion {
             self.active_call_assertions.remove(&assertion);
         }
@@ -4137,6 +4113,13 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
         lowered
     }
 
+    fn field_context(&self, function: dae::FunctionId<'dae>, field: usize) -> String {
+        format!(
+            "lowering field {field} of `{}`",
+            self.function_name_for_diagnostic(function)
+        )
+    }
+
     fn function_name_for_diagnostic(&self, function: dae::FunctionId<'dae>) -> String {
         self.view
             .function(function)
@@ -4166,18 +4149,11 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
                 &registered,
                 span,
             )
-            .map_err(|error| match error {
-                // A refused feature already names its own construct and
-                // span; restating it as a specialization failure would
-                // move the diagnostic away from the source it rejects.
-                LowerError::Unsupported { .. } => error,
-                error => LowerError::non_computable(
-                    format!(
-                        "typed assertions for `{}` could not be specialized: {error}",
-                        self.function_name_for_diagnostic(function)
-                    ),
-                    span,
-                ),
+            .map_err(|error| {
+                error.computation_context(format_args!(
+                    "typed assertions for `{}` could not be specialized",
+                    self.function_name_for_diagnostic(function)
+                ))
             })?;
         }
         Ok(scheduled)
@@ -4399,7 +4375,7 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
         // leaf for it (see `lower_value_type_leaves`). Packing a start here
         // would make the call site one leaf wider than the owner it calls.
         // A text input occupies no leaf either (`is_text_value`).
-        if value.dimensions().contains(&0) || crate::lower::typed_functions::is_text_value(value) {
+        if crate::lower::typed_functions::omits_numeric_input(value) {
             return Ok(());
         }
         if !value.is_record() {
@@ -4436,9 +4412,7 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
                     span,
                 ));
             }
-            if field_value.dimensions().contains(&0)
-                || crate::lower::typed_functions::is_text_value(field_value)
-            {
+            if crate::lower::typed_functions::omits_numeric_input(field_value) {
                 continue;
             }
             if field_value.scalar_type() == dae::ScalarType::Integer
@@ -4560,15 +4534,12 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
             .function(function)
             .ok_or_else(|| LowerError::contract("function identity does not resolve", span))?;
         if let Some(external) = definition.external() {
-            return Err(LowerError::non_computable(
-                format!(
-                    "external {} function `{}` calls `{}`, which the Solve runtime cannot execute",
-                    external.language().as_str(),
-                    definition.name(),
-                    external.symbol()
-                ),
+            return Err(crate::CallLoweringError::unsupported_external(
+                definition.name(),
+                external,
                 span,
-            ));
+            )
+            .into_lower_error(span));
         }
         definition
             .result_values()

@@ -452,9 +452,10 @@ pub(super) fn lower_sample_event_operator<'dae>(
     provenance: dae::DaeProvenance,
 ) -> Result<dae::ExprId<'dae>, dae::DaeConstructionError> {
     let span = provenance.span();
-    let operands: Vec<&Expression> = arguments.iter().collect();
-    let Some(ExpressionEventPlan::SampleClock(schedule)) =
-        symbols.functions.expression_events.plan(span, &operands)
+    let Some(schedule) = symbols
+        .functions
+        .expression_events
+        .sample_schedule(span, arguments)
     else {
         return Err(dae::DaeConstructionError::InvalidExpressionForm { span });
     };

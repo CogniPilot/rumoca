@@ -110,6 +110,8 @@ pub enum DaeConstructionError {
     MissingHistoryOperatorCertificate { operator: &'static str, span: Span },
     #[error("function result projection does not match its issued call owner")]
     InvalidCallProjectionOwner { span: Span },
+    #[error("event invocation requires its own function call and a when trigger")]
+    InvalidEventInvocation { span: Span },
     #[error("dynamic quotient expression {expression} already has a runtime owner")]
     DuplicateRuntimeQuotientOwner { expression: u32, span: Span },
     #[error("runtime quotient replay stage `{stage}` violates the owner protocol")]
@@ -384,6 +386,7 @@ impl DaeConstructionError {
             | Self::MissingFunctionCallCertificate { span, .. }
             | Self::MissingHistoryOperatorCertificate { span, .. }
             | Self::InvalidCallProjectionOwner { span }
+            | Self::InvalidEventInvocation { span }
             | Self::DuplicateRuntimeQuotientOwner { span, .. }
             | Self::InvalidQuotientReplayStage { span, .. }
             | Self::UnconsumedQuotientReplay { span }

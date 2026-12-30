@@ -98,6 +98,103 @@ fn bistable_loop(simplified: &str) -> String {
     BISTABLE_LOOP.replace("SIMPLIFIED", simplified)
 }
 
+// The simplified upstream root is outside the domain of the downstream
+// nonlinear equation. Only the actual equations can establish a solution.
+fn pressure_loop(actual: f64) -> String {
+    format!(
+        r#"model PressureLoop
+  Real p(start = 1);
+  Real z(start = 1);
+equation
+  0 = homotopy(p - ({actual}), p + 2);
+  0 = z + z*z*z - sqrt(p);
+  assert(p > 0, "pressure must be positive");
+end PressureLoop;"#
+    )
+}
+
+#[test]
+fn undefined_simplified_point_still_solves_the_actual_loop()
+-> Result<(), Box<dyn std::error::Error>> {
+    let sim = simulate(&pressure_loop(4.0), "PressureLoop", 0.1)?;
+    assert_close(first(&sim, "p"), 4.0, 1e-6, "actual pressure");
+    assert_close(first(&sim, "z"), 1.0, 1e-6, "settled downstream root");
+    Ok(())
+}
+
+#[test]
+fn undefined_actual_point_still_reports_its_assertion() {
+    let error = simulate(&pressure_loop(-4.0), "PressureLoop", 0.1)
+        .expect_err("the actual equations still require positive pressure");
+    assert!(
+        error.to_string().contains("pressure must be positive"),
+        "{error}"
+    );
+}
+
+#[test]
+fn an_interior_start_reaches_the_actual_equilibrium() -> Result<(), Box<dyn std::error::Error>> {
+    // p is negative until lambda reaches 2/3. At lambda = 1 the
+    // derivative of z^3 vanishes at the start value, but an interior
+    // point above 2/3 has both a real residual and a regular Jacobian.
+    let source = r#"model Equilibrium
+  Real p(start = 1);
+  Real z(start = 0, fixed = false);
+initial equation
+  der(z) = 0;
+equation
+  0 = homotopy(p - 1, p + 2);
+  der(z) = sqrt(p) - homotopy(z^3, z);
+  assert(p > 0, "pressure must be positive");
+end Equilibrium;"#;
+    let sim = simulate(source, "Equilibrium", 0.1)?;
+    for name in ["p", "z"] {
+        assert_close(first(&sim, name), 1.0, 1e-6, name);
+        assert_close(last(&sim, name), 1.0, 1e-6, name);
+    }
+    Ok(())
+}
+
+// At the simplified endpoint the two algebraic rows have dependent
+// gradients in (a, z). The actual block is regular exactly when gain != 1.
+fn feedback_loop(gain: f64) -> String {
+    format!(
+        r#"model FeedbackLoop
+  parameter Real gain = {gain};
+  Real x(start = 0, fixed = false);
+  Real z(start = 0);
+  Real a(start = 0);
+initial equation
+  der(x) = 0;
+equation
+  der(x) = 2 - z;
+  a = z - x;
+  z = homotopy(actual = gain*a + 2*(1 - gain), simplified = a);
+end FeedbackLoop;"#
+    )
+}
+
+#[test]
+fn singular_simplified_sensitivity_still_solves_regular_actual_equations()
+-> Result<(), Box<dyn std::error::Error>> {
+    let sim = simulate(&feedback_loop(0.5), "FeedbackLoop", 0.1)?;
+    for (name, value) in [("x", 0.0), ("z", 2.0), ("a", 2.0)] {
+        assert_close(first(&sim, name), value, 1e-6, name);
+        assert_close(last(&sim, name), value, 1e-6, name);
+    }
+    Ok(())
+}
+
+#[test]
+fn singular_actual_sensitivity_still_fails_initialization() {
+    let error = simulate(&feedback_loop(1.0), "FeedbackLoop", 0.1)
+        .expect_err("the actual algebraic block also lacks a unique solution");
+    assert!(
+        error.to_string().contains("sensitivity matrix is singular"),
+        "{error}"
+    );
+}
+
 #[test]
 fn branch_selection_follows_the_simplified_operand() -> Result<(), Box<dyn std::error::Error>> {
     let sim = simulate(&bistable_loop("-15.0"), "BistableLoop", 0.1)?;

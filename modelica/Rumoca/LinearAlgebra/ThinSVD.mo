@@ -86,50 +86,61 @@ package ThinSVD "One-sided Jacobi decomposition with a separate rank policy for 
     end if;
   end sweepScale;
 
-  function blockEnds "Last column in each contiguous block with disjoint row support"
+  function columnSuccessors "Next column in the same component of the row support, or zero"
     input Real A[:,:];
-    output Integer last[size(A,2)];
+    output Integer next[size(A,2)];
   protected
     Integer n = size(A,2);
-    Integer start;
-    Integer finish;
+    Integer remaining = n;
+    Integer leader;
+    Integer root;
   algorithm
-    // No cut can separate the first and last nonzero entries in a row.
-    last := fill(0,n);
+    // Join all columns touching a row. Each parent is a smaller index,
+    // so even a full chain reaches the component minimum in at most n hops.
+    next := fill(0,n);
+    for j in 1:n loop
+      next[j] := j;
+    end for;
     for i in 1:size(A,1) loop
-      start := 0;
+      if remaining <= 1 then
+        break;
+      end if;
+      leader := 0;
       for j in 1:n loop
         if A[i,j] <> 0.0 then
-          start := j;
-          break;
+          root := j;
+          for hop in 1:n loop
+            if next[root] == root then
+              break;
+            end if;
+            next[root] := next[next[root]];
+            root := next[root];
+          end for;
+          if leader == 0 then
+            leader := root;
+          elseif leader <> root then
+            next[max(leader,root)] := min(leader,root);
+            leader := min(leader,root);
+            remaining := remaining - 1;
+          end if;
         end if;
       end for;
-      if start > 0 then
-        for j in n:-1:start loop
-          if A[i,j] <> 0.0 then
-            last[start] := max(last[start],j);
-            break;
-          end if;
-        end for;
-        if start == 1 and last[start] == n then
-          break;
-        end if;
-      end if;
     end for;
-    // Merge crossing intervals. Rotations inside a block can mix its rows
-    // but cannot introduce a row of any other block.
-    start := 1;
-    finish := 0;
+    // Parents precede their children. Flatten the forest in one forward
+    // pass, then prepend each member to its root's list in reverse order.
     for j in 1:n loop
-      finish := max(finish,last[j]);
-      if finish <= j then
-        for k in start:j loop
-          last[k] := j;
-        end for;
-        start := j+1;
+      next[j] := next[next[j]];
+    end for;
+    for j in n:-1:1 loop
+      root := next[j];
+      if root < j then
+        next[j] := if next[root] == root then 0 else next[root];
+        next[root] := j;
+      elseif root == j then
+        next[j] := 0;
       end if;
     end for;
-  end blockEnds;
+  end columnSuccessors;
 
 protected
   function orthogonalize "Sweep each independent block in column order until all pairs are orthogonal"
@@ -146,20 +157,27 @@ protected
     Integer n = size(A,2);
     Real angle[2];
     Real pair[2];
-    Integer last[size(A,2)];
+    Integer next[size(A,2)];
+    Integer q;
     Boolean changed;
   algorithm
     U := A;
     transformed := rows;
     s := squares;
-    last := blockEnds(U);
+    // Rotations can mix rows within a connected component only. Visiting
+    // its successors in order omits exactly disjoint pairs across components.
+    next := columnSuccessors(U);
     // During the sweeps s caches squared lengths. Only changed columns
     // need a fresh inner product. A sweep with no rotations proves convergence.
     accepted := false;
     for sweep in 1:64 loop
       changed := false;
       for p in 1:n loop
-        for q in p+1:min(n,last[p]) loop
+        q := next[p];
+        for pairIndex in p+1:n loop
+          if q == 0 then
+            break;
+          end if;
           angle := rotation(U[:,p],U[:,q],s[p],s[q],tolerance);
           if angle[2] <> 0 then
             for i in 1:m loop
@@ -176,6 +194,7 @@ protected
             s[q] := C.dotFrom(U[:,q],U[:,q],1);
             changed := true;
           end if;
+          q := next[q];
         end for;
       end for;
       if not changed then

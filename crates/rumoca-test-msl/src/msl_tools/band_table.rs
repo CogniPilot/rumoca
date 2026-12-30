@@ -78,6 +78,23 @@
 //! this module only records what that classifier decided, per model, alongside
 //! the reason every other cohort model was not classified at all.
 
+mod exclusions;
+mod soundness;
+#[cfg(test)]
+use exclusions::exclusions_from;
+use exclusions::tracked_exclusions;
+mod trace_exit;
+mod transitions;
+pub use soundness::{SimulationOutcomes, triage_package};
+pub use trace_exit::{TraceExitKind, TraceExitRecord};
+pub use transitions::{
+    BandChangedModel, BandTransitionCounts, BandTransitions, ChannelBandCounts,
+    ChannelsChangedModel, CoverageDroppedModel, EnteredModel, LeftModel, diff_band_tables,
+    ensure_diffable_pair,
+};
+
+#[cfg(test)]
+mod tests;
 use super::common::{git_worktree_content_digest, unix_timestamp_seconds, write_pretty_json};
 use crate::repo_root;
 use anyhow::{Context, Result, bail};
@@ -651,10 +668,8 @@ pub fn ensure_comparable(table: &BandTable) -> Result<()> {
 /// Hold the row set to the run's roster.
 ///
 /// This is the "one row per cohort target" rule, checkable from the table alone.
-/// Without it a table derived from comparator output with no `msl_results.json`
-/// — 57 rows for a 566-model cohort, with policy-exclusion rows invented for
-/// models the run never considered — satisfies every other check and reads as a
-/// cohort table.
+/// A comparator-only table could omit every unattempted target and invent
+/// rows for policy exclusions outside the run.
 fn ensure_rows_are_the_cohort(table: &BandTable) -> Result<()> {
     if table.cohort_roster_models == 0 {
         bail!(
@@ -976,7 +991,7 @@ fn reason_text(reason: &Value) -> String {
 
 /// The run's `sim_target_models`: the models this certification set out to
 /// simulate. This — not the comparator's `models` map — is the cohort.
-fn collect_cohort_roster(results: &Value) -> Result<BTreeSet<String>> {
+pub(super) fn collect_cohort_roster(results: &Value) -> Result<BTreeSet<String>> {
     let Some(targets) = results.get("sim_target_models").and_then(Value::as_array) else {
         bail!(
             "MSL results JSON is missing the `sim_target_models` roster; without it the table \
@@ -988,7 +1003,9 @@ fn collect_cohort_roster(results: &Value) -> Result<BTreeSet<String>> {
         let Some(name) = target.as_str() else {
             bail!("MSL results JSON has a non-string entry in `sim_target_models`");
         };
-        names.insert(name.to_string());
+        if !names.insert(name.to_string()) {
+            bail!("duplicate simulation target {name}");
+        }
     }
     Ok(names)
 }
@@ -1117,10 +1134,7 @@ fn add_sim_absences(
                 ExitReason::SimFailed,
                 sim_detail(attempt, status),
             ),
-            // No `sim_status` at all: the run never reached simulation for this
-            // cohort target. That is an exit reason, not an absence — on the
-            // 566-model sweep it is 467 of the 566 rows, every one of which the
-            // table used to leave out entirely.
+            // Keep a row even when compilation stopped before simulation.
             None => BandRow::absent(
                 model_name,
                 ExitReason::NotAttempted,
@@ -1702,21 +1716,3 @@ fn print_band_table_summary(results_dir: &Path, table: &BandTable, previous: Opt
         );
     }
 }
-
-mod exclusions;
-mod soundness;
-#[cfg(test)]
-use exclusions::exclusions_from;
-use exclusions::tracked_exclusions;
-mod trace_exit;
-mod transitions;
-pub use soundness::{SimulationOutcomes, triage_package};
-pub use trace_exit::{TraceExitKind, TraceExitRecord};
-pub use transitions::{
-    BandChangedModel, BandTransitionCounts, BandTransitions, ChannelBandCounts,
-    ChannelsChangedModel, CoverageDroppedModel, EnteredModel, LeftModel, diff_band_tables,
-    ensure_diffable_pair,
-};
-
-#[cfg(test)]
-mod tests;

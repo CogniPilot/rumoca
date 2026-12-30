@@ -2,7 +2,7 @@
 # Measured source: #556 head c99a1e07, CI run41498825730, artifact13172012120.
 # Tested merge: 5b789f66393bd80eacd5e2cbc8fad4421e266dfb.
 # Archive SHA256: 05cdd9a859951fb87c7aa58c373bf8c640720bb003d850b8789810a78b65bb7f
-# The literal and gathered rows are measured on the source they are committed with.
+# The literal, gathered and strided output fixtures use their accompanying source.
 # Columns: fixture<TAB>comma-separated report/source occurrence keys; - means none.
 fold-128	-
 fold-16	10:admission-probe:Typed/2/2:Fold:ordinary,32:definition:Typed/6/2:Fold:ordinary
@@ -26,16 +26,16 @@ row-1-128	-
 row-1-16	-
 row-1-17	-
 row-1-64	-
-row-2-128	1:definition:Row:StoreOutputRange:row-scalar-range
+row-2-128	-
 row-2-16	-
-row-2-17	1:definition:Row:StoreOutputRange:row-scalar-range
-row-2-64	1:definition:Row:StoreOutputRange:row-scalar-range
+row-2-17	-
+row-2-64	-
 row-contiguous-128	-
 row-contiguous-16	-
 row-contiguous-17	-
 row-contiguous-64	-
 row-external-call-table	0:definition:Row:PureCall:ordinary,1:definition:Row:StoreOutputRange:row-scalar-range
-row-strided-128	1:definition:Row:StoreOutputRange:row-scalar-range
+row-strided-128	-
 row-strided-16	-
-row-strided-17	1:definition:Row:StoreOutputRange:row-scalar-range
-row-strided-64	1:definition:Row:StoreOutputRange:row-scalar-range
+row-strided-17	-
+row-strided-64	-

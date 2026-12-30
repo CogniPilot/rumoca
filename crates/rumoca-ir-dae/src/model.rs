@@ -211,13 +211,15 @@ pub(crate) use construction_checks::{
 /// 62 preserves the target of a directed discrete Real when-assignment.
 /// 63 distinguishes logical operands from explicit conditional arms.
 /// 64 carries the complete native table inventory and its time coordinates.
-pub const DAE_SCHEMA_VERSION: u16 = 64;
+/// 65 appends a when action for a call whose results are discarded.
+pub const DAE_SCHEMA_VERSION: u16 = 65;
 
 pub use domains::Domains;
 pub(crate) use domains::insert_domain;
 use external_functions::build_external_body;
 pub use external_functions::{
     ExternalArgument, ExternalFunctionBody, ExternalLanguage, ExternalLinkage, FunctionPurity,
+    MatInterface,
 };
 pub(crate) use external_functions::{ExternalArgumentEntry, ExternalBodyEntry, NativeBodyBinding};
 use function_checks::*;

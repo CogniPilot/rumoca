@@ -164,7 +164,7 @@ impl ProgramMode {
         key: &PreparedKernelSource,
         calls: &SolvePureCallTable,
         program: &rumoca_ir_solve::EventTransactionProgram,
-    ) -> Result<rumoca_exec_wasm::PreparedTypedCallWasm, String> {
+    ) -> Result<rumoca_exec_wasm::PreparedEventTransactionWasm, String> {
         match self {
             Self::Capture(output) => {
                 let (entry, wire) = PrecompiledEventTransaction::capture(key, calls, program)

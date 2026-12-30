@@ -42,8 +42,7 @@ pub fn try_build_output_times(
         return Err(OutputTimelineError::InvalidInterval);
     }
 
-    let intervals =
-        time_grid::array_preceding_tick(t_end, t_start, dt).expect("scalar grid interval count");
+    let intervals = time_grid::array_preceding_tick(t_end, t_start, dt);
     if !intervals.is_finite() || intervals >= MAX_OUTPUT_TIME_COUNT as f64 {
         return Err(OutputTimelineError::TooManySamples);
     }
@@ -107,24 +106,19 @@ pub(crate) fn time_within_ulps(left: f64, right: f64, units: f64) -> bool {
     if !left.is_finite() || !right.is_finite() {
         return false;
     }
-    let spacing = |value: f64| {
-        time_grid::array_local_spacing(value.next_down(), value, value.next_up())
-            .expect("scalar spacing between adjacent floats")
-    };
+    let spacing =
+        |value: f64| time_grid::array_local_spacing(value.next_down(), value, value.next_up());
     time_grid::array_within_ulps(left, spacing(left), right, spacing(right), units)
-        .expect("scalar time resolution")
 }
 
 pub fn sample_time_match_with_tol(a: f64, b: f64) -> bool {
     time_grid::array_matches(a, b, rumoca_core::SCHEDULE_TIME_RELATIVE_TOLERANCE)
-        .expect("scalar schedule match")
 }
 
 pub(crate) fn sample_time_tolerance(a: f64, b: f64) -> f64 {
     // Keep the root locator's absolute allowance, bounded near zero so
     // matching cannot discard more than half the significand bits.
     time_grid::array_sample_tolerance(a, b, rumoca_core::SCHEDULE_TIME_RELATIVE_TOLERANCE)
-        .expect("scalar schedule tolerance")
 }
 
 #[derive(Debug, Clone)]
@@ -203,7 +197,7 @@ fn next_schedule_event_time(
     {
         return None;
     }
-    let mut tick = time_grid::array_preceding_tick(current_t, phase, period)?;
+    let mut tick = time_grid::array_preceding_tick(current_t, phase, period);
     for _ in 0..4 {
         let event_t = schedule_tick_time(schedule, tick);
         if event_time_in_window(event_t, current_t, target_t)
@@ -215,7 +209,7 @@ fn next_schedule_event_time(
             return None;
         }
         let tolerance = sample_time_tolerance(event_t, current_t);
-        let next_tick = time_grid::array_next_tick(current_t, phase, period, tick, tolerance)?;
+        let next_tick = time_grid::array_next_tick(current_t, phase, period, tick, tolerance);
         if !next_tick.is_finite() || next_tick <= tick {
             return None;
         }
@@ -276,7 +270,7 @@ pub(crate) fn periodic_tick_time_at(
     if !period.is_finite() || !phase.is_finite() || period <= 0.0 || !t.is_finite() {
         return None;
     }
-    let tick = time_grid::array_nearest_tick(t, phase, period)?;
+    let tick = time_grid::array_nearest_tick(t, phase, period);
     if !tick.is_finite() || tick < 0.0 {
         return None;
     }
@@ -346,7 +340,7 @@ pub fn event_left_probe_time(t_event: f64, tolerance: f64) -> f64 {
     }
     let adjacent = t_event.next_down();
     let resolution = event_boundary_probe_resolution(t_event, tolerance);
-    time_grid::array_left_probe(t_event, adjacent, resolution).expect("scalar event probe")
+    time_grid::array_left_probe(t_event, adjacent, resolution)
 }
 
 /// Return the representable coordinate immediately after an event instant.
@@ -378,7 +372,6 @@ const EVENT_BOUNDARY_PROBE_RELATIVE_RESOLUTION: f64 = 1.0e-9;
 
 fn event_boundary_probe_resolution(t_event: f64, tolerance: f64) -> f64 {
     time_grid::array_probe_resolution(t_event, tolerance, EVENT_BOUNDARY_PROBE_RELATIVE_RESOLUTION)
-        .expect("scalar probe resolution")
 }
 
 pub fn merge_output_times_with_event_observations(

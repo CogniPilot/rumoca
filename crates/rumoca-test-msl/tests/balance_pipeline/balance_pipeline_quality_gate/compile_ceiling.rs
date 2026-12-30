@@ -28,6 +28,7 @@ pub(super) fn compile_ceiling_reasons(summary: &MslSummary) -> io::Result<Vec<St
         .iter()
         .map(|result| CompileTiming {
             model_name: result.model_name.clone(),
+            compile_shard: result.compile_shard,
             phase_reached: result.phase_reached.clone(),
             compile_seconds: result.compile_seconds,
             sim_build_seconds: result.sim_build_seconds,

@@ -104,6 +104,30 @@ impl CompiledPureCallTable {
         input_cells: &mut Vec<u64>,
         output_cells: &mut Vec<u64>,
     ) -> Result<(), CompileError> {
+        Self::encode_payload(site, input, output, input_cells, output_cells)?;
+        self.jit.call_cells(site, input_cells, output_cells)?;
+        Self::decode_payload(site, output, output_cells)
+    }
+
+    /// Bind both the issued site and its native form before entering the solver.
+    pub fn prepare_event_transaction(
+        &self,
+        program: &rumoca_ir_solve::EventTransactionProgram,
+    ) -> Result<CompiledEventTransaction, CompileError> {
+        Ok(CompiledEventTransaction {
+            calls: self.clone(),
+            transaction: self.jit.bind_transaction(program)?,
+            cells: RefCell::default(),
+        })
+    }
+
+    fn encode_payload(
+        site: rumoca_eval_solve::PureCallInvocation<'_>,
+        input: &[f64],
+        output: &[f64],
+        input_cells: &mut Vec<u64>,
+        output_cells: &mut Vec<u64>,
+    ) -> Result<(), CompileError> {
         let input_count = site.inputs().iter().try_fold(0usize, |count, value_type| {
             count
                 .checked_add(value_type.scalar_count() as usize)
@@ -129,7 +153,14 @@ impl CompiledPureCallTable {
         }
         output_cells.clear();
         output_cells.resize(output_count, 0);
-        self.jit.call_cells(site, input_cells, output_cells)?;
+        Ok(())
+    }
+
+    fn decode_payload(
+        site: rumoca_eval_solve::PureCallInvocation<'_>,
+        output: &mut [f64],
+        output_cells: &[u64],
+    ) -> Result<(), CompileError> {
         let mut checked_offset = 0;
         for value in site.outputs() {
             let end = checked_offset + value.value_type().scalar_count() as usize;
@@ -431,6 +462,38 @@ pub fn compile_pure_call_table(
 ) -> Result<CompiledPureCallTable, CompileError> {
     emit::typed_program::CompiledPureCallTable::compile(table)
         .map(|jit| CompiledPureCallTable { jit: Rc::new(jit) })
+}
+
+/// A checked event owner with reusable private buffers.
+pub struct CompiledEventTransaction {
+    calls: CompiledPureCallTable,
+    transaction: emit::observation_carrier::Transaction,
+    cells: RefCell<(Vec<u64>, Vec<u64>)>,
+}
+
+impl CompiledEventTransaction {
+    /// A stop exposes only failed predicates.
+    pub fn call(
+        &self,
+        input: &[f64],
+        output: &mut [f64],
+    ) -> Result<rumoca_eval_solve::EventTransactionOutcome, CompileError> {
+        let site = rumoca_eval_solve::PureCallInvocation::Primal(self.transaction.site());
+        let mut cells = self.cells.borrow_mut();
+        let (arguments, results) = &mut *cells;
+        CompiledPureCallTable::encode_payload(site, input, output, arguments, results)?;
+        let outcome =
+            self.calls
+                .jit
+                .call_transaction_cells(&self.transaction, arguments, results)?;
+        if matches!(
+            outcome,
+            rumoca_eval_solve::EventTransactionOutcome::Returned(())
+        ) {
+            CompiledPureCallTable::decode_payload(site, output, results)?;
+        }
+        Ok(outcome)
+    }
 }
 
 /// One native function containing an ordered sequence of exact algebraic

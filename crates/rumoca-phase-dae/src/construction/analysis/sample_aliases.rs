@@ -105,18 +105,9 @@ fn alias_definition(
             function: BuiltinFunction::Sample,
             args,
             span,
-        } => {
-            let operands = args.iter().collect::<Vec<_>>();
-            match expression_events.plan(*span, &operands)? {
-                ExpressionEventPlan::SampleClock(schedule) => {
-                    Some(AliasDefinition::Schedule(schedule))
-                }
-                ExpressionEventPlan::StateRelation
-                | ExpressionEventPlan::TimeEvent(_)
-                | ExpressionEventPlan::DynamicTimeEvent(_)
-                | ExpressionEventPlan::IntegerStep => None,
-            }
-        }
+        } => expression_events
+            .sample_schedule(*span, args)
+            .map(AliasDefinition::Schedule),
         Expression::VarRef {
             name, subscripts, ..
         } if subscripts.is_empty() && is_scalar_boolean_discrete(flat, roles, name.var_name()) => {

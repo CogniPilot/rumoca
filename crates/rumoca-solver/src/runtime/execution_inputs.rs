@@ -105,29 +105,48 @@ impl ExecutionInputs {
         Self::prepare(&reads.y, &reads.p, reads.time, extent)
     }
 
-    /// Projection starts with all local unknowns zero. Reading those
-    /// constants along with the outside inputs gives the same key for
-    /// every incoming guess.
-    pub(super) fn for_block(
+    /// The affine origin supplies +0 for every block unknown, regardless
+    /// of the incoming guess. Only reads outside that set can vary.
+    pub(super) fn for_affine_origin(
         block: &solve::ScalarProgramBlock,
+        unknowns: &[usize],
         extent: &mut Extent,
     ) -> Option<Self> {
         if !block.success_can_be_reused() {
             return None;
         }
+        let programs = block
+            .programs()
+            .iter()
+            .zip(block.program_spans())
+            .map(|(row, &span)| (row.as_slice(), span));
+        Self::for_programs(programs, unknowns, extent)
+    }
+
+    /// Union the reads of one invocation. Locally supplied Y slots need
+    /// no incoming value, but must still fit the destination coordinate.
+    pub(super) fn for_programs<'a>(
+        programs: impl IntoIterator<Item = (&'a [solve::LinearOp], rumoca_core::Span)>,
+        local_y: &[usize],
+        extent: &mut Extent,
+    ) -> Option<Self> {
         // Merge all ranges once. Repeated unions would copy an
         // increasingly large prefix for a sparse block.
         let mut y = Vec::new();
         let mut p = Vec::new();
         let mut time = false;
-        for (program, &span) in block.programs().iter().zip(block.program_spans()) {
+        for (program, span) in programs {
             let reads = Reads::of(program, span)?;
             y.extend(reads.y.intervals());
             p.extend(reads.p.intervals());
             time |= reads.time;
         }
+        if let Some(&last) = local_y.iter().max() {
+            extent.y = extent.y.max(last.checked_add(1)?);
+        }
+        let local = solve::IndexIntervals::of(local_y.iter().copied());
         Self::prepare(
-            &solve::IndexIntervals::of_intervals(y),
+            &solve::IndexIntervals::of_intervals(y).difference(&local),
             &solve::IndexIntervals::of_intervals(p),
             time,
             extent,
@@ -145,6 +164,16 @@ impl ExecutionInputs {
             p: ReadRange::pack(p, &mut extent.p, &mut extent.packed)?,
             time,
         })
+    }
+
+    /// Replay the original values into a private coordinate of the same
+    /// extent. The invocation supplies its time separately.
+    pub(super) fn restore(&self, y: &mut [f64], p: &mut [f64], saved: &[f64]) {
+        for (target, reads) in [(y, &self.y), (p, &self.p)] {
+            for range in reads {
+                target[range.source.clone()].copy_from_slice(&saved[range.saved.clone()]);
+            }
+        }
     }
 
     /// Probe without replacing a successful snapshot. The first difference
@@ -180,7 +209,8 @@ impl ExecutionInputs {
 }
 
 /// Compare every bit of a stored range, including signed zeros and NaN payloads.
-fn same_range(target: &[f64], source: &[f64]) -> bool {
+#[inline]
+pub(super) fn same_range(target: &[f64], source: &[f64]) -> bool {
     debug_assert_eq!(target.len(), source.len());
     target
         .iter()

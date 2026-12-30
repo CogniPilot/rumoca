@@ -58,38 +58,38 @@ fn prepare_part(
     source: &solve::SolveEventMessagePart,
     backend: &dyn SolveExecutionBackend,
 ) -> Result<PartPrograms, EvalSolveError> {
+    let mut programs = BTreeMap::new();
+    for (kind, row) in part_programs(source) {
+        let label = format!("event_messages[{index}].parts[{part}].{kind:?}");
+        programs.insert(kind, compile_program(row, action.span, &label, backend)?);
+    }
+    Ok(programs)
+}
+
+/// The authored conversion programs, including all non-default formatting
+/// operands. Native compilation and event history need the same inventory.
+pub(super) fn part_programs(
+    source: &solve::SolveEventMessagePart,
+) -> impl Iterator<Item = (EventMessageProgramKind, &[solve::LinearOp])> {
     let solve::SolveEventMessagePart::Conversion { value, format, .. } = source else {
-        return Ok(BTreeMap::new());
+        return [None; 4].into_iter().flatten();
     };
     let solve::SolveStringConversionFormat::Options {
         minimum_length,
         left_justified,
         significant_digits,
     } = format;
-    let mut programs = BTreeMap::new();
-    for (kind, row) in [
-        (EventMessageProgramKind::Value, Some(value)),
-        (
-            EventMessageProgramKind::MinimumLength,
-            minimum_length.as_ref(),
-        ),
-        (
-            EventMessageProgramKind::LeftJustified,
-            left_justified.as_ref(),
-        ),
-        (
-            EventMessageProgramKind::SignificantDigits,
-            significant_digits.as_ref(),
-        ),
-    ] {
-        // Absent authored options use the language's formatting defaults.
-        let Some(row) = row else {
-            continue;
-        };
-        let label = format!("event_messages[{index}].parts[{part}].{kind:?}");
-        programs.insert(kind, compile_program(row, action.span, &label, backend)?);
-    }
-    Ok(programs)
+    use EventMessageProgramKind::*;
+    [
+        Some((Value, value.as_slice())),
+        minimum_length.as_deref().map(|row| (MinimumLength, row)),
+        left_justified.as_deref().map(|row| (LeftJustified, row)),
+        significant_digits
+            .as_deref()
+            .map(|row| (SignificantDigits, row)),
+    ]
+    .into_iter()
+    .flatten()
 }
 
 fn compile_program(

@@ -117,3 +117,27 @@ fn classification_rejects_duplicate_and_missing_results() {
         .expect_err("every selected declaration must produce a result");
     assert!(missing_error.contains("Root.Partial"), "{missing_error}");
 }
+
+#[test]
+fn standalone_selection_preserves_diagnostics_and_limits_only_eligible_models() {
+    let tree = classification_tree();
+    let names = vec!["Root.Partial".to_string(), "Root.Complete".to_string()];
+    let all = select_compile_models_for_run(&tree, names.clone(), true, None, None).unwrap();
+    assert_eq!(all.compile_names, names);
+    assert_eq!(all.sim_names, ["Root.Complete"]);
+    let limited = select_compile_models_for_run(&tree, names.clone(), true, Some(1), None).unwrap();
+    assert_eq!(limited.compile_names, ["Root.Complete"]);
+    assert_eq!(limited.sim_names, limited.compile_names);
+    assert_eq!(limited.classification.len(), 1);
+    let first =
+        select_compile_models_for_run(&tree, names.clone(), true, None, Some((1, 2))).unwrap();
+    let second = select_compile_models_for_run(&tree, names, true, None, Some((2, 2))).unwrap();
+    assert_eq!(first.compile_names, ["Root.Partial"]);
+    assert!(first.sim_names.is_empty());
+    assert_eq!(second.sim_names, all.sim_names);
+    assert_eq!(
+        first.classification.len() + second.classification.len(),
+        all.classification.len()
+    );
+    assert!(select_compile_models_for_run(&tree, vec![], true, None, None).is_err());
+}

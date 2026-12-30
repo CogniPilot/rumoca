@@ -84,6 +84,9 @@ pub use compiled_expressions::{
 use compiled_inventory::{CompiledExpressions, PreparedExpressions, require_prepared};
 use compiled_lifecycle::CompiledLifecycle;
 mod coupled_event;
+mod event_actions;
+use event_actions::EventMessages;
+pub(crate) use event_actions::EventObservation;
 mod discrete_rows;
 mod event_transactions;
 pub use event_transactions::EventTransactionExecution;
@@ -365,6 +368,7 @@ struct ScalarExecutionInventory {
     implicit_jacobian_v: DirectionalProgram,
     continuous_structural: solve::ContinuousStructuralArtifacts,
     initialization_structural: solve::InitializationStructuralArtifacts,
+    derivative_projection_covered_by_algebraic: bool,
     initial_scales_repeatable: bool,
     initial_coordinate_constraints: Vec<Option<usize>>,
     steady_state_projection: Option<SteadyStateProjection>,
@@ -404,6 +408,7 @@ struct ScalarExecutionInventory {
     observation_authority: solve_eval::EventObservationAuthority,
     root_condition_rows: PreparedScalarProgramBlock,
     event_action_conditions: PreparedScalarProgramBlock,
+    pass_messages: event_actions::PassMessages,
     active_actions: RefCell<ActiveActions>,
     parameter_assertion_receipts: Rc<RefCell<solve::ParameterAssertionReceipts>>,
     root_condition_plan: Option<RootConditionPlan>,
@@ -1110,6 +1115,22 @@ impl ScalarExecutionView<'_> {
         let solver_y = &mut scratch.solver_y;
         self.populate_solver_y_from_state(solver_y, state)?;
         self.eval_state_derivatives_at_solver_y(t, params, tol, max_iters, solver_y, out)
+    }
+
+    /// The caller supplies a complete algebraic settle at the derivative
+    /// tolerance, with the same state prefix and parameter history.
+    pub(crate) fn derivatives_after_algebraic_settle(
+        &self,
+        t: f64,
+        solver_y: &[f64],
+        params: &[f64],
+    ) -> Result<Option<Vec<f64>>, RuntimeSolveError> {
+        if !self.scalar.derivative_projection_covered_by_algebraic {
+            return Ok(None);
+        }
+        let mut derivative = zero_runtime_values(self.state_count, "state derivative output")?;
+        self.eval_derivative_rhs_from_solver_y(t, solver_y, params, &mut derivative)?;
+        Ok(Some(derivative))
     }
 
     pub fn eval_state_derivatives_with_guess(

@@ -6,7 +6,7 @@
 # Generated sources (under a generated/ folder) are not counted.
 # lines	path
 4087	crates/rumoca-eval-solve/src/lib.rs
-9179	crates/rumoca-exec-cranelift/src/emit.rs
+9080	crates/rumoca-exec-cranelift/src/emit.rs
 3078	crates/rumoca-ir-solve/src/lib.rs
 3262	crates/rumoca-ir-solve/src/linear_op.rs
 4389	crates/rumoca-ir-solve/src/structural_pattern.rs
@@ -14,6 +14,6 @@
 2225	crates/rumoca-phase-codegen/src/codegen/render_solve.rs
 2185	crates/rumoca-phase-dae/src/construction/tests/discrete.rs
 2372	crates/rumoca-phase-galec/src/lower/user_functions.rs
-2594	crates/rumoca-phase-solve/src/lower.rs
-4611	crates/rumoca-phase-solve/src/lower/scalar/functions.rs
+2582	crates/rumoca-phase-solve/src/lower.rs
+4582	crates/rumoca-phase-solve/src/lower/scalar/functions.rs
 4598	crates/rumoca/tests/suite_galec_fmu/galec_equivalence.rs

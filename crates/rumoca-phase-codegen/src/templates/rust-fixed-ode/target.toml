@@ -50,3 +50,11 @@ template = "model_fixed_ode.rs.jinja"
 [[partials]]
 template = "events.rs"
 name = "rust-fixed-ode-events.jinja"
+
+[[partials]]
+template = "bracket.rs"
+name = "rust-fixed-ode-bracket.jinja"
+
+[[partials]]
+template = "location_kernels.rs.jinja"
+name = "rust-fixed-ode-location-kernels.jinja"

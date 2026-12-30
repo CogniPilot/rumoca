@@ -56,8 +56,7 @@ fn exit(kind: &str, detail: &str) -> Value {
 
 /// `msl_results.json` for a run whose cohort roster is exactly `entries`.
 ///
-/// `None` as the status is a target the run never simulated — the 467-of-566
-/// case on the real sweep.
+/// A missing status means the target never reached simulation.
 fn results_payload(entries: &[(&str, Option<&str>)]) -> Value {
     let targets = entries
         .iter()
@@ -173,11 +172,8 @@ fn every_cohort_model_outside_the_compared_set_carries_a_named_exit_reason() {
     assert_eq!(table.counts.absent_by_reason["excluded"], 1);
 }
 
-/// The review's F3: on the real 566-model sweep the table carried 99 rows —
-/// only the models the comparator or the simulator happened to mention — so 467
-/// cohort targets had no row at all and their absence was unaccounted for. The
-/// cohort is the run's `sim_target_models` roster, and "never attempted" is an
-/// exit reason like any other.
+/// Every target remains visible, including ones absent from both the
+/// comparator and the simulator output.
 #[test]
 fn every_cohort_target_gets_a_row_even_when_the_run_never_simulated_it() {
     let table = derive(

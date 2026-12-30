@@ -188,7 +188,7 @@ const DOCUMENTED_CONTRACT_SURFACES: &[(&str, &str, &str)] = &[
         "docs/user-guide/src/codegen/targets.md",
     ),
     (
-        "crates/rumoca-phase-codegen/src/templates/rust-fixed-ode/events.rs",
+        "crates/rumoca-phase-codegen/src/templates/rust-fixed-ode/bracket.rs",
         "evaluation_bound",
         "docs/user-guide/src/codegen/targets.md",
     ),

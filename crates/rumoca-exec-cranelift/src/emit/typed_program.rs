@@ -165,7 +165,7 @@ pub(crate) struct CompiledPureCallTable {
     observation_symbols: Box<[Option<PureCallSymbol>]>,
     symbol_addresses: Arc<BTreeMap<String, usize>>,
     support: Box<[NativeOwnerSupport]>,
-    _source: solve::SolvePureCallTable,
+    source: solve::SolvePureCallTable,
     _input_results: Vec<InputResults>,
     // The JIT embeds pointers to operations for runtime fault provenance.
     _bound_bodies: BoundBodies,
@@ -225,7 +225,7 @@ fn count_fold_lowering(in_place: bool) {
 
 impl CompiledPureCallTable {
     pub(super) fn expansion_source(&self) -> &solve::SolvePureCallTable {
-        &self._source
+        &self.source
     }
 
     /// The largest frame reservation of any owner of the source table
@@ -245,7 +245,7 @@ impl CompiledPureCallTable {
     }
 
     pub(crate) fn source_matches(&self, table: &solve::SolvePureCallTable) -> bool {
-        self._source.shares_table_owner(table)
+        self.source.shares_table_owner(table)
     }
 
     pub(crate) fn owner_support(
@@ -270,7 +270,7 @@ impl CompiledPureCallTable {
     }
 
     fn scalar_result_supported(&self, owner: solve::SolvePureCallOwnerId) -> bool {
-        self._source.owner(owner).is_some_and(|owner| {
+        self.source.owner(owner).is_some_and(|owner| {
             owner.body().runtime_tensor_inputs().is_empty()
                 && owner.body().runtime_tensor_results().is_empty()
         })
@@ -343,11 +343,6 @@ impl CompiledPureCallTable {
         input: &[u64],
         output: &mut [u64],
     ) -> Result<(), CompileError> {
-        if !self.scalar_result_supported(site.owner()) {
-            return Err(CompileError::Input(
-                "runtime tensor results require a typed caller".into(),
-            ));
-        }
         let symbol = match site {
             rumoca_eval_solve::PureCallInvocation::Primal(_) => self
                 .symbols
@@ -357,18 +352,34 @@ impl CompiledPureCallTable {
                 .directional_symbols
                 .get(site.owner().index() as usize)
                 .and_then(Option::as_ref),
+        };
+        status::check(self.invoke_symbol(site, symbol, input, output)?)
+    }
+
+    fn invoke_symbol(
+        &self,
+        site: rumoca_eval_solve::PureCallInvocation<'_>,
+        symbol: Option<&PureCallSymbol>,
+        input: &[u64],
+        output: &mut [u64],
+    ) -> Result<u8, CompileError> {
+        if !self.scalar_result_supported(site.owner()) {
+            return Err(CompileError::Input(
+                "runtime tensor results require a typed caller".into(),
+            ));
         }
-        .filter(|symbol| {
-            symbol.owner == site.owner()
-                && symbol.inputs.as_ref() == site.inputs()
-                && symbol.outputs.as_ref() == site.outputs()
-        })
-        .ok_or_else(|| {
-            CompileError::Input(format!(
-                "typed call site {} does not match its compiled owner",
-                site.owner().index()
-            ))
-        })?;
+        let symbol = symbol
+            .filter(|symbol| {
+                symbol.owner == site.owner()
+                    && symbol.inputs.as_ref() == site.inputs()
+                    && symbol.outputs.as_ref() == site.outputs()
+            })
+            .ok_or_else(|| {
+                CompileError::Input(format!(
+                    "typed call site {} does not match its compiled owner",
+                    site.owner().index()
+                ))
+            })?;
         let input_count = scalar_type_count(&symbol.inputs, "typed call input")?;
         let output_count = symbol.outputs.iter().try_fold(0usize, |count, value| {
             count
@@ -394,7 +405,7 @@ impl CompiledPureCallTable {
         let status = self
             .scratch
             .invoke(|arena| unsafe { call(input.as_ptr(), output.as_mut_ptr(), arena) });
-        status::check(status)
+        Ok(status)
     }
 }
 
@@ -931,7 +942,7 @@ impl TableCompiler {
             observation_symbols: observation_symbols.into_boxed_slice(),
             symbol_addresses: Arc::new(symbol_addresses),
             support: support.into_boxed_slice(),
-            _source: table.clone(),
+            source: table.clone(),
             _input_results: self.input_results,
             _bound_bodies: self.bound_bodies,
             _module: self.module,

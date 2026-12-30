@@ -910,7 +910,7 @@ mod tests {
             core_pipeline: MslPhaseTimings {
                 core_pipeline_seconds: 2.0,
                 scheduler: MslSchedulerTimings {
-                    selected_model_count: 566,
+                    selected_model_count: 600,
                     requested_worker_threads: 16,
                     effective_worker_threads: 14,
                     worker_count: 14,
@@ -918,7 +918,7 @@ mod tests {
                     cpu_token_capacity: 0,
                     compile_memory_token_capacity_mb: Some(24_000),
                     compile_memory_model_cost_mb: Some(1_200),
-                    models_started: 566,
+                    models_started: 600,
                     max_active_workers: 13,
                     cpu_token_wait_seconds: 0.0,
                     compile_memory_token_wait_seconds: 0.5,
@@ -929,11 +929,11 @@ mod tests {
                 ..MslPhaseTimings::default()
             },
             counts: MslParityTimingCounts {
-                total_models: 566,
+                total_models: 600,
                 compiled_models: 487,
                 solve_models: 391,
                 balanced_models: 474,
-                sim_target_models: 566,
+                sim_target_models: 500,
                 sim_attempted: 397,
                 sim_ok: 156,
                 sim_solver_fail: 235,

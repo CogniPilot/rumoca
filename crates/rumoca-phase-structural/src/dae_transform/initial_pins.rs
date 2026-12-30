@@ -12,8 +12,11 @@
 //! of which coordinates remain states.
 
 mod coordinates;
+#[cfg(test)]
+mod tests;
 
 use rumoca_ir_dae as dae;
+use rustc_hash::FxHashMap;
 
 use coordinates::Coordinates;
 
@@ -75,6 +78,13 @@ pub struct InitialValuePin {
 pub(super) fn transferred_initial_values(
     view: dae::DaeView<'_>,
 ) -> Result<Vec<InitialValuePin>, StructuralError> {
+    // Only a stated initial value can produce a transfer or a contradiction.
+    if !view
+        .variables()
+        .any(|(_, variable)| carries_a_stated_initial_value(variable))
+    {
+        return Ok(Vec::new());
+    }
     ValueClosure::collect(view).transfers(view)
 }
 
@@ -350,21 +360,34 @@ fn signed(terms: &[PinTerm], negated: bool) -> Vec<PinTerm> {
 /// phase proves without evaluating anything. A sum that fails to reduce to
 /// nothing is still an exact displacement; it is only the *emptiness* test that
 /// this makes conservative.
-fn reduced(terms: Vec<PinTerm>) -> Vec<PinTerm> {
-    let mut kept: Vec<PinTerm> = Vec::with_capacity(terms.len());
-    for term in terms {
-        match kept.iter().position(|candidate| {
-            candidate.expression == term.expression
-                && candidate.scalar == term.scalar
-                && candidate.negated != term.negated
-        }) {
-            Some(index) => {
-                kept.remove(index);
-            }
-            None => kept.push(term),
-        }
+fn reduced(mut terms: Vec<PinTerm>) -> Vec<PinTerm> {
+    if terms
+        .first()
+        .is_none_or(|first| terms.iter().all(|term| term.negated == first.negated))
+    {
+        return terms;
     }
-    kept
+    // Each occurrence cancels the earliest opposite occurrence of the same
+    // expression and scalar. Count those cancellations, then remove prefixes
+    // of each sign in source order so even repeated terms keep their order.
+    let mut cancellations = FxHashMap::default();
+    for term in &terms {
+        *cancellations
+            .entry((term.expression, term.scalar, !term.negated))
+            .or_insert(0usize) += 1;
+    }
+    terms.retain(|term| {
+        let key = (term.expression, term.scalar, term.negated);
+        let Some(count) = cancellations.get_mut(&key) else {
+            return true;
+        };
+        if *count == 0 {
+            return true;
+        }
+        *count -= 1;
+        false
+    });
+    terms
 }
 
 /// Whether two signed sums cancel term for term, by expression identity.
@@ -472,7 +495,7 @@ struct PinnedMember {
 /// preserve that compact proof and only enumerate its scalar consequence at
 /// the initialization boundary, where Solve requires one row per coordinate.
 fn aggregate_pins(view: dae::DaeView<'_>) -> Vec<InitialValuePin> {
-    let equalities = SystemEqualities::collect(view);
+    let mut equalities = None;
     let mut definitions = Vec::new();
     let mut pins = Vec::new();
     for (id, variable) in view.variables() {
@@ -482,6 +505,7 @@ fn aggregate_pins(view: dae::DaeView<'_>) -> Vec<InitialValuePin> {
         {
             continue;
         }
+        let equalities = equalities.get_or_insert_with(|| SystemEqualities::collect(view));
         let Some((EqualityAnchor::State(state), sign)) = equalities.value_anchor_of(id.index())
         else {
             continue;

@@ -210,45 +210,45 @@ pub fn ordered_dot(left: &[f64], right: &[f64]) -> Option<f64> {
 /// Add an unscaled contribution to a matrix or vector entry.
 #[inline]
 pub fn add_entry(value: f64, contribution: f64) -> f64 {
-    arrays::array_add_entry(value, contribution).expect("scalar addition")
+    arrays::array_add_entry(value, contribution)
 }
 
 /// Residual of one explicit assignment, also used for its linearization.
 #[inline]
 pub fn difference(target: f64, value: f64) -> f64 {
-    arrays::array_difference(target, value).expect("scalar difference")
+    arrays::array_difference(target, value)
 }
 
 pub(crate) fn consistent_row(residual: f64, scale: f64, tolerance: f64) -> bool {
-    arrays::array_consistent_row(residual, scale, tolerance).expect("scalar row test")
+    arrays::array_consistent_row(residual, scale, tolerance)
 }
 
 /// Extend a sum by one product in the declared evaluation order.
 #[inline]
 pub fn accumulate(sum: f64, left: f64, right: f64) -> f64 {
-    arrays::array_accumulate(sum, left, right).expect("scalar product term")
+    arrays::array_accumulate(sum, left, right)
 }
 
 /// Scale a matrix or vector entry without introducing an extra addition.
 #[inline]
 pub fn scale_entry(value: f64, scale: f64) -> f64 {
-    arrays::array_scale_entry(value, scale).expect("scalar scale")
+    arrays::array_scale_entry(value, scale)
 }
 
 /// Normalize an entry by a selected nonzero pivot or norm.
 #[inline]
 pub fn normalize(value: f64, divisor: f64) -> f64 {
-    arrays::array_normalize(value, divisor).expect("scalar normalization")
+    arrays::array_normalize(value, divisor)
 }
 
 /// Solve a scalar linearized residual with a known nonzero coefficient.
 #[inline]
 pub fn residual_entry(residual: f64, coefficient: f64) -> f64 {
-    arrays::array_residual_entry(residual, coefficient).expect("scalar residual entry")
+    arrays::array_residual_entry(residual, coefficient)
 }
 
 /// One elimination step for both contiguous columns and sparse scatter.
 #[inline]
 pub fn eliminate(value: f64, factor: f64, pivot: f64) -> f64 {
-    arrays::array_eliminate(value, factor, pivot).expect("scalar elimination")
+    arrays::array_eliminate(value, factor, pivot)
 }

@@ -20,8 +20,8 @@ fn variable(name: &str) -> Expression {
     }
 }
 
-fn assignment(name: &str, value: Expression) -> rumoca_core::Statement {
-    let component = ComponentReference::construct(
+fn component(name: &str) -> ComponentReference {
+    ComponentReference::construct(
         false,
         span(),
         vec![ComponentRefPart {
@@ -31,9 +31,12 @@ fn assignment(name: &str, value: Expression) -> rumoca_core::Statement {
             def_id: DefId::new(1),
         }],
     )
-    .expect("test reference has one resolved local component");
+    .expect("test reference has one resolved local component")
+}
+
+fn assignment(name: &str, value: Expression) -> rumoca_core::Statement {
     rumoca_core::Statement::Assignment {
-        comp: component,
+        comp: component(name),
         value,
         span: span(),
     }
@@ -161,6 +164,40 @@ fn loop_binder_shadow_does_not_replace_the_enclosing_input_fact() {
 }
 
 #[test]
+fn settled_extents_respect_lexical_binders_and_keep_bounds_separate() {
+    let mut shapes = ShapeEnvironment::default();
+    let outer = variable("n");
+    shapes.bind_scalar_value(VarName::new("n"), EvalValue::Integer(12));
+    let binder = Reference::from_component_reference(component("n"));
+    shapes.bind_source_comprehension_binder(binder.target_def_id().unwrap());
+    let inner = Expression::VarRef {
+        name: binder,
+        subscripts: vec![],
+        span: span(),
+    };
+    assert_eq!(shapes.proven_extent(&outer), Some(12));
+    assert_eq!(shapes.proven_extent(&inner), None);
+    assert_eq!(shapes.proven_value(&inner), None);
+
+    shapes.bind_integer_bounds(VarName::new("i"), 2, 2);
+    let shifted = Expression::Binary {
+        op: OpBinary::Add,
+        lhs: Box::new(outer),
+        rhs: Box::new(variable("i")),
+        span: span(),
+    };
+    assert_eq!(
+        shapes.proven_value(&shifted),
+        Some(ProvenValue::IntegerRange(IntegerInterval::exact(14)))
+    );
+    assert_eq!(shapes.proven_extent(&shifted), None);
+    assert_eq!(
+        exact_range_distance(&variable("i"), &shifted, &shapes),
+        Some(12)
+    );
+}
+
+#[test]
 fn nonlinear_integer_interval_contains_interior_values_and_rejects_overflow() {
     let mut shapes = ShapeEnvironment::with_capacity(2);
     shapes.bind_integer_bounds(VarName::new("i"), -3, 3);
@@ -177,9 +214,6 @@ fn nonlinear_integer_interval_contains_interior_values_and_rejects_overflow() {
 
 #[test]
 fn multi_output_call_invalidates_each_receiving_slot() {
-    let rumoca_core::Statement::Assignment { comp, .. } = assignment("count", integer(0)) else {
-        panic!("helper constructs an assignment")
-    };
     let mut shapes = ShapeEnvironment::with_capacity(2);
     infer_function_integer_bounds(
         &[
@@ -187,7 +221,7 @@ fn multi_output_call_invalidates_each_receiving_slot() {
             rumoca_core::Statement::FunctionCall {
                 comp: Reference::new("opaque"),
                 args: vec![],
-                outputs: vec![None, Some(comp)],
+                outputs: vec![None, Some(component("count"))],
                 span: span(),
             },
         ],

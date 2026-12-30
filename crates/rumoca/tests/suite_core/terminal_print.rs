@@ -129,7 +129,11 @@ end Messages;
 }
 
 fn reports(model: &str) -> Vec<(f64, String)> {
-    simulate(model)
+    printed_messages(&simulate(model))
+}
+
+fn printed_messages(result: &SimResult) -> Vec<(f64, String)> {
+    result
         .diagnostics
         .iter()
         .filter(|diagnostic| diagnostic.code == "WX002")
@@ -148,6 +152,120 @@ fn at(entries: &[(f64, &str)]) -> Vec<(f64, String)> {
         .iter()
         .map(|(time, message)| (*time, (*message).to_string()))
         .collect()
+}
+
+#[test]
+fn sampled_messages_see_the_definition_at_each_statement() {
+    let result = simulate(
+        r#"
+model Messages
+  Integer n(start=2, fixed=true);
+algorithm
+  when sample(0.25, 0.5) then
+    Streams.print("before=" + String(n));
+    n := pre(n) + 1;
+    Streams.print("previous=" + String(pre(n)) + " mid=" + String(n));
+    n := n * 2;
+    Streams.print("after=" + String(n));
+  end when;
+end Messages;
+"#,
+    );
+    assert_eq!(
+        printed_messages(&result),
+        at(&[
+            (0.25, "before=2"),
+            (0.25, "previous=2 mid=3"),
+            (0.25, "after=6"),
+            (0.75, "before=6"),
+            (0.75, "previous=6 mid=7"),
+            (0.75, "after=14"),
+        ])
+    );
+    let n = result.names.iter().position(|name| name == "n").unwrap();
+    assert_eq!(result.data[n].last(), Some(&14.0));
+}
+
+#[test]
+fn a_time_event_reports_the_settled_calls_once_in_source_order() {
+    let result = simulate(
+        r#"
+model Messages
+  Integer n(start=2, fixed=true);
+algorithm
+  when time > 0.25 then
+    Streams.print("strict");
+  end when;
+  when time >= 0.25 then
+    Streams.print("before=" + String(n));
+    n := pre(n) + 1;
+    Streams.print("previous=" + String(pre(n)) + " mid=" + String(n));
+    n := 2*n;
+    Streams.print("after=" + String(n));
+    Streams.print("after=" + String(n));
+  end when;
+end Messages;
+"#,
+    );
+    assert_eq!(
+        printed_messages(&result),
+        at(&[
+            (0.25, "strict"),
+            (0.25, "before=2"),
+            (0.25, "previous=2 mid=3"),
+            (0.25, "after=6"),
+            (0.25, "after=6"),
+        ])
+    );
+    let n = result.names.iter().position(|name| name == "n").unwrap();
+    assert_eq!(result.data[n].last(), Some(&6.0));
+}
+
+#[test]
+fn an_action_keeps_the_edge_that_scheduled_its_next_deadline() {
+    let model = r#"
+model Messages
+  Integer n(start=2, fixed=true);
+algorithm
+  when time >= (pre(n)-1)*0.25 then
+    n := pre(n) + 1;
+    if n == 3 then
+      Streams.print("first");
+    else
+      Streams.print(String(pre(n)) + " -> " + String(n));
+    end if;
+  end when;
+end Messages;
+"#;
+    assert_eq!(
+        reports(model),
+        at(&[
+            (0.25, "first"),
+            (0.5, "3 -> 4"),
+            (0.75, "4 -> 5"),
+            (1.0, "5 -> 6")
+        ])
+    );
+}
+
+#[test]
+fn a_later_pass_can_activate_a_message_with_its_own_pre_values() {
+    let model = r#"
+model Messages
+  Boolean go(start=false, fixed=true);
+  Integer n(start=2, fixed=true);
+algorithm
+  when time >= 0.25 then
+    go := true;
+  end when;
+algorithm
+  when pre(go) then
+    n := pre(n) + 1;
+    Streams.print(String(pre(n)) + " -> " + String(n, minimumLength=n));
+  end when;
+end Messages;
+"#;
+    assert_eq!(reports(model), at(&[(0.25, "2 -> 3  ")]));
 }
 
 #[test]

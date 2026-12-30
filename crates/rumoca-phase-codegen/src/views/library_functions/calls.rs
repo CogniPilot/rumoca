@@ -93,6 +93,7 @@ impl Scope<'_, '_> {
             .map(|arg| self.expr(arg))
             .collect::<Checked<Vec<_>>>()?;
         let callee = &self.library.functions[index];
+        self.scalar_only &= callee.scalar_only;
         let mut dimensions = vec![None; callee.dimensions];
         let args = callee
             .slots

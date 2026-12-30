@@ -96,11 +96,17 @@ fn steps(out: &mut String, step: &FlatModel) {
 }
 
 fn location(out: &mut String, events: &FlatModel) {
-    let (sliding, mut roots): (Vec<_>, Vec<_>) = ROOT_LOCATION
+    let (sliding, location): (Vec<_>, Vec<_>) = ROOT_LOCATION
         .iter()
         .copied()
         .partition(|&(_, symbol)| symbol == "sliding_gap");
-    roots.extend([
+    let (mut scan, roots): (Vec<_>, Vec<_>) = location.into_iter().partition(|&(_, symbol)| {
+        matches!(
+            symbol,
+            "roundoff" | "resolution" | "tolerance" | "coincides"
+        )
+    });
+    scan.extend([
         (
             "Rumoca.DifferentialEquations.RootLocation.refinementTolerance",
             "refinement_tolerance",
@@ -120,6 +126,7 @@ fn location(out: &mut String, events: &FlatModel) {
     ]);
     group(out, "sliding", events, &sliding);
     group(out, "roots", events, &roots);
+    group(out, "root_scan", events, &scan);
     group(
         out,
         "relations",
@@ -184,10 +191,6 @@ const SCALING: &[(&str, &str)] = &[
     ),
     ("Rumoca.LinearAlgebra.NewtonScaling.accepts", "accepts"),
     (
-        "Rumoca.LinearAlgebra.NewtonScaling.aboveFloor",
-        "above_floor",
-    ),
-    (
         "Rumoca.LinearAlgebra.NewtonScaling.scaledMagnitude",
         "scaled_magnitude",
     ),
@@ -203,6 +206,22 @@ const SCALING: &[(&str, &str)] = &[
         "Rumoca.LinearAlgebra.NewtonScaling.correctionEntry",
         "correction_entry",
     ),
+    ("Rumoca.LinearAlgebra.NewtonScaling.halve", "halve"),
+];
+
+const NEWTON_STEPS: &[(&str, &str)] = &[
+    (
+        "Rumoca.LinearAlgebra.NewtonScaling.aboveFloor",
+        "above_floor",
+    ),
+    ("Rumoca.LinearAlgebra.NewtonScaling.trial", "newton_trial"),
+    (
+        "Rumoca.LinearAlgebra.NewtonScaling.progress",
+        "newton_progress",
+    ),
+];
+
+const BLOCK_SEARCH: &[(&str, &str)] = &[
     (
         "Rumoca.LinearAlgebra.NewtonScaling.boundFraction",
         "bound_fraction",
@@ -210,12 +229,6 @@ const SCALING: &[(&str, &str)] = &[
     (
         "Rumoca.LinearAlgebra.NewtonScaling.checkedFraction",
         "checked_fraction",
-    ),
-    ("Rumoca.LinearAlgebra.NewtonScaling.halve", "halve"),
-    ("Rumoca.LinearAlgebra.NewtonScaling.trial", "newton_trial"),
-    (
-        "Rumoca.LinearAlgebra.NewtonScaling.progress",
-        "newton_progress",
     ),
     (
         "Rumoca.LinearAlgebra.NewtonScaling.sufficientDecrease",
@@ -333,6 +346,8 @@ pub(super) fn generate(
     timing(&mut out, clock);
     partial(&mut out, "charts", "rmc_", projection, CHARTS);
     partial(&mut out, "scaling", "rmc_", scaling, SCALING);
+    partial(&mut out, "newton_steps", "rmc_", scaling, NEWTON_STEPS);
+    partial(&mut out, "block_search", "rmc_", scaling, BLOCK_SEARCH);
     factorizations(&mut out, dense);
     out
 }

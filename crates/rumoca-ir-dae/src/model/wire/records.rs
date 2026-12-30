@@ -495,6 +495,7 @@ pub(super) enum EventActionKindWire {
     Terminate { message: u32 },
     Print { message: u32 },
     Reinitialize { state: u32, value: u32 },
+    Invoke { call: u32 },
 }
 
 #[derive(Deserialize)]

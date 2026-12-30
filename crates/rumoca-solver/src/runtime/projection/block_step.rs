@@ -155,7 +155,7 @@ pub(in crate::runtime) fn trial_coordinate(
     alpha: f64,
     correction: f64,
 ) -> (f64, bool, bool) {
-    kernels::array_trial(origin, alpha, correction).expect("scalar trial coordinate")
+    kernels::array_trial(origin, alpha, correction)
 }
 
 /// Whether to retain the trial and whether the residual already meets tolerance.
@@ -165,11 +165,11 @@ pub(in crate::runtime) fn trial_progress(
     tolerance: f64,
     at_resolution: bool,
 ) -> (bool, bool) {
-    kernels::array_progress(before, after, tolerance, at_resolution).expect("scalar line search")
+    kernels::array_progress(before, after, tolerance, at_resolution)
 }
 
 pub(in crate::runtime) fn halve(alpha: f64) -> f64 {
-    kernels::array_halve(alpha).expect("scalar step fraction")
+    kernels::array_halve(alpha)
 }
 
 /// Restore the selected coordinates in block order.

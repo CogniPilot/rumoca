@@ -361,6 +361,11 @@ const RK45: &[(&str, &str)] = &[
     ),
 ];
 
+const COLUMN_LU: &[(&str, &str)] = &[
+    ("Rumoca.LinearAlgebra.ColumnLU.factor", "factor"),
+    ("Rumoca.LinearAlgebra.ColumnLU.solve", "solve"),
+];
+
 const LINEAR_ALGEBRA: &[(&str, &str)] = &[
     (
         "Rumoca.LinearAlgebra.Transformations.accumulate",
@@ -370,8 +375,6 @@ const LINEAR_ALGEBRA: &[(&str, &str)] = &[
         "Rumoca.LinearAlgebra.Transformations.scaleEntry",
         "scale_entry",
     ),
-    ("Rumoca.LinearAlgebra.ColumnLU.factor", "factor"),
-    ("Rumoca.LinearAlgebra.ColumnLU.solve", "solve"),
     ("Rumoca.LinearAlgebra.ColumnOperations.dotFrom", "dot_from"),
     ("Rumoca.LinearAlgebra.Transformations.addEntry", "add_entry"),
     (
@@ -852,6 +855,28 @@ const ROOT_SCAN: &[(&str, &str)] = &[
     ),
 ];
 
+fn update_location(root: &Path, model: &rumoca_compile::compile::FlatModel, write: bool) {
+    let module = "crates/rumoca-ir-solve/src/fmi/root_location";
+    let linked = root.join(module);
+    let standalone = root.join("crates/rumoca-phase-codegen/src/templates/rust-fixed-ode");
+    let kernels = array_module(model, ROOT_LOCATION, &[]);
+    update(
+        &linked.join("kernels.rs"),
+        &with_portable_functions(kernels, module),
+        write,
+    );
+    let template = builtin_template_source("rust-fixed-ode", "model_fixed_ode.rs.jinja").unwrap();
+    let partial = array_module_with_template(model, ROOT_LOCATION, &[], template);
+    update(
+        &standalone.join("location_kernels.rs.jinja"),
+        &partial,
+        write,
+    );
+    let source = fs::read_to_string(linked.join("bracket.rs")).unwrap();
+    let (items, _) = source.split_once("\n#[cfg(test)]").expect("bracket tests");
+    update(&standalone.join("bracket.rs"), items, write);
+}
+
 fn update_integration(
     compiler: &mut Session,
     root: &Path,
@@ -909,15 +934,15 @@ fn update_integration(
         &fmi::generate(&step, &model, &clock, &projection, &scaling, &host, dense),
         write,
     );
-    for (path, entries) in [
-        (
-            "crates/rumoca-ir-solve/src/fmi/root_location/kernels.rs",
-            ROOT_LOCATION,
-        ),
-        ("crates/rumoca-solver/src/numerics/root_scan.rs", ROOT_SCAN),
-    ] {
-        update_array_module(root, path, &model, entries, &[], write);
-    }
+    update_location(root, &model, write);
+    update_array_module(
+        root,
+        "crates/rumoca-solver/src/numerics/root_scan.rs",
+        &model,
+        ROOT_SCAN,
+        &[],
+        write,
+    );
 }
 
 fn update_trajectory(compiler: &mut Session, root: &Path, write: bool) {
@@ -960,6 +985,10 @@ fn update_array_modules(compiler: &mut Session, root: &Path, write: bool) {
             "crates/rumoca-eval-solve/src/linalg/arrays.rs",
             LINEAR_ALGEBRA,
         ),
+        (
+            "crates/rumoca-eval-solve/src/linalg/lu/kernels.rs",
+            COLUMN_LU,
+        ),
         ("crates/rumoca-eval-solve/src/linalg/products.rs", PRODUCTS),
         (
             "crates/rumoca-core/src/linear_solve/augmented.rs",
@@ -983,6 +1012,10 @@ fn update_array_modules(compiler: &mut Session, root: &Path, write: bool) {
                     "advance",
                 ),
                 ("Rumoca.DifferentialEquations.Continuation.retry", "retry"),
+                (
+                    "Rumoca.DifferentialEquations.Continuation.interiorStart",
+                    "interior_start",
+                ),
             ][..],
             &[][..],
         ),
@@ -1052,6 +1085,15 @@ fn array_module(
     workspaces: &[(&str, &str)],
 ) -> String {
     let template = builtin_template_source("rust-ode", "model_ode.rs.jinja").unwrap();
+    array_module_with_template(model, entries, workspaces, template)
+}
+
+fn array_module_with_template(
+    model: &rumoca_compile::compile::FlatModel,
+    entries: &[(&str, &str)],
+    workspaces: &[(&str, &str)],
+    template: &str,
+) -> String {
     let printed = render_library_functions(model, entries, workspaces, template)
         .expect("export library functions");
     let library = ComponentPath::from_flat_path(entries[0].0)

@@ -134,6 +134,7 @@ fn collect_event_action_pre<'dae>(
             dae::EventActionOperation::Warning { .. } => None,
             dae::EventActionOperation::Terminate { message } => Some(message),
             dae::EventActionOperation::Print { message } => Some(message),
+            dae::EventActionOperation::Invoke { call } => Some(call),
         };
         if let Some(value) = value {
             collect_pre(view, value, seen, ids)?;

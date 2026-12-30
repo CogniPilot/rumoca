@@ -1573,6 +1573,8 @@ static void rmc_root_narrow(RmcRootBracket* b, double trial, bool entered) {
 {%- set reuse_history = skip_history or fmi.live_interval_history_runs|default(none) is not none %}
 {%- set share_endpoint = skip_history and not fmi.reuse_scan_projection %}
 {{- root_refinement(plan) }}
+{%- import "fmi-step-math.jinja" as math %}
+{{ math.root_scan() }}
 /* RootLocationPlan::scan_resolution. */
 static double rmc_scan_resolution(double width) {
     return rmc_cs_resolution(width, {{ plan.scan_fraction }}, {{ plan.maximum_scan_resolution|default("INFINITY") }}, {{ plan.fallback_scan_resolution }});

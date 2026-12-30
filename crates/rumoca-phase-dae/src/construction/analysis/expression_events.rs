@@ -107,6 +107,8 @@ impl PlannedOccurrence {
 pub(in crate::construction) struct ExpressionEventPlans {
     ordered: Vec<(Span, ExpressionEventPlan)>,
     by_span: HashMap<Span, HashMap<Vec<u64>, Vec<PlannedOccurrence>>>,
+    /// Whole scalar Booleans proven equal to one periodic event occurrence.
+    sample_aliases: HashMap<VarName, PeriodicClockSchedule>,
 }
 
 // This is only a lookup accelerator. Exact operand equality still owns event
@@ -120,6 +122,62 @@ fn operand_fingerprints(operands: &[&Expression]) -> Vec<u64> {
 }
 
 impl ExpressionEventPlans {
+    pub(super) fn with_sample_aliases(
+        mut self,
+        aliases: HashMap<VarName, PeriodicClockSchedule>,
+    ) -> Self {
+        self.sample_aliases = aliases;
+        self
+    }
+
+    /// A flattened sample occurrence is identified by its operands as well
+    /// as its span, which may be shared across instances.
+    pub(in crate::construction) fn sample_schedule(
+        &self,
+        span: Span,
+        arguments: &[Expression],
+    ) -> Option<PeriodicClockSchedule> {
+        let [start, interval] = arguments else {
+            return None;
+        };
+        match self.plan(span, &[start, interval])? {
+            ExpressionEventPlan::SampleClock(schedule) => Some(schedule),
+            _ => None,
+        }
+    }
+
+    /// A periodic leaf, either at its exact flattened occurrence or through
+    /// an unconditional whole-coordinate alias (MLS §3.7.5).
+    fn sample_leaf(&self, expression: &Expression) -> Option<PeriodicClockSchedule> {
+        match expression {
+            Expression::BuiltinCall {
+                function: BuiltinFunction::Sample,
+                args,
+                span,
+            } => self.sample_schedule(*span, args),
+            Expression::VarRef {
+                name, subscripts, ..
+            } if subscripts.is_empty() => self.sample_aliases.get(name.var_name()).copied(),
+            _ => None,
+        }
+    }
+
+    /// A vector can rise on any of its elements (MLS §11.2.7). Only a
+    /// nonempty vector of the same periodic pulse has that pulse's history.
+    pub(in crate::construction) fn sample_trigger(
+        &self,
+        condition: &Expression,
+    ) -> Option<PeriodicClockSchedule> {
+        let Expression::Array { elements, .. } = condition else {
+            return self.sample_leaf(condition);
+        };
+        let (first, rest) = elements.split_first()?;
+        let schedule = self.sample_leaf(first)?;
+        rest.iter()
+            .all(|element| self.sample_leaf(element) == Some(schedule))
+            .then_some(schedule)
+    }
+
     /// The plan proved for the occurrence of `span` carrying `operands`.
     pub(in crate::construction) fn plan(
         &self,

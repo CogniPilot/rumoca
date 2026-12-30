@@ -440,7 +440,7 @@ impl<M: ImplicitProjectionModel> DirectionPoint<'_, M> {
         if !linearization.solve_into(rhs, solution) {
             let failure = match (self.singular_mode)(block, args.parameters) {
                 Some((unknowns, mode)) => RuntimeSolveError::SingularActiveMode { unknowns, mode },
-                None => RuntimeSolveError::DirectionalDerivativeUnavailable {
+                None => RuntimeSolveError::SingularProjectionSensitivity {
                     reason: singular_block_reason(model, block),
                 },
             };
@@ -631,7 +631,7 @@ fn refine_direction<M: ImplicitProjectionModel>(
         .iter_mut()
         .for_each(|entry| *entry = scale_entry(-1.0, *entry));
     if !linearization.solve_into(&residual, &mut correction) {
-        return Err(RuntimeSolveError::DirectionalDerivativeUnavailable {
+        return Err(RuntimeSolveError::SingularProjectionSensitivity {
             reason: "algebraic projection sensitivity matrix is singular during refinement".into(),
         });
     }

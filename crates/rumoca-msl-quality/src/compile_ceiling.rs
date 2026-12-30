@@ -98,6 +98,8 @@ impl std::fmt::Display for Ending {
 #[derive(Debug, Clone, Deserialize)]
 pub struct CompileTiming {
     pub model_name: String,
+    /// Runner recorded at fan-in. Older reports only identify OMC runners.
+    pub compile_shard: Option<u32>,
     pub phase_reached: String,
     pub compile_seconds: Option<f64>,
     pub sim_build_seconds: Option<f64>,
@@ -117,17 +119,27 @@ const BUILD_PHASES: [&str; 2] = ["Solve", "SimBuild"];
 pub fn compile_observations(
     timings: &[CompileTiming],
     gauge: Result<&SpeedGauge, &str>,
-    shards: &BTreeMap<String, u32>,
+    omc_shards: &BTreeMap<String, u32>,
 ) -> Result<Vec<CompileObservation>, String> {
     let mut observations = Vec::new();
     for timing in timings {
         let Some((seconds, ended)) = source_to_first_step(timing)? else {
             continue;
         };
-        let speed = match (gauge, shards.get(&timing.model_name)) {
+        let omc_shard = omc_shards.get(&timing.model_name).copied();
+        if let (Some(compiler), Some(omc)) = (timing.compile_shard, omc_shard)
+            && compiler != omc
+        {
+            return Err(format!(
+                "{}: compiler shard {compiler} disagrees with OMC shard {omc}",
+                timing.model_name
+            ));
+        }
+        let speed = match (gauge, timing.compile_shard.or(omc_shard)) {
             (Err(why), _) => Err(why.to_string()),
+            (Ok(gauge), None) if gauge.is_unsharded() => gauge.speed_for(&timing.model_name, 0),
             (Ok(_), None) => Err("no shard recorded for this model".to_string()),
-            (Ok(gauge), Some(&shard)) => gauge.speed_for(&timing.model_name, shard),
+            (Ok(gauge), Some(shard)) => gauge.speed_for(&timing.model_name, shard),
         };
         observations.push(CompileObservation {
             model: timing.model_name.clone(),
@@ -502,17 +514,17 @@ mod tests {
 
     /// Shard 1's runner, timed at twice the frame on the whole calibration set.
     fn twice_as_slow() -> SpeedGauge {
-        runner_at(6.0)
+        runner_at(1, 6.0)
     }
 
-    /// Shard 1's runner, timing the calibration set at `wall` seconds against
+    /// One runner, timing the calibration set at `wall` seconds against
     /// a 3 s frame.
-    fn runner_at(wall: f64) -> SpeedGauge {
+    fn runner_at(shard: u32, wall: f64) -> SpeedGauge {
         use crate::speed::{CALIBRATION_MODELS, OmcTiming};
         let timings: Vec<_> = CALIBRATION_MODELS
             .iter()
             .map(|model| OmcTiming {
-                shard: 1,
+                shard,
                 model: (*model).to_string(),
                 wall_seconds: wall,
                 fresh: true,
@@ -531,6 +543,7 @@ mod tests {
         let simulated = sim_build.map(|_| "ok");
         CompileTiming {
             model_name: model.to_string(),
+            compile_shard: None,
             phase_reached: crate::COMPILE_SUCCESS.to_string(),
             compile_seconds: compile,
             sim_build_seconds: sim_build,
@@ -562,7 +575,29 @@ mod tests {
             .iter()
             .map(|timing| (timing.model_name.clone(), 1))
             .collect();
-        compile_observations(timings, Ok(&runner_at(3.0)), &shards)
+        compile_observations(timings, Ok(&runner_at(1, 3.0)), &shards)
+    }
+
+    #[test]
+    fn compiler_only_rows_use_their_own_runner_without_an_omc_model() {
+        let mut row = timing("Component", Some(24.0), None);
+        let empty = BTreeMap::new();
+        let observe = |row: &CompileTiming, gauge: &SpeedGauge| {
+            compile_observations(std::slice::from_ref(row), Ok(gauge), &empty).unwrap()
+        };
+        assert_eq!(observe(&row, &runner_at(0, 6.0))[0].speed, Ok(2.0));
+        let gauge = twice_as_slow();
+        assert!(observe(&row, &gauge)[0].speed.is_err());
+        row.compile_shard = Some(1);
+        let observed = observe(&row, &gauge);
+        assert_eq!(observed[0].speed, Ok(2.0));
+        assert_eq!(table(&[]).judge(&observed).failures.len(), 1);
+        let other_runner = BTreeMap::from([(row.model_name.clone(), 2)]);
+        let error = compile_observations(&[row], Ok(&gauge), &other_runner).unwrap_err();
+        assert!(
+            error.contains("compiler shard 1 disagrees with OMC shard 2"),
+            "{error}"
+        );
     }
 
     #[test]

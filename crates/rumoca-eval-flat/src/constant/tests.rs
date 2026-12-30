@@ -694,6 +694,35 @@ fn test_try_eval_helpers() {
 }
 
 #[test]
+fn lookup_visits_each_candidate_once_in_lexical_order() {
+    fn misses(ctx: &EvalContext, name: &str) -> Vec<String> {
+        let seen = std::cell::RefCell::new(Vec::new());
+        ctx.lookup::<()>(name, |candidate| {
+            seen.borrow_mut().push(candidate.to_owned());
+            None
+        });
+        seen.into_inner()
+    }
+
+    let mut ctx = EvalContext::new();
+    assert_eq!(misses(&ctx, "a[b.i]"), ["a[b.i]"]);
+    ctx.set_lookup_scope(Some(rumoca_core::ComponentPath::from_flat_path(
+        "sys.inner",
+    )));
+    assert_eq!(
+        misses(&ctx, "a[b.i]"),
+        ["sys.inner.a[b.i]", "sys.a[b.i]", "a[b.i]"]
+    );
+    assert_eq!(misses(&ctx, "M.n"), ["M.n", "sys.inner.M.n", "sys.M.n"]);
+    ctx.add_parameter("M.n", Value::Integer(2));
+    ctx.add_parameter("sys.M.n", Value::Integer(3));
+    assert_eq!(ctx.get("M.n"), Some(&Value::Integer(2)));
+    ctx.set_relative_names(true);
+    assert_eq!(misses(&ctx, "M.n"), ["sys.inner.M.n", "sys.M.n", "M.n"]);
+    assert_eq!(ctx.get("M.n"), Some(&Value::Integer(3)));
+}
+
+#[test]
 fn test_eval_lookup_trait_resolves_scoped_values() {
     let mut ctx = EvalContext::new();
     ctx.add_parameter("sys.n", Value::Integer(5));

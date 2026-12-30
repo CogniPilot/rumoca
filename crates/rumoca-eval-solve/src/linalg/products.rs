@@ -18,10 +18,10 @@ fn operation_0(
     v0: f64,
     v1: f64,
     v2: f64,
-) -> Option<f64> {
+) -> f64 {
     let mut v3: f64;
     v3 = (v0 + (v1 * v2));
-    Some(v3)
+    v3
 }
 
 #[allow(unused_parens, unused_mut, unused_variables)]
@@ -41,7 +41,7 @@ pub(crate) fn array_multiply(
         let v3 = offset + 1i64;
         for offset in 0i64..i64::try_from(d0).ok()? {
             let v4 = offset + 1i64;
-            v2[element(v4, d0)?] = operation_0(v2[element(v4, d0)?], v0[column(v3, d0, d1)?][element(v4, d0)?], v1[element(v3, d1)?])?;
+            v2[element(v4, d0)?] = operation_0(v2[element(v4, d0)?], v0[column(v3, d0, d1)?][element(v4, d0)?], v1[element(v3, d1)?]);
         }
     }
     Some(())
@@ -60,7 +60,7 @@ pub(crate) fn array_ordered_dot(
     v2 = (-f64::from_bits(0));
     for offset in 0i64..i64::try_from(d0).ok()? {
         let v3 = offset + 1i64;
-        v2 = operation_0(v2, v0[element(v3, d0)?], v1[element(v3, d0)?])?;
+        v2 = operation_0(v2, v0[element(v3, d0)?], v1[element(v3, d0)?]);
     }
     Some(v2)
 }
@@ -79,7 +79,7 @@ pub(crate) fn array_ordered_row_dot(
     v3 = (-f64::from_bits(0));
     for offset in 0i64..i64::try_from(d1).ok()? {
         let v4 = offset + 1i64;
-        v3 = operation_0(v3, v0[element(v2, d0)? + element(v4, d1)? * d0], v1[element(v4, d1)?])?;
+        v3 = operation_0(v3, v0[element(v2, d0)? + element(v4, d1)? * d0], v1[element(v4, d1)?]);
     }
     Some(v3)
 }
@@ -95,7 +95,7 @@ fn operation_4(
     v3 = v0;
     for offset in 0i64..8i64 {
         let v4 = offset + 1i64;
-        v3[element(v4, 8usize)?] = operation_0(v3[element(v4, 8usize)?], v1[element(v4, 8usize)?], v2[element(v4, 8usize)?])?;
+        v3[element(v4, 8usize)?] = operation_0(v3[element(v4, 8usize)?], v1[element(v4, 8usize)?], v2[element(v4, 8usize)?]);
     }
     Some(v3)
 }

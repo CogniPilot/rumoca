@@ -229,8 +229,7 @@ impl MeRootSearchPolicy {
                 actual,
                 self.state_abs_tolerance,
                 self.state_rel_tolerance,
-            )
-            .expect("scalar state agreement");
+            );
             if !agrees {
                 return Err(MeSessionError::Contract {
                     reason: format!(
@@ -456,8 +455,7 @@ struct ScanGrid {
 
 impl ScanGrid {
     fn new(start: f64, end: f64, resolution: f64) -> Result<Self, MeSessionError> {
-        let (requested, valid, representable) =
-            root_scan::array_grid(start, end, resolution).expect("scalar event scan");
+        let (requested, valid, representable) = root_scan::array_grid(start, end, resolution);
         if !valid {
             return Err(MeSessionError::Contract {
                 reason: format!("a scan grid needs a positive width, got [{start}, {end}]"),
@@ -501,8 +499,7 @@ impl ScanGrid {
             step as f64,
             self.steps as f64,
             previous,
-        )
-        .expect("scalar scan coordinate");
+        );
         if !valid {
             return Err(MeSessionError::RootScanUnrepresentable {
                 start: self.start,
@@ -835,7 +832,11 @@ fn refine_earliest<T: RootScanTarget>(
             .for_interval(&policy.root_location, lower.time, upper.time);
     let mut bracket = policy
         .root_location
-        .open_bracket(lower.time, upper.time, tolerance);
+        .open_bracket(lower.time, upper.time, tolerance)
+        .ok_or_else(|| MeSessionError::RootApplicationUnavailable {
+            time: upper.time,
+            reason: "the refinement budget exceeds the host integer range".into(),
+        })?;
     let mut states = try_filled(width, 0.0, "root refinement sample")?;
     let mut indicators = Vec::new();
     let mut at_low = try_copied(&lower.indicators, "refinement low indicators")?;
@@ -1183,8 +1184,9 @@ mod tests {
                 IndicatorDomain::of(lower.indicators[k]) != IndicatorDomain::of(upper.indicators[k])
             })
             .collect::<Vec<_>>();
-        let bracket =
-            RootLocationPlan::STANDARD.open_bracket(low, high, policy.location_tolerance.maximum());
+        let bracket = RootLocationPlan::STANDARD
+            .open_bracket(low, high, policy.location_tolerance.maximum())
+            .expect("representable bracket budget");
         assert!(bracket.is_located());
         let (time, _, indicators) =
             window_application(target, &policy, &lower, &upper, &changed, &bracket)

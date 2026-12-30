@@ -1597,6 +1597,12 @@ fn reconstruct_events<'dae>(
                 mapped(&ids.expressions, message, "expression", action.provenance)?,
                 action.provenance,
             ),
+            EventActionKindWire::Invoke { call } => events.invoke(
+                trigger,
+                guard,
+                mapped(&ids.expressions, call, "expression", action.provenance)?,
+                action.provenance,
+            ),
             EventActionKindWire::Reinitialize { state, value } => {
                 let state = mapped(&ids.variables, state, "variable", action.provenance)?;
                 events.reinitialize(

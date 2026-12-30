@@ -5,8 +5,10 @@
 //! ABI argument list, and its link facts. This module owns the one construction
 //! operation that turns those facts into an aggregate-owned function body, so
 //! `Dae` never stores an external interface it did not check.
+mod mat;
+
 use super::*;
-use rumoca_core::foreign_read::{MatRead, ReadArgument, ReadElement};
+pub use mat::MatInterface;
 use rumoca_core::native_body::{NativeArgument, NativeArgumentRole, NativeBody, NativeElement};
 
 /// MLS §12.3 declared purity of a function.
@@ -191,8 +193,8 @@ pub(crate) struct ExternalBodyEntry {
     /// The SPEC_0040 DAE-C30 compiler-defined body this interface is proven
     /// to match, derived by construction and never read from the wire.
     pub(crate) native: Option<NativeBodyBinding>,
-    /// The checked MAT reader identity, derived again at wire replay.
-    pub(crate) mat_read: Option<MatRead>,
+    /// The checked MAT interface, derived again at wire replay.
+    pub(crate) mat_interface: Option<MatInterface>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -262,19 +264,9 @@ pub(super) fn build_external_body<'dae>(
         });
     }
     validate_external_dependencies(storage, function, construction, &entries, provenance)?;
-    let native = proven_native_body(
-        storage,
-        function,
-        (purity, language, &symbol, result),
-        &entries,
-        &linkage,
-    );
-    let mat_read = if result.is_none() {
-        MatRead::from_external(language.as_str(), symbol.as_str())
-            .filter(|read| mat_interface_matches(storage, function, *read, &entries))
-    } else {
-        None
-    };
+    let header = (purity, language, &symbol, result);
+    let native = proven_native_body(storage, function, header, &entries, &linkage);
+    let mat_interface = mat::proven_interface(storage, function, header, &entries);
     Ok(ExternalBodyEntry {
         purity,
         language,
@@ -283,46 +275,7 @@ pub(super) fn build_external_body<'dae>(
         result,
         linkage,
         native,
-        mat_read,
-    })
-}
-
-fn mat_interface_matches(
-    storage: &Storage,
-    function: FunctionId<'_>,
-    read: MatRead,
-    arguments: &[ExternalArgumentEntry],
-) -> bool {
-    let interface = read.interface();
-    if arguments.len() != interface.len() {
-        return false;
-    }
-    let values = &storage.functions[function.index() as usize].values;
-    arguments.iter().zip(interface).all(|(argument, expected)| {
-        let (type_id, element, rank) = match (*argument, *expected) {
-            (ExternalArgumentEntry::Input(expression), ReadArgument::Input(element)) => (
-                storage.expressions.value_types[expression as usize],
-                element,
-                0,
-            ),
-            (ExternalArgumentEntry::Output(value), ReadArgument::Output(element, rank)) => {
-                (values[value as usize].value_type, element, rank)
-            }
-            _ => return false,
-        };
-        let value_type = &storage.value_types[type_id as usize];
-        let element = match element {
-            ReadElement::String => ScalarType::String,
-            ReadElement::Integer => ScalarType::Integer,
-            ReadElement::Real => ScalarType::Real,
-            ReadElement::Boolean => ScalarType::Boolean,
-            ReadElement::Enumeration(_) => return false,
-        };
-        value_type.scalar_type() == element
-            && value_type.rank() == rank
-            && (!matches!(expected, ReadArgument::Output(..))
-                || read != MatRead::MatrixSizes
-                || value_type.dimensions() == [2])
+        mat_interface,
     })
 }
 

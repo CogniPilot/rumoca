@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use anyhow::Result;
+use rumoca_msl_quality::standalone::StandaloneTargets;
 use serde_json::Value;
 
 use crate::msl_tools::band_table::{self, BandRow, SimulationOutcomes};
@@ -17,38 +18,36 @@ use crate::msl_tools::band_table::{self, BandRow, SimulationOutcomes};
 use super::json_u64;
 
 /// The "Simulation Outcomes" table: the run's completed simulations split
-/// into verified, excepted (by kind), and unclassified, beside the compiled
+/// into verified, excepted (by kind), and unclassified, beside the selected
 /// models that did not complete one. Counts come from the quality snapshot
-/// (`sim_ok`, `compiled_models`) and the band table (the split), and a split
+/// (`sim_ok`, `sim_target_models`) and the band table (the split), and a split
 /// that does not sum to the completions is stated, never hidden.
-pub(super) fn render_outcomes_section(results_dir: &Path, quality: &Value) -> Result<String> {
+pub(super) fn render_outcomes_section(
+    results_dir: &Path,
+    quality: &Value,
+    targets: Option<&StandaloneTargets>,
+) -> Result<String> {
     let simulated = json_u64(quality, "sim_ok").unwrap_or(0);
     let target = json_u64(quality, "sim_target_models").unwrap_or(0);
-    let compiled = json_u64(quality, "compiled_models").unwrap_or(0);
     let path = band_table::band_table_path(results_dir);
-    let outcomes = if path.is_file() {
-        Some(band_table::load_band_table(&path)?.simulation_outcomes())
-    } else {
-        None
-    };
-    Ok(render_outcomes(
-        simulated,
-        target,
-        compiled,
-        outcomes.as_ref(),
-    ))
+    if !path.is_file() {
+        return Ok(render_outcomes(simulated, target, None));
+    }
+    let table = band_table::load_band_table(&path)?;
+    let mut text = render_outcomes(simulated, target, Some(&table.simulation_outcomes()));
+    if let Some(targets) = targets {
+        text.push_str(&super::standalone_summary::render(
+            &table, quality, targets,
+        )?);
+    }
+    Ok(text)
 }
 
-fn render_outcomes(
-    simulated: u64,
-    target: u64,
-    compiled: u64,
-    outcomes: Option<&SimulationOutcomes>,
-) -> String {
+fn render_outcomes(simulated: u64, target: u64, outcomes: Option<&SimulationOutcomes>) -> String {
     let mut text = String::from(
         "#### Simulation Outcomes\n\n\
-         _Target: every compiled model simulates, and every simulation is verified or carries a \
-         typed trace exception._\n\n\
+         _Each completed simulation should \
+         have a verified trace or a typed trace exception._\n\n\
          | Outcome | Models |\n|---|---:|\n",
     );
     text.push_str(&format!(
@@ -56,10 +55,10 @@ fn render_outcomes(
     ));
     let Some(outcomes) = outcomes else {
         text.push_str(&format!(
-            "| Compiled, not simulated: failed or timed out after compiling | {} |\n\n\
+            "| Targets without a completed run | {} |\n\n\
              _No band table was produced in this run, so completions are not split into \
              verified, excepted, and unclassified._\n",
-            compiled.saturating_sub(simulated)
+            target.saturating_sub(simulated)
         ));
         return text;
     };
@@ -68,11 +67,11 @@ fn render_outcomes(
         "| Verified: strict-high trace parity with OMC | {} |\n\
          | Excepted: typed trace exception ({}) | {excepted} |\n\
          | Unclassified: soundness roster below, target 0 | {} |\n\
-         | Compiled, not simulated: failed or timed out after compiling | {} |\n\n",
+         | Targets without a completed run | {} |\n\n",
         outcomes.verified,
         excepted_kinds(outcomes),
         outcomes.unclassified,
-        compiled.saturating_sub(simulated),
+        target.saturating_sub(simulated),
     ));
     let classified = outcomes.classified_total();
     if classified as u64 == simulated {
@@ -247,9 +246,9 @@ mod tests {
 
     #[test]
     fn outcomes_split_the_completions_and_state_a_split_that_does_not_sum() {
-        let text = render_outcomes(359, 566, 439, Some(&outcomes(299, 1)));
+        let text = render_outcomes(359, 439, Some(&outcomes(299, 1)));
         assert!(
-            text.contains("| Simulated: ran to completion | 359/566 |"),
+            text.contains("| Simulated: ran to completion | 359/439 |"),
             "{text}"
         );
         assert!(text.contains("| Verified: strict-high trace parity with OMC | 299 |"));
@@ -258,19 +257,17 @@ mod tests {
              comparator_limitation 22) | 59 |"
         ));
         assert!(text.contains("| Unclassified: soundness roster below, target 0 | 1 |"));
-        assert!(
-            text.contains("| Compiled, not simulated: failed or timed out after compiling | 80 |")
-        );
+        assert!(text.contains("| Targets without a completed run | 80 |"));
         assert!(text.contains("(299 + 59 + 1 = 359)"));
 
-        let short = render_outcomes(359, 566, 439, Some(&outcomes(290, 1)));
+        let short = render_outcomes(359, 439, Some(&outcomes(290, 1)));
         assert!(
             short.contains(
                 "**The band table classifies 350 completions, but the run recorded 359.**"
             ),
             "{short}"
         );
-        let unsplit = render_outcomes(359, 566, 439, None);
+        let unsplit = render_outcomes(359, 439, None);
         assert!(unsplit.contains("| 80 |"));
         assert!(unsplit.contains("No band table was produced"));
     }

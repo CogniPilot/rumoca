@@ -387,7 +387,7 @@ mod tests {
             "from_contract": "permissive-dae-v1",
             "to_contract": "checked-dae-v1",
             "evidence_git_commit": "reviewed-contract-evidence",
-            "sim_target_models": 566
+            "sim_target_models": 600
         });
         std::fs::write(&source, current.to_string()).expect("write current");
         run(Args {

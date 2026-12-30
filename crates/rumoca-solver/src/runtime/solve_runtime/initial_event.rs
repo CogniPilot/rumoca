@@ -92,8 +92,7 @@ fn seeded_condition_memory_snapshot(
 }
 
 fn trace_values_match(left: &[f64], right: &[f64], tol: f64) -> bool {
-    let tol = crate::numerics::root_scan::array_initial_tolerance(tol)
-        .expect("scalar initial trace tolerance");
+    let tol = crate::numerics::root_scan::array_initial_tolerance(tol);
     left.len() == right.len()
         && left
             .iter()

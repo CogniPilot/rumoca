@@ -11,6 +11,7 @@ use rumoca_eval_solve::projection_policy::torn_promotion_capacity;
 use rumoca_ir_solve as solve;
 use storage::{Partition, Pattern, Recovery};
 
+use super::super::block_jacobian::changed_row_span;
 use super::{Revision, scaled_coefficient, valid_variable_scale};
 
 /// An unscaled factor bound to one immutable sensitivity matrix. Only
@@ -342,7 +343,7 @@ impl TornSystem {
         {
             // Without a revision, the raw guards above and this exact
             // comparison still cover every input to the factorization.
-            let indices = self.pattern.changed_rows(&self.sources, values);
+            let indices = changed_row_span(&self.compact, &self.sources, values);
             changed |= self.condition_subset(read, rows, indices);
         } else {
             self.update_scales(columns);

@@ -18,12 +18,12 @@ pub(crate) fn array_event_iteration(
     v3: bool,
     v4: bool,
     v5: bool,
-) -> Option<(bool, bool, bool)> {
+) -> (bool, bool, bool) {
     let mut v6: bool;
     let mut v7: bool;
     let mut v8: bool;
     v6 = (v2 && (!v3));
     v7 = (v0 || v4);
     v8 = (v1 || v5);
-    Some((v6, v7, v8))
+    (v6, v7, v8)
 }

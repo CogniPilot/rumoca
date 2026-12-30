@@ -29,6 +29,8 @@ pub(super) enum AssertionMode {
     Value,
     /// The solver observes every predicate and capture in this checked root's tuple.
     Transaction(solve::SolvePureCallOwnerId),
+    /// A C55 transaction consumes checks executed in its own call.
+    ObservedTransaction(solve::SolvePureCallOwnerId),
 }
 
 pub(super) struct LinkedOwners {
@@ -151,7 +153,9 @@ impl LinkedOwners {
     ) -> Result<Self, TypedCallCompileError> {
         let (reachable, math_imports) =
             admit_reachable(table, roots, invocation, form, assertion_mode)?;
-        let bodies = if invocation.is_none() {
+        let observing =
+            invocation.is_some() || matches!(assertion_mode, AssertionMode::ObservedTransaction(_));
+        let bodies = if !observing {
             let ids = roots.iter().map(|(owner, _)| *owner).collect::<Vec<_>>();
             table
                 .linked_boolean_bodies(&ids, form == Form::Directional)
@@ -217,13 +221,16 @@ impl LinkedOwners {
             let body = linked.body(owner_ref)?;
             let plan = Self::construct_owner_plan(
                 (owner_ref, body),
-                invocation.is_some(),
+                observing
+                    && (owner_ref.assertion_flow().is_some()
+                        || assertion_mode == AssertionMode::ObservedTransaction(owner_ref.id())),
                 (convention, demand),
                 &callees,
             )?;
-            let promoted = match invocation {
-                None => Some(promoted_plan(body, &callees, (convention, demand), &plan)?),
-                Some(_) => None,
+            let promoted = if observing {
+                None
+            } else {
+                Some(promoted_plan(body, &callees, (convention, demand), &plan)?)
             };
             linked.plans[unit] = Some(plan);
             linked.promoted[unit] = promoted;
@@ -283,11 +290,11 @@ impl LinkedOwners {
 
     fn construct_owner_plan(
         (owner, body): (&solve::SolvePureCallOwner, &solve::TypedProgram),
-        invocation: bool,
+        observes: bool,
         (convention, demand): (InputConvention, &Demand),
         callees: &Callees<'_>,
     ) -> Result<FramePlan, TypedCallCompileError> {
-        let plan = if invocation && owner.assertion_flow().is_some() {
+        let plan = if observes {
             let observations = super::observations::ObservationPlan::construct(owner, callees)?;
             FramePlan::construct_with_observations(
                 body,
@@ -486,6 +493,7 @@ fn check_outputs(
     // The canonical value form publishes predicates and failed-only messages;
     // only a separate checked invocation may observe or stop on their effects.
     if mode == AssertionMode::Transaction(owner.id())
+        || mode == AssertionMode::ObservedTransaction(owner.id())
         || (mode != AssertionMode::Standalone && owner.assertion_flow().is_some())
     {
         return Ok(());

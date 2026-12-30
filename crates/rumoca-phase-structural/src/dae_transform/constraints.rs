@@ -21,13 +21,16 @@
 //! components use supplies `d/dt phi` exactly as `der(phi) - w` would.
 
 mod alternative_definitions;
+mod direct_derivative;
 mod holonomic_walk;
 pub(super) mod lifted_values;
 mod materialization;
 mod state_derivative;
 mod value_identity;
 
+use direct_derivative::DirectDerivatives;
 use holonomic_walk::HolonomicProofWalk;
+use lifted_values::{AdditiveValueSearch, LiftedDefinition};
 use state_derivative::has_state_only_first_derivative;
 
 use materialization::can_materialize_holonomic_value;
@@ -484,11 +487,12 @@ pub(super) fn direct_state_constraints(
     view: dae::DaeView<'_>,
     facts: &DifferentiationFacts,
 ) -> StateDemotionCandidates {
+    let mut proofs = DirectDerivatives::new(view, facts);
     let mut constraints = view
         .continuous_owners()
         .flat_map(|owner| match owner {
             dae::ContinuousOwnerView::Residual { equation, .. } => {
-                direct_state_constraint(view, facts, equation.residual(), equation.provenance())
+                direct_state_constraint(&mut proofs, equation.residual(), equation.provenance())
                     .into_iter()
                     .collect::<Vec<_>>()
             }
@@ -500,7 +504,7 @@ pub(super) fn direct_state_constraints(
                     .bodies()
                     .iter()
                     .filter_map(|body| {
-                        direct_state_constraint(view, facts, body, family.provenance())
+                        direct_state_constraint(&mut proofs, body, family.provenance())
                     })
                     .collect()
             }
@@ -697,15 +701,15 @@ fn auxiliary_state_constraints(
     view: dae::DaeView<'_>,
     facts: &DifferentiationFacts,
 ) -> Vec<DirectStateConstraint> {
+    let mut proofs = DirectDerivatives::new(view, facts);
     view.variables()
         .filter_map(|(id, variable)| {
             let dae::VariableIdentity::State(state) = variable.identity() else {
                 return None;
             };
             let block = facts.auxiliary_blocks[id.index() as usize].as_ref()?;
-            let mut visited = VisitMarks::default();
             if variable.state_select() == StateSelect::Always
-                || !auxiliary_is_differentiable(view, facts, block, state, &mut visited)
+                || !proofs.for_state(state).block(block)
             {
                 return None;
             }
@@ -720,26 +724,6 @@ fn auxiliary_state_constraints(
         .collect()
 }
 
-fn auxiliary_is_differentiable<'dae>(
-    view: dae::DaeView<'dae>,
-    facts: &DifferentiationFacts,
-    block: &super::auxiliary_blocks::AuxiliaryBlock,
-    demoted: dae::StateId<'dae>,
-    visited: &mut VisitMarks,
-) -> bool {
-    !block.state_anchors.contains(&demoted.index())
-        && block.operands().all(|operand| {
-            is_differentiable_in_context(
-                view,
-                facts,
-                view.expression_id(operand.expression as usize).unwrap(),
-                demoted,
-                visited,
-                &operand.context(view),
-            )
-        })
-}
-
 /// States an asserted coordinate equality proves redundant.
 ///
 /// The equality holds for all time, so the demoted state keeps the residual
@@ -750,6 +734,7 @@ pub(super) fn redundant_state_constraints(
     facts: &DifferentiationFacts,
 ) -> Vec<DirectStateConstraint> {
     let equalities = &facts.equalities;
+    let mut proofs = DirectDerivatives::new(view, facts);
     equalities
         .redundant_states()
         .filter_map(|(state, anchor, rhs_sign)| {
@@ -763,13 +748,10 @@ pub(super) fn redundant_state_constraints(
             let dae::VariableIdentity::State(demoted) = variable.identity() else {
                 return None;
             };
-            if !is_differentiable(
-                view,
-                facts,
-                view.expression_id(rhs as usize)?,
-                demoted,
-                &mut VisitMarks::default(),
-            ) {
+            if !proofs
+                .for_state(demoted)
+                .expression(view.expression_id(rhs as usize)?)
+            {
                 return None;
             }
             Some(DirectStateConstraint {
@@ -934,35 +916,34 @@ fn literal_value(literal: &dae::DaeLiteral) -> Option<f64> {
 }
 
 fn direct_state_constraint<'dae>(
-    view: dae::DaeView<'dae>,
-    facts: &DifferentiationFacts,
+    proofs: &mut DirectDerivatives<'_, 'dae>,
     residual_id: dae::ExprId<'dae>,
     owner: dae::DaeProvenance,
 ) -> Option<DirectStateConstraint> {
-    let (lhs, rhs) = equation_sides(view, residual_id)?;
+    let (lhs, rhs) = equation_sides(proofs.view, residual_id)?;
     [DerivativeAnchors::Exact, DerivativeAnchors::Affine]
         .into_iter()
         .find_map(|anchors| {
-            direct_state_definition(view, facts, lhs, rhs, owner, anchors)
-                .or_else(|| direct_state_definition(view, facts, rhs, lhs, owner, anchors))
+            direct_state_definition(proofs, lhs, rhs, owner, anchors)
+                .or_else(|| direct_state_definition(proofs, rhs, lhs, owner, anchors))
         })
 }
 
 fn direct_state_definition<'dae>(
-    view: dae::DaeView<'dae>,
-    facts: &DifferentiationFacts,
+    proofs: &mut DirectDerivatives<'_, 'dae>,
     lhs: dae::ExprId<'dae>,
     rhs: dae::ExprId<'dae>,
     owner: dae::DaeProvenance,
     anchors: DerivativeAnchors,
 ) -> Option<DirectStateConstraint> {
-    let (state, rhs_sign) = state_anchor(view, &facts.equalities, lhs, anchors)?;
+    let view = proofs.view;
+    let (state, rhs_sign) = state_anchor(view, &proofs.facts.equalities, lhs, anchors)?;
     let variable = view.variable(view.variable_id(state.index() as usize)?)?;
     if variable.state_select() == StateSelect::Always
         || variable.value_type().scalar_type() != dae::ScalarType::Real
         || variable.value_type().dimensions() != view.expression(rhs)?.value_type().dimensions()
         || dae::expr_contains_var(view, rhs, variable.id())
-        || !is_differentiable(view, facts, rhs, state, &mut VisitMarks::default())
+        || !proofs.for_state(state).expression(rhs)
     {
         return None;
     }
@@ -1025,6 +1006,7 @@ pub(super) fn holonomic_constraints(view: dae::DaeView<'_>) -> Vec<HolonomicCons
 /// and derivative anchors.
 struct HolonomicProofBatch<'facts> {
     facts: &'facts DifferentiationFacts,
+    additive: AdditiveValueSearch<'facts>,
     scratch: HolonomicProofScratch,
     values: MaterializedAnchors<'facts>,
 }
@@ -1033,6 +1015,7 @@ impl<'facts> HolonomicProofBatch<'facts> {
     fn new(facts: &'facts DifferentiationFacts, expression_count: usize) -> Self {
         Self {
             facts,
+            additive: facts.additive_values.search(),
             scratch: HolonomicProofScratch::new(expression_count),
             values: MaterializedAnchors::new(facts),
         }
@@ -1297,15 +1280,9 @@ fn prove_algebraic_lift_differentiation<'dae>(
     definition: dae::ExprId<'dae>,
     lifted: (u32, u32),
 ) -> Option<HolonomicDifferentiationProof> {
-    let facts = batch.facts;
-    let value = if super::equalities::additive_operands(view, definition).is_some() {
-        Some(std::sync::Arc::new(
-            facts
-                .additive_values
-                .prove(view, lifted.0, lifted.1, definition)?,
-        ))
-    } else {
-        None
+    let value = match batch.additive.prove(view, lifted.0, lifted.1, definition)? {
+        LiftedDefinition::Direct => None,
+        LiftedDefinition::Additive(proof) => Some(std::sync::Arc::new(proof)),
     };
     let mut walk = batch.walk(view, lifted.0, DerivativeAnchors::Exact);
     let sources = value.as_ref().map_or_else(
@@ -1341,283 +1318,6 @@ fn prove_algebraic_lift_differentiation<'dae>(
         component: None,
         lifted_value: value,
     })
-}
-
-/// Whether reconstruction can differentiate `expression` exactly.
-///
-/// Mirrors the differentiation walk one for one, including the two
-/// indirections it is allowed to follow: an algebraic coordinate resolved to
-/// its equality anchor, and a derivative coordinate resolved to its explicit
-/// definition. Re-entering an expression that is still being walked is a cycle
-/// the differentiator could not terminate on, so it is rejected outright.
-fn is_differentiable<'dae>(
-    view: dae::DaeView<'dae>,
-    facts: &DifferentiationFacts,
-    expression: dae::ExprId<'dae>,
-    demoted: dae::StateId<'dae>,
-    visited: &mut VisitMarks,
-) -> bool {
-    is_differentiable_in_context(
-        view,
-        facts,
-        expression,
-        demoted,
-        visited,
-        &FunctionCallContext::default(),
-    )
-}
-
-fn is_differentiable_in_context<'dae>(
-    view: dae::DaeView<'dae>,
-    facts: &DifferentiationFacts,
-    expression: dae::ExprId<'dae>,
-    demoted: dae::StateId<'dae>,
-    visited: &mut VisitMarks,
-    context: &FunctionCallContext<'dae>,
-) -> bool {
-    let scoped_context = context.scoped_to_expression(view, expression);
-    let context = &scoped_context;
-    if let Some(branch) = context.selected_branch(view, expression) {
-        return is_differentiable_in_context(view, facts, branch, demoted, visited, context);
-    }
-    if let Some(element) = projected_element(view, facts, expression) {
-        return is_differentiable_in_context(view, facts, element, demoted, visited, context);
-    }
-    let index = expression.index() as usize;
-    if let Some(selected) =
-        super::function_derivatives::select_derivative(view, context, expression, 1)
-    {
-        return selected_derivative_is_differentiable(
-            view, facts, selected, demoted, visited, context,
-        );
-    }
-    if context.is_empty() {
-        match visited[index] {
-            Visit::Differentiable => return true,
-            Visit::InProgress => return false,
-            Visit::Pending => visited[index] = Visit::InProgress,
-        }
-    }
-    if let Some((result, nested)) = context.call_result(view, expression) {
-        let differentiable =
-            is_differentiable_in_context(view, facts, result, demoted, visited, &nested);
-        if context.is_empty() {
-            visited[index] = if differentiable {
-                Visit::Differentiable
-            } else {
-                Visit::Pending
-            };
-        }
-        return differentiable;
-    }
-    if facts.expression_is_zero(view, expression, context) {
-        if context.is_empty() {
-            visited[index] = Visit::Differentiable;
-        }
-        return true;
-    }
-    let Some(node) = view.expression(expression) else {
-        return false;
-    };
-    if context.is_empty() && is_time_invariant(view, expression) {
-        visited[index] = Visit::Differentiable;
-        return true;
-    }
-    let differentiable =
-        operation_is_differentiable(view, facts, node.operation(), demoted, visited, context);
-    if context.is_empty() {
-        visited[index] = if differentiable {
-            Visit::Differentiable
-        } else {
-            Visit::Pending
-        };
-    }
-    differentiable
-}
-
-fn operation_is_differentiable<'dae>(
-    view: dae::DaeView<'dae>,
-    facts: &DifferentiationFacts,
-    operation: dae::ExpressionOperation<'dae>,
-    demoted: dae::StateId<'dae>,
-    visited: &mut VisitMarks,
-    context: &FunctionCallContext<'dae>,
-) -> bool {
-    match operation {
-        dae::ExpressionOperation::Literal(_) => true,
-        dae::ExpressionOperation::Coordinate(dae::CoordinateView::FunctionParameter(parameter)) => {
-            context
-                .parameter_argument(parameter)
-                .is_some_and(|argument| {
-                    is_differentiable_in_context(view, facts, argument, demoted, visited, context)
-                })
-        }
-        dae::ExpressionOperation::Coordinate(coordinate) => {
-            is_differentiable_coordinate(view, facts, coordinate, demoted, visited)
-        }
-        dae::ExpressionOperation::Unary {
-            operator: dae::UnaryOperator::Plus | dae::UnaryOperator::Negate,
-            operand,
-        } => is_differentiable_in_context(view, facts, operand, demoted, visited, context),
-        dae::ExpressionOperation::Binary { operator, lhs, rhs }
-            if context.is_empty() && is_differentiable_power(view, operator, lhs, rhs) =>
-        {
-            is_differentiable_in_context(view, facts, lhs, demoted, visited, context)
-        }
-        dae::ExpressionOperation::Binary { operator, lhs, rhs }
-            if is_differentiable_binary(operator) =>
-        {
-            is_differentiable_in_context(view, facts, lhs, demoted, visited, context)
-                && is_differentiable_in_context(view, facts, rhs, demoted, visited, context)
-        }
-        dae::ExpressionOperation::Builtin { builtin, arguments } => {
-            builtin_is_differentiable(view, facts, builtin, arguments, demoted, visited, context)
-        }
-        dae::ExpressionOperation::Array(elements) => elements.iter().all(|element| {
-            is_differentiable_in_context(view, facts, element, demoted, visited, context)
-        }),
-        dae::ExpressionOperation::Conditional(operands) => {
-            super::parameter_conditionals::has_parameter_guards(view, context, operands)
-                && super::parameter_conditionals::values(operands).all(|value| {
-                    is_differentiable_in_context(view, facts, value, demoted, visited, context)
-                })
-        }
-        dae::ExpressionOperation::Field { base, field } => context
-            .projected_field(view, base, field)
-            .is_some_and(|(projected, projected_context)| {
-                is_differentiable_in_context(
-                    view,
-                    facts,
-                    projected,
-                    demoted,
-                    visited,
-                    &projected_context,
-                )
-            }),
-        dae::ExpressionOperation::Index { base, subscripts } => {
-            has_invariant_subscripts(view, subscripts)
-                && is_differentiable_in_context(view, facts, base, demoted, visited, context)
-        }
-        _ => false,
-    }
-}
-
-fn selected_derivative_is_differentiable<'dae>(
-    view: dae::DaeView<'dae>,
-    facts: &DifferentiationFacts,
-    selected: super::function_derivatives::SelectedFunctionDerivative<'dae>,
-    demoted: dae::StateId<'dae>,
-    visited: &mut VisitMarks,
-    context: &FunctionCallContext<'dae>,
-) -> bool {
-    let mut value_visited = VisitMarks::default();
-    selected
-        .arguments
-        .iter()
-        .all(|argument| match argument.order {
-            0 => can_materialize_holonomic_value(
-                view,
-                facts,
-                argument.source,
-                &mut value_visited,
-                context,
-            ),
-            1 => is_differentiable_in_context(
-                view,
-                facts,
-                argument.source,
-                demoted,
-                visited,
-                context,
-            ),
-            _ => false,
-        })
-}
-
-/// Admit exactly the pure builtins whose first derivative has a closed DAE
-/// representation. The checked DAE constructor already proves builtin arity
-/// and tensor shapes; this walk proves only that each value operand can itself
-/// be differentiated under the current function-call substitution.
-fn builtin_is_differentiable<'dae>(
-    view: dae::DaeView<'dae>,
-    facts: &DifferentiationFacts,
-    builtin: dae::PureBuiltin,
-    arguments: dae::ExpressionOperands<'dae>,
-    demoted: dae::StateId<'dae>,
-    visited: &mut VisitMarks,
-    context: &FunctionCallContext<'dae>,
-) -> bool {
-    is_differentiable_builtin(builtin, 1)
-        && arguments.iter().all(|argument| {
-            is_differentiable_in_context(view, facts, argument, demoted, visited, context)
-        })
-}
-
-fn is_differentiable_coordinate<'dae>(
-    view: dae::DaeView<'dae>,
-    facts: &DifferentiationFacts,
-    coordinate: dae::CoordinateView<'dae>,
-    demoted: dae::StateId<'dae>,
-    visited: &mut VisitMarks,
-) -> bool {
-    match coordinate {
-        value if super::differentiation::held_between_events(value) => true,
-        dae::CoordinateView::Time => true,
-        dae::CoordinateView::Input(input) => facts.input_derivative(input.index(), 1).is_some(),
-        // A retained state differentiates to its explicit rate, if any.
-        // Rebuilding a rate that reads der(demoted) would recursively
-        // request this substitution. Check the actual leaf reached through
-        // auxiliaries, equality anchors, calls, or causal definitions.
-        dae::CoordinateView::State(state) => {
-            state != demoted
-                && facts.derivative_definitions[state.index() as usize].is_none_or(|definition| {
-                    view.expression_id(definition.expression as usize)
-                        .is_some_and(|rate| !dae::expr_contains_der_of(view, rate, demoted))
-                })
-        }
-        dae::CoordinateView::Algebraic(algebraic) => {
-            if let Some(block) = &facts.auxiliary_blocks[algebraic.index() as usize] {
-                return auxiliary_is_differentiable(view, facts, block, demoted, visited);
-            }
-            if let Some(definition) = &facts.component_definitions[algebraic.index() as usize] {
-                return definition.leaves().into_iter().all(|leaf| {
-                    is_differentiable(
-                        view,
-                        facts,
-                        view.expression_id(leaf as usize).unwrap(),
-                        demoted,
-                        visited,
-                    )
-                });
-            }
-            match facts
-                .equalities
-                .anchor_for_demotion(algebraic.index(), demoted.index())
-            {
-                Some((EqualityAnchor::Invariant { .. }, _)) => true,
-                Some((anchor @ EqualityAnchor::State(_), _)) => facts
-                    .equalities
-                    .payload_anchor_expression(anchor)
-                    .and_then(|anchor| view.expression_id(anchor as usize))
-                    .is_some_and(|anchor| is_differentiable(view, facts, anchor, demoted, visited)),
-                None => facts
-                    .algebraic_definition(view, algebraic)
-                    .is_some_and(|definition| {
-                        is_differentiable(view, facts, definition, demoted, visited)
-                    }),
-            }
-        }
-        dae::CoordinateView::Derivative(state) => {
-            state != demoted
-                && facts.derivative_definitions[state.index() as usize].is_some_and(|definition| {
-                    view.expression_id(definition.expression as usize)
-                        .is_some_and(|definition| {
-                            is_differentiable(view, facts, definition, demoted, visited)
-                        })
-                })
-        }
-        _ => false,
-    }
 }
 
 /// Residuals that state one state derivative outright, in either orientation.

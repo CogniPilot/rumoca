@@ -99,9 +99,8 @@ impl ObservationPlan {
         owner: &solve::SolvePureCallOwner,
         callees: &[Option<super::layout::FramePlan>],
     ) -> Result<Option<Self>, TypedCallCompileError> {
-        if owner.assertion_flow().is_none() {
-            return Err(TypedCallCompileError::SiteMismatch);
-        }
+        // The linker admits a checked assertion flow or the exact transaction
+        // root, whose activation condition may guard the predicate suffix.
         let mut plan = Self {
             range: CellRange {
                 base: 2,

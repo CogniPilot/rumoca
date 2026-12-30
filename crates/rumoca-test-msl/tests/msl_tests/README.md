@@ -170,6 +170,15 @@ grows the list; never lower it to make a red gate green.
   environment override is provided. The committed explicit target file can still
   be selected with `RUMOCA_MSL_TARGET_SCOPE=committed-targets` for local triage,
   but that is not the CI baseline.
+- Rumoca and OMC use the same `msl_simulation_targets.json` roster. The harness
+  removes source-declared partials and the versioned
+  [component examples](../../../rumoca-msl-quality/msl_component_examples.json)
+  before applying simulation limits. Each component names an enclosing example
+  and the inputs, parameters or connections it provides.
+- The generated list records each removal in `standalone_exclusions`. The full
+  compiler report retains those classes and their diagnostics. Simulation failures,
+  unavailable references and policy skips stay in the standalone denominator.
+  Use the merged roster size for the version under test.
 - Every run writes package pass-rate artifacts usable for table generation:
   - `target/msl/results/msl_package_pass_rates.json`
   - `target/msl/results/msl_package_pass_rates.md`

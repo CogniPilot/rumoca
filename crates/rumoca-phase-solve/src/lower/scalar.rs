@@ -509,7 +509,7 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
             ops: Vec::new(),
             next_register: 0,
             ledger: register_ledger::RegisterLedger::new(),
-            zero_coefficients: rumoca_eval_dae::ZeroCoefficients::default(),
+            zero_coefficients: layout.coefficient_bindings.proofs(),
             unary_values: HashMap::new(),
             expression_cache: rustc_hash::FxHashMap::default(),
             current_definition_values: rustc_hash::FxHashMap::default(),

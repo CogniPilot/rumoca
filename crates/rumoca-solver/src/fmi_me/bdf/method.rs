@@ -138,7 +138,6 @@ impl Method {
             };
             if let Some(bound) = limit
                 && let (true, width) = controller::array_check_growth(time, step.h, next.h, bound)
-                    .expect("scalar BDF growth check")
             {
                 calls.counts.rejected_steps += 1;
                 next.h = width;
@@ -226,7 +225,7 @@ impl Method {
         if !error.is_finite() {
             return Err(Failure::NonFinite);
         }
-        let endpoint = controller::array_acceptance(error, 0.0, 0.0).ok_or(Failure::NonFinite)?;
+        let endpoint = controller::array_acceptance(error, 0.0, 0.0);
         if !endpoint.1 {
             return Ok(endpoint);
         }
@@ -238,8 +237,7 @@ impl Method {
         // A midpoint rejection together with an unresolved endpoint is
         // evidence that the chord no longer tracks the equation. Retrying
         // with only a smaller h can keep amplifying the same stale error.
-        let midpoint =
-            controller::array_acceptance(error, defect, 0.0).ok_or(Failure::NonFinite)?;
+        let midpoint = controller::array_acceptance(error, defect, 0.0);
         if !midpoint.1 {
             if self.newton.unresolved_residual(&self.settings) {
                 self.newton.invalidate();
@@ -249,7 +247,7 @@ impl Method {
         let coupling = self
             .newton
             .coupled_error(step, &self.settings, &self.history, &self.rhs)?;
-        controller::array_acceptance(error, defect, coupling).ok_or(Failure::NonFinite)
+        Ok(controller::array_acceptance(error, defect, coupling))
     }
 
     fn midpoint_defect(&self, h: f64) -> Option<f64> {

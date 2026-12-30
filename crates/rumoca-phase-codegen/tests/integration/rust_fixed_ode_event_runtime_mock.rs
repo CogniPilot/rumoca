@@ -11,6 +11,14 @@
     clippy::too_many_arguments
 )]
 mod model {
+    use rumoca_ir_solve::fmi::{RootBracket, RootLocationPlan};
+
+    fn open_bracket(low: f64, high: f64, tolerance: f64) -> Option<RootBracket> {
+        let plan = RootLocationPlan::STANDARD;
+        assert_eq!(MINMAX_SLACK, plan.minmax_slack());
+        plan.open_bracket(low, high, tolerance)
+    }
+
     pub type Scalar = f64;
     pub const Y_LEN: usize = 1;
     pub const P_LEN: usize = 1;

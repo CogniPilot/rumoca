@@ -92,7 +92,10 @@ fn compiled_mixed_event_transaction_preserves_typed_values_fault_atomicity_and_r
     let (program, table) = transaction();
     let code = WasmEventTransaction::compile(&program, &table).unwrap();
     let mut out = [19.0; 3];
-    code.call(&[2.75, 5.0, 1.0], &mut out).unwrap();
+    assert_eq!(
+        code.call(&[2.75, 5.0, 1.0], &mut out).unwrap(),
+        rumoca_eval_solve::EventTransactionOutcome::Returned(())
+    );
     assert_eq!(out, [2.75, 7.0, 0.0]);
     for input in [[f64::NAN, 5.0, 0.0], [f64::INFINITY, 5.0, 0.0]] {
         out.fill(19.0);
@@ -104,7 +107,10 @@ fn compiled_mixed_event_transaction_preserves_typed_values_fault_atomicity_and_r
     assert_eq!(out, [19.0; 3]);
     // Scalar solver coordinates encode truth by zero/nonzero; this is not
     // the typed Boolean-cell ABI, which admits only the exact words 0 and 1.
-    code.call(&[2.75, 5.0, 2.0], &mut out).unwrap();
+    assert_eq!(
+        code.call(&[2.75, 5.0, 2.0], &mut out).unwrap(),
+        rumoca_eval_solve::EventTransactionOutcome::Returned(())
+    );
     assert_eq!(out, [2.75, 7.0, 0.0]);
     let mut words = [19u64; 3];
     let mut scratch = vec![0; code.compiled.artifact().layout().scratch_bytes as usize / 8];
@@ -121,7 +127,10 @@ fn compiled_mixed_event_transaction_preserves_typed_values_fault_atomicity_and_r
     let mut short = [19.0; 2];
     assert!(code.call(&[2.75, 5.0, 1.0], &mut short).is_err());
     assert_eq!(short, [19.0; 2]);
-    code.call(&[-0.0, 5.0, 0.0], &mut out).unwrap();
+    assert_eq!(
+        code.call(&[-0.0, 5.0, 0.0], &mut out).unwrap(),
+        rumoca_eval_solve::EventTransactionOutcome::Returned(())
+    );
     assert_eq!(
         out.map(f64::to_bits),
         [(-0.0_f64).to_bits(), 5.0_f64.to_bits(), 1.0_f64.to_bits()]

@@ -17,8 +17,7 @@ use crate::layout::LoweredLayout;
 use crate::lower::call_scoped_actions::CallAssertionProjection;
 use crate::lower::clocks::LoweredClocks;
 use crate::lower::{
-    delay_value_scalar_slot, pre_variable_scalar_slot, previous_value_scalar_slot,
-    variable_scalar_slot,
+    delay_value_scalar_slot, pre_variable_scalar_slot, previous_value_index, variable_scalar_slot,
 };
 
 pub(in crate::lower) struct PendingEventTransaction<'dae> {
@@ -892,7 +891,7 @@ fn model_coordinate_source<'dae>(
         )),
         ModelCoordinateKey::Delay(id) => delay_value_scalar_slot(layout, id.index(), 0, provenance),
         ModelCoordinateKey::Previous(id) => {
-            previous_value_scalar_slot(layout, id.index(), 0, provenance)
+            previous_value_index(layout, id.index(), 0, provenance).map(solve::scalar_slot_p)
         }
         ModelCoordinateKey::Terminal(_) => {
             terminal_parameter(layout, provenance).map(solve::scalar_slot_p)
