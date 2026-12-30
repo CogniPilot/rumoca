@@ -93,7 +93,7 @@ pub(crate) enum CudaCommand {
     SonicNewtonInit(Box<newton_init::NewtonInitArgs>),
     /// Replay G1 Modelica forward dynamics against a pinned NablaEngine capture.
     #[command(name = "cuda-g1")]
-    G1(g1::Args),
+    G1(Box<g1::Args>),
     /// Check the coupled G1 and free box against a captured NablaPO interval.
     #[command(name = "cuda-g1-carry", visible_alias = "cuda-carry-physics")]
     G1Carry(g1_carry::Args),
