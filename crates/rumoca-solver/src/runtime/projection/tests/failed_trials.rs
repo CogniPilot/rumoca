@@ -12,6 +12,7 @@ struct TrialFault {
     isolates: bool,
     nan_at_start: bool,
     row_buffers: RefCell<Vec<*const f64>>,
+    retry_torn: bool,
 }
 
 impl TrialFault {
@@ -28,6 +29,7 @@ impl TrialFault {
             isolates,
             nan_at_start,
             row_buffers: RefCell::default(),
+            retry_torn: false,
         }
     }
 
@@ -54,6 +56,39 @@ fn block(n: usize, tearing: Option<solve::BlockTearing>) -> solve::AlgebraicProj
 }
 
 impl ImplicitProjectionModel for TrialFault {
+    fn torn_block_sweep(
+        &self,
+        tearing: &solve::BlockTearing,
+        y: &mut [f64],
+        p: &[f64],
+        t: f64,
+        out: &mut Vec<f64>,
+    ) -> Result<bool, RuntimeSolveError> {
+        if self.retry_torn {
+            assert!(out.is_empty(), "a rejected trial left residuals behind");
+            let mut buffers = self.row_buffers.borrow_mut();
+            // Distinguish reuse from the allocator recycling a freed address.
+            if buffers.len() < 2 {
+                out.reserve(8);
+            } else {
+                assert!(out.capacity() >= 8, "trial discarded its reserved storage");
+            }
+            buffers.push(out.as_ptr());
+            match buffers.len() {
+                2 => {
+                    out.push(99.0);
+                    return Ok(false);
+                }
+                3 => {
+                    out.push(f64::NAN);
+                    return Ok(true);
+                }
+                _ => {}
+            }
+        }
+        tearing::per_row_torn_block_sweep(self, tearing, y, p, t, out)
+    }
+
     fn eval_implicit_residual_rows(
         &self,
         _rows: &[usize],
@@ -248,6 +283,26 @@ fn a_failed_torn_step_restores_its_coordinate() {
         causal_steps: Vec::new(),
     };
     assert_restored(&TrialFault::new(1, Some(tearing), false, false), &[1.0]);
+}
+
+#[test]
+fn torn_retries_keep_the_accepted_residual_separate_until_the_next_step() {
+    let tearing = solve::BlockTearing {
+        tear_y_indices: vec![0],
+        residual_rows: vec![0],
+        ..Default::default()
+    };
+    let mut model = TrialFault::new(1, Some(tearing), false, false);
+    model.retry_torn = true;
+    assert_restored(&model, &[1.0]);
+    // Two rejected trials and an accepted quarter step use one buffer.
+    // The next full step reaches the failing row using the old base buffer.
+    let buffers = model.row_buffers.borrow();
+    assert_eq!(buffers.len(), 5);
+    assert_ne!(buffers[0], buffers[1]);
+    assert_eq!(buffers[1], buffers[2]);
+    assert_eq!(buffers[2], buffers[3]);
+    assert_eq!(buffers[0], buffers[4]);
 }
 
 /// A row that stays NaN whatever the block's unknowns are, as `a - sqrt(x)`

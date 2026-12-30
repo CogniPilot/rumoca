@@ -100,6 +100,9 @@ pub(super) fn project_torn_algebraic_block<M: ImplicitProjectionModel>(
 
     let mut step_scales: Option<Vec<f64>> = None;
     let mut previous_trial_base = None;
+    // Only an accepted step returns a new residual. The old one then
+    // becomes scratch for the next trial, including any backtracking.
+    let mut trial = Vec::new();
     for _ in 0..TORN_OUTER_MAX_ITERS {
         // A converged correction marks no change (`converged_correction`), so
         // the block changed only if it had moved before the step that applies it.
@@ -110,9 +113,8 @@ pub(super) fn project_torn_algebraic_block<M: ImplicitProjectionModel>(
         // recovered coordinates' corrections, which a residual that meets
         // tolerance through an ill-conditioned recovery does not bound.
         if settles_on_step_scales(certify_coordinates, step_scales.as_deref(), &residual, tol) {
-            let changed = snapshot.changed(tearing, y);
             return Ok(Some(ProjectionBlockUpdate {
-                changed,
+                changed: moved,
                 settled: true,
             }));
         }
@@ -122,7 +124,7 @@ pub(super) fn project_torn_algebraic_block<M: ImplicitProjectionModel>(
             p,
             t,
             block,
-            &residual,
+            (&residual, trial),
             &variable_scales,
             tol,
             certify_coordinates,
@@ -130,14 +132,7 @@ pub(super) fn project_torn_algebraic_block<M: ImplicitProjectionModel>(
             step_scales.is_some(),
         );
         match step.inspect_err(|_| snapshot.restore(tearing, y))? {
-            TornStep::Settled => {
-                let changed = snapshot.changed(tearing, y);
-                return Ok(Some(ProjectionBlockUpdate {
-                    changed,
-                    settled: true,
-                }));
-            }
-            TornStep::Corrected => {
+            TornStep::Settled | TornStep::Corrected => {
                 return Ok(Some(ProjectionBlockUpdate {
                     changed: moved,
                     settled: true,
@@ -145,7 +140,7 @@ pub(super) fn project_torn_algebraic_block<M: ImplicitProjectionModel>(
             }
             TornStep::Advanced(next, scales, base) => {
                 previous_trial_base = Some(base);
-                residual = next;
+                trial = std::mem::replace(&mut residual, next);
                 step_scales = scales;
             }
             TornStep::Refine => {
@@ -212,7 +207,7 @@ fn advance_torn_newton<M: ImplicitProjectionModel>(
     p: &[f64],
     t: f64,
     block: TornBlock<'_>,
-    residual: &[f64],
+    (residual, trial): (&[f64], Vec<f64>),
     variable_scales: &[f64],
     tol: f64,
     certify_coordinates: bool,
@@ -245,7 +240,15 @@ fn advance_torn_newton<M: ImplicitProjectionModel>(
         if converged {
             return Ok(TornStep::Decline);
         }
-        return sweep_singular_seed(model, (y, p, t), tearing, &jacobian, variable_scales, base);
+        return sweep_singular_seed(
+            model,
+            (y, p, t),
+            tearing,
+            &jacobian,
+            variable_scales,
+            base,
+            trial,
+        );
     }
     let system = ScaledNewtonSystem {
         revision: None,
@@ -260,7 +263,8 @@ fn advance_torn_newton<M: ImplicitProjectionModel>(
     let Some(delta) = delta.filter(|delta| delta.iter().all(|value| value.is_finite())) else {
         return Ok(TornStep::Decline);
     };
-    let step = LineSearchStep {
+    let mut step = LineSearchStep {
+        trial,
         chord: (certify_coordinates && !converged && delta.len() > 1).then_some(system),
         base: &base,
         delta: delta.as_slice(),
@@ -291,7 +295,7 @@ fn advance_torn_newton<M: ImplicitProjectionModel>(
             y,
             (p, t),
             tearing,
-            &step,
+            &mut step,
             previous_sweep_base,
             keep,
         )? {
@@ -324,6 +328,7 @@ fn sweep_singular_seed(
     jacobian: &ReducedJacobian,
     variable_scales: &[f64],
     base: TornValues,
+    mut trial: Vec<f64>,
 ) -> Result<TornStep, RuntimeSolveError> {
     if !super::nudge_singular_zero_seed(
         y,
@@ -333,11 +338,23 @@ fn sweep_singular_seed(
     ) {
         return Ok(TornStep::Decline);
     }
-    let mut next = Vec::with_capacity(tearing.residual_rows.len());
-    if model.torn_block_sweep(tearing, y, p, t, &mut next)? && all_finite(&next) {
-        return Ok(TornStep::Advanced(next, None, base));
+    if sweep_trial(model, (y, p, t), tearing, &mut trial)? {
+        return Ok(TornStep::Advanced(trial, None, base));
     }
     Ok(TornStep::Decline)
+}
+
+/// Each trial starts with an empty output, even after a declined or
+/// non-finite sweep that wrote only part of its result.
+fn sweep_trial<M: ImplicitProjectionModel + ?Sized>(
+    model: &M,
+    (y, p, t): (&mut [f64], &[f64], f64),
+    tearing: &solve::BlockTearing,
+    trial: &mut Vec<f64>,
+) -> Result<bool, RuntimeSolveError> {
+    trial.clear();
+    trial.reserve_exact(tearing.residual_rows.len());
+    Ok(model.torn_block_sweep(tearing, y, p, t, trial)? && all_finite(trial))
 }
 
 /// Per-row torn sweep: back-substitute every causal step in order, then
@@ -549,8 +566,8 @@ fn line_search<M: ImplicitProjectionModel>(
         if step.stalled() {
             break;
         }
-        if let Some(residual) = line_search_step(model, y, p, t, tearing, &step)? {
-            return Ok(Some(residual));
+        if line_search_step(model, y, p, t, tearing, &mut step)? {
+            return Ok(Some(step.trial));
         }
         step.alpha = halve(step.alpha);
         crate::runtime::fallbacks::note_torn_step_halving();
@@ -562,6 +579,7 @@ fn line_search<M: ImplicitProjectionModel>(
 /// One backtracking candidate: the base point, Newton direction, acceptance
 /// scales, and the step fraction under trial.
 struct LineSearchStep<'a> {
+    trial: Vec<f64>,
     chord: Option<ScaledNewtonSystem<'a>>,
     base: &'a TornValues,
     delta: &'a [f64],
@@ -637,7 +655,7 @@ fn causal_correction_converged<M: ImplicitProjectionModel>(
     y: &mut [f64],
     (p, t): (&[f64], f64),
     tearing: &solve::BlockTearing,
-    step: &LineSearchStep<'_>,
+    step: &mut LineSearchStep<'_>,
     previous_sweep_base: &TornValues,
     keep: bool,
 ) -> Result<bool, RuntimeSolveError> {
@@ -651,7 +669,7 @@ fn causal_correction_converged<M: ImplicitProjectionModel>(
     if step.before.is_finite() && previous_sweep_base.matches_candidate(step) {
         return Ok(true);
     }
-    let accepted = line_search_step(model, y, p, t, tearing, step)?.is_some();
+    let accepted = line_search_step(model, y, p, t, tearing, step)?;
     let converged = accepted
         && tearing
             .causal_steps
@@ -668,7 +686,7 @@ fn causal_correction_converged<M: ImplicitProjectionModel>(
     Ok(converged)
 }
 
-/// Evaluate one backtracking candidate, returning its residual when accepted.
+/// Evaluate one backtracking candidate into the step's trial buffer.
 /// `y` holds the candidate point on acceptance and stays at the (partially
 /// written) trial point otherwise; the caller resets it from `base` before
 /// the next trial or on exhaustion.
@@ -678,22 +696,17 @@ fn line_search_step<M: ImplicitProjectionModel>(
     p: &[f64],
     t: f64,
     tearing: &solve::BlockTearing,
-    step: &LineSearchStep<'_>,
-) -> Result<Option<Vec<f64>>, RuntimeSolveError> {
+    step: &mut LineSearchStep<'_>,
+) -> Result<bool, RuntimeSolveError> {
     step.base.restore_causal(tearing, y);
-    if !step.apply_tears(tearing, y)? {
-        return Ok(None);
+    if !step.apply_tears(tearing, y)? || !sweep_trial(model, (y, p, t), tearing, &mut step.trial)? {
+        return Ok(false);
     }
-    let mut residual = Vec::with_capacity(tearing.residual_rows.len());
-    if !model.torn_block_sweep(tearing, y, p, t, &mut residual)? || !all_finite(&residual) {
-        return Ok(None);
-    }
-    let norm = scaled_residual_norm(&residual, step.row_scales);
-    let accepted = norm.is_finite()
-        && (scaled_residual_converged(&residual, step.row_scales, step.tol)
+    let norm = scaled_residual_norm(&step.trial, step.row_scales);
+    Ok(norm.is_finite()
+        && (scaled_residual_converged(&step.trial, step.row_scales, step.tol)
             || step.sufficient_decrease(step.before, norm)
-            || step.chord_decreased(&residual));
-    Ok(accepted.then_some(residual))
+            || step.chord_decreased(&step.trial)))
 }
 
 fn residual_row<M: ImplicitProjectionModel + ?Sized>(

@@ -239,6 +239,7 @@ fn certification_reuses_only_an_identical_sweep() {
         .unwrap()
         .unwrap();
         assert!(update.settled);
+        assert_eq!(update.changed, initial_current != 0.05);
         assert_eq!(y.map(f64::to_bits), [0.1_f64, 0.05, 0.05].map(f64::to_bits));
         assert_eq!(model.sweeps.get(), expected_sweeps);
     }
