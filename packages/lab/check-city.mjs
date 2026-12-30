@@ -40,6 +40,9 @@ try {
   await page.goto(new URL('./ocean.html', trial).href);
   await page.waitForSelector('#vehiclePicker[open]');
   await page.waitForFunction(() => !document.getElementById('scenario-download').disabled, null, {timeout: 60000});
+  // The setup page is left for another page: a module it was still loading
+  // would be cut off and counted as a failed request.
+  await page.waitForLoadState('networkidle');
   assert.equal(await page.locator('#worldType option[value="city"]').textContent(), 'City');
   const catalog = await page.evaluate(async () => (await fetch('../library/catalog.json')).json());
   const previews = catalog.filter(entry => entry.kind === 'Entities' && entry.key && entry.key !== 'Defender110')
