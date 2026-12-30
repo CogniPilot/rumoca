@@ -33,8 +33,8 @@ mod schedule;
 #[cfg(test)]
 pub(crate) use plan::reusable_seed_reads;
 pub use plan::{
-    ColoredLaneCall, ColoredTangentPlan, TangentLaneCatalog, TangentRowSource, TornTangentPlan,
-    TornTangentResidual, TornTangentStep,
+    ColoredLaneCall, ColoredTangentPlan, RunTangentGroup, RunTangentPlan, TangentLaneCatalog,
+    TangentRowSource, TornTangentPlan, TornTangentResidual, TornTangentStep,
 };
 pub use schedule::{TornTangentSchedule, TornTangentScheduleRefusal, TornTangentSlots};
 
@@ -147,6 +147,8 @@ fn unsupported(op_index: usize, op: &LinearOp) -> TangentLaneError {
     }
 }
 
+#[cfg(test)]
+mod run_plan_tests;
 #[cfg(test)]
 mod seed_read_tests;
 #[cfg(test)]

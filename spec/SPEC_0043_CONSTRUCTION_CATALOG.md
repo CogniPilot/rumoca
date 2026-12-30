@@ -801,6 +801,17 @@ Blocks whose applications share one source construction (one block per scalar
 row of a wide tensor operation) share one widening of each source program per
 lane count, and one prepared evaluation of it: the widening and its register
 tables are built once per source program, never once per block.
+A projection plan's run tangent plan constructs from the issued blocks and
+the JVP rows a direction is evaluated through: within each declaration run,
+consecutive singleton blocks form a group by the rule of a torn block's
+causal steps, a block's row being the step's row and its unknown the step's
+target. A pass of a direction over the plan, or over some of its blocks in
+their order, takes a group's rows from one evaluation of the group's program
+when it reaches the first of them, and each row then has the bits its own
+evaluation gives at its turn. A block joins a group only when exactly one
+output of those rows answers its row, of a program whose success stands for
+a repetition at the same inputs; a program that draws at random or may warn
+again keeps every row to its own evaluation.
 Plans are derived views, rebuilt by each consumer from the same construction,
 never canonical IR.
 

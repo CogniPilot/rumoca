@@ -102,6 +102,39 @@ impl RefreshProjectionModel<'_> {
             out,
         )
     }
+
+    /// The directional derivatives along `v` of the rows of `blocks`, blocks
+    /// of this model's plan, in order, into `out`, from one execution of the
+    /// program the issued plan names for their group
+    /// ([`Self::issued_runs`]): exactly what the per-row evaluation yields.
+    /// The program is one of the complete directional owner, whose rows no
+    /// certified static gradient answers.
+    pub(in crate::runtime::solve_runtime) fn eval_issued_run_jacobian_v(
+        &self,
+        blocks: std::ops::Range<usize>,
+        (y, p, t): (&[f64], &[f64], f64),
+        v: &[f64],
+        out: &mut [f64],
+    ) -> Result<(), RuntimeSolveError> {
+        let no_run =
+            || RuntimeSolveError::solve_ir("blocks of no issued group were asked for as one");
+        let issued = |block: usize| self.block_indices.get(block).copied();
+        let runs = self.issued_runs().ok_or_else(no_run)?;
+        let group = issued(blocks.start)
+            .and_then(|block| runs.groups().get(runs.group_of(block)?))
+            .filter(|_| blocks.len() == out.len())
+            .ok_or_else(no_run)?;
+        let mut values = self.runtime.scalar.compiled_output_scratch.borrow_mut();
+        let inputs = solve_eval::JacobianEvalInputs { y, p, t, seed: v };
+        self.eval_jacobian_program_outputs(group.program(), inputs, &mut values)?;
+        for (slot, block) in out.iter_mut().zip(blocks) {
+            *slot = issued(block)
+                .and_then(|block| group.output(block))
+                .and_then(|offset| values.get(offset).copied())
+                .ok_or_else(no_run)?;
+        }
+        Ok(())
+    }
 }
 
 /// The selection entry a sweep commits next, which must be `program`.

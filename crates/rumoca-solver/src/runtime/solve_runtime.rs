@@ -382,6 +382,9 @@ struct ScalarExecutionInventory {
     /// The seeds each algebraic block's directional rows read, aligned with
     /// the issued block list and derived on first use.
     algebraic_seed_inputs: std::cell::OnceCell<seed_linearization::BlockSeedInputs>,
+    /// The plan of the issued algebraic blocks' declaration runs over the
+    /// complete directional program, derived on first use.
+    algebraic_run_tangents: std::cell::OnceCell<solve::RunTangentPlan>,
     algebraic_refresh: solve::RefreshPlan,
     /// Per initialization residual row, the positions of the algebraic
     /// refresh blocks it reads directly or through other blocks; `None` when

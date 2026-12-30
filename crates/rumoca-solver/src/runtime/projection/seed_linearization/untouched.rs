@@ -70,6 +70,7 @@ impl UntouchedBlocks {
                 residual: vec![0.0; block.rows.len()].into(),
             });
         }
+        let mut run = RunDirection::default();
         let failed =
             blocks
                 .iter_mut()
@@ -77,7 +78,7 @@ impl UntouchedBlocks {
                 .enumerate()
                 .position(|(index, (known, block))| {
                     point
-                        .direction((index, block), &seed, &mut known.residual)
+                        .direction((index, block), &seed, &mut run, &mut known.residual)
                         .is_err()
                 });
         if let Some(failed) = failed {

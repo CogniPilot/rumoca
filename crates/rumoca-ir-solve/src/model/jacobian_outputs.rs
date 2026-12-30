@@ -387,7 +387,8 @@ fn color_rows(
         .collect()
 }
 
-type ProgramOutput = (usize, usize, usize);
+/// A program, the offset of one of its outputs, and its output count.
+pub(crate) type ProgramOutput = (usize, usize, usize);
 
 /// Who produces one logical output row.
 #[derive(Clone, Copy)]
@@ -402,10 +403,10 @@ enum RowOwner {
 }
 
 /// The repeatable output of each logical row, indexed by the row.
-struct ProgramOutputCatalog(Vec<RowOwner>);
+pub(crate) struct ProgramOutputCatalog(Vec<RowOwner>);
 
 impl ProgramOutputCatalog {
-    fn output(&self, row: usize) -> Option<ProgramOutput> {
+    pub(crate) fn output(&self, row: usize) -> Option<ProgramOutput> {
         match self.0.get(row) {
             Some(RowOwner::Output(output)) => Some(*output),
             Some(RowOwner::Unbound | RowOwner::Unusable) | None => None,
@@ -420,7 +421,10 @@ impl ProgramOutputCatalog {
         Self::with_effect_check(block, program_effects::program_is_repeatable)
     }
 
-    fn with_effect_check(block: &ScalarProgramBlock, admissible: fn(&[LinearOp]) -> bool) -> Self {
+    pub(crate) fn with_effect_check(
+        block: &ScalarProgramBlock,
+        admissible: fn(&[LinearOp]) -> bool,
+    ) -> Self {
         let repeatable = block
             .programs()
             .iter()

@@ -88,6 +88,32 @@ fn block_seed_inputs(
 }
 
 impl RefreshProjectionModel<'_> {
+    /// The plan of the issued blocks' declaration runs, for the complete
+    /// directional program it is derived over; `None` for a model that
+    /// evaluates any other program.
+    pub(super) fn issued_runs(&self) -> Option<&solve::RunTangentPlan> {
+        let ProjectionJacobian::SolverYAndParameters(owner) = self.jacobian_v else {
+            return None;
+        };
+        let scalar = self.runtime.scalar;
+        if !std::ptr::eq(owner, &scalar.implicit_jacobian_v) {
+            return None;
+        }
+        let continuous = &self.runtime.model.problem.continuous;
+        Some(scalar.algebraic_run_tangents.get_or_init(|| {
+            owner
+                .source()
+                .run_tangents(&continuous.algebraic_projection_plan)
+        }))
+    }
+
+    /// The group of block `block_index` of this model's plan among the
+    /// groups of [`Self::issued_runs`].
+    pub(super) fn issued_run(&self, block_index: usize) -> Option<usize> {
+        let issued = self.block_indices.get(block_index).copied()?;
+        self.issued_runs()?.group_of(issued)
+    }
+
     pub(super) fn issued_seed_inputs(&self, block_index: usize) -> Option<&[usize]> {
         let ProjectionJacobian::SolverYAndParameters(owner) = self.jacobian_v else {
             return None;

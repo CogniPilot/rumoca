@@ -388,6 +388,35 @@ pub(crate) trait ImplicitProjectionModel {
         false
     }
 
+    /// The group of block `block_index` of this model's plan, when the plan
+    /// of its declaration runs (`solve::RunTangentPlan`) issues the block's
+    /// row with its neighbours' from one execution of their directional
+    /// program: the blocks of a group are singletons whose rows are outputs
+    /// of that one program, a row reads no unknown of the group but its
+    /// block's, and a success of the program may be reused at the same
+    /// inputs. `None` leaves the block to its own evaluation.
+    fn projection_run(&self, _block_index: usize) -> Option<usize> {
+        None
+    }
+
+    /// The directional derivatives along `seed` of the rows of `blocks`,
+    /// consecutive blocks of this model's plan that name one group
+    /// ([`Self::projection_run`]), in order, from one execution of the
+    /// group's program: exactly the values
+    /// [`Self::eval_implicit_jacobian_v_row`] gives per row. Asked only of
+    /// the model that names the group; no evaluation declines.
+    fn eval_run_jacobian_v(
+        &self,
+        _blocks: std::ops::Range<usize>,
+        _point: (&[f64], &[f64], f64),
+        _seed: &[f64],
+        _out: &mut [f64],
+    ) -> Result<(), RuntimeSolveError> {
+        Err(RuntimeSolveError::solve_ir(
+            "a projection model that names a run executes it",
+        ))
+    }
+
     /// The exact parameter slots that key implicit residual `row_idx`'s
     /// certified solver-Y gradient (SPEC_0043 parameter-static gradient), or
     /// `None` when the gradient is not certified invariant under solver-Y and

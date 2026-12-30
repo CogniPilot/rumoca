@@ -313,6 +313,36 @@ struct DirectionSweep {
     row_scales: Vec<f64>,
     rhs: Vec<f64>,
     solution: Vec<f64>,
+    run: RunDirection,
+}
+
+/// The rows of a group of the plan's blocks
+/// ([`ImplicitProjectionModel::projection_run`]) from one execution of the
+/// group's program in one pass over the plan: the consecutive blocks that
+/// name the group, evaluated when the pass reaches the first of them that
+/// evaluates its row.
+///
+/// A row of the group reads no unknown of the group but its own block's,
+/// and between two of these blocks a pass writes only their unknowns. So the
+/// value the one execution gives a row is, bit for bit, the value the row's
+/// own evaluation gives when the pass reaches its block.
+#[derive(Default)]
+struct RunDirection {
+    /// The first of the consecutive plan blocks whose rows `values` holds.
+    first: usize,
+    values: Vec<f64>,
+}
+
+impl RunDirection {
+    /// Another pass evaluates at another seed.
+    fn clear(&mut self) {
+        self.values.clear();
+    }
+
+    /// The row of plan block `index`, when this pass executed its group.
+    fn row(&self, index: usize) -> Option<f64> {
+        self.values.get(index.checked_sub(self.first)?).copied()
+    }
 }
 
 impl<M: ImplicitProjectionModel> DirectionPoint<'_, M> {
@@ -350,13 +380,66 @@ impl<M: ImplicitProjectionModel> DirectionPoint<'_, M> {
         }
     }
 
-    /// [`write_block_direction`] of one block at this point.
+    /// The row of block `index` from the one execution of its group in the
+    /// pass of `run`, which the first of the group's consecutive blocks to
+    /// ask performs for them all. `false` leaves the block to its own
+    /// evaluation: it names no group, or no other block of its group follows
+    /// it here. One row is the whole direction of a block of one row only, so
+    /// a block of several rows that names a group is refused, whatever
+    /// follows it.
+    fn run_direction(
+        &self,
+        index: usize,
+        seed: &[f64],
+        run: &mut RunDirection,
+        out: &mut [f64],
+    ) -> Result<bool, RuntimeSolveError> {
+        let Some(group) = self.model.projection_run(index) else {
+            return Ok(false);
+        };
+        let [row] = out else {
+            return Err(RuntimeSolveError::solve_ir(
+                "a block that names a group has one row",
+            ));
+        };
+        if let Some(value) = run.row(index) {
+            *row = value;
+            return Ok(true);
+        }
+        let blocks = self.plan.blocks.scalar_blocks().len();
+        let end = (index..blocks)
+            .find(|&block| self.model.projection_run(block) != Some(group))
+            .unwrap_or(blocks);
+        if end < index + 2 {
+            return Ok(false);
+        }
+        // A failed execution leaves the pass without a group.
+        let mut values = std::mem::take(&mut run.values);
+        values.clear();
+        values.resize(end - index, 0.0);
+        let point = (self.y, self.args.parameters, self.args.time);
+        self.model
+            .eval_run_jacobian_v(index..end, point, seed, &mut values)?;
+        *row = values[0];
+        *run = RunDirection {
+            first: index,
+            values,
+        };
+        Ok(true)
+    }
+
+    /// [`write_block_direction`] of one block at this point, or the block's
+    /// row from its issued group in the pass of `run`.
     fn direction(
         &self,
         block: (usize, &solve::AlgebraicProjectionBlock),
         seed: &[f64],
+        run: &mut RunDirection,
         out: &mut [f64],
     ) -> Result<(), RuntimeSolveError> {
+        if self.run_direction(block.0, seed, run, out)? {
+            return Ok(());
+        }
         write_block_direction(
             self.model,
             (self.y, self.args.parameters, self.args.time),
@@ -408,7 +491,12 @@ impl<M: ImplicitProjectionModel> DirectionPoint<'_, M> {
             }
             self.solve_block((index, block), seed, &mut sweep, kernel.as_deref_mut())?;
         }
-        self.certify_with_refinement(seed, sweep.row_scales, untouched)
+        let DirectionSweep {
+            row_scales,
+            mut run,
+            ..
+        } = sweep;
+        self.certify_with_refinement(seed, row_scales, &mut run, untouched)
     }
 
     fn solve_block(
@@ -423,18 +511,21 @@ impl<M: ImplicitProjectionModel> DirectionPoint<'_, M> {
             row_scales,
             rhs,
             solution,
+            run,
         } = sweep;
         if block.rows.len() != rhs.len() {
             *rhs = vec![0.0; block.rows.len()];
         }
-        write_block_direction(
-            model,
-            (y, args.parameters, args.time),
-            seed,
-            (block_index, block),
-            "algebraic seed projection",
-            rhs.as_mut_slice(),
-        )?;
+        if !self.run_direction(block_index, seed, run, rhs.as_mut_slice())? {
+            write_block_direction(
+                model,
+                (y, args.parameters, args.time),
+                seed,
+                (block_index, block),
+                "algebraic seed projection",
+                rhs.as_mut_slice(),
+            )?;
+        }
         let linearization = model.algebraic_seed_linearization(block_index, block, y, args)?;
         rhs.iter_mut().for_each(|v| *v = scale_entry(-1.0, *v));
         if !linearization.solve_into(rhs, solution) {
@@ -487,6 +578,7 @@ impl<M: ImplicitProjectionModel> DirectionPoint<'_, M> {
         &self,
         seed: &mut [f64],
         mut row_scales: Vec<f64>,
+        run: &mut RunDirection,
         untouched: Option<&UntouchedBlocks>,
     ) -> Result<(), RuntimeSolveError> {
         let Self {
@@ -499,11 +591,12 @@ impl<M: ImplicitProjectionModel> DirectionPoint<'_, M> {
         let mut residual = vec![0.0; row_scales.len()];
         for iteration in 0..=2 {
             let mut remaining = residual.as_mut_slice();
+            run.clear();
             for (index, block) in plan.blocks.scalar_blocks().iter().enumerate() {
                 let (output, tail) = remaining.split_at_mut(block.rows.len());
                 match untouched.and_then(|blocks| blocks.settled(index, seed)) {
                     Some(known) => output.copy_from_slice(&known.residual),
-                    None => self.direction((index, block), seed, output)?,
+                    None => self.direction((index, block), seed, run, output)?,
                 }
                 remaining = tail;
             }
