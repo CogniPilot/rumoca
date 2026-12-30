@@ -62,7 +62,7 @@ use msl_quality_baseline::resolve_msl_quality_baseline;
 use msl_results_cleanup::clean_msl_results_dir;
 use parity_comparator::check_comparator_evidence;
 
-const MSL_VERSION: &str = "4.1.0";
+pub(crate) const MSL_VERSION: &str = "4.1.0";
 const MSL_FULL_TEST_FEATURE: &str = "msl-full-test";
 const MSL_RELEASE_ZIP_URL: &str = "https://github.com/modelica/ModelicaStandardLibrary/releases/download/v4.1.0/ModelicaStandardLibrary_v4.1.0.zip";
 const MSL_MODELICA_DIR_NAME: &str = "Modelica 4.1.0";
@@ -610,6 +610,8 @@ pub(crate) enum VerifyCommand {
     MicroduckCuda(Box<bench::microduck_cuda::MicroduckCudaArgs>),
     /// Import and simulate articulated robots, optionally checking upstream references.
     RobotImport(robot_import::Args),
+    /// Reproduce GPU PPO and ∇PO robot training comparisons, or verify saved results.
+    RobotStudy(Box<bench::robot_study::Args>),
     /// Run pinned external NablaEngine, Warp and motion tracking references.
     Nabla(bench::nabla::Args),
     /// Acquire or reduce both process orders for the four-tick G1 forward workload.
@@ -876,6 +878,7 @@ pub(crate) fn run(args: VerifyArgs, root: &Path) -> Result<()> {
         VerifyCommand::GpuExecutionTime(args) => bench::gpu_execution_time::run(root, &args),
         VerifyCommand::MicroduckCuda(args) => bench::microduck_cuda::run(root, *args),
         VerifyCommand::RobotImport(args) => robot_import::run(root, &args),
+        VerifyCommand::RobotStudy(args) => bench::robot_study::run(root, &args),
         VerifyCommand::Nabla(args) => bench::nabla::run(&args),
         VerifyCommand::G1Pair(args) => bench::nabla::g1::samples::run(root, &args),
         VerifyCommand::TrainingSamples(args) => bench::training_samples::run(&args),
@@ -1334,7 +1337,7 @@ fn render_verify_timing_markdown(report: &VerifyTimingReport) -> String {
     lines.join("\n")
 }
 
-fn cached_msl_source_root(root: &Path) -> Result<PathBuf> {
+pub(crate) fn cached_msl_source_root(root: &Path) -> Result<PathBuf> {
     let msl_root = root.join(format!("target/msl/ModelicaStandardLibrary-{MSL_VERSION}"));
     if msl_cache_layout_valid(&msl_root) {
         return Ok(msl_root);
@@ -1344,7 +1347,7 @@ fn cached_msl_source_root(root: &Path) -> Result<PathBuf> {
     Ok(msl_root)
 }
 
-fn msl_cache_layout_valid(msl_root: &Path) -> bool {
+pub(crate) fn msl_cache_layout_valid(msl_root: &Path) -> bool {
     msl_root.join("Complex.mo").is_file()
         && msl_root
             .join(MSL_MODELICA_DIR_NAME)

@@ -128,40 +128,17 @@ struct Direction: Branch {
         return valid;
     }
 
-    template<class Source>
-    __device__ __forceinline__ bool driveBack(const Sample& x,const Source& e,
+    __device__ __forceinline__ bool driveBack(const Sample& x,float limitAngle,
                                       const Dual& d,Gradient& grad,const float* residual,float tail,bool regularize,int lane) const {
-        const bool child=lane>0 && lane<bodies;
+        if(!lane || lane>=bodies) return true;
         const int i=5+lane;
         const int64_t id=lane;
         const bool affine=roots>1 || regularize;
-        float input[3]={};
-        Vector<6> motor={};
-        if(child) {
-            input[0]=x.q[i+1];
-            input[1]=x.v[i];
-            input[2]=x.u[lane-1];
-            motor=apply<6,RMC_PYRAMID_JOINTLAW>(&id,input,&affine);
-        }
-        const bool limit=child && motor[2]<0;
-        const unsigned members=__ballot_sync(mask,limit);
-        if(__popc(members)!=limitCount(e)) return false;
-        if(!child) return true;
-        float seed[6]={1.0f},bars[3];
-        float contact=residual[2];
-        float angle=residual[0];
-        if(limit) {
-            float motion[9]={},delta[11];
-            #pragma unroll
-            for(int k=0;k<3;++k) motion[3*k]=mul(motor[3],components[k]);
-            float gap;
-            const auto active=limitSeed(e,prefix(members,lane));
-            if(!rowBack(active.v,motion,motor.v+2,motor.v+4,0,false,true,delta,gap))
-                return false;
-            angle=inc(motor[3],gap,angle);
-            contact=inc(motor[3],delta[6],contact);
-        }
-        const void* in[]={&id,input,&affine,seed};
+        const auto input=driveInput(x,lane);
+        float seed[6]={1.0f},bars[4];
+        const float contact=residual[2];
+        const float angle=add(limitAngle,residual[0]);
+        const void* in[]={&id,input.v,&affine,seed};
         void* out[]={nullptr,bars};
         if(RMC_PYRAMID_JOINTLAW_VJP(in,out,nullptr)) return false;
         // Seed with unit effort so the contraction with lambda rounds once, after
@@ -169,7 +146,10 @@ struct Direction: Branch {
         const float damping=regularize?add(bars[1],d.saturated[lane-1]):bars[1];
         const float angleBar=inc(bars[0],d.lambda[i],angle);
         grad.previous.q[i+1]=add(grad.previous.q[i+1],angleBar);
-        grad.previous.v[i]=add(grad.previous.v[i],inc(damping,d.lambda[i],add(contact,residual[1])));
+        // As in NablaEngine 1.0.5 forest_engine/adjoint.py (Apache-2.0),
+        // accumulate the passive force before the controlled one.
+        const float passive=inc(bars[3],d.lambda[i],add(contact,residual[1]));
+        grad.previous.v[i]=add(grad.previous.v[i],inc(damping,d.lambda[i],passive));
         grad.u[lane-1]=inc(bars[2],d.lambda[i],tail);
         return isfinite(grad.u[lane-1]);
     }
@@ -243,8 +223,9 @@ __device__ __forceinline__ bool differentiate(ReverseTree& t,const Sample& x,con
     Direction path;
     if(!path.sweep(t,x,z,d,lane)) return false;
 {% endif %}
+    float limitAngle=0;
 {% if overlay_contacts %}
-    if(!contactsBack(t,e,regularize,lane)) return false;
+    if(!contactsBack(t,x,e,regularize,lane,limitAngle)) return false;
 {% endif %}
 {% if stage_branch %}
     Direction path;
@@ -283,7 +264,7 @@ __device__ __forceinline__ bool differentiate(ReverseTree& t,const Sample& x,con
     }
     __syncwarp();
 {% else %}
-    if(!contactsBack(t,e,regularize,lane)) return false;
+    if(!contactsBack(t,x,e,regularize,lane,limitAngle)) return false;
 {% endif %}
 {% if stage_branch %}
     const unsigned saved=t.route[lane];
@@ -301,7 +282,7 @@ __device__ __forceinline__ bool differentiate(ReverseTree& t,const Sample& x,con
             path.raise(t,residual,regularize,lane{{ load_arg }});
         __syncwarp();
     }
-    ok=path.driveBack(x,e,d,grad,residual,tail,regularize,lane);
+    ok=path.driveBack(x,limitAngle,d,grad,residual,tail,regularize,lane);
     if(!__all_sync(mask,ok)) return false;
     if(!lane || (roots>1 && lane==bodies)) ok=path.rootBack(t,x,z,d,grad.previous,lane{{ load_arg }});
     __syncwarp();
@@ -322,9 +303,9 @@ extern "C" __global__ void __launch_bounds__(32)
         const auto& x=inputs[blockIdx.x];
         const int64_t id=lane;
         const bool affine=roots>1;
-        const float values[]={x.q[lane+6],x.v[lane+5],x.u[lane-1]};
+        const float values[]={x.q[lane+6],x.v[lane+5],x.u[lane-1],x.v[lane+5]};
         const float seed[6]={1.0f};
-        float motor[6],bars[3];
+        float motor[6],bars[4];
         const void* in[]={&id,values,&affine,seed};
         void* out[]={motor,bars};
         ok=RMC_PYRAMID_JOINTLAW_VJP(in,out,nullptr)==0;

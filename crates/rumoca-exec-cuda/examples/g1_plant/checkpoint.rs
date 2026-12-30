@@ -28,8 +28,41 @@ impl Scene {
     }
 
     const fn record_words(self, retained: usize, q_words: usize) -> usize {
-        let factors = triangle(self.velocity()) + q_words;
-        (factors + self.output() + 3 + 2 * CONTACTS + 13 * retained).next_multiple_of(4)
+        RecordLayout::new(self, retained, q_words).words()
+    }
+}
+
+/// Locations in a SavedStep record. Two different factor layouts can have
+/// equal aligned strides when they cache different numbers of contacts.
+#[derive(Clone, Copy)]
+pub(crate) struct RecordLayout {
+    counters: usize,
+    output_tail: usize,
+    retained: usize,
+}
+
+impl RecordLayout {
+    const fn new(scene: Scene, retained: usize, q_words: usize) -> Self {
+        let factors = triangle(scene.velocity()) + q_words;
+        let prefix = scene.state() + scene.velocity();
+        Self {
+            counters: factors + prefix,
+            output_tail: scene.output() - prefix,
+            retained,
+        }
+    }
+
+    pub(crate) const fn counters(self) -> usize {
+        self.counters
+    }
+
+    pub(crate) const fn active(self) -> usize {
+        // The step duration follows the remaining output and precedes the limit masks.
+        self.counters() + self.output_tail + 1
+    }
+
+    pub(crate) const fn words(self) -> usize {
+        (self.active() + 2 + 2 * CONTACTS + 13 * self.retained).next_multiple_of(4)
     }
 }
 
@@ -46,43 +79,47 @@ pub(crate) struct Checkpoint {
 
 // Different witness counts can give the two Q layouts the same stride.
 // Require an exact root partition and witness prefix in the packed ABI.
-fn root_checkpoint_words(scene: Scene, bytes: &[u8]) -> Result<usize> {
+fn root_layout(scene: Scene, bytes: &[u8]) -> Result<RecordLayout> {
     let tree = Scene::ROBOT.velocity();
     let extra = scene.velocity() - tree;
     if scene.roots() != 2 {
         return Err("root-block checkpoint needs a second free root".into());
     }
     for retained in 1..=CONTACTS {
-        let words = scene.record_words(retained, triangle(tree) + triangle(extra));
+        let layout = RecordLayout::new(scene, retained, triangle(tree) + triangle(extra));
         let expected = [
             ROOT_BLOCK_ABI,
-            4 * words as u32,
+            4 * layout.words() as u32,
             tree as u32,
             extra as u32,
             retained as u32,
         ]
         .map(u32::to_le_bytes);
         if bytes == expected.as_flattened() {
-            return Ok(words);
+            return Ok(layout);
         }
     }
     Err("incompatible root-block checkpoint ABI".into())
 }
 
 pub(crate) fn checkpoint_words(scene: Scene, bytes: &[u8]) -> Result<usize> {
+    Ok(record_layout(scene, bytes)?.words())
+}
+
+pub(crate) fn record_layout(scene: Scene, bytes: &[u8]) -> Result<RecordLayout> {
     if bytes.len() == 20 {
-        return root_checkpoint_words(scene, bytes);
+        return root_layout(scene, bytes);
     }
     // The inline prefix changes the aligned stride, while every variant
     // reserves the complete ticket table for uncached witnesses.
     for retained in 1..=CONTACTS {
-        let words = scene.words_for(retained);
+        let layout = RecordLayout::new(scene, retained, triangle(scene.velocity()));
         let expected = [
             CHECKPOINT_ABI.to_le_bytes(),
-            (4 * words as u32).to_le_bytes(),
+            (4 * layout.words() as u32).to_le_bytes(),
         ];
         if bytes == expected.as_flattened() {
-            return Ok(words);
+            return Ok(layout);
         }
     }
     Err("incompatible physics checkpoint ABI".into())
@@ -228,15 +265,23 @@ mod tests {
         for scene in [Scene::ROBOT, Scene::new(true)] {
             let other = Scene::new(scene.roots() == 1);
             for retained in 0..=super::CONTACTS + 1 {
-                let words = scene.words_for(retained);
+                let factors = 2 * super::triangle(scene.velocity());
+                let active = factors + scene.output() + 1;
+                let words = (active + 2 + 2 * super::CONTACTS + 13 * retained).next_multiple_of(4);
                 let header = [
                     CHECKPOINT_ABI.to_le_bytes(),
                     (4 * words as u32).to_le_bytes(),
                 ];
                 let bytes = header.as_flattened();
-                let result = super::checkpoint_words(scene, bytes);
+                let result = super::record_layout(scene, bytes);
                 if (1..=super::CONTACTS).contains(&retained) {
-                    assert_eq!(result?, words);
+                    let layout = result?;
+                    assert_eq!(layout.words(), words);
+                    assert_eq!(layout.active(), active);
+                    assert_eq!(
+                        layout.counters(),
+                        factors + scene.state() + scene.velocity()
+                    );
                     assert!(super::checkpoint_words(other, bytes).is_err());
                     assert!(scene.words_for(retained - 1) < words);
                 } else {
@@ -275,6 +320,27 @@ mod tests {
             let mut bad = header;
             bad[index][0] ^= 1;
             assert!(super::checkpoint_words(scene, bad.as_flattened()).is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn equal_strides_keep_their_distinct_solver_predicates() -> Result<()> {
+        let scene = Scene::new(true);
+        let size = 4 * scene.words_for(48) as u32;
+        let whole = [5, size].map(u32::to_le_bytes);
+        let split = [6, size, 35, 6, 64].map(u32::to_le_bytes);
+        let full = super::record_layout(scene, whole.as_flattened())?;
+        let packed = super::record_layout(scene, split.as_flattened())?;
+        assert_eq!(full.words(), packed.words());
+        let cross = 35 * 6;
+        assert_eq!(packed.active() + cross, full.active());
+        assert_eq!(packed.counters() + cross, full.counters());
+        for layout in [full, packed] {
+            assert_eq!(
+                layout.counters() + 4 + scene.velocity() + 1,
+                layout.active()
+            );
         }
         Ok(())
     }

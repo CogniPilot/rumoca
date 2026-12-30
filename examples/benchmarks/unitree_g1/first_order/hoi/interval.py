@@ -34,7 +34,7 @@ def record_dynamics(env, frames, out, provenance):
     write_reference(env.m, env.cfg, arrays, out, provenance, "default")
 
 
-def write_reference(m, cfg, arrays, out, provenance, order):
+def write_reference(m, cfg, arrays, out, provenance, order, *, synthetic=False):
     q, v, warm, ctrl = map(jnp.asarray, arrays[:4])
     n = len(q)
     if (cfg.engine_clamp_kv, cfg.engine_normal, cfg.solver_iterations) != (1, 0, 5):
@@ -52,9 +52,14 @@ def write_reference(m, cfg, arrays, out, provenance, order):
         "engine": info["engine"],
         "version": info["version"],
         "key": info["key"],
-        "actor": provenance["checkpoint_sha256"],
         "protocol": provenance["protocol_sha256"],
     }
+    if synthetic:
+        if len(arrays) != 4 or "checkpoint_sha256" in provenance:
+            raise ValueError("expected controls without a policy or evaluation states")
+        metadata["control_sha256"] = sha256(np.asarray(ctrl, dtype="<f4").tobytes()).hexdigest()
+    else:
+        metadata["actor"] = provenance["checkpoint_sha256"]
 
     def write(name, *parts, count=n):
         vals = np.concatenate([np.asarray(x, dtype="<f4").reshape(count, -1) for x in parts], axis=1)
@@ -74,7 +79,7 @@ def write_reference(m, cfg, arrays, out, provenance, order):
         x, y, z, _, con, records = jax_ffi.forward(
             q, v, warm, ctrl, friction, com, iterations=5, substeps=ticks, tape=True, contacts=True
         )
-        if ticks == 4 and order == "default":
+        if ticks == 4 and order == "default" and not synthetic:
             for value, expected in zip((x, y, z), arrays[4:], strict=True):
                 same_bits(value, expected, "evaluation state")
         data = tape.decode(np.asarray(records).reshape(n, ticks, -1), m, 64, 320)

@@ -6,7 +6,7 @@
 use super::{N, Path, Result, compare_field, field};
 use crate::carry::{
     INPUT, floats,
-    starts::{launch, upload},
+    starts::{launch, upload, upload_labels},
     status,
 };
 use crate::g1_plant::{Interval, Pool, Rule, Scene};
@@ -128,7 +128,7 @@ pub(in crate::carry) fn verify(
     }
     let mut pool = Pool::new(driver, N);
     let motion = upload(&mut pool, &floats(dir, "motion.f32", 657 * 84)?)?;
-    let labels = upload(&mut pool, &floats(dir, "labels.f32", 657 * 11)?)?;
+    let labels = upload_labels(&mut pool, task, dir)?;
     let actions = upload(&mut pool, &history)?;
     let rows = pool.rows(4 * 64 * 5)?;
     let loads = pool.rows(4 * 13)?;

@@ -33,6 +33,19 @@ extern "C" __global__ void carry_loads(const float* rows, float* loads, int* sta
     status[i] = RMC_HOI_FORCES(in, out, nullptr);
 }
 
+// One library per task module. A host that did not bind its occurrence
+// flags must fail before scoring a motion with the wrong denominator.
+extern "C" {
+__device__ __constant__ unsigned carry_label_union = ~0u;
+}
+__device__ bool carry_labels_bound() { return carry_label_union < (1u << 11); }
+__device__ void carry_contact_labels(float* contact, const float* labels, unsigned f) {
+    for (int j=0;j<11;++j) {
+        contact[11+j]=labels[11*f+j];
+        contact[22+j]=float((carry_label_union >> j) & 1u);
+    }
+}
+
 // Compare the reward and its VJP in the post-step state, previous action and policy action.
 // Each replay row contains a reference index and two 29-element actions.
 extern "C" __global__ void carry_score(const float* state, const float* history,
@@ -40,13 +53,14 @@ extern "C" __global__ void carry_score(const float* state, const float* history,
                                       float* terms, float* gradient, int* status, unsigned n) {
     const unsigned i = blockIdx.x * blockDim.x + threadIdx.x;
     if (i >= n) return;
+    if (!carry_labels_bound()) { status[i]=1; return; }
     const float* x = state+170*i;
     const float* previous = history+59*i+1;
     const float* action = previous+29;
     const unsigned f = (unsigned)history[59*i];
     const float* ref = motion+84*f;
     float* g = gradient+142*i;
-    float links[390], target[390], motor[58], features[52], contact[22];
+    float links[390], target[390], motor[58], features[52], contact[33];
     const void* pose_in[] = {x};
     void* pose_out[] = {links};
     int rc = RMC_HOI_BODIES(pose_in, pose_out, nullptr);
@@ -60,10 +74,8 @@ extern "C" __global__ void carry_score(const float* state, const float* history,
     void* start_out[] = {features};
     if (!rc) rc = RMC_HOI_START(start_in, start_out, nullptr);
     if (rc) { status[i]=rc; return; }
-    for (int k=0; k<11; ++k) {
-        contact[k] = features[11+k];
-        contact[11+k] = labels[11*f+k];
-    }
+    for (int k=0; k<11; ++k) contact[k] = features[11+k];
+    carry_contact_labels(contact, labels, f);
     float seed[14]={}, dx[84], ds[390], dm[58]={};
     seed[12] = 1;
     const void* cost_in[] = {x, links, previous, motor+29, ref, target, contact, seed};

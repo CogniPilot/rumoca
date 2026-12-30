@@ -42,6 +42,8 @@ pub(crate) struct Args {
     full_source_roots: bool,
     #[arg(long, default_value = "nvcc")]
     nvcc: PathBuf,
+    #[arg(long, default_value = "sm_86")]
+    arch: String,
     /// Reuse the built cubin with another input batch.
     #[arg(long, conflicts_with = "compiler")]
     replay: bool,
@@ -262,10 +264,11 @@ fn compile(root: &Path, args: &Args, cubin: &Path) -> Result<()> {
         .collect::<Vec<_>>(),
     )?;
     let generated = start.elapsed().as_secs_f64();
+    let target = format!("-arch={}", args.arch);
     if args.parallel_build {
         compile_pair(
             &args.nvcc,
-            "-arch=sm_86",
+            &target,
             &args.output.join("generated").join(binding),
             cubin,
         )?;
@@ -279,7 +282,7 @@ fn compile(root: &Path, args: &Args, cubin: &Path) -> Result<()> {
                 .args([
                     "-x",
                     "cu",
-                    "-arch=sm_86",
+                    &target,
                     "--fmad=false",
                     "-lineinfo",
                     "-Xptxas=-v",

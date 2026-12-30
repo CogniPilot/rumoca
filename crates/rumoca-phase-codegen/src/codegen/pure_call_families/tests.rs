@@ -3,6 +3,7 @@ mod assertion_carrier;
 mod branch_output;
 mod constant_tables;
 mod cuda_scalarization;
+mod device;
 #[cfg(target_os = "linux")]
 mod fold_edit;
 #[cfg(target_os = "linux")]

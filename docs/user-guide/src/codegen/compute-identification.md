@@ -267,6 +267,13 @@ Time the whole update when changing placement. A saved load may cost
 registers or shared memory and reduce the number of resident blocks.
 The [compiled stage experiment](https://github.com/CogniPilot/rumoca/tree/main/examples/benchmarks/compute_identification/footprint)
 shows how to compare the predicted and measured effects offline.
+When stages run in sequence and share deployment choices, pass
+`--rank-serial` to `cargo xtask compute replay-footprint`. It ranks
+complete builds together, so the winner cannot mix incompatible stages.
+Use `--reference-grid` to reuse measurements from a different grid size.
+Read the first unmeasured choice in `serial.tsv`, time that build and
+retain the faster measured result. Overlapping kernels require a
+separate end-to-end timing.
 
 ### Estimate triangular work from generated bands
 

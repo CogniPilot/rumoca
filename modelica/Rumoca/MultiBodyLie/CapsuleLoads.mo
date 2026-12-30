@@ -76,6 +76,7 @@ package CapsuleLoads "Contact gradients on the accepted sphere and capsule featu
   function sphereSegment "Project to the selected part of a finite segment"
     input Real a[8], b[8], witness[13], seed[13];
     input Boolean regularize;
+    input Boolean regularizeProjection = regularize "Use the forward segment denominator";
     output Real load[12];
   protected
     Real base[3], segment[3], offset[3], point[3], gap[3], pair[6], shaft[3];
@@ -84,7 +85,7 @@ package CapsuleLoads "Contact gradients on the accepted sphere and capsule featu
     base := {fma(-b[k+3],b[7],b[k]) for k in 1:3};
     segment := (2*b[4:6])*b[7];
     offset := a[1:3]-base;
-    gamma := dot3(segment,segment)+(if regularize then 1e-6 else 0.0);
+    gamma := Rumoca.MultiBodyLie.CapsuleManifold.projectionDenominator(segment,regularizeProjection);
     raw := dot3(offset,segment)/max(gamma,1e-30);
     t := min(1,max(0,raw));
     point := {fma(t,segment[k],base[k]) for k in 1:3};
@@ -191,13 +192,14 @@ package CapsuleLoads "Contact gradients on the accepted sphere and capsule featu
     replaceable function segments = Rumoca.MultiBodyLie.CapsuleLoads.segmentPair;
     input Real a[8], b[8], xy[2], witness[13], seed[13];
     input Boolean regularize;
+    input Boolean regularizeProjection = regularize "Use the forward segment denominator";
     output Real load[12];
   algorithm
     if a[7]==0 then
-      load := sphereSegment(a,b,witness,seed,regularize);
+      load := sphereSegment(a,b,witness,seed,regularize,regularizeProjection);
     elseif b[7]==0 then
       load := sphereSegment(b,a,cat(1,witness[1:3],-witness[4:6],witness[7:9],-witness[10:12],{witness[13]}),
-        cat(1,seed[1:3],-seed[4:6],seed[7:9],-seed[10:12],{seed[13]}),regularize);
+        cat(1,seed[1:3],-seed[4:6],seed[7:9],-seed[10:12],{seed[13]}),regularize,regularizeProjection);
       load := cat(1,load[7:12],load[1:6]);
     else
       load := segments(a,b,witness,seed,xy,regularize);

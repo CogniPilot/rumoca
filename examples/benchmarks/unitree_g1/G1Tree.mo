@@ -55,15 +55,19 @@ model G1Tree "Hinge-tree operators with constants bound to the G1 plant"
 
   function jointLaw "Actuator, hinge limit and inertia parameters of one joint"
     input Integer i;
-    input Real qv[3] "Angle, angular velocity and commanded angle";
+    input Real qv[4] "Angle, motor rate, commanded angle and passive rate";
     input Boolean affine;
     output Real data[6];
   protected
     Real command, demanded, effort, limit[2];
   algorithm
-    command := min(Scene.controlRange[i,2],max(Scene.controlRange[i,1],qv[3]));
+    // At an unchanged endpoint the actuator passes the command derivative.
+    // NablaEngine 1.0.5 forest_engine/step.py and adjoint.py (Apache-2.0).
+    command := if qv[3] < Scene.controlRange[i,1] then Scene.controlRange[i,1]
+      elseif qv[3] > Scene.controlRange[i,2] then Scene.controlRange[i,2]
+      else qv[3];
     demanded := H.pdDemand(Scene.kp[i],Scene.kd[i],qv[1],qv[2],command,affine);
-    effort := min(D.effortLimit[i],max(-D.effortLimit[i],demanded))-D.damping[i]*qv[2];
+    effort := fma(-D.damping[i],qv[4],min(D.effortLimit[i],max(-D.effortLimit[i],demanded)));
     limit := H.limit(qv[1],D.jointRange[i,:]);
     data := {effort,Scene.armature[i],limit[1],limit[2],Scene.hingeInvWeight[i],Scene.bodyInvWeight[i+1]};
   end jointLaw;
@@ -73,7 +77,7 @@ model G1Tree "Hinge-tree operators with constants bound to the G1 plant"
     input Real qv[3];
     output Real data[6];
   algorithm
-    data := jointLaw(i,qv,Scene.affineDrive);
+    data := jointLaw(i,{qv[1],qv[2],qv[3],qv[2]},Scene.affineDrive);
   end jointData;
 
   function baseAxes

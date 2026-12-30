@@ -1,5 +1,6 @@
 //! Reuse privately owned result storage at the proved producer.
 
+mod device;
 mod early_publication;
 mod in_place;
 

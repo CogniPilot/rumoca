@@ -18,8 +18,8 @@ use std::{
     process::Command,
 };
 
-const ENGINE: &str = "ac6f419878f4da47dfe6859a8316b5a409fbd656";
-const NABLAPO: &str = "7519cca7154688844a46f1864e962f509298730f";
+pub(super) const ENGINE: &str = "ac6f419878f4da47dfe6859a8316b5a409fbd656";
+pub(super) const NABLAPO: &str = "7519cca7154688844a46f1864e962f509298730f";
 const MIMIC: &str = "98ff672828bdadd88753cb9eb3e40e76d7b8e7b6";
 
 #[derive(clap::Args, Clone, Debug, Eq, PartialEq)]
@@ -245,15 +245,17 @@ pub(crate) fn run(args: &Args) -> Result<()> {
         return mimic::compare(&args.output, baseline);
     }
     if let Benchmark::Hoi(ref run) = args.benchmark
-        && !run.score_native.is_empty()
+        && (!run.score_native.is_empty() || run.capture_controls)
     {
-        ensure!(
-            !args.report_only,
-            "scoring requires the reference evaluator"
-        );
+        ensure!(!args.report_only, "expected to run the reference evaluator");
         let dir = verify_checkout(args)?;
-        let cmd = reference_command(&absolute(&args.python)?, &dir);
-        return run.score(cmd, &dir, &absolute(&args.output)?);
+        let python = absolute(&args.python)?;
+        let reference = || reference_command(&python, &dir);
+        let output = absolute(&args.output)?;
+        if run.capture_controls {
+            return run.controls(reference, &dir, &output);
+        }
+        return run.score(reference(), &dir, &output);
     }
     if let Benchmark::Hoi(ref run) = args.benchmark
         && let Some(compiler) = &run.replay_with

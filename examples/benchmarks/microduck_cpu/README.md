@@ -14,7 +14,12 @@ Install the MuJoCo 4.1.0 Linux SDK, which supplies the C headers and
 shared library. The paired native driver needs Clang, LLD and Linux CPU
 affinity. The Rust runner does not require Python.
 
+The fixture comes from a commit that can be absent even in a full clone
+after its branch was merged. Fetch it by the recorded ID before replaying.
+
 ```sh
+read -r revision < examples/benchmarks/microduck_cpu/fixture/library.rev
+git cat-file -e "$revision^{commit}" 2>/dev/null || git fetch --no-tags --depth=1 origin "$revision"
 nix develop .#ci-template-wasm --command cargo build --locked --profile msl-fast -p rumoca --bin rumoca
 nix develop .#benchmarks --command env CC=clang LLD=ld.lld \
   cargo xtask verify microduck-cpu target/msl-fast/rumoca /path/to/mujoco \

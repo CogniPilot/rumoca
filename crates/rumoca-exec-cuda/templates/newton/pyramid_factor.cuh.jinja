@@ -93,7 +93,11 @@ template<bool reuse>
 __device__ __forceinline__ float backward(const float* factor,float y,float scale,int lane) {
     // For a reused factor, rows from later blocks enter in ascending
     // order within the block. Dependencies inside a block stay triangular.
+{% if distributed %}
+    #pragma unroll (reuse ? 1 : 4)
+{% else %}
     #pragma unroll
+{% endif %}
     for (int tile=(first-1)/8; tile>=0; --tile) {
         const int begin = tile*8;
         const int end = min(first,begin+8);
@@ -152,16 +156,148 @@ __device__ __forceinline__ float afterPublication(float value) {
     return value;
 }
 
+{% if distributed %}
+// Split only the Newton consumer. The producer has different live data
+// and keeps its independent factor schedule.
+template<class S> inline constexpr bool distributedRows=false;
+template<class E> inline constexpr bool distributedRows<Layout<E>> = true;
+
+// Lane i owns leading row i (when i < tail) and trailing row tail+i.
+// Every accumulator consumes pivots in increasing k, including signed zeros.
+__device__ __forceinline__ void distributeHead(float* factor,const float* rhs,Column* columns,
+                                             int lane,float& y,float* values) {
+    static_assert(first==32 && wideFactor);
+    float head[extra]={},side[extra];
+    const int row=tail+lane;
+    float zvalue=lane<tail ? rhs[lane] : 0;
+    #pragma unroll
+    for(int k=0;k<tail;++k) {
+        side[k]=factor[lower(row,k)];
+        if(k<=lane && lane<tail) head[k]=factor[lower(lane,k)];
+    }
+    __syncwarp();
+    #pragma unroll
+    for(int k=0;k<tail;++k) {
+        const auto d=point<RMC_PYRAMID_PIVOT,2>(broadcast(head[k],k));
+        const float solved=mul(broadcast(zvalue,k),d[1]);
+        side[k]=mul(side[k],d[1]);
+        if(!lane) {
+            columns[0].extra[k]=solved;
+            columns[1].extra[k]=d[1];
+        }
+        factor[lower(row,k)]=side[k];
+        const float a=mul(head[k],d[1]);
+        if(k<=lane&&lane<tail) factor[lower(lane,k)]=lane==k ? d[0] : a;
+        y=dec(side[k],solved,y);
+        zvalue=dec(a,solved,zvalue);
+        #pragma unroll
+        for(int i=k+1;i<tail;++i) {
+            const float peer=broadcast(a,i);
+            side[i]=dec(side[k],peer,side[i]);
+            head[i]=dec(a,peer,head[i]);
+        }
+    }
+    __syncwarp();
+    #pragma unroll
+    for(int j=0;j<first;++j)
+        if(j<=lane) values[j]=factor[lower(row,tail+j)];
+    // k+1 publishes in the other buffer. Its barrier protects k's
+    // readers from k+2 before the next use of the same column.
+    #pragma unroll 1
+    for(int k=0;k<tail;++k) {
+        const float local=factor[lower(row,k)];
+        auto* panel=columns[k&1].coefficient;
+        panel[lane]=local;
+        __syncwarp();
+        #pragma unroll
+        for(int j=0;j<first;j+=4) {
+            const auto c=*reinterpret_cast<const float4*>(panel+j);
+            values[j]=dec(local,c.x,values[j]);
+            values[j+1]=dec(local,c.y,values[j+1]);
+            values[j+2]=dec(local,c.z,values[j+2]);
+            values[j+3]=dec(local,c.w,values[j+3]);
+        }
+    }
+    __syncwarp();
+}
+
+// A retained factor needs one extra RHS per high lane. Broadcast each
+// solved eight-column tile before consuming the next one.
+__device__ __forceinline__ void distributeReuse(const float* factor,float* rhs,int lane) {
+    float y=rhs[lane];
+    constexpr int width=8;
+    float fringe=lane<tail?rhs[first+lane]:0;
+    const float reciprocal=inv(factor[lower(lane,lane)]);
+    const float outside=lane<tail?inv(factor[lower(first+lane,first+lane)]):0;
+    #pragma unroll 1
+    for(int begin=0;begin<first;begin+=width) {
+        float tile[width],scale[width];
+        #pragma unroll
+        for(int j=0;j<width;++j) {
+            tile[j]=broadcast(y,begin+j);
+            scale[j]=broadcast(reciprocal,begin+j);
+        }
+        #pragma unroll
+        for(int j=0;j<width;++j) {
+            float x=tile[j];
+            #pragma unroll
+            for(int i=0;i<j;++i)
+                x=dec(factor[lower(begin+j,begin+i)],tile[i],x);
+            tile[j]=mul(x,scale[j]);
+        }
+        #pragma unroll
+        for(int j=0;j<width;++j) {
+            const float value=tile[j];
+            if(lane>=begin+width) y=dec(factor[lower(lane,begin+j)],value,y);
+            else if(lane==begin+j) y=value;
+            if(lane<tail) fringe=dec(factor[lower(first+lane,begin+j)],value,fringe);
+        }
+    }
+    // Retain the reuse solve's increasing high-row order on both passes.
+    float last[extra],highScale[extra];
+    #pragma unroll
+    for(int i=0;i<tail;++i) {
+        last[i]=broadcast(fringe,i);
+        highScale[i]=broadcast(outside,i);
+    }
+    #pragma unroll
+    for(int i=0;i<tail;++i) {
+        last[i]=mul(last[i],highScale[i]);
+        #pragma unroll
+        for(int j=i+1;j<tail;++j)
+            last[j]=dec(factor[lower(first+j,first+i)],last[i],last[j]);
+    }
+    #pragma unroll
+    for(int i=tail-1;i>=0;--i) {
+        #pragma unroll
+        for(int j=i+1;j<tail;++j)
+            last[i]=dec(factor[lower(first+j,first+i)],last[j],last[i]);
+        last[i]=mul(last[i],highScale[i]);
+    }
+    __syncwarp();
+    #pragma unroll
+    for(int j=0;j<tail;++j) {
+        if(!lane) rhs[first+j]=last[j];
+        y=dec(factor[lower(first+j,lane)],last[j],y);
+    }
+    rhs[lane]=backward<true>(factor,y,reciprocal,lane);
+    __syncwarp();
+}
+{% endif %}
 // For matrices just wider than a warp, peel the first few pivots.
 // This lets all lanes own one row throughout the large trailing block.
 // Keep the original column order, including the distinct backward
 // reduction order of the high rows.
-template<int band,int unroll>
+template<int band,int unroll{% if distributed %},bool lanes{% endif %}>
 __device__ __forceinline__ void peel(float* factor,float* rhs,Column* columns,int lane) {
     float head[extra*(extra+1)/2],z[extra],scale[extra],side[extra];
     const int row=tail+lane;
     float y=rhs[row],invRow=0;
     float values[first+1]={};
+{% if distributed %}
+    if constexpr(lanes) distributeHead(factor,rhs,columns,lane,y,values);
+    else {
+{% endif %}
     #pragma unroll
     for(int k=0;k<tail;++k) {
         z[k]=rhs[k];
@@ -210,6 +346,9 @@ __device__ __forceinline__ void peel(float* factor,float* rhs,Column* columns,in
             values[j]=dec(side[k],factor[lower(tail+j,k)],values[j]);
     }
 
+{% if distributed %}
+    }
+{% endif %}
     // A cyclic shift puts the pivot RHS and its first three trailing
     // coefficients in the same aligned transaction. The entire warp
     // publishes each column before any lane consumes it.
@@ -296,9 +435,15 @@ static __device__ __noinline__ void solve(int lane) {
     auto* rhs=state.right();
     auto* columns=state.buffers();
     if constexpr(!reuse && tail>0 && tail<={{ pair_launch.max_peeled_rows }}) {
-        peel<band,unroll>(factor,rhs,columns,lane);
+        peel<band,unroll{% if distributed %},distributedRows<Storage>{% endif %}>(factor,rhs,columns,lane);
         return;
     }
+{% if distributed %}
+    if constexpr(reuse && distributedRows<Storage>) {
+        distributeReuse(factor,rhs,lane);
+        return;
+    }
+{% endif %}
     float values[first+1]={};
     float y=lane<first ? rhs[lane] : 0.0f;
     Corner border;

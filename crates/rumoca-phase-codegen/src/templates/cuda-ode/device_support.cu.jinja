@@ -142,6 +142,20 @@ RMC_UNUSED static __device__ RMC_NOINLINE void rmc_device_copy(void* destination
 {% endif %}
 {%- endmacro %}
 
+{# NVCC 12.9 can allocate a primal result over a live caller array when a
+   pullback is inlined. A use of the borrowed address after its reverse fold
+   keeps the storage live across both traversals. An empty memory clobber
+   alone loses the address. This emits no PTX instructions or GPU fences. #}
+{%- macro retain_reverse_inputs(op, types, borrowed) -%}
+{% if op.domain.binders|map(attribute="step")|min|default(0) < 0 -%}
+{% for capture in op.captures if capture in borrowed and types[capture].dimensions -%}
+#if defined(__CUDA_ARCH__) && defined(__CUDACC_VER_MAJOR__) && __CUDACC_VER_MAJOR__ == 12 && __CUDACC_VER_MINOR__ == 9
+asm volatile("" :: "l"(r{{ capture }}) : "memory");
+#endif
+{% endfor -%}
+{% endif -%}
+{%- endmacro %}
+
 {%- macro packed_arithmetic(real_format) -%}
 #ifdef __CUDA_ARCH__
 {% set precision = "f" if real_format == "binary32" else "d" -%}

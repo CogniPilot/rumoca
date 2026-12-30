@@ -3,8 +3,8 @@
 
 //! Offline grid transfer for the same two compiled variants at two launch sizes.
 
-use super::{FAMILY, Family, Observation, Result, Split, anchor, data, footprint, launch_curve};
-use std::fmt::Write;
+use super::{FAMILY, Family, Observation, Result, Split, anchor, footprint, launch_curve};
+use std::{collections::BTreeMap, fmt::Write};
 
 fn matched(target: &Observation, reference: &Observation) -> bool {
     target.layout[0] != reference.layout[0]
@@ -40,13 +40,18 @@ fn predict(base: &Observation, source: &Observation, fit: &Observation) -> Resul
     Ok(estimates)
 }
 
-fn compare(rows: &mut String, key: &str, family: &Family, reference: &Family) -> Result<()> {
+pub(super) fn compare<'a>(
+    rows: &mut String,
+    key: &str,
+    family: &'a Family,
+    reference: &Family,
+) -> Result<BTreeMap<&'a str, f64>> {
     let (id, base) = anchor(family)?;
     let (other, source) = anchor(reference)?;
     if id != other || !matched(base, source) {
         return Err("different control or unsupported grid change".into());
     }
-    let mut count = 0;
+    let mut ratios = BTreeMap::new();
     for (variant, row) in family {
         if !matches!(row.split, Split::Holdout | Split::Forecast) {
             continue;
@@ -68,26 +73,21 @@ fn compare(rows: &mut String, key: &str, family: &Family, reference: &Family) ->
             "{key}\t{id}\t{variant}\t{}\t{}\t{ratio}\t{linear}\t{constant}\t{ns}",
             source.layout[0], base.layout[0]
         )?;
-        count += 1;
+        ratios.insert(variant.as_str(), ratio);
     }
-    if count == 0 || count + 1 != reference.len() {
+    if ratios.is_empty() || ratios.len() + 1 != reference.len() {
         return Err("expected one reference fit per holdout or forecast".into());
     }
-    Ok(())
+    Ok(ratios)
 }
 
-pub(super) fn replay(input: &str, reference: &str) -> Result<String> {
-    let target = data::parse(input)?;
-    let reference = data::parse(reference)?;
-    if !target.keys().eq(reference.keys()) {
-        return Err("different grid families".into());
-    }
-    let mut rows = format!(
+pub(super) fn header() -> String {
+    format!(
         "{FAMILY}\tcontrol_variant\tvariant\treference_blocks\tblocks\tratio_ns\tlinear_ns\tconstant_ns\telapsed_ns\n"
-    );
-    for (key, family) in target {
-        compare(&mut rows, &key, &family, &reference[&key])
-            .map_err(|e| format!("family {key}: {e}"))?;
-    }
-    Ok(rows)
+    )
+}
+
+#[cfg(test)]
+pub(super) fn replay(input: &str, reference: &str) -> Result<String> {
+    Ok(super::reports(input, Some(reference), false)?.grid)
 }

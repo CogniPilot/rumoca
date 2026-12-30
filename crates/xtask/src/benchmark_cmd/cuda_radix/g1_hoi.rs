@@ -394,25 +394,72 @@ fn compile_task(root: &Path, args: &Args, task: &Path) -> Result<()> {
     )
 }
 
+fn adjoint(physics: &Path) -> Command {
+    let mut cmd = Command::new("cargo");
+    cmd.args([
+        "run",
+        "--quiet",
+        "--locked",
+        "--profile",
+        "msl-fast",
+        "-p",
+        "rumoca-exec-cuda",
+        "--example",
+        "g1_adjoint",
+        "--",
+    ])
+    .arg(physics);
+    cmd
+}
+
+// Called only after the independent control, source and file checks in nabla::hoi.
+pub(in crate::benchmark_cmd) fn assess_carry(
+    task: &Path,
+    physics: &Path,
+    controls: &Path,
+    agibot: bool,
+) -> Result<()> {
+    if agibot {
+        ensure!(
+            fs::read_to_string(task.join("agibot.sha256"))? == artifacts(task, physics)?,
+            "A3 task or physical module changed"
+        );
+    }
+    let ordered = controls.join("perturbed/ordered");
+    g1_carry::check_task_files(&ordered)?;
+    for corpus in ["perturbed", "bounds"] {
+        checked(
+            adjoint(physics)
+                .arg("--carry")
+                .arg(controls.join(corpus))
+                .args(["--compare-orders", "--pullback"]),
+        )?;
+    }
+    // Recompute and check the full reference tables without mutating the training assets.
+    let replay = tempfile::tempdir()?;
+    fs::copy(task.join("motion.f32"), replay.path().join("motion.f32"))?;
+    checked(
+        adjoint(physics)
+            .arg("--starts")
+            .arg(task.join("task.cubin"))
+            .arg(replay.path())
+            .arg(ordered),
+    )?;
+    for name in ["labels.f32", "goal.f32", "valid.u8"] {
+        ensure!(
+            hash(&task.join(name))? == hash(&replay.path().join(name))?,
+            "assessment produced different {name}"
+        );
+    }
+    Ok(())
+}
+
 fn screen(root: &Path, args: &Args, physics: &Path) -> Result<()> {
     let task = args.output.join("task.cubin");
     args.build
         .run(&args.nvcc, || compile_task(root, args, &task))?;
     checked(
-        Command::new("cargo")
-            .args([
-                "run",
-                "--quiet",
-                "--locked",
-                "--profile",
-                "msl-fast",
-                "-p",
-                "rumoca-exec-cuda",
-                "--example",
-                "g1_adjoint",
-                "--",
-            ])
-            .arg(physics)
+        adjoint(physics)
             .arg("--starts")
             .arg(task)
             .arg(&args.output)

@@ -58,20 +58,23 @@ type Fields = BTreeMap<String, String>;
 /// The G1 experiment targets the same physical device across three processes.
 /// Bind by UUID, since the CUDA and nvidia-smi ordinal orders can differ.
 pub(in crate::benchmark_cmd) fn device_stamp(command: &mut Command) -> Result<String> {
+    let selected = crate::benchmark_cmd::robot_study::machine::device_uuid()?;
     let device = Command::new("nvidia-smi")
+        .arg("--id")
+        .arg(&selected)
         .args([
-            "--id=0",
             "--query-gpu=uuid,name,driver_version",
             "--format=csv,noheader",
         ])
         .output()?;
-    ensure!(device.status.success(), "cannot identify GPU 0");
+    ensure!(device.status.success(), "cannot identify selected GPU");
     let row = std::str::from_utf8(&device.stdout)?.trim();
     let mut columns = row.split(", ");
     let uuid = columns
         .next()
         .filter(|v| v.starts_with("GPU-"))
         .context("missing GPU UUID")?;
+    ensure!(uuid == selected, "selected GPU changed");
     let name = columns.next().context("missing GPU name")?;
     let driver = columns.next().context("missing driver")?;
     let identity = format!("{:x}", Sha256::digest(uuid.as_bytes()));

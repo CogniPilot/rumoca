@@ -1,0 +1,80 @@
+# Adapted from NablaPO configs/bench/default.toml at 7519cca.
+techniques = []
+
+[task]
+family = "microduck"
+env = "microduck-bam"
+squash = "tanh"
+clamp_grad = "none"
+
+[learner]
+num_envs = 512
+gamma = 0.99
+
+[learner.window]
+horizon = 8
+act_noise = 0.2
+cot_clip = 0.0
+restart_value = false
+max_episode_steps = 250
+remat = true
+
+[learner.targets]
+enabled = true
+steps = 8
+windows = 1
+step_rms = 0.1
+step_floor = 1.0
+lr = 6e-4
+batch = 4096
+clip = 3.0
+action_bound = 1.0
+
+[learner.critic]
+hidden = [64,64]
+lam = 0.95
+epochs = 1
+minibatches = 1
+state = "pre"
+init = "he"
+activation = "silu"
+out_scale = 0.01
+norm_kind = "count"
+norm_eps = 1e-8
+norm_source = "pre"
+grad_clip = 1.0
+
+[learner.optim]
+lr = 2e-4
+b1 = 0.9
+b2 = 0.95
+global_clip = 0.0
+elem_clip = 0.0
+
+[learner.schedule]
+warmup_steps = 0
+decay_steps = 0
+decay_to = 1.0
+
+[learner.ema]
+decay = 0.0
+
+[learner.actor]
+hidden = [64,64]
+activation = "silu"
+init = "he"
+out_scale = 0.01
+input_norm = true
+precision = "fp32"
+
+[sampler]
+start = "continue"
+env_reset_every = 16
+
+[run]
+updates = 600
+ckpt_every = 100
+log_every = 10
+
+[eval]
+every = 0

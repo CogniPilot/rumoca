@@ -22,7 +22,12 @@ pub(crate) struct Args {
     /// A new build directory or a previous build with --replay.
     output: PathBuf,
     /// Output of verify nabla ... hoi --capture-dynamics, or an A3 carry profile.
-    reference: PathBuf,
+    /// A G1 compile-only build for training needs no recorded capture.
+    #[arg(
+        required_unless_present = "compile_only",
+        required_if_eq("agibot", "true")
+    )]
+    reference: Option<PathBuf>,
     /// Compile the imported AgiBot model. G1 captures are inapplicable to this rig.
     #[arg(long,requires_all=["compile_only","pullback"])]
     agibot: bool,
@@ -232,7 +237,7 @@ fn build_step(root: &Path, args: &Args, cubin: &Path, ticks: Option<u32>) -> Res
         root,
         &args.output,
         msl,
-        args.agibot.then_some(args.reference.as_path()),
+        args.reference.as_deref().filter(|_| args.agibot),
     )?;
     let entry = resident_sources::local_entry(
         &fixture.join("G1Carry.mo"),
@@ -363,10 +368,14 @@ pub(super) fn check_task(dir: &Path) -> Result<()> {
         metadata.order == "ordered",
         "expected the ordered carry capture"
     );
+    check_task_files(dir)
+}
+
+pub(super) fn check_task_files(dir: &Path) -> Result<()> {
     let hashes: std::collections::BTreeMap<String, String> =
         toml::from_str(&fs::read_to_string(dir.join("task.toml"))?)?;
     ensure!(
-        hashes.get("input") == Some(&metadata.input),
+        hashes.get("input") == Some(&hash(&dir.join("input.bin"))?),
         "task input mismatch"
     );
     for field in [
@@ -383,12 +392,19 @@ pub(super) fn check_task(dir: &Path) -> Result<()> {
 
 pub(super) fn run(root: &Path, args: &Args) -> Result<()> {
     if args.agibot {
+        ensure!(args.reference.is_some(), "missing A3 carry profile");
         return compile(root, args, &args.output.join("carry.cubin"));
     }
-    let metadata: Metadata =
-        toml::from_str(&fs::read_to_string(args.reference.join("capture.toml"))?)?;
-    metadata.check(&args.reference)?;
-    let companion = args.reference.join("ordered");
+    let Some(reference) = args.reference.as_deref() else {
+        ensure!(
+            args.compile_only && !args.time_guards,
+            "replay and guard measurements require a capture"
+        );
+        return compile(root, args, &args.output.join("carry.cubin"));
+    };
+    let metadata: Metadata = toml::from_str(&fs::read_to_string(reference.join("capture.toml"))?)?;
+    metadata.check(reference)?;
+    let companion = reference.join("ordered");
     let compare_orders = metadata.order == "default" && companion.exists();
     if compare_orders {
         let ordered: Metadata =
@@ -451,7 +467,7 @@ pub(super) fn run(root: &Path, args: &Args) -> Result<()> {
             ])
             .arg(&cubin)
             .arg("--carry")
-            .arg(&args.reference)
+            .arg(reference)
             .args((metadata.order == "ordered").then_some("--ordered"))
             .args(compare_orders.then_some("--compare-orders"))
             .args(options)
@@ -475,6 +491,23 @@ mod tests {
         let base = "test out ref";
         Cli::try_parse_from(base.split_whitespace().chain(flags.split_whitespace()))
             .map(|cli| cli.run)
+    }
+
+    #[test]
+    fn standalone_g1_training_build_needs_no_reference() {
+        let base = [
+            "carry",
+            "out",
+            "--compiler",
+            "rumoca",
+            "--msl",
+            "msl",
+            "--pullback",
+        ];
+        assert!(Cli::try_parse_from(base).is_err());
+        let build = base.into_iter().chain(["--compile-only"]);
+        assert!(Cli::try_parse_from(build.clone()).is_ok());
+        assert!(Cli::try_parse_from(build.chain(["--agibot"])).is_err());
     }
 
     #[test]

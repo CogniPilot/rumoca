@@ -85,14 +85,15 @@ equation
     subtreeCenter = O.center(sample(sampleValues[1:4]));
     centerVelocity = O.twist(sample(bodyState[1:13]),sample(q[1:3]));
     quotient = Rumoca.LinearAlgebra.ColumnCholesky.quotient(sample(operands[1]),sample(operands[2]));
-    drive = jointLaw(sample(index),sample(v[1:3]),sample(plane));
+    // Keep passive and active adjoints separate until each has accumulated its force.
+    drive = jointLaw(sample(index),sample(v[1:4]),sample(plane));
     dualTerms = dualDynamics(sample(index),sample(v[1:5]));
     floorLoad = ContactAD.floorLoad(sample(q[1:8]),sample(v[1:13]),sample(slot),sample(v[14:26]));
     floorWitness = Rumoca.MultiBodyLie.CapsuleManifold.floorWitness(
       sample(q[1:3]),sample(q[4:6]),sample(v[1]),sample(v[2]),sample(slot));
     xy = S.fractions(sample(q[1:8]),sample(q[9:16]),sample(slot));
     pairLoad = contactPairLoad(sample(q[1:8]),sample(q[9:16]),sample(v[1:2]),
-      sample(v[3:15]),sample(v[16:28]),sample(plane));
+      sample(v[3:15]),sample(v[16:28]),sample(plane),sample(plane));
     pairWitness = S.pairWitness(sample(q[1:8]),sample(q[9:16]),sample(v[1:2]),sample(v[3:5]),sample(plane));
     constraintValue = constraintWork(sample(v[1:9]),sample(q[1]),sample(q[2]),sample(q[3]),sample(v[10:13]),sample(plane),sample(plane));
     response = constraintLoad(sample(v[1:9]),sample(q[1]),sample(q[2]),sample(q[3]),sample(v[10:13]),sample(plane),sample(plane));

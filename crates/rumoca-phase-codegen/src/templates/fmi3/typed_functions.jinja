@@ -1,4 +1,4 @@
-{%- from "cuda-device-support.cu.jinja" import factor_observer as cuda_factor_observer, typed_copy as cuda_typed_copy, warp_map as cuda_warp_map %}
+{%- from "cuda-device-support.cu.jinja" import factor_observer as cuda_factor_observer, typed_copy as cuda_typed_copy, warp_map as cuda_warp_map, retain_reverse_inputs %}
 {%- from "fmi-c-kernel.jinja" import device_qualifier, read_only_table_storage, shared_prefix, shared_symbol %}
 {#- Follows the whitespace convention stated in `typed_arithmetic.jinja`. -#}
 {%- from "fmi-typed-arithmetic.jinja" import native_operation, ctype, binary32, integer, declaration, copy, typed_copy, import_scalars, arithmetic, integer_binary, real_math, trip_count, region_pointers, output_count, assigned_operation, retained_views, device_wide_copy_min_cells %}
@@ -497,7 +497,7 @@ size_t map_point=0;
 {% endif -%}
 {%- endmacro %}
 
-{%- macro definition(program, name, prefix="rumoca_pure_", assertion_outputs=[], source_predicate_outputs={}, device=false, carries=[], entry=false, private_outputs=false, inline=false, workspace=false, bound_outputs=false, checked_span=false, retention=none, staged_call_output=none, bound_seed=none, already_published=none, early_fold_outputs=none, staged_values=false, carry_publication=none) -%}
+{%- macro definition(program, name, prefix="rumoca_pure_", assertion_outputs=[], source_predicate_outputs={}, device=false, carries=[], entry=false, private_outputs=false, inline=false, workspace=false, bound_outputs=false, checked_span=false, retention=none, staged_call_output=none, bound_seed=none, already_published=none, early_fold_outputs=none, staged_values=false, carry_publication=none, reverse=false) -%}
 {% if not workspace %}{{ workspace_abi() -}}{% endif -%}
 {% set abi = "device" if device else "fold_edit" if carries else "bound_output" if bound_outputs else "private_output" if private_outputs else "private_staged_host" -%}
 {% set carry_publication = carry_publication or (retention.publication|default(none) if retention else none) -%}
@@ -508,7 +508,12 @@ size_t map_point=0;
 {% set rank_carry_calls = carry_publication.rank_calls|default({}) if carry_publication else {} -%}
 {% set private_outputs = private_outputs or bound_outputs -%}
 {% set identity_aliases = program.identity_aliases|default(none) -%}
-{% set bound_updates = program.bound_updates|default(none) if bound_outputs and not device and not carries else none -%}
+{% set device_entry = device and device != "host_unit" and entry and not workspace and not carries -%}
+{% if entry and program.device_private|default([]) and not device_entry -%}
+{{ fail("unsupported-feature:fmi.c.pure-call: private device tensors require a device entry with local storage") }}
+{% endif -%}
+{% set device_private = program.device_private|default([]) if device_entry else [] -%}
+{% set bound_updates = program.device_updates|default(none) if device_entry else program.bound_updates|default(none) if bound_outputs and not device and not carries else none -%}
 {% if not staged_call_output and not device and not carries and not retention and not staged_values and not carry_publication -%}
 {% set staged_call_output = program.private_staged_call_output|default(none) -%}
 {% endif -%}
@@ -538,10 +543,10 @@ size_t map_point=0;
 {% set publications = independent.tensors -%}
 {% endif -%}
 {% if not private_outputs or staged_values %}{% set publications = publications|rejectattr("private_outputs_only")|list %}{% endif -%}
-{% set bound_tensors = publications|selectattr("bind_private")|list if private_outputs and not staged_values and not carries else [] -%}
+{% set bound_tensors = publications|selectattr("bind_private")|list if (device_private or private_outputs) and not staged_values and not carries else [] -%}
 {#- An omitted store publishes nothing, so its output receives no address. -#}
 {% set kept_bound = namespace(tensors=[]) -%}
-{% for tensor in bound_tensors if not program.operations[tensor.store].omitted|default(false) %}{% set kept_bound.tensors = kept_bound.tensors + [tensor] %}{% endfor -%}
+{% for tensor in bound_tensors if (not device_private or tensor.output in device_private) and not program.operations[tensor.store].omitted|default(false) %}{% set kept_bound.tensors = kept_bound.tensors + [tensor] %}{% endfor -%}
 {% set bound_tensors = kept_bound.tensors -%}
 {% set edited_slots = (carries + publications)|map(attribute="slot")|list -%}
 {% set edited_stores = (carries + publications)|map(attribute="store")|list -%}
@@ -645,8 +650,14 @@ size_t map_point=0;
 {{ constant_table(name ~ "_table_" ~ key, program.register_types[key|int], static_tables[key], (program.integer_frame|default({}))[key]|default("i64"), device) -}}
 {% endfor -%}
 {% endif -%}
+{% if device_private -%}
+template<bool rmc_private>
+{% endif -%}
 {{ device_qualifier(device) }} {% if inline and not device %}RMC_ALWAYS_INLINE {% endif %}{% if device and entry %}RMC_NOINLINE {% endif %}int {{ name }}(const void* const in[], void* const out[], {% if retention %}const void* const retained_inputs[], bool retained[], {% endif %}const RmcAssertionObserver* observer RMC_TYPED_FORMAL) {
 (void)in; (void)out; (void)observer; (void)rumoca_real64;
+{% for id in device_private -%}
+if (rmc_private && !out[{{ id }}]) return 1;
+{% endfor -%}
 RMC_TYPED_FRAME({{ frame.child_offset if frame else 0 }});
 {% if retention and not retention.branch -%}
 (void)retained_inputs;
@@ -725,7 +736,12 @@ const auto& r{{ id }} = {{ name }}_table_{{ id }}; (void)r{{ id }};
 {{ "\n" }}#define r{{ id }} (*(({{ ctype(ty) }} (*)[{{ ty.scalar_count }}])RMC_TYPED_OUTPUT(out[{{ staged_call_output.caller_output }}], {{ ctype(ty) }})))
 {% elif id in bound_tensors|map(attribute="register")|list -%}
 {% set tensor = bound_tensors|selectattr("register", "equalto", id)|first -%}
+{% if device_private -%}
+{{ ctype(ty) }} local{{ id }}[{{ ty.scalar_count }}];
+auto& r{{ id }} = rmc_private ? *(({{ ctype(ty) }} (*)[{{ ty.scalar_count }}])RMC_TYPED_OUTPUT(out[{{ tensor.output }}], {{ ctype(ty) }})) : local{{ id }};
+{% else -%}
 {{ "\n" }}#define r{{ id }} (*(({{ ctype(ty) }} (*)[{{ ty.scalar_count }}])RMC_TYPED_OUTPUT(out[{{ tensor.output }}], {{ ctype(ty) }})))
+{% endif -%}
 {% elif id in state_publications|map(attribute="register")|list -%}
 {% set publication = state_publications|selectattr("register", "equalto", id)|first -%}
 {{ ctype(ty) }}* r{{ id }}=({{ ctype(ty) }}*)RMC_TYPED_OUTPUT(out[{{ output_count(program) }}+2*{{ publication.output }}+1], {{ ctype(ty) }}); (void)r{{ id }};
@@ -790,6 +806,9 @@ r{{ read.destination }}[0]=r{{ read.value }}[0];
 {% set retained_store = retained_stores[ordinal|string]|default(none) -%}
 {% if retained_store is not none %}if (!retained[{{ retained_store }}]) { {% endif -%}
 {{ operation(op, program, name ~ "_region_" ~ ordinal, prefix, assertion_outputs, source_predicate_outputs, device, edits[ordinal|string]|default(none), edit, roots, patches.direct_registers, none if op.parallel|default(none) else limits[ordinal|string]|default(none), state_borrows, state_projections, axis_ends[ordinal|string]|default([]), assigned_dispatches[ordinal|string]|default(none), state_publications, checked_span, deferred_folds[ordinal|string]|default([]), route, keep, forwarded, ordinal in bound_ordinals, abi, consumed_deferred, rank_carry_calls[ordinal|string]|default(none), row_update=row_update, row_steps=row_steps.items) -}}
+{% if gpu and reverse and op.operation == "fold" -%}
+{{ retain_reverse_inputs(op, program.register_types, alias.ids) -}}
+{% endif -%}
 {% if retained_store is not none %} } {% endif -%}
 {% if route %}{{ retained_views(retention.results, program.register_types) -}}{% endif -%}
 {% endif -%}
@@ -802,9 +821,9 @@ r{{ read.destination }}[0]=r{{ read.value }}[0];
 {% set publication = publications|selectattr("slot", "equalto", slot.id)|first|default(none) -%}
 {% set retained_output = retained_outputs[output.index|string]|default(none) -%}
 {% set destination = "RMC_TYPED_OUTPUT(out[" ~ output.index ~ "], " ~ ctype(slot.value_type) ~ ")" -%}
-{% if publication and publication not in bound_tensors -%}
+{% if publication and (device_private or publication not in bound_tensors) -%}
 {% if retained_output is not none %}if (!retained[{{ retained_output }}]) {% endif -%}
-{% if not bound_outputs %}if (out[{{ publication.output }}]) {% endif %}{% if publication.input_view|default(false) %}if ((const void*)out[{{ publication.output }}] != (const void*)r{{ publication.source }}) {% endif %}{{ typed_copy("RMC_TYPED_OUTPUT(out[" ~ publication.output ~ "], " ~ ctype(slot.value_type) ~ ")", "r" ~ publication.source, slot.value_type.scalar_count ~ "*sizeof(r" ~ publication.source ~ "[0])", slot.value_type.scalar_count, device) -}}
+{% if not bound_outputs %}if ({% if device_private and publication in bound_tensors %}!rmc_private && {% endif %}out[{{ publication.output }}]) {% endif %}{% if publication.input_view|default(false) %}if ((const void*)out[{{ publication.output }}] != (const void*)r{{ publication.source }}) {% endif %}{{ typed_copy("RMC_TYPED_OUTPUT(out[" ~ publication.output ~ "], " ~ ctype(slot.value_type) ~ ")", "r" ~ publication.source, slot.value_type.scalar_count ~ "*sizeof(r" ~ publication.source ~ "[0])", slot.value_type.scalar_count, device) -}}
 {% elif slot.id not in edited_slots %}{% if retained_output is not none %}if (!retained[{{ retained_output }}]) {% endif %}{% if not bound_outputs %}if (out[{{ output.index }}]) {% endif %}{{ typed_copy(destination, "s" ~ slot.id, "sizeof(s" ~ slot.id ~ ")", slot.value_type.scalar_count, device) -}}
 {% endif -%}
 {% endif -%}
@@ -956,6 +975,9 @@ if (!out) return 1;
 {% endmacro %}
 
 {%- macro owner_prototype(owner, kind, device) -%}
+{% if device and device != "host_unit" and owner.body is defined and owner.body.device_private|default([]) -%}
+template<bool rmc_private = false>
+{% endif -%}
 {{ device_qualifier(device) }} int rumoca_pure_{{ kind }}{{ emitted_symbol(owner) }}(const void* const in[], void* const out[], const RmcAssertionObserver* observer RMC_TYPED_FORMAL);
 {% if not device and owner.packed_leaf is defined and owner.packed_leaf.private_result_entry -%}
 static RMC_ALWAYS_INLINE int rumoca_pure_{{ kind }}{{ emitted_symbol(owner) }}_with_result(const void* const in[], void* const out[], const RmcAssertionObserver* observer RMC_TYPED_FORMAL, bool private_result);
@@ -1103,7 +1125,7 @@ static {% if owner.placed_at_calls|default(false) %}RMC_ALWAYS_INLINE {% endif %
 {#- Solve places a short entry called inside a loop at its call
     sites (`placed_at_calls`); the C spells that as a forced inline. -#}
 {% set callees = "rumoca_pure_vjp_directional_" if owner.ad_mode|default("") == "forward" else prefix -%}
-{{ definition(owner.body, prefix ~ emitted_symbol(owner), callees, owner.outputs, owner.source_predicate_outputs, device, entry=true, inline=owner.placed_at_calls|default(false), workspace=workspace, staged_call_output=staged_output, private_outputs=owner.private_destinations|default(false)) -}}
+{{ definition(owner.body, prefix ~ emitted_symbol(owner), callees, owner.outputs, owner.source_predicate_outputs, device, entry=true, inline=owner.placed_at_calls|default(false), workspace=workspace, staged_call_output=staged_output, private_outputs=owner.private_destinations|default(false), reverse=owner.ad_mode|default("") == "reverse") -}}
 {% endif -%}
 {% if not owner.typed_only|default(false) -%}
 {{ wrapper(owner, kind, device) -}}

@@ -216,27 +216,6 @@ package RigidBody "Smooth dynamics of an awake rigid-body tree in Warp arithmeti
     c[4:6] := crossProduct(a[4:6], b[1:3]) + crossProduct(a[1:3], b[4:6]);
   end motionCross;
 
-protected
-  function sumSubtrees "Sum the individual body values in their original body order"
-    input Real value[:, :];
-    input Integer subtreeSize[size(value, 1)];
-    output Real composite[size(value, 1), size(value, 2)];
-  protected
-    Real current[size(value, 2)];
-  algorithm
-    composite := value;
-    for body in 2:size(value, 1) loop
-      current := value[body, :];
-      for descendant in body + 1:size(value, 1) loop
-        if descendant >= body + subtreeSize[body] then
-          break;
-        end if;
-        current := current + value[descendant, :];
-      end for;
-      composite[body, :] := current;
-    end for;
-  end sumSubtrees;
-
   function inertiaProduct "Multiply compact spatial inertia by a motion"
     input Real i[10];
     input Real v[6];
@@ -257,6 +236,27 @@ protected
     p[5] := fusedMultiplyAdd(i[10], v[5], fusedMultiplyAdd(i[7], v[3], -(i[9]*v[1])));
     p[6] := fusedMultiplyAdd(i[10], v[6], fusedMultiplyAdd(i[8], v[1], -(i[7]*v[2])));
   end inertiaProduct;
+
+protected
+  function sumSubtrees "Sum the individual body values in their original body order"
+    input Real value[:, :];
+    input Integer subtreeSize[size(value, 1)];
+    output Real composite[size(value, 1), size(value, 2)];
+  protected
+    Real current[size(value, 2)];
+  algorithm
+    composite := value;
+    for body in 2:size(value, 1) loop
+      current := value[body, :];
+      for descendant in body + 1:size(value, 1) loop
+        if descendant >= body + subtreeSize[body] then
+          break;
+        end if;
+        current := current + value[descendant, :];
+      end for;
+      composite[body, :] := current;
+    end for;
+  end sumSubtrees;
 
   function forceCross
     input Real v[6];

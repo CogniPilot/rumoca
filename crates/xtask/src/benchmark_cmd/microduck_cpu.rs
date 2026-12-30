@@ -11,7 +11,6 @@ use std::{
     process::Command,
 };
 
-const REVISION: &str = "7ff8f2f96a4872319f14e5af0f9618272c1a431c";
 const HEADERS: &str = "crates/rumoca-phase-codegen/src/templates/fmi-ls-wasm/fmi3-headers";
 const PAIRS: usize = 12;
 const FIXTURE: &str = "native-fixture.bin";
@@ -37,7 +36,7 @@ fn checked(command: &mut Command) -> Result<()> {
     Ok(())
 }
 
-fn stage(root: &Path, fixture: &Path, out: &Path) -> Result<()> {
+fn stage(root: &Path, fixture: &Path, out: &Path, revision: &str) -> Result<()> {
     checked(
         Command::new("sha256sum")
             .args(["--check", "SHA256SUMS"])
@@ -47,7 +46,7 @@ fn stage(root: &Path, fixture: &Path, out: &Path) -> Result<()> {
     checked(
         Command::new("git")
             .current_dir(root)
-            .args(["archive", REVISION, "modelica/Rumoca", HEADERS])
+            .args(["archive", revision, "modelica/Rumoca", HEADERS])
             .stdout(archive.reopen()?),
     )?;
     checked(
@@ -404,18 +403,24 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<()> {
     let compiler = args.compiler.canonicalize()?;
     let mujoco = args.mujoco.canonicalize()?;
     let fixture = root.join("examples/benchmarks/microduck_cpu/fixture");
+    let pin = fs::read_to_string(fixture.join("library.rev"))?;
+    let revision = pin.trim();
+    ensure!(
+        revision.len() == 40 && revision.bytes().all(|b| b.is_ascii_hexdigit()),
+        "expected a full Git commit in fixture/library.rev"
+    );
     let core = match args.core {
         Some(core) => core,
         None => super::first_allowed_core()?,
     };
     fs::create_dir(&args.output)?;
     let out = args.output.canonicalize()?;
-    stage(root, &fixture, &out)?;
+    stage(root, &fixture, &out, revision)?;
     let mut manifest = File::create(out.join("manifest.txt"))?;
     use std::io::Write;
     writeln!(
         manifest,
-        "Checkout {}\nModelica revision {REVISION}\nCPU core {core}",
+        "Checkout {}\nModelica revision {revision}\nCPU core {core}",
         super::git(root, &["rev-parse", "HEAD"])?
     )?;
     checked(

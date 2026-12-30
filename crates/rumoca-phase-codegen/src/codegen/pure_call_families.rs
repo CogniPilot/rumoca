@@ -27,6 +27,7 @@ use crate::errors::CodegenError;
 mod canonical;
 mod cuda_maps;
 mod demand;
+mod device;
 mod json_view;
 mod reverse;
 mod routed;

@@ -530,6 +530,8 @@ package MultiBodyLieTests "Gravity field, orientation residue, tree dynamics and
     Real omega[3]={0.3+time,-0.7,1.1};
     Real columns[6,3]=Free.velocityColumns(identity(3),omega,mass,center,inertia);
     Real load[6]=Free.gyroLoad(omega,mass,center,inertia,step,cat(1,acceleration,linear,angular));
+    Real withPrior[6]=Free.gyroLoad(omega,mass,center,inertia,step,
+      cat(1,acceleration,linear,angular),linear,angular);
     Real centripetal[3]=cross(omega,cross(omega,center));
     // The bias is quadratic in omega, so its derivative times omega is twice the bias.
     Real linearError[3]=columns[1:3,:]*omega+2*centripetal;
@@ -540,11 +542,22 @@ package MultiBodyLieTests "Gravity field, orientation residue, tree dynamics and
       -angular*(columns[4:6,:]*acceleration));
     Real rotationError[3]=load[1:3]-step*mass*cross(columns[1:3,:]*acceleration,linear);
   equation
+    assert(max(abs(withPrior-load-cat(1,linear,angular)))<1e-12,
+      "The gyroscopic adjoint must add to the rotation and rate covectors");
     assert(max(abs(linearError))<1e-12 and max(abs(angularError))<1e-12,
       "The velocity derivative must agree with the centripetal and gyroscopic bias");
     assert(abs(gradientError)<1e-12 and max(abs(rotationError))<1e-12,
       "The gyroscopic load must be the gradient of the bias derivative");
   end FreeBodyBias;
+
+  model BoxScenePairOrder "Mixed contacts use the sphere first without moving the source row"
+    import Box = Rumoca.MultiBodyLie.BoxManifold;
+    final parameter Integer table[8,3] = Box.appendBody({1,2,3},[0,1;1,2;1,3;2,3],
+      {0.075,0,0.04});
+    final parameter Integer expected[8,3] = [0,1,1;0,4,0;2,1,2;1,3,3;1,4,0;2,3,4;2,4,0;3,4,0];
+  equation
+    assert(max(abs(table-expected)) == 0,"A mixed contact must preserve its ID, material and body order");
+  end BoxScenePairOrder;
 
   model BoxPoseDirections "Rotating a box or a capsule turns its axes, and a corner force has its moment"
     import Box = Rumoca.MultiBodyLie.BoxManifold;
@@ -583,6 +596,7 @@ package MultiBodyLieTests "Gravity field, orientation residue, tree dynamics and
     ArticulatedMixedMotion mixedMotion;
     TreeConstraintResponse treeConstraints;
     FreeBodyBias freeBodyBias;
+    BoxScenePairOrder boxScenePairOrder;
     BoxPoseDirections boxPoseDirections;
     annotation(experiment(StartTime=0,StopTime=0.01,Interval=0.01,Tolerance=1e-8));
   end NumericalSuite;

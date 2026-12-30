@@ -25,6 +25,8 @@ pub(crate) struct PolicyArgs {
     /// Use the CUDA compiler from the project's ci-template-cuda shell.
     #[arg(long, default_value = "nvcc")]
     nvcc: PathBuf,
+    #[arg(long, default_value = "sm_86")]
+    arch: String,
     /// Compare all actor and critic layers, plus gradients and Adam for AgiBot.
     #[arg(long, requires_all = ["capture", "cublas_lt"])]
     check: bool,
@@ -83,7 +85,9 @@ impl SamplerArgs {
 
 fn compile(policy: &PolicyArgs, output: &Path, stem: &str) -> Result<PathBuf> {
     let mut command = Command::new(&policy.nvcc);
-    command.args(["-arch=sm_86", "--fmad=false"]);
+    command
+        .arg(format!("-arch={}", policy.arch))
+        .arg("--fmad=false");
     compile_module(command, output, stem)
 }
 
@@ -200,7 +204,7 @@ fn compile_sampler(policy: &PolicyArgs, fixture: &Path) -> Result<PathBuf> {
             .clone()
             .ok_or_else(|| anyhow::anyhow!("missing cuRAND headers"))?,
         nvcc: policy.nvcc.clone(),
-        arch: "sm_86".into(),
+        arch: policy.arch.clone(),
     };
     sampler.build(fixture)?;
     Ok(sampler.output)
@@ -292,6 +296,7 @@ pub(super) fn schedule_agibot<'a>(
 
 pub(super) fn training(
     compiler: &Path,
+    arch: &str,
     update: &[PathBuf],
     tools: &[PathBuf],
 ) -> Result<Option<PolicyArgs>> {
@@ -308,6 +313,7 @@ pub(super) fn training(
         output: output.clone(),
         build: BuildOptions::default(),
         nvcc: nvcc.clone(),
+        arch: arch.into(),
         curand_include: Some(include.clone()),
         check: false,
         capture: None,

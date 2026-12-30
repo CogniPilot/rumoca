@@ -19,6 +19,18 @@ pub enum MassProduct {
     CachedPanels,
 }
 
+/// Placement of the single-warp solve and its checkpoint output.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RecordSchedule {
+    #[default]
+    Standard,
+    /// Distribute the leading triangular rows and keep the mass tail in shared memory.
+    Distributed,
+    /// Stage the same tail in dead projection scratch only during a product.
+    Staged,
+}
+
 /// Physical launch options for the two entries. Zero minimum occupancy
 /// leaves the allocation decision to the CUDA compiler.
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -30,6 +42,10 @@ pub struct CudaPairLaunch {
     /// Inline nested typed calls, or let NVCC compile owners separately.
     pub inline_calls: bool,
     pub min_blocks_per_sm: [u32; 2],
+    /// Override the consumer's compiler bound only on the record entry.
+    /// Zero inherits the regular consumer bound.
+    pub record_blocks_per_sm: u32,
+    pub record_schedule: RecordSchedule,
     /// Optional launch-time occupancy ceilings, independent of the compiler's
     /// register budget. Zero leaves a stage's compiled occupancy unchanged.
     pub max_blocks_per_sm: [u32; 2],
@@ -81,6 +97,8 @@ impl Default for CudaPairLaunch {
             workers_per_world: [1; 2],
             inline_calls: true,
             min_blocks_per_sm: [0; 2],
+            record_blocks_per_sm: 0,
+            record_schedule: RecordSchedule::Standard,
             max_blocks_per_sm: [0; 2],
             order: None,
             pivot_band: 32,
@@ -111,7 +129,30 @@ pub struct BucketOrder {
 }
 
 impl CudaPairLaunch {
+    fn validate_record(self) -> Result<(), CodegenError> {
+        let distributed = self.record_schedule != RecordSchedule::Standard;
+        if self.record_blocks_per_sm > 32
+            || ((distributed || self.record_blocks_per_sm != 0)
+                && self.workers_per_world != [32; 2])
+        {
+            return Err(CodegenError::template(
+                "CUDA checkpoint scheduling requires cooperative stages and at most 32 blocks per SM",
+            ));
+        }
+        if distributed
+            && (self.mass_product != MassProduct::CachedPanels
+                || self.max_peeled_rows < 4
+                || !self.uniform_control)
+        {
+            return Err(CodegenError::template(
+                "Distributed checkpoint solves require cached panels, at least four peeled rows and uniform control",
+            ));
+        }
+        Ok(())
+    }
+
     pub(super) fn validate(self) -> Result<(), CodegenError> {
+        self.validate_record()?;
         if self.max_blocks_per_sm.into_iter().any(|limit| limit > 32) {
             return Err(CodegenError::template(
                 "CUDA residency ceilings must be zero or at most 32 blocks per SM",
@@ -437,6 +478,160 @@ mod tests {
                 serde_json::from_value(serde_json::json!({"max_peeled_rows": width})).unwrap();
             assert_eq!(plan.max_peeled_rows, width);
             assert_eq!(plan.validate().is_ok(), width <= 9);
+        }
+    }
+
+    #[test]
+    fn checkpoint_placements_require_a_cooperative_wide_solve() {
+        let mut launch = CudaPairLaunch::default();
+        assert_eq!(launch.record_schedule, RecordSchedule::Standard);
+        assert_eq!(launch.record_blocks_per_sm, 0);
+        launch.record_blocks_per_sm = 1;
+        assert!(launch.validate().is_err());
+        launch.workers_per_world = [32; 2];
+        launch.validate().unwrap();
+        launch.record_blocks_per_sm = 33;
+        assert!(launch.validate().is_err());
+        launch.record_blocks_per_sm = 32;
+        launch.validate().unwrap();
+
+        for record_schedule in [RecordSchedule::Distributed, RecordSchedule::Staged] {
+            let plan = CudaPairLaunch {
+                record_schedule,
+                max_peeled_rows: 4,
+                mass_product: MassProduct::CachedPanels,
+                uniform_control: true,
+                ..launch
+            };
+            for jacobian_groups in [0, 1, 4, 7, 32] {
+                CudaPairLaunch {
+                    jacobian_groups,
+                    ..plan
+                }
+                .validate()
+                .unwrap();
+            }
+            for invalid in [
+                CudaPairLaunch {
+                    workers_per_world: [1, 32],
+                    ..plan
+                },
+                CudaPairLaunch {
+                    max_peeled_rows: 3,
+                    ..plan
+                },
+                CudaPairLaunch {
+                    mass_product: MassProduct::SparsePanels,
+                    ..plan
+                },
+                CudaPairLaunch {
+                    uniform_control: false,
+                    ..plan
+                },
+            ] {
+                assert!(invalid.validate().is_err());
+            }
+        }
+    }
+
+    #[test]
+    fn checkpoint_target_uses_named_placements_with_independent_bounds() {
+        for (target, expected) in [
+            ("standard", RecordSchedule::Standard),
+            ("distributed", RecordSchedule::Distributed),
+            ("staged", RecordSchedule::Staged),
+        ] {
+            let launch: CudaPairLaunch = serde_json::from_value(serde_json::json!({
+                "record_schedule": target,
+                "record_blocks_per_sm": 10,
+                "min_blocks_per_sm": [12, 2]
+            }))
+            .unwrap();
+            assert_eq!(launch.record_schedule, expected);
+            assert_eq!(launch.record_blocks_per_sm, 10);
+            assert_eq!(launch.min_blocks_per_sm, [12, 2]);
+        }
+        assert!(serde_json::from_str::<CudaPairLaunch>(r#"{"record_schedule":"other"}"#).is_err());
+    }
+
+    type Tag = (usize, usize);
+
+    fn trace_panel(lane: usize, panel: &[Tag; 32], row: &mut [Vec<(Tag, Tag)>]) {
+        for (packet, chunk) in panel.as_chunks::<4>().0.iter().enumerate() {
+            for (offset, &tag) in chunk.iter().enumerate() {
+                row[4 * packet + offset].push((panel[lane], tag));
+            }
+        }
+    }
+
+    fn check_peel(extra: usize) {
+        let mut columns = [[(0, 0); 32]; 2];
+        let mut traces = vec![vec![Vec::new(); 32]; 32];
+        for pivot in 0..extra {
+            let panel = &mut columns[pivot % 2];
+            *panel = std::array::from_fn(|lane| (extra + lane, pivot));
+            for (lane, row) in traces.iter_mut().enumerate() {
+                trace_panel(lane, panel, row);
+            }
+        }
+        for (i, row) in traces.iter().enumerate() {
+            for (j, actual) in row.iter().enumerate().take(i + 1) {
+                let expected = (0..extra).map(|k| ((extra + i, k), (extra + j, k)));
+                assert!(expected.eq(actual.iter().copied()));
+            }
+        }
+    }
+
+    // A tag identifies the source coefficient regardless of its floating
+    // point value. Check the pivot operands in order on every live cell.
+    #[test]
+    fn distributed_peel_visits_the_same_ordered_pairs() {
+        for extra in 4..=9 {
+            check_peel(extra);
+        }
+    }
+
+    fn begin(row: usize) -> usize {
+        row * (row + 1) / 2
+    }
+
+    fn tail_registers(lane: usize, extra: usize, head: usize) -> [Option<Tag>; 2] {
+        let mut cap = [None; 2];
+        for row in 0..extra {
+            let start = begin(row) - if row < head { 0 } else { begin(head) };
+            if (start..=start + row).contains(&lane) {
+                let owner = &mut cap[usize::from(row >= head)];
+                assert!(owner.replace((row, lane - start)).is_none());
+            }
+        }
+        cap
+    }
+
+    fn tail_slots(extra: usize) -> Vec<Option<Tag>> {
+        let head = extra.min(7);
+        let split = begin(head);
+        let mut slots = vec![None; begin(extra)];
+        for lane in 0..32 {
+            let cap = tail_registers(lane, extra, head);
+            if lane < split {
+                slots[lane] = cap[0];
+            }
+            if split + lane < slots.len() {
+                slots[split + lane] = cap[1];
+            }
+        }
+        slots
+    }
+
+    #[test]
+    fn staged_tail_has_one_owner_and_one_source_per_word() {
+        for extra in 4usize..=9 {
+            let slots = tail_slots(extra);
+            for cell in 0..extra * extra {
+                let (i, j) = (cell / extra, cell % extra);
+                let tag = (i.max(j), i.min(j));
+                assert_eq!(slots[begin(tag.0) + tag.1], Some(tag));
+            }
         }
     }
 

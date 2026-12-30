@@ -23,6 +23,7 @@ fn render_with_policy(
         .get_template("request")?
         .render(minijinja::context! {
             typed_pullback_call => families.pullback_lookup(model.clone(), policy).unwrap(),
+            typed_device_closure => families.device_closure(model.clone()),
             typed_reverse_call => families.reverse_lookup(model)
         })
 }
@@ -127,6 +128,50 @@ fn composed() -> solve::SolvePureCallTable {
         Ok(())
     })
     .unwrap()
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn private_cotangents_preserve_nullable_calls_in_both_modes() {
+    for mode in [Mode::Forward, Mode::Reverse] {
+        let policy = Policy {
+            mode,
+            ..Default::default()
+        };
+        let result = render_with_policy(
+            composed(),
+            "{{ typed_pullback_call(0,[2]) }}",
+            Some(&policy),
+        );
+        assert!(result.is_err());
+        let code = render_with_policy(
+            composed(),
+            r#"
+{% from "fmi-typed-functions.jinja" import function_prototypes, functions, pullbacks %}
+{% set table={"owners":typed_device_closure([0],[]), "forwards_assertions":false, "observes_assertions":false} %}
+{{ function_prototypes(table,device=true) }}
+{{ functions(table,device=true) }}
+{{ pullbacks([typed_pullback_call(0,[1])],device=true) }}
+int main() {
+    double x[]={2,4,-6}, seed[]={8,-16,12}, result[]={0,0,0}, grad[]={0,0,0};
+    const void* in[]={x,seed};
+    void* out[]={result,grad};
+    assert(rumoca_pure_reverse_0<true>(in,out,nullptr)==0);
+    for (int i=0; i<3; ++i) {
+        assert(result[i]==-x[i]);
+        assert(grad[i]==-seed[i]);
+    }
+    out[0]=nullptr;
+    assert(rumoca_pure_reverse_0<true>(in,out,nullptr)==0);
+    out[1]=nullptr;
+    assert(rumoca_pure_reverse_0<true>(in,out,nullptr)!=0);
+    assert(rumoca_pure_reverse_0<false>(in,out,nullptr)==0);
+}
+"#,
+            Some(&policy),
+        ).unwrap();
+        super::device::run_device_code(&code);
+    }
 }
 
 #[test]
@@ -250,4 +295,80 @@ fn a_shared_scalar_direction_prices_less_than_many_reverse_sum_paths() {
     )
     .unwrap();
     assert_eq!(code, "forward 1");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn reverse_fold_preserves_the_captured_input_until_its_last_use_on_cuda_12_9() {
+    let table = captured_squares();
+    let code = render(table, r#"
+{% from "fmi-typed-functions.jinja" import function_prototypes, functions, pullbacks %}
+{% set table={"owners":typed_device_closure([0],[]), "forwards_assertions":false, "observes_assertions":false} %}
+{{ function_prototypes(table, device=true) }}
+{{ functions(table, device=true) }}
+{{ pullbacks([typed_reverse_call(0)], device=true) }}
+int main() {
+    double x[]={2,4,-6,3,5}, seed[]={8,-16,12,-2,1}, y[5], grad[5];
+    const void* in[]={x,seed};
+    void* out[]={y,grad};
+    assert(rumoca_pure_reverse_0(in,out,nullptr)==0);
+    for (int i=0; i<5; ++i) {
+        assert(y[i]==x[i]*x[i]);
+        assert(grad[i]==2*x[i]*seed[i]);
+    }
+}
+"#).unwrap();
+    // Only the descending reverse sweep needs to keep this input live.
+    let (before, after) = code
+        .split_once("__CUDACC_VER_MAJOR__ == 12 && __CUDACC_VER_MINOR__ == 9")
+        .unwrap();
+    assert!(before.contains("b0[0] > INT64_C(0)"));
+    assert!(after.contains("asm volatile(\"\" :: \"l\"(r"));
+    assert_eq!(code.matches("asm volatile").count(), 1);
+    super::device::run_device_code(&code);
+}
+
+#[cfg(target_os = "linux")]
+fn captured_squares() -> solve::SolvePureCallTable {
+    let ty =
+        solve::SolveValueType::tensor(solve::SolveScalarType::real(profile()), vec![5]).unwrap();
+    let range = rumoca_core::StructuredIndexDomain {
+        binders: vec![rumoca_core::StructuredIndexBinder {
+            provenance: rumoca_core::IndexBinderProvenance::Generated,
+            id: 0,
+            display_name: "i".into(),
+            lower: 1,
+            upper: 5,
+            step: 1,
+        }],
+    };
+    solve::SolvePureCallTable::construct(profile(), |table| {
+        table.add_owner(
+            identity(1),
+            vec![ty.clone()],
+            vec![solve::SolvePureCallOutput::result(ty)],
+            span(1),
+            |b, inputs, outputs| {
+                let initial = b.load(inputs[0], span(2))?;
+                let result = b.fold(
+                    range,
+                    &[initial],
+                    &[initial],
+                    span(3),
+                    |b, carried, captures, binders, out| {
+                        let row = b.load(carried[0], span(4))?;
+                        let original = b.load(captures[0], span(5))?;
+                        let i = b.load(binders[0], span(6))?;
+                        let x = b.project_element_dynamic(original, &[i], span(7))?;
+                        let xx = b.binary(solve::SolveBinaryOperator::Multiply, x, x, span(8))?;
+                        let updated = b.update_element(row, xx, &[i], span(9))?;
+                        b.store(out[0], updated, span(10))
+                    },
+                )?;
+                b.store(outputs[0], result[0], span(11))
+            },
+        )?;
+        Ok(())
+    })
+    .unwrap()
 }

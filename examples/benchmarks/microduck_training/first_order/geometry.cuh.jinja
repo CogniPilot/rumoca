@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CogniPilot Foundation.
+namespace compiled {
+{% set links = solve.layout.shapes["parents"][0] %}
+{% set feet = solve.layout.shapes["contacts"][0] %}
+{% if links < 3 or feet < 1 or signatures[1][2][0] != [links-1] %}{{ fail("One actuator per hinge and positive contact extent required") }}{% endif %}
+{% for name, shape in [("parents",[links]),("mounts",[links-1,10]),("inertias",[links,11]),("joints",[links-1,5]),("contacts",[feet,7]),("settings",[4]),("reset",[links+8])] %}
+  {% if solve.layout.shapes[name] != shape %}
+    {{ fail("Invalid articulated model parameter " ~ name) }}
+  {% endif %}
+  {% set begin = solve.layout.bindings[name].P.index %}
+  {% set width = shape[1] if shape|length==2 else 1 %}
+  {% set data = solve_blocks.lanes.starts.p[begin:begin + shape[0]*width] %}
+  {% if data|length != shape[0]*width %}{{ fail("Missing articulated constants") }}{% endif %}
+static __device__ __constant__ float {{ name }}[{{ shape[0] }}]{% if width > 1 %}[{{ width }}]{% endif %} = {
+  {% for row in data|batch(width) %}
+    {% if name=="settings" %}
+      {% if (loop.index<3 and (row[0]|float)<=0) or (loop.index==3 and (row[0]|float)<0) or (loop.index==4 and ((row[0]|float)<1 or (row[0]|float)!=(row[0]|float)|int)) %}
+        {{ fail("Invalid step size, mean inertia, tolerance or iteration count") }}
+      {% endif %}
+    {% elif name=="parents" %}
+      {% if (row[0]|float)!=(row[0]|float)|int or (loop.first and (row[0]|float)!=0) or (not loop.first and ((row[0]|float)<1 or (row[0]|float)>loop.index0)) %}
+        {{ fail("Expected one free root followed by parent-first scalar hinges") }}
+      {% endif %}
+    {% elif name=="contacts" %}
+      {% if (row[4]|float)!=(row[4]|float)|int or (row[4]|float)<1 or (row[4]|float)>links or (row[3]|float)<=0 or (row[5]|float)<=0 or (row[6]|float)<=0 %}
+        {{ fail("Invalid sphere body, radius, inverse weight or friction") }}
+      {% endif %}
+    {% elif name=="joints" and ((row[1]|float)<=(row[0]|float) or (row[2]|float)<0 or (row[3]|float)<0 or (row[4]|float)<=0) %}
+      {{ fail("Invalid joint limit, armature, damping or inverse weight") }}
+    {% elif name=="inertias" and ((row[0]|float)<=0 or (row[4]|float)<=0 or (row[5]|float)<=0 or (row[6]|float)<=0) %}
+      {{ fail("Invalid link mass or principal inertia") }}
+    {% endif %}
+    {% if width>1 %}{ {% endif %}{% for val in row %}float({{ val }}), {% endfor %}{% if width>1 %} },{% endif %}
+  {% endfor %}
+};
+{% endfor %}
+constexpr int bodies={{ links }}, spheres={{ feet }}, nu=bodies-1, n=nu+6;
+}
+namespace compiled {
+struct Operations {
+    int status=0;
+{% for name,kinds,shapes,kind,shape,predicates in signatures %}
+    __device__ void {{ name }}(float* result{% for size in shapes %},const float* x{{ loop.index0 }}{% endfor %}) {
+        const void* inputs[]={ {% for size in shapes %}x{{ loop.index0 }},{% endfor %} };
+        void* outputs[]={result};
+        if(RMC_{{ name }}(inputs,outputs,nullptr)) status={{ loop.index }};
+    }
+{% if name in reverse_operators %}
+    __device__ void {{ name }}_bar(const float* seed,float* bar{% for size in shapes %},const float* x{{ loop.index0 }}{% endfor %}) {
+        float value[{{ shape[0] }}];
+        const void* inputs[]={ {% for size in shapes %}x{{ loop.index0 }},{% endfor %} seed};
+        {% set offset=namespace(start=0) %}
+        void* outputs[]={value,{% for size in shapes %}bar+{{ offset.start }}, {% set offset.start=offset.start+(size[0] if size else 1) %}{% endfor %}};
+        if(RMC_{{ name }}_VJP(inputs,outputs,nullptr)) status=100+{{ loop.index }};
+    }
+{% endif %}
+{% endfor %}
+};
+}

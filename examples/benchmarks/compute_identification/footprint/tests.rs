@@ -242,3 +242,66 @@ fn measured_grid_contrast_does_not_extrapolate_spill_coefficients() {
     let ratio = report.lines().nth(1).unwrap().split('\t').nth(10).unwrap();
     assert!((ratio.parse::<f64>().unwrap() - 105.).abs() < 1e-10);
 }
+
+fn in_series(a: &str, b: &str) -> String {
+    let more = b
+        .lines()
+        .skip(1)
+        .map(|line| line.replace("\tstage\t", "\treverse\t"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    format!("{}\n{more}\n", a.trim_end())
+}
+
+#[test]
+fn serial_ranking_excludes_incompatible_stage_minima() {
+    let reversed = EXAMPLE
+        .replace("\tsmaller\t", "\tpending\t")
+        .replace("\tlarger\t", "\tsmaller\t")
+        .replace("\tpending\t", "\tlarger\t");
+    let input = in_series(EXAMPLE, &reversed);
+    let rows = reports(&input, None, true).unwrap().serial.unwrap();
+    // Choosing the smaller image independently in both stages would predict 200.
+    // Those two images never occur together. A tie with the anchor keeps it first.
+    assert!(rows.contains("prior\t1\tbase\t300\t300\t0\t-\t-"));
+    assert!(rows.contains("prior\t2\tcandidate\t300\t-\t1\t-\t-"));
+    assert!(rows.contains("prior\t4\tsmaller\t350\t405\t3\t-\t-"));
+    assert_eq!(rows.lines().count(), 9);
+    assert!(reports(&input, None, false).unwrap().serial.is_none());
+}
+
+#[test]
+fn serial_probe_order_preserves_unseen_target_labels() {
+    let (target, reference) = paired_grids(EXAMPLE);
+    let input = in_series(&target, &target);
+    let reference = in_series(&reference, &reference);
+    let ranked = |s: &str| reports(s, Some(&reference), true).unwrap().serial.unwrap();
+    let first = ranked(&input);
+    assert!(first.contains("ratio\t1\tsmaller\t430\t210\t1\t210\t0"));
+    assert!(first.contains("ratio\t2\tbase\t700\t700\t1\t210\t0"));
+    let changed = ranked(&input.replace("\t105\n", "\t500\n"));
+    let order = |s: &str| {
+        s.lines()
+            .skip(1)
+            .map(|line| line.split('\t').take(4).collect::<Vec<_>>().join("\t"))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(order(&first), order(&changed));
+    assert!(changed.contains("ratio\t1\tsmaller\t430\t1000\t1\t700\t0"));
+}
+
+#[test]
+fn serial_ranking_requires_a_complete_common_deployment() {
+    let change = EXAMPLE.replace("\tsmaller\t", "\tnew\t");
+    let skew = EXAMPLE.replace("\tholdout\t", "\tfit\t");
+    let input = in_series(EXAMPLE, EXAMPLE);
+    for invalid in [
+        in_series(EXAMPLE, &change),
+        in_series(EXAMPLE, &skew),
+        in_series(EXAMPLE, &EXAMPLE.replace("card\t", "alt\t")),
+        input.replace("\treverse\tfixed\t", "\tstage\ttwice\t"),
+        input.replace("\t150\n", "\t1e308\n"),
+    ] {
+        assert!(reports(&invalid, None, true).is_err());
+    }
+}

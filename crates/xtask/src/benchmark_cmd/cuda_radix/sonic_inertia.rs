@@ -24,6 +24,8 @@ pub(crate) struct Args {
     /// Directory containing the pinned CUDA 13.4.92 NVRTC and nvJitLink libraries.
     #[arg(long)]
     toolkit_lib: PathBuf,
+    #[arg(long, default_value = "sm_86")]
+    arch: String,
     /// Optionally replay the generated cubin against this captured SONIC 089 trace.
     #[arg(long)]
     reference: Option<PathBuf>,
@@ -142,6 +144,7 @@ pub(super) fn run(root: &Path, args: &Args) -> Result<()> {
     let cubin = output.join("inertia_abi.cubin");
     let compiler = || {
         let mut command = cuda_example(root, "sonic_inertia_compile");
+        command.arg("--arch").arg(&args.arch);
         if args.compact_inertia {
             command.arg("--compact-inertia");
         }

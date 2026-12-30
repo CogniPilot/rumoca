@@ -15,9 +15,7 @@ use rumoca_exec_cuda::{CUmodule, CUstream, CudaDriver};
 use std::{collections::BTreeMap, ops::Range};
 
 const STATE: usize = SCENE.state();
-const ACTIVE: usize = SCENE.velocity() * (SCENE.velocity() + 1) + SCENE.output() + 1;
 const TAGS: usize = 2 + CONTACTS;
-const COUNTERS: usize = ACTIVE - 1 - SCENE.velocity() - 4;
 
 struct Trial {
     input: Vec<f32>,
@@ -188,7 +186,8 @@ pub(super) fn verify(
     gradient: &[f32],
 ) -> Result<()> {
     let mut physics = Interval::for_scene(driver, module, SCENE, N, ticks)?;
-    let (saved, base, width) = checkpoint(&mut physics)?;
+    let (saved, base, layout) = checkpoint(&mut physics)?;
+    let width = layout.words();
     let mut ops = Vec::new();
     physics.append_step(&mut ops, Rule::Exact, true, Some(saved))?;
     let mut devices = Vec::new();
@@ -224,9 +223,9 @@ pub(super) fn verify(
             .chunks_exact(width)
             .zip(modes.as_chunks::<3>().0)
             .map(|(record, drive)| Predicates {
-                iterations: record[COUNTERS] as usize,
-                contacts: record[COUNTERS + 1] as usize,
-                tags: std::array::from_fn(|i| record[ACTIVE + i].to_bits()),
+                iterations: record[layout.counters()] as usize,
+                contacts: record[layout.counters() + 1] as usize,
+                tags: std::array::from_fn(|i| record[layout.active() + i].to_bits()),
                 drive: std::array::from_fn(|i| drive[i].to_bits()),
             })
             .collect();

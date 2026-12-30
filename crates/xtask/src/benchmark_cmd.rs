@@ -25,6 +25,7 @@ pub(crate) mod nabla;
 pub(crate) mod neural;
 mod numpy;
 pub(crate) mod python_reference;
+pub(crate) mod robot_study;
 pub(crate) mod solvers;
 pub(crate) mod training_drift;
 pub(crate) mod training_samples;

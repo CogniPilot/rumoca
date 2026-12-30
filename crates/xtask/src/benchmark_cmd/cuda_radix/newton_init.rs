@@ -307,6 +307,7 @@ pub(super) fn run(root: &Path, args: &NewtonInitArgs) -> Result<()> {
     let start = Instant::now();
     let policy = mjlab_policy::training(
         &args.device.compiler,
+        &args.device.arch,
         &args.training.mjlab_update,
         &args.training.build_mjlab_policy,
     )?;

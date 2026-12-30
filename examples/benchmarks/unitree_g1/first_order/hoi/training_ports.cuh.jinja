@@ -58,7 +58,7 @@ struct CarryView {
         } else {
         const void* pose[]={x};
         void* result[]={links};
-        rc=RMC_HOI_BODIES(pose,result,nullptr);
+        rc=RMC_HOI_BODIES_PRIVATE(pose,result,nullptr);
         const void* geometry[]={x+36,links,markers};
         void* loc[]={markers};
         void* distances[]={gaps};
@@ -81,19 +81,20 @@ struct CarryView {
         const void* in[]={x,links,applied,objects,frame,gaps,feedback};
         float values[183];
         void* result[]={values};
-        int rc=RMC_HOI_OBS(in,result,nullptr);
+        int rc=RMC_HOI_OBS_PRIVATE(in,result,nullptr);
+        if (rc) return rc;
         for (int j=0;j<183;++j) out[compact ? j : carry_column(j)]=values[j];
-        return rc;
+        return 0;
     }
 
     __device__ int pull(const float* x, const float* applied, const float* seed, float* state, float* action) {
         float dx[84], ds[390], dg[11], dq[7], dl[390];
         const void* in[]={x,links,applied,objects,frame,gaps,feedback,seed};
         void* out[]={nullptr,dx,ds,action,nullptr,nullptr,dg,nullptr};
-        int rc=RMC_HOI_OBS_VJP(in,out,nullptr);
+        int rc=RMC_HOI_OBS_VJP_PRIVATE(in,out,nullptr);
         const void* gap_in[]={x+36,links,markers,dg};
         void* gap_bar[]={nullptr,dq,dl,nullptr};
-        if (!rc) rc=RMC_HOI_GAPS_VJP(gap_in,gap_bar,nullptr);
+        if (!rc) rc=RMC_HOI_GAPS_VJP_PRIVATE(gap_in,gap_bar,nullptr);
         const void* join[]={x,links,dx,ds,dq,dl};
         void* all[]={state};
         if (!rc) rc=RMC_HOI_JOIN(join,all,nullptr);
@@ -108,6 +109,7 @@ extern "C" __global__ void carry_table(const CarryTape* tape) {
     void* out[]={tape->links+390*i};
     if (RMC_HOI_BODIES(in,out,nullptr)) atomicOr(tape->error,1u);
     if (i==0) {
+        if (!carry_labels_bound()) atomicOr(tape->error,1u);
         float scale=0.25f;
         const void* a[]={&scale};
         void* b[]={tape->scale};
@@ -356,11 +358,9 @@ extern "C" __global__ void carry_command(const CarryTape* p, unsigned n, const f
 
 __device__ int carry_reward(const CarryTape& d, const CarryView& view, unsigned f, const float* x,
                             const float* prev, const float* applied, float* terms) {
-    float contact[22];
-    for (int j=0;j<11;++j) {
-        contact[j]=view.gaps[j]<0.03f;
-        contact[11+j]=d.labels[11*f+j];
-    }
+    float contact[33];
+    for (int j=0;j<11;++j) contact[j]=view.gaps[j]<0.03f;
+    carry_contact_labels(contact,d.labels,f);
     const void* in[]={x,view.links,prev,applied,d.motion+84*f,d.links+390*f,contact};
     void* out[]={terms};
     return RMC_HOI_COST(in,out,nullptr);
@@ -387,13 +387,14 @@ extern "C" __global__ void carry_finish(const CarryTape* p, unsigned n, const fl
     CarryView view;
     if (!rc) rc=view.setup(d,x,f,s.miss,next.loads);
     if (!rc) rc=view.observe(x,applied,post,true);
+    if (rc) { atomicOr(d.error,16u); return; }
     float* cache=d.cache+509*row;
     for (int j=0;j<84;++j) cache[j]=x[j];
     for (int j=0;j<13;++j) cache[84+j]=next.loads[j];
     for (int j=0;j<390;++j) cache[97+j]=view.links[j];
     for (int j=0;j<11;++j) {cache[487+j]=view.markers[j]; cache[498+j]=view.gaps[j];}
     float terms[14]={};
-    if (!rc) rc=carry_reward(d,view,f,x,s.prev,applied,terms);
+    rc=carry_reward(d,view,f,x,s.prev,applied,terms);
     if (rc || !isfinite(terms[12])) atomicOr(d.error,16u);
     bool test=d.clock[1]==3;
     bool done=terms[13]!=0 || f==656 || (!test && s.episode>=499);
@@ -463,15 +464,13 @@ extern "C" __global__ void carry_cost_pull(
     const float* links=x+97;
     const float* applied=d.commands[row].motor+29;
     auto& bar=result[row];
-    float dx[84], ds[390], contact[22], seed[14]={};
+    float dx[84], ds[390], contact[33], seed[14]={};
     seed[12]=-d.metrics[8*row+4]/n;
-    for (int j=0;j<11;++j) {
-        contact[j]=x[498+j]<0.03f;
-        contact[11+j]=d.labels[11*f+j];
-    }
+    for (int j=0;j<11;++j) contact[j]=x[498+j]<0.03f;
+    carry_contact_labels(contact,d.labels,f);
     const void* in[]={x,links,s.prev,applied,d.motion+84*f,d.links+390*f,contact,seed};
     void* out[]={nullptr,dx,ds,bar.previous,bar.motor,nullptr,nullptr,nullptr};
-    int rc=RMC_HOI_COST_VJP(in,out,nullptr);
+    int rc=RMC_HOI_COST_VJP_PRIVATE(in,out,nullptr);
     const void* raise[]={x,links,ds,dx};
     void* raised[]={bar.state};
     if (!rc) rc=RMC_HOI_RAISE(raise,raised,nullptr);
@@ -501,8 +500,8 @@ extern "C" __global__ void carry_seed_from_cost(const CarryTape* p, unsigned n, 
         seed[j]=__bfloat162float(critic[k])*slope[k]+(live ? a : 0.f);
     }
     if (!rc) rc=view.pull(x,applied,seed,dx,da);
+    if (rc) { atomicOr(d.error,32u); return; }
     const auto& grad=cost[row];
-    if (rc) atomicOr(d.error,32u);
     for (int j=0;j<84;++j)
         tail[84*i+j]=dx[j]+grad.state[j]+(live ? b.state[j] : 0.f);
     for (int j=0;j<29;++j) {

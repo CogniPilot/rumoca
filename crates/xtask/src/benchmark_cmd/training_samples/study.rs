@@ -34,6 +34,10 @@ pub(crate) struct Args {
     /// All durations and available diagnostics before aggregation.
     #[arg(long)]
     sample_report: Option<PathBuf>,
+    /// Validate a single seed and its replays before discarding large temporary tensors.
+    /// Omit the population estimates. No plan.tsv is read in this mode.
+    #[arg(long, value_names = ["SEED", "WORLDS"], num_args = 2, requires_all = ["sample_report", "replay_report"])]
+    check_pair: Vec<u32>,
 }
 
 impl Args {
@@ -326,7 +330,11 @@ fn add_seed(
 }
 
 pub(crate) fn run(args: &Args) -> Result<()> {
-    let widths = plan(&args.root.join("plan.tsv"))?;
+    let widths = match args.check_pair.as_slice() {
+        [] => plan(&args.root.join("plan.tsv"))?,
+        &[seed, worlds @ 1..=8192] => BTreeMap::from([(worlds, BTreeSet::from([seed]))]),
+        _ => anyhow::bail!("expected a seed and a width of 1 to 8192"),
+    };
     ensure!(
         args.sample_report.is_none() || args.sample_report != args.replay_report,
         "sample and replay reports need distinct files"
@@ -363,7 +371,9 @@ pub(crate) fn run(args: &Args) -> Result<()> {
                 .device
                 .clone(),
         );
-        series.row(&args.task, worlds, &mut output)?;
+        if args.check_pair.is_empty() {
+            series.row(&args.task, worlds, &mut output)?;
+        }
     }
     ensure!(
         devices.len() == 1,
@@ -375,7 +385,9 @@ pub(crate) fn run(args: &Args) -> Result<()> {
     if let Some(path) = &args.sample_report {
         fs::write(path, reports.samples)?;
     }
-    print!("{output}");
+    if args.check_pair.is_empty() {
+        print!("{output}");
+    }
     Ok(())
 }
 

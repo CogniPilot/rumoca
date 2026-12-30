@@ -103,6 +103,16 @@ package CapsuleManifold "Zero-margin contacts for spheres, capsules and a horizo
     end if;
   end closest;
 
+  function projectionDenominator "Squared length used by the contact projection and its derivative"
+    input Real segment[3];
+    input Boolean regularize;
+    output Real gamma;
+  algorithm
+    // NablaEngine 1.0.5 forest_engine/step.py (Apache-2.0, The NablaEngine
+    // Authors) adds a squared length to the denominator before clipping.
+    gamma := dot3(segment,segment) + (if regularize then 1e-6 else 0.0);
+  end projectionDenominator;
+
   function segmentPoint "Closest point on a capsule shaft to a sphere center"
     input Real sphere[3], center[3], axis[3], halfLength;
     input Boolean regularize = false "Use the regularized sphere-capsule projection";
@@ -112,10 +122,7 @@ package CapsuleManifold "Zero-margin contacts for spheres, capsules and a horizo
   algorithm
     base := {fma(-axis[i],halfLength,center[i]) for i in 1:3};
     segment := (2*axis)*halfLength;
-    // NablaEngine 1.0.5 forest_engine/step.py (Apache-2.0, The NablaEngine
-    // Authors) adds a squared length to the denominator before clipping.
-    s := min(1,max(0,dot3(sphere-base,segment)/
-      max(dot3(segment,segment) + (if regularize then 1e-6 else 0.0),1e-30)));
+    s := min(1,max(0,dot3(sphere-base,segment)/max(projectionDenominator(segment,regularize),1e-30)));
     point := {fma(s,segment[i],base[i]) for i in 1:3};
   end segmentPoint;
 

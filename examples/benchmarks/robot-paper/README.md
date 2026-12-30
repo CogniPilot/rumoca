@@ -1,5 +1,9 @@
 # GPU robot dynamics review draft
 
+Start with the [current acquisition protocol](STUDY.md) for the three
+robots and two training methods. The [RTX 5090 handoff](RTX-5090.md)
+contains the commands for a second machine.
+
 Build the nine-page paper with TeX Live. Run the following in this directory.
 
 ```sh

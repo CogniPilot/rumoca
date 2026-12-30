@@ -28,7 +28,7 @@ if [[ ! "$runs" =~ ^[1-9][0-9]*$ || ! "$in_process_runs" =~ ^[1-9][0-9]*$ ]]; th
     printf 'PAIRS and SAME_PROCESS_PAIRS must be positive integers.\n' >&2
     exit 2
 fi
-library_revision=7ff8f2f96a4872319f14e5af0f9618272c1a431c
+read -r library_revision < "$benchmark/fixture/library.rev"
 native_library="$mujoco/libmujoco.so.4.1.0"
 header_path=crates/rumoca-phase-codegen/src/templates/fmi-ls-wasm/fmi3-headers
 include="$output/$header_path"

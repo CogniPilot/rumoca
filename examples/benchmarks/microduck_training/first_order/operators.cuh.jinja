@@ -1,0 +1,43 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CogniPilot Foundation.
+{% set project_primal_calls = true %}
+{% set real_format = "binary32" %}
+{% set prefix = "RMC" %}
+{% set signatures = [
+    ("OBSERVE", ["real","real","real","real"], [[21],[20],[3],[14]], "real", [51], false),
+    ("TARGETS", ["real"], [[14]], "real", [28], false),
+    ("REWARD", ["real","real","real","real","real"], [[21],[20],[3],[14],[14]], "real", [2], false),
+    ("SUPPLY", ["real","real"], [[14],[2]], "real", [1], false),
+    ("DRIVE", ["real"], [[6]], "real", [3], false),
+    ("ROOT", ["real","real"], [[7],[6]], "real", [25], false),
+    ("LINK", ["real","real","real","real"], [[16],[3],[10],[2]], "real", [25], false),
+    ("PART", ["real","real","real","real"], [[7],[3],[9],[11]], "real", [16], false),
+    ("CHILD", ["real","real","real"], [[16],[3],[3]], "real", [16], false),
+    ("BASE", ["real","real"], [[4],[6]], "real", [6], false),
+    ("HINGE", ["real","real"], [[3],[3]], "real", [1], false),
+    ("MOMENTUM", ["real","real"], [[10],[6]], "real", [6], false),
+    ("MASS", ["real","real"], [[6],[6]], "real", [1], false),
+    ("WITNESS", ["real","real"], [[7],[4]], "real", [4], false),
+    ("EDGES", ["real","real","real","real"], [[6],[3],[3],[]], "real", [4], false),
+    ("TERMS", ["real","real","real"], [[],[],[]], "real", [2], false),
+    ("FRICTION", ["real"], [[2]], "real", [2], false),
+    ("ROW", ["real"], [[3]], "real", [4], false),
+    ("BRACKET", ["real"], [[10]], "real", [6], false),
+    ("CONVERGED", ["real"], [[5]], "real", [2], false),
+    ("PIVOT", ["real"], [[1]], "real", [2], false),
+    ("INTEGRATE", ["real","real","real"], [[21],[20],[20]], "real", [41], false),
+    ("BOUND", ["real","real"], [[],[2]], "real", [2], false),
+    ("INVERSE", ["real"], [[2]], "real", [1], false),
+    ("FEEDBACK", ["real","real","real"], [[],[],[]], "real", [1], false),
+    ("INERTIALOAD", ["real","real"], [[5],[5]], "real", [2], false),
+    ("FEATURE", ["real"], [[3]], "real", [2], false),
+    ("SILU", ["real"], [[1]], "real", [3], false),
+    ("ADAM", ["real"], [[10]], "real", [3], false),
+    ("CORRECTION", ["real","real"], [[1],[2]], "real", [2], false),
+    ("MSE", ["real"], [[3]], "real", [3], false),
+    ("WINDOW", ["real"], [[8]], "real", [5], false),
+    ("TD", ["real"], [[5]], "real", [1], false),
+    ("PROJECT", ["real"], [[4]], "real", [2], false),
+    ("COMBINE", ["real","real"], [[4],[2]], "real", [3], false),
+] %}
+{% set reverse_operators = ["OBSERVE","TARGETS","REWARD","SUPPLY","DRIVE","ROOT","LINK","PART","CHILD","BASE","HINGE","MOMENTUM","WITNESS","EDGES","TERMS","FRICTION","ROW","INTEGRATE","BOUND"] %}

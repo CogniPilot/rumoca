@@ -3,6 +3,8 @@
 
 //! Fixed-clip control for the G1 pick-up and carry benchmark.
 
+mod agibot;
+
 use super::checked;
 use crate::benchmark_cmd::g1_motion::{self, CLIP, INPUT_SHA};
 use anyhow::{Context, Result, ensure};
@@ -21,6 +23,28 @@ pub(super) struct Run {
     /// Directory containing the OmniRetarget clip distributed with robot-object.zip.
     #[arg(long)]
     clips: PathBuf,
+    /// Adapt the reference HOI task to a validated A3 carry plant and retargeted clip.
+    #[arg(
+        long,
+        group = "probe_task",
+        conflicts_with = "replay_with",
+        value_name = "DIR"
+    )]
+    agibot_task: Option<PathBuf>,
+    /// Check the unmodified G1 reference against the given native task directory.
+    #[arg(
+        long,
+        group = "probe_task",
+        requires = "capture_controls",
+        value_name = "DIR"
+    )]
+    g1_task: Option<PathBuf>,
+    /// Probe the carry physics and pullback at noisy controls and both sides of each command limit.
+    #[arg(long, requires = "probe_task", conflicts_with_all = ["replay_with", "score_native"])]
+    pub(super) capture_controls: bool,
+    /// Check the native physics and task modules on the independent control corpus.
+    #[arg(long, requires = "capture_controls", value_name = "PHYSICS_CUBIN")]
+    assess_native: Option<PathBuf>,
     /// BPTT windows per update. Count only learner transitions in throughput.
     #[arg(long, default_value_t = 2048, value_parser = clap::value_parser!(u32).range(1..))]
     learners: u32,
@@ -29,7 +53,7 @@ pub(super) struct Run {
     collectors: u32,
     #[command(flatten)]
     actor: g1_motion::Actor,
-    #[arg(long, default_value_t = 3000, value_parser = clap::value_parser!(u32).range(100..))]
+    #[arg(long, default_value_t = 3000, value_parser = clap::value_parser!(u32).range(1..))]
     updates: u32,
     #[arg(long, default_value_t = 0)]
     seed: u32,
@@ -102,15 +126,78 @@ impl Run {
         Ok(())
     }
 
+    pub(super) fn controls(
+        &self,
+        reference: impl Fn() -> Command,
+        dir: &Path,
+        out: &Path,
+    ) -> Result<()> {
+        ensure!(!out.try_exists()?, "expected a fresh controls directory");
+        let task = self
+            .agibot_task
+            .as_ref()
+            .or(self.g1_task.as_ref())
+            .context("missing carry task")?
+            .canonicalize()?;
+        let stock = self.g1_task.is_some();
+        let scripts =
+            crate::repo_root().join("examples/benchmarks/unitree_g1/first_order/hoi/reference");
+        let configure = |cmd: &mut Command| {
+            self.prepare(cmd, dir)?;
+            cmd.env("PYTHONDONTWRITEBYTECODE", "1");
+            Ok::<(), anyhow::Error>(())
+        };
+        // Each contact ordering needs its own JAX FFI initialization.
+        for (order, defer) in [("default", "0"), ("ordered", "1")] {
+            let mut cmd = reference();
+            configure(&mut cmd)?;
+            if stock {
+                cmd.arg(scripts.join("controls.py")).arg(&task);
+            } else {
+                agibot::adapt(&mut cmd, &task, "capture")?;
+            }
+            checked(cmd.env("DK_DEFER_BOX", defer).arg(out).arg(order))?;
+        }
+        let flag = stock.then_some("--g1");
+        let mut cpu = reference();
+        configure(&mut cpu)?;
+        checked(
+            cpu.env("CUDA_VISIBLE_DEVICES", "")
+                .env("JAX_PLATFORMS", "cpu")
+                .arg(scripts.join("check_controls.py"))
+                .arg(out)
+                .arg("--task")
+                .arg(&task)
+                .args(flag),
+        )?;
+        if let Some(physics) = &self.assess_native {
+            let mut cmd = reference();
+            configure(&mut cmd)?;
+            checked(
+                cmd.env("DK_DEFER_BOX", "1")
+                    .arg(scripts.join("assess.py"))
+                    .arg(&task)
+                    .arg(out.join("perturbed/ordered"))
+                    .args(flag),
+            )?;
+            crate::benchmark_cmd::cuda_radix::assess_carry(&task, physics, out, !stock)?;
+        }
+        Ok(())
+    }
+
     pub(super) fn score(&self, mut cmd: Command, dir: &Path, out: &Path) -> Result<()> {
         self.report(out)?;
         self.prepare(&mut cmd, dir)?;
-        cmd.env("PYTHONDONTWRITEBYTECODE", "1")
-            .arg(
+        cmd.env("PYTHONDONTWRITEBYTECODE", "1");
+        if let Some(task) = &self.agibot_task {
+            agibot::adapt(&mut cmd, task, "score")?;
+        } else {
+            cmd.arg(
                 crate::repo_root()
                     .join("examples/benchmarks/unitree_g1/first_order/hoi/score_native.py"),
-            )
-            .arg(out);
+            );
+        }
+        cmd.arg(out);
         for path in &self.score_native {
             cmd.arg(path.canonicalize()?);
         }
@@ -190,18 +277,18 @@ impl Run {
 
     pub(super) fn invoke(&self, mut cmd: Command, dir: &Path, out: &Path) -> Result<()> {
         self.prepare(&mut cmd, dir)?;
-        cmd.args([
-            "-m",
-            "nablapo.cli.train",
-            "configs/demos/hoi_box.toml",
-            "--out",
-        ])
-        .arg(out)
-        .arg("--set")
-        .arg(format!("run.seed={}", self.seed))
-        .arg(format!("run.updates={}", self.updates))
-        .arg(format!("learner.num_envs={}", self.learners))
-        .arg(format!("learner.collector.envs={}", self.collectors));
+        if let Some(task) = &self.agibot_task {
+            agibot::adapt(&mut cmd, task, "train")?;
+        } else {
+            cmd.args(["-m", "nablapo.cli.train"]);
+        }
+        cmd.args(["configs/demos/hoi_box.toml", "--out"])
+            .arg(out)
+            .arg("--set")
+            .arg(format!("run.seed={}", self.seed))
+            .arg(format!("run.updates={}", self.updates))
+            .arg(format!("learner.num_envs={}", self.learners))
+            .arg(format!("learner.collector.envs={}", self.collectors));
         if !self.actor.is_reference() {
             cmd.arg(format!("learner.actor.hidden=[{}]", self.actor.csv()));
         }
@@ -243,10 +330,20 @@ impl Run {
         let raw = fs::read_to_string(out.join("run.jsonl"))?;
         let metadata: serde_json::Value = serde_json::from_str(&raw)?;
         let task = &metadata["task"];
+        let (motion, starts) = if let Some(dir) = &self.agibot_task {
+            agibot::validate(out, dir, &task["start_stats"])?;
+            (agibot::RETARGET_SHA, 627)
+        } else {
+            ensure!(
+                !out.join("agibot.json").try_exists()?,
+                "unexpected adapted run"
+            );
+            (INPUT_SHA, 545)
+        };
         ensure!(
             metadata["resume"].is_null()
-                && task["data_sha256"][CLIP] == INPUT_SHA
-                && task["start_frames"] == 545
+                && task["data_sha256"][CLIP] == motion
+                && task["start_frames"] == starts
                 && task["frames"] == 657
                 && task["physics"]["engine"] == "forest"
                 && task["physics"]["version"] == "1.0.5",
@@ -286,6 +383,66 @@ fn learner_rate(update: u32, learners: u32, seconds: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn smoke_keeps_a_final_evaluation_and_rejects_zero_updates() {
+        use clap::Parser;
+
+        #[derive(clap::Parser)]
+        struct Options {
+            #[command(flatten)]
+            run: Run,
+        }
+
+        let parse = |updates| {
+            Options::try_parse_from([
+                "hoi",
+                "--clips",
+                ".",
+                "--learners",
+                "1",
+                "--collectors",
+                "1",
+                "--updates",
+                updates,
+            ])
+        };
+        assert!(parse("0").is_err());
+        let run = parse("3").unwrap().run;
+        let mut eval: Evaluation = serde_json::from_value(serde_json::json!({
+            "clips": [CLIP], "results": { "3": {
+                "update": 3, "actor": "ema", "seconds": 1.2, "wall_s": 8.0,
+                "success": 0.0, "no_fall": 0.5, "object_err": 0.1, "ori_max_deg": 25.0
+            }}
+        }))
+        .unwrap();
+        eval.validate(run.updates).unwrap();
+        eval.results.clear();
+        assert!(eval.validate(run.updates).is_err());
+    }
+
+    #[test]
+    fn control_probe_is_explicit_and_distinct_from_scoring() {
+        use clap::Parser;
+        #[derive(clap::Parser)]
+        struct Options {
+            #[command(flatten)]
+            run: Run,
+        }
+        let parse = |args: &[&str]| {
+            Options::try_parse_from(
+                ["hoi", "--clips", ".", "--capture-controls"]
+                    .into_iter()
+                    .chain(args.iter().copied()),
+            )
+        };
+        assert!(parse(&[]).is_err());
+        assert!(parse(&["--g1-task", "t", "--assess-native", "p"]).is_ok());
+        assert!(parse(&["--g1-task", "t", "--agibot-task", "a"]).is_err());
+        assert!(parse(&["--agibot-task", "t"]).unwrap().run.capture_controls);
+        assert!(parse(&["--agibot-task", "t", "--assess-native", "p"]).is_ok());
+        assert!(parse(&["--agibot-task", "t", "--score-native", "ema"]).is_err());
+        assert!(parse(&["--agibot-task", "t", "--replay-with", "c"]).is_err());
+    }
 
     #[test]
     fn learner_throughput_tracks_requested_width() {

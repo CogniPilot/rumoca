@@ -8,7 +8,7 @@ pub(crate) use pair::triangle_tiles;
 pub(crate) use panels::mass_panels;
 pub(crate) use scene::scene_table;
 
-pub use pair::{BucketOrder, CudaPairLaunch, MassProduct};
+pub use pair::{BucketOrder, CudaPairLaunch, MassProduct, RecordSchedule};
 pub use pullback::{CudaPullback, CudaPullbackTiming};
 use rumoca_pass_schedule::search::{Task, Variant, search};
 use serde::Deserialize;

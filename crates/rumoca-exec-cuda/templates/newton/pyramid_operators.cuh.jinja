@@ -14,7 +14,27 @@
 {% set begin = solve.layout.bindings["treeParent"].P.index %}
 {% set panels = cuda_mass_panels(pair_inputs[1][0], 6, pair_inputs[0][0] - pair_inputs[1][0], solve_blocks.lanes.starts.p[begin:begin+shape]) %}
 {% endif %}
-{% set compact_tail = cached_panels and pair_launch.jacobian_groups and panels|length == 2 and panels[1].compact_width %}
+{% set record_schedule = pair_launch.record_schedule|default("standard") %}
+{% set distributed = record_schedule != "standard" %}
+{% set staged = record_schedule == "staged" %}
+{% set keep_front = cached_panels and (distributed or pair_launch.jacobian_groups) %}
+{% set compact_tail = keep_front and panels|length == 2 and panels[1].compact_width %}
+{% if (distributed or pair_launch.record_blocks_per_sm|default(0)) and not tree_adjoint|default(false) %}
+{{ fail("Checkpoint scheduling requires an adjoint entry") }}
+{% endif %}
+{% if distributed %}
+{% set excess = pair_inputs[1][0] - 32 %}
+{% set capacity = fields[7].value_type.scalar_count %}
+{% if not compact_tail or excess < 4 or excess > pair_launch.max_peeled_rows or not pair_launch.uniform_control %}
+{{ fail("Distributed checkpoint solves require a compact tail, all excess pivots peeled and warp votes") }}
+{% endif %}
+{% if capacity < pair_result + pair_inputs[0][0] + 2*pair_inputs[1][0] %}
+{{ fail("Insufficient residual scratch to relay the step, acceleration and previous state") }}
+{% endif %}
+{% if staged and capacity < excess*(panels[1].compact_width-excess) + excess*(excess+1)//2 %}
+{{ fail("Insufficient projection scratch to stage the compact tail") }}
+{% endif %}
+{% endif %}
 namespace rumoca_pyramid {
 constexpr unsigned mask = 0xffffffffu;
 constexpr int n = {{ pair_inputs[1][0] }};
@@ -84,7 +104,7 @@ __device__ __forceinline__ float sum(float x) {
 }
 
 constexpr __device__ int lower(int i,int j) { return i*(i+1)/2+j; }
-constexpr int front={% if cached_panels and pair_launch.jacobian_groups %}first*(first+1)/2{% else %}0{% endif %};
+constexpr int front={% if keep_front %}first*(first+1)/2{% else %}0{% endif %};
 constexpr int packed = n*(n+1)/2;
 {% if compact_tail %}
 constexpr unsigned long long tailMask={{ panels[1].columns }}ull;
@@ -118,7 +138,11 @@ template<class Exchange> struct Layout {
     static_assert(sizeof(Exchange::slot6) == sizeof(float)*blocks);
     static_assert(sizeof(Exchange::slot8) == sizeof(float)*capacity);
     static_assert(n >= 7 && n <= 41 && capacity <= 65535);
+{% if staged %}
+    float factor[packed];
+{% else %}
     float mass[{{ "tail*tailWidth" if compact_tail else "packed>front ? packed-front : 1" }}], factor[packed];
+{% endif %}
     float x[n], momentum[n], direction[n], product[n];
     static constexpr int cachedGroups={{ pair_launch.jacobian_groups }};
 {% if pair_launch.jacobian_groups %}
@@ -149,7 +173,7 @@ template<class Exchange> struct Layout {
     }
 
     __device__ __forceinline__ float* original() {
-        return front ? factor : mass;
+        return {% if staged %}factor{% else %}front ? factor : mass{% endif %};
     }
     float residual[capacity];
     union {
@@ -158,9 +182,10 @@ template<class Exchange> struct Layout {
         float sums[32][5];
     };
     unsigned long long activeColumns;
-    unsigned long long support[compact ? 32 : blocks];
+    static constexpr int keptSupport={{ "cachedGroups" if distributed else "32" }};
+    unsigned long long support[compact ? (keptSupport ? keptSupport : 1) : blocks];
     __device__ __forceinline__ unsigned long long maskAt(const Exchange& e,int i) const {
-        if constexpr(compact) if(i>=32) return e.support[i];
+        if constexpr(compact) if(i>=keptSupport) return e.support[i];
         return support[i];
     }
     unsigned short start[blocks];

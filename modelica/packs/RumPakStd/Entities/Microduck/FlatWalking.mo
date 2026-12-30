@@ -161,24 +161,14 @@ package FlatWalking "Flat-ground velocity tracking for the native MicroDuck trai
     Real bodyVelocity[3];
     Real trackingError[3];
     Real uprightness;
-    Real speedScore;
-    Real yawScore;
-    Real uprightScore;
-    Real angularMotionPenalty;
-    Real actionChangePenalty;
   algorithm
     bodyToWorld := Quat.to_DCM(configuration[4:7]);
     bodyVelocity := transpose(bodyToWorld)*velocity[1:3];
     trackingError := Tracking.error(bodyVelocity,velocity[4:6],command);
     uprightness := bodyToWorld[3,3];
     fallen := configuration[3] < spawnHeight/2 or uprightness < 0.6;
-    speedScore := 2*exp(-sum(trackingError[1:2].^2)/0.1);
-    yawScore := 2*exp(-trackingError[3]^2/0.5);
-    uprightScore := 2*exp(-(1-uprightness)^2/0.05);
-    angularMotionPenalty := 0.05*sum(velocity[4:5].^2);
-    actionChangePenalty := 0.1*sum((action-previousAction).^2);
-    score := controlStep*(speedScore+yawScore+uprightScore-angularMotionPenalty-actionChangePenalty)
-      - (if fallen then 1 else 0);
+    score := Tracking.flatScore(sum(trackingError[1:2].^2),trackingError[3],uprightness,
+      sum(velocity[4:5].^2),sum((action-previousAction).^2),controlStep,fallen);
   end reward;
 
   annotation(Documentation(info="<html>
