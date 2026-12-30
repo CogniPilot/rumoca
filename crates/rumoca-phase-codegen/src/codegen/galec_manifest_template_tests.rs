@@ -858,7 +858,7 @@ fn support_partials_are_shared_and_are_not_artifacts() {
             "fmi3/unilateral_prefix.c.jinja".to_string(),
             "rust-fixed-ode/bracket.rs".to_string(),
             "rust-fixed-ode/events.rs".to_string(),
-            "rust-fixed-ode/location_kernels.rs".to_string(),
+            "rust-fixed-ode/location_kernels.rs.jinja".to_string(),
             "rust-ode/library_functions.rs.jinja".to_string(),
             "rust-ode/typed_owners.rs.jinja".to_string(),
             "wgsl-ode/typed_functions.jinja".to_string(),

@@ -514,7 +514,7 @@ fn locate(
     let mut z_low = evaluate_at(step.t0, ev_now(step.t0))?;
     let mut z_high = *z1;
     let tolerance = interval_roundoff(step.t0, step.t1 - step.t0).min(step.t1 - step.t0);
-    let mut bracket = RootBracket::open(step.t0, step.t1, tolerance, MINMAX_SLACK).ok_or(SimError::Model)?;
+    let mut bracket = open_bracket(step.t0, step.t1, tolerance).ok_or(SimError::Model)?;
     let mut follows = [true; INDICATOR_SLOTS];
     for _ in 0..budget {
         if bracket.is_located() {

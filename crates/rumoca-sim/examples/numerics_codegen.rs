@@ -862,10 +862,16 @@ fn update_location(root: &Path, model: &rumoca_compile::compile::FlatModel, writ
     let kernels = array_module(model, ROOT_LOCATION, &[]);
     update(
         &linked.join("kernels.rs"),
-        &with_portable_functions(kernels.clone(), module),
+        &with_portable_functions(kernels, module),
         write,
     );
-    update(&standalone.join("location_kernels.rs"), &kernels, write);
+    let template = builtin_template_source("rust-fixed-ode", "model_fixed_ode.rs.jinja").unwrap();
+    let partial = array_module_with_template(model, ROOT_LOCATION, &[], template);
+    update(
+        &standalone.join("location_kernels.rs.jinja"),
+        &partial,
+        write,
+    );
     let source = fs::read_to_string(linked.join("bracket.rs")).unwrap();
     let (items, _) = source.split_once("\n#[cfg(test)]").expect("bracket tests");
     update(&standalone.join("bracket.rs"), items, write);
@@ -1075,6 +1081,15 @@ fn array_module(
     workspaces: &[(&str, &str)],
 ) -> String {
     let template = builtin_template_source("rust-ode", "model_ode.rs.jinja").unwrap();
+    array_module_with_template(model, entries, workspaces, template)
+}
+
+fn array_module_with_template(
+    model: &rumoca_compile::compile::FlatModel,
+    entries: &[(&str, &str)],
+    workspaces: &[(&str, &str)],
+    template: &str,
+) -> String {
     let printed = render_library_functions(model, entries, workspaces, template)
         .expect("export library functions");
     let library = ComponentPath::from_flat_path(entries[0].0)

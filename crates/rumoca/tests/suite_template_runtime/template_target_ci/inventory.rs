@@ -61,7 +61,7 @@ const SUPPORT_PARTIALS: &[(&str, &str)] = &[
     ("rust-fixed-ode/bracket.rs", "rust-fixed-ode-bracket.jinja"),
     ("rust-fixed-ode/events.rs", "rust-fixed-ode-events.jinja"),
     (
-        "rust-fixed-ode/location_kernels.rs",
+        "rust-fixed-ode/location_kernels.rs.jinja",
         "rust-fixed-ode-location-kernels.jinja",
     ),
     (

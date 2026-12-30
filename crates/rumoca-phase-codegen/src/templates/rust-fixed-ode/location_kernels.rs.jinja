@@ -1,16 +1,5 @@
 // Generated from Rumoca.DifferentialEquations by numerics_codegen.
 
-#[allow(dead_code, unused_parens)]
-#[inline]
-fn rumoca_real_min(a: f64, b: f64) -> f64 {
-    (if (a.is_nan() && b.is_nan()) { (a + b) } else { (if (b.is_nan() || (a < b)) { a } else { b }) })
-}
-#[allow(dead_code, unused_parens)]
-#[inline]
-fn rumoca_real_max(a: f64, b: f64) -> f64 {
-    (if (a.is_nan() && b.is_nan()) { (a + b) } else { (if (b.is_nan() || (a > b)) { a } else { b }) })
-}
-
 #[allow(unused_parens, unused_mut, unused_variables)]
 #[inline]
 pub(crate) fn array_roundoff(
@@ -19,7 +8,7 @@ pub(crate) fn array_roundoff(
     v2: f64,
 ) -> f64 {
     let mut v3: f64;
-    v3 = rumoca_real_max(((v2 * f64::from_bits(4372995238176751616)) * ((v0).abs() + (v1).abs())), f64::from_bits(4503599627370496));
+    v3 = {{ real_extremum_name("max") }}(((v2 * f64::from_bits(4372995238176751616)) * ((v0).abs() + (v1).abs())), f64::from_bits(4503599627370496));
     v3
 }
 
@@ -42,7 +31,7 @@ pub(crate) fn array_resolution(
     v3: f64,
 ) -> f64 {
     let mut v4: f64;
-    v4 = (if (operation_1(v0) && ((v0).abs() > f64::from_bits(0))) { rumoca_real_min(rumoca_real_max(((v0).abs() * v1), f64::from_bits(4503599627370496)), v2) } else { v3 });
+    v4 = (if (operation_1(v0) && ((v0).abs() > f64::from_bits(0))) { {{ real_extremum_name("min") }}({{ real_extremum_name("max") }}(((v0).abs() * v1), f64::from_bits(4503599627370496)), v2) } else { v3 });
     v4
 }
 
@@ -53,7 +42,7 @@ pub(crate) fn array_tolerance(
     v1: f64,
 ) -> f64 {
     let mut v2: f64;
-    v2 = rumoca_real_min(v0, v1);
+    v2 = {{ real_extremum_name("min") }}(v0, v1);
     v2
 }
 
@@ -168,8 +157,8 @@ pub(crate) fn array_earlier(
 ) -> (f64, f64) {
     let mut v4: f64;
     let mut v5: f64;
-    v4 = rumoca_real_min(v0, v2);
-    v5 = (if v3 { rumoca_real_min(v1, v2) } else { v1 });
+    v4 = {{ real_extremum_name("min") }}(v0, v2);
+    v5 = (if v3 { {{ real_extremum_name("min") }}(v1, v2) } else { v1 });
     (v4, v5)
 }
 
@@ -201,8 +190,8 @@ pub(crate) fn array_trial(
     let mut v10: f64;
     v7 = (v1 - v0);
     v8 = (v0 + (f64::from_bits(4602678819172646912) * v7));
-    v9 = rumoca_real_min(rumoca_real_max((v0 + (v7 * v4)), (v0 + (f64::from_bits(4602678819172646912) * v2))), (v1 - (f64::from_bits(4602678819172646912) * v2)));
-    v10 = rumoca_real_max(((f64::from_bits(4602678819172646912) * v3) - (f64::from_bits(4602678819172646912) * v7)), f64::from_bits(0));
+    v9 = {{ real_extremum_name("min") }}({{ real_extremum_name("max") }}((v0 + (v7 * v4)), (v0 + (f64::from_bits(4602678819172646912) * v2))), (v1 - (f64::from_bits(4602678819172646912) * v2)));
+    v10 = {{ real_extremum_name("max") }}(((f64::from_bits(4602678819172646912) * v3) - (f64::from_bits(4602678819172646912) * v7)), f64::from_bits(0));
     v5 = (if ((v9 - v8) > v10) { (v8 + v10) } else { (if ((v8 - v9) > v10) { (v8 - v10) } else { v9 }) });
     if (!((v0 < v5) && (v5 < v1))) {
         v5 = v8;
@@ -237,6 +226,6 @@ pub(crate) fn array_window(
     v2: f64,
 ) -> f64 {
     let mut v3: f64;
-    v3 = rumoca_real_min((v0 + v1), v2);
+    v3 = {{ real_extremum_name("min") }}((v0 + v1), v2);
     v3
 }

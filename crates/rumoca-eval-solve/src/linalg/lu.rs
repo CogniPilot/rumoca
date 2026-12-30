@@ -1,6 +1,6 @@
 //! Reusable column-major storage for Rumoca.LinearAlgebra.ColumnLU.
 
-// SPEC_0021: Preserve the generated column operations and their grouping.
+// SPEC_0021: Exception - preserve the generated column operations and their grouping.
 #[allow(clippy::excessive_nesting, clippy::assign_op_pattern, clippy::double_parens)]
 #[rustfmt::skip]
 pub(super) mod kernels;

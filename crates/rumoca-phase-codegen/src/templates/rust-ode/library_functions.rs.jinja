@@ -1,7 +1,7 @@
 {#- Standalone array functions. An array's length is checked once on entry.
     Modelica indices are one-based. For a checked shape, the column-major
     offset of a checked index tuple cannot overflow. -#}
-{%- set indexing = namespace(element=false, column=false) -%}
+{%- set emission = namespace(element=false, column=false, partial=false) -%}
 {%- macro scalar(t) -%}
 {{ {"Real":"f64", "Boolean":"bool", "Integer":"i64"}[t] }}
 {%- endmacro %}
@@ -46,14 +46,14 @@
 {#- Form a bounded column first. The checked product on entry proves the
     range fits, and the row is now checked against the slice it indexes. -#}
 {%- macro column_range(shape, index, f, functions) -%}
-{%- set indexing.column = true -%}
+{%- set emission.column = true -%}
 column({{ expr(index, f, functions) }}, {{ length(shape[0]) }}, {{ length(shape[1]) }})?
 {%- endmacro %}
 
 {%- macro access(slot, indices, f, functions) -%}
 {{ "*" if f.slots[slot].literal_table and not indices else "" }}v{{ slot }}
 {%- if indices %}
-{%- set indexing.element = true -%}
+{%- set emission.element = true -%}
 {%- set shape = f.slots[slot].shape -%}
 {#- A scalar row parameter stays fixed as the column binder advances.
     Use the checked linear offset for this strided access. A bounded
@@ -99,6 +99,8 @@ n - i64::from((n as f64) > x) }
 {%- elif op.function in ["Max", "Min"] -%}
 {%- set y = expr(op.args[1], f, functions) -%}
 {%- if ty == "Integer" -%}({{ x }}).{{ op.function|lower }}({{ y }})
+{#- A partial registers its calls when the enclosing unit prints its prelude. -#}
+{%- elif emission.partial -%}{{ '{{ real_extremum_name("' ~ op.function|lower ~ '") }}' }}({{ x }}, {{ y }})
 {%- else -%}{{ real_extremum_name(op.function|lower) }}({{ x }}, {{ y }})
 {%- endif -%}
 {%- else -%}{{ fail("unsupported-feature:library-function.intrinsic") }}
@@ -305,24 +307,25 @@ pub(crate) struct {{ f.workspace }} {
 }
 {%- endmacro %}
 
-{%- macro procedures(functions) -%}
-{%- set indexing.element = false -%}
-{%- set indexing.column = false -%}
+{%- macro procedures(functions, partial=false) -%}
+{%- set emission.element = false -%}
+{%- set emission.column = false -%}
+{%- set emission.partial = partial -%}
 {%- set printed %}
 {%- for f in functions %}
 {{ procedure(f, functions) }}
 
 {% endfor %}
 {%- endset %}
-{{ real_extremum_prelude("rust") }}
-{%- if indexing.element or indexing.column %}
+{% if not partial %}{{ real_extremum_prelude("rust") }}{% endif %}
+{%- if emission.element or emission.column %}
 #[inline]
 fn element(index: i64, extent: usize) -> Option<usize> {
     let offset = usize::try_from(index).ok()?.checked_sub(1)?;
     (offset < extent).then_some(offset)
 }
 {%- endif %}
-{%- if indexing.column %}
+{%- if emission.column %}
 
 #[inline]
 fn column(index: i64, rows: usize, columns: usize) -> Option<std::ops::Range<usize>> {

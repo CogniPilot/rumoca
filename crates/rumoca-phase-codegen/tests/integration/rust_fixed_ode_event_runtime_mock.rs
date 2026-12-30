@@ -2,15 +2,6 @@
 //! hand-written model: `x' = −x` from `x(0) = 1`, a static time event at
 //! t = 0.5, and one searched root `x − 0.5`, which crosses at t = ln 2.
 
-// Standalone modules expose a public API that the in-process fixture only samples.
-#[allow(dead_code, unreachable_pub)]
-#[path = "../../src/templates/rust-fixed-ode/bracket.rs"]
-mod bracket;
-#[rustfmt::skip]
-#[allow(dead_code, clippy::double_parens, clippy::assign_op_pattern)]
-#[path = "../../src/templates/rust-fixed-ode/location_kernels.rs"]
-mod kernels;
-
 #[allow(
     dead_code,
     unreachable_pub,
@@ -20,7 +11,13 @@ mod kernels;
     clippy::too_many_arguments
 )]
 mod model {
-    use super::bracket::RootBracket;
+    use rumoca_ir_solve::fmi::{RootBracket, RootLocationPlan};
+
+    fn open_bracket(low: f64, high: f64, tolerance: f64) -> Option<RootBracket> {
+        let plan = RootLocationPlan::STANDARD;
+        assert_eq!(MINMAX_SLACK, plan.minmax_slack());
+        plan.open_bracket(low, high, tolerance)
+    }
 
     pub type Scalar = f64;
     pub const Y_LEN: usize = 1;

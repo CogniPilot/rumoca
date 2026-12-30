@@ -56,5 +56,5 @@ template = "bracket.rs"
 name = "rust-fixed-ode-bracket.jinja"
 
 [[partials]]
-template = "location_kernels.rs"
+template = "location_kernels.rs.jinja"
 name = "rust-fixed-ode-location-kernels.jinja"

@@ -2,7 +2,7 @@
 //! bracket arithmetic and location plan as every other executor.
 
 use rumoca_ir_solve::fmi::RootLocationPlan;
-use rumoca_phase_codegen::templates::builtin_target;
+use rumoca_phase_codegen::{render_flat_template_with_name, templates::builtin_target};
 
 fn runtime_source(file: &str) -> &'static str {
     let source = builtin_target("rust-fixed-ode")
@@ -14,17 +14,29 @@ fn runtime_source(file: &str) -> &'static str {
         .expect("a verbatim runtime partial")
 }
 
-/// The runtime carries all the bracket items and the Modelica arithmetic
-/// verbatim. The linked implementation alone has the unit-test module.
+/// The linked implementation alone has the unit-test module.
 #[test]
 fn the_event_runtime_carries_the_shared_root_bracket_verbatim() {
     let source = include_str!("../../../rumoca-ir-solve/src/fmi/root_location/bracket.rs");
     let (items, _) = source.split_once("\n#[cfg(test)]").unwrap();
     assert_eq!(runtime_source("bracket.rs"), items);
-    assert_eq!(
-        runtime_source("location_kernels.rs"),
-        include_str!("../../../rumoca-ir-solve/src/fmi/root_location/kernels.rs")
-    );
+}
+
+/// Only the owning unit prints the Real helpers. Rendering the partial in
+/// isolation must yield exactly the linked helpers and Modelica arithmetic.
+#[test]
+fn the_location_partial_registers_its_extrema_with_the_rendering_unit() {
+    let rendered = render_flat_template_with_name(
+        &rumoca_ir_flat::Model::new(),
+        r#"{% set body %}{% include "rust-fixed-ode-location-kernels.jinja" %}{% endset %}{{ real_extremum_prelude("rust") }}
+{{ body }}"#,
+        "Probe",
+    )
+    .unwrap();
+    let (helpers, body) = rendered.split_once("\n\n").unwrap();
+    let (header, kernels) = body.split_once("\n\n").unwrap();
+    let linked = include_str!("../../../rumoca-ir-solve/src/fmi/root_location/kernels.rs");
+    assert_eq!(format!("{header}\n\n{helpers}\n\n{kernels}"), linked);
 }
 
 /// The runtime's location constants are the standard plan's.
