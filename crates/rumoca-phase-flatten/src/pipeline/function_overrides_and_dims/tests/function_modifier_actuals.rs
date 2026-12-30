@@ -55,6 +55,7 @@ fn gravity_alias_fixture() -> GravityAliasFixture {
     let mut standard_gravity_type =
         component("gravityType", "Integer", rumoca_core::DefId::new(90));
     standard_gravity_type.def_id = Some(standard_gravity_type_def);
+    standard_gravity_type.causality = rumoca_core::Causality::Input(token("input"));
     standard
         .components
         .insert("gravityType".to_string(), standard_gravity_type);
