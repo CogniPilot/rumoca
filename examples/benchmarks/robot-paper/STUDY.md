@@ -75,6 +75,25 @@ MicroDuck PPO reference differs in actuator count and foot contacts from
 the NablaEngine model. The pinned stock Warp deployments have no validated
 simulator pullback for these ∇PO tasks. A blank entry carries no speed claim.
 
+## Reduction modes and replay checks
+
+For AgiBot and MicroDuck PPO the reported ratio compares `rumoca_nondeterministic`
+with `warp_default`. The per-seed `samples.tsv` files under each case also
+retain the deterministic Rumoca measurements. MicroDuck retains deterministic
+Warp measurements as well. These are separate controls. Never substitute the
+fastest mode after timing. G1 PPO checks that the shared learner uses its
+deterministic setting with both physics backends. This alone does not imply
+bitwise repeatability of the simulator.
+
+For the two Warp comparisons, inspect the per-seed `errors.tsv` next to the
+timings. Compare the runs between engines in both orders against the two
+within-engine controls, `warp-repeat` and `rumoca-repeat`. Compare the same
+update and field. The `all` rows summarize the entire window. Inspect the
+root mean square, 99th percentile and maximum differences together with
+termination counts. A small difference in mean rewards can hide a large
+difference in a single contact trajectory. Keep solver iteration-limit flags
+in the results. Changing an iteration budget requires a new experiment.
+
 ## Timing and analysis
 
 - For PPO, each seed runs both arm orders. Each arm contributes the median

@@ -6,7 +6,7 @@
 use super::{Args, Case, Context, Engine, Method, Plan, Robot, Sample};
 use crate::benchmark_cmd::microduck_cuda::hash;
 use anyhow::{Context as _, Result, ensure};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -167,13 +167,22 @@ fn compatible(machine: &serde_json::Value, prior: &serde_json::Value) -> bool {
     .all(|k| machine[k] == prior[k])
 }
 
-fn load_manifest(dir: &Path) -> Result<Manifest> {
-    let bytes = fs::read(dir.join("manifest.json"))?;
+fn read_verified<T: DeserializeOwned>(dir: &Path, name: &str) -> Result<T> {
+    let path = dir.join(format!("{name}.json"));
+    let checksum = path.with_extension("sha256");
+    let bytes = fs::read(&path).with_context(|| format!("read {}", path.display()))?;
+    let expected =
+        fs::read_to_string(&checksum).with_context(|| format!("read {}", checksum.display()))?;
     ensure!(
-        format!("{:x}", Sha256::digest(&bytes)) == fs::read_to_string(dir.join("manifest.sha256"))?,
-        "changed study manifest"
+        format!("{:x}", Sha256::digest(&bytes)) == expected,
+        "checksum mismatch for {}",
+        path.display()
     );
-    let data: Manifest = serde_json::from_slice(&bytes)?;
+    serde_json::from_slice(&bytes).with_context(|| format!("decode {}", path.display()))
+}
+
+fn load_manifest(dir: &Path) -> Result<Manifest> {
+    let data: Manifest = read_verified(dir, "manifest")?;
     ensure!(
         data.format == FORMAT && !data.plan.cases.is_empty(),
         "unknown or empty experiment"
@@ -181,13 +190,14 @@ fn load_manifest(dir: &Path) -> Result<Manifest> {
     Ok(data)
 }
 
-fn write_manifest(dir: &Path, value: &Manifest) -> Result<()> {
+fn write_checked(dir: &Path, name: &str, value: &impl Serialize) -> Result<()> {
     let bytes = serde_json::to_vec_pretty(value)?;
+    let path = dir.join(format!("{name}.json"));
     fs::write(
-        dir.join("manifest.sha256"),
+        path.with_extension("sha256"),
         format!("{:x}", Sha256::digest(&bytes)),
     )?;
-    fs::write(dir.join("manifest.json"), bytes)?;
+    fs::write(path, bytes)?;
     Ok(())
 }
 
@@ -226,7 +236,7 @@ pub(super) fn manifest(ctx: &Context, dir: &Path, plan: Plan, args: &Args) -> Re
         tools,
     };
     fs::create_dir_all(dir)?;
-    write_manifest(dir, &value)?;
+    write_checked(dir, "manifest", &value)?;
     Ok(value)
 }
 
@@ -363,32 +373,15 @@ fn copy_files(ctx: &Context, dir: &Path, samples: &[Sample]) -> Result<BTreeMap<
     Ok(files)
 }
 
-fn write_record(dir: &Path, record: &Recorded) -> Result<()> {
-    let bytes = serde_json::to_vec_pretty(record)?;
-    fs::write(dir.join("cell.json"), &bytes)?;
-    fs::write(
-        dir.join("cell.sha256"),
-        format!("{:x}", Sha256::digest(&bytes)),
-    )?;
-    Ok(())
-}
-
 fn read(dir: &Path, case: &Case, plan: &Plan) -> Result<Recorded> {
-    let metadata = fs::read(dir.join("cell.json"))?;
-    ensure!(
-        format!("{:x}", Sha256::digest(&metadata)) == fs::read_to_string(dir.join("cell.sha256"))?,
-        "changed cell manifest for {}",
-        case.id()
-    );
-    let record: Recorded = serde_json::from_slice(&metadata)?;
+    let record: Recorded = read_verified(dir, "cell")?;
     ensure!(&record.case == case, "case does not match plan");
     validate(case, plan, &record.samples)?;
     for (file, digest) in &record.files {
-        ensure!(
-            safe(file) && hash(&dir.join(file))? == *digest,
-            "damaged evidence at {}",
-            file.display()
-        );
+        ensure!(safe(file), "invalid evidence path {}", file.display());
+        let path = dir.join(file);
+        let actual = hash(&path).with_context(|| format!("read {}", path.display()))?;
+        ensure!(actual == *digest, "damaged evidence at {}", path.display());
     }
     for sample in &record.samples {
         ensure!(
@@ -431,7 +424,7 @@ pub(super) fn acquire(
         samples,
         files,
     };
-    write_record(tmp.path(), &record)?;
+    write_checked(tmp.path(), "cell", &record)?;
     let verified = read(tmp.path(), case, &manifest.plan)?;
     fs::rename(tmp.path(), dir)?;
     Ok(verified)

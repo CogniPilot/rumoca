@@ -152,10 +152,14 @@ fn resume_and_report_detect_corrupted_measurements() -> Result<()> {
         case: case.clone(),
         samples,
     };
-    write_record(dir, &record)?;
+    write_checked(dir, "cell", &record)?;
     assert_eq!(read(dir, &case, &plan)?.samples.len(), 1);
+    fs::remove_file(&path)?;
+    let missing = read(dir, &case, &plan).unwrap_err();
+    assert!(missing.to_string().contains(&path.display().to_string()));
     fs::write(&path, b"other timing")?;
-    assert!(read(dir, &case, &plan).is_err());
+    let changed = read(dir, &case, &plan).unwrap_err();
+    assert!(changed.to_string().contains(&path.display().to_string()));
     fs::write(&path, b"timings")?;
     let mut different = case.clone();
     different.seeds[0] += 1;
@@ -181,9 +185,11 @@ fn report_requires_every_cell_and_a_complete_plan() -> Result<()> {
         machine: serde_json::json!({}),
         tools: BTreeMap::new(),
     };
-    write_manifest(dir, &data)?;
+    write_checked(dir, "manifest", &data)?;
     assert!(load_manifest(dir).is_ok());
-    assert!(load(dir).is_err());
+    let absent = dir.join(data.plan.cases[0].id()).join("cell.json");
+    let missing = load(dir).unwrap_err();
+    assert!(missing.to_string().contains(&absent.display().to_string()));
     let mut partial = data;
     partial.plan.cases.pop();
     fs::write(
