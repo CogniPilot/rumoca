@@ -21,6 +21,9 @@ pub(crate) struct Args {
     compiler: PathBuf,
     msl: PathBuf,
     output: PathBuf,
+    /// Include the complete Rumoca and MSL trees for a source audit.
+    #[arg(long)]
+    full_source_roots: bool,
     /// Directory containing the pinned CUDA 13.4.92 NVRTC and nvJitLink libraries.
     #[arg(long)]
     toolkit_lib: PathBuf,
@@ -135,7 +138,7 @@ pub(super) fn run(root: &Path, args: &Args) -> Result<()> {
     compile_model_with(
         root,
         &args.compiler,
-        &args.msl,
+        args.full_source_roots.then_some(args.msl.as_path()),
         &output,
         &fixture,
         "Agibot089ResidentInertia",

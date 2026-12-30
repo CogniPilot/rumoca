@@ -5,7 +5,7 @@
 //! The caller assembles results and checks cross-stage ABIs after all workers join.
 
 mod cache;
-mod modelica;
+pub(super) mod modelica;
 
 use anyhow::{Context, Result, ensure};
 use blake3::{Hash, Hasher};
@@ -171,6 +171,15 @@ struct CacheOptions {
     /// Reuse unchanged stages in a trusted local directory. Use absolute compiler and output paths.
     #[arg(long, value_name = "DIR")]
     build_cache: Option<PathBuf>,
+}
+
+impl BuildOptions {
+    pub(super) fn uncached(jobs: NonZeroUsize) -> Self {
+        Self {
+            build_jobs: Some(jobs),
+            ..Self::default()
+        }
+    }
 }
 
 /// Compile one generated CUDA module with the same cache as multi-stage builds.

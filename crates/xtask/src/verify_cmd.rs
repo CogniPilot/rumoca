@@ -612,6 +612,8 @@ pub(crate) enum VerifyCommand {
     RobotImport(robot_import::Args),
     /// Reproduce GPU PPO and ∇PO robot training comparisons, or verify saved results.
     RobotStudy(Box<bench::robot_study::Args>),
+    /// Time cold Modelica-to-CUDA emission using a prepared robot study. No GPU needed.
+    RobotCompile(Box<bench::robot_study::compile::Args>),
     /// Run pinned external NablaEngine, Warp and motion tracking references.
     Nabla(bench::nabla::Args),
     /// Acquire or reduce both process orders for the four-tick G1 forward workload.
@@ -881,6 +883,7 @@ pub(crate) fn run(args: VerifyArgs, root: &Path) -> Result<()> {
         VerifyCommand::MicroduckCuda(args) => bench::microduck_cuda::run(root, *args),
         VerifyCommand::RobotImport(args) => robot_import::run(root, &args),
         VerifyCommand::RobotStudy(args) => bench::robot_study::run(root, &args),
+        VerifyCommand::RobotCompile(args) => bench::robot_study::compile::run(root, &args),
         VerifyCommand::Nabla(args) => bench::nabla::run(&args),
         VerifyCommand::G1Pair(args) => bench::nabla::g1::samples::run(root, &args),
         VerifyCommand::TrainingSamples(args) => bench::training_samples::run(&args),

@@ -4,6 +4,7 @@ use super::{
     Args, CallPrecision, checked, compile_model, create_build, machine_code, nvcc,
     prepare_resident_target,
 };
+use crate::benchmark_cmd::cuda_builds::{BuildOptions, Builds};
 use anyhow::{Context, Result};
 use std::{
     fs,
@@ -16,6 +17,8 @@ use toml::{Table, Value};
 pub(crate) struct FreePrefixArgs {
     #[command(flatten)]
     device: Args,
+    #[command(flatten)]
+    build: BuildOptions,
     /// Frozen SONIC 089 free-motion stage inputs and reference outputs.
     #[arg(long, required_if_eq("check", "true"), requires = "check")]
     reference: Option<PathBuf>,
@@ -140,67 +143,84 @@ fn stage_schedule(target: &Path, source: &Path) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn run(root: &Path, args: &FreePrefixArgs) -> Result<()> {
+const STAGES: [(&str, &str, &str); 10] = [
+    (
+        "kinematics",
+        "Agibot089ResidentKinematics",
+        "kinematic_branches_warp.cu",
+    ),
+    (
+        "inertial",
+        "ResidentInertialFrame",
+        "inertial_frames_resident.cu",
+    ),
+    (
+        "geometry",
+        "Agibot089AttachmentFrames",
+        "geometry_resident.cu.jinja",
+    ),
+    ("broadphase", "Agibot089Broadphase", "broadphase_warp.cu"),
+    ("center", "Agibot089CenterOfMass", "center_of_mass_warp.cu"),
+    ("mass", "Agibot089MassAssembly", "mass_assembly_warp.cu"),
+    (
+        "body",
+        "Agibot089BodyForces",
+        "body_force_resident.cu.jinja",
+    ),
+    (
+        "actuation",
+        "Agibot089Actuation",
+        "actuation_resident.cu.jinja",
+    ),
+    ("euler", "Agibot089EulerKinematics", "euler_warp.cu"),
+    (
+        "inertia",
+        "Agibot089ResidentInertia",
+        "inertia_resident.cu.jinja",
+    ),
+];
+
+fn build_stage(
+    root: &Path,
+    device: &Args,
+    output: &Path,
+    (name, model, schedule): (&str, &str, &str),
+) -> Result<()> {
     let fixture = root.join("examples/benchmarks/agibot_speed");
+    let directory = output.join(name);
+    fs::create_dir(&directory)?;
+    let target = directory.join("target");
+    prepare_resident_target(
+        root,
+        &fixture,
+        &target,
+        CallPrecision::Binary32Wide,
+        "free_prefix_owners.cuh",
+        &["free_prefix.cu", "warp_launch_abi.cuh"],
+    )?;
+    stage_schedule(&target, &fixture.join(schedule))?;
+    compile_model(root, device, &directory, &fixture, model)?;
+    let generated = directory.join("generated");
+    checked(
+        nvcc(device, &generated, None)
+            .args(["--fmad=false", "--ftz=false", "--cubin"])
+            .arg(generated.join("free_prefix.cu"))
+            .arg("-o")
+            .arg(output.join(format!("{name}.cubin"))),
+    )
+}
+
+pub(crate) fn run(root: &Path, args: &FreePrefixArgs) -> Result<()> {
     let device = &args.device;
     let output = create_build(device)?;
-    for (name, model, schedule) in [
-        (
-            "kinematics",
-            "Agibot089ResidentKinematics",
-            "kinematic_branches_warp.cu",
-        ),
-        (
-            "inertial",
-            "ResidentInertialFrame",
-            "inertial_frames_resident.cu",
-        ),
-        (
-            "geometry",
-            "Agibot089AttachmentFrames",
-            "geometry_resident.cu.jinja",
-        ),
-        ("broadphase", "Agibot089Broadphase", "broadphase_warp.cu"),
-        ("center", "Agibot089CenterOfMass", "center_of_mass_warp.cu"),
-        ("mass", "Agibot089MassAssembly", "mass_assembly_warp.cu"),
-        (
-            "body",
-            "Agibot089BodyForces",
-            "body_force_resident.cu.jinja",
-        ),
-        (
-            "actuation",
-            "Agibot089Actuation",
-            "actuation_resident.cu.jinja",
-        ),
-        ("euler", "Agibot089EulerKinematics", "euler_warp.cu"),
-        (
-            "inertia",
-            "Agibot089ResidentInertia",
-            "inertia_resident.cu.jinja",
-        ),
-    ] {
-        let directory = output.join(name);
-        fs::create_dir(&directory)?;
-        let target = directory.join("target");
-        prepare_resident_target(
-            root,
-            &fixture,
-            &target,
-            CallPrecision::Binary32Wide,
-            "free_prefix_owners.cuh",
-            &["free_prefix.cu", "warp_launch_abi.cuh"],
-        )?;
-        stage_schedule(&target, &fixture.join(schedule))?;
-        compile_model(root, device, &directory, &fixture, model)?;
-        let generated = directory.join("generated");
-        checked(
-            nvcc(device, &generated, None)
-                .args(["--fmad=false", "--ftz=false", "--cubin"])
-                .arg(generated.join("free_prefix.cu"))
-                .arg("-o")
-                .arg(output.join(format!("{name}.cubin"))),
-        )?;
+    let mut builds = Builds::default();
+    builds.prefetch_toolkit(&args.build, &device.nvcc);
+    let directory = output.as_path();
+    let jobs =
+        STAGES.map(|stage| builds.submit(move || build_stage(root, device, directory, stage)));
+    builds.run(&args.build, device.full_source_roots);
+    for job in jobs {
+        job.finish()?;
     }
     if device.check {
         let reference = args

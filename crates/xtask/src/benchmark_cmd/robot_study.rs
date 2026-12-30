@@ -5,6 +5,7 @@
 
 mod capture;
 mod clock;
+pub(crate) mod compile;
 mod curve;
 pub(super) mod machine;
 mod microduck;

@@ -46,7 +46,7 @@ fn hash_tree(hash: &mut Hasher, stage: &Path, root: &Path) -> Result<bool> {
 }
 
 // Only plain local templates and flat outputs. The cache never supplies a path.
-fn products(target: &Path, model: &str) -> Option<Vec<String>> {
+pub(in crate::benchmark_cmd) fn products(target: &Path, model: &str) -> Option<Vec<String>> {
     let manifest: toml::Table =
         toml::from_str(&fs::read_to_string(target.join("target.toml")).ok()?).ok()?;
     let mut names = Vec::new();

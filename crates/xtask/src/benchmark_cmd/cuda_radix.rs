@@ -189,7 +189,7 @@ pub(crate) struct Args {
     pub(super) arch: String,
     #[arg(long)]
     pub(super) check: bool,
-    /// Include the complete Rumoca and MSL trees even for standalone Newton stages.
+    /// Audit the staged inputs against the complete Rumoca and MSL trees.
     #[arg(long)]
     pub(super) full_source_roots: bool,
 }
@@ -314,38 +314,30 @@ fn compile_model(
     fixture: &Path,
     model: &str,
 ) -> Result<()> {
-    compile_model_with(root, &args.compiler, &args.msl, output, fixture, model)
+    compile_model_with(
+        root,
+        &args.compiler,
+        args.full_source_roots.then_some(args.msl.as_path()),
+        output,
+        fixture,
+        model,
+    )
 }
 
 fn compile_model_with(
     root: &Path,
     compiler: &Path,
-    msl: &Path,
+    full_msl: Option<&Path>,
     output: &Path,
     fixture: &Path,
     model: &str,
 ) -> Result<()> {
-    compile_with_roots(
-        compiler,
-        output,
-        fixture,
-        model,
-        &[&root.join("modelica/Rumoca"), msl],
-    )
-}
-
-fn compile_resident_model(
-    root: &Path,
-    args: &Args,
-    output: &Path,
-    fixture: &Path,
-    model: &str,
-) -> Result<()> {
-    if args.full_source_roots {
-        return compile_model(root, args, output, fixture, model);
+    let library = root.join("modelica/Rumoca");
+    if let Some(msl) = full_msl {
+        return compile_with_roots(compiler, output, fixture, model, &[&library, msl]);
     }
-    let package = resident_sources::stage(&root.join("modelica/Rumoca"), output)?;
-    compile_with_roots(&args.compiler, output, fixture, model, &[&package])
+    let package = resident_sources::stage(&library, output)?;
+    compile_with_roots(compiler, output, fixture, model, &[&package])
 }
 
 fn compile_with_roots(
@@ -370,6 +362,24 @@ fn compile_entry(
     model: &str,
     roots: &[&Path],
 ) -> Result<()> {
+    checked(&mut model_command(
+        compiler,
+        output,
+        entry,
+        model,
+        roots,
+        &output.join("target"),
+    ))
+}
+
+pub(super) fn model_command(
+    compiler: &Path,
+    output: &Path,
+    entry: &Path,
+    model: &str,
+    roots: &[&Path],
+    target: &Path,
+) -> Command {
     let mut command = stage_compiler(compiler);
     command
         .arg("--cache-dir")
@@ -380,13 +390,12 @@ fn compile_entry(
     for source in roots {
         command.arg("--source-root").arg(source);
     }
-    checked(
-        command
-            .arg("--target")
-            .arg(output.join("target"))
-            .arg("-o")
-            .arg(output.join("generated")),
-    )
+    command
+        .arg("--target")
+        .arg(target)
+        .arg("-o")
+        .arg(output.join("generated"));
+    command
 }
 
 pub(super) fn prepare_resident_target(

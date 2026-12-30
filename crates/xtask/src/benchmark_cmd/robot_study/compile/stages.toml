@@ -1,0 +1,112 @@
+# Modelica entry points relative to each prepared training module or PPO run.
+
+[carry]
+"physics" = "G1Carry"
+"task" = "G1CarryTask"
+
+[learner]
+"projection" = "Rumoca.ReinforcementLearning.TargetOperators"
+"regression" = "Rumoca.ReinforcementLearning.FitOperators"
+
+[microduck]
+"." = "BamWalker"
+
+[mlp]
+"mlp-replay" = "MjlabPolicy"
+"mlp-replay/gradient" = "MjlabGradient"
+"mlp-replay/returns" = "MjlabReturns"
+"mlp-replay/schedule" = "MjlabSchedule"
+"signals/signals" = "Agibot089PolicySignals"
+
+[ppo-agibot]
+"boxes" = "Agibot089ConvexManifold"
+"frames/actuation" = "Agibot089Actuation"
+"frames/body" = "Agibot089BodyForces"
+"frames/broadphase" = "Agibot089Broadphase"
+"frames/center" = "Agibot089CenterOfMass"
+"frames/euler" = "Agibot089EulerKinematics"
+"frames/geometry" = "Agibot089AttachmentFrames"
+"frames/inertia" = "Agibot089ResidentInertia"
+"frames/inertial" = "ResidentInertialFrame"
+"frames/kinematics" = "Agibot089ResidentKinematics"
+"frames/mass" = "Agibot089MassAssembly"
+"inertia" = "Agibot089ResidentInertia"
+"linear" = "HostedPolicyAction"
+"linear/microduck" = "MicroDuckPolicySignals"
+"linear/signals" = "Agibot089PolicySignals"
+"linear/update" = "HostedPolicyUpdate"
+"linear/update24" = "HostedPolicyUpdate24"
+"radix" = "RadixSortParity"
+
+[ppo-agibot-run]
+"frozen" = "Agibot089NewtonRows"
+"frozen/connect-rows" = "Agibot089ConnectRows"
+"frozen/contact-allocation" = "Agibot089ContactLayout"
+"frozen/contact-jacobian" = "Agibot089ContactJacobian"
+"frozen/cooperative-search" = "Agibot089NewtonCooperativeSearch"
+"frozen/force-transpose" = "Agibot089NewtonForceTranspose"
+"frozen/hessian" = "Agibot089LiveHessian"
+"frozen/line-search-mjlab" = "Agibot089LineSearch"
+"frozen/plane-capsule" = "Agibot089PlaneCapsule"
+"frozen/ray" = "Agibot089NewtonRay"
+"frozen/row-update" = "Agibot089NewtonRowUpdate"
+"frozen/setup" = "Agibot089NewtonSetup"
+"frozen/signals" = "Agibot089PolicySignals"
+"frozen/warp-gradient" = "Agibot089NewtonGradientScatter"
+"stages" = "Agibot089NewtonRows"
+"stages/connect-rows" = "Agibot089ConnectRows"
+"stages/contact-allocation" = "Agibot089ContactLayout"
+"stages/contact-jacobian" = "Agibot089ContactJacobian"
+"stages/contact-rows" = "Agibot089ContactRows"
+"stages/convergence" = "Agibot089NewtonConvergence"
+"stages/convex-publication" = "Agibot089ConvexPublication"
+"stages/cooperative-search" = "Agibot089NewtonCooperativeSearch"
+"stages/force-transpose" = "Agibot089NewtonForceTranspose"
+"stages/gradient-update" = "Agibot089NewtonGradientUpdate"
+"stages/hessian" = "Agibot089LiveHessian"
+"stages/joint-rows" = "Agibot089JointRows"
+"stages/line-search" = "Agibot089LineSearch"
+"stages/plane-capsule" = "Agibot089PlaneCapsule"
+"stages/ray" = "Agibot089NewtonRay"
+"stages/row-update" = "Agibot089NewtonRowUpdate"
+"stages/setup" = "Agibot089NewtonSetup"
+"stages/warp-gradient" = "Agibot089NewtonGradientScatter"
+
+[ppo-binned]
+"binned" = "WarpScatterIntegers"
+"binned/apply" = "WarpBinnedApply"
+"binned/encoding" = "WarpBinnedEncoding"
+"binned/reduce" = "WarpBinnedAligned"
+"binned/round" = "WarpBinnedRound"
+
+[ppo-g1-run]
+"forward" = "G1Tree"
+"task" = "G1WalkingTask"
+"trace" = "G1ConstrainedInterval"
+
+[ppo-microduck-run]
+"policy" = "HostedPolicyAction"
+"policy/microduck" = "MicroDuckPolicySignals"
+"policy/update" = "HostedPolicyUpdate"
+"servo" = "MicroDuckWalkingServo"
+"walking" = "MicroDuckWalkingContact"
+"walking/newton" = "MicroDuckWalkingNewton"
+
+[velocity2-learner]
+"actor" = "PollenPolicy61"
+"critic" = "PollenPolicy76"
+"gradient" = "MjlabGradientRsl501"
+"returns" = "MjlabReturnsRsl501"
+"schedule" = "MjlabSchedule"
+
+[velocity2-physics]
+"box-mesh" = "BacklashBoxMesh"
+"broadphase" = "BacklashBroadphase"
+"constraint" = "BacklashConstraint"
+"forces" = "BacklashForces"
+"heightfield" = "BacklashHeightField"
+"inertia" = "BacklashInertia"
+"integration" = "BacklashIntegration"
+"kinematics" = "BacklashKinematics"
+"newton" = "BacklashNewton"
+"sensors" = "BacklashSensors"

@@ -38,6 +38,44 @@ for every independent run. To recover from an interruption, repeat the exact
 command with `--resume`. A failed or contaminated measurement needs a fresh
 directory. Keep the original evidence and record why it was excluded.
 
+## Measure Modelica compilation
+
+Use an existing study directory with both scales, such as `target/check-both`
+from the smoke test above. The replay needs the prepared inputs and the
+matching checkout. It runs on the CPU and does not launch training.
+
+```bash
+cargo build --locked --profile msl-fast -p rumoca --bin rumoca
+RAYON_NUM_THREADS=2 cargo xtask verify robot-compile \
+  --study target/check-both \
+  --compiler "${CARGO_TARGET_DIR:-target}/msl-fast/rumoca" \
+  --build-jobs 10 --repeats 3 --max-seconds 10 \
+  --output target/robot-compile.json
+```
+
+The timer starts before launching independent Rumoca processes and stops
+after the last process exits. Each pass has new output and cache directories.
+The OS may cache files. The time includes emitting all Modelica-derived
+CUDA sources and headers for the selected training workload. It excludes
+preparing models and templates, building the Rust tools, checking hashes,
+NVIDIA compilation, linking, device setup and training. Report **Modelica to
+CUDA source wall time** separately from time to the first rollout. Stage
+times overlap, so use the wall time of each pass.
+
+The replay checks the stage inventory and compares all declared products
+with the saved study. To compare two compiler builds against the same
+prepared inputs, pass `--reference-compiler PATH`. The reference runs once
+per workload outside the timer. The report includes compiler and product
+SHA-256 hashes, pass times, medians and maxima. Use a new report path for
+each invocation. The optional time limit applies to every measured pass.
+
+For a partial study, pass the matching `--robot`, `--method` and `--scale`
+filters. The two ∇PO widths reuse the same source templates. Their separate
+measurements check repeatability. To include the separate 14-motor
+[Velocity2 teacher](../../../infra/benchmarks/microduck/README.md#measure-compilation-of-the-ten-physics-stages),
+append `--velocity2-physics "$RUN/stages" --velocity2-learner "$RUN/learner"`
+using its prepared physics and policy directories.
+
 ## Workloads
 
 The choice of simulator and learner differs by row. Compare engines only
@@ -92,6 +130,11 @@ Warp measurements as well. These are separate controls. Never substitute the
 fastest mode after timing. G1 PPO checks that the shared learner uses its
 deterministic setting with both physics backends. This alone does not imply
 bitwise repeatability of the simulator.
+
+For a separate [AgiBot deterministic rollout check](../robot-rl.md#verify-a-large-policy-batch-in-smaller-physics-groups),
+the reference can run independent physics groups with one full learner.
+Keep these captures outside the timed study and record the physics group
+size with the results.
 
 For the two Warp comparisons, inspect the per-seed `errors.tsv` next to the
 timings. Compare the runs between engines in both orders against the two
