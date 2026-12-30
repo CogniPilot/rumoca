@@ -212,6 +212,53 @@ end Writer;"#,
 }
 
 #[test]
+fn integer_scanner_requires_direct_inputs_and_ordered_outputs() {
+    for (index, outputs, checked) in [
+        ("start", "next, value", true),
+        ("start", "value, next", false),
+        ("start + 1", "next, value", false),
+    ] {
+        let source = format!(
+            r#"model Scanner
+  pure function scan
+    input String text;
+    input Integer start;
+    input Boolean unsigned = false;
+    output Integer next;
+    output Integer value;
+    external "C" ModelicaStrings_scanInteger(text, {index}, unsigned, {outputs});
+  end scan;
+  function read
+    input Integer start;
+    output Integer value;
+  protected
+    Integer next;
+  algorithm
+    (next, value) := scan(" 14", start);
+    assert(next > start, "expected an integer");
+  end read;
+  Integer result;
+equation
+  result = read(1 + integer(time));
+end Scanner;"#
+        );
+        let compiled = Compiler::new()
+            .model("Scanner")
+            .compile_str(&source, "scanner.mo")
+            .expect("the external declaration is legal");
+        let error = simulate_dae_with_diagnostics(&compiled.dae, &SimOptions::default())
+            .expect_err("recognizing a scanner cannot execute foreign code");
+        let message = error.to_string();
+        assert_eq!(error.diagnostic_code(), "EL001", "{message}");
+        assert!(message.contains("ModelicaStrings_scanInteger"), "{message}");
+        assert_eq!(message.contains("text scanner"), checked, "{message}");
+        let span = error.source_span().unwrap();
+        let callee = source.find("scan(\" 14\"").unwrap();
+        assert_eq!(span.start.0..span.end.0, callee..callee + "scan".len());
+    }
+}
+
+#[test]
 fn unused_external_declaration_does_not_reject_a_modelica_body() {
     let source = r#"model UnusedForeign
   pure function foreign

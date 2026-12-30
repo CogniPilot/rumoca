@@ -940,9 +940,9 @@ impl<'dae> ExternalFunctionView<'dae> {
             .map(|binding| NativeBodyView { binding })
     }
 
-    /// Declaration evidence only. Execution requires an ordered file operation.
-    pub const fn mat_interface(self) -> Option<MatInterface> {
-        self.entry.mat_interface
+    /// The declaration matches an I/O interface. Execution requires a separate capability.
+    pub const fn io_interface(self) -> Option<IoInterface> {
+        self.entry.io_interface
     }
 
     /// Output bound by the MLS §12.9 `output = symbol(...)` return form.

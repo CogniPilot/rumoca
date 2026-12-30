@@ -1,7 +1,7 @@
 //! Keep source-language capability failures distinct from checked IR failures.
 
 use rumoca_core::{Span, VarName};
-use rumoca_ir_dae::{ExternalFunctionView, MatInterface};
+use rumoca_ir_dae::{ExternalFunctionView, IoInterface};
 use rumoca_ir_solve as solve;
 
 /// A failure while issuing the finite, source-owned pure-call graph.
@@ -12,7 +12,7 @@ pub enum CallLoweringError {
         language: String,
         function: String,
         symbol: String,
-        mat_interface: Option<MatInterface>,
+        io_interface: Option<IoInterface>,
         provenance: Span,
     },
 }
@@ -27,7 +27,7 @@ impl CallLoweringError {
             language: external.language().as_str().to_owned(),
             function: function.to_string(),
             symbol: external.symbol().to_string(),
-            mat_interface: external.mat_interface(),
+            io_interface: external.io_interface(),
             provenance,
         }
     }
@@ -70,20 +70,27 @@ impl std::fmt::Display for CallLoweringError {
                 language,
                 function,
                 symbol,
-                mat_interface,
+                io_interface,
                 ..
             } => {
                 write!(
                     formatter,
                     "external {language} function `{function}` calls `{symbol}`, "
                 )?;
-                formatter.write_str(match mat_interface {
-                    Some(MatInterface::WriteRealMatrix) => {
+                formatter.write_str(match io_interface {
+                    Some(IoInterface::WriteRealMatrix) => {
                         "which requires an ordered MAT write unavailable in Solve"
                     }
-                    Some(MatInterface::Read(_)) => {
+                    Some(IoInterface::ReadMatrix(_)) => {
                         "which requires a runtime MAT read unavailable in Solve"
                     }
+                    Some(
+                        IoInterface::ScanInteger
+                        | IoInterface::ScanReal
+                        | IoInterface::ScanIdentifier
+                        | IoInterface::ScanString
+                        | IoInterface::SkipWhiteSpace,
+                    ) => "which requires a text scanner unavailable in Solve",
                     None => "which the Solve runtime cannot execute",
                 })
             }
@@ -107,7 +114,7 @@ mod tests {
             language: "C".into(),
             function: "f".into(),
             symbol: "sin".into(),
-            mat_interface: None,
+            io_interface: None,
             provenance,
         };
         assert_eq!(foreign.source_span(), Some(provenance));

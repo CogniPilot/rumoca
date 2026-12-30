@@ -5,10 +5,11 @@
 //! ABI argument list, and its link facts. This module owns the one construction
 //! operation that turns those facts into an aggregate-owned function body, so
 //! `Dae` never stores an external interface it did not check.
+mod io;
 mod mat;
 
 use super::*;
-pub use mat::MatInterface;
+pub use io::IoInterface;
 use rumoca_core::native_body::{NativeArgument, NativeArgumentRole, NativeBody, NativeElement};
 
 /// MLS §12.3 declared purity of a function.
@@ -193,8 +194,8 @@ pub(crate) struct ExternalBodyEntry {
     /// The SPEC_0040 DAE-C30 compiler-defined body this interface is proven
     /// to match, derived by construction and never read from the wire.
     pub(crate) native: Option<NativeBodyBinding>,
-    /// The checked MAT interface, derived again at wire replay.
-    pub(crate) mat_interface: Option<MatInterface>,
+    /// The checked I/O interface, derived again at wire replay.
+    pub(crate) io_interface: Option<IoInterface>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -266,7 +267,7 @@ pub(super) fn build_external_body<'dae>(
     validate_external_dependencies(storage, function, construction, &entries, provenance)?;
     let header = (purity, language, &symbol, result);
     let native = proven_native_body(storage, function, header, &entries, &linkage);
-    let mat_interface = mat::proven_interface(storage, function, header, &entries);
+    let io_interface = io::proven_interface(storage, function, header, &entries);
     Ok(ExternalBodyEntry {
         purity,
         language,
@@ -275,7 +276,7 @@ pub(super) fn build_external_body<'dae>(
         result,
         linkage,
         native,
-        mat_interface,
+        io_interface,
     })
 }
 

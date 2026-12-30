@@ -5,32 +5,7 @@ use super::*;
 use rumoca_core::ExtentConstraint;
 use rumoca_core::foreign_read::{MatRead, ReadArgument, ReadElement};
 
-/// The ordered external interface matched by an aggregate-owned body.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MatInterface {
-    Read(MatRead),
-    WriteRealMatrix,
-}
-
-pub(super) fn proven_interface(
-    storage: &Storage,
-    function: FunctionId<'_>,
-    (purity, language, symbol, result): (FunctionPurity, ExternalLanguage, &VarName, Option<u32>),
-    arguments: &[ExternalArgumentEntry],
-) -> Option<MatInterface> {
-    let Some(result) = result else {
-        let read = MatRead::from_external(language.as_str(), symbol.as_str())?;
-        return reader_matches(storage, function, read, arguments)
-            .then_some(MatInterface::Read(read));
-    };
-    (language == ExternalLanguage::C
-        && symbol.as_str() == "ModelicaIO_writeRealMatrix"
-        && purity == FunctionPurity::Impure
-        && writer_matches(storage, function, result, arguments))
-    .then_some(MatInterface::WriteRealMatrix)
-}
-
-fn writer_matches(
+pub(super) fn writer_matches(
     storage: &Storage,
     function: FunctionId<'_>,
     result: u32,
@@ -52,7 +27,7 @@ fn writer_matches(
     else {
         return false;
     };
-    if entry.parameters.len() != 5 || entry.output_values.as_slice() != [result] {
+    if entry.output_values.as_slice() != [result] {
         return false;
     }
     let success = &storage.value_types[entry.values[result as usize].value_type as usize];
@@ -65,13 +40,7 @@ fn writer_matches(
     ];
     success.is_scalar()
         && success.scalar_type() == Boolean
-        && inputs.into_iter().enumerate().all(|(ordinal, (expr, element, rank))| {
-            let ty = &storage.value_types[entry.parameters[ordinal] as usize];
-            ty.scalar_type() == element && ty.rank() == rank
-                && matches!(storage.expressions.nodes[expr as usize],
-                    ExprNode::Coordinate(Coordinate::FunctionParameter { function: owner, ordinal: index })
-                    if owner == function.index() && index as usize == ordinal)
-        })
+        && io::direct_inputs(storage, function, &inputs)
         && extent_matches(storage, *data, *rows, 0)
         && extent_matches(storage, *data, *cols, 1)
 }
@@ -105,7 +74,7 @@ fn extent_matches(storage: &Storage, data: u32, extent: u32, axis: usize) -> boo
     }
 }
 
-fn reader_matches(
+pub(super) fn reader_matches(
     storage: &Storage,
     function: FunctionId<'_>,
     read: MatRead,

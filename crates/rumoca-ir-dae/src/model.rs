@@ -219,7 +219,7 @@ pub(crate) use domains::insert_domain;
 use external_functions::build_external_body;
 pub use external_functions::{
     ExternalArgument, ExternalFunctionBody, ExternalLanguage, ExternalLinkage, FunctionPurity,
-    MatInterface,
+    IoInterface,
 };
 pub(crate) use external_functions::{ExternalArgumentEntry, ExternalBodyEntry, NativeBodyBinding};
 use function_checks::*;

@@ -1,0 +1,115 @@
+//! Declaration proofs for external I/O calls. An exact interface does not
+//! admit an operation into the catalog of executable bodies.
+
+use super::*;
+use rumoca_core::foreign_read::MatRead;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IoInterface {
+    ReadMatrix(MatRead),
+    WriteRealMatrix,
+    SkipWhiteSpace,
+    ScanInteger,
+    ScanReal,
+    ScanString,
+    ScanIdentifier,
+}
+
+pub(super) fn proven_interface(
+    storage: &Storage,
+    function: FunctionId<'_>,
+    (purity, language, symbol, result): (FunctionPurity, ExternalLanguage, &VarName, Option<u32>),
+    arguments: &[ExternalArgumentEntry],
+) -> Option<IoInterface> {
+    if language != ExternalLanguage::C {
+        return None;
+    }
+    if let Some(read) = MatRead::from_external(language.as_str(), symbol.as_str()) {
+        return (result.is_none() && mat::reader_matches(storage, function, read, arguments))
+            .then_some(IoInterface::ReadMatrix(read));
+    }
+    if symbol.as_str() == "ModelicaIO_writeRealMatrix" && purity == FunctionPurity::Impure {
+        return mat::writer_matches(storage, function, result?, arguments)
+            .then_some(IoInterface::WriteRealMatrix);
+    }
+    if !purity.is_pure() {
+        return None;
+    }
+    scanner(storage, function, symbol.as_str(), result, arguments)
+}
+
+/// Require the actual parameter at each position. An arbitrary expression
+/// of the same type can change what gets scanned or which matrix gets written.
+pub(super) fn direct_inputs(
+    storage: &Storage,
+    function: FunctionId<'_>,
+    inputs: &[(u32, ScalarType, usize)],
+) -> bool {
+    let entry = &storage.functions[function.index() as usize];
+    entry.parameters.len() == inputs.len()
+        && inputs.iter().enumerate().all(|(ordinal, &(expr, element, rank))| {
+            let ty = &storage.value_types[entry.parameters[ordinal] as usize];
+            ty.scalar_type() == element && ty.rank() == rank
+                && matches!(storage.expressions.nodes[expr as usize],
+                    ExprNode::Coordinate(Coordinate::FunctionParameter { function: owner, ordinal: index })
+                    if owner == function.index() && index as usize == ordinal)
+        })
+}
+
+fn scanner(
+    storage: &Storage,
+    function: FunctionId<'_>,
+    symbol: &str,
+    result: Option<u32>,
+    arguments: &[ExternalArgumentEntry],
+) -> Option<IoInterface> {
+    use ExternalArgumentEntry::{Input, Output};
+    use ScalarType::{Boolean, Integer, Real, String};
+    let [Input(text), Input(start), tail @ ..] = arguments else {
+        return None;
+    };
+    let entry = &storage.functions[function.index() as usize];
+    let inputs = [(*text, String, 0), (*start, Integer, 0)];
+    let scalar = |ordinal: u32, kind| {
+        let ty = &storage.value_types[entry.values[ordinal as usize].value_type as usize];
+        ty.is_scalar() && ty.scalar_type() == kind
+    };
+    let (kind, token) = match symbol {
+        "ModelicaStrings_skipWhiteSpace" => {
+            let next = result?;
+            return (tail.is_empty()
+                && entry.output_values.as_slice() == [next]
+                && scalar(next, Integer)
+                && direct_inputs(storage, function, &inputs))
+            .then_some(IoInterface::SkipWhiteSpace);
+        }
+        "ModelicaStrings_scanInteger" => (IoInterface::ScanInteger, Integer),
+        "ModelicaStrings_scanReal" => (IoInterface::ScanReal, Real),
+        "ModelicaStrings_scanString" => (IoInterface::ScanString, String),
+        "ModelicaStrings_scanIdentifier" => (IoInterface::ScanIdentifier, String),
+        _ => return None,
+    };
+    let (next, value) = match tail {
+        [Output(next), Output(value)]
+            if token == String && direct_inputs(storage, function, &inputs) =>
+        {
+            (*next, *value)
+        }
+        [Input(unsigned), Output(next), Output(value)]
+            if token != String
+                && direct_inputs(
+                    storage,
+                    function,
+                    &[inputs[0], inputs[1], (*unsigned, Boolean, 0)],
+                ) =>
+        {
+            (*next, *value)
+        }
+        _ => return None,
+    };
+    (result.is_none()
+        && entry.output_values.as_slice() == [next, value]
+        && scalar(next, Integer)
+        && scalar(value, token))
+    .then_some(kind)
+}

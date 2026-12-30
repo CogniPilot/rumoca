@@ -209,7 +209,7 @@ pub use model::{
     FunctionParameterView, FunctionPurity, FunctionReservation, FunctionScopeRelation,
     FunctionScopeView, FunctionSignature, FunctionStatementView, FunctionStatements,
     FunctionValueRole, FunctionValueView, FunctionView, Functions, InitializationOwnerView,
-    InputVariability, MatInterface, ModelArm, ModelConditional, ModelConditionalKind,
+    InputVariability, IoInterface, ModelArm, ModelConditional, ModelConditionalKind,
     ModelConditionalView, NativeBodyView, PartialRoot, PhysicalAttributes, QuotientReplayToken,
     RangeBoundView, RangeView, RecordFieldLayout, ResidualEquationView, RuntimeQuotientOwnerKind,
     RuntimeQuotientOwnerView, StringConversionFormatView, StructuredFamilyView, SubscriptView,
