@@ -297,13 +297,17 @@ impl ScalarExecutionView<'_> {
         let output = outputs.get_mut(transaction_index).ok_or_else(|| {
             RuntimeSolveError::solve_ir("event transaction output scratch is out of bounds")
         })?;
-        if let Some(compiled) = self.scalar.compiled_event_transaction(transaction_index)? {
-            compiled
-                .call(&input, output)
-                .map_err(|error| admitted_compiled_error("event transaction", &[], error))?;
-            return Ok(());
+        let outcome =
+            if let Some(compiled) = self.scalar.compiled_event_transaction(transaction_index)? {
+                compiled
+                    .call(&input, output)
+                    .map_err(|error| admitted_compiled_error("event transaction", &[], error))?
+            } else {
+                transaction.eval_payload(&self.model.pure_calls, &input, output)?
+            };
+        if let solve_eval::EventTransactionOutcome::Stopped { failed_predicates } = outcome {
+            transaction.project_stop(&failed_predicates, output)?;
         }
-        transaction.eval_payload(&self.model.pure_calls, &input, output)?;
         Ok(())
     }
 
@@ -603,6 +607,23 @@ pub(super) mod tests {
             }],
             ..solve::SolveLayout::default()
         }
+    }
+
+    #[test]
+    fn a_stop_requires_a_bound_error_predicate_before_changing_scratch() {
+        let model = transaction_model();
+        let prepared = solve_eval::PreparedEventTransactionProgram::new(
+            &model.problem.discrete.event_transactions[0],
+            &model.pure_calls,
+        )
+        .unwrap();
+        let mut output = [42.0, 1.0];
+        for failed in [&[][..], &[0], &[1, 2]] {
+            assert!(prepared.project_stop(failed, &mut output).is_err());
+            assert_eq!(output, [42.0, 1.0]);
+        }
+        prepared.project_stop(&[1], &mut output).unwrap();
+        assert_eq!(output, [42.0, 0.0]);
     }
 
     #[test]

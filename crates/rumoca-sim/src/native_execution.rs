@@ -87,11 +87,7 @@ struct CraneliftProjectionJacobian(rumoca_exec_cranelift::CompiledProjectionJaco
 
 struct CraneliftAssignmentSchedule(rumoca_exec_cranelift::CompiledAssignmentSchedule);
 
-struct CraneliftEventTransaction {
-    pure_calls: rumoca_exec_cranelift::CompiledPureCallTable,
-    site: rumoca_ir_solve::SolvePureCallSite,
-    cells: std::cell::RefCell<(Vec<u64>, Vec<u64>)>,
-}
+struct CraneliftEventTransaction(rumoca_exec_cranelift::CompiledEventTransaction);
 
 impl rumoca_solver::CompiledSolveExpression for CraneliftExpression {
     fn bind_program(
@@ -389,18 +385,8 @@ impl rumoca_solver::CompiledSolveEventTransaction for CraneliftEventTransaction 
         &self,
         input: &[f64],
         output: &mut [f64],
-    ) -> Result<(), rumoca_solver::RuntimeSolveError> {
-        let mut cells = self.cells.borrow_mut();
-        let (input_cells, output_cells) = &mut *cells;
-        self.pure_calls
-            .call_scalar_payload(
-                rumoca_eval_solve::PureCallInvocation::Primal(&self.site),
-                input,
-                output,
-                input_cells,
-                output_cells,
-            )
-            .map_err(compiled_execution_error)
+    ) -> Result<rumoca_eval_solve::EventTransactionOutcome, rumoca_solver::RuntimeSolveError> {
+        self.0.call(input, output).map_err(compiled_execution_error)
     }
 }
 
@@ -581,19 +567,10 @@ impl rumoca_solver::SolveExecutionBackend for CraneliftExecutionBackend {
         &self,
         program: &rumoca_ir_solve::EventTransactionProgram,
     ) -> Result<Rc<dyn rumoca_solver::CompiledSolveEventTransaction>, String> {
-        if !self
-            .pure_calls
-            .executes(rumoca_eval_solve::PureCallInvocation::Primal(
-                program.site(),
-            ))
-        {
-            return Err("required event transaction has no native pure-call helper".into());
-        }
-        Ok(Rc::new(CraneliftEventTransaction {
-            pure_calls: self.pure_calls.clone(),
-            site: program.site().clone(),
-            cells: std::cell::RefCell::new((Vec::new(), Vec::new())),
-        }))
+        self.pure_calls
+            .prepare_event_transaction(program)
+            .map(|compiled| Rc::new(CraneliftEventTransaction(compiled)) as Rc<_>)
+            .map_err(|error| error.to_string())
     }
 }
 

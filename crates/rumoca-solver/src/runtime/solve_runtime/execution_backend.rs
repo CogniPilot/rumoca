@@ -105,7 +105,11 @@ pub trait CompiledSolveAssignmentSchedule {
 
 /// Backend-neutral callable for one checked aggregate event transaction.
 pub trait CompiledSolveEventTransaction {
-    fn call(&self, input: &[f64], output: &mut [f64]) -> Result<(), crate::RuntimeSolveError>;
+    fn call(
+        &self,
+        input: &[f64],
+        output: &mut [f64],
+    ) -> Result<rumoca_eval_solve::EventTransactionOutcome, crate::RuntimeSolveError>;
 }
 
 /// Optional execution adapter injected by a concrete simulation backend.

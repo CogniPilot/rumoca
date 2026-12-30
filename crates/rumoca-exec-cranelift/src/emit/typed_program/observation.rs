@@ -2,6 +2,7 @@
 //! output cells hold its predicates, how its helper is declared, and how the
 //! form is told apart from the value row.
 
+use super::super::observation_carrier::Transaction;
 use super::super::owned_jit_module::OwnedJitModule;
 use super::super::to_backend_err;
 use super::symbols::observation_owner_symbol;
@@ -11,6 +12,7 @@ use super::{
 use cranelift_codegen::ir::Value;
 use cranelift_jit::JITModule;
 use cranelift_module::{FuncId, Linkage, Module};
+use rumoca_eval_solve::{EventTransactionOutcome, PureCallInvocation};
 use rumoca_ir_solve as solve;
 use std::rc::Rc;
 
@@ -75,6 +77,40 @@ impl ObservationLowering {
 }
 
 impl CompiledPureCallTable {
+    pub(crate) fn bind_transaction(
+        &self,
+        program: &solve::EventTransactionProgram,
+    ) -> Result<Transaction, CompileError> {
+        let transaction = Transaction::bind(&self.source, program)?;
+        let site = PureCallInvocation::Primal(transaction.site());
+        let index = site.owner().index() as usize;
+        if !self.executes(site)
+            || (transaction.observes() && self.observation_symbols[index].is_none())
+        {
+            return Err(CompileError::Input(
+                "required event transaction has no native pure-call helper".into(),
+            ));
+        }
+        Ok(transaction)
+    }
+
+    pub(crate) fn call_transaction_cells(
+        &self,
+        transaction: &Transaction,
+        input: &[u64],
+        output: &mut [u64],
+    ) -> Result<EventTransactionOutcome, CompileError> {
+        let site = PureCallInvocation::Primal(transaction.site());
+        if !transaction.observes() {
+            self.call_cells(site, input, output)?;
+            return Ok(EventTransactionOutcome::Returned(()));
+        }
+        let symbol = self.observation_symbols[site.owner().index() as usize].as_ref();
+        transaction.execute(input, output, |cells| {
+            self.invoke_symbol(site, symbol, input, cells)
+        })
+    }
+
     pub(super) fn declare_observation_import(
         &self,
         module: &mut JITModule,

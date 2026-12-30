@@ -1,4 +1,7 @@
 //! Private execution-local observations. Only the checked compiled adapter enters it.
+mod transaction;
+pub(crate) use transaction::Transaction;
+
 use super::CompileError;
 use rumoca_ir_solve as solve;
 use std::{cell::Cell, collections::BTreeMap};
@@ -40,8 +43,22 @@ pub(crate) struct Storage {
     records: Vec<Record>,
 }
 
+enum Binding<'source> {
+    Scalar(&'source solve::RetainedEventProgram),
+    Transaction(&'source Transaction),
+}
+
+impl Binding<'_> {
+    fn table(&self) -> &solve::SolvePureCallTable {
+        match self {
+            Self::Scalar(source) => source.table(),
+            Self::Transaction(source) => source.table(),
+        }
+    }
+}
+
 pub(crate) struct Carrier<'source> {
-    source: &'source solve::RetainedEventProgram,
+    source: Binding<'source>,
     capacity: usize,
     roots: BTreeMap<usize, usize>,
     frames: Vec<Frame>,
@@ -73,7 +90,7 @@ impl<'source> Carrier<'source> {
         // loop guarded by a large bound may stop after a few passes, so the
         // records grow as they arrive and `record` refuses one past the bound.
         Ok(Self {
-            source,
+            source: Binding::Scalar(source),
             capacity,
             roots,
             frames: Vec::new(),
@@ -91,7 +108,7 @@ impl<'source> Carrier<'source> {
     }
     pub(crate) fn resume(source: &'source solve::RetainedEventProgram, storage: Storage) -> Self {
         Self {
-            source,
+            source: Binding::Scalar(source),
             capacity: storage.capacity,
             roots: storage.roots,
             frames: storage.frames,
@@ -103,6 +120,14 @@ impl<'source> Carrier<'source> {
         &mut self,
         call: impl FnOnce() -> Result<T, CompileError>,
     ) -> Result<T, CompileError> {
+        self.execute_scoped(None, call)
+    }
+
+    fn execute_scoped<T>(
+        &mut self,
+        root: Option<Frame>,
+        call: impl FnOnce() -> Result<T, CompileError>,
+    ) -> Result<T, CompileError> {
         struct Guard(*mut Carrier<'static>);
         impl Drop for Guard {
             fn drop(&mut self) {
@@ -111,10 +136,12 @@ impl<'source> Carrier<'source> {
         }
         self.records.clear();
         self.frames.clear();
+        self.frames.extend(root);
+        let depth = self.frames.len();
         let previous = ACTIVE.with(|active| active.replace((self as *mut Self).cast()));
         let _guard = Guard(previous);
         let result = call();
-        if result.is_ok() && !self.frames.is_empty() {
+        if result.is_ok() && self.frames.len() != depth {
             return Err(error("native invocation frames did not close"));
         }
         result
@@ -127,8 +154,10 @@ impl<'source> Carrier<'source> {
         let index = *self.roots.get(&(marker as usize)).ok_or_else(|| {
             error("native observation is foreign to its compiled source operation")
         })?;
-        let invocation = self
-            .source
+        let Binding::Scalar(source) = self.source else {
+            return Err(error("scalar invocation inside an event transaction"));
+        };
+        let invocation = source
             .invocation_by_index(index)
             .ok_or_else(|| error("native observation lost its issued source binding"))?;
         if invocation.owner().id().index() != owner {

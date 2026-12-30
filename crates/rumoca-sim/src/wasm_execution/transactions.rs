@@ -2,14 +2,14 @@
 #[cfg(test)]
 mod tests;
 
-use rumoca_exec_wasm::PreparedTypedCallWasm;
+use rumoca_exec_wasm::PreparedEventTransactionWasm;
 use rumoca_ir_solve::{
     EventTransactionProgram, SolvePureCallTable, SolveScalarType, SolveValueKind,
 };
 use std::cell::RefCell;
 
 pub(super) struct WasmEventTransaction {
-    compiled: PreparedTypedCallWasm,
+    compiled: PreparedEventTransactionWasm,
     cells: RefCell<(Vec<u64>, Vec<u64>, Vec<u64>)>,
 }
 
@@ -18,12 +18,12 @@ impl WasmEventTransaction {
         program: &EventTransactionProgram,
         calls: &SolvePureCallTable,
     ) -> Result<Self, String> {
-        let compiled = PreparedTypedCallWasm::compile_event_transaction(calls, program)
+        let compiled = PreparedEventTransactionWasm::compile(calls, program)
             .map_err(|error| error.to_string())?;
         Ok(Self::from_entry(compiled))
     }
 
-    pub(super) fn from_entry(compiled: PreparedTypedCallWasm) -> Self {
+    pub(super) fn from_entry(compiled: PreparedEventTransactionWasm) -> Self {
         let layout = compiled.artifact().layout();
         let cells = RefCell::new((
             vec![0; (layout.input_bytes / 8) as usize],
@@ -39,7 +39,7 @@ impl rumoca_solver::CompiledSolveEventTransaction for WasmEventTransaction {
         &self,
         input: &[f64],
         output: &mut [f64],
-    ) -> Result<(), rumoca_solver::RuntimeSolveError> {
+    ) -> Result<rumoca_eval_solve::EventTransactionOutcome, rumoca_solver::RuntimeSolveError> {
         let layout = self.compiled.artifact().layout();
         if input.len().checked_mul(8) != Some(layout.input_bytes as usize)
             || output.len().checked_mul(8) != Some(layout.output_bytes as usize)
@@ -63,9 +63,16 @@ impl rumoca_solver::CompiledSolveEventTransaction for WasmEventTransaction {
                 offset += 1;
             }
         }
-        self.compiled
+        let outcome = self
+            .compiled
             .call(arguments, results, scratch)
             .map_err(rumoca_solver::runtime::native_wasm_error::execution_error)?;
+        if matches!(
+            outcome,
+            rumoca_eval_solve::EventTransactionOutcome::Stopped { .. }
+        ) {
+            return Ok(outcome);
+        }
         let mut staged = Vec::with_capacity(output.len());
         let mut offset = 0;
         for result in &layout.outputs {
@@ -82,6 +89,6 @@ impl rumoca_solver::CompiledSolveEventTransaction for WasmEventTransaction {
             }
         }
         output.copy_from_slice(&staged);
-        Ok(())
+        Ok(rumoca_eval_solve::EventTransactionOutcome::Returned(()))
     }
 }

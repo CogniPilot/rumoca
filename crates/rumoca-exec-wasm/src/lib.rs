@@ -110,8 +110,8 @@ pub use typed_call::{
     CheckedAssertionWasmOutcome, CompiledCheckedAssertionWasm, CompiledRetainedEventWasm,
     CompiledTypedCallWasm, EmittedRetainedEventWasm, NativeAssertionCells, NativeAssertionFrame,
     NativeAssertionFrameDescriptor, NativeAssertionObservation, NativeAssertionSourceDescriptor,
-    PreparedTypedCallWasm, TypedCallCompileError, TypedCallFault, TypedCallFaultKind,
-    TypedCallLayout, compile_checked_assertion_wasm, compile_pure_call_wasm,
+    PreparedEventTransactionWasm, PreparedTypedCallWasm, TypedCallCompileError, TypedCallFault,
+    TypedCallFaultKind, TypedCallLayout, compile_checked_assertion_wasm, compile_pure_call_wasm,
 };
 
 pub use native_capacity::{CheckedNativeWasmCapacityPolicy, NativeWasmCapacityRequest};

@@ -4,6 +4,15 @@ use rumoca_ir_solve as solve;
 
 use crate::{EvalSolveError, TypedValue, checked_scalar_payload_value, typed_kind_from_scalar};
 
+/// A stopped transaction publishes only the failed predicate output indices.
+/// Its target and message cells are not a returned tuple.
+#[must_use]
+#[derive(Debug, PartialEq)]
+pub enum EventTransactionOutcome<T = ()> {
+    Returned(T),
+    Stopped { failed_predicates: Vec<usize> },
+}
+
 /// Prepared evaluator boundary for one [`solve::EventTransactionProgram`].
 ///
 /// Aggregate inputs and outputs remain typed ranges in Solve IR. This adapter
@@ -101,6 +110,32 @@ impl PreparedEventTransactionProgram {
         &self.assertion_scalar_offsets
     }
 
+    /// Stage the predicate suffix only. At least one error must prevent
+    /// publication of the target cells left over from the previous call.
+    pub fn project_stop(&self, failed: &[usize], output: &mut [f64]) -> Result<(), EvalSolveError> {
+        let outputs = self.program.site().outputs();
+        let level = |&index: &usize| outputs.get(index).and_then(|out| out.assertion_level());
+        if output.len() != self.output_scalar_count
+            || failed.iter().any(|index| level(index).is_none())
+            || !failed
+                .iter()
+                .any(|index| level(index) == Some(solve::SolveAssertionLevel::Error))
+        {
+            return Err(shape_error(
+                &self.program,
+                "invalid event transaction assertion stop",
+            ));
+        }
+        let indices = outputs
+            .iter()
+            .enumerate()
+            .filter_map(|(index, out)| out.assertion_level().map(|_| index));
+        for (&slot, index) in self.assertion_scalar_offsets.iter().zip(indices) {
+            output[slot] = f64::from(!failed.contains(&index));
+        }
+        Ok(())
+    }
+
     /// Evaluate the complete target/predicate tuple in one invocation scope.
     pub fn eval(
         &self,
@@ -109,7 +144,7 @@ impl PreparedEventTransactionProgram {
         p: &[f64],
         time: f64,
         output: &mut Vec<f64>,
-    ) -> Result<(), EvalSolveError> {
+    ) -> Result<EventTransactionOutcome, EvalSolveError> {
         let mut input = Vec::with_capacity(self.input_scalar_count);
         self.load_input_payload(y, p, time, &mut input)?;
         self.eval_payload(table, &input, output)
@@ -147,7 +182,7 @@ impl PreparedEventTransactionProgram {
         table: &solve::SolvePureCallTable,
         input: &[f64],
         output: &mut Vec<f64>,
-    ) -> Result<(), EvalSolveError> {
+    ) -> Result<EventTransactionOutcome, EvalSolveError> {
         if input.len() != self.input_scalar_count {
             return Err(shape_error(
                 &self.program,
@@ -169,8 +204,13 @@ impl PreparedEventTransactionProgram {
                     .map_err(|error| shape_error(&self.program, error.to_string()))?,
             );
         }
-        let values = crate::eval_pure_call(table, self.program.site().owner(), &arguments)
-            .map_err(EvalSolveError::from)?;
+        let values = match crate::typed_program::eval_transaction(table, &self.program, &arguments)?
+        {
+            EventTransactionOutcome::Returned(values) => values,
+            EventTransactionOutcome::Stopped { failed_predicates } => {
+                return Ok(EventTransactionOutcome::Stopped { failed_predicates });
+            }
+        };
         output.clear();
         output.reserve(self.output_scalar_count);
         for value in values {
@@ -187,7 +227,7 @@ impl PreparedEventTransactionProgram {
                 "event transaction owner returned the wrong scalar payload width",
             ));
         }
-        Ok(())
+        Ok(EventTransactionOutcome::Returned(()))
     }
 }
 

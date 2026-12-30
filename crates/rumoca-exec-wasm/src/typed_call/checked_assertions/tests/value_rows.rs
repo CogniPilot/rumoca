@@ -413,9 +413,30 @@ fn checked_transaction_returns_predicate_and_failure_capture_with_the_result() {
             TypedCallCompileError::UnsupportedOutputKind { .. }
         ))
     ));
-    let program = solve::EventTransactionProgram::checked(
+    let program = transaction(site, level);
+    let compiled =
+        crate::PreparedTypedCallWasm::compile_event_transaction(&table, &program).unwrap();
+    let mut scratch = vec![0; compiled.artifact().layout().scratch_bytes as usize / 8];
+    let mut out = [0; 3];
+    for (condition, message) in [(0, 9_007_199_254_740_993), (1, 0)] {
+        compiled.call(&[condition], &mut out, &mut scratch).unwrap();
+        assert_eq!(out, [42, condition, message]);
+    }
+}
+
+fn transaction(
+    site: solve::SolvePureCallSite,
+    level: solve::SolveAssertionLevel,
+) -> solve::EventTransactionProgram {
+    solve::EventTransactionProgram::checked(
         solve::EventTransactionConstruction {
-            inputs: vec![(solve::scalar_slot_p(0), site.inputs()[0].clone())],
+            inputs: site
+                .inputs()
+                .iter()
+                .cloned()
+                .enumerate()
+                .map(|(i, ty)| (solve::scalar_slot_p(i), ty))
+                .collect(),
             targets: vec![(
                 solve::scalar_slot_p(1),
                 site.outputs()[0].value_type().clone(),
@@ -434,30 +455,76 @@ fn checked_transaction_returns_predicate_and_failure_capture_with_the_result() {
             .require_provenance("asserting event transaction")
             .unwrap(),
     )
-    .unwrap();
-    let compiled =
-        crate::PreparedTypedCallWasm::compile_event_transaction(&table, &program).unwrap();
-    #[cfg(feature = "precompiled-programs")]
-    let compiled = {
-        let layout = solve::VarLayout::default();
-        let key = solve::PreparedKernelSource::new(&layout, &table).unwrap();
-        let (_, wire) =
-            crate::PrecompiledEventTransaction::capture(&key, &table, &program).unwrap();
-        let encoded = serde_json::to_vec(&wire).unwrap();
-        let wire: crate::PrecompiledEventTransaction = serde_json::from_slice(&encoded).unwrap();
-        let foreign =
-            solve::PreparedKernelSource::new(&layout, &solve::SolvePureCallTable::default())
-                .unwrap();
-        assert!(wire.clone().bind(&foreign, &table, &program).is_err());
-        let loaded = wire.bind(&key, &table, &program).unwrap();
-        assert_eq!(loaded.artifact().layout(), compiled.artifact().layout());
-        assert_eq!(loaded.artifact().faults(), compiled.artifact().faults());
-        loaded
-    };
-    let mut scratch = vec![0; compiled.artifact().layout().scratch_bytes as usize / 8];
-    let mut out = [0; 3];
-    for (condition, message) in [(0, 9_007_199_254_740_993), (1, 0)] {
-        compiled.call(&[condition], &mut out, &mut scratch).unwrap();
-        assert_eq!(out, [42, condition, message]);
+    .unwrap()
+}
+
+#[test]
+fn solver_transaction_projects_the_executed_loop_checks_only() {
+    use rumoca_eval_solve::EventTransactionOutcome::{Returned, Stopped};
+    use solve::SolveAssertionLevel::{Error, Warning};
+    for level in [Error, Warning] {
+        let table = loop_table(level);
+        let program = transaction(table.owners()[1].call_site(), level);
+        let interpreted =
+            rumoca_eval_solve::PreparedEventTransactionProgram::new(&program, &table).unwrap();
+        let native = rumoca_exec_cranelift::compile_pure_call_table(&table)
+            .unwrap()
+            .prepare_event_transaction(&program)
+            .unwrap();
+        let code = crate::PreparedEventTransactionWasm::compile(&table, &program).unwrap();
+        #[cfg(feature = "precompiled-programs")]
+        let loaded = round_trip_transaction(&table, &program, &code);
+        for code in [
+            code,
+            #[cfg(feature = "precompiled-programs")]
+            loaded,
+        ] {
+            let mut scratch = vec![99; code.artifact().layout().scratch_bytes as usize / 8];
+            for sentinel in [27, 68] {
+                let mut out = [sentinel; 3];
+                let outcome = code.call(&[], &mut out, &mut scratch).unwrap();
+                let mut reference = vec![sentinel as f64; 3];
+                let expected = interpreted
+                    .eval_payload(&table, &[], &mut reference)
+                    .unwrap();
+                assert_eq!(outcome, expected);
+                assert_eq!(out.map(|cell| cell as f64).as_slice(), reference);
+                let mut compiled = [sentinel as f64; 3];
+                assert_eq!(native.call(&[], &mut compiled).unwrap(), expected);
+                assert_eq!(compiled.as_slice(), reference);
+                if level == Error {
+                    assert_eq!(
+                        outcome,
+                        Stopped {
+                            failed_predicates: vec![1]
+                        }
+                    );
+                    assert_eq!(out, [sentinel; 3]);
+                } else {
+                    assert_eq!(outcome, Returned(()));
+                    assert_eq!(out, [3, 0, 3]);
+                }
+            }
+        }
     }
+}
+
+#[cfg(feature = "precompiled-programs")]
+fn round_trip_transaction(
+    table: &solve::SolvePureCallTable,
+    program: &solve::EventTransactionProgram,
+    compiled: &crate::PreparedEventTransactionWasm,
+) -> crate::PreparedEventTransactionWasm {
+    let layout = solve::VarLayout::default();
+    let key = solve::PreparedKernelSource::new(&layout, table).unwrap();
+    let (_, wire) = crate::PrecompiledEventTransaction::capture(&key, table, program).unwrap();
+    let encoded = serde_json::to_vec(&wire).unwrap();
+    let wire: crate::PrecompiledEventTransaction = serde_json::from_slice(&encoded).unwrap();
+    let foreign =
+        solve::PreparedKernelSource::new(&layout, &solve::SolvePureCallTable::default()).unwrap();
+    assert!(wire.clone().bind(&foreign, table, program).is_err());
+    let loaded = wire.bind(&key, table, program).unwrap();
+    assert_eq!(loaded.artifact().layout(), compiled.artifact().layout());
+    assert_eq!(loaded.artifact().faults(), compiled.artifact().faults());
+    loaded
 }

@@ -293,7 +293,7 @@ impl CompiledSolveEventTransaction for CountingEventTransaction {
         &self,
         input: &[f64],
         output: &mut [f64],
-    ) -> Result<(), rumoca_solver::RuntimeSolveError> {
+    ) -> Result<rumoca_eval_solve::EventTransactionOutcome, rumoca_solver::RuntimeSolveError> {
         let result = self.inner.call(input, output);
         self.counters.event_transaction.observe(&result);
         result
@@ -592,7 +592,7 @@ impl CompiledSolveEventTransaction for FailingCompiled {
         &self,
         _input: &[f64],
         _output: &mut [f64],
-    ) -> Result<(), rumoca_solver::RuntimeSolveError> {
+    ) -> Result<rumoca_eval_solve::EventTransactionOutcome, rumoca_solver::RuntimeSolveError> {
         Err("injected native event-transaction failure".into())
     }
 }

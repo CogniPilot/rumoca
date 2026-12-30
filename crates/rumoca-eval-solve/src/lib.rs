@@ -105,7 +105,7 @@ pub use prepared::{
     TornSweepStatus, YGradientColumn, parameter_static_y_gradient_params, replaced_programs,
     stored, target_assignment_shape, target_assignment_shapes, y_gradient_inputs,
 };
-pub use prepared_event_transaction::PreparedEventTransactionProgram;
+pub use prepared_event_transaction::{EventTransactionOutcome, PreparedEventTransactionProgram};
 pub use prepared_guarded_assignment::PreparedGuardedAssignmentProgram;
 pub use pure_call_execution::{PureCallExecution, PureCallInvocation};
 use random_runtime::{

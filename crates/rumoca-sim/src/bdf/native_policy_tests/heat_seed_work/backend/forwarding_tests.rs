@@ -319,12 +319,18 @@ fn event_transaction_delegates_typed_values_and_atomic_errors() {
     };
     let compiled = backend.compile_event_transaction(&program).unwrap();
     let mut out = [19.0; 3];
-    compiled.call(&[2.75, 5.0, 1.0], &mut out).unwrap();
+    assert_eq!(
+        compiled.call(&[2.75, 5.0, 1.0], &mut out).unwrap(),
+        rumoca_eval_solve::EventTransactionOutcome::Returned(())
+    );
     assert_eq!(out, [2.75, 7.0, 0.0]);
     out.fill(19.0);
     assert!(compiled.call(&[2.75, 5.5, 1.0], &mut out).is_err());
     assert_eq!(out, [19.0; 3]);
-    compiled.call(&[3.5, 2.0, 0.0], &mut out).unwrap();
+    assert_eq!(
+        compiled.call(&[3.5, 2.0, 0.0], &mut out).unwrap(),
+        rumoca_eval_solve::EventTransactionOutcome::Returned(())
+    );
     assert_eq!(out, [3.5, 5.0, 1.0]);
     assert_eq!(calls.compiles.get(), 1);
 }
