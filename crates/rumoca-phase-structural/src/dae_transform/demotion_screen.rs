@@ -9,6 +9,13 @@
 //! are unchanged too. Every other owner keeps its exact rows, which the
 //! incremental incidence already relies on.
 //!
+//! A definition that holds only up to a constant, `x = rhs + c`, is rebuilt
+//! in the same way. With no retained manifold the rebuild reads a definition
+//! only to differentiate it, in one arm for both kinds, and never substitutes
+//! the value of `x`; the constant has no derivative. The rebuilt system is
+//! therefore the one an exact `x = rhs` gives, and everything below, which
+//! is about the rows of that system, holds for both.
+//!
 //! The derivative of `rhs` reads a closure of columns that `DerivativeClosure`
 //! collects by following the path the differentiator takes: the values of the
 //! non-state coordinates read outside a linear position (a sum, a sign, an
@@ -79,15 +86,18 @@ impl<'a> DemotionScreen<'a> {
     }
 
     /// The residue lower bound of demoting `candidate`, when the bound
-    /// applies: an exact expression definition whose derivative closure is
-    /// followed completely, and a state with unknown columns.
+    /// applies: an expression definition, exact or up to a constant, whose
+    /// derivative closure is followed completely, and a state with unknown
+    /// columns.
     pub(super) fn residue_bound(
         &self,
         view: dae::DaeView<'_>,
         facts: &super::constraints::DifferentiationFacts,
         candidate: &DirectStateConstraint,
     ) -> Option<usize> {
-        let StateDefinition::Expression(rhs) = candidate.rhs else {
+        let (StateDefinition::Expression(rhs) | StateDefinition::DerivativeExpression(rhs)) =
+            candidate.rhs
+        else {
             return None;
         };
         let state_columns = self.bounds.columns(candidate.state)?;
