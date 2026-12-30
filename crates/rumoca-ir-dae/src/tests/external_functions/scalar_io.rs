@@ -1,5 +1,5 @@
 use super::*;
-use ScalarType::{Boolean, Integer, Real, String as Text};
+use ScalarType::{Boolean, Enumeration, Integer, Real, String as Text};
 use serde_json::json;
 
 fn declaration(
@@ -125,6 +125,84 @@ fn file_declarations_are_rechecked_without_authorizing_a_native_body() {
             Some(expected)
         );
         assert_eq!(serde_json::to_value(replayed).unwrap(), wire);
+    }
+}
+
+fn with_status_declaration(raw: Dae) -> serde_json::Value {
+    let mut wire = serde_json::to_value(raw).unwrap();
+    wire["storage"]["functions"][0]["external"]["result_enumeration"] = json!({
+        "name": "Fixture.Kind",
+        "literals": ["NoFile", "RegularFile", "Directory", "SpecialFile"]
+    });
+    wire
+}
+
+#[test]
+fn file_status_replay_requires_the_exact_scalar_interface_and_literal_order() {
+    let raw = file_call("ModelicaInternal_stat", &[Text], &[Enumeration]);
+    assert_eq!(io_interface_with_purity(&raw, FunctionPurity::Impure), None);
+    let wire = with_status_declaration(raw);
+    let dae: Dae = serde_json::from_value(wire.clone()).unwrap();
+    let replayed: Dae = bincode::deserialize(&bincode::serialize(&dae).unwrap()).unwrap();
+    assert_eq!(
+        io_interface_with_purity(&replayed, FunctionPurity::Impure),
+        Some(IoInterface::FileStatus)
+    );
+    assert_eq!(serde_json::to_value(replayed).unwrap(), wire);
+    for change in 0..5 {
+        let mut edited = wire.clone();
+        let body = &mut edited["storage"]["functions"][0]["external"];
+        match change {
+            0 => body["result_enumeration"]["literals"]
+                .as_array_mut()
+                .unwrap()
+                .swap(1, 2),
+            1 => body["language"] = json!("builtin"),
+            2 => body["symbol"] = json!("Other_stat"),
+            3 => body["result_enumeration"] = json!(null),
+            _ => body["purity"] = json!("pure"),
+        }
+        let purity = if change == 4 {
+            FunctionPurity::Pure
+        } else {
+            FunctionPurity::Impure
+        };
+        let dae: Dae = serde_json::from_value(edited).unwrap();
+        assert_eq!(io_interface_with_purity(&dae, purity), None);
+    }
+}
+
+#[test]
+fn file_status_has_one_scalar_string_input_and_one_scalar_enumeration_return() {
+    const SYMBOL: &str = "ModelicaInternal_stat";
+    for raw in [
+        file_call(SYMBOL, &[Text], &[Enumeration, Integer]),
+        file_call(SYMBOL, &[Integer], &[Enumeration]),
+        declaration(
+            SYMBOL,
+            FunctionPurity::Impure,
+            &[ValueType::scalar(Text)],
+            &[ValueType::array(Enumeration, [1])],
+            true,
+        ),
+    ] {
+        let dae: Dae = serde_json::from_value(with_status_declaration(raw)).unwrap();
+        assert_eq!(io_interface_with_purity(&dae, FunctionPurity::Impure), None);
+    }
+}
+
+#[test]
+fn result_enumeration_must_belong_to_an_enumeration_return() {
+    let symbol = "ModelicaInternal_stat";
+    let mut unnamed = with_status_declaration(file_call(symbol, &[Text], &[Enumeration]));
+    unnamed["storage"]["functions"][0]["external"]["result_enumeration"]["name"] = json!(" ");
+    for wire in [
+        with_status_declaration(file_call(symbol, &[Text], &[])),
+        with_status_declaration(file_call(symbol, &[Text], &[Integer])),
+        unnamed,
+    ] {
+        let error = serde_json::from_value::<Dae>(wire).unwrap_err().to_string();
+        assert!(error.contains("external result enumeration"), "{error}");
     }
 }
 

@@ -598,7 +598,8 @@ impl<'source, 'target> FunctionRebuilder<'source, '_, 'target> {
             arguments,
             result,
             external.linkage().clone(),
-        );
+        )
+        .with_result_enumeration(external.result_enumeration());
         target.functions(|functions| {
             functions.define_external(reservation, body, function.declaration())
         })

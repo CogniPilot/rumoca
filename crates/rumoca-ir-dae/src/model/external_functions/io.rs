@@ -9,6 +9,7 @@ pub enum IoInterface {
     ReadMatrix(MatRead),
     WriteRealMatrix,
     ReadLine,
+    FileStatus,
     CloseFile,
     RemoveFile,
     SkipWhiteSpace,
@@ -23,6 +24,7 @@ pub(super) fn proven_interface(
     function: FunctionId<'_>,
     (purity, language, symbol, result): (FunctionPurity, ExternalLanguage, &VarName, Option<u32>),
     arguments: &[ExternalArgumentEntry],
+    result_enumeration: Option<&EnumerationDeclaration>,
 ) -> Option<IoInterface> {
     if language != ExternalLanguage::C {
         return None;
@@ -36,7 +38,14 @@ pub(super) fn proven_interface(
             mat::writer_matches(storage, function, result?, arguments)
                 .then_some(IoInterface::WriteRealMatrix)
         }
-        FunctionPurity::Impure => file(storage, function, symbol.as_str(), result, arguments),
+        FunctionPurity::Impure => file(
+            storage,
+            function,
+            symbol.as_str(),
+            result,
+            arguments,
+            result_enumeration,
+        ),
         FunctionPurity::Pure => scanner(storage, function, symbol.as_str(), result, arguments),
     }
 }
@@ -84,10 +93,16 @@ fn file(
     symbol: &str,
     result: Option<u32>,
     arguments: &[ExternalArgumentEntry],
+    result_enumeration: Option<&EnumerationDeclaration>,
 ) -> Option<IoInterface> {
     use ExternalArgumentEntry::{Input, Output};
     use ScalarType::{Boolean, Integer, String};
     match (symbol, result, arguments) {
+        ("ModelicaInternal_stat", Some(status), [Input(path)]) => (result_enumeration?.literals
+            == ["NoFile", "RegularFile", "Directory", "SpecialFile"]
+            && direct_inputs(storage, function, &[(*path, String, 0)])
+            && scalar_outputs(storage, function, &[(status, ScalarType::Enumeration)]))
+        .then_some(IoInterface::FileStatus),
         ("ModelicaInternal_readLine", Some(text), [Input(path), Input(line), Output(eof)]) => {
             (direct_inputs(
                 storage,

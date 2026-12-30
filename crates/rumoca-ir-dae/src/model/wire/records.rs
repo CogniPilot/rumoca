@@ -130,6 +130,7 @@ pub(super) struct ExternalBodyInput<Name = rumoca_core::VarName> {
     pub(super) symbol: Name,
     pub(super) arguments: Vec<ExternalArgumentEntry>,
     pub(super) result: Option<u32>,
+    pub(super) result_enumeration: Option<Box<rumoca_core::EnumerationDeclaration>>,
     pub(super) linkage: ExternalLinkage,
 }
 

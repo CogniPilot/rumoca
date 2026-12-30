@@ -12,7 +12,8 @@ pub(in crate::construction) struct ExternalFunctionPlan {
     pub(in crate::construction) language: dae::ExternalLanguage,
     pub(in crate::construction) symbol: VarName,
     pub(in crate::construction) arguments: Vec<ExternalArgumentPlan>,
-    pub(in crate::construction) result: Option<VarName>,
+    /// Ordinal in `Function::outputs` bound by the external return form.
+    pub(in crate::construction) result: Option<usize>,
     pub(in crate::construction) linkage: dae::ExternalLinkage,
 }
 
@@ -59,11 +60,11 @@ pub(super) fn validate_external_function(
     let result = match &external.output_name {
         Some(name) => {
             let output = VarName::new(name);
-            if !function
+            let Some(ordinal) = function
                 .outputs
                 .iter()
-                .any(|value| output.as_str() == value.name)
-            {
+                .position(|value| output.as_str() == value.name)
+            else {
                 return Err(ToDaeError::unsupported_flat(
                     "external function result",
                     format!(
@@ -72,9 +73,9 @@ pub(super) fn validate_external_function(
                     ),
                     function.span,
                 ));
-            }
+            };
             record_produced_output(&mut produced, &output, function, function.span)?;
-            Some(output)
+            Some(ordinal)
         }
         None => None,
     };

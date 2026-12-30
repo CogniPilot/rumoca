@@ -85,7 +85,7 @@ fn direct_operator(
     };
     if external.language != dae::ExternalLanguage::C
         || !external.purity.is_pure()
-        || external.result.as_ref()?.as_str() != result.name
+        || external.result != Some(0)
         || function.inputs.len() != arity
         || !shape
             .parameters

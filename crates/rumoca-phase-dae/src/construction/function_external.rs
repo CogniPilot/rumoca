@@ -51,10 +51,15 @@ pub(super) fn define_external_function<'dae>(
         )?;
         arguments.push(dae::ExternalArgument::Input(lowered));
     }
-    let result = plan
-        .result
-        .as_ref()
-        .map(|name| function_value_coordinate(coordinates, name));
+    let output = plan.result.map(|ordinal| &function.outputs[ordinal]);
+    let result =
+        output.map(|value| function_value_coordinate(coordinates, &VarName::new(&value.name)));
+    let result_enumeration = output.and_then(|output| {
+        functions
+            .flat
+            .enumeration_declarations
+            .get(&output.effective_type.canonical_type())
+    });
     let body = dae::ExternalFunctionBody::new(
         plan.purity,
         plan.language,
@@ -62,6 +67,7 @@ pub(super) fn define_external_function<'dae>(
         arguments,
         result,
         plan.linkage.clone(),
-    );
+    )
+    .with_result_enumeration(result_enumeration);
     construction.functions(|owner| owner.define_external(reservation, body, provenance))
 }

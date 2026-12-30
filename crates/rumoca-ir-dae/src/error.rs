@@ -299,6 +299,8 @@ pub enum DaeConstructionError {
     InvalidExternalSymbol { symbol: VarName, span: Span },
     #[error("external function link facts must name a nonempty library, include, or directory")]
     InvalidExternalLinkage { span: Span },
+    #[error("external result enumeration requires a named declaration and an enumeration return")]
+    InvalidExternalResultEnumeration { span: Span },
     #[error(
         "impure external function `{name}` is only callable from an initial equation/algorithm, \
          a `when` body, or another impure function"
@@ -439,6 +441,7 @@ impl DaeConstructionError {
             | Self::UnissuedDiscreteDependency { span, .. }
             | Self::InvalidExternalSymbol { span, .. }
             | Self::InvalidExternalLinkage { span }
+            | Self::InvalidExternalResultEnumeration { span }
             | Self::IllegalImpureCallContext { span, .. }
             | Self::IncompleteDefinition { span, .. } => Some(*span),
             Self::ConflictingClockOwnership { attempted, .. } => Some(attempted.span()),

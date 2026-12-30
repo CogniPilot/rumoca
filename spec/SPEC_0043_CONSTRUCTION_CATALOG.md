@@ -65,13 +65,24 @@ valid LOC reductions.
 |---|---|---|---|
 | `dae-core-loc` | 11,000 | 23,250 | Retain checked conditional/tensor/loop-region, selected coordinate ownership, initialization parameter identity and I/O interface evidence. The `rumoca-ir-dae::model::external_functions` owner can consolidate native and MAT argument role and value-type lookup while preserving their separate extent checks. Retire downstream recovery during Solve Algorithm Block cutover. |
 | `dae-wire-loc` | 3,250 | 6,750 | Operation-shaped replay; consolidate correlation replay after construction coverage lands |
-| `dae-total-loc` | 14,250 | 29,750 | Both items above. The total follows their sum |
+| `dae-total-loc` | 14,250 | 30,000 | Both items above. The total follows their sum |
 
 **Why:** the triggers were unenforced and all three were exceeded in silence.
 The gate makes exceedance loud without blocking a landing: any measured value is
 legal once its ledger row records it, and only crossing a 250-line step forces
 the row to be rewritten. Measured, checked, and stated as an acceptance contract
 in `crates/rumoca/tests/suite_gates/dae_loc_trigger_test.rs`.
+
+**2026-12-30 external return enumeration review**
+
+Relative to `a9cd0fac2`, core adds 51 lines to reach 23,129 and wire adds
+three to reach 6,670. The total of 29,799 crosses one rounding step.
+`external_functions` checks that the named declaration belongs to a
+returned enumeration and `view` exposes it for structural reconstruction.
+`external_functions::io` reuses the direct input and scalar output checks,
+then checks the declared literal order. The wire carries the declaration
+and reuses the constructor to derive the interface. It needs no second
+interface registry or decoder for the proof.
 
 **2026-12-30 external I/O declarations**
 

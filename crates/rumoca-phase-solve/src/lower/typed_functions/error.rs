@@ -87,6 +87,9 @@ impl std::fmt::Display for CallLoweringError {
                     Some(IoInterface::ReadLine) => {
                         "which requires a numbered line read unavailable in Solve"
                     }
+                    Some(IoInterface::FileStatus) => {
+                        "which requires a file status query unavailable in Solve"
+                    }
                     Some(IoInterface::CloseFile) => {
                         "which requires an ordered file close unavailable in Solve"
                     }

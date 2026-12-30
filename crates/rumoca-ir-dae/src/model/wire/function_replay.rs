@@ -54,6 +54,7 @@ fn function_output<'storage>(
                 symbol: &body.symbol,
                 arguments: body.arguments.clone(),
                 result: body.result,
+                result_enumeration: body.result_enumeration.clone(),
                 linkage: body.linkage.clone(),
             }),
         ),
@@ -1468,7 +1469,8 @@ fn replay_external_body<'group, 'dae>(
         arguments,
         result,
         external.linkage.clone(),
-    );
+    )
+    .with_result_enumeration(external.result_enumeration.as_deref());
     dae.functions(|functions| functions.define_external(reservation, body, declaration))
 }
 

@@ -254,6 +254,77 @@ end Lines;"#
 }
 
 #[test]
+fn external_return_uses_the_selected_output_declaration() {
+    let source = r#"model Result
+  type State = enumeration(Off, On);
+  type Alias = State;
+  pure function readState
+    input Real x;
+    output Real y;
+    output Alias state;
+    external "C" state = read_state(x, y);
+  end readState;
+  Real v;
+equation
+  v = readState(time);
+end Result;"#;
+    let compiled = Compiler::new()
+        .model("Result")
+        .compile_str(source, "result.mo")
+        .expect("the external return may be a later output");
+    compiled.dae.inspect(|view| {
+        let function = view.function(view.function_id(0).unwrap()).unwrap();
+        let external = function.external().unwrap();
+        let declaration = external.result_enumeration().unwrap();
+        assert_eq!(declaration.name, "Result.State");
+        assert_eq!(declaration.literals, ["Off", "On"]);
+        assert!(external.io_interface().is_none());
+    });
+}
+
+#[test]
+fn file_status_requires_the_return_enumeration_in_declaration_order() {
+    for (literals, path, checked) in [
+        ("NoFile, RegularFile, Directory, SpecialFile", "path", true),
+        ("NoFile, Directory, RegularFile, SpecialFile", "path", false),
+        (
+            "NoFile, RegularFile, Directory, SpecialFile",
+            "\"other\"",
+            false,
+        ),
+    ] {
+        let source = format!(
+            r#"model Status
+  type Kind = enumeration({literals});
+  type Alias = Kind;
+  impure function inspectPath
+    input String path;
+    output Alias kind;
+    external "C" kind = ModelicaInternal_stat({path});
+  end inspectPath;
+  discrete Boolean directory(start=false, fixed=true);
+algorithm
+  when initial() then
+    directory := inspectPath("no-input") == Kind.Directory;
+  end when;
+end Status;"#
+        );
+        let compiled = Compiler::new()
+            .model("Status")
+            .compile_str(&source, "status.mo")
+            .expect("an external return can have a derived enumeration type");
+        let error = simulate_dae_with_diagnostics(&compiled.dae, &SimOptions::default())
+            .expect_err("the declaration cannot authorize a file query");
+        assert_eq!(error.diagnostic_code(), "EL001", "{error}");
+        let message = error.to_string();
+        assert!(message.contains("ModelicaInternal_stat"), "{message}");
+        assert_eq!(message.contains("file status query"), checked, "{message}");
+        let span = error.source_span().unwrap();
+        assert!(source[span.start.0..span.end.0].starts_with("inspectPath("));
+    }
+}
+
+#[test]
 fn integer_scanner_requires_direct_inputs_and_ordered_outputs() {
     for (index, outputs, checked) in [
         ("start", "next, value", true),

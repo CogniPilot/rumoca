@@ -212,7 +212,8 @@ pub(crate) use construction_checks::{
 /// 63 distinguishes logical operands from explicit conditional arms.
 /// 64 carries the complete native table inventory and its time coordinates.
 /// 65 appends a when action for a call whose results are discarded.
-pub const DAE_SCHEMA_VERSION: u16 = 65;
+/// 66 retains the canonical enumeration declaration of an external return.
+pub const DAE_SCHEMA_VERSION: u16 = 66;
 
 pub use domains::Domains;
 pub(crate) use domains::insert_domain;

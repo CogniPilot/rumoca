@@ -928,6 +928,8 @@ impl<'dae> ExternalFunctionView<'dae> {
         const fn language -> ExternalLanguage = |view| view.entry.language;
         fn symbol -> &'dae VarName = |view| &view.entry.symbol;
         fn linkage -> &'dae ExternalLinkage = |view| &view.entry.linkage;
+        fn result_enumeration -> Option<&'dae rumoca_core::EnumerationDeclaration> =
+            |view| view.entry.result_enumeration.as_deref();
         fn argument_count -> usize = |view| view.entry.arguments.len();
     }
 
