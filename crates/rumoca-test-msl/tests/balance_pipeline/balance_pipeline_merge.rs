@@ -10,6 +10,8 @@
 //! concatenating the shard files.
 
 mod shards;
+#[cfg(test)]
+mod tests;
 
 use super::*;
 use rumoca_sim::sim_trace_compare::ModelDeviationMetric;
@@ -28,9 +30,6 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
-
-#[cfg(test)]
-mod tests;
 
 const SHARD_OMC_REFERENCE_FILE: &str = "omc_simulation_reference.json";
 const SHARD_TRACE_COMPARISON_FILE: &str = "sim_trace_comparison.json";
