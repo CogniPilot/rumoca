@@ -82,21 +82,8 @@ pub(super) fn resolve_function_loop_definitions(
             };
             let (flat_indices, flat_body) =
                 flattened_function_loop_source(indices, statements, source_depth);
-            // A statically decided condition is selected inside the fold.
-            // The source invariant-selection check excludes this child's own
-            // binders and writes; enclosing binders remain fixed during it.
-            let lexical_selection = context
-                .snapshot_loops
-                .iter()
-                .find_map(|entry| entry.condition_for(statements));
-            let selection = lexical_selection
-                .or_else(|| {
-                    invariant_selection(&flat_indices, flat_body, context.generated_booleans)
-                })
-                .filter(|condition| {
-                    !matches!(static_boolean_expression(condition, context), Ok(Some(_)))
-                });
-            let Some(condition) = selection else {
+            let Some(condition) = fold_selection(statements, &flat_indices, flat_body, context)
+            else {
                 return resolve_fold_definitions(
                     (indices, statements, span),
                     (
@@ -115,8 +102,6 @@ pub(super) fn resolve_function_loop_definitions(
             // The body runs under one condition no iteration changes: the loop
             // is `if condition then (the loop) end if` (SPEC_0022 ALG-019 moved
             // that guard into the body), so each side is resolved on its path.
-            let prior =
-                is_immutable_guard(condition, context).then(|| definitions.guarded_proofs(targets));
             let writes_before = definitions.folds.write_count();
             let mut taken = definitions.clone();
             taken.enter_guard(condition, context);
@@ -126,10 +111,19 @@ pub(super) fn resolve_function_loop_definitions(
             taken.folds.assume(condition, true, context);
             let captured = captured_entry(condition, context, span);
             let capture_reads = if captured.is_some() {
+                keep_guarded_entry_values(
+                    definitions,
+                    &taken,
+                    targets,
+                    iteration_locals,
+                    dominated_locals,
+                );
                 readonly_selected_entry_reads(flat_body, body, context, &taken, span)
             } else {
                 Vec::new()
             };
+            let prior =
+                is_immutable_guard(condition, context).then(|| definitions.guarded_proofs(targets));
             resolve_fold_definitions(
                 (indices, statements, span),
                 (
@@ -161,6 +155,45 @@ pub(super) fn resolve_function_loop_definitions(
         }
     }
     Ok(())
+}
+
+/// Use the lexical capture first. Only the invariant-body proof may supply a
+/// missing selection. Statically decided branches are selected inside the fold.
+fn fold_selection<'a>(
+    statements: &[rumoca_core::Statement],
+    indices: &[&rumoca_core::ForIndex],
+    body: &'a [rumoca_core::Statement],
+    context: FunctionValidationContext<'a>,
+) -> Option<&'a Expression> {
+    context
+        .snapshot_loops
+        .iter()
+        .find_map(|entry| entry.condition_for(statements))
+        .or_else(|| invariant_selection(indices, body, context.generated_booleans))
+        .filter(|condition| !matches!(static_boolean_expression(condition, context), Ok(Some(_))))
+}
+
+/// A captured selection can prove the same whole entry definition as an
+/// unconditional prefix. Preserve it for guard-dependent locals so a skipped
+/// nested update still has the incoming value on the selected path.
+fn keep_guarded_entry_values(
+    enclosing: &FunctionDefinitions,
+    taken: &FunctionDefinitions,
+    targets: &mut Vec<VarName>,
+    locals: &mut Vec<VarName>,
+    dominated: &[VarName],
+) {
+    if enclosing.folds.is_learning() {
+        return;
+    }
+    locals.retain(|name| {
+        let carry =
+            !dominated.contains(name) && !enclosing.has_seeded_slot(name) && taken.is_total(name);
+        if carry {
+            targets.push(name.clone());
+        }
+        !carry
+    });
 }
 
 fn readonly_selected_entry_reads(
