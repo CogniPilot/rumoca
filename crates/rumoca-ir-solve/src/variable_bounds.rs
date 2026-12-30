@@ -14,7 +14,7 @@ use rumoca_core::Span;
 
 use crate::{
     ComputeBlock, LinearOp, LinearOpSliceKind, ScalarProgramBlock, SolveProblemShapeContractError,
-    SolveVisitor, VarLayout,
+    SolveVisitor, TensorInputKind, VarLayout,
 };
 
 /// Reject any `Y`/`P` load in `block` that the layout cannot address.
@@ -97,13 +97,14 @@ impl SolveVisitor for VariableBoundsVisitor<'_> {
         _op_index: usize,
         op: &LinearOp,
     ) -> Result<(), Self::Error> {
+        if let Some(run) = op.storage_run() {
+            let (storage, extent) = match run.input {
+                TensorInputKind::Y => ("Y", self.layout.y_scalars()),
+                TensorInputKind::P => ("P", self.layout.p_scalars()),
+            };
+            return self.check_run(storage, run.first, run.count, extent, kind);
+        }
         match *op {
-            LinearOp::LoadY { index, .. } => {
-                self.check_run("Y", index, 1, self.layout.y_scalars(), kind)
-            }
-            LinearOp::LoadP { index, .. } => {
-                self.check_run("P", index, 1, self.layout.p_scalars(), kind)
-            }
             // The runtime index is clamped into `base..base + count`, so the
             // complete selectable run must be addressable.
             LinearOp::LoadIndexedP { base, count, .. } => {
@@ -127,4 +128,50 @@ fn slice_span(kind: LinearOpSliceKind) -> Option<Span> {
         | LinearOpSliceKind::AffineStencilBase { span, .. } => span,
     };
     (!span.is_dummy()).then_some(span)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// One load of adjacent slots must fit the layout with its last slot, in
+    /// either storage.
+    #[test]
+    fn a_tensor_load_past_the_layout_is_refused() {
+        let layout = VarLayout::from_parts(Default::default(), 3, 5);
+        let checked = |input, input_start| {
+            let program = vec![
+                LinearOp::TensorLoad {
+                    dst_start: 1,
+                    input,
+                    input_start,
+                    count: 2,
+                    seed_start: None,
+                    lanes: 1,
+                },
+                LinearOp::Const { dst: 0, value: 0.0 },
+                LinearOp::StoreOutput { src: 0 },
+            ];
+            let span = Span::from_offsets(
+                rumoca_core::SourceId::from_source_name("variable_bounds.mo"),
+                0,
+                1,
+            );
+            let block = ScalarProgramBlock::with_program_spans(vec![program], vec![span]).unwrap();
+            match validate_scalar_program_block_variable_bounds(&block, "test", &layout) {
+                Ok(()) => None,
+                Err(SolveProblemShapeContractError::VariableIndexOutOfBounds {
+                    storage,
+                    index,
+                    extent,
+                    ..
+                }) => Some((storage, index, extent)),
+                Err(other) => panic!("{other}"),
+            }
+        };
+        assert_eq!(checked(TensorInputKind::Y, 2), Some(("Y", 3, 3)));
+        assert_eq!(checked(TensorInputKind::P, 4), Some(("P", 5, 5)));
+        assert_eq!(checked(TensorInputKind::Y, 1), None);
+        assert_eq!(checked(TensorInputKind::P, 3), None);
+    }
 }

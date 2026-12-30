@@ -173,6 +173,7 @@ mod tests {
             models: [("Slow".to_string(), 18.0), ("Component".to_string(), 12.0)]
                 .into_iter()
                 .collect(),
+            cannot_finish: std::collections::BTreeMap::new(),
         };
         assert_eq!(recorded, expected);
         assert_eq!(inconclusive, ["Stray: no shard recorded for this model"]);

@@ -95,6 +95,7 @@ mod bilinear_function_constraint;
 mod blas_lane_reduction;
 mod boolean_connections;
 mod c_ode_unprinted_refresh;
+mod c_unit_step_kernels;
 mod call_actual_faults;
 mod call_owner_refresh_units;
 mod captured_assertion_directional;

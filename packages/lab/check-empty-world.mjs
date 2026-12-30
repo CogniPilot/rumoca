@@ -135,21 +135,34 @@ async function addModels(page) {
   assert.match(await page.locator('.explorer-properties').innerText(), /Entities\s+2/);
 }
 
-// The one address the setup page starts a world at: it names the renderer, and the system and start point, chosen there.
-const started = (path, system = '') => url => url.href === new URL(path + '?renderer=three' + system, base).href;
+// The one address a launcher starts a world at. Each names what was chosen there, and the renderer.
+const started = address => url => url.href === new URL(address, base).href;
+// The setup page with the Empty World chosen. The library's "Advanced setup" link opens it with menu=configure
+// (viewer/launch-catalog.mjs).
+const setup = new URL('./ocean.html?menu=configure&choose=empty', base).href;
 
-async function drive(page) {
-  await page.getByRole('link', {name: 'Choose world'}).click();
+// The setup page offers the Empty World with no entity, and starts it on the starter (viewer/world-hosts.json).
+async function startEmptyWorld(page) {
+  await page.goto(setup);
   await page.waitForSelector('#vehiclePicker[open]');
   await page.waitForFunction(() => document.getElementById('vehicleType').value === 'none');
-  await Promise.all([page.waitForURL(started('./')), page.click('#launchFleet')]);
+  await Promise.all([page.waitForURL(started('./?empty=1&renderer=three')), page.click('#launchFleet')]);
   await page.waitForSelector('#view[data-ready="true"]');
+}
 
-  await page.getByRole('link', {name: 'Choose world'}).click();
-  await page.waitForSelector('#vehiclePicker[open]');
+async function drive(page) {
+  await startEmptyWorld(page);
+
+  // The starter's own link opens the library as the launcher (viewer/catalog-landing.mjs). There the Empty
+  // World has no entity chosen either, and starts the Defender on the world's page.
+  const launcher = url => url.pathname === new URL('../library/', base).pathname && url.searchParams.get('sim') === '1';
+  await Promise.all([page.waitForURL(launcher), page.getByRole('link', {name: 'Choose world'}).click()]);
+  await page.locator('a#worlds').click();
+  await page.locator('#cards button', {has: page.locator('strong', {hasText: /^Empty World$/})}).click();
+  await page.waitForFunction(() => document.getElementById('vehicleType')?.value === 'none');
   await page.selectOption('#vehicleType', 'defender');
   const mesh = page.waitForResponse(response => response.url().endsWith('/defender-110.glb.gz') && response.ok());
-  await Promise.all([page.waitForURL(started('./empty.html', '&system=defender&spawn=origin')), page.click('#launchFleet'), mesh]);
+  await Promise.all([page.waitForURL(started('./empty.html?system=defender&spawn=origin&renderer=three')), page.click('#launchFleet'), mesh]);
   await page.waitForFunction(() => Number(document.getElementById('readout').dataset.time) > .1);
   await page.getByText('Model Explorer', {exact: true}).click();
   await page.getByRole('button', {name: 'Defender 110'}).click();
@@ -179,11 +192,8 @@ async function unavailableCatalog(page) {
   await page.route('**/library/catalog.json', route => route.fulfill({status: 503}));
   await page.route('**/runtime/empty/manifest.json', route => route.fulfill({status: 404}));
   await starter(page);
-  await page.getByRole('link', {name: 'Choose world'}).click();
-  await page.waitForSelector('#vehiclePicker[open]');
-  await page.waitForFunction(() => document.getElementById('vehicleType').value === 'none');
-  await Promise.all([page.waitForURL(started('./')), page.click('#launchFleet')]);
-  await page.waitForSelector('#view[data-ready="true"]');
+  // The library has no launcher without its catalog. The setup page still starts the Empty World.
+  await startEmptyWorld(page);
 }
 
 try {

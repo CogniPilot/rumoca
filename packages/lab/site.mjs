@@ -246,6 +246,17 @@ export function stagedPack(argument) {
   return [match[1], resolve(match[2])];
 }
 
+// The scenes the standalone viewer still loads at flat addresses, as [address,
+// file]. The generator exports them into the Standard Pack. With prebuilt views
+// they were unpacked beside the other generated files and nothing is exported
+// here: where CI starts the development server there is no generator and no
+// Blender.
+export function flatScenes(prebuiltViews = false) {
+  if (!prebuiltViews) generateViews(undefined, {meshesOnly:true});
+  return [['SeaRaySundancer320', 'sundancer-320.glb'], ['Rdd2', 'rdd2.glb']].map(([entity, file]) => ['assets/' + file,
+    join(packageDir, '../../modelica/packs/RumPakStd/Entities', entity, 'Resources/Visualization', file)]);
+}
+
 export async function addSceneResources(add, prebuilt) {
   const scene = buildScene(prebuilt);
   for (const name of ['rumoca_scene.js','rumoca_scene_bg.wasm']) {
@@ -325,7 +336,7 @@ async function catalogSite({speech, sessions, sessionPlayer, planetShaders, acto
   return finishSite(entries, false);
 }
 
-export async function describeSite({ocean, generated, runtime, microduck, actorStudio, speech, sessions, sessionPlayer, planetShaders, bevyHud, scene, packs = [], gzipped = false}) {
+export async function describeSite({ocean, generated, runtime, microduck, actorStudio, speech, sessions, sessionPlayer, planetShaders, bevyHud, scene, packs = [], gzipped = false, prebuiltViews = false}) {
   if (!ocean && sessions) {
     return catalogSite({speech, sessions, sessionPlayer, planetShaders, actorStudio, bevyHud, scene, packs});
   }
@@ -349,11 +360,7 @@ export async function describeSite({ocean, generated, runtime, microduck, actorS
   }
 
   // The standalone viewer still uses flat model URLs.
-  generateViews(undefined, {meshesOnly:true});
-  for (const [entity, file] of [['SeaRaySundancer320', 'sundancer-320.glb'], ['Rdd2', 'rdd2.glb']]) {
-    add('assets/' + file, {source: 'sim', file: join(packageDir,
-      '../../modelica/packs/RumPakStd/Entities', entity, 'Resources/Visualization', file)});
-  }
+  for (const [path, file] of flatScenes(prebuiltViews)) add(path, {source: 'sim', file});
 
   const contacts = await oceanContacts(viewer);
   add('ocean-contacts.json', {source: 'ocean-web', text: () => contacts});

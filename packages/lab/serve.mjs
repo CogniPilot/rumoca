@@ -23,7 +23,8 @@ const {positionals, values} = parseArgs({
     'bevy-hud': {type: 'string'},
     'planet-shaders': {type: 'string'},
     scene: {type: 'string'},
-    // CI unpacks the same generated Modelica files used by the static build.
+    // CI unpacks the same generated Modelica files used by the static build,
+    // the exported scenes among them: no generator runs here.
     'prebuilt-views': {type: 'boolean'},
     'actor-studio': {type: 'string'},
     // A staged world pack, WORLD=FOLDER, published as /sim/WORLD/ (site.mjs).
@@ -44,7 +45,8 @@ if (!values['prebuilt-views']) generateViews();
 // What /sim holds, shared with the static build (site.mjs).
 const site = await describeSite({ocean: viewerPath, generated: pagesPath, runtime: values.runtime, microduck: values.microduck,
   speech: values.speech, sessions: values.sessions, sessionPlayer: values['session-player'],
-  actorStudio: values['actor-studio'], planetShaders: values['planet-shaders'], scene: values.scene, bevyHud: values['bevy-hud'], packs: values.pack.map(stagedPack)});
+  actorStudio: values['actor-studio'], planetShaders: values['planet-shaders'], scene: values.scene, bevyHud: values['bevy-hud'], packs: values.pack.map(stagedPack),
+  prebuiltViews: values['prebuilt-views']});
 
 const types = {
   '.webmanifest': 'application/manifest+json', '.css': 'text/css', '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
