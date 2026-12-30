@@ -3456,6 +3456,11 @@ jobs:
           projections="$RUNNER_TEMP/sim-runtime/projections"
           if [[ -d "$projections" ]]; then
             paths+=(-C "$projections" packages/lab modelica/packs)
+            # The runner's development server also serves the two scenes this checkout
+            # exported (site.mjs, flatScenes). Git ignores them, so they go along.
+            entities=modelica/packs/RumPakStd/Entities
+            paths+=(-C "$GITHUB_WORKSPACE" "$entities/Rdd2/Resources/Visualization/rdd2.glb"
+              "$entities/SeaRaySundancer320/Resources/Visualization/sundancer-320.glb")
           fi
           tar -czf wasm-library.tgz -T /dev/null "${paths[@]}"
           paths=()

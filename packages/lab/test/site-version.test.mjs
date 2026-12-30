@@ -4,10 +4,10 @@
 import assert from 'node:assert/strict';
 import {mkdtemp, readdir, readFile, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
-import {join, posix} from 'node:path';
+import {delimiter, join, posix} from 'node:path';
 import test from 'node:test';
 import {fileURLToPath, pathToFileURL} from 'node:url';
-import {cityPage, libraryMusic, librarySounds, oceanPage, published, versioned, withVersion} from '../site.mjs';
+import {cityPage, flatScenes, libraryMusic, librarySounds, oceanPage, published, versioned, withVersion} from '../site.mjs';
 import {cabinRadioSource} from '../viewer/music-radio.mjs';
 import {musicIndex} from '../viewer/session-radio.mjs';
 
@@ -127,5 +127,27 @@ test('the Ocean entry starts after setup and is absent from other worlds', async
   assert.equal(modules.filter(name => name === 'ocean-entry.mjs').length, 1);
   for (const world of ['city', 'empty']) {
     assert.ok(!(await cityPage(viewer, world)).includes('ocean-entry.mjs'));
+  }
+});
+
+test('a site with prebuilt views starts no generator for its flat scenes',
+  {skip: process.platform === 'win32' && 'the stand-in tools are shell scripts'}, async () => {
+  const tools = await mkdtemp(join(tmpdir(), 'sim-tools-'));
+  const calls = join(tools, 'calls');
+  const path = process.env.PATH;
+  try {
+    // Stand-ins that record how they were called. A missing generator falls back to cargo.
+    for (const name of ['rumoca-lab-codegen', 'cargo']) {
+      await writeFile(join(tools, name), '#!/bin/sh\necho ' + name + ' "$@" >> "' + calls + '"\n', {mode: 0o755});
+    }
+    process.env.PATH = tools + delimiter + path;
+    const scenes = flatScenes(true);
+    assert.deepEqual(scenes.map(([address]) => address), ['assets/sundancer-320.glb', 'assets/rdd2.glb']);
+    assert.deepEqual((await readdir(tools)).sort(), ['cargo', 'rumoca-lab-codegen'], 'prebuilt views are not exported again');
+    assert.deepEqual(flatScenes(), scenes);
+    assert.equal(await readFile(calls, 'utf8'), 'rumoca-lab-codegen --meshes-only\n', 'otherwise the generator exports them first');
+  } finally {
+    process.env.PATH = path;
+    await rm(tools, {recursive: true, force: true});
   }
 });
