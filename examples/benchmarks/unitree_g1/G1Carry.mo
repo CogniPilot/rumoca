@@ -164,7 +164,7 @@ model G1Carry "G1 and the free 2 kg cuboid from the contact-start task"
     input Real state[34], forces[34], orientation[4], omega[3], angular[6], y[6], rate[6];
     output Real gradient[13];
   protected
-    Real rotation[3,3], linear[3], load[6], advanced[3], moment[3];
+    Real rotation[3,3], linear[3], load[6], advanced[3];
   algorithm
     rotation := loadRotation(orientation);
     for k in 1:3 loop
@@ -172,10 +172,10 @@ model G1Carry "G1 and the free 2 kg cuboid from the contact-start task"
     end for;
     advanced := angular[1:3]-(angular[1:3]-angular[4:6]);
     load := Gyro.gyroLoad(omega,Load.payload,Load.center,Load.centralInertia,Rig.stepSize,
-      cat(1,advanced,linear,y[4:6]));
-    moment := Loads.rootMoment(state,forces)+load[1:3];
-    gradient := cat(1,forces[1:3],2*K.product(orientation,cat(1,{0.0},moment)),rate[1:3],
-      (rate[4:6]+R.inverseRotate(state[4:7],forces[8:10]))+load[4:6]);
+      cat(1,advanced,linear,y[4:6]),Loads.rootMoment(state,forces),
+      rate[4:6]+R.inverseRotate(state[4:7],forces[8:10]));
+    gradient := cat(1,forces[1:3],2*K.product(orientation,cat(1,{0.0},load[1:3])),
+      rate[1:3],load[4:6]);
   end loadRoot;
 
   function loadRate "Implicit gyroscopic update of the unconstrained free joint"

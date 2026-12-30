@@ -109,7 +109,7 @@ extern "C" __global__ void rmc_witness_load(const float* input,float* output,uns
         void* out[]={nullptr,row,row+8,nullptr,nullptr};
         if(!code) code=RMC_PYRAMID_PAIRWITNESS(in,pose,nullptr);
         if(!code) code=RMC_PYRAMID_PAIRWITNESS_VJP(in,out,nullptr);
-        const void* ports[]={a,b,xy,geometry,seed,&regularize};
+        const void* ports[]={a,b,xy,geometry,seed,&regularize,&regularize};
         void* load[]={row+16};
         if(!code) code=RMC_PYRAMID_PAIRLOAD(ports,load,nullptr);
     }

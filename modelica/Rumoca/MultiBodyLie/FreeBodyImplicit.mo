@@ -119,9 +119,11 @@ package FreeBodyImplicit "Velocity derivative of the bias of a free body in mixe
   function gyroLoad "Derivative of -h y' G a in local rotation and angular velocity coordinates"
     input Real omega[3], mass, center[3], inertia[3,3], step;
     input Real directions[9] "Advanced angular acceleration, body-frame linear and angular covectors";
+    input Real moment[3] = zeros(3) "Rotation covector before the gyroscopic contribution";
+    input Real rate[3] = zeros(3) "Angular velocity covector before the gyroscopic contribution";
     output Real load[6];
   protected
-    Real ka[3], a[3], u[3], y[3], columns[6,3], axis[3], g;
+    Real torque[3], ka[3], a[3], u[3], y[3], columns[6,3], axis[3], g;
   algorithm
     a := directions[1:3];
     u := directions[4:6];
@@ -134,14 +136,17 @@ package FreeBodyImplicit "Velocity derivative of the bias of a free body in mixe
       columns := velocityColumns(identity(3),axis,mass,center,inertia);
       g := 0.0;
       for i in 1:3 loop
-        g := g+fma(-mass*u[i],dot3(columns[i,:],a),y[i]*dot3(columns[3+i,:],a));
+        g := g+fma(y[i],dot3(columns[3+i,:],a),(-mass*u[i])*dot3(columns[i,:],a));
       end for;
-      load[3+k] := -step*g;
+      load[3+k] := fma(-step,g,rate[k]);
     end for;
     columns := velocityColumns(identity(3),omega,mass,center,inertia);
     for i in 1:3 loop
       ka[i] := dot3(columns[i,:],a);
     end for;
-    load[1:3] := step*mass*vectorProduct(ka,u);
+    torque := vectorProduct(ka,u);
+    for k in 1:3 loop
+      load[k] := fma(step*mass,torque[k],moment[k]);
+    end for;
   end gyroLoad;
 end FreeBodyImplicit;

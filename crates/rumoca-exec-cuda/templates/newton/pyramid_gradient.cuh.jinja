@@ -135,19 +135,20 @@ struct Direction: Branch {
         const int i=5+lane;
         const int64_t id=lane;
         const bool affine=roots>1 || regularize;
-        float input[3]={};
+        float input[4]={};
         Vector<6> motor={};
         if(child) {
             input[0]=x.q[i+1];
             input[1]=x.v[i];
             input[2]=x.u[lane-1];
+            input[3]=x.v[i];
             motor=apply<6,RMC_PYRAMID_JOINTLAW>(&id,input,&affine);
         }
         const bool limit=child && motor[2]<0;
         const unsigned members=__ballot_sync(mask,limit);
         if(__popc(members)!=limitCount(e)) return false;
         if(!child) return true;
-        float seed[6]={1.0f},bars[3];
+        float seed[6]={1.0f},bars[4];
         float contact=residual[2];
         float angle=residual[0];
         if(limit) {
@@ -169,7 +170,10 @@ struct Direction: Branch {
         const float damping=regularize?add(bars[1],d.saturated[lane-1]):bars[1];
         const float angleBar=inc(bars[0],d.lambda[i],angle);
         grad.previous.q[i+1]=add(grad.previous.q[i+1],angleBar);
-        grad.previous.v[i]=add(grad.previous.v[i],inc(damping,d.lambda[i],add(contact,residual[1])));
+        // As in NablaEngine 1.0.5 forest_engine/adjoint.py (Apache-2.0),
+        // accumulate the passive force before the controlled one.
+        const float passive=inc(bars[3],d.lambda[i],add(contact,residual[1]));
+        grad.previous.v[i]=add(grad.previous.v[i],inc(damping,d.lambda[i],passive));
         grad.u[lane-1]=inc(bars[2],d.lambda[i],tail);
         return isfinite(grad.u[lane-1]);
     }
@@ -322,9 +326,9 @@ extern "C" __global__ void __launch_bounds__(32)
         const auto& x=inputs[blockIdx.x];
         const int64_t id=lane;
         const bool affine=roots>1;
-        const float values[]={x.q[lane+6],x.v[lane+5],x.u[lane-1]};
+        const float values[]={x.q[lane+6],x.v[lane+5],x.u[lane-1],x.v[lane+5]};
         const float seed[6]={1.0f};
-        float motor[6],bars[3];
+        float motor[6],bars[4];
         const void* in[]={&id,values,&affine,seed};
         void* out[]={motor,bars};
         ok=RMC_PYRAMID_JOINTLAW_VJP(in,out,nullptr)==0;

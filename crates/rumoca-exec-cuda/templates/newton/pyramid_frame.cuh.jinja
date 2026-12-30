@@ -215,7 +215,8 @@ __device__ __forceinline__ bool witnessBack(const ReverseTree& tree,FaceBar& fac
         return b.back(tree,y.v,face.poseB);
     }
     const auto xy=apply<2,RMC_PYRAMID_FRACTIONS>(a.pose.v,b.pose.v,&endpoint);
-    const auto y=apply<12,RMC_PYRAMID_PAIRLOAD>(a.pose.v,b.pose.v,xy.v,h.geometry,seed,&regularize);
+    const bool projection=roots>1 || regularize;
+    const auto y=apply<12,RMC_PYRAMID_PAIRLOAD>(a.pose.v,b.pose.v,xy.v,h.geometry,seed,&regularize,&projection);
     return a.back(tree,y.v,face.poseA) && b.back(tree,y.v+6,face.poseB);
 }
 
