@@ -796,7 +796,7 @@ impl AlgorithmScope<'_> {
         if outputs.iter().all(Option::is_none)
             && terminal_print_message(self.flat, comp, args).is_none()
             && (self.when_clause == PreContext::Continuous
-                || !function_shapes::has_call_result(self.flat, comp))
+                || !function_shapes::event_callee(self.flat, comp))
         {
             return Err(ToDaeError::unsupported_algorithm(
                 "model",

@@ -494,15 +494,33 @@ pub(super) struct TimeEventEntryWire {
     pub(super) provenance: DaeProvenance,
 }
 
-#[derive(Deserialize, Clone, Copy)]
+#[derive(Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub(super) enum EventActionKindWire {
-    Assert { message: u32 },
-    Warning { message: u32, condition: u32 },
-    Terminate { message: u32 },
-    Print { message: u32 },
-    Reinitialize { state: u32, value: u32 },
-    Invoke { call: u32 },
+    Assert {
+        message: u32,
+    },
+    Warning {
+        message: u32,
+        condition: u32,
+    },
+    Terminate {
+        message: u32,
+    },
+    Print {
+        message: u32,
+    },
+    Reinitialize {
+        state: u32,
+        value: u32,
+    },
+    Invoke {
+        call: u32,
+    },
+    Procedure {
+        function: u32,
+        arguments: Box<[u32]>,
+    },
 }
 
 #[derive(Deserialize)]

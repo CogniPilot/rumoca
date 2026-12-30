@@ -189,7 +189,8 @@ fn collapse_index_when_equations(
                     collapse_index_when_equations(else_branch, known_flat_vars);
                 }
             }
-            rumoca_ir_flat::WhenEquation::FunctionCallOutputs { function, .. } => {
+            rumoca_ir_flat::WhenEquation::Invoke { function, .. }
+            | flat::WhenEquation::FunctionCallOutputs { function, .. } => {
                 collapse_index_expr(function, known_flat_vars);
             }
             rumoca_ir_flat::WhenEquation::Terminate { message, .. } => {

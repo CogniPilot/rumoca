@@ -244,6 +244,9 @@ fn redirect_when_equations(
                     redirect_when_equations(else_branch, outer_to_inner);
                 }
             }
+            flat::WhenEquation::Invoke { function, .. } => {
+                redirect_flat_expr(function, outer_to_inner);
+            }
             flat::WhenEquation::FunctionCallOutputs {
                 outputs, function, ..
             } => {

@@ -443,7 +443,8 @@ fn canonicalize_when_equations(
                     canonicalize_when_equations(else_branch, enum_literals, variable_names);
                 }
             }
-            flat::WhenEquation::FunctionCallOutputs { function, .. } => {
+            flat::WhenEquation::Invoke { function, .. }
+            | flat::WhenEquation::FunctionCallOutputs { function, .. } => {
                 canonicalize_expr(function, enum_literals, variable_names);
             }
         }

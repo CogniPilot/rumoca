@@ -188,7 +188,8 @@ fn audit_when_equations(audit: &mut ReferenceAudit, equations: &[flat::WhenEquat
                     audit_when_equations(audit, equations);
                 }
             }
-            flat::WhenEquation::FunctionCallOutputs { function, .. } => {
+            flat::WhenEquation::Invoke { function, .. }
+            | flat::WhenEquation::FunctionCallOutputs { function, .. } => {
                 audit.expression(function);
             }
         }

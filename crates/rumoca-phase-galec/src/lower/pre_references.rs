@@ -134,6 +134,12 @@ fn collect_event_action_pre<'dae>(
             dae::EventActionOperation::Warning { .. } => None,
             dae::EventActionOperation::Terminate { message } => Some(message),
             dae::EventActionOperation::Print { message } => Some(message),
+            dae::EventActionOperation::Procedure { arguments, .. } => {
+                for argument in arguments.iter() {
+                    collect_pre(view, argument, seen, ids)?;
+                }
+                None
+            }
             dae::EventActionOperation::Invoke { call } => Some(call),
         };
         if let Some(value) = value {

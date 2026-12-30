@@ -520,6 +520,20 @@ impl Storage {
         Ok((variable.value_type, variable.variability))
     }
 
+    pub(crate) fn expect_procedure<'dae>(
+        &self,
+        function: FunctionId<'dae>,
+        arguments: &[ExprId<'dae>],
+        provenance: DaeProvenance,
+    ) -> Result<(), DaeConstructionError> {
+        expect_complete_function(self, function, provenance)?;
+        let results = self.checked_call_results(function, arguments, provenance)?;
+        if !results.is_empty() {
+            return Err(invalid_arity(0, results.len(), provenance));
+        }
+        Ok(())
+    }
+
     pub(crate) fn function_signature<'dae>(
         &self,
         function: FunctionId<'dae>,

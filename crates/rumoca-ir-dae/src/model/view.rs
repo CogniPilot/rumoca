@@ -91,7 +91,7 @@ macro_rules! view_getters {
 
 macro_rules! raw_id_slice_view {
     ($view:ident => $id:ident) => {
-        #[derive(Clone, Copy)]
+        #[derive(Debug, Clone, Copy)]
         pub struct $view<'dae> {
             raw: &'dae [u32],
             marker: PhantomData<&'dae mut &'dae ()>,

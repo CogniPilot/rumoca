@@ -1603,6 +1603,17 @@ fn reconstruct_events<'dae>(
                 mapped(&ids.expressions, call, "expression", action.provenance)?,
                 action.provenance,
             ),
+            EventActionKindWire::Procedure {
+                function,
+                ref arguments,
+            } => {
+                let function = mapped(&ids.functions, function, "function", action.provenance)?;
+                let arguments = arguments
+                    .iter()
+                    .map(|&raw| mapped_expression(ids, raw, action.provenance))
+                    .collect::<Result<Vec<_>, _>>()?;
+                events.procedure(trigger, guard, function, &arguments, action.provenance)
+            }
             EventActionKindWire::Reinitialize { state, value } => {
                 let state = mapped(&ids.variables, state, "variable", action.provenance)?;
                 events.reinitialize(

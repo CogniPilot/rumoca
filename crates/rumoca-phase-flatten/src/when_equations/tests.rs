@@ -1,7 +1,7 @@
 use super::{
     collect_when_eq_targets, flatten_when_blocks, flatten_when_body_equation,
     flatten_when_for_equation, flatten_when_function_call, flatten_when_if_equation,
-    is_known_streams_side_effect_call, validate_when_equation_definitions,
+    validate_when_equation_definitions,
 };
 use crate::errors::FlattenError;
 use rumoca_ir_ast as ast;
@@ -749,29 +749,41 @@ fn nested_when_if_distinguishes_absent_from_explicit_empty_else() {
 }
 
 #[test]
-fn streams_error_in_when_fails_instead_of_disappearing() {
+fn when_calls_retain_arguments_and_span_without_selecting_a_builtin_by_name() {
     let ctx = crate::Context::default();
     let span = test_span();
-    let error = flatten_when_function_call(
-        &ctx,
-        &comp_ref("Modelica.Utilities.Streams.error"),
-        &[int_expr(1)],
-        &ast::QualifiedName::new(),
-        span,
-        &ctx.current_imports,
-        None,
-    )
-    .expect_err("unrepresented Streams.error must never become an empty branch");
-
-    let FlattenError::UnsupportedEquation {
-        description,
-        span: found,
-    } = error
-    else {
-        panic!("Streams.error must report a source-owned unsupported equation");
-    };
-    assert_eq!(found, span);
-    assert!(description.contains("typed checked event-call owner"));
+    for name in [
+        "Modelica.Utilities.Streams.error",
+        "Streams.print",
+        "Other.Streams.close",
+        "Other.report",
+    ] {
+        let call = flatten_when_function_call(
+            &ctx,
+            &comp_ref(name),
+            &[int_expr(1)],
+            &ast::QualifiedName::new(),
+            span,
+            &ctx.current_imports,
+            None,
+        )
+        .unwrap()
+        .expect("the call must survive flattening");
+        let flat::WhenEquation::Invoke {
+            function:
+                rumoca_core::Expression::FunctionCall {
+                    name: callee, args, ..
+                },
+            span: found,
+            ..
+        } = call
+        else {
+            panic!("lost the function call")
+        };
+        assert_eq!(callee.as_str(), name);
+        assert_eq!(args.len(), 1);
+        assert_eq!(found, span);
+    }
 }
 
 #[test]
@@ -804,25 +816,6 @@ fn assignment_target_error_uses_invalid_lhs_span() {
         ),
         "invalid LHS diagnostic should use the LHS source span: {err:?}"
     );
-}
-
-#[test]
-fn streams_side_effect_matching_uses_structured_parts() {
-    assert!(is_known_streams_side_effect_call(&comp_ref(
-        "Streams.print"
-    )));
-    assert!(is_known_streams_side_effect_call(&comp_ref(
-        "Modelica.Utilities.Streams.close"
-    )));
-    assert!(is_known_streams_side_effect_call(&comp_ref(
-        "Modelica.Utilities.Streams.error"
-    )));
-    assert!(!is_known_streams_side_effect_call(&comp_ref(
-        "Modelica.Utilities.FakeStreams.print"
-    )));
-    assert!(!is_known_streams_side_effect_call(&comp_ref(
-        "Modelica.Utilities.Streams.myprint"
-    )));
 }
 
 #[test]
@@ -979,14 +972,26 @@ fn only_an_inactive_structural_integer_guard_can_remove_a_when_call() {
         flat::StructuralParameterUse::BranchSelection
     );
     assert_eq!(selection.references, [vec!["part.p", "p"]]);
+    let (active, _) = run("integer", 0.5, true).unwrap();
+    assert!(matches!(
+        active.as_slice(),
+        [flat::WhenEquation::Invoke { .. }]
+    ));
     for result in [
-        run("integer", 0.5, true),
         run("integer", -0.5, false),
         run("integer", -1.0e30, true),
         run("other.integer", -0.5, true),
     ] {
-        let error = result.expect_err("the call remains reachable");
-        assert!(error.to_string().contains("print()"), "{error}");
+        let (body, _) = result.expect("the call remains reachable");
+        let [flat::WhenEquation::Conditional { branches, .. }] = body.as_slice() else {
+            panic!("the unresolved guard must survive flattening");
+        };
+        assert!(matches!(
+            branches[0].1.as_slice(),
+            [flat::WhenEquation::Invoke {
+                function: rumoca_core::Expression::FunctionCall {name,..}, ..
+            }] if name.as_str() == "print"
+        ));
     }
 }
 

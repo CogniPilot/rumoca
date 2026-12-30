@@ -269,26 +269,29 @@ pub(super) fn lower_algorithm_function_call<'dae>(
     call: AlgorithmFunctionCall<'_>,
 ) -> Result<Vec<(VarName, dae::ExprId<'dae>)>, dae::DaeConstructionError> {
     let guard = statement_guard(construction, context)?;
+    let arguments = call
+        .arguments
+        .iter()
+        .map(|argument| lower_algorithm_expression(construction, context, argument))
+        .collect::<Result<Vec<_>, _>>()?;
+    if matches!(call.plan, ModelEventFunctionCallPlan::Invoke) {
+        model_events::lower_event_invocation(
+            construction,
+            context.functions,
+            guard,
+            (call.component, call.arguments),
+            arguments,
+            call.span,
+        )?;
+        return Ok(Vec::new());
+    }
     let function = context.functions.select(
         call.component,
         call.arguments,
         context.functions.shapes.model_values(),
         call.span,
     )?;
-    let arguments = call
-        .arguments
-        .iter()
-        .map(|argument| lower_algorithm_expression(construction, context, argument))
-        .collect::<Result<Vec<_>, _>>()?;
     let provenance = dae::DaeProvenance::source(call.span)?;
-    if matches!(call.plan, ModelEventFunctionCallPlan::Invoke) {
-        let occurrence = construction
-            .expressions(|expressions| expressions.at(provenance).call(function, 0, arguments))?;
-        construction.events(|events| {
-            events.invoke(guard.trigger, guard.condition, occurrence, provenance)
-        })?;
-        return Ok(Vec::new());
-    }
     let mut updates = Vec::new();
     let selected = call
         .plan

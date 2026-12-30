@@ -84,6 +84,9 @@ pub(super) trait ModelExpressionOwnerVisitor: FallibleStatementVisitor {
             | flat::WhenEquation::AssignElement { value, .. }
             | flat::WhenEquation::Reinit { value, .. }
             | flat::WhenEquation::Terminate { message: value, .. }
+            | flat::WhenEquation::Invoke {
+                function: value, ..
+            }
             | flat::WhenEquation::FunctionCallOutputs {
                 function: value, ..
             } => self.visit_expression(value),

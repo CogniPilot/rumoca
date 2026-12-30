@@ -12,16 +12,9 @@ use rumoca_ir_dae as dae;
 
 use super::declarations::RebuiltDomain;
 use super::event_owners::{define_conditions, rebuild_events, rebuild_relations, rebuild_roots};
+use super::expressions::{RebuiltBaseIdentities, RebuiltIdentities};
 use super::runtime_quotients::RuntimeQuotientReplayPlan;
-use super::temporal::RebuiltClock;
 use super::variables::{ReservedVariable, TargetVariable};
-
-pub(super) struct RebuiltOwnerIdentities<'borrow, 'target> {
-    pub(super) variables: &'borrow [ReservedVariable<'target>],
-    pub(super) domains: &'borrow [RebuiltDomain<'target>],
-    pub(super) conditions: &'borrow [dae::ConditionId<'target>],
-    pub(super) clocks: &'borrow [RebuiltClock<'target>],
-}
 
 pub(super) struct EquationReplacement<'target> {
     pub(super) owner_ordinal: usize,
@@ -34,63 +27,52 @@ pub(super) fn rebuild_semantic_owners<'target>(
     source: dae::DaeView<'_>,
     target: &mut dae::DaeConstruction<'target>,
     expressions: &[dae::ExprId<'target>],
-    identities: RebuiltOwnerIdentities<'_, 'target>,
+    identities: RebuiltIdentities<'_, 'target>,
     replacements: &[EquationReplacement<'target>],
     quotients: &mut RuntimeQuotientReplayPlan<'target>,
 ) -> Result<(), dae::DaeConstructionError> {
-    rebuild_equations(
-        source,
-        target,
-        expressions,
-        identities.domains,
-        replacements,
-    )?;
-    rebuild_initial_discrete_values(source, target, expressions, identities.variables)?;
-    rebuild_initial_parameter_values(source, target, expressions, identities.variables)?;
+    let base = identities.base;
+    rebuild_equations(source, target, expressions, base.domains, replacements)?;
+    rebuild_initial_discrete_values(source, target, expressions, base.variables)?;
+    rebuild_initial_parameter_values(source, target, expressions, base.variables)?;
     let relations = rebuild_relations(source, target, expressions, quotients)?;
     define_conditions(
         source,
         target,
         expressions,
-        identities.conditions,
+        base.conditions,
         &relations,
-        identities.clocks,
+        base.clocks,
         quotients,
     )?;
-    rebuild_discrete_equations(source, target, expressions, identities.conditions)?;
+    rebuild_discrete_equations(source, target, expressions, base.conditions)?;
     rebuild_roots(
         source,
         target,
         expressions,
-        identities.domains,
-        identities.conditions,
+        base.domains,
+        base.conditions,
         &relations,
         quotients,
     )?;
     quotients.finish(target)?;
-    rebuild_events(
-        source,
-        target,
-        expressions,
-        identities.variables,
-        identities.conditions,
-    )?;
+    rebuild_events(source, target, expressions, identities)?;
     rebuild_discrete_value_owners(
         source,
         target,
         expressions,
-        identities.variables,
-        identities.conditions,
-        identities.domains,
+        base.variables,
+        base.conditions,
+        base.domains,
     )?;
-    rebuild_model_event_transactions(source, target, expressions, &identities)
+    rebuild_model_event_transactions(source, target, expressions, &base)
 }
 
 fn rebuild_model_event_transactions<'target>(
     source: dae::DaeView<'_>,
     target: &mut dae::DaeConstruction<'target>,
     expressions: &[dae::ExprId<'target>],
-    identities: &RebuiltOwnerIdentities<'_, 'target>,
+    identities: &RebuiltBaseIdentities<'_, 'target>,
 ) -> Result<(), dae::DaeConstructionError> {
     let map_target = |target: dae::ModelEventTarget<'_>| match identities.variables
         [target.variable() as usize]

@@ -123,7 +123,8 @@ fn collect_when_previous_operands(
                     collect_when_previous_operands(equations, discrete);
                 }
             }
-            flat::WhenEquation::FunctionCallOutputs { function, .. } => {
+            flat::WhenEquation::Invoke { function, .. }
+            | flat::WhenEquation::FunctionCallOutputs { function, .. } => {
                 collect_previous_operand_names(function, discrete);
             }
         }

@@ -182,7 +182,8 @@ fn attach_when_equation_reference_scopes(
             }
             Ok(())
         }
-        WhenEquation::FunctionCallOutputs { function, .. } => {
+        WhenEquation::Invoke { function, .. }
+        | WhenEquation::FunctionCallOutputs { function, .. } => {
             attach_reference_scope(function, instance_scope)
         }
     }

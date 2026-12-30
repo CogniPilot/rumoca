@@ -2,7 +2,7 @@
 //!
 //! This module handles flattening of when-equations per MLS §8.3.5.
 //! When-equations are used for discrete event handling and can contain:
-//! - Simple assignments
+//! - Assignments and empty call equations
 //! - reinit() statements
 //! - assert() and terminate() statements
 //! - if-equations (conditional assignments)
@@ -94,7 +94,7 @@ fn flatten_when_block(
 /// Flatten an equation inside a when-clause body.
 ///
 /// MLS §8.3.5 restricts what can appear in when-equations:
-/// - Simple assignments: `v = expr`
+/// - Assignments and empty call equations
 /// - reinit() statements (handled specially)
 /// - assert() statements
 /// - terminate() statements
@@ -375,6 +375,7 @@ fn collect_when_eq_targets(eqs: &[flat::WhenEquation]) -> BTreeSet<rumoca_core::
             }
             flat::WhenEquation::AssignElement { .. }
             | flat::WhenEquation::Assert { .. }
+            | flat::WhenEquation::Invoke { .. }
             | flat::WhenEquation::Terminate { .. } => {}
         }
     }
@@ -428,6 +429,7 @@ fn summarize_when_definitions(
             }
             flat::WhenEquation::AssignElement { .. }
             | flat::WhenEquation::Assert { .. }
+            | flat::WhenEquation::Invoke { .. }
             | flat::WhenEquation::Terminate { .. } => {}
         }
     }
@@ -608,7 +610,7 @@ fn flatten_when_simple_equation(
     }
 }
 
-/// Flatten a function call in a when-clause (reinit, assert, terminate).
+/// Qualify a call equation under the current imports and event activation.
 fn flatten_when_function_call(
     ctx: &Context,
     comp: &ast::ComponentReference,
@@ -622,65 +624,29 @@ fn flatten_when_function_call(
         FlattenError::unsupported_equation("invalid function call in when-equation", span)
     })?;
 
-    let func_name = &first_part.ident.text;
-
-    // Build full qualified name for checking qualified side-effect functions
-    let full_name: String = comp
-        .parts
-        .iter()
-        .map(|p| p.ident.text.to_string())
-        .collect::<Vec<_>>()
-        .join(".");
-    // Check for known functions (by first part or full qualified name)
-    match &**func_name {
-        "reinit" => flatten_reinit_call(ctx, args, prefix, span, imports, def_map),
-        "assert" => flatten_assert_call(ctx, args, prefix, span, imports, def_map),
-        "terminate" => flatten_terminate_call(ctx, args, prefix, span, imports, def_map),
-        "print" => Err(FlattenError::unsupported_equation(
-            "print() in a when-equation requires a typed checked event-call owner",
-            span,
-        )),
-        "Streams" | "Modelica" => {
-            if is_known_streams_side_effect_call(comp) {
-                Err(FlattenError::unsupported_equation(
-                    format!(
-                        "{full_name}() in a when-equation requires a typed checked event-call owner"
-                    ),
-                    span,
-                ))
-            } else {
-                Err(FlattenError::unsupported_equation(
-                    format!("unsupported function '{}' in when-equation", full_name),
-                    span,
-                ))
+    if comp.parts.len() == 1 {
+        match first_part.ident.text.as_ref() {
+            "reinit" => return flatten_reinit_call(ctx, args, prefix, span, imports, def_map),
+            "assert" => return flatten_assert_call(ctx, args, prefix, span, imports, def_map),
+            "terminate" => {
+                return flatten_terminate_call(ctx, args, prefix, span, imports, def_map);
             }
+            _ => {}
         }
-        _ => Err(FlattenError::unsupported_equation(
-            format!("unsupported function '{}' in when-equation", func_name),
-            span,
-        )),
     }
-}
-
-fn is_known_streams_side_effect_call(comp: &ast::ComponentReference) -> bool {
-    let first = comp
-        .parts
-        .first()
-        .map(|part| part.ident.text.as_ref())
-        .unwrap_or("");
-    let has_streams_segment = comp
-        .parts
-        .iter()
-        .any(|part| part.ident.text.as_ref() == "Streams");
-    let is_streams_scope = first == "Streams" || (first == "Modelica" && has_streams_segment);
-    if !is_streams_scope {
-        return false;
-    }
-
-    matches!(
-        comp.parts.last().map(|part| part.ident.text.as_ref()),
-        Some("print" | "close" | "error")
-    )
+    let call = ast::Expression::FunctionCall {
+        comp: comp.clone(),
+        args: args.to_vec(),
+        is_partial_application: false,
+        span,
+    };
+    let function =
+        qualify_expression_imports_with_def_map_ctx(&call, prefix, imports, def_map, ctx, None)?;
+    Ok(Some(flat::WhenEquation::Invoke {
+        function,
+        span,
+        origin: "when equation function call".into(),
+    }))
 }
 
 /// Flatten a for-equation inside a when-clause.

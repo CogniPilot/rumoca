@@ -1312,6 +1312,7 @@ fn collect_when_equation_targets(equations: &[flat::WhenEquation], targets: &mut
             }
             flat::WhenEquation::Reinit { .. }
             | flat::WhenEquation::Assert { .. }
+            | flat::WhenEquation::Invoke { .. }
             | flat::WhenEquation::Terminate { .. } => {}
         }
     }

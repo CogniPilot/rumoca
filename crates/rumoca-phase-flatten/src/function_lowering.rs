@@ -1138,7 +1138,8 @@ fn decompose_record_calls_in_when_equations(
                     )?;
                 }
             }
-            flat::WhenEquation::FunctionCallOutputs { function, .. } => {
+            flat::WhenEquation::Invoke { function, .. }
+            | flat::WhenEquation::FunctionCallOutputs { function, .. } => {
                 decompose_record_call_args_in_expr(function, decomposition_map, None)?;
             }
         }

@@ -1135,6 +1135,14 @@ fn project_event_action(operation: dae::EventActionOperation<'_>) -> Value {
             "kind": "print",
             "message": message.index(),
         }),
+        dae::EventActionOperation::Procedure {
+            function,
+            arguments,
+        } => json!({
+            "kind": "procedure",
+            "function": function.index(),
+            "arguments": expression_ids(arguments),
+        }),
         dae::EventActionOperation::Invoke { call } => json!({
             "kind": "invoke",
             "call": call.index(),

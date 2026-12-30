@@ -1536,6 +1536,13 @@ fn lower_event_actions<'dae>(
                     action_conditions,
                 )?;
             }
+            dae::EventActionOperation::Procedure { function, .. } => {
+                let span = action.provenance().span();
+                return Err(
+                    crate::CallLoweringError::unsupported_procedure(view, function, span)
+                        .into_lower_error(span),
+                );
+            }
             dae::EventActionOperation::Invoke { call } => {
                 let clock = condition_clock_owner(view, action.guard());
                 let memory =

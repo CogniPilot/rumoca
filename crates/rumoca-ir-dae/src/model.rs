@@ -214,7 +214,8 @@ pub(crate) use construction_checks::{
 /// 65 appends a when action for a call whose results are discarded.
 /// 66 retains the canonical enumeration declaration of an external return.
 /// 67 retains ordered procedure statements inside function bodies.
-pub const DAE_SCHEMA_VERSION: u16 = 67;
+/// 68 preserves event calls of functions declaring no results.
+pub const DAE_SCHEMA_VERSION: u16 = 68;
 
 pub use domains::Domains;
 pub(crate) use domains::insert_domain;
@@ -1710,13 +1711,8 @@ impl<'dae> Functions<'_, 'dae> {
                 span: provenance.span(),
             });
         }
-        expect_complete_function(self.storage, function, provenance)?;
-        let results = self
-            .storage
-            .checked_call_results(function, arguments, provenance)?;
-        if !results.is_empty() {
-            return Err(invalid_arity(0, results.len(), provenance));
-        }
+        self.storage
+            .expect_procedure(function, arguments, provenance)?;
         for &argument in arguments {
             expect_function_body_expression(self.storage, body, argument, provenance)?;
             validate_function_value_reads(self.storage, body, argument, provenance)?;

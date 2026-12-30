@@ -14,6 +14,7 @@ mod runtime_record_fields;
 mod shape_integer;
 mod specialization_key;
 mod specialization_schedule;
+mod statement_calls;
 #[cfg(test)]
 mod tests;
 mod tuple_extents;
@@ -42,6 +43,7 @@ use runtime_record_fields::call_result_shape;
 pub(super) use runtime_record_fields::{FunctionValueShape, whole_value_reference};
 pub(super) use shape_integer::evaluate_shape_integer;
 pub(in crate::construction) use specialization_key::{KeyedArgumentReads, non_evaluable_parameter};
+pub(super) use statement_calls::{event_callee, is_procedure, when_call_parts};
 pub(super) use tuple_extents::TupleExtentCheck;
 use value_relevance::ValueReadInputs;
 pub(super) use value_relevance::{
@@ -1112,24 +1114,6 @@ struct DiscoveryCheckpoint {
     keyed_argument_reads: usize,
 }
 
-/// A statement can discard a value only when its resolved function declares
-/// one. Resultless procedures and predefined operators have separate owners.
-pub(super) fn has_call_result(flat: &flat::Model, callee: &rumoca_core::Reference) -> bool {
-    callee
-        .resolved_function()
-        .and_then(|reference| flat.get_function_instance(reference.instance_id))
-        .is_some_and(|function| !function.outputs.is_empty())
-}
-
-/// Pure checking functions are replayed by their assertion owner. Only a
-/// resolved procedure with no results can occupy an ordered effect statement.
-pub(super) fn is_procedure(flat: &flat::Model, callee: &rumoca_core::Reference) -> bool {
-    callee
-        .resolved_function()
-        .and_then(|reference| flat.get_function_instance(reference.instance_id))
-        .is_some_and(|f| f.outputs.is_empty() && !f.is_constructor && !f.body_is_pure())
-}
-
 struct ShapeAnalyzer<'flat> {
     flat: &'flat flat::Model,
     analysis: FunctionShapeAnalysis,
@@ -1582,33 +1566,7 @@ impl ShapeAnalyzer<'_> {
                 args,
                 outputs,
                 span,
-            } => {
-                let inputs = args
-                    .iter()
-                    .map(|argument| self.discover_value_shape(argument, values))
-                    .collect::<Result<Vec<_>, _>>()?;
-                // Both an event discarding its results and an ordered procedure
-                // inside a function need an exact callee specialization.
-                let procedure = outputs.is_empty()
-                    && !self.active_specializations.is_empty()
-                    && is_procedure(self.flat, comp);
-                let discarded = in_when && has_call_result(self.flat, comp);
-                if !procedure && !discarded && outputs.iter().all(Option::is_none) {
-                    return Ok(());
-                }
-                let function = comp.var_name().clone();
-                let input_values = self.keyed_input_values(&function, args, values, *span);
-                let (_, prefix) =
-                    self.certify_regular_call(comp, function, inputs, input_values, *span)?;
-                if procedure && !prefix.is_empty() {
-                    return Err(ToDaeError::unsupported_flat(
-                        "function call statement",
-                        "an implicitly vectorized procedure needs ordered iteration",
-                        *span,
-                    ));
-                }
-                Ok(())
-            }
+            } => self.discover_statement_call(comp, args, *span, values, outputs, in_when),
             rumoca_core::Statement::Reinit {
                 variable, value, ..
             } => {
@@ -1707,6 +1665,10 @@ impl ShapeAnalyzer<'_> {
                     self.discover_when_equations(else_branch, values)?;
                 }
                 Ok(())
+            }
+            flat::WhenEquation::Invoke { function, span, .. } => {
+                let (name, args) = when_call_parts(function, *span)?;
+                self.discover_statement_call(name, args, *span, values, &[], true)
             }
             flat::WhenEquation::FunctionCallOutputs { function, .. } => {
                 self.discover_calls(function, values)

@@ -63,15 +63,30 @@ valid LOC reductions.
 
 | Trigger | Threshold | Acknowledged ceiling | Reduction owner |
 |---|---|---|---|
-| `dae-core-loc` | 11,000 | 23,250 | Retain checked conditional/tensor/loop-region, selected coordinate ownership, initialization parameter identity and I/O interface evidence. The `rumoca-ir-dae::model::external_functions` owner can consolidate native and MAT argument role and value-type lookup while preserving their separate extent checks. Retire downstream recovery during Solve Algorithm Block cutover. |
+| `dae-core-loc` | 11,000 | 23,500 | Retain checked conditional/tensor/loop-region, selected coordinate ownership, initialization parameter identity and I/O interface evidence. The `rumoca-ir-dae::model::external_functions` owner can consolidate native and MAT argument role and value-type lookup while preserving their separate extent checks. Retire downstream recovery during Solve Algorithm Block cutover. |
 | `dae-wire-loc` | 3,250 | 6,750 | Operation-shaped replay; consolidate correlation replay after construction coverage lands |
-| `dae-total-loc` | 14,250 | 30,000 | Both items above. The total follows their sum |
+| `dae-total-loc` | 14,250 | 30,250 | Both items above. The total follows their sum |
 
 **Why:** the triggers were unenforced and all three were exceeded in silence.
 The gate makes exceedance loud without blocking a landing: any measured value is
 legal once its ledger row records it, and only crossing a 250-line step forces
 the row to be rewritten. Measured, checked, and stated as an acceptance contract
 in `crates/rumoca/tests/suite_gates/dae_loc_trigger_test.rs`.
+
+**2026-12-30 event procedure review**
+
+Relative to `456ad0045`, core grew by 84 lines to 23,290 and wire by
+29 to 6,719. The total of 30,009 crosses a rounding step along with
+core. The wire ceiling stays at 6,750.
+
+`events` retains the function and ordered arguments of each procedure
+under its own trigger and guard. Calls with return values keep their
+original expression owner. Both forms share the activation check.
+Messages and warnings share the scalar operand check. The procedure
+signature check in `model::storage` serves event and function bodies,
+which check their respective argument scopes. The view borrows the
+argument list. Wire v68 remaps the identities and replays the checked
+constructor. No new host operation is authorized.
 
 **2026-12-30 procedure statement review**
 

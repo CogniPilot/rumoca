@@ -219,6 +219,7 @@ fn collect_when_targets(
             }
             flat::WhenEquation::Reinit { .. }
             | flat::WhenEquation::Assert { .. }
+            | flat::WhenEquation::Invoke { .. }
             | flat::WhenEquation::Terminate { .. } => {}
         }
     }
@@ -407,6 +408,7 @@ fn own_clocked_targets<'dae>(
             }
             flat::WhenEquation::Reinit { .. }
             | flat::WhenEquation::Assert { .. }
+            | flat::WhenEquation::Invoke { .. }
             | flat::WhenEquation::Terminate { .. } => {}
             flat::WhenEquation::FunctionCallOutputs {
                 outputs: receivers,
@@ -557,6 +559,9 @@ impl<'shape, 'dae> WhenLowering<'_, '_, 'shape, 'dae> {
                 else_branch.as_deref(),
                 equation.span(),
             ),
+            flat::WhenEquation::Invoke { function, span, .. } => {
+                self.lower_invocation(guard, function, *span)
+            }
             flat::WhenEquation::FunctionCallOutputs {
                 function,
                 outputs,
@@ -737,6 +742,38 @@ impl<'shape, 'dae> WhenLowering<'_, '_, 'shape, 'dae> {
         }
     }
 
+    fn lower_invocation(
+        &mut self,
+        guard: EventGuard<'dae>,
+        function: &Expression,
+        span: Span,
+    ) -> Result<(), dae::DaeConstructionError> {
+        let Expression::FunctionCall { name, args, .. } = function else {
+            unreachable!("analysis certified an event function call")
+        };
+        if let Some(message) = terminal_print::terminal_print_message(self.request.flat, name, args)
+        {
+            let message = self.lower_body_value(guard, message)?;
+            let provenance = dae::DaeProvenance::source(span)?;
+            self.construction.events(|events| {
+                events.print(guard.trigger, guard.condition, message, provenance)
+            })?;
+            return Ok(());
+        }
+        let arguments = args
+            .iter()
+            .map(|arg| self.lower_body_value(guard, arg))
+            .collect::<Result<Vec<_>, _>>()?;
+        lower_event_invocation(
+            self.construction,
+            self.request.functions,
+            guard,
+            (name, args),
+            arguments,
+            span,
+        )
+    }
+
     /// MLS §8.3.5 `(a, b) = f(x)` in a when body.
     ///
     /// The call is one canonical DAE call whose selected results are
@@ -910,6 +947,42 @@ impl<'shape, 'dae> WhenLowering<'_, '_, 'shape, 'dae> {
         })?;
         Ok(())
     }
+}
+
+/// An empty call may discard returned values or have no declared results.
+/// In both cases the original call belongs to the current event activation.
+pub(super) fn lower_event_invocation<'dae>(
+    construction: &mut dae::DaeConstruction<'dae>,
+    functions: &FunctionRegistry<'_, 'dae>,
+    guard: EventGuard<'dae>,
+    (name, args): (&rumoca_core::Reference, &[Expression]),
+    arguments: Vec<dae::ExprId<'dae>>,
+    span: Span,
+) -> Result<(), dae::DaeConstructionError> {
+    let (key, function) =
+        functions.select_with_key(name, args, functions.shapes.model_values(), span)?;
+    let certificate = functions
+        .shapes
+        .certificate(&key)
+        .expect("the selected specialization is certified");
+    let provenance = dae::DaeProvenance::source(span)?;
+    if certificate.results.is_empty() {
+        construction.events(|events| {
+            events.procedure(
+                guard.trigger,
+                guard.condition,
+                function,
+                &arguments,
+                provenance,
+            )
+        })?;
+    } else {
+        let call = construction
+            .expressions(|expressions| expressions.at(provenance).call(function, 0, arguments))?;
+        construction
+            .events(|events| events.invoke(guard.trigger, guard.condition, call, provenance))?;
+    }
+    Ok(())
 }
 
 pub(super) fn lower_when_assignment<'dae>(

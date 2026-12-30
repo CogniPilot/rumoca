@@ -177,6 +177,12 @@ fn analyze_when_function_call_equations(
 ) -> Result<(), ToDaeError> {
     for equation in equations {
         match equation {
+            flat::WhenEquation::Invoke { function, span, .. } => {
+                let (name, args) = function_shapes::when_call_parts(function, *span)?;
+                if terminal_print_message(context.flat, name, args).is_none() {
+                    analyze_event_function_call(context, name, args, &[], *span)?;
+                }
+            }
             flat::WhenEquation::FunctionCallOutputs {
                 outputs,
                 function,

@@ -862,6 +862,7 @@ fn collect_when_owner_group(
         }
         flat::WhenEquation::Reinit { .. }
         | flat::WhenEquation::Assert { .. }
+        | flat::WhenEquation::Invoke { .. }
         | flat::WhenEquation::Terminate { .. } => {}
         flat::WhenEquation::Assign { .. } => return Ok(false),
     }
@@ -1629,6 +1630,7 @@ fn validate_when_equation_targets(
             }
             flat::WhenEquation::Reinit { .. }
             | flat::WhenEquation::Assert { .. }
+            | flat::WhenEquation::Invoke { .. }
             | flat::WhenEquation::Terminate { .. } => {}
         }
     }
@@ -1772,6 +1774,7 @@ fn collect_when_equation_target_dependencies(
             | flat::WhenEquation::AssignElement { .. }
             | flat::WhenEquation::Reinit { .. }
             | flat::WhenEquation::Assert { .. }
+            | flat::WhenEquation::Invoke { .. }
             | flat::WhenEquation::Terminate { .. } => None,
         };
         first_action = first_action.or(action);
