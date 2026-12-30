@@ -32,8 +32,10 @@ use crate::numerics::continuation;
 /// validates the model against.
 ///
 /// Start with the simplified equations so a feasible homotopy still selects
-/// its intended root. If that endpoint cannot be projected, a certified
-/// equilibrium also admits continuation in the actual dynamics' pseudo-time.
+/// its intended root. If a dependent residual is undefined there, no point
+/// has been accepted yet. Solve the actual system from the original seeds
+/// (MLS 3.7 §3.7.4.2). A certified equilibrium also admits continuation in
+/// the actual dynamics' pseudo-time when the simplified projection stalls.
 /// The seed value of `p[λ]` has no bearing on this choice.
 pub(super) fn project_initial_variables_with_homotopy<M, F>(
     system: super::InitialHomotopySystem<'_, M>,
@@ -94,13 +96,14 @@ where
         if matches!(&source, RuntimeSolveError::CompiledExecution { .. }) {
             return Err(source);
         }
-        if let RuntimeSolveError::ProjectionNotConverged { .. } = &source
-            && let Some(steady) = model.steady_state_projection()
+        let steady = model.steady_state_projection();
+        if let RuntimeSolveError::ProjectionNotConverged { non_finite, .. } = &source
+            && (*non_finite || steady.is_some())
         {
-            tracing::debug!(target: "rumoca_solver::projection", %source,
-                "simplified endpoint rejected, continuing in actual pseudo-time");
+            tracing::debug!(target: "rumoca_solver::projection", %source, pseudo_time = steady.is_some(),
+                "simplified endpoint rejected, solving the actual system from the initial values");
             p[lambda_index] = 1.0;
-            return solve_at_lambda(y, p, Some(steady)).inspect_err(|_| {
+            return solve_at_lambda(y, p, steady).inspect_err(|_| {
                 y.copy_from_slice(&original_y);
                 p.copy_from_slice(&original_p);
             });
@@ -200,6 +203,7 @@ mod tests {
 
     struct StepLimitedModel {
         plan: solve::AlgebraicProjectionPlan,
+        max_step: f64,
         accepted_lambda: Cell<f64>,
         attempted_lambdas: RefCell<Vec<f64>>,
     }
@@ -216,6 +220,7 @@ mod tests {
                     }])
                     .into(),
                 },
+                max_step: 0.2,
                 accepted_lambda: Cell::new(0.0),
                 attempted_lambdas: RefCell::new(Vec::new()),
             }
@@ -224,7 +229,7 @@ mod tests {
         fn accept_lambda(&self, p: &[f64]) -> Result<f64, RuntimeSolveError> {
             let lambda = p[0];
             self.attempted_lambdas.borrow_mut().push(lambda);
-            if lambda - self.accepted_lambda.get() > 0.2 {
+            if lambda - self.accepted_lambda.get() > self.max_step {
                 return Err(RuntimeSolveError::solve_ir(
                     "continuation step exceeds model convergence radius".to_string(),
                 ));
@@ -551,6 +556,57 @@ mod tests {
         assert_eq!(accepted, 1.0);
         assert_eq!(p, [1.0]);
         assert!((y[0] - 1.0).abs() <= 1e-10);
+    }
+
+    fn rejected_endpoint_attempts(non_finite: bool) -> (Vec<f64>, String) {
+        let model = StepLimitedModel {
+            max_step: 1.0,
+            ..StepLimitedModel::new()
+        };
+        let mut y = [7.0, -0.0_f64];
+        let mut p = [0.5, -0.0_f64];
+        let entry = (y.map(f64::to_bits), p.map(f64::to_bits));
+        let mut endpoints = Vec::new();
+        let error = project_initial_variables_with_homotopy(
+            super::super::InitialHomotopySystem {
+                model: &model,
+                t: 0.0,
+                plan: &initial_plan(true),
+                homotopy_parameter_index: Some(0),
+                tol: 1e-10,
+                max_iters: 4,
+            },
+            &mut y,
+            &mut p,
+            |y, p| {
+                endpoints.push(p[0]);
+                assert_eq!(y[1].to_bits(), entry.0[1]);
+                assert_eq!(p[1].to_bits(), entry.1[1]);
+                y[1] = 8.0;
+                p[1] = 9.0;
+                if p[0] == 1.0 {
+                    return Err(RuntimeSolveError::solve_ir("actual fault"));
+                }
+                Err(RuntimeSolveError::ProjectionNotConverged {
+                    message: "simplified fault".into(),
+                    non_finite,
+                })
+            },
+        )
+        .unwrap_err();
+        assert_eq!((y.map(f64::to_bits), p.map(f64::to_bits)), entry);
+        (endpoints, error.to_string())
+    }
+
+    #[test]
+    fn only_an_undefined_start_retries_from_the_entry_snapshot() {
+        let (endpoints, error) = rejected_endpoint_attempts(false);
+        assert_eq!(endpoints, [0.0]);
+        assert!(error.contains("simplified fault"), "{error}");
+
+        let (endpoints, error) = rejected_endpoint_attempts(true);
+        assert_eq!(endpoints, [0.0, 1.0]);
+        assert!(error.contains("actual fault"), "{error}");
     }
 
     #[test]

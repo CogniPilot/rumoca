@@ -98,6 +98,40 @@ fn bistable_loop(simplified: &str) -> String {
     BISTABLE_LOOP.replace("SIMPLIFIED", simplified)
 }
 
+// The simplified upstream root is outside the domain of the downstream
+// nonlinear equation. Only the actual equations can establish a solution.
+fn pressure_loop(actual: f64) -> String {
+    format!(
+        r#"model PressureLoop
+  Real p(start = 1);
+  Real z(start = 1);
+equation
+  0 = homotopy(p - ({actual}), p + 2);
+  0 = z + z*z*z - sqrt(p);
+  assert(p > 0, "pressure must be positive");
+end PressureLoop;"#
+    )
+}
+
+#[test]
+fn undefined_simplified_point_still_solves_the_actual_loop()
+-> Result<(), Box<dyn std::error::Error>> {
+    let sim = simulate(&pressure_loop(4.0), "PressureLoop", 0.1)?;
+    assert_close(first(&sim, "p"), 4.0, 1e-6, "actual pressure");
+    assert_close(first(&sim, "z"), 1.0, 1e-6, "settled downstream root");
+    Ok(())
+}
+
+#[test]
+fn undefined_actual_point_still_reports_its_assertion() {
+    let error = simulate(&pressure_loop(-4.0), "PressureLoop", 0.1)
+        .expect_err("the actual equations still require positive pressure");
+    assert!(
+        error.to_string().contains("pressure must be positive"),
+        "{error}"
+    );
+}
+
 #[test]
 fn branch_selection_follows_the_simplified_operand() -> Result<(), Box<dyn std::error::Error>> {
     let sim = simulate(&bistable_loop("-15.0"), "BistableLoop", 0.1)?;
