@@ -24,6 +24,11 @@ const EXAMPLES: &[(&str, &str, Option<DemoLibrary>)] = &[
     ("BouncingBall.mo", "BouncingBall.Comparison", None),
     ("CantileverBuckling.mo", "CantileverBuckling", None),
     ("Circuit.mo", "Circuit.Test", None),
+    (
+        "ContactSensitivity.mo",
+        "ContactSensitivity.Comparison",
+        Some(DemoLibrary::Rumoca),
+    ),
     ("FmiTensorDecay.mo", "FmiTensorDecay", None),
     ("GalecCounter.mo", "GalecCounter", None),
     ("KalmanFilter.mo", "KalmanFilter", Some(DemoLibrary::Rumoca)),
@@ -108,8 +113,8 @@ fn every_tracked_shared_model_demo_compiles_with_its_authored_defaults() {
         actual, expected,
         "new files require explicit demo expectations"
     );
-    assert_eq!(expected.len(), 19);
-    assert_eq!(EXAMPLES.len(), 22);
+    assert_eq!(expected.len(), 20);
+    assert_eq!(EXAMPLES.len(), 23);
     let mut failures = Vec::new();
     for &(_, name, _) in EXAMPLES {
         match compile(name) {
@@ -263,6 +268,74 @@ fn bouncing_ball_sensitivities_follow_all_seven_impacts() {
     let impulse = 1.8 * (1.0 - 0.8_f64.powi(7)) / 0.2;
     let slope = 1.0 + impulse * delta / (w.hypot(delta) + w);
     assert!((value_after(&comparison, "fd_v_v0", 7.0) - slope).abs() < 1e-8);
+}
+
+/// The contact of ContactSensitivity.Comparison, computed independently: a
+/// unit mass touches down after gap/|speed|, then rides the spring and damper
+/// x'' = -k x - b x' from x = 0, x' = speed until the compressive force
+/// k x + b x' vanishes, and flies freely to the 20 ms clock. Returns the
+/// time in contact and the state at release.
+fn contact_release(speed: f64) -> (f64, f64, f64) {
+    let (k, b) = (90000.0_f64, 120.0_f64);
+    let decay = b / 2.0;
+    let frequency = (k - decay * decay).sqrt();
+    let state = |time: f64| {
+        let envelope = speed * (-decay * time).exp();
+        let (sin, cos) = (frequency * time).sin_cos();
+        (
+            envelope * sin / frequency,
+            envelope * (cos - decay / frequency * sin),
+        )
+    };
+    let force = |time: f64| {
+        let (x, v) = state(time);
+        k * x + b * v
+    };
+    // Compressive from touchdown, and positive again within half a period.
+    let (mut low, mut high) = (1e-9, std::f64::consts::PI / frequency);
+    assert!(force(low) < 0.0 && force(high) > 0.0);
+    for _ in 0..200 {
+        let middle = 0.5 * (low + high);
+        if force(middle) < 0.0 {
+            low = middle;
+        } else {
+            high = middle;
+        }
+    }
+    let (x, v) = state(high);
+    (high, x, v)
+}
+
+#[test]
+fn contact_sensitivity_relocates_the_contact_it_differentiates() {
+    let (result, _) = simulate("ContactSensitivity.Comparison", 0.02);
+    let (gap, speed, period) = (0.004_f64, -1.0_f64, 0.020_f64);
+    let touchdown = gap / -speed;
+    let (duration, x, v) = contact_release(speed);
+    let release = touchdown + duration;
+    let close = |name: &str, expected: f64, bound: f64| {
+        let actual = value_after(&result, name, 0.0);
+        assert!(
+            (actual - expected).abs() <= bound,
+            "{name}: {actual}, expected {expected}"
+        );
+    };
+    // The example stops refining release at a force residual of 1e-9,
+    // which the force rate near 5e4 per second turns into about 2e-14 s.
+    close("trace[1]", x + v * (period - release), 1e-12);
+    close("trace[2]", v, 1e-10);
+    close("trace[3]", touchdown, 1e-14);
+    close("trace[4]", release, 1e-12);
+    // A larger gap delays the whole contact by the change over |speed|, so
+    // only the final free flight is shorter, at the release speed.
+    close("fromGap[1]", -v / -speed, 1e-9);
+    close("fromGap[2]", 0.0, 1e-9);
+    close("fdGap[1]", -v / -speed, 1e-7);
+    // The values the guide prints.
+    close("trace[4]", 0.013317848, 5e-10);
+    close("fromGap[1]", -0.571740, 5e-7);
+    close("frozen[1]", -0.938716, 5e-7);
+    close("frozen[2]", -68.6088, 5e-5);
 }
 
 #[test]
