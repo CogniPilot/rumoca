@@ -1,6 +1,6 @@
 //! A wrapper with the MSL 4.1 real FFT interface and independent formal names.
 use rumoca_compile::Session;
-use rumoca_sim::{SimOptions, simulate_dae};
+use rumoca_sim::{SimExecutionPolicy, SimOptions, lower_dae_for_simulation, simulate_dae};
 
 const SOURCE: &str = r##"
 package Signal
@@ -28,7 +28,12 @@ end Signal;
 #[test]
 fn compiled_spectrum_uses_modelica_without_exposing_the_numerics_package() {
     let mut session = Session::default();
-    session.add_document("Signal.mo", SOURCE).unwrap();
+    // Merely making the matrix writer available must not schedule it.
+    session
+        .add_document("Results.mo", include_str!("fixtures/matrix_output.mo"))
+        .unwrap();
+    let source = SOURCE.replace("model M", "model M\n    import Results.logAt;");
+    session.add_document("Signal.mo", &source).unwrap();
     session
         .add_document(
             "user.mo",
@@ -42,14 +47,31 @@ fn compiled_spectrum_uses_modelica_without_exposing_the_numerics_package() {
             .get_document("embedded:/Rumoca/FFT/package.mo")
             .is_none()
     );
-    let result = simulate_dae(
-        &model.dae,
-        &SimOptions {
-            t_end: 0.1,
-            ..Default::default()
-        },
-    )
-    .unwrap();
+    let mut options = SimOptions {
+        t_end: 0.1,
+        ..Default::default()
+    };
+    let lowered = lower_dae_for_simulation(&model.dae, &options).unwrap();
+    assert!(
+        !lowered
+            .problem
+            .events
+            .actions
+            .iter()
+            .any(|action| action.kind.publishes_output())
+    );
+    for policy in [
+        SimExecutionPolicy::Interpreter,
+        SimExecutionPolicy::NativeRequired,
+    ] {
+        options.execution_policy = policy;
+        let result = simulate_dae(&model.dae, &options).unwrap();
+        assert!(result.diagnostics.is_empty());
+        assert_spectrum(&result);
+    }
+}
+
+fn assert_spectrum(result: &rumoca_sim::SimResult) {
     let column = |name: &str| &result.data[result.names.iter().position(|n| n == name).unwrap()];
     assert!(!result.times.is_empty());
     assert!(result.matrix_outputs.is_empty());
@@ -258,8 +280,8 @@ end Capture;
         .unwrap();
     let compiled = session.compile_model("Capture").unwrap();
     for execution_policy in [
-        rumoca_sim::SimExecutionPolicy::Interpreter,
-        rumoca_sim::SimExecutionPolicy::NativeRequired,
+        SimExecutionPolicy::Interpreter,
+        SimExecutionPolicy::NativeRequired,
     ] {
         let mut options = SimOptions {
             t_end: 0.625,

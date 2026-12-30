@@ -3,7 +3,9 @@ package FFT "Fast Fourier transforms of any length in Modelica"
   annotation(Documentation(info = "<html>
 <p>Mixed-radix Stockham transforms written in Modelica, so a model that
 needs a spectrum keeps a Modelica body for it instead of an external C
-library.</p>
+library. These functions return arrays in memory. They never save a
+spectrum or prepare a MAT file. Call a separate output function only
+when you want to export a result.</p>
 <ul>
 <li><a href=\"modelica://Rumoca.FFT.complexForward\">complexForward</a>:
 complex sequence of any length.</li>
