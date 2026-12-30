@@ -18,11 +18,18 @@
 //! [`CompileCeilings::removable_fraction`] of the line is reported as a
 //! warning that its entry can come out. Any fixed cut that failed the run
 //! would flip between passing and failing on runner noise.
+//!
+//! A model Rumoca cannot yet bring to its first step is listed apart, under
+//! [`CompileCeilings::cannot_finish`], with the reason. Its stop before the
+//! first step is reported with that reason instead of failing; every other
+//! ending is judged as for any model, and a run that reaches its first step
+//! fails until the entry is removed, so the list cannot outlive its reason.
 
 use serde::de::{Deserializer, Error as _, MapAccess, Visitor};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fmt;
+use std::marker::PhantomData;
 use std::path::Path;
 
 use crate::speed::{SPEED_BOUNDS, SpeedGauge};
@@ -49,6 +56,10 @@ pub struct CompileCeilings {
     /// model listed twice is refused, not silently given its last value.
     #[serde(deserialize_with = "models_listed_once")]
     pub models: BTreeMap<String, f64>,
+    /// Each model Rumoca cannot yet run to its first step: why. It has no
+    /// measured time, so it is never in `models` as well.
+    #[serde(default, deserialize_with = "reasons_listed_once")]
+    pub cannot_finish: BTreeMap<String, String>,
 }
 
 /// One model's source-to-first-step time and its runner's speed.
@@ -226,6 +237,9 @@ pub struct CompileCeilingOutcome {
     pub unjudged: Vec<String>,
     /// Listed models within the removable fraction of the line: warnings.
     pub removable: Vec<String>,
+    /// Stops before the first step of models listed as unable to finish,
+    /// each with its reason: shown, never a pass on time.
+    pub cannot_finish: Vec<String>,
 }
 
 impl CompileCeilingOutcome {
@@ -233,19 +247,22 @@ impl CompileCeilingOutcome {
     /// from those it could not judge and those with no time, then each of
     /// those and each removable entry. Failures are the caller's to report.
     pub fn report(&self, ceilings: &CompileCeilings, observed: usize) -> Vec<String> {
-        let judged = observed - self.inconclusive.len() - self.unjudged.len();
+        let judged =
+            observed - self.inconclusive.len() - self.unjudged.len() - self.cannot_finish.len();
         let mut lines = vec![format!(
             "MSL compile ceiling: {judged} models judged against the {} s line, {} on the \
-             exception list, {} inconclusive, {} with no time (failed before their first step, or no build time recorded)",
+             exception list, {} inconclusive, {} listed as unable to finish, {} with no time (failed before their first step, or no build time recorded)",
             ceilings.line_seconds,
             ceilings.models.len(),
             self.inconclusive.len(),
+            self.cannot_finish.len(),
             self.unjudged.len()
         )];
         let listed = [
             ("inconclusive", &self.inconclusive),
             ("no time", &self.unjudged),
             ("warning", &self.removable),
+            ("cannot finish", &self.cannot_finish),
         ];
         for (kind, entries) in listed {
             lines.extend(
@@ -292,17 +309,57 @@ impl CompileCeilings {
                 self.removable_fraction
             ));
         }
-        match self
+        if let Some((model, seconds)) = self
             .models
             .iter()
             .find(|(_, seconds)| !(seconds.is_finite() && **seconds > self.line_seconds))
         {
-            Some((model, seconds)) => Err(format!(
+            return Err(format!(
                 "{model} is listed at {seconds} s, not above the {} s line: remove it",
                 self.line_seconds
+            ));
+        }
+        if let Some(model) = self
+            .cannot_finish
+            .keys()
+            .find(|model| self.models.contains_key(*model))
+        {
+            return Err(format!(
+                "{model} is listed both with a time and as unable to finish: keep one"
+            ));
+        }
+        match self
+            .cannot_finish
+            .iter()
+            .find(|(_, reason)| reason.trim().is_empty())
+        {
+            Some((model, _)) => Err(format!(
+                "{model} is listed as unable to finish with no reason"
             )),
             None => Ok(()),
         }
+    }
+
+    /// The models listed as unable to finish that `observations` do not
+    /// contain, among those `in_scope` covers: a misspelt or retired name
+    /// would otherwise excuse nothing and never come out.
+    #[must_use]
+    pub fn unknown_cannot_finish(
+        &self,
+        observations: &[CompileObservation],
+        in_scope: impl Fn(&str) -> bool,
+    ) -> Vec<String> {
+        self.cannot_finish
+            .keys()
+            .filter(|model| in_scope(model))
+            .filter(|model| !observations.iter().any(|seen| &seen.model == *model))
+            .map(|model| {
+                format!(
+                    "{model}: listed as unable to finish in {COMPILE_CEILINGS_FILE_REL}, but this \
+                     run has no such model; remove the entry"
+                )
+            })
+            .collect()
     }
 
     /// The table this run's observations would record: every judged model
@@ -347,6 +404,7 @@ impl CompileCeilings {
                 Verdict::Inconclusive(reason) => outcome.inconclusive.push(reason),
                 Verdict::Unjudged(reason) => outcome.unjudged.push(reason),
                 Verdict::Removable(reason) => outcome.removable.push(reason),
+                Verdict::CannotFinish(reason) => outcome.cannot_finish.push(reason),
             }
         }
         outcome
@@ -358,6 +416,23 @@ impl CompileCeilings {
         let line = self.line_seconds;
         let recorded = self.models.get(model).copied();
         let limit = self.limit(model);
+        if let Some(reason) = self.cannot_finish.get(model) {
+            match &observation.ended {
+                Some(ended @ Ending::Stopped(_)) => {
+                    return Verdict::CannotFinish(format!(
+                        "{model}: {ended} before its first step after at least {raw:.2} s raw; \
+                         Rumoca cannot run it yet: {reason}"
+                    ));
+                }
+                None | Some(Ending::Unrecorded) => {
+                    return Verdict::Fails(format!(
+                        "{model}: reached its first step, but is listed as unable to finish in \
+                         {COMPILE_CEILINGS_FILE_REL}; remove the entry"
+                    ));
+                }
+                Some(Ending::Failed(_)) => {}
+            }
+        }
         if let Some(ended) = &observation.ended {
             return self.ended_verdict(observation, ended, recorded, limit);
         }
@@ -453,6 +528,8 @@ enum Verdict {
     Unjudged(String),
     /// Listed, and far enough under the line that its entry can come out.
     Removable(String),
+    /// Listed as unable to finish, and stopped before its first step.
+    CannotFinish(String),
 }
 
 /// The `models` map, refusing a model named twice: JSON allows a repeated
@@ -460,22 +537,41 @@ enum Verdict {
 fn models_listed_once<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> Result<BTreeMap<String, f64>, D::Error> {
-    deserializer.deserialize_map(ListedOnce)
+    deserializer.deserialize_map(ListedOnce::new("a map from model names to seconds"))
 }
 
-struct ListedOnce;
+/// The `cannot_finish` map, refusing a model named twice, as `models` does.
+fn reasons_listed_once<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<BTreeMap<String, String>, D::Error> {
+    deserializer.deserialize_map(ListedOnce::new("a map from model names to reasons"))
+}
 
-impl<'de> Visitor<'de> for ListedOnce {
-    type Value = BTreeMap<String, f64>;
+struct ListedOnce<V> {
+    expecting: &'static str,
+    value: PhantomData<V>,
+}
+
+impl<V> ListedOnce<V> {
+    const fn new(expecting: &'static str) -> Self {
+        Self {
+            expecting,
+            value: PhantomData,
+        }
+    }
+}
+
+impl<'de, V: Deserialize<'de>> Visitor<'de> for ListedOnce<V> {
+    type Value = BTreeMap<String, V>;
 
     fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-        formatter.write_str("a map from model names to seconds")
+        formatter.write_str(self.expecting)
     }
 
     fn visit_map<M: MapAccess<'de>>(self, mut map: M) -> Result<Self::Value, M::Error> {
         let mut models = BTreeMap::new();
-        while let Some((model, seconds)) = map.next_entry::<String, f64>()? {
-            if models.insert(model.clone(), seconds).is_some() {
+        while let Some((model, value)) = map.next_entry::<String, V>()? {
+            if models.insert(model.clone(), value).is_some() {
                 return Err(M::Error::custom(format!("{model} is listed twice")));
             }
         }
@@ -680,6 +776,7 @@ mod tests {
                 .iter()
                 .map(|(model, seconds)| ((*model).to_string(), *seconds))
                 .collect(),
+            cannot_finish: BTreeMap::new(),
         }
     }
 
@@ -731,6 +828,152 @@ mod tests {
             outcome.failures[0].contains("stopped in Flatten")
                 && outcome.failures[0].contains("over its ceiling 25.80 s"),
             "{outcome:?}"
+        );
+    }
+
+    /// `table(models)` with `cannot_finish` listing each model with its reason.
+    fn unable(models: &[(&str, f64)], cannot_finish: &[(&str, &str)]) -> CompileCeilings {
+        CompileCeilings {
+            cannot_finish: cannot_finish
+                .iter()
+                .map(|(model, reason)| ((*model).to_string(), (*reason).to_string()))
+                .collect(),
+            ..table(models)
+        }
+    }
+
+    #[test]
+    fn a_model_listed_as_unable_to_finish_is_shown_with_its_reason_when_it_stops() {
+        // The adder on main: stopped in Solve before its first step.
+        let adder = stopped(timing("Adder", Some(22.9), None), "Success", "Solve", 0.5);
+        let observed = observe(&[adder]).unwrap();
+        let ceilings = unable(&[], &[("Adder", "Rumoca can't do this yet")]);
+        let outcome = ceilings.judge(&observed);
+        assert!(outcome.failures.is_empty(), "{outcome:?}");
+        assert_eq!(outcome.cannot_finish.len(), 1, "{outcome:?}");
+        assert!(
+            outcome.cannot_finish[0].starts_with("Adder: stopped in Solve before its first step")
+                && outcome.cannot_finish[0]
+                    .ends_with("Rumoca cannot run it yet: Rumoca can't do this yet"),
+            "{outcome:?}"
+        );
+        let report = outcome.report(&ceilings, observed.len());
+        assert!(
+            report[0].contains("0 models judged")
+                && report[0].contains("1 listed as unable to finish"),
+            "{report:?}"
+        );
+        assert!(
+            report[1].starts_with("MSL compile ceiling cannot finish: Adder: "),
+            "{report:?}"
+        );
+    }
+
+    #[test]
+    fn an_entry_for_a_model_that_reaches_its_first_step_fails_as_outdated() {
+        let ceilings = unable(&[], &[("Adder", "Rumoca can't do this yet")]);
+        let fast = observe(&[timing("Adder", Some(2.0), Some(1.0))]).unwrap();
+        // Initialized and simulated, but with no build time recorded.
+        let unrecorded = observe(&[CompileTiming {
+            ic_status: Some("ic_ok".to_string()),
+            sim_status: Some("sim_ok".to_string()),
+            ..timing("Adder", Some(2.0), None)
+        }])
+        .unwrap();
+        assert_eq!(unrecorded[0].ended, Some(Ending::Unrecorded));
+        for observed in [fast, unrecorded] {
+            let outcome = ceilings.judge(&observed);
+            assert_eq!(outcome.failures.len(), 1, "{outcome:?}");
+            assert!(
+                outcome.failures[0].starts_with("Adder: reached its first step")
+                    && outcome.failures[0].ends_with("remove the entry"),
+                "{outcome:?}"
+            );
+            assert!(outcome.cannot_finish.is_empty(), "{outcome:?}");
+        }
+    }
+
+    #[test]
+    fn another_model_that_stops_stays_red_beside_an_excused_one() {
+        let adder = stopped(timing("Adder", Some(22.9), None), "Success", "Solve", 0.5);
+        let other = stopped(timing("Other", Some(22.9), None), "Success", "Solve", 0.5);
+        let early = stopped(
+            timing("Early", Some(4.0), None),
+            "Typecheck",
+            "Typecheck",
+            3.0,
+        );
+        let observed = observe(&[adder, other, early]).unwrap();
+        let outcome = unable(&[], &[("Adder", "Rumoca can't do this yet")]).judge(&observed);
+        assert_eq!(outcome.cannot_finish.len(), 1, "{outcome:?}");
+        assert_eq!(outcome.failures.len(), 2, "{outcome:?}");
+        assert!(
+            outcome.failures[0].starts_with("Other: stopped in Solve")
+                && outcome.failures[0].contains("already over the 10 s line"),
+            "{outcome:?}"
+        );
+        assert!(
+            outcome.failures[1].starts_with("Early: ")
+                && outcome.failures[1].ends_with("did not finish"),
+            "{outcome:?}"
+        );
+    }
+
+    #[test]
+    fn a_model_unable_to_finish_that_fails_otherwise_is_judged_as_any_model() {
+        let failed = CompileTiming {
+            phase_reached: "Flatten".to_string(),
+            ..timing("Adder", Some(30.0), None)
+        };
+        let observed = observe(&[failed]).unwrap();
+        assert!(
+            matches!(observed[0].ended, Some(Ending::Failed(_))),
+            "{observed:?}"
+        );
+        let outcome = unable(&[], &[("Adder", "Rumoca can't do this yet")]).judge(&observed);
+        assert!(outcome.cannot_finish.is_empty(), "{outcome:?}");
+        assert_eq!(outcome.failures.len(), 1, "{outcome:?}");
+        assert!(
+            outcome.failures[0].contains("already over the 10 s line"),
+            "{outcome:?}"
+        );
+    }
+
+    #[test]
+    fn an_unable_to_finish_entry_needs_a_reason_one_list_and_a_known_model() {
+        assert!(
+            unable(&[], &[("Adder", "Rumoca can't do this yet")])
+                .validate()
+                .is_ok()
+        );
+        let empty = unable(&[], &[("Adder", " ")]).validate().unwrap_err();
+        assert!(
+            empty.contains("Adder is listed as unable to finish with no reason"),
+            "{empty}"
+        );
+        let both = unable(&[("Adder", 17.2)], &[("Adder", "Rumoca can't do this yet")])
+            .validate()
+            .unwrap_err();
+        assert!(
+            both.contains("Adder is listed both with a time and as unable to finish"),
+            "{both}"
+        );
+        let twice = r#"{"line_seconds": 10, "regression_factor": 1.5, "removable_fraction": 0.5,
+            "models": {}, "cannot_finish": {"A": "why", "A": "again"}}"#;
+        let error = serde_json::from_str::<CompileCeilings>(twice).unwrap_err();
+        assert!(error.to_string().contains("A is listed twice"), "{error}");
+
+        let ceilings = unable(
+            &[],
+            &[("M.Adder", "why"), ("M.Gone", "why"), ("Lib.Gone", "why")],
+        );
+        let adder = stopped(timing("M.Adder", Some(22.9), None), "Success", "Solve", 0.5);
+        let observed = observe(&[adder]).unwrap();
+        let unknown = ceilings.unknown_cannot_finish(&observed, |model| model.starts_with("M."));
+        assert_eq!(unknown.len(), 1, "{unknown:?}");
+        assert!(
+            unknown[0].starts_with("M.Gone: listed as unable to finish"),
+            "{unknown:?}"
         );
     }
 

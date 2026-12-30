@@ -142,6 +142,9 @@ pub(crate) fn run(args: LibraryCompileTimesArgs, root: &Path) -> Result<()> {
     for removable in &outcome.removable {
         println!("warning: {removable}");
     }
+    for unable in &outcome.cannot_finish {
+        println!("cannot finish: {unable}");
+    }
     let failed: Vec<&Row> = rows
         .iter()
         .filter(|row| matches!(row.timing, Timing::Failed { .. }))
@@ -182,6 +185,7 @@ fn stale_entries(table: &CompileCeilings, listed: &[String]) -> Vec<String> {
     table
         .models
         .keys()
+        .chain(table.cannot_finish.keys())
         .filter(|model| model.starts_with(&prefix) && !listed.contains(model.as_str()))
         .map(|model| {
             format!(
@@ -364,6 +368,7 @@ pub(crate) fn last_line(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeMap;
 
     #[test]
     fn the_listing_is_one_model_per_nonempty_line() {
@@ -394,6 +399,7 @@ mod tests {
             regression_factor: 1.5,
             removable_fraction: 0.5,
             models: [("Rumoca.Listed".to_string(), 20.0)].into_iter().collect(),
+            cannot_finish: BTreeMap::new(),
         }
     }
 

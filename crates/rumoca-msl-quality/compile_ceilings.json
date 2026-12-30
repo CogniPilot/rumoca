@@ -4,7 +4,6 @@
   "removable_fraction": 0.5,
   "models": {
     "Modelica.Electrical.Analog.Examples.Lines.LightningSegmentedTransmissionLine": 15.6,
-    "Modelica.Electrical.Spice3.Examples.Spice3BenchmarkFourBitBinaryAdder": 17.2,
     "Modelica.Fluid.Examples.AST_BatchPlant.BatchPlant_StandardWater": 16.98,
     "Modelica.Fluid.Examples.Explanatory.MeasuringTemperature": 12.71,
     "Modelica.Fluid.Examples.HeatingSystem": 15.77,
@@ -17,5 +16,8 @@
     "Modelica.Mechanics.MultiBody.Examples.Loops.EngineV6": 22.8,
     "Modelica.Media.Examples.R134a.R134a1": 11.59,
     "Modelica.Media.Examples.R134a.R134a2": 11.75
+  },
+  "cannot_finish": {
+    "Modelica.Electrical.Spice3.Examples.Spice3BenchmarkFourBitBinaryAdder": "Rumoca can't do this yet"
   }
 }

@@ -44,9 +44,12 @@ pub(super) fn compile_ceiling_reasons(summary: &MslSummary) -> io::Result<Vec<St
         &model_shards(&reference),
     )
     .map_err(io::Error::other)?;
-    let outcome = ceilings.judge(&observations);
+    let mut outcome = ceilings.judge(&observations);
     for line in outcome.report(&ceilings, observations.len()) {
         println!("{line}");
     }
+    outcome.failures.extend(
+        ceilings.unknown_cannot_finish(&observations, |model| model.starts_with("Modelica.")),
+    );
     Ok(outcome.failures)
 }
