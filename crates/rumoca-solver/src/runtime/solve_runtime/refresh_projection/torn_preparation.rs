@@ -182,9 +182,16 @@ impl ScalarExecutionView<'_> {
                 residual_outputs: composite.residual_outputs.into_boxed_slice(),
             })
         });
+        let execution = match compiled {
+            Some(compiled) => TornSweepExecution::Compiled(compiled),
+            None if self.scalar.implicit_scalar_rhs.is_compiled() => return None,
+            None => TornSweepExecution::Reference {
+                sweep,
+                residuals: RefCell::default(),
+            },
+        };
         Some(PreparedTornSweepEntry {
-            sweep,
-            compiled,
+            execution,
             #[cfg(debug_assertions)]
             reference_y: RefCell::default(),
         })

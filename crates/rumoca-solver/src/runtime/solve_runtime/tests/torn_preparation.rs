@@ -155,6 +155,7 @@ fn check_preparation(composite: bool) {
         .unwrap();
     for runtime in [&runtime, &runtime.clone()] {
         let view = runtime.scalar_execution().unwrap();
+        assert_eq!(view.prepared_torn_sweep(tearing).is_some(), composite);
         let mut different_proof = tearing.clone();
         different_proof.causal_steps[0].coefficient = solve::CausalCoefficient::Literal;
         let unissued = solve::BlockTearing {
@@ -181,6 +182,29 @@ fn check_preparation(composite: bool) {
         backend.calls.get() >= 2,
         "the prepared native base must execute"
     );
+}
+
+#[test]
+fn reference_sweep_replaces_previous_residuals_on_every_call() {
+    let runtime = SolveRuntime::new_fixture(&warm_start_test_model()).unwrap();
+    let tearing = solve::BlockTearing {
+        tear_y_indices: vec![1],
+        residual_rows: vec![1],
+        ..Default::default()
+    };
+    let projection = super::native_projection_jvp::selected_projection(&runtime, false);
+    let mut out = vec![99.0, 17.0];
+    for value in [2.0, -5.5, f64::INFINITY, 0.25] {
+        let mut y = [1.0, value];
+        assert!(
+            projection
+                .torn_block_sweep(&tearing, &mut y, &[], 0.0, &mut out)
+                .unwrap()
+        );
+        let expected = if value.is_finite() { value } else { f64::NAN };
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].to_bits(), expected.to_bits());
+    }
 }
 
 #[test]
