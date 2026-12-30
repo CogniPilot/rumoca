@@ -12,7 +12,7 @@ use settled_view::{Coordinates, SelectedBlocks, SettledView};
 use crate::RuntimeSolveError;
 use crate::runtime::projection::{
     AlgebraicProjectionModel, ImplicitProjectionModel, InitialDirections, InitialHomotopySystem,
-    InitialProductSink, ScaledNewtonSystem, project_initial_variables_with_homotopy,
+    InitialProductSink, project_initial_variables_with_homotopy,
 };
 use rumoca_core::Span;
 use rumoca_eval_solve::JacobianEvalInputs;
@@ -165,24 +165,11 @@ impl ImplicitProjectionModel for InitialProjectionModel<'_> {
             .unwrap_or(true)
     }
 
-    fn solve_algebraic_newton_delta(
+    fn algebraic_newton_cache(
         &self,
         block_index: usize,
-        system: ScaledNewtonSystem<'_>,
-    ) -> Option<Vec<f64>> {
-        self.runtime
-            .scalar
-            .algebraic_newton_caches
-            .get(block_index)
-            .map_or_else(
-                || crate::runtime::projection::scaled_newton_delta(system),
-                |cache| {
-                    crate::runtime::projection::scaled_newton_delta_with_cache(
-                        system,
-                        &mut cache.borrow_mut(),
-                    )
-                },
-            )
+    ) -> Option<&std::cell::RefCell<crate::runtime::projection::SparseNewtonCache>> {
+        self.runtime.scalar.algebraic_newton_caches.get(block_index)
     }
 
     fn implicit_target_assignment_is_exact(&self, row_idx: usize, target_y_index: usize) -> bool {

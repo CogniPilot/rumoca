@@ -28,6 +28,7 @@ pub(crate) struct SparseNewtonCache {
     /// Only the owning block may reuse the origin workspace and its
     /// Jacobian, which is zero outside that block's structural pattern.
     affine_workspace: Option<Box<super::affine::AffineWorkspace>>,
+    pub(super) torn_workspace: Option<Box<super::tearing::TornWorkspace>>,
 }
 
 impl SparseNewtonCache {

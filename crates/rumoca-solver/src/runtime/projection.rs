@@ -54,7 +54,7 @@ use scaling::{
     initial_block_coordinate_scales, initial_block_row_scales, initial_residual_scales,
     model_variable_scale, origin_bounded_residual_converged, scaled_residual_converged,
 };
-pub(crate) use scaling::{ScaledNewtonSystem, scaled_newton_delta, scaled_newton_delta_with_cache};
+pub(crate) use scaling::{ScaledNewtonSystem, scaled_newton_delta};
 pub(super) use scaling::{jacobian_row_scales, scaled_residual_norm, valid_variable_scale};
 pub(crate) use scaling::{scaled_newton_delta_issued_torn, scaled_newton_delta_with_tearing};
 use singleton::{initial_row_target_name, singleton_assignment};
@@ -331,12 +331,14 @@ pub(crate) trait ImplicitProjectionModel {
         false
     }
 
+    /// A reduced system has its own Jacobian and scales. Only the exact
+    /// factor key may justify reuse across these and full block solves.
     fn solve_algebraic_newton_delta(
         &self,
-        _block_index: usize,
+        block_index: usize,
         system: ScaledNewtonSystem<'_>,
     ) -> Option<Vec<f64>> {
-        scaled_newton_delta(system)
+        system.solve(self.algebraic_newton_cache(block_index))
     }
 
     /// On success overwrite every entry in the block's correction vector.
@@ -350,11 +352,10 @@ pub(crate) trait ImplicitProjectionModel {
         None
     }
 
-    /// The cache that retains block `block_index`'s affine Jacobian between
-    /// solves: block-shaped and zero at every entry outside the block's
-    /// structural pattern. `None` when the model retains none. One hook
-    /// serves take and retain, so implementors compile one default.
-    fn affine_jacobian_cache(
+    /// Private storage belonging to this block. Its affine Jacobian
+    /// stays zero outside the block's pattern. Release the borrow before
+    /// invoking the model, which may use the same cache for a linear solve.
+    fn algebraic_newton_cache(
         &self,
         _block_index: usize,
     ) -> Option<&std::cell::RefCell<SparseNewtonCache>> {

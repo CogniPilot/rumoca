@@ -23,7 +23,7 @@ pub(super) fn project_affine_block<M: ImplicitProjectionModel>(
     // The solve runs in `y` itself, which it changes only in the block
     // unknowns; they are restored when the block does not settle.
     let structure = model.algebraic_projection_block_structure(block_index);
-    let cache = structure.and_then(|_| model.affine_jacobian_cache(block_index));
+    let cache = structure.and_then(|_| model.algebraic_newton_cache(block_index));
     // No borrow of the cache crosses a call into the model.
     let mut work = cache
         .and_then(|cache| cache.borrow_mut().take_affine_workspace())

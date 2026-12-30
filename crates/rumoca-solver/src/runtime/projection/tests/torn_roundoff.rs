@@ -7,6 +7,7 @@ struct ParallelResistances {
     offset: f64,
     equation_scale: f64,
     sweeps: std::cell::Cell<usize>,
+    cache: Option<std::cell::RefCell<SparseNewtonCache>>,
     plan: solve::AlgebraicProjectionPlan,
 }
 
@@ -17,6 +18,7 @@ impl ParallelResistances {
             offset,
             equation_scale,
             sweeps: std::cell::Cell::new(0),
+            cache: None,
             plan: solve::AlgebraicProjectionPlan {
                 blocks: (vec![solve::AlgebraicProjectionBlock {
                     rows: vec![0, 1, 2],
@@ -46,6 +48,14 @@ impl ParallelResistances {
 }
 
 impl ImplicitProjectionModel for ParallelResistances {
+    fn algebraic_newton_cache(
+        &self,
+        index: usize,
+    ) -> Option<&std::cell::RefCell<SparseNewtonCache>> {
+        assert_eq!(index, 0);
+        self.cache.as_ref()
+    }
+
     fn torn_block_sweep(
         &self,
         tearing: &solve::BlockTearing,
@@ -215,6 +225,44 @@ fn well_conditioned_torn_block_still_settles_without_dense_recovery() {
     assert!(update.settled);
     assert!((y[0] - 10.1).abs() < 1e-8);
     assert!(y[1..].iter().all(|current| (current - 0.05).abs() < 1e-8));
+}
+
+#[test]
+fn repeated_torn_solves_match_fresh_solves_when_coefficients_and_scales_change() {
+    let project = |model: &ParallelResistances, certify| {
+        model.sweeps.set(0);
+        let mut y = [model.offset, -0.0, 0.0];
+        let tearing = model.plan.blocks.scalar_blocks()[0]
+            .tearing
+            .as_ref()
+            .unwrap();
+        let result = tearing::project_torn_algebraic_block(
+            model,
+            &mut y,
+            &[],
+            0.0,
+            TornBlock { index: 0, tearing },
+            1e-8,
+            certify,
+        )
+        .unwrap()
+        .map(|update| (update.changed, update.settled));
+        (result, y.map(f64::to_bits), model.sweeps.get())
+    };
+    let mut warm = ParallelResistances::new(2.0, 10.0, 1.0);
+    warm.cache = Some(Default::default());
+    for (resistance, scale, certify) in [
+        (2.0, 1.0, true),
+        (4.0, 1.0, false),
+        (4.0, 1e6, true),
+        (1e-10, 1.0, true),
+        (2.0, 1.0, true),
+    ] {
+        warm.resistance = resistance;
+        warm.equation_scale = scale;
+        let fresh = ParallelResistances::new(resistance, warm.offset, scale);
+        assert_eq!(project(&warm, certify), project(&fresh, certify));
+    }
 }
 
 #[test]

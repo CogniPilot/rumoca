@@ -12,6 +12,7 @@ struct TrialFault {
     isolates: bool,
     nan_at_start: bool,
     row_buffers: RefCell<Vec<*const f64>>,
+    cache: RefCell<SparseNewtonCache>,
     retry_torn: bool,
 }
 
@@ -29,6 +30,7 @@ impl TrialFault {
             isolates,
             nan_at_start,
             row_buffers: RefCell::default(),
+            cache: RefCell::default(),
             retry_torn: false,
         }
     }
@@ -56,6 +58,10 @@ fn block(n: usize, tearing: Option<solve::BlockTearing>) -> solve::AlgebraicProj
 }
 
 impl ImplicitProjectionModel for TrialFault {
+    fn algebraic_newton_cache(&self, _: usize) -> Option<&RefCell<SparseNewtonCache>> {
+        self.retry_torn.then_some(&self.cache)
+    }
+
     fn torn_block_sweep(
         &self,
         tearing: &solve::BlockTearing,
@@ -74,7 +80,7 @@ impl ImplicitProjectionModel for TrialFault {
                 assert!(out.capacity() >= 8, "trial discarded its reserved storage");
             }
             buffers.push(out.as_ptr());
-            match buffers.len() {
+            match buffers.len() % 5 {
                 2 => {
                     out.push(99.0);
                     return Ok(false);
@@ -295,14 +301,17 @@ fn torn_retries_keep_the_accepted_residual_separate_until_the_next_step() {
     let mut model = TrialFault::new(1, Some(tearing), false, false);
     model.retry_torn = true;
     assert_restored(&model, &[1.0]);
+    assert_restored(&model, &[-0.0]);
     // Two rejected trials and an accepted quarter step use one buffer.
     // The next full step reaches the failing row using the old base buffer.
     let buffers = model.row_buffers.borrow();
-    assert_eq!(buffers.len(), 5);
+    assert_eq!(buffers.len(), 10);
     assert_ne!(buffers[0], buffers[1]);
     assert_eq!(buffers[1], buffers[2]);
     assert_eq!(buffers[2], buffers[3]);
     assert_eq!(buffers[0], buffers[4]);
+    assert_eq!(buffers[3], buffers[5]);
+    assert_eq!(buffers[4], buffers[6]);
 }
 
 /// A row that stays NaN whatever the block's unknowns are, as `a - sqrt(x)`

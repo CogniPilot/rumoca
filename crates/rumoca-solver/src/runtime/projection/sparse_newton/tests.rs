@@ -319,7 +319,7 @@ fn dense_delta(
     jacobian: &DenseMatrix,
     residual: &[f64],
     scales: (&[f64], &[f64]),
-    cache: Option<&mut SparseNewtonCache>,
+    cache: Option<&std::cell::RefCell<SparseNewtonCache>>,
 ) -> Option<Vec<f64>> {
     let jacobian = super::super::BlockJacobian::dense(jacobian.clone());
     let system = crate::runtime::projection::ScaledNewtonSystem {
@@ -331,10 +331,7 @@ fn dense_delta(
         structure: None,
         tolerance: 1.0e-10,
     };
-    match cache {
-        Some(cache) => crate::runtime::projection::scaled_newton_delta_with_cache(system, cache),
-        None => crate::runtime::projection::scaled_newton_delta(system),
-    }
+    system.solve(cache)
 }
 
 fn assert_same_option_bits(actual: Option<Vec<f64>>, expected: Option<Vec<f64>>) {
@@ -350,7 +347,7 @@ fn dense_factor_reuse_is_bit_identical_across_repeated_right_hand_sides() {
     let mut seed = 0x5eed_u64;
     let (jacobian, row_scales, variable_scales) = dense_system(16, &mut seed);
     let scales = (row_scales.as_slice(), variable_scales.as_slice());
-    let mut cache = SparseNewtonCache::default();
+    let cache = std::cell::RefCell::default();
     // The affine solve factors once and then refines against several
     // residuals with the same matrix; every solve must equal a fresh one.
     for _ in 0..4 {
@@ -358,7 +355,7 @@ fn dense_factor_reuse_is_bit_identical_across_repeated_right_hand_sides() {
             .map(|_| pseudo_random(&mut seed))
             .collect::<Vec<_>>();
         assert_same_option_bits(
-            dense_delta(&jacobian, &residual, scales, Some(&mut cache)),
+            dense_delta(&jacobian, &residual, scales, Some(&cache)),
             dense_delta(&jacobian, &residual, scales, None),
         );
     }
@@ -367,28 +364,28 @@ fn dense_factor_reuse_is_bit_identical_across_repeated_right_hand_sides() {
     changed[(3, 5)] += 0.25;
     let residual = vec![1.0; 16];
     assert_same_option_bits(
-        dense_delta(&changed, &residual, scales, Some(&mut cache)),
+        dense_delta(&changed, &residual, scales, Some(&cache)),
         dense_delta(&changed, &residual, scales, None),
     );
     let mut rescaled = row_scales.clone();
     rescaled[7] *= 2.0;
     let scales = (rescaled.as_slice(), variable_scales.as_slice());
     assert_same_option_bits(
-        dense_delta(&changed, &residual, scales, Some(&mut cache)),
+        dense_delta(&changed, &residual, scales, Some(&cache)),
         dense_delta(&changed, &residual, scales, None),
     );
 }
 
 #[test]
 fn dense_factor_guards_match_fresh_rectangular_singular_and_nonfinite_systems() {
-    let mut cache = SparseNewtonCache::default();
+    let cache = std::cell::RefCell::default();
     let rectangular = DenseMatrix::filled(4, 3, 1.0);
     assert_same_option_bits(
         dense_delta(
             &rectangular,
             &[1.0; 4],
             (&[1.0; 4], &[1.0; 3]),
-            Some(&mut cache),
+            Some(&cache),
         ),
         dense_delta(&rectangular, &[1.0; 4], (&[1.0; 4], &[1.0; 3]), None),
     );
@@ -399,7 +396,7 @@ fn dense_factor_guards_match_fresh_rectangular_singular_and_nonfinite_systems() 
                 &zero,
                 &[1.0, 0.0, -1.0, 2.0],
                 (&[1.0; 4], &[1.0; 4]),
-                Some(&mut cache),
+                Some(&cache),
             ),
             dense_delta(&zero, &[1.0, 0.0, -1.0, 2.0], (&[1.0; 4], &[1.0; 4]), None),
         );
@@ -407,22 +404,12 @@ fn dense_factor_guards_match_fresh_rectangular_singular_and_nonfinite_systems() 
     let mut nonfinite = DenseMatrix::identity(4);
     nonfinite[(1, 2)] = f64::NAN;
     assert_same_option_bits(
-        dense_delta(
-            &nonfinite,
-            &[1.0; 4],
-            (&[1.0; 4], &[1.0; 4]),
-            Some(&mut cache),
-        ),
+        dense_delta(&nonfinite, &[1.0; 4], (&[1.0; 4], &[1.0; 4]), Some(&cache)),
         dense_delta(&nonfinite, &[1.0; 4], (&[1.0; 4], &[1.0; 4]), None),
     );
     let identity = DenseMatrix::identity(4);
     assert_same_option_bits(
-        dense_delta(
-            &identity,
-            &[1.0; 4],
-            (&[1.0; 4], &[1.0; 4]),
-            Some(&mut cache),
-        ),
+        dense_delta(&identity, &[1.0; 4], (&[1.0; 4], &[1.0; 4]), Some(&cache)),
         dense_delta(&identity, &[1.0; 4], (&[1.0; 4], &[1.0; 4]), None),
     );
 }

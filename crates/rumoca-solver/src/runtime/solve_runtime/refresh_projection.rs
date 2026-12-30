@@ -757,7 +757,7 @@ impl ImplicitProjectionModel for RefreshProjectionModel<'_> {
         delta
     }
 
-    fn affine_jacobian_cache(
+    fn algebraic_newton_cache(
         &self,
         block_index: usize,
     ) -> Option<&std::cell::RefCell<crate::runtime::projection::SparseNewtonCache>> {
@@ -819,19 +819,7 @@ impl ImplicitProjectionModel for RefreshProjectionModel<'_> {
         system: ScaledNewtonSystem<'_>,
     ) -> Option<Vec<f64>> {
         let block_index = self.block_indices.get(block_index).copied()?;
-        self.runtime
-            .scalar
-            .algebraic_newton_caches
-            .get(block_index)
-            .map_or_else(
-                || crate::runtime::projection::scaled_newton_delta(system),
-                |cache| {
-                    crate::runtime::projection::scaled_newton_delta_with_cache(
-                        system,
-                        &mut cache.borrow_mut(),
-                    )
-                },
-            )
+        system.solve(self.runtime.scalar.algebraic_newton_caches.get(block_index))
     }
 
     fn eval_implicit_target_value(

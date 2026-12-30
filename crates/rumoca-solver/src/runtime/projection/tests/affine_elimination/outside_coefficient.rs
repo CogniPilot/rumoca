@@ -121,7 +121,7 @@ impl ImplicitProjectionModel for CoordinateScaledCycle {
         self.layouts.set(self.layouts.get() + usize::from(row == 1));
         (row > 0).then(|| (&[][..], self.columns[row].clone()))
     }
-    fn affine_jacobian_cache(&self, _: usize) -> Option<&RefCell<SparseNewtonCache>> {
+    fn algebraic_newton_cache(&self, _: usize) -> Option<&RefCell<SparseNewtonCache>> {
         self.retains.then_some(&self.cycle.cache)
     }
     fn implicit_target(&self, row: usize) -> Option<solve::ScalarSlot> {

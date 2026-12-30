@@ -337,12 +337,29 @@ pub(in crate::runtime) fn jacobian_row_scales(
     fallback_scales: &[f64],
     structure: Option<&solve::StructuralPattern>,
 ) -> Vec<f64> {
-    (0..jacobian.nrows())
-        .map(|row| {
-            let fallback = fallback_scales.get(row).copied().unwrap_or(1.0);
-            jacobian_row_scale(jacobian, row, variable_scales, fallback, structure)
-        })
-        .collect()
+    let mut scales = Vec::new();
+    jacobian_row_scales_into(
+        jacobian,
+        variable_scales,
+        fallback_scales,
+        structure,
+        &mut scales,
+    );
+    scales
+}
+
+pub(super) fn jacobian_row_scales_into(
+    jacobian: &BlockJacobian,
+    variable_scales: &[f64],
+    fallback_scales: &[f64],
+    structure: Option<&solve::StructuralPattern>,
+    scales: &mut Vec<f64>,
+) {
+    scales.clear();
+    scales.extend((0..jacobian.nrows()).map(|row| {
+        let fallback = fallback_scales.get(row).copied().unwrap_or(1.0);
+        jacobian_row_scale(jacobian, row, variable_scales, fallback, structure)
+    }));
 }
 
 pub(super) fn algebraic_plan_row_scales<M: ImplicitProjectionModel>(
@@ -447,15 +464,18 @@ pub(crate) struct ScaledNewtonSystem<'a> {
     pub(crate) revision: Option<&'a super::affine::Revision>,
 }
 
-pub(crate) fn scaled_newton_delta(system: ScaledNewtonSystem<'_>) -> Option<Vec<f64>> {
-    scaled_newton_delta_impl(system, None, true)
+impl ScaledNewtonSystem<'_> {
+    pub(crate) fn solve(
+        self,
+        cache: Option<&std::cell::RefCell<SparseNewtonCache>>,
+    ) -> Option<Vec<f64>> {
+        let mut cache = cache.map(std::cell::RefCell::borrow_mut);
+        scaled_newton_delta_impl(self, cache.as_deref_mut(), true)
+    }
 }
 
-pub(crate) fn scaled_newton_delta_with_cache(
-    system: ScaledNewtonSystem<'_>,
-    cache: &mut SparseNewtonCache,
-) -> Option<Vec<f64>> {
-    scaled_newton_delta_impl(system, Some(cache), true)
+pub(crate) fn scaled_newton_delta(system: ScaledNewtonSystem<'_>) -> Option<Vec<f64>> {
+    system.solve(None)
 }
 
 pub(crate) fn scaled_newton_delta_with_tearing(
