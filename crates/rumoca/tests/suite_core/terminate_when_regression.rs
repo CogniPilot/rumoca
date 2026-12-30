@@ -31,16 +31,105 @@ equation
 end BallReinit;
 "#;
 
-const TIMED_TERMINATE: &str = r#"
+fn timed_terminate(section: &str, arguments: &str) -> String {
+    format!(
+        r#"
 model TimedTerminate
   Real x(start=0, fixed=true);
 equation
   der(x) = 1;
+{section}
   when time >= 0.5 then
-    terminate("Scheduled stop");
+    terminate({arguments});
   end when;
 end TimedTerminate;
-"#;
+"#
+    )
+}
+
+#[test]
+fn a_guarded_algorithm_termination_reads_the_value_at_the_statement() {
+    let source = r#"model StopCounter
+  Integer n(start=0, fixed=true);
+algorithm
+  when sample(0.25, 0.25) then
+    n := pre(n) + 1;
+    if n >= 2 then
+      terminate(message="count=" + String(n));
+    end if;
+    n := 2*n;
+  end when;
+end StopCounter;"#;
+    let compiled = Compiler::new()
+        .model("StopCounter")
+        .compile_str(source, "StopCounter.mo")
+        .unwrap();
+    let result = simulate_dae_with_diagnostics(
+        &compiled.dae,
+        &SimOptions {
+            t_end: 1.0,
+            dt: Some(0.125),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let stop = result.termination.expect("the second sample terminates");
+    assert!((stop.time - 0.5).abs() < 1e-9, "{}", stop.time);
+    assert_eq!(stop.message, "count=3");
+    let n = result.names.iter().position(|name| name == "n").unwrap();
+    assert_eq!(result.data[n].last(), Some(&6.0), "finish the event");
+}
+
+#[test]
+fn an_import_named_terminate_keeps_its_declared_procedure() {
+    for section in ["", "algorithm"] {
+        let source = format!(
+            r#"package Library
+  impure function send
+    input String text;
+    external "C" send_message(text);
+  end send;
+end Library;
+model Notify
+  import terminate = Library.send;
+  Real x(start=0, fixed=true);
+equation
+  der(x) = 1;
+{section}
+  when time >= 0.5 then
+    terminate("still running");
+  end when;
+end Notify;"#
+        );
+        let compiled = Compiler::new()
+            .model("Notify")
+            .compile_str(&source, "Notify.mo")
+            .unwrap();
+        let error = simulate_dae_with_diagnostics(&compiled.dae, &SimOptions::default())
+            .expect_err("the imported procedure needs its own external implementation");
+        assert_eq!(error.diagnostic_code(), "EL001");
+        assert!(error.to_string().contains("send_message"), "{error}");
+    }
+}
+
+#[test]
+fn termination_message_arguments_are_checked_in_both_when_forms() {
+    for section in ["", "algorithm"] {
+        for (arguments, reason) in [
+            ("", "exactly one message"),
+            (r#""a", "b""#, "exactly one message"),
+            (r#"reason="x""#, "unknown named argument"),
+            ("5", "expected String"),
+        ] {
+            let source = timed_terminate(section, arguments);
+            let error = Compiler::new()
+                .model("TimedTerminate")
+                .compile_str(&source, "TimedTerminate.mo")
+                .expect_err("a termination requires exactly one String message");
+            assert!(error.to_string().contains(reason), "{error}");
+        }
+    }
+}
 
 #[test]
 fn terminate_inside_when_stops_at_root_event() {
@@ -111,9 +200,16 @@ fn bdf_terminate_inside_when_stops_at_root_event() {
 
 #[test]
 fn bdf_terminate_at_scheduled_time_preserves_time_and_message() {
+    for section in ["", "algorithm"] {
+        let source = timed_terminate(section, r#""Scheduled stop""#);
+        check_bdf_scheduled_termination(&source);
+    }
+}
+
+fn check_bdf_scheduled_termination(source: &str) {
     let compiled = Compiler::new()
         .model("TimedTerminate")
-        .compile_str(TIMED_TERMINATE, "timed_terminate_bdf.mo")
+        .compile_str(source, "timed_terminate_bdf.mo")
         .expect("compile TimedTerminate for BDF");
     let sim = simulate_dae_with_diagnostics(
         &compiled.dae,

@@ -162,8 +162,8 @@ use initial_algorithms::{
 };
 use loop_compaction::compact_function_loops;
 pub(super) use model_algorithm_calls::{
-    ModelEventFunctionCallPlan, ModelEventFunctionOutputPlan, WhenFunctionCallKey,
-    when_function_call_key, when_function_call_plan,
+    AlgorithmMessage, ModelEventFunctionCallPlan, ModelEventFunctionOutputPlan,
+    WhenFunctionCallKey, when_function_call_key, when_function_call_plan,
 };
 use model_algorithm_calls::{analyze_event_function_calls, analyze_when_function_calls};
 use model_algorithm_statements::validate_model_algorithm;

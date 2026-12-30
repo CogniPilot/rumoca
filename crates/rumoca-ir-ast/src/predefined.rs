@@ -66,6 +66,7 @@ pub struct PredefinedIntrinsicIds {
     spellings: [Option<DefId>; rumoca_core::BuiltinFunction::ALL.len()],
     array_constructors: [Option<DefId>; Self::ARRAY_CONSTRUCTORS.len()],
     assertion: Option<DefId>,
+    termination: Option<DefId>,
     array_function: Option<DefId>,
 }
 
@@ -76,6 +77,7 @@ impl Default for PredefinedIntrinsicIds {
             spellings: [None; rumoca_core::BuiltinFunction::ALL.len()],
             array_constructors: Default::default(),
             assertion: None,
+            termination: None,
             array_function: None,
         }
     }
@@ -114,6 +116,9 @@ impl PredefinedIntrinsicIds {
             assertion: tree
                 .scope_tree
                 .predefined_member(&ComponentPath::from_flat_path("assert")),
+            termination: tree
+                .scope_tree
+                .predefined_member(&ComponentPath::from_flat_path("terminate")),
             array_function: tree
                 .scope_tree
                 .predefined_member(&ComponentPath::from_flat_path("array")),
@@ -158,6 +163,15 @@ impl PredefinedIntrinsicIds {
 
     pub fn is_assertion(self, target: Option<DefId>) -> bool {
         self.assertion.is_some() && self.assertion == target
+    }
+
+    /// The predefined termination operator (MLS §8.3.8).
+    pub fn termination(self) -> Option<DefId> {
+        self.termination
+    }
+
+    pub fn is_termination(self, target: Option<DefId>) -> bool {
+        self.termination.is_some() && self.termination == target
     }
 
     /// The predefined array constructor function `array` (MLS §10.4).

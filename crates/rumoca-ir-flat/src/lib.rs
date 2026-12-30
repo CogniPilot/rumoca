@@ -333,6 +333,9 @@ pub struct Model {
     /// Standalone calls whose effects could not be represented as flat equations.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ignored_call_equations: Vec<IgnoredCallEquation>,
+    /// Identity of the predefined operator in algorithm call statements.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub predefined_terminate_declaration: Option<DefId>,
 }
 
 /// One package constant whose value depended on which exposing package was

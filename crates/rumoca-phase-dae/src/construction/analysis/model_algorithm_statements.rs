@@ -1,5 +1,4 @@
 use super::*;
-use crate::construction::terminal_print::terminal_print_message;
 
 pub(super) fn validate_model_algorithm(
     algorithm: &flat::Algorithm,
@@ -794,7 +793,7 @@ impl AlgorithmScope<'_> {
     ) -> Result<(), ToDaeError> {
         validate_function_call_callee(comp, span)?;
         if outputs.iter().all(Option::is_none)
-            && terminal_print_message(self.flat, comp, args).is_none()
+            && AlgorithmMessage::classify(self.flat, comp, args).is_none()
             && (self.when_clause == PreContext::Continuous
                 || !function_shapes::event_callee(self.flat, comp))
         {

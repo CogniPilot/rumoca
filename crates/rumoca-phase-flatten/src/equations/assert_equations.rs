@@ -84,10 +84,12 @@ pub(super) fn is_assert_function_call(comp: &ast::ComponentReference) -> bool {
 /// as an equation except `assert` (lowered above), the `Connections` graph
 /// operators (which feed the virtual connection graph), and `terminate`,
 /// which is not lowered here.
-pub(super) fn is_evaluated_call_equation(comp: &ast::ComponentReference) -> bool {
+pub(super) fn is_evaluated_call_equation(ctx: &Context, comp: &ast::ComponentReference) -> bool {
     let first = comp.parts.first().map(|part| part.ident.text.as_ref());
-    let last = comp.parts.last().map(|part| part.ident.text.as_ref());
-    !(comp.parts.len() >= 2 && first == Some("Connections")) && last != Some("terminate")
+    !(comp.parts.len() >= 2 && first == Some("Connections"))
+        && !ctx
+            .predefined_intrinsics
+            .is_termination(comp.target_def_id())
 }
 
 /// MLS §8.3: a function-call equation `f(args);` has no residual, but its

@@ -56,6 +56,19 @@ pub(crate) fn aggregate_param(
     named_param(name, type_name, AGGREGATE_TYPE, dimensions, span)
 }
 
+/// The intrinsics of a class tree whose one predefined member is `name`.
+pub(crate) fn predefined_intrinsic(
+    name: &str,
+    def_id: rumoca_core::DefId,
+) -> ast::PredefinedIntrinsicIds {
+    let mut tree = ast::ClassTree::new();
+    tree.scope_tree
+        .add_predefined_member(rumoca_core::ComponentPath::from_flat_path(name), def_id);
+    ast::ClassDefIndex::from_tree(&tree)
+        .predefined()
+        .intrinsics()
+}
+
 pub(crate) fn install_predefined_type_identities(tree: &mut ast::ClassTree) {
     for (name, def_id) in [
         ("Real", PREDEFINED_REAL_DEF),

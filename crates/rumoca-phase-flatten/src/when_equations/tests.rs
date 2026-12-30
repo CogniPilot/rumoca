@@ -542,9 +542,18 @@ fn when_assert_preserves_optional_level() {
     ));
 }
 
+fn termination_context() -> (crate::Context, ast::ComponentReference) {
+    let id = rumoca_core::DefId::new(23_001);
+    let mut ctx = crate::Context::new();
+    ctx.predefined_intrinsics = crate::test_support::predefined_intrinsic("terminate", id);
+    let mut call = comp_ref("terminate");
+    call.set_target_def_id(Some(id));
+    (ctx, call)
+}
+
 #[test]
 fn when_assert_and_terminate_reject_extra_or_missing_arguments() {
-    let ctx = crate::Context::default();
+    let (ctx, terminate) = termination_context();
     let prefix = ast::QualifiedName::new();
     let span = test_span();
     for count in [1, 4] {
@@ -568,7 +577,7 @@ fn when_assert_and_terminate_reject_extra_or_missing_arguments() {
         let args = (0..count).map(int_expr).collect::<Vec<_>>();
         let error = flatten_when_function_call(
             &ctx,
-            &comp_ref("terminate"),
+            &terminate,
             &args,
             &prefix,
             span,
@@ -618,12 +627,12 @@ fn when_assert_decoder_rejects_duplicate_and_unknown_named_arguments() {
 
 #[test]
 fn when_terminate_decoder_unwraps_only_named_message() {
-    let ctx = crate::Context::default();
+    let (ctx, terminate) = termination_context();
     let prefix = ast::QualifiedName::new();
     let span = test_span();
     let decoded = flatten_when_function_call(
         &ctx,
-        &comp_ref("terminate"),
+        &terminate,
         &[named_argument("message", int_expr_with_span(7, span), span)],
         &prefix,
         span,
@@ -645,7 +654,7 @@ fn when_terminate_decoder_unwraps_only_named_message() {
 
     let error = flatten_when_function_call(
         &ctx,
-        &comp_ref("terminate"),
+        &terminate,
         &[named_argument("text", int_expr(1), span)],
         &prefix,
         span,

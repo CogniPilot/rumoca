@@ -624,13 +624,16 @@ fn flatten_when_function_call(
         FlattenError::unsupported_equation("invalid function call in when-equation", span)
     })?;
 
+    if ctx
+        .predefined_intrinsics
+        .is_termination(comp.target_def_id())
+    {
+        return flatten_terminate_call(ctx, args, prefix, span, imports, def_map);
+    }
     if comp.parts.len() == 1 {
         match first_part.ident.text.as_ref() {
             "reinit" => return flatten_reinit_call(ctx, args, prefix, span, imports, def_map),
             "assert" => return flatten_assert_call(ctx, args, prefix, span, imports, def_map),
-            "terminate" => {
-                return flatten_terminate_call(ctx, args, prefix, span, imports, def_map);
-            }
             _ => {}
         }
     }

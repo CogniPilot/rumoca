@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_support::predefined_intrinsic;
 use std::sync::Arc;
 
 fn test_span() -> Span {
@@ -344,16 +345,6 @@ fn subscript_lowering_folds_arithmetic_and_retains_dynamic_identity() {
             Some(expected_id)
         );
     }
-}
-
-/// The intrinsics of a class tree whose one predefined member is `name`.
-fn predefined_intrinsic(name: &str, def_id: DefId) -> PredefinedIntrinsicIds {
-    let mut tree = ast::ClassTree::new();
-    tree.scope_tree
-        .add_predefined_member(rumoca_core::ComponentPath::from_flat_path(name), def_id);
-    ast::ClassDefIndex::from_tree(&tree)
-        .predefined()
-        .intrinsics()
 }
 
 #[test]

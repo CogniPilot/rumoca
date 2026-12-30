@@ -6,15 +6,39 @@ use crate::construction::terminal_print::terminal_print_message;
 
 pub(in crate::construction) enum ModelEventFunctionCallPlan {
     Assign(Vec<Option<ModelEventFunctionOutputPlan>>),
-    TerminalPrint,
+    Message(AlgorithmMessage),
     Invoke,
+}
+
+#[derive(Clone, Copy)]
+pub(in crate::construction) enum AlgorithmMessage {
+    TerminalPrint,
+    Terminate,
+}
+
+impl AlgorithmMessage {
+    /// The first operand of either call is evaluated at its statement,
+    /// under the activation and reaching definitions of that statement.
+    pub(super) fn classify(
+        flat: &flat::Model,
+        callee: &rumoca_core::Reference,
+        arguments: &[Expression],
+    ) -> Option<Self> {
+        if arguments.len() == 1
+            && callee.target_def_id().is_some()
+            && callee.target_def_id() == flat.predefined_terminate_declaration
+        {
+            return Some(Self::Terminate);
+        }
+        terminal_print_message(flat, callee, arguments).map(|_| Self::TerminalPrint)
+    }
 }
 
 impl ModelEventFunctionCallPlan {
     pub(in crate::construction) fn outputs(&self) -> &[Option<ModelEventFunctionOutputPlan>] {
         match self {
             Self::Assign(outputs) => outputs,
-            Self::TerminalPrint | Self::Invoke => &[],
+            Self::Message(_) | Self::Invoke => &[],
         }
     }
 
@@ -285,9 +309,9 @@ fn analyze_event_function_call_statements(
                 span,
             } => {
                 let plan = if outputs.iter().all(Option::is_none)
-                    && terminal_print_message(context.flat, comp, args).is_some()
+                    && let Some(action) = AlgorithmMessage::classify(context.flat, comp, args)
                 {
-                    ModelEventFunctionCallPlan::TerminalPrint
+                    ModelEventFunctionCallPlan::Message(action)
                 } else {
                     let outputs = outputs
                         .iter()
