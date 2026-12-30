@@ -6,7 +6,7 @@ use std::ops::Range;
 use rumoca_ir_solve::TornTangentPlan;
 
 use super::{
-    DirectionSweep, EvalSolveError, TornTangentEvaluator, TornTangentJacobian,
+    DirectionSweep, EvalSolveError, TornTangentEvaluator, TornTangentMut,
     causal_coefficient_is_finite, seed_group,
 };
 use crate::linalg::residual_entry;
@@ -57,7 +57,7 @@ impl SweepLists {
 }
 
 /// How one sweep of the torn tangent ended.
-enum Swept {
+pub(super) enum Swept {
     /// Every program ran and committed.
     Complete,
     /// The owner declined before any program ran.
@@ -68,34 +68,34 @@ enum Swept {
 
 impl TornTangentEvaluator {
     /// The one-direction form of [`Self::eval_directions`] as committing
-    /// sweeps over `seed`, which is all zero on entry. `Ok(None)` when the
+    /// sweeps over `seed`, which is all zero on entry. `Swept::Declined` when the
     /// owner declines the first sweep, with `seed` still all zero; the caller
     /// restores the tear and step targets on every other return.
     pub(super) fn eval_direction_sweeps<E: From<EvalSolveError>>(
         &self,
-        lists: &SweepLists,
         sweep: &mut DirectionSweep<'_, E>,
         seed: &mut [f64],
-    ) -> Result<Option<Option<TornTangentJacobian>>, E> {
+        coefficients: &mut Vec<f64>,
+        output: &mut TornTangentMut<'_>,
+    ) -> Result<Swept, E> {
+        let lists = &self.sweep_lists;
         let steps = self.plan.steps();
-        let tears = self.plan.lanes() - 1;
-        let mut coefficients = vec![0.0; steps.len()];
+        coefficients.resize(steps.len(), 0.0);
         let mut swept_any = false;
         if !lists.step_programs.is_empty() {
-            match self.sweep_coefficients(lists, sweep, seed, &mut coefficients)? {
+            match self.sweep_coefficients(lists, sweep, seed, coefficients)? {
                 Swept::Complete => swept_any = true,
-                Swept::Declined => return Ok(None),
-                Swept::NonFinite => return Ok(Some(None)),
+                Swept::Declined => return Ok(Swept::Declined),
+                Swept::NonFinite => return Ok(Swept::NonFinite),
             }
         }
         let mut columns = ColumnCommits {
             plan: &self.plan,
             lists,
-            coefficients: &coefficients,
+            coefficients,
             column: 0,
             committed: 0,
-            recovered: vec![0.0; steps.len() * tears],
-            residual: vec![0.0; tears * tears],
+            output,
         };
         for (column, &tear) in self.plan.tear_targets().iter().enumerate() {
             seed[tear] = 1.0;
@@ -108,7 +108,7 @@ impl TornTangentEvaluator {
                 Swept::Complete => swept_any = true,
                 Swept::Declined if !swept_any => {
                     seed[tear] = 0.0;
-                    return Ok(None);
+                    return Ok(Swept::Declined);
                 }
                 Swept::Declined | Swept::NonFinite => {
                     return Err(sweep_defect("declined after an earlier sweep ran"));
@@ -119,10 +119,7 @@ impl TornTangentEvaluator {
                 seed[step.target] = 0.0;
             }
         }
-        Ok(Some(Some(TornTangentJacobian {
-            residual: columns.residual,
-            recovered: columns.recovered,
-        })))
+        Ok(Swept::Complete)
     }
 
     /// Every step group's coefficient, its members seeded alone: group `k`
@@ -204,17 +201,16 @@ impl CoefficientCommits<'_> {
 
 /// The commits of one tear column's sweep: the steps' recovered tangents,
 /// each seeding its target, then the reduced rows.
-struct ColumnCommits<'a> {
+struct ColumnCommits<'a, 'out> {
     plan: &'a TornTangentPlan,
     lists: &'a SweepLists,
     coefficients: &'a [f64],
     column: usize,
     committed: usize,
-    recovered: Vec<f64>,
-    residual: Vec<f64>,
+    output: &'a mut TornTangentMut<'out>,
 }
 
-impl ColumnCommits<'_> {
+impl ColumnCommits<'_, '_> {
     fn commit<E: From<EvalSolveError>>(
         &mut self,
         program: usize,
@@ -230,12 +226,14 @@ impl ColumnCommits<'_> {
                 let step = &self.plan.steps()[index];
                 let value = residual_entry(out[step.source.output], self.coefficients[index]);
                 seed[step.target] = value;
-                self.recovered[column * self.coefficients.len() + index] = value;
+                self.output
+                    .recover(column * self.coefficients.len() + index, value);
             }
         } else {
             let rows = &self.lists.residual_groups[group - self.lists.step_groups.len()];
             for row in rows.clone() {
-                self.residual[column * tears + row] = out[self.plan.residuals()[row].source.output];
+                self.output.residual[column * tears + row] =
+                    out[self.plan.residuals()[row].source.output];
             }
         }
         Ok(())

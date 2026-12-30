@@ -127,7 +127,7 @@ pub use sparsity::{
 pub use tangent_lanes::{
     ColoredTangentEvaluator, DirectionCall, DirectionCommit, DirectionSweep, PreparedLaneCatalog,
     PreparedTangentLaneProgram, TangentPoint, TornTangentEvaluator, TornTangentJacobian,
-    TornTangentProgram, causal_coefficient_is_finite, eval_torn_tangent_schedule,
+    TornTangentMut, TornTangentProgram, causal_coefficient_is_finite, eval_torn_tangent_schedule,
 };
 pub use typed_program::{
     AssertionInvocationEvaluation, AssertionReport, RuntimeTensorValue, TypedAssertionFailure,

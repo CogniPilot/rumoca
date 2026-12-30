@@ -547,11 +547,12 @@ pub(crate) enum KernelRequest<'a> {
     },
     /// The reduced tear Jacobian of `tearing` at a point whose causal
     /// coordinates hold the sweep of its tears, from the block's issued
-    /// tangent plan; declined where the plan declines (a vanished causal
-    /// coefficient), and the caller then differences the sweep.
+    /// tangent plan. Only a complete answer certifies the output. A missing
+    /// plan takes row JVPs. A vanished coefficient declines the torn solve.
     TornJacobian {
         block: TornBlock<'a>,
         point: (&'a [f64], &'a [f64], f64),
+        output: rumoca_eval_solve::TornTangentMut<'a>,
     },
 }
 
@@ -568,7 +569,7 @@ pub(crate) enum KernelAnswer {
     Declined,
     Done,
     ColoredEntries(JacobianEntries),
-    TornJacobian(rumoca_eval_solve::TornTangentJacobian),
+    TornJacobian,
     /// The torn block's tangent plan found a vanished causal coefficient: the
     /// reduced Newton has no Jacobian at this point.
     TornJacobianSingular,

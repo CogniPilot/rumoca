@@ -1,10 +1,17 @@
 //! Evaluation of checked multi-lane tangent programs.
 
+mod schedule;
+mod sweep;
+#[cfg(test)]
+mod tests;
+
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
 use rumoca_ir_solve::{ColoredTangentPlan, TangentLaneProgram, TornTangentPlan};
+
+pub use schedule::{TornTangentProgram, eval_torn_tangent_schedule};
 
 use crate::linalg::residual_entry;
 use crate::{
@@ -89,6 +96,57 @@ pub struct TornTangentJacobian {
     pub recovered: Vec<f64>,
 }
 
+/// Column-major destinations for a reduced Jacobian. A projection that
+/// needs only residuals can omit the copy of the recovered sensitivities.
+/// All seed updates and coefficient checks still run. Only a successful
+/// evaluation makes the contents usable.
+pub struct TornTangentMut<'a> {
+    pub residual: &'a mut [f64],
+    pub recovered: Option<&'a mut [f64]>,
+}
+
+impl TornTangentMut<'_> {
+    fn check_shape(&self, tears: usize, steps: usize) -> Result<(), EvalSolveError> {
+        if tears.checked_mul(tears) != Some(self.residual.len())
+            || self
+                .recovered
+                .as_ref()
+                .is_some_and(|out| steps.checked_mul(tears) != Some(out.len()))
+        {
+            return Err(EvalSolveError::InvalidRow {
+                message: "torn tangent output differs from the issued shape".into(),
+                span: None,
+            });
+        }
+        Ok(())
+    }
+
+    fn recover(&mut self, index: usize, value: f64) {
+        if let Some(out) = &mut self.recovered {
+            out[index] = value;
+        }
+    }
+}
+
+impl TornTangentJacobian {
+    fn collect<E>(
+        tears: usize,
+        steps: usize,
+        evaluate: impl FnOnce(TornTangentMut<'_>) -> Result<Option<()>, E>,
+    ) -> Result<Option<Self>, E> {
+        let mut residual = vec![0.0; tears * tears];
+        let mut recovered = vec![0.0; steps * tears];
+        let result = evaluate(TornTangentMut {
+            residual: &mut residual,
+            recovered: Some(&mut recovered),
+        })?;
+        Ok(result.map(|()| Self {
+            residual,
+            recovered,
+        }))
+    }
+}
+
 /// Answers one JVP program of a one-direction plan: `(program, seed, out)`,
 /// `Ok(false)` to decline before execution; admitted errors are never declines.
 pub type DirectionCall<'a, E = EvalSolveError> =
@@ -117,6 +175,7 @@ pub type DirectionSweep<'a, E = EvalSolveError> =
 struct LaneBuffers {
     seed: Vec<f64>,
     out: Vec<f64>,
+    coefficients: Vec<f64>,
 }
 
 /// A [`TornTangentPlan`] prepared for repeated evaluation.
@@ -148,6 +207,11 @@ impl TornTangentEvaluator {
         jvp: &rumoca_ir_solve::ScalarProgramBlock,
         shared: &mut Option<std::rc::Rc<crate::PreparedScalarProgramBlock>>,
     ) -> Result<Self, EvalSolveError> {
+        plan.square_dimension()
+            .map_err(|error| EvalSolveError::InvalidRow {
+                message: error.to_string(),
+                span: None,
+            })?;
         let directions = if plan.directional() {
             if shared.is_none() {
                 *shared = Some(std::rc::Rc::new(crate::PreparedScalarProgramBlock::new(
@@ -213,24 +277,57 @@ impl TornTangentEvaluator {
         call: &mut DirectionCall<'_, E>,
         sweep: &mut DirectionSweep<'_, E>,
     ) -> Result<Option<TornTangentJacobian>, E> {
+        TornTangentJacobian::collect(
+            self.plan.tear_targets().len(),
+            self.plan.steps().len(),
+            |output| self.eval_into(point, output, call, sweep),
+        )
+    }
+
+    /// [`Self::eval_through_sweeps`] into the caller's projection workspace.
+    /// Reject a shape mismatch before asking either execution owner to run.
+    pub fn eval_into<E: From<EvalSolveError>>(
+        &self,
+        point: TangentPoint<'_>,
+        mut output: TornTangentMut<'_>,
+        call: &mut DirectionCall<'_, E>,
+        sweep: &mut DirectionSweep<'_, E>,
+    ) -> Result<Option<()>, E> {
+        output.check_shape(self.plan.tear_targets().len(), self.plan.steps().len())?;
         let lanes = if self.directions.is_some() {
             1
         } else {
             self.plan.lanes()
         };
         let mut buffers = self.buffers.borrow_mut();
-        let LaneBuffers { seed, out } = &mut *buffers;
+        let LaneBuffers {
+            seed,
+            out,
+            coefficients,
+        } = &mut *buffers;
         if seed.len() != point.y.len() * lanes {
             seed.clear();
             seed.resize(point.y.len() * lanes, 0.0);
         }
         let result = match &self.directions {
-            Some(directions) => match self.eval_direction_sweeps(&self.sweep_lists, sweep, seed) {
-                Ok(Some(swept)) => Ok(swept),
-                Ok(None) => self.eval_directions(directions, point, call, (seed, out)),
-                Err(error) => Err(error),
-            },
-            None => self.eval_lanes_through(point, seed, out).map_err(E::from),
+            Some(directions) => {
+                match self.eval_direction_sweeps(sweep, seed, coefficients, &mut output) {
+                    Ok(sweep::Swept::Complete) => Ok(Some(())),
+                    Ok(sweep::Swept::NonFinite) => Ok(None),
+                    Ok(sweep::Swept::Declined) => self.eval_directions(
+                        directions,
+                        point,
+                        call,
+                        (seed, out),
+                        coefficients,
+                        output,
+                    ),
+                    Err(error) => Err(error),
+                }
+            }
+            None => self
+                .eval_lanes_through(point, seed, out, output)
+                .map_err(E::from),
         };
         for &target in self.plan.tear_targets() {
             seed[target * lanes..(target + 1) * lanes].fill(0.0);
@@ -248,14 +345,14 @@ impl TornTangentEvaluator {
         point: TangentPoint<'_>,
         seed: &mut [f64],
         out: &mut Vec<f64>,
-    ) -> Result<Option<TornTangentJacobian>, EvalSolveError> {
+        mut output: TornTangentMut<'_>,
+    ) -> Result<Option<()>, EvalSolveError> {
         let lanes = self.plan.lanes();
         let tears = lanes - 1;
         let steps = self.plan.steps();
         for (column, &target) in self.plan.tear_targets().iter().enumerate() {
             seed[target * lanes + column] = 1.0;
         }
-        let mut recovered = vec![0.0; steps.len() * tears];
         let mut outputs = 0;
         for (index, step) in steps.iter().enumerate() {
             if step.group > 0 {
@@ -272,22 +369,18 @@ impl TornTangentEvaluator {
             for lane in 0..tears {
                 let value = residual_entry(tangent(lane), coefficient);
                 seed[step.target * lanes + lane] = value;
-                recovered[lane * steps.len() + index] = value;
+                output.recover(lane * steps.len() + index, value);
             }
         }
-        let mut residual = vec![0.0; tears * tears];
         for (row, entry) in self.plan.residuals().iter().enumerate() {
             if entry.group > 0 {
                 outputs = self.eval_lanes(point, seed, entry.source.program, out)?;
             }
             for lane in 0..tears {
-                residual[lane * tears + row] = out[lane * outputs + entry.source.output];
+                output.residual[lane * tears + row] = out[lane * outputs + entry.source.output];
             }
         }
-        Ok(Some(TornTangentJacobian {
-            residual,
-            recovered,
-        }))
+        Ok(Some(()))
     }
 
     /// The one-direction form: every step's coefficient with its target seeded
@@ -300,7 +393,9 @@ impl TornTangentEvaluator {
         point: TangentPoint<'_>,
         call: &mut DirectionCall<'_, E>,
         (seed, out): (&mut [f64], &mut Vec<f64>),
-    ) -> Result<Option<TornTangentJacobian>, E> {
+        coefficients: &mut Vec<f64>,
+        mut output: TornTangentMut<'_>,
+    ) -> Result<Option<()>, E> {
         let tears = self.plan.lanes() - 1;
         let steps = self.plan.steps();
         let mut direction = |seed: &[f64], program: usize, out: &mut Vec<f64>| {
@@ -321,7 +416,7 @@ impl TornTangentEvaluator {
                 )
                 .map_err(E::from)
         };
-        let mut coefficients = Vec::with_capacity(steps.len());
+        coefficients.clear();
         for (index, step) in steps.iter().enumerate() {
             if step.group == 0 {
                 continue;
@@ -338,8 +433,6 @@ impl TornTangentEvaluator {
                 return Ok(None);
             }
         }
-        let mut recovered = vec![0.0; steps.len() * tears];
-        let mut residual = vec![0.0; tears * tears];
         for (column, &tear) in self.plan.tear_targets().iter().enumerate() {
             seed[tear] = 1.0;
             for (index, step) in steps.iter().enumerate() {
@@ -349,24 +442,21 @@ impl TornTangentEvaluator {
                     .transpose()?;
                 let value = residual_entry(out[step.source.output], coefficients[index]);
                 seed[step.target] = value;
-                recovered[column * steps.len() + index] = value;
+                output.recover(column * steps.len() + index, value);
             }
             for (row, entry) in self.plan.residuals().iter().enumerate() {
                 let fresh = entry.group > 0;
                 fresh
                     .then(|| direction(seed, entry.source.program, out))
                     .transpose()?;
-                residual[column * tears + row] = out[entry.source.output];
+                output.residual[column * tears + row] = out[entry.source.output];
             }
             seed[tear] = 0.0;
             for step in steps {
                 seed[step.target] = 0.0;
             }
         }
-        Ok(Some(TornTangentJacobian {
-            residual,
-            recovered,
-        }))
+        Ok(Some(()))
     }
 
     /// Evaluate lane program `program` under `seed` into `out`; the number of
@@ -521,9 +611,3 @@ impl ColoredTangentEvaluator {
         Ok(())
     }
 }
-
-mod schedule;
-pub use schedule::{TornTangentProgram, eval_torn_tangent_schedule};
-mod sweep;
-#[cfg(test)]
-mod tests;

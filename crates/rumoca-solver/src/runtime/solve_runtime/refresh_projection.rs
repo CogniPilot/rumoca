@@ -377,22 +377,15 @@ impl ImplicitProjectionModel for RefreshProjectionModel<'_> {
                 .map_or(KernelAnswer::Declined, KernelAnswer::ColoredEntries),
             KernelRequest::TornJacobian {
                 block,
-                point: (y, p, t),
-            } if self.jacobian_v.is_solver_y_only() => self
-                .block_indices
-                .get(block.index)
-                .map(|&index| {
-                    self.runtime
-                        .torn_tangent_jacobian(index, block.tearing, y, p, t)
-                })
-                .transpose()?
-                .flatten()
-                .map_or(KernelAnswer::Declined, |jacobian| {
-                    jacobian.map_or(
-                        KernelAnswer::TornJacobianSingular,
-                        KernelAnswer::TornJacobian,
-                    )
-                }),
+                point,
+                output,
+            } if self.jacobian_v.is_solver_y_only() => {
+                let Some(&index) = self.block_indices.get(block.index) else {
+                    return Ok(KernelAnswer::Declined);
+                };
+                self.runtime
+                    .torn_tangent_jacobian(index, block.tearing, point, output)?
+            }
             KernelRequest::TornJacobian { .. } => KernelAnswer::Declined,
         })
     }

@@ -25,7 +25,7 @@ use crate::runtime::pre_params::{
     advance_event_iteration_pre_params_in_place, event_iteration_plan_settled,
 };
 use crate::runtime::projection::{
-    DirectionAid, DirectionPoint, ImplicitProjectionModel, ManifoldProjectionModel,
+    DirectionAid, DirectionPoint, ImplicitProjectionModel, KernelAnswer, ManifoldProjectionModel,
     SteadyStateProjection, UntouchedBlocks, project_algebraics_with_plan,
     project_algebraics_with_plan_certified,
 };
@@ -935,7 +935,7 @@ impl ScalarExecutionView<'_> {
 
     /// The reduced tear Jacobian of a torn block from its tangent plan (see
     /// [`KernelRequest::TornJacobian`](crate::runtime::projection::KernelRequest)):
-    /// `None` when the block has no plan, and a singular answer when a causal
+    /// Declined when the block has no plan, and a singular answer when a causal
     /// coefficient vanishes at this point. `index` is the block's position in
     /// the algebraic projection plan, the same index its tangent plan was
     /// issued under, so the lookup is direct.
@@ -943,10 +943,9 @@ impl ScalarExecutionView<'_> {
         &self,
         index: usize,
         tearing: &solve::BlockTearing,
-        y: &[f64],
-        p: &[f64],
-        t: f64,
-    ) -> Result<Option<Option<rumoca_eval_solve::TornTangentJacobian>>, RuntimeSolveError> {
+        (y, p, t): (&[f64], &[f64], f64),
+        output: solve_eval::TornTangentMut<'_>,
+    ) -> Result<KernelAnswer, RuntimeSolveError> {
         debug_assert!(
             self.model
                 .problem
@@ -958,6 +957,10 @@ impl ScalarExecutionView<'_> {
                 .is_some_and(|block| block.tearing.as_ref() == Some(tearing)),
             "a torn block index names the plan block that owns its tearing"
         );
+        let answer = |complete: Option<()>| match complete {
+            Some(()) => KernelAnswer::TornJacobian,
+            None => KernelAnswer::TornJacobianSingular,
+        };
         if let Some(compiled) = self
             .scalar
             .compiled_torn_tangents
@@ -965,8 +968,8 @@ impl ScalarExecutionView<'_> {
             .and_then(Option::as_ref)
         {
             return compiled
-                .eval((y, p, t), self.model.external_tables.as_slice())
-                .map(Some);
+                .eval((y, p, t), self.model.external_tables.as_slice(), output)
+                .map(answer);
         }
         let evaluator = self
             .scalar
@@ -974,7 +977,7 @@ impl ScalarExecutionView<'_> {
             .get(index)
             .and_then(Option::as_ref);
         let Some(evaluator) = evaluator else {
-            return Ok(None);
+            return Ok(KernelAnswer::Declined);
         };
         let owner = &self.scalar.implicit_projection_scalar_jacobian_v;
         let mut call =
@@ -1004,17 +1007,18 @@ impl ScalarExecutionView<'_> {
                 )
             };
         evaluator
-            .eval_through_sweeps(
+            .eval_into(
                 rumoca_eval_solve::TangentPoint {
                     y,
                     p,
                     t,
                     context: self.row_eval_context(),
                 },
+                output,
                 &mut call,
                 &mut sweep,
             )
-            .map(Some)
+            .map(answer)
     }
 
     /// Refresh every delayed value: from its source while the initialization

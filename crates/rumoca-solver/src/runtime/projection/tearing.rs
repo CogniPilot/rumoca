@@ -28,6 +28,7 @@
 //! full-coordinate refinement to the block Newton solve, or decline and
 //! restore the incoming point.
 
+use rumoca_eval_solve::TornTangentMut;
 use rumoca_eval_solve::linalg::{DenseMatrix, residual_entry};
 use rumoca_ir_solve as solve;
 
@@ -39,7 +40,7 @@ use super::scaling::{
 };
 use super::{
     ImplicitProjectionModel, KernelAnswer, KernelRequest, ProjectionBlockUpdate, RuntimeSolveError,
-    TornBlock, implicit_selected_jacobian_v_rows,
+    TornBlock, write_selected_jacobian_rows,
 };
 use crate::numerics::scaling as kernels;
 
@@ -96,6 +97,7 @@ pub(super) fn project_torn_algebraic_block<M: ImplicitProjectionModel>(
 #[derive(Clone, Default)]
 pub(super) struct TornWorkspace {
     snapshot: TornValues,
+    tangent: TangentStorage,
     current: SweepPoint,
     trial: SweepPoint,
     variable_scales: Vec<f64>,
@@ -265,12 +267,15 @@ fn advance_torn_newton<M: ImplicitProjectionModel>(
         residual: trial,
     } = &mut work.trial;
     base.capture(tearing, y);
-    let Some(jacobian) = reduced_jacobian(model, (&*y, p, t), block, certify_coordinates)? else {
+    let Some(jacobian) = work
+        .tangent
+        .evaluate(model, (&*y, p, t), block, certify_coordinates)?
+    else {
         return Ok(TornStep::Decline);
     };
     let row_scales = &mut work.row_scales;
     jacobian_row_scales_into(
-        &jacobian.residual,
+        jacobian.residual,
         variable_scales,
         variable_scales,
         None,
@@ -285,7 +290,7 @@ fn advance_torn_newton<M: ImplicitProjectionModel>(
     }
     let system = ScaledNewtonSystem {
         revision: None,
-        jacobian: &jacobian.residual,
+        jacobian: jacobian.residual,
         residual,
         row_scales,
         variable_scales,
@@ -315,32 +320,30 @@ fn advance_torn_newton<M: ImplicitProjectionModel>(
     // Small tear corrections can still produce large recovered-coordinate
     // changes. Certification checks the undamped step through the complete
     // causal sweep as well as the tear coordinates.
-    if converged && !certify_coordinates {
+    // A significant converged correction is applied (`converged_correction`).
+    if converged && jacobian.recovered.is_none() {
         return Ok(TornStep::Settled);
     }
-    // A significant converged correction is applied (`converged_correction`).
-    if converged && let Some(correction) = ConvergedCorrection::check(delta, variable_scales, tol) {
+    if converged
+        && let Some(recovered) = jacobian.recovered
+        && let Some(correction) = ConvergedCorrection::check(delta, variable_scales, tol)
+    {
         let keep = correction.significant();
-        if recovered_correction_converged(
-            model,
-            base,
-            tearing,
-            &jacobian.recovered,
-            delta.as_slice(),
-            tol,
-        ) && causal_correction_converged(
-            model,
-            y,
-            (p, t),
-            tearing,
-            &mut step,
-            if previous.is_some() {
-                &work.current.base
-            } else {
-                &work.snapshot
-            },
-            keep,
-        )? {
+        if recovered_correction_converged(model, base, tearing, recovered, delta.as_slice(), tol)
+            && causal_correction_converged(
+                model,
+                y,
+                (p, t),
+                tearing,
+                &mut step,
+                if previous.is_some() {
+                    &work.current.base
+                } else {
+                    &work.snapshot
+                },
+                keep,
+            )?
+        {
             return Ok(if keep {
                 TornStep::Corrected
             } else {
@@ -364,7 +367,7 @@ fn sweep_singular_seed(
     model: &dyn ImplicitProjectionModel,
     (y, p, t): (&mut [f64], &[f64], f64),
     tearing: &solve::BlockTearing,
-    jacobian: &ReducedJacobian,
+    jacobian: &ReducedJacobian<'_>,
     variable_scales: &[f64],
     trial: &mut Vec<f64>,
 ) -> Result<TornStep, RuntimeSolveError> {
@@ -464,42 +467,78 @@ fn all_finite(values: &[f64]) -> bool {
     values.iter().all(|value| value.is_finite())
 }
 
-struct ReducedJacobian {
-    vanished: bool,
-    residual: super::BlockJacobian,
-    recovered: DenseMatrix,
+/// A sweep may ask for residuals alone, then certify coordinates on a
+/// later sweep. Keep both allocations, but expose only this sweep's writes.
+#[derive(Clone, Default)]
+struct TangentStorage {
+    residual: Option<super::BlockJacobian>,
+    recovered: Option<DenseMatrix>,
 }
 
-/// The reduced residual's Jacobian with respect to the tear variables and the
-/// causal unknowns' sensitivities at the swept point `y`, from the block's
-/// tangent plan. A model that evaluates no plan takes the same tangents one
-/// direction at a time through its row JVPs. A singular causal step
-/// declines the torn solve.
-fn reduced_jacobian<M: ImplicitProjectionModel>(
-    model: &M,
-    (y, p, t): (&[f64], &[f64], f64),
-    block: TornBlock<'_>,
-    certify_coordinates: bool,
-) -> Result<Option<ReducedJacobian>, RuntimeSolveError> {
-    let tearing = block.tearing;
-    let shape = (tearing.residual_rows.len(), tearing.tear_y_indices.len());
-    let exact = match model.linked_kernel(KernelRequest::TornJacobian {
-        block,
-        point: (y, p, t),
-    })? {
-        KernelAnswer::TornJacobian(exact) => exact,
-        KernelAnswer::TornJacobianSingular => return Ok(None),
-        _ => match model_torn_tangent(model, (y, p, t), tearing)? {
-            Some(exact) => exact,
-            None => return Ok(None),
-        },
-    };
-    Ok(tangent_reduced_jacobian(
-        exact,
-        shape,
-        tearing,
-        certify_coordinates,
-    ))
+struct ReducedJacobian<'a> {
+    vanished: bool,
+    residual: &'a super::BlockJacobian,
+    recovered: Option<&'a DenseMatrix>,
+}
+
+impl TangentStorage {
+    /// Form the reduced Jacobian at the swept point. A missing plan takes
+    /// the row JVPs. A singular causal step declines the torn solve.
+    fn evaluate(
+        &mut self,
+        model: &impl ImplicitProjectionModel,
+        point: (&[f64], &[f64], f64),
+        block: TornBlock<'_>,
+        certify_coordinates: bool,
+    ) -> Result<Option<ReducedJacobian<'_>>, RuntimeSolveError> {
+        let tearing = block.tearing;
+        let tears = tearing.tear_y_indices.len();
+        let steps = tearing.causal_steps.len();
+        let residual = match &mut self.residual {
+            Some(m) if m.shape() == (tears, tears) => m,
+            _ => self
+                .residual
+                .insert(super::BlockJacobian::zeros(tears, tears)),
+        };
+        let mut recovered = certify_coordinates.then(|| match &mut self.recovered {
+            Some(m) if m.shape() == (steps, tears) => m,
+            _ => self.recovered.insert(DenseMatrix::zeros(steps, tears)),
+        });
+        let mut output = TornTangentMut {
+            residual: residual.storage_mut(),
+            recovered: recovered.as_deref_mut().map(DenseMatrix::as_mut_slice),
+        };
+        match model.linked_kernel(KernelRequest::TornJacobian {
+            block,
+            point,
+            output: TornTangentMut {
+                residual: output.residual,
+                recovered: output.recovered.as_deref_mut(),
+            },
+        })? {
+            KernelAnswer::TornJacobian => {}
+            KernelAnswer::TornJacobianSingular => return Ok(None),
+            _ => {
+                if model_torn_tangent(model, point, tearing, output)?.is_none() {
+                    return Ok(None);
+                }
+            }
+        }
+        let recovered = recovered.map(|matrix| &*matrix);
+        if !all_finite(residual.stored_values())
+            || recovered.is_some_and(|m| !all_finite(m.as_slice()))
+        {
+            return Ok(None);
+        }
+        let matrix = residual.as_dense();
+        let vanished = (0..tears).any(|r| matrix.row(r).all(|entry| entry == 0.0))
+            || (0..tears).any(|c| matrix.column(c).iter().all(|&entry| entry == 0.0));
+        Ok(Some(ReducedJacobian {
+            residual,
+            recovered,
+            vanished,
+        }))
+    }
 }
 
 /// The torn tangent of a model without a tangent plan, one direction at a time
@@ -511,14 +550,22 @@ fn model_torn_tangent(
     model: &dyn ImplicitProjectionModel,
     (y, p, t): (&[f64], &[f64], f64),
     tearing: &solve::BlockTearing,
-) -> Result<Option<rumoca_eval_solve::TornTangentJacobian>, RuntimeSolveError> {
+    mut output: TornTangentMut<'_>,
+) -> Result<Option<()>, RuntimeSolveError> {
     let tears = tearing.tear_y_indices.len();
     let steps = &tearing.causal_steps;
     let mut seed = vec![0.0; y.len()];
     let tangent = |seed: &[f64], row: usize| -> Result<f64, RuntimeSolveError> {
-        let values =
-            implicit_selected_jacobian_v_rows(model, y, p, t, seed, &[row], "torn block tangent")?;
-        Ok(values[0])
+        let mut value = [0.0];
+        write_selected_jacobian_rows(
+            model,
+            (y, p, t),
+            seed,
+            &[row],
+            "torn block tangent",
+            &mut value,
+        )?;
+        Ok(value[0])
     };
     let mut coefficients = Vec::with_capacity(steps.len());
     for step in steps {
@@ -530,62 +577,24 @@ fn model_torn_tangent(
         }
         coefficients.push(coefficient);
     }
-    let mut recovered = vec![0.0; steps.len() * tears];
-    let mut residual = vec![0.0; tears * tears];
     for (column, &tear) in tearing.tear_y_indices.iter().enumerate() {
         seed[tear] = 1.0;
         for (index, (step, coefficient)) in steps.iter().zip(&coefficients).enumerate() {
             let value = residual_entry(tangent(&seed, step.row)?, *coefficient);
             seed[step.y_index] = value;
-            recovered[column * steps.len() + index] = value;
+            if let Some(recovered) = &mut output.recovered {
+                recovered[column * steps.len() + index] = value;
+            }
         }
         for (row, &residual_row) in tearing.residual_rows.iter().enumerate() {
-            residual[column * tears + row] = tangent(&seed, residual_row)?;
+            output.residual[column * tears + row] = tangent(&seed, residual_row)?;
         }
         seed[tear] = 0.0;
         for step in steps {
             seed[step.y_index] = 0.0;
         }
     }
-    Ok(Some(rumoca_eval_solve::TornTangentJacobian {
-        residual,
-        recovered,
-    }))
-}
-
-/// Require a finite tangent of the certified shape. Report a vanished
-/// row or column so a singular zero seed can be handled in tear space.
-fn tangent_reduced_jacobian(
-    mut exact: rumoca_eval_solve::TornTangentJacobian,
-    (rows, columns): (usize, usize),
-    tearing: &solve::BlockTearing,
-    certify_coordinates: bool,
-) -> Option<ReducedJacobian> {
-    let recovered_rows = if certify_coordinates {
-        tearing.causal_steps.len()
-    } else {
-        0
-    };
-    exact.recovered.truncate(recovered_rows * columns);
-    let finite = exact
-        .residual
-        .iter()
-        .chain(&exact.recovered)
-        .all(|value| value.is_finite());
-    if !finite
-        || exact.residual.len() != rows * columns
-        || exact.recovered.len() != recovered_rows * columns
-    {
-        return None;
-    }
-    let residual = DenseMatrix::from_column_major(rows, columns, exact.residual);
-    let vanished = (0..rows).any(|r| residual.row(r).all(|entry| entry == 0.0))
-        || (0..columns).any(|c| residual.column(c).iter().all(|&entry| entry == 0.0));
-    Some(ReducedJacobian {
-        vanished,
-        residual: super::BlockJacobian::dense(residual),
-        recovered: DenseMatrix::from_column_major(recovered_rows, columns, exact.recovered),
-    })
+    Ok(Some(()))
 }
 
 /// Backtracking line search along the reduced Newton direction. Accepts the
