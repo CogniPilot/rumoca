@@ -27,8 +27,15 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 0
           persist-credentials: false
+      - name: Fetch the pinned Modelica fixture
+        run: |
+          set -euo pipefail
+          read -r revision < examples/benchmarks/microduck_cpu/fixture/library.rev
+          [[ "$revision" =~ ^[0-9a-f]{40}$ ]]
+          if ! git cat-file -e "$revision^{commit}" 2>/dev/null; then
+            git fetch --no-tags --depth=1 origin "$revision"
+          fi
       - uses: DeterminateSystems/nix-installer-action@v22
         with:
           determinate: false
