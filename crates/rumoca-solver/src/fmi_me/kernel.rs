@@ -302,7 +302,7 @@ pub(crate) struct MeKernelSnapshot {
     pending_event_pre_p: Option<SharedCoordinates>,
     boundary_event_pre_y: Option<SharedCoordinates>,
     boundary_event_pre_p: Option<SharedCoordinates>,
-    solver_y_guess: Vec<f64>,
+    solver_y_guess: SharedCoordinates,
     committed_seed: committed_seed::CommittedSeed,
     derivative_cache: Option<CachedDerivative>,
     root_cache: Option<CachedRootConditions>,
@@ -1346,7 +1346,7 @@ impl SolveMeKernel {
                 pending_event_pre_p: self.pending_event_pre_p.clone(),
                 boundary_event_pre_y: self.boundary_event_pre_y.clone(),
                 boundary_event_pre_p: self.boundary_event_pre_p.clone(),
-                solver_y_guess: snapshot_values(&self.solver_y_guess.borrow())?,
+                solver_y_guess: self.solver_y_guess.snapshot(),
                 committed_seed: self.committed_seed.borrow().clone(),
                 derivative_cache: self.derivative_cache.borrow().clone(),
                 root_cache: self.root_cache.borrow().clone(),
@@ -1415,9 +1415,7 @@ impl SolveMeKernel {
             .clone_from(&state.boundary_event_pre_y);
         self.boundary_event_pre_p
             .clone_from(&state.boundary_event_pre_p);
-        self.solver_y_guess
-            .borrow_mut()
-            .clone_from(&state.solver_y_guess);
+        self.solver_y_guess.restore(&state.solver_y_guess);
         self.committed_seed
             .borrow_mut()
             .clone_from(&state.committed_seed);

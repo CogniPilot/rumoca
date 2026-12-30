@@ -422,6 +422,40 @@ fn public_observation_refreshes_clock_alias_without_mutating_event_state() {
 }
 
 #[test]
+fn snapshots_share_the_solver_guess_until_a_write_and_isolate_prefix_probes() {
+    let mut kernel = instantiate(&steep_algebraic_time_event_model());
+    kernel.solver_y_guess.borrow_mut()[0] = -0.0;
+    let saved = kernel.fmu_state().unwrap();
+    let guess = &saved.component.solver_y_guess;
+    let shares_guess = |kernel: &SolveMeKernel| {
+        std::ptr::eq(guess.as_ptr(), kernel.solver_y_guess.borrow().as_ptr())
+    };
+    assert!(shares_guess(&kernel));
+    let before = kernel.solver_y_guess.writes();
+    kernel.solver_y_guess.borrow_mut()[0] = 0.0;
+    assert!(!shares_guess(&kernel));
+    let written = kernel.solver_y_guess.writes();
+    assert_ne!(before, written);
+    assert_eq!(guess[0].to_bits(), (-0.0_f64).to_bits());
+
+    kernel.reset_to_fmu_state(&saved).unwrap();
+    assert!(shares_guess(&kernel));
+    let restored = kernel.solver_y_guess.writes();
+    assert_ne!(written, restored);
+    let mut prefix = [7.0];
+    kernel
+        .solver_y_guess
+        .with_prefix(&mut prefix, |probe| {
+            assert_eq!(probe[0].to_bits(), 7.0_f64.to_bits());
+            assert_eq!(guess[0].to_bits(), (-0.0_f64).to_bits());
+        })
+        .unwrap();
+    assert_eq!(prefix[0].to_bits(), 7.0_f64.to_bits());
+    assert_eq!(kernel.solver_y_guess.writes(), restored);
+    assert!(kernel.verification_matches_snapshot(&saved));
+}
+
+#[test]
 fn canonical_parameter_snapshots_share_values_and_preserve_exact_bits_on_restore() {
     let mut kernel = instantiate(&observation_clock_alias_model());
     Rc::make_mut(&mut kernel.params)[0] = -0.0;
