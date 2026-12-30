@@ -32,6 +32,9 @@ pub(super) struct Args {
     /// Measured control and matched fit variants at another grid size.
     #[arg(long)]
     reference_grid: Option<PathBuf>,
+    /// Rank complete deployments when all stages run in series with shared variant IDs.
+    #[arg(long)]
+    rank_serial: bool,
     /// Fresh directory for the input, generated estimator and scores.
     #[arg(long)]
     output: PathBuf,
@@ -52,5 +55,8 @@ pub(super) fn run(root: &Path, args: &Args) -> Result<()> {
     run_status(fit::compiler(root, &args.output)?)?;
     let mut run = Command::new(args.output.canonicalize()?.join("estimator"));
     run.current_dir(&args.output);
+    if args.rank_serial {
+        run.arg("--rank-serial");
+    }
     run_status(run)
 }

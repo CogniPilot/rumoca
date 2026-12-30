@@ -11,6 +11,7 @@ mod initialize_fit;
 mod launch_curve;
 mod predict_step;
 pub mod regression;
+mod serial;
 mod stage_footprint;
 mod stage_local_traffic;
 #[cfg(test)]
@@ -168,14 +169,39 @@ fn scores(
     Ok(())
 }
 
-fn replay(input: &str) -> Result<(String, String)> {
+struct Reports {
+    rows: String,
+    scores: String,
+    grid: String,
+    serial: Option<String>,
+}
+
+fn reports(input: &str, reference: Option<&str>, serial: bool) -> Result<Reports> {
+    let target = data::parse(input)?;
+    let other = reference.map(data::parse).transpose()?;
+    if other
+        .as_ref()
+        .is_some_and(|set| !set.keys().eq(target.keys()))
+    {
+        return Err("different grid families".into());
+    }
+    let mut sequence = serial.then(|| serial::Sequence::new(&target)).transpose()?;
+    let mut grid = grid::header();
     let mut rows = format!(
         "{FAMILY}\tvariant\tanchor_ns\tprior_ns\tfitted_ns\tprobe\telapsed_ns\tcorrection\n"
     );
     let mut summary = format!("{FAMILY}\tmodel\tholdouts\tmape_pct\tselected\tregret_pct\n");
-    for (key, family) in data::parse(input)? {
-        let predictions = evaluate(&family).map_err(|e| format!("family {key}: {e}"))?;
-        scores(&mut summary, &key, &family, &predictions)?;
+    for (key, family) in &target {
+        let predictions = evaluate(family).map_err(|e| format!("family {key}: {e}"))?;
+        let ratios = other
+            .as_ref()
+            .map(|set| grid::compare(&mut grid, key, family, &set[key]))
+            .transpose()
+            .map_err(|e| format!("family {key}: {e}"))?;
+        if let Some(sequence) = &mut sequence {
+            sequence.add(family, &predictions, ratios.as_ref())?;
+        }
+        scores(&mut summary, key, family, &predictions)?;
         for p in predictions {
             let [anchor, prior, fitted] = p.estimates;
             let ns = p.measured.map_or_else(|| "-".to_owned(), |n| n.to_string());
@@ -186,18 +212,41 @@ fn replay(input: &str) -> Result<(String, String)> {
             )?;
         }
     }
-    Ok((rows, summary))
+    let serial = sequence.map(|s| s.report(other.is_some())).transpose()?;
+    Ok(Reports {
+        rows,
+        scores: summary,
+        grid,
+        serial,
+    })
+}
+
+#[cfg(test)]
+fn replay(input: &str) -> Result<(String, String)> {
+    let report = reports(input, None, false)?;
+    Ok((report.rows, report.scores))
 }
 
 fn main() -> Result<()> {
     let input = fs::read_to_string("input.tsv")?;
-    let (rows, summary) = replay(&input)?;
-    let reference = std::path::Path::new("reference-grid.tsv");
-    if reference.try_exists()? {
-        let grid = grid::replay(&input, &fs::read_to_string(reference)?)?;
-        fs::write("grid.tsv", grid)?;
+    let path = std::path::Path::new("reference-grid.tsv");
+    let reference = path
+        .try_exists()?
+        .then(|| fs::read_to_string(path))
+        .transpose()?;
+    let rank = match std::env::args().skip(1).collect::<Vec<_>>().as_slice() {
+        [] => false,
+        [arg] if arg == "--rank-serial" => true,
+        _ => return Err("expected optional --rank-serial".into()),
+    };
+    let r = reports(&input, reference.as_deref(), rank)?;
+    if reference.is_some() {
+        fs::write("grid.tsv", r.grid)?;
     }
-    fs::write("predictions.tsv", rows)?;
-    fs::write("scores.tsv", summary)?;
+    if let Some(serial) = r.serial {
+        fs::write("serial.tsv", serial)?;
+    }
+    fs::write("predictions.tsv", r.rows)?;
+    fs::write("scores.tsv", r.scores)?;
     Ok(())
 }

@@ -171,6 +171,61 @@ total, so inspect the stages separately. This check covers one grid
 transfer and excludes network fitting and the other parts of the update.
 It does not establish an error bound for new stages.
 
+## Rank a serial sequence of stages
+
+Use `--rank-serial` to decide which complete deployment to measure first.
+Each variant must identify the same build across all stages. Declare
+exactly one deployment context (device, compiler, precision and problem),
+one exposure per stage and the same variants and splits for every stage.
+Use this mode only for disjoint work on the critical path. Kernel times
+cannot simply be added when streams overlap.
+
+The [RTX 3090 captures](serial/) contain 15 physics builds of one G1
+box-carry workload at three grid sizes. Each variant is the first 16
+hex digits of the CUDA binary's SHA-256 hash. `nvdisasm-1` denotes the
+static counts above. Each duration sums all calls to one stage and
+averages eight warmed updates in Nsight Systems. We checked that reward,
+terminations, active counts and both losses matched the control at each
+grid size over all nine updates. This fixture replays one offline study.
+It excludes network and task kernels.
+
+```sh
+study=examples/benchmarks/compute_identification/footprint/serial
+tmp=$(mktemp -d)
+for pair in 2560-4096 4096-5632; do
+  reference=${pair%-*}
+  target=${pair#*-}
+  sed 's/holdout/fit/' "$study/rtx3090-$reference.tsv" > "$tmp/fit.tsv"
+  cargo xtask compute replay-footprint --compiler "$RUMOCA" \
+    --input "$study/rtx3090-$target.tsv" --reference-grid "$tmp/fit.tsv" \
+    --rank-serial --output "$tmp/$target"
+  head -n 4 "$tmp/$target/serial.tsv"
+done
+```
+
+`serial.tsv` ranks the control and all alternatives by the sum of
+their predicted stage times. A tie favors the control. The `prior`
+uses the compiled footprint. The `fitted` model uses any target fit
+rows and coincides with the prior in this example. The `ratio` model
+requires the reference grid. The ranking excludes target fit rows.
+A probe costs one new measurement of a complete deployment. The
+control is already measured, so it competes for best time from the
+start. Regret reports the percentage extra time of the best build seen
+so far over the fastest measured build. A forecast hides the best-time
+and regret columns for the entire ranking.
+
+| Reference → target blocks | Prior MAPE | Ratio MAPE | First ratio choice, predicted / measured | Fastest measured |
+|---|---:|---:|---:|---:|
+| 2,560 → 4,096 | 2.12% | 0.60% | 455.801 / 454.359 ms | 454.359 ms |
+| 4,096 → 5,632 | 2.72% | 2.00% | 617.136 / 625.966 ms | 623.655 ms |
+
+The errors average the absolute percentage errors of the four-stage
+totals over 14 alternatives. Both rankings tried `df86d61ac9596220`
+first. We froze the 5,632-block predictions before timing those
+alternatives. The first probe was 0.37% slower than the control there.
+Keeping the measured winner gave zero regret after one probe on both
+grids. A close prediction is a reason to benchmark both choices.
+
 ## Optional local memory correction
 
 When local memory is a suspected bottleneck, append five tab-separated
