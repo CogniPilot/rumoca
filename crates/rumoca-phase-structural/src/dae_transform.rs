@@ -657,36 +657,37 @@ fn prepare_for_solve_with_observer<'source>(
     model: &'source dae::Dae,
     observer: &mut impl ReductionObserver,
 ) -> Result<PreparedDae<'source>, StructuralError> {
-    lc_repair::prepare_with_dependence_repair(model, None, observer, &mut || {
-        ControlFlow::Continue(())
-    })
+    lc_repair::prepare_with_dependence_repair(
+        SourceStructuralAnalysis::of(model),
+        observer,
+        &mut || ControlFlow::Continue(()),
+    )
 }
 
 /// [`prepare_for_solve_with_observer`] given the source system's first
 /// analysis when one is already built; it serves the first reduction round
 /// only when no requested state rebuilds the source.
 fn prepare_with_source_round<'source>(
-    model: &'source dae::Dae,
-    source_round: Option<SourceRound>,
+    source: SourceStructuralAnalysis<'source>,
     observer: &mut impl ReductionObserver,
     before_pass_b: &mut dyn FnMut() -> ControlFlow<()>,
 ) -> Result<PreparedDae<'source>, StructuralError> {
-    let (selected, first) = match reconstruction::rebuild_requested_states(model) {
-        Ok(Some(selected)) => {
-            let first = structural_analysis_capturing(&selected, None, None);
-            (selected, first)
-        }
+    let (selected, first) = match reconstruction::rebuild_requested_states(source.model()) {
+        Ok(Some(selected)) => (selected, None),
         Ok(None) => {
-            let first =
-                source_round.unwrap_or_else(|| structural_analysis_capturing(model, None, None));
-            let Some(reduced) = equal_states::reduce(model, &first, observer) else {
-                return reduce_from_first_round(model, first, observer, before_pass_b);
+            let Some((reduced, round)) = equal_states::reduce(&source, observer) else {
+                return reduce_from_first_round(source, observer, before_pass_b);
             };
-            reduced
+            (reduced, Some(round))
         }
         Err(error) => return observed_failure(error, observer),
     };
-    match reduce_from_first_round(&selected, first, observer, before_pass_b)? {
+    drop(source);
+    let selected_source = match first {
+        Some(round) => SourceStructuralAnalysis::from_round(&selected, round),
+        None => SourceStructuralAnalysis::of(&selected),
+    };
+    match reduce_from_first_round(selected_source, observer, before_pass_b)? {
         PreparedDae::Borrowed {
             pins, structural, ..
         } => Ok(PreparedDae::Transformed {
@@ -716,11 +717,12 @@ fn prepare_with_source_round<'source>(
 }
 
 fn reduce_from_first_round<'source>(
-    model: &'source dae::Dae,
-    first: SourceRound,
+    source: SourceStructuralAnalysis<'source>,
     observer: &mut impl ReductionObserver,
     before_pass_b: &mut dyn FnMut() -> ControlFlow<()>,
 ) -> Result<PreparedDae<'source>, StructuralError> {
+    let model = source.model();
+    let (first, collected) = source.into_round();
     let (singular, current_reusable) = match first {
         (Ok(structural), _) => return borrowed_with_observer(model, structural, observer),
         (Err(error @ StructuralError::Singular { .. }), reusable) => (error, reusable),
@@ -734,7 +736,8 @@ fn reduce_from_first_round<'source>(
             return Err(error);
         }
     };
-    pristine_retry::reduce_singular(model, singular, current_reusable, observer, before_pass_b)
+    let source = collected.unwrap_or_else(|| Box::new(ReductionSource::new(model)));
+    pristine_retry::reduce_singular(*source, singular, current_reusable, observer, before_pass_b)
 }
 
 /// Turn the final holonomic round into a prepared system: a reduction becomes a

@@ -1,6 +1,26 @@
 use super::*;
 
 #[test]
+fn selection_collects_facts_once_for_each_distinct_reduction_source() {
+    let model = independent_constraint_model(false);
+    constraints::FACT_COLLECTIONS.set(0);
+    let source = SourceStructuralAnalysis::of(&model);
+    assert!(source.is_singular());
+    assert!(!source.holds_redundant_loop_closure());
+    assert_eq!(constraints::FACT_COLLECTIONS.get(), 1);
+
+    let (prepared, tally) =
+        prepare_for_solve_from_source_tallied(source, &mut || ControlFlow::Continue(()));
+    prepared.expect("independent constraints both reduce");
+    assert_eq!((tally.direct_rounds, tally.direct_steps), (2, 2));
+    assert_eq!(
+        constraints::FACT_COLLECTIONS.get(),
+        2,
+        "the equality screen and first direct round share the loop-closure facts, then the demoted system needs fresh facts"
+    );
+}
+
+#[test]
 fn candidate_reconstructions_share_facts_only_within_their_source_round() {
     let model = independent_constraint_model(false);
     let error = structural_analysis(&model).err().unwrap();

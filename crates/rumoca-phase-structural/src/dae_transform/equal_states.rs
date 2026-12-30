@@ -6,10 +6,10 @@ use rumoca_ir_dae as dae;
 use super::demotion_screen::DemotionScreen;
 use super::equalities::EqualityAnchor;
 use super::observation::{ReductionEvent, ReductionObserver};
-use super::source::ReductionSource;
 use super::{
-    DirectStateConstraint, SourceRound, constraints, discarded_stated_initial_value, inert_states,
-    reconstruction, stated_initial_variables, structural_analysis_capturing, unmatched_residue,
+    DirectStateConstraint, SourceRound, SourceStructuralAnalysis, constraints,
+    discarded_stated_initial_value, inert_states, reconstruction, stated_initial_variables,
+    structural_analysis_capturing, unmatched_residue,
 };
 
 /// An exact, whole-state equality proved on this round's source.
@@ -86,21 +86,21 @@ impl EqualStates {
 /// this full gain on the checked reconstruction, with every stated initial
 /// value preserved. Otherwise the ordinary reducer keeps its pristine input.
 pub(super) fn reduce(
-    model: &dae::Dae,
-    first: &SourceRound,
+    analysis: &SourceStructuralAnalysis<'_>,
     observer: &mut impl ReductionObserver,
 ) -> Option<(dae::Dae, SourceRound)> {
+    let first = analysis.round();
     let before = unmatched_residue(first.0.as_ref().err()?)?;
     if before < 4 {
         return None;
     }
     let incidence = first.1.as_ref()?;
-    let source = ReductionSource::new(model);
+    let source = analysis.reduction();
     let screen = DemotionScreen::new(incidence, &source.demotion_rows);
     let batch =
         source.inspect(|view, facts| EqualStates::discover(view, facts, &screen, before))?;
     let expected = before.checked_sub(batch.width.checked_mul(2)?)?;
-    let reduced = reconstruction::rebuild_equal_states(&source, &batch).ok()?;
+    let reduced = reconstruction::rebuild_equal_states(source, &batch).ok()?;
     let round = structural_analysis_capturing(&reduced, None, None);
     let after = match &round.0 {
         Ok(_) => 0,
@@ -109,7 +109,8 @@ pub(super) fn reduce(
     if expected != after {
         return None;
     }
-    let discarded = model
+    let discarded = source
+        .model()
         .inspect(|source| {
             reduced.inspect(|target| discarded_stated_initial_value(source, target, &batch.stated))
         })

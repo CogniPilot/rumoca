@@ -1,6 +1,6 @@
 //! Redundant loop closures a source system proves before any reduction.
 
-use super::constraints::{self, DifferentiationFacts};
+use super::constraints;
 
 impl super::SourceStructuralAnalysis<'_> {
     /// Whether the analyzed source is structurally singular (read from its
@@ -18,16 +18,15 @@ impl super::SourceStructuralAnalysis<'_> {
         if !self.is_singular() {
             return false;
         }
-        self.model().inspect(|view| {
-            let facts = DifferentiationFacts::collect(view);
-            let direct = constraints::direct_state_constraints(view, &facts);
+        self.reduction().inspect(|view, facts| {
+            let direct = constraints::direct_state_constraints(view, facts);
             let defining = direct
                 .admissible
                 .iter()
                 .chain(&direct.conditional)
                 .map(|constraint| constraint.owner)
                 .collect::<Vec<_>>();
-            constraints::index_reduction_constraints(view, &facts)
+            constraints::index_reduction_constraints(view, facts)
                 .iter()
                 .any(|constraint| {
                     constraint.lifted_algebraic.is_none()
