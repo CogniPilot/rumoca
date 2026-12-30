@@ -22,15 +22,20 @@
 //! array element, or a product or quotient with a parameter-only factor); a
 //! state's derivative, or the coordinates its explicit derivative definition
 //! reads, which a first derivative rebuilds as written; and for an algebraic
-//! the state anchor the demotion selects for its equality class, else the
-//! closure of its causal definition. A call with a supplied derivative reads
+//! the leaves of its component definition, else the state anchor the demotion
+//! selects for its equality class, else the closure of its causal definition.
+//! A component definition is an array defined element by element, or a scalar
+//! isolated from one component of an array equation: the differentiator
+//! builds its derivative from the derivatives of the definition's leaves and
+//! from literals, so no leaf's value is a coefficient and nothing else of
+//! the model is read. A call with a supplied derivative reads
 //! its arguments' values and the derivatives of its tangent inputs only; an
 //! index the differentiator projects onto an element also follows that
 //! element. A function body reads no model coordinate, so a record field
 //! projected from a call reads the model only through the call's arguments.
 //! Paths the closure does not follow (a
-//! derivative read, a field projected from a coordinate, an auxiliary block,
-//! or a record component definition) leave the candidate unbounded. So a
+//! derivative read, a field projected from a coordinate, or an auxiliary
+//! block) leave the candidate unbounded. So a
 //! touched row after the demotion is contained in its prior row without `x`'s
 //! columns, plus `x`'s columns, plus, when it read `der(x)`, the closure. A
 //! maximum matching on these superset rows is at least the true one, so its
@@ -373,10 +378,11 @@ fn reads_unprojected_columns<'dae>(
 ///
 /// Per coordinate, differentiating reads nothing for a parameter or time; for
 /// a state, its derivative, or the coordinates its explicit derivative
-/// definition reads; for an algebraic, its auxiliary block or record component
-/// definition (not followed), else the state anchor the rebuild selects for
-/// its equality class (a demotion's, or a holonomic proof's), else the
-/// derivative of its causal definition. A value appears only where the chain
+/// definition reads; for an algebraic, its auxiliary block (not followed),
+/// else the derivatives of its component definition's leaves, else the state
+/// anchor the rebuild selects for its equality class (a demotion's, or a
+/// holonomic proof's), else the derivative of its causal definition. A value
+/// appears only where the chain
 /// rule keeps it as a coefficient. A derivative read or a record field
 /// projected from a coordinate is not followed.
 struct DerivativeClosure<'a, 'dae> {
@@ -593,15 +599,21 @@ impl<'dae> DerivativeClosure<'_, 'dae> {
         if !self.algebraics.insert(index) {
             return Some(());
         }
-        if self.facts.auxiliary_blocks[index as usize].is_some()
-            || self.facts.component_definitions[index as usize].is_some()
-        {
+        if self.facts.auxiliary_blocks[index as usize].is_some() {
             return None;
         }
-        // The rebuild differentiates an algebraic through the anchor it
-        // selects (`differentiate_algebraic`): a state's derivative, zero for a
-        // time-invariant class, or with no anchor the derivative of its causal
-        // definition.
+        // The rebuild tests a component definition next
+        // (`differentiate_algebraic`) and differentiates it leaf by leaf
+        // (`differentiate_definition`), so the leaves are followed here.
+        if let Some(definition) = &self.facts.component_definitions[index as usize] {
+            for leaf in definition.leaves() {
+                self.pending.push(self.view.expression_id(leaf as usize)?);
+            }
+            return Some(());
+        }
+        // Otherwise it differentiates the algebraic through the anchor it
+        // selects: a state's derivative, zero for a time-invariant class, or
+        // with no anchor the derivative of its causal definition.
         let (anchors, demotes) = self.anchors;
         match self
             .facts

@@ -276,7 +276,10 @@ fn offset_rows<'dae>(
 }
 
 /// The residue a demotion by `candidate` really rebuilds.
-fn rebuilt_residue(source: &ReductionSource<'_>, candidate: DirectStateConstraint) -> usize {
+pub(super) fn rebuilt_residue(
+    source: &ReductionSource<'_>,
+    candidate: DirectStateConstraint,
+) -> usize {
     let (rebuilt, _) = rebuild_with_state_demotion_and_manifold(source, candidate, &[]).unwrap();
     match structural_analysis(&rebuilt) {
         Ok(_) => 0,
