@@ -22,6 +22,8 @@
 //! keeps render coverage total (no template goes unclassified) without a
 //! per-file carve-out.
 
+mod inventory;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::PathBuf;
@@ -261,37 +263,7 @@ fn builtin_template_targets_render_or_are_explicit_readiness_zero_manifests() {
     // declares them so — not because CI skips them.
     assert_eq!(
         coverage.support_partials,
-        vec![
-            "base-modelica:functions.jinja".to_string(),
-            "c-ode:library_functions.c.jinja".to_string(),
-            "cuda-ode:cooperative_factor.cu.jinja".to_string(),
-            "cuda-ode:device_support.cu.jinja".to_string(),
-            "cuda-ode:map_dispatch.json.jinja".to_string(),
-            "embedded-c-galec:solve_c.jinja".to_string(),
-            "embedded-c-galec:symbols.jinja".to_string(),
-            "fmi3:dae_mode.jinja".to_string(),
-            "fmi3:loop_program.c.jinja".to_string(),
-            "fmi3:matrix_product.jinja".to_string(),
-            "fmi3:me_projection.jinja".to_string(),
-            "fmi3:ordered_arithmetic.c.jinja".to_string(),
-            "fmi3:owner_definition.c.jinja".to_string(),
-            "fmi3:packed_symmetric_product.c.jinja".to_string(),
-            "fmi3:panel_cholesky.c.jinja".to_string(),
-            "fmi3:rank_update.c.jinja".to_string(),
-            "fmi3:scalar_events.jinja".to_string(),
-            "fmi3:scalar_kernel.jinja".to_string(),
-            "fmi3:state_serialization.jinja".to_string(),
-            "fmi3:step_math.jinja".to_string(),
-            "fmi3:total_tangent.jinja".to_string(),
-            "fmi3:typed_arithmetic.jinja".to_string(),
-            "fmi3:typed_functions.jinja".to_string(),
-            "fmi3:typed_tensors.jinja".to_string(),
-            "fmi3:unilateral_prefix.c.jinja".to_string(),
-            "rust-fixed-ode:events.rs".to_string(),
-            "rust-ode:library_functions.rs.jinja".to_string(),
-            "rust-ode:typed_owners.rs.jinja".to_string(),
-            "wgsl-ode:typed_functions.jinja".to_string(),
-        ],
+        inventory::support_paths(),
         "the declared support partials changed"
     );
 }
@@ -619,7 +591,7 @@ fn assert_well_formed_xml(xml: &str) -> String {
 struct TemplateTargetCoverage {
     rendered_targets: Vec<&'static str>,
     manifest_only_targets: Vec<&'static str>,
-    /// `target:path` of every declared support partial seen in the sweep.
+    /// `target/path` of every declared support partial seen in the sweep.
     support_partials: Vec<String>,
 }
 
@@ -771,7 +743,7 @@ fn assert_template_declarations(
                     target.name,
                     template.path
                 );
-                support_partials.push(format!("{}:{}", target.name, template.path));
+                support_partials.push(format!("{}/{}", target.name, template.path));
             }
         }
     }
@@ -955,61 +927,9 @@ fn shared_template_names_are_globally_unique_and_target_owned() {
     assert_eq!(
         owners
             .iter()
-            .map(|(name, owner)| format!("{name} <- {owner}"))
+            .map(|(&name, owner)| (name, owner.as_str()))
             .collect::<Vec<_>>(),
-        vec![
-            "algorithm-code-manifest.jinja <- galec/manifest.xml.jinja".to_string(),
-            "algorithm-code-source.jinja <- galec/model.alg.jinja".to_string(),
-            "c-library-functions.jinja <- c-ode/library_functions.c.jinja".to_string(),
-            "cuda-cooperative-factor.cu.jinja <- cuda-ode/cooperative_factor.cu.jinja".to_string(),
-            "cuda-device-support.cu.jinja <- cuda-ode/device_support.cu.jinja".to_string(),
-            "cuda-map-dispatch.json.jinja <- cuda-ode/map_dispatch.json.jinja".to_string(),
-            "cuda-model-ode.cu.jinja <- cuda-ode/model_ode.cu.jinja".to_string(),
-            "fmi-c-kernel.jinja <- fmi3/scalar_kernel.jinja".to_string(),
-            "fmi-dae-mode.jinja <- fmi3/dae_mode.jinja".to_string(),
-            "fmi-loop-program.c.jinja <- fmi3/loop_program.c.jinja".to_string(),
-            "fmi-ls-wasm-manifest.xml.jinja <- fmi-ls-wasm/manifest.xml.jinja".to_string(),
-            "fmi-matrix-product.jinja <- fmi3/matrix_product.jinja".to_string(),
-            "fmi-me-projection.jinja <- fmi3/me_projection.jinja".to_string(),
-            "fmi-ordered-arithmetic.c.jinja <- fmi3/ordered_arithmetic.c.jinja".to_string(),
-            "fmi-owner-definition.c.jinja <- fmi3/owner_definition.c.jinja".to_string(),
-            "fmi-packed-symmetric-product.c.jinja <- fmi3/packed_symmetric_product.c.jinja"
-                .to_string(),
-            "fmi-panel-cholesky.c.jinja <- fmi3/panel_cholesky.c.jinja".to_string(),
-            "fmi-rank-update.c.jinja <- fmi3/rank_update.c.jinja".to_string(),
-            "fmi-scalar-events.jinja <- fmi3/scalar_events.jinja".to_string(),
-            "fmi-state-serialization.jinja <- fmi3/state_serialization.jinja".to_string(),
-            "fmi-step-math.jinja <- fmi3/step_math.jinja".to_string(),
-            "fmi-total-tangent.jinja <- fmi3/total_tangent.jinja".to_string(),
-            "fmi-typed-arithmetic.jinja <- fmi3/typed_arithmetic.jinja".to_string(),
-            "fmi-typed-functions.jinja <- fmi3/typed_functions.jinja".to_string(),
-            "fmi-typed-tensors.jinja <- fmi3/typed_tensors.jinja".to_string(),
-            "fmi-unilateral-prefix.c.jinja <- fmi3/unilateral_prefix.c.jinja".to_string(),
-            "fmi3-model.c.jinja <- fmi3/model.c.jinja".to_string(),
-            "fmi3-model.h.jinja <- fmi3/model.h.jinja".to_string(),
-            "fmi3-modelDescription.xml.jinja <- fmi3/modelDescription.xml.jinja".to_string(),
-            "fmi3-rmc_assign.c.jinja <- fmi3/rmc_assign.c.jinja".to_string(),
-            "fmi3-rmc_functions.c.jinja <- fmi3/rmc_functions.c.jinja".to_string(),
-            "fmi3-rmc_isolators.c.jinja <- fmi3/rmc_isolators.c.jinja".to_string(),
-            "fmi3-rmc_jacobian.c.jinja <- fmi3/rmc_jacobian.c.jinja".to_string(),
-            "fmi3-rmc_rows.c.jinja <- fmi3/rmc_rows.c.jinja".to_string(),
-            "fmi3-terminalsAndIcons.xml.jinja <- fmi3/terminalsAndIcons.xml.jinja".to_string(),
-            "galec-c-symbols.jinja <- embedded-c-galec/symbols.jinja".to_string(),
-            "galec-clang-format.jinja <- embedded-c-galec/clang_format.jinja".to_string(),
-            "galec-kernels.c.jinja <- embedded-c-galec/kernels.c.jinja".to_string(),
-            "galec-kernels.h.jinja <- embedded-c-galec/kernels.h.jinja".to_string(),
-            "galec-model.c.jinja <- embedded-c-galec/model.c.jinja".to_string(),
-            "galec-model.h.jinja <- embedded-c-galec/model.h.jinja".to_string(),
-            "galec-solve-c.jinja <- embedded-c-galec/solve_c.jinja".to_string(),
-            "modelica-flat-functions.jinja <- base-modelica/functions.jinja".to_string(),
-            "rust-fixed-ode-bracket.jinja <- rust-fixed-ode/bracket.rs".to_string(),
-            "rust-fixed-ode-events.jinja <- rust-fixed-ode/events.rs".to_string(),
-            "rust-fixed-ode-location-kernels.jinja <- rust-fixed-ode/location_kernels.rs"
-                .to_string(),
-            "rust-library-functions.jinja <- rust-ode/library_functions.rs.jinja".to_string(),
-            "rust-typed-owners.jinja <- rust-ode/typed_owners.rs.jinja".to_string(),
-            "wgsl-typed-functions.jinja <- wgsl-ode/typed_functions.jinja".to_string(),
-        ],
+        inventory::shared_names(),
         "the shared render-environment inventory changed"
     );
 }
