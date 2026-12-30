@@ -1,4 +1,7 @@
 //! Storage for a narrow, symmetrically reordered CSC pattern.
+#[cfg(test)]
+mod tests;
+
 use super::{panels, symbolic::Pattern};
 
 #[derive(Clone, Debug)]
@@ -99,10 +102,26 @@ impl BandFactors {
             }
             Some(Substitution::Pivoted) => {}
         }
+        // Expose fixed packed strides and loop bounds to the generated solve.
+        // Match the same pair we pass so the packing proof also covers the
+        // specialization, including permutations and row exchanges.
+        macro_rules! fixed_bands {
+            ($($layout:tt),+) => {
+                match (self.height, self.below) {
+                    $($layout => self.solve_band($layout, rhs),)+
+                    layout => self.solve_band(layout, rhs),
+                }
+            };
+        }
+        fixed_bands!((1, 0), (2, 0), (4, 1), (7, 2), (10, 3))
+    }
+
+    #[inline(always)]
+    fn solve_band(&self, (height, below): (usize, i64), rhs: &mut [f64]) -> bool {
         panels::array_band_solve(
-            (self.height, self.order.len()),
+            (height, self.order.len()),
             &self.packed,
-            self.below,
+            below,
             &self.pivots,
             &self.order,
             rhs,
