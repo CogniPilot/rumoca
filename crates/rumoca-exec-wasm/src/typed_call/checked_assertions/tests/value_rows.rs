@@ -458,9 +458,25 @@ fn transaction(
     .unwrap()
 }
 
+fn expected_loop_result(
+    level: solve::SolveAssertionLevel,
+    sentinel: u64,
+) -> (rumoca_eval_solve::EventTransactionOutcome, [u64; 3]) {
+    use rumoca_eval_solve::EventTransactionOutcome::{Returned, Stopped};
+    use solve::SolveAssertionLevel::{Error, Warning};
+    match level {
+        Error => (
+            Stopped {
+                failed_predicates: vec![1],
+            },
+            [sentinel; 3],
+        ),
+        Warning => (Returned(()), [3, 0, 3]),
+    }
+}
+
 #[test]
 fn solver_transaction_projects_the_executed_loop_checks_only() {
-    use rumoca_eval_solve::EventTransactionOutcome::{Returned, Stopped};
     use solve::SolveAssertionLevel::{Error, Warning};
     for level in [Error, Warning] {
         let table = loop_table(level);
@@ -492,18 +508,7 @@ fn solver_transaction_projects_the_executed_loop_checks_only() {
                 let mut compiled = [sentinel as f64; 3];
                 assert_eq!(native.call(&[], &mut compiled).unwrap(), expected);
                 assert_eq!(compiled.as_slice(), reference);
-                if level == Error {
-                    assert_eq!(
-                        outcome,
-                        Stopped {
-                            failed_predicates: vec![1]
-                        }
-                    );
-                    assert_eq!(out, [sentinel; 3]);
-                } else {
-                    assert_eq!(outcome, Returned(()));
-                    assert_eq!(out, [3, 0, 3]);
-                }
+                assert_eq!((outcome, out), expected_loop_result(level, sentinel));
             }
         }
     }
