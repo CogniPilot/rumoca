@@ -1,5 +1,8 @@
 //! Build the pinned MicroDuck CPU fixture and run the paired native replay.
 
+#[cfg(all(test, target_os = "linux"))]
+mod tests;
+
 use anyhow::{Context, Result, ensure};
 use clap::Args as ClapArgs;
 use quick_xml::{Reader, events::Event};
