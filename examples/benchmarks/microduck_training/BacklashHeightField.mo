@@ -183,7 +183,7 @@ model BacklashHeightField "Velocity2 height field against a convex foot mesh"
 
   input Real origin[3] = zeros(3), lengths[4] = ones(4), position[3] = zeros(3);
   input Real orientation[3,3] = identity(3), radius = 1, vertices[5029,3] = zeros(5029,3);
-  input Integer graph[158072,1] = fill(1,158072,1);
+  input Integer graph[235896,1] = fill(1,235896,1);
   input Real heights[3] = zeros(3), bottom = 0;
   input Integer cell[3] = fill(0,3);
   input Real shape[7,3] = zeros(7,3), tolerance = 1e-6, points[50,8] = zeros(50,8);

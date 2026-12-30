@@ -5,12 +5,30 @@
 //! examples/benchmarks/microduck_training/support.md for the rounding proof.
 
 use super::{ROUGH, Result};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 const SIDE: usize = 256;
 const CELLS: usize = 6 * SIDE * SIDE;
 const DICTIONARY: usize = 24_576;
 const STRIDE: usize = ROUGH.graph[0] + CELLS / 4 + DICTIONARY;
+const CODES: usize = 1 << 15;
+const LEAVES: usize = 23_552;
+const OFFSET: usize = 6_144;
+const MID_TAGS: usize = (CODES - DICTIONARY) * 4;
+const DEEP_TAGS: usize = (CODES - LEAVES) * 4;
+const REFINED: usize = ROUGH.graph[0] + CELLS / 4 + CODES + MID_TAGS + DEEP_TAGS;
+
+// A module cannot select a different ABI by giving a supported length to
+// the wrong symbol. Legacy CSR-only modules have a separate frame symbol.
+pub(super) fn layout(v1: Option<u32>, v11: Option<u32>) -> Result<Option<u32>> {
+    match (v1, v11) {
+        (None, None) => Ok(None),
+        (Some(n), None) if n as usize == STRIDE => Ok(Some(n)),
+        (None, Some(n)) if n as usize == REFINED => Ok(Some(n)),
+        _ => Err("missing or inconsistent support table version or size".into()),
+    }
+}
+
 const BASE: i64 = 8192; // one-based IDs, zero reserved for an empty field
 const DOT_ERROR: f64 = 1.0 / 4_194_304.0;
 const CELL_PAD: f64 = 1.0 / 262_144.0;
@@ -47,8 +65,11 @@ impl<'a> Hull<'a> {
         })
     }
 
-    fn cells(&self) -> Vec<i64> {
-        let mut out = vec![0; CELLS];
+    fn cells<const SCALE: usize>(&self, map: &[usize], tiles: usize) -> Vec<i64> {
+        let mut out = vec![0; tiles * SCALE * SCALE];
+        if tiles == 0 {
+            return out;
+        }
         if self
             .points
             .iter()
@@ -66,14 +87,14 @@ impl<'a> Hull<'a> {
                     Edge::new(p, q)
                 })
                 .collect();
-            for (chart, cells) in out
-                .as_chunks_mut::<{ SIDE * SIDE }>()
-                .0
-                .iter_mut()
-                .enumerate()
-            {
+            for chart in 0..6 {
                 let planes: Vec<_> = edges.iter().map(|e| e.on_chart(chart)).collect();
-                visit(cells, id as i64 + 1, &planes, 0, 0, SIDE);
+                Raster::<SCALE> {
+                    cells: &mut out,
+                    map,
+                    chart,
+                }
+                .visit(id as i64 + 1, &planes, 0, 0, SIDE * SCALE);
             }
         }
         out
@@ -104,32 +125,156 @@ impl<'a> Hull<'a> {
         candidates * 64 + mask
     }
 
-    fn append(&self, out: &mut Vec<i64>) {
-        let mut map = BTreeMap::from([(0_i64, 0_i64)]);
-        let mut words = vec![0; DICTIONARY];
-        for row in self.cells().as_chunks::<4>().0 {
-            let mut tag = 0;
-            for (slot, &raw) in row.iter().enumerate() {
-                let word = self.certificate(raw);
-                let code = intern(&mut map, &mut words, word);
-                tag |= code << (15 * slot);
-            }
-            out.push(tag);
+    fn append_v1(&self, out: &mut Vec<i64>) {
+        let mut dict = Dictionary::new();
+        let mut tags = vec![0; CELLS / 4];
+        for (slot, raw) in self.cells::<1>(&[], CELLS).into_iter().enumerate() {
+            tag(
+                &mut tags,
+                slot,
+                dict.intern(self.certificate(raw), DICTIONARY),
+            );
         }
-        out.extend(words);
+        out.extend(tags);
+        dict.words.resize(DICTIONARY, 0);
+        out.extend(dict.words);
+    }
+
+    fn append_refined(&self, out: &mut Vec<i64>) {
+        let mut roots = self.cells::<1>(&[], CELLS);
+        let mut map = vec![usize::MAX; CELLS];
+        let mut patches = 0;
+        for (slot, raw) in roots.iter_mut().enumerate() {
+            let word = self.certificate(*raw);
+            if *raw != 0 && !complete(word) && patches < CODES - DICTIONARY {
+                map[slot] = patches;
+                patches += 1;
+            }
+            *raw = word;
+        }
+        let mut middle = self.cells::<4>(&map, patches);
+        for raw in &mut middle {
+            *raw = self.certificate(*raw);
+        }
+        let mut dict = Dictionary::shared(&roots, &middle, &map);
+        let mut tags = vec![0; CELLS / 4];
+        for (slot, word) in roots.into_iter().enumerate() {
+            let code = if map[slot] == usize::MAX {
+                dict.intern(word, DICTIONARY)
+            } else {
+                DICTIONARY + map[slot]
+            };
+            tag(&mut tags, slot, code);
+        }
+        let mut mid = vec![0; MID_TAGS];
+        let mut leaves = Vec::new();
+        for (slot, word) in middle.into_iter().enumerate() {
+            let code = if !complete(word) && leaves.len() < CODES - LEAVES {
+                leaves.push(slot);
+                LEAVES + leaves.len() - 1
+            } else {
+                dict.intern(word, OFFSET + LEAVES).saturating_sub(OFFSET)
+            };
+            tag(&mut mid, slot, code);
+        }
+        let fine = self.leaf_tags(&map, patches, &leaves, &mut dict);
+        dict.words.resize(CODES, 0);
+        out.extend(tags);
+        out.extend(dict.words);
+        out.extend(mid);
+        out.extend(fine);
+    }
+
+    fn leaf_tags(
+        &self,
+        map: &[usize],
+        patches: usize,
+        leaves: &[usize],
+        dict: &mut Dictionary,
+    ) -> Vec<i64> {
+        let mut tags = vec![0; DEEP_TAGS];
+        if leaves.is_empty() {
+            return tags;
+        }
+        let fine = self.cells::<16>(map, patches);
+        for (k, &cell) in leaves.iter().enumerate() {
+            // The two refinements each cover a 4 x 4 square. Map a leaf
+            // back into its parent patch's row-major 16 x 16 grid.
+            let base = (cell / 16) * 256 + ((cell / 4) % 4) * 64 + (cell % 4) * 4;
+            for j in 0..16 {
+                let raw = fine[base + (j / 4) * 16 + j % 4];
+                tag(
+                    &mut tags,
+                    16 * k + j,
+                    dict.intern(self.certificate(raw), CODES),
+                );
+            }
+        }
+        tags
     }
 }
 
-fn intern(map: &mut BTreeMap<i64, i64>, words: &mut [i64], word: i64) -> i64 {
-    let next = map.len();
-    match map.get(&word) {
-        Some(&code) => code,
-        None if next < words.len() => {
-            map.insert(word, next as i64);
-            words[next] = word;
-            next as i64
+// This is a layout choice only. Refinement improves the chance of a
+// conclusive score comparison. It never changes what counts as a proof.
+fn complete(word: i64) -> bool {
+    let ids = word >> 6;
+    let edges = if ids < BASE {
+        0
+    } else if ids < BASE.pow(2) {
+        1
+    } else if ids < BASE.pow(3) {
+        7
+    } else {
+        63
+    };
+    ids != 0 && word & 63 == edges
+}
+
+fn tag(tags: &mut [i64], slot: usize, code: usize) {
+    tags[slot / 4] |= (code as i64) << (15 * (slot % 4));
+}
+
+struct Dictionary {
+    codes: BTreeMap<i64, usize>,
+    words: Vec<i64>,
+}
+
+impl Dictionary {
+    fn new() -> Self {
+        Self {
+            codes: BTreeMap::from([(0, 0)]),
+            words: vec![0],
         }
-        None => 0, // dictionary overflow takes the complete walk
+    }
+
+    // The middle window is shifted by OFFSET. Reserve its zero for the
+    // ordered fallback and use the preceding slots for coarse-only entries.
+    fn shared(roots: &[i64], middle: &[i64], map: &[usize]) -> Self {
+        let used: BTreeSet<_> = middle.iter().copied().filter(|&w| complete(w)).collect();
+        let mut dict = Self::new();
+        for (word, &patch) in roots.iter().zip(map) {
+            if patch == usize::MAX && !used.contains(word) {
+                dict.intern(*word, OFFSET);
+            }
+            if dict.words.len() == OFFSET {
+                break;
+            }
+        }
+        dict.words.resize(OFFSET + 1, 0);
+        dict
+    }
+
+    fn intern(&mut self, word: i64, limit: usize) -> usize {
+        let next = self.words.len();
+        match self.codes.get(&word) {
+            Some(&code) if code < limit => code,
+            None if next < limit => {
+                self.codes.insert(word, next);
+                self.words.push(word);
+                next
+            }
+            _ => 0, // Missing capacity always selects the original walk.
+        }
     }
 }
 
@@ -173,31 +318,49 @@ struct Plane {
     norm: f64,
 }
 
-// Reject a whole square only if one outgoing neighbor strictly dominates
-// throughout the enlarged square. At a leaf, five candidates disable lookup.
-fn visit(out: &mut [i64], id: i64, planes: &[Plane], x: usize, y: usize, size: usize) {
-    let cx = (2 * x + size) as f64 / SIDE as f64 - 1.0;
-    let cy = (2 * y + size) as f64 / SIDE as f64 - 1.0;
-    let r = size as f64 / SIDE as f64;
-    if planes
-        .iter()
-        .any(|p| cx * p.x + cy * p.y + p.offset > r * p.norm)
-    {
-        return;
+struct Raster<'a, const SCALE: usize> {
+    cells: &'a mut [i64],
+    map: &'a [usize],
+    chart: usize,
+}
+
+impl<const SCALE: usize> Raster<'_, SCALE> {
+    fn tile(&self, x: usize, y: usize) -> usize {
+        let cell = self.chart * SIDE * SIDE + (y / SCALE) * SIDE + x / SCALE;
+        if SCALE == 1 { cell } else { self.map[cell] }
     }
-    if size == 1 {
-        let cell = &mut out[x + SIDE * y];
-        *cell = if (0..BASE.pow(3)).contains(cell) {
-            *cell * BASE + id
-        } else {
-            -1
-        };
-        return;
-    }
-    let half = size / 2;
-    for row in [y, y + half] {
-        for col in [x, x + half] {
-            visit(out, id, planes, col, row, half);
+
+    // Discard a square only if one neighbor strictly dominates throughout
+    // its padded area. Descend below a coarse cell only for requested tiles.
+    fn visit(&mut self, id: i64, planes: &[Plane], x: usize, y: usize, size: usize) {
+        let side = (SIDE * SCALE) as f64;
+        let cx = (2 * x + size) as f64 / side - 1.0;
+        let cy = (2 * y + size) as f64 / side - 1.0;
+        let r = size as f64 / side;
+        if planes
+            .iter()
+            .any(|p| cx * p.x + cy * p.y + p.offset > r * p.norm)
+        {
+            return;
+        }
+        if size == SCALE && self.tile(x, y) == usize::MAX {
+            return;
+        }
+        if size == 1 {
+            let slot = self.tile(x, y) * SCALE * SCALE + (y % SCALE) * SCALE + x % SCALE;
+            let cell = &mut self.cells[slot];
+            *cell = if (0..BASE.pow(3)).contains(cell) {
+                *cell * BASE + id
+            } else {
+                -1
+            };
+            return;
+        }
+        let half = size / 2;
+        for row in [y, y + half] {
+            for col in [x, x + half] {
+                self.visit(id, planes, col, row, half);
+            }
         }
     }
 }
@@ -205,14 +368,14 @@ fn visit(out: &mut [i64], id: i64, planes: &[Plane], x: usize, y: usize, size: u
 pub(super) fn pack(vertices: &[f32], links: &[i64], words: u32) -> Result<Vec<i64>> {
     let width = ROUGH.graph[0];
     let meshes = links.len() / width;
-    if words as usize != STRIDE
+    if !matches!(words as usize, STRIDE | REFINED)
         || meshes == 0
         || links.len() != meshes * width
         || vertices.len() != meshes * ROUGH.vertices * 3
     {
         return Err("incompatible certified support layout".into());
     }
-    let mut packed = Vec::with_capacity(meshes * STRIDE);
+    let mut packed = Vec::with_capacity(meshes * words as usize);
     for (points, graph) in vertices
         .as_chunks::<{ ROUGH.vertices * 3 }>()
         .0
@@ -220,7 +383,12 @@ pub(super) fn pack(vertices: &[f32], links: &[i64], words: u32) -> Result<Vec<i6
         .zip(links.as_chunks::<{ ROUGH.graph[0] }>().0)
     {
         packed.extend_from_slice(graph);
-        Hull::new(points, graph)?.append(&mut packed);
+        let hull = Hull::new(points, graph)?;
+        if words as usize == REFINED {
+            hull.append_refined(&mut packed);
+        } else {
+            hull.append_v1(&mut packed);
+        }
     }
     Ok(packed)
 }
@@ -281,6 +449,11 @@ mod tests {
             let packed = pack(&points, &links, STRIDE as u32)?;
             assert_eq!(packed[..links.len()], links);
             assert!(packed[links.len()..].iter().all(|&v| v == 0));
+            let refined = pack(&points, &links, REFINED as u32)?;
+            assert_eq!(refined[..links.len()], links);
+            // Even overflowed roots may allocate child tags. Every reachable
+            // dictionary word must still be the ordered fallback.
+            assert!(refined[133_496..166_264].iter().all(|&v| v == 0));
         }
         Ok(())
     }
@@ -340,6 +513,91 @@ mod tests {
             used += 1;
         }
         assert!(used > CELLS / 2);
+        Ok(())
+    }
+
+    #[test]
+    fn widths_must_match_one_descriptor() -> Result<()> {
+        let old = Some(STRIDE as u32);
+        let new = Some(REFINED as u32);
+        assert_eq!((STRIDE, REFINED), (158_072, 235_896));
+        assert_eq!(layout(None, None)?, None);
+        assert_eq!(layout(old, None)?, old);
+        assert_eq!(layout(None, new)?, new);
+        for (v1, v11) in [(old, new), (new, None), (None, old), (None, Some(0))] {
+            assert!(layout(v1, v11).is_err());
+        }
+        Ok(())
+    }
+
+    // Read the published V11 layout independently of the host packing
+    // arithmetic, using the same zero-based slot as PollenConvex.support.
+    fn read_cell(packed: &[i64], slot: usize) -> (i64, usize) {
+        let read = |i: usize, x: usize| ((packed[i] >> (15 * (x % 4))) & 32767) as usize;
+        let row = slot / 4096;
+        let coarse = 256 * (row / 16) + (slot % 4096) / 16;
+        let root = read(35192 + coarse / 4, coarse);
+        if root < 24576 {
+            return (packed[133496 + root], 0);
+        }
+        let mid = read(166264 + 4 * (root - 24576) + (row / 4) % 4, slot / 4);
+        if mid < 23552 {
+            return (packed[133496 + 6144 + mid], 1);
+        }
+        let end = read(199032 + 4 * (mid - 23552) + row % 4, slot);
+        (packed[133496 + end], 2)
+    }
+
+    #[test]
+    fn refined_lookups_keep_every_stationary_vertex() -> Result<()> {
+        let (points, links) = graph();
+        let packed = pack(&points, &links, REFINED as u32)?;
+        assert_eq!(packed.len(), REFINED);
+        assert_eq!(packed[..links.len()], links);
+        let mut seen = [0; 3];
+        for cell in 0..CELLS {
+            let chart = cell / (SIDE * SIDE);
+            let axis = chart / 2;
+            let mut d = [0.0_f32; 3];
+            d[axis] = if chart.is_multiple_of(2) { 1.0 } else { -1.0 };
+            for corner in [0, 1] {
+                let x = 16 * (cell % SIDE) + 15 * corner;
+                let y = 16 * (cell / SIDE % SIDE) + 15 * (1 - corner);
+                let (word, depth) = read_cell(&packed, 4096 * (4096 * chart + y) + x);
+                if word != 0 {
+                    d[(axis + 1) % 3] = (x + corner) as f32 / 2048.0 - 1.0;
+                    d[(axis + 2) % 3] = (y + 1 - corner) as f32 / 2048.0 - 1.0;
+                    check_cell(word, d);
+                    seen[depth] += 1;
+                }
+            }
+        }
+        assert!(seen[0] > 0 && seen[2] > 0);
+        Ok(())
+    }
+
+    #[test]
+    fn adaptive_levels_agree_on_both_sides_of_a_tie() -> Result<()> {
+        // Along the +X chart, the stationary vertex of this three-point
+        // chain switches when d.y crosses zero (x = 2048). Cells touching
+        // the tie have three candidates without a mutual endpoint edge.
+        let mut points = vec![0.0; 3 * ROUGH.vertices];
+        points[1] = -0.5;
+        points[7] = 0.5;
+        let mut links = vec![0; ROUGH.graph[0]];
+        let start = ROUGH.vertices + 2;
+        links[..4].copy_from_slice(&[0, 1, 3, 4].map(|i| (start + i) as i64));
+        links[start - 1..start + 3].copy_from_slice(&[1, 0, 2, 1]);
+        let packed = pack(&points, &links, REFINED as u32)?;
+        for (delta, depth) in [(1, 2), (4, 1), (16, 0)] {
+            assert_eq!(read_cell(&packed, 2048 + delta), (3 * 64, depth));
+            assert_eq!(read_cell(&packed, 2047 - delta), (64, depth));
+        }
+        for x in [2047, 2048] {
+            let (word, depth) = read_cell(&packed, x);
+            assert_eq!(depth, 2);
+            assert_eq!(word / 64, 3 + BASE * (2 + BASE));
+        }
         Ok(())
     }
 }

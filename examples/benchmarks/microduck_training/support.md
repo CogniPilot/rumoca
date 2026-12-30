@@ -37,12 +37,14 @@ The score uses the unmodified local direction.
 
 1. `supportCell` chooses the first maximum-magnitude axis and its sign. In
    cyclic order the other components of `d/m` lie in a square from −1 to +1.
-   Quantization divides each axis into 256 equal intervals. With binary32
-   unit roundoff `u = 2^-24`, dividing by m and adding one have combined
-   absolute error below `4u`. Multiplication by 128 is exact. Floor and
-   clamping at the chart edges therefore place the exact normalized
-   direction in the selected closed cell enlarged by `2^-18` per coordinate.
-   This padding also covers exact cell boundaries and subnormal components.
+   Quantization divides each axis into 256, 1,024 or 4,096 equal intervals.
+   With binary32 unit roundoff `u = 2^-24`, dividing by m and adding one
+   have combined absolute error below `4u`. Scaling by 2,048 is exact.
+   Taking the floor, clamping, then dividing the resulting index by 4 or 16
+   recovers the coarser cells of that same normalized point. Every level
+   therefore contains the exact normalized direction in its selected closed
+   cell enlarged by `2^-18` per coordinate. This padding covers exact cell
+   boundaries and subnormal components.
 
 2. The score for a point p is
    `fma(d.z, p.z, fma(d.x, p.x, d.y*p.y))`. Dividing its absolute rounding
@@ -89,14 +91,39 @@ The score uses the unmodified local direction.
 ## Layout and regression checks
 
 The first 35,192 signed 64-bit words retain the original one-based CSR
-offsets and zero-based neighbor IDs. Six 256 × 256 charts occupy 98,304 words,
-four 15-bit dictionary indices per word in increasing x order. Each of
-24,576 dictionary words has six low edge bits and four 13-bit one-based
-vertex IDs. Zero is reserved for absence. The complete slice has 158,072
-words. The extra table uses 3.75 MiB for the four Velocity2 hulls together.
-A module descriptor selects the layout. Legacy kernels use the unchanged
-CSR prefix. A separate frame symbol prevents stale loaders from binding
-a short buffer to the new kernel.
+offsets and zero-based neighbor IDs. Each tag word holds four 15-bit codes
+in increasing x order. Each dictionary word has six low edge bits and four
+13-bit one-based vertex IDs. An empty word always requests the original walk.
+
+The V11 lookup starts with six 256 × 256 charts. A coarse cell that has too
+many candidates or lacks a mutual edge between some candidates can split
+into 4 × 4 children. A child can split once more. The loader applies the same
+padded bound from the original vertices at every level. Splitting changes
+the lookup resolution only. When a patch budget runs out the loader keeps
+the existing conservative result. A candidate list that does not fit or
+cannot be encoded selects the walk. All ties still use the original score
+comparison and cache.
+
+The table below uses zero-based word offsets within one hull. At each
+level, a tag is either an index into the dictionary or the number of a
+4 × 4 patch. Patch rows are consecutive. The four x indices in a row
+select its four codes. Tag values with a dictionary offset of 6,144 use
+a separate reserved zero entry at that offset.
+
+| V11 region | Start | Size in words | Meaning of code k |
+|---|---:|---:|---|
+| Coarse tags | 35,192 | 98,304 | k < 24,576 selects word k, otherwise child patch k − 24,576 |
+| Dictionary | 133,496 | 32,768 | Candidate and edge masks |
+| Child tags | 166,264 | 32,768 | k < 23,552 selects word 6,144 + k, otherwise final patch k − 23,552 |
+| Final tags | 199,032 | 36,864 | Word k |
+
+V11 uses 235,896 words per hull including the CSR prefix. Its extra storage
+is 6.125 MiB for the four Velocity2 hulls combined. The bridge also accepts
+existing V1 modules with one level and 158,072 words per hull (3.75 MiB
+extra for four). The loader checks the exact width for the version declared
+by each module and rejects conflicting descriptors or mismatched shared
+tables. CSR-only modules have a separate frame symbol, so a loader that
+does not recognize the version cannot pass a short buffer to a new kernel.
 
 For height-field contacts the left operand is a six-vertex prism in the
 field frame. It has no mesh graph. The zero-row integer array on this port
@@ -111,7 +138,8 @@ Run the loader checks from the repository root with
 cargo test --locked -p rumoca-exec-cuda --example backlash_kinematics box_mesh::support
 ```
 
-They exercise malformed graph rejection, masked edges, overflow, and the
+They exercise version and graph rejection, masked edges, overflow,
+all three lookup levels on both sides of a tie, and the
 coverage of rounded stationary vertices on a disconnected directed graph.
 The following Modelica check exercises the device-side equations through
 Rumoca's CPU simulator. It covers packed integer decoding, chart boundaries,

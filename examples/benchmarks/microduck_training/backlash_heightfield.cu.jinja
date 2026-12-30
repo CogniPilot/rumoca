@@ -5,7 +5,7 @@
 // collision_convex.py, ccd_hfield_kernel_builder.
 extern "C" {
 __device__ __constant__ unsigned long long BacklashHeightCertifiedFrameBytes = backlash::frame_bytes;
-__device__ __constant__ unsigned BacklashHeightGraphV1Words = 158072;
+__device__ __constant__ unsigned BacklashHeightGraphV11Words = 235896;
 }
 
 namespace heightfield {
@@ -122,7 +122,7 @@ void BacklashHeightField(const int* heightId, const float* sizes, const float* s
         float result[56] = {};
         heightfield::trace(frame,status,fixedPosition+3*a,sizes+4*terrain,samples+6400*terrain,
             position+3*body,rotation+9*body,bounds+7*b,vertices+mesh*5029*3,
-            graph+mesh*BacklashHeightGraphV1Words,tolerance,result);
+            graph+mesh*BacklashHeightGraphV11Words,tolerance,result);
         if (threadIdx.x == 0) {
             for (int j = 0; j < 4; ++j) {
                 if (!(result[14*j] < 0.0f)) continue;

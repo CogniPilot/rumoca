@@ -51,7 +51,7 @@ impl HeightField {
         let n = b.worlds;
         let capacity = n * 200;
         let module = driver.load_cubin(cubin)?;
-        let words = driver.optional_global_u32(module, "BacklashHeightGraphV1Words")?;
+        let words = Meshes::graph_words(driver, module, "BacklashHeight")?;
         let frame_symbol = if words.is_some() {
             "BacklashHeightCertifiedFrameBytes"
         } else {

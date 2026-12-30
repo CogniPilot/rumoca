@@ -8,7 +8,7 @@ model BacklashBoxMesh "Velocity2 box or self mesh vs mesh with zero margin"
   input Real rotA[3,3] = identity(3), rotB[3,3] = identity(3);
   input Real a[5029,3] = zeros(5029,3), b[5029,3] = zeros(5029,3);
   input Real tolerance = 1e-6;
-  input Integer graphA[158072,1] = fill(1,158072,1), graphB[158072,1] = fill(1,158072,1);
+  input Integer graphA[235896,1] = fill(1,235896,1), graphB[235896,1] = fill(1,235896,1);
   input Integer kindA = 7;
   output Real pair[33] = PollenConvex.ccd(posA,posB,rotA,rotB,a,b,graphA,graphB,tolerance,kindA);
   input Real normalA[7553,3] = zeros(7553,3), normalB[7553,3] = zeros(7553,3);

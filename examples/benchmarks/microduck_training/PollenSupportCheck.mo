@@ -13,14 +13,14 @@ model PollenSupportCheck "Velocity2 graph support and ordered fallback at cell b
     assert(n == 4,"Test uses four vertices");
     vertex := {{1.0,0,0},{0.0,1,0},{0.0,-1,0},{1.0,0,1}};
     graph := {{2,3,1,-1},{3,0,2,-1},{3,0,1,-1},{0,1,2,-1}};
-    tag := 1+32768*(2+32768*(3+32768*24575));
+    tag := 1+32768*(2+32768*(3+32768*32767));
     assert(P.supportCode(tag,0) == 1 and P.supportCode(tag,1) == 2 and
-      P.supportCode(tag,2) == 3 and P.supportCode(tag,3) == 24575,
+      P.supportCode(tag,2) == 3 and P.supportCode(tag,3) == 32767,
       "A packed dictionary code lost bits");
     assert(P.supportCell(zeros(3)) < 0 and P.supportCell({1e-7,0,0}) < 0 and
       P.supportCell({1e6,0,0}) < 0,"Uncertified scales must retain the original walk");
-    assert(P.supportCell({1.0,1,1}) == 65535 and P.supportCell({-1.0,-1,-1}) == 65536 and
-      P.supportCell({0.0,0,-1}) == 5*65536+128*256+128,
+    assert(P.supportCell({1.0,1,1}) == 16777215 and P.supportCell({-1.0,-1,-1}) == 16777216 and
+      P.supportCell({0.0,0,-1}) == 5*4096*4096+2048*4096+2048,
       "Chart tie order, sign or clamping changed");
 
     mask := 63;

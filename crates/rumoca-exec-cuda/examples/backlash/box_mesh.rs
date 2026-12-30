@@ -147,6 +147,17 @@ pub(crate) struct Meshes {
 }
 
 impl Meshes {
+    pub(super) fn graph_words(
+        driver: &CudaDriver,
+        module: CUmodule,
+        prefix: &str,
+    ) -> Result<Option<u32>> {
+        support::layout(
+            driver.optional_global_u32(module, &format!("{prefix}GraphV1Words"))?,
+            driver.optional_global_u32(module, &format!("{prefix}GraphV11Words"))?,
+        )
+    }
+
     // Older modules request only the original CSR. Both certified modules
     // can share one table. Validate each descriptor, including on reuse.
     pub(super) fn support_graph(
@@ -284,7 +295,7 @@ impl BoxMesh {
         let n = b.worlds;
         let capacity = n * 200;
         let module = driver.load_cubin(cubin)?;
-        let words = driver.optional_global_u32(module, "BacklashBoxGraphV1Words")?;
+        let words = Meshes::graph_words(driver, module, "BacklashBox")?;
         let frame_symbol = if words.is_some() {
             "BacklashBoxCertifiedFrameBytes"
         } else {

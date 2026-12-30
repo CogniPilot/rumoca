@@ -4,7 +4,7 @@
 // Dispatch for MuJoCo Warp 3.8.1 collision_convex.py, ccd_kernel_builder.
 extern "C" {
 __device__ __constant__ unsigned long long BacklashBoxCertifiedFrameBytes = backlash::frame_bytes;
-__device__ __constant__ unsigned BacklashBoxGraphV1Words = 158072;
+__device__ __constant__ unsigned BacklashBoxGraphV11Words = 235896;
 }
 
 // Geometry IDs are shared across all worlds. The suffix alone has a per-world pose.
@@ -50,7 +50,7 @@ void BacklashBoxMesh(const int* kinds, const float* extents, const int* mapping,
         const float* vb = vertices+5029*3*right;
         float hit[33] = {};
         apply<RMC_MESH_CCD,RMC_MESH_CCD_PREDICATES>(frame,status,hit,
-            posA,posB,rotA,rotB,va,vb,graph+BacklashBoxGraphV1Words*left,graph+BacklashBoxGraphV1Words*right,tolerance,&kind);
+            posA,posB,rotA,rotB,va,vb,graph+BacklashBoxGraphV11Words*left,graph+BacklashBoxGraphV11Words*right,tolerance,&kind);
         if (!(hit[0] < 0.0f)) continue;
         float result[56] = {};
         apply<RMC_MESH_CONTACTS,RMC_MESH_CONTACTS_PREDICATES>(frame,status,result,

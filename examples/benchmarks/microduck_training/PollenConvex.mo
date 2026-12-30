@@ -112,9 +112,9 @@ model PollenConvex "Zero-margin, discrete convex CCD in world coordinates"
     if scale >= 0.0000152587890625 and abs(local[1]) <= 65536 and
         abs(local[2]) <= 65536 and abs(local[3]) <= 65536 then
       chart := 2*(axis-1)+(if local[axis] < 0 then 1 else 0);
-      x := min(255,max(0,integer((local[mod(axis,3)+1]/scale+1)*128)));
-      y := min(255,max(0,integer((local[mod(axis+1,3)+1]/scale+1)*128)));
-      slot := 256*(256*chart+y)+x;
+      x := min(4095,max(0,integer((local[mod(axis,3)+1]/scale+1)*2048)));
+      y := min(4095,max(0,integer((local[mod(axis+1,3)+1]/scale+1)*2048)));
+      slot := 4096*(4096*chart+y)+x;
     end if;
   end supportCell;
 
@@ -174,15 +174,27 @@ model PollenConvex "Zero-margin, discrete convex CCD in world coordinates"
     input Integer graph[:,:], cache;
     output Real hit[4] "Zero-based graph index and world point";
   protected
-    Integer selected, slot, code;
+    Integer selected, slot, code, coarse, row;
     Real local[3];
   algorithm
     local := C.localDirection(rotation,direction,true);
     selected := -1;
-    if size(graph,2) == 1 and size(graph,1) == 158072 then
+    // V11 stores four tags per word. See support.md for offsets and the
+    // two 4 by 4 refinements. Only the last lookup scores vertices.
+    if size(graph,2) == 1 and size(graph,1) == 235896 then
       slot := supportCell(local);
       if slot >= 0 then
-        code := supportCode(graph[35193+div(slot,4),1],slot);
+        row := div(slot,4096);
+        coarse := 256*div(row,16)+div(mod(slot,4096),16);
+        code := supportCode(graph[35193+div(coarse,4),1],coarse);
+        if code >= 24576 then
+          code := supportCode(graph[166265+4*(code-24576)+mod(div(row,4),4),1],div(slot,4));
+          if code >= 23552 then
+            code := supportCode(graph[199033+4*(code-23552)+mod(row,4),1],slot);
+          else
+            code := code+6144;
+          end if;
+        end if;
         selected := certified(local,vertices,graph[133497+code,1]);
       end if;
     end if;
