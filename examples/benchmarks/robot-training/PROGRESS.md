@@ -222,7 +222,7 @@ unchanged.
 |---|---:|---:|
 | Decisions per second | 42,913 | 20,856 |
 | Training time | 574.99 s | 1,183.10 s |
-| Sample interval around the trainer process | 689.83 s | 1,272.61 s |
+| Sample interval around the trainer process | 695.00 s | 1,272.61 s |
 | First update | 3.88 s | 5.62 s |
 | Collection, updates 2–251 | 548.31 s | 1,133.85 s |
 | Learner, updates 2–251 | 22.62 s | 43.39 s |
@@ -244,7 +244,7 @@ open.
 
 Training throughput was 2.06×, warm collection 2.07× and warm learning
 1.92×. The process-level comparison, with prebuilt binaries and including
-environment initialization and shutdown, was 1.84×. A single sample
+environment initialization and shutdown, was 1.83×. A single sample
 near the start of learning accounted for the high device-memory peak
 in the native run. The timing difference between the two trials reflects
 a changed deployment, run order, machine load and sampled trajectories.

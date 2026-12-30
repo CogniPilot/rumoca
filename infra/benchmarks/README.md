@@ -58,7 +58,7 @@ The separate [Pollen Velocity2 walking teacher](microduck/README.md#velocity2-wa
 uses 14 motors, rough terrain and 4,096 worlds. In a [251-update trial](../../examples/benchmarks/robot-training/PROGRESS.md#velocity2-with-revised-contact-search)
 from fresh weights, Rumoca physics and PPO processed 42,913 decisions/s
 versus 20,856 with MuJoCo Warp 3.8.1 and RSL-RL. Including process startup
-and shutdown with prebuilt binaries reduced the ratio from 2.06× to 1.84×.
+and shutdown with prebuilt binaries reduced the ratio from 2.06× to 1.83×.
 In the same five-second mixed-command test, 126/128 and 127/128 trials
 completed at least two support transfers. The reference tracked velocity
 more accurately. [Straight walking and longer training](../../examples/benchmarks/robot-training/PROGRESS.md#walking-at-a-constant-command)
