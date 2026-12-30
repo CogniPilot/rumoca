@@ -106,6 +106,76 @@ fn reference_pack<'dae>(
 }
 
 #[test]
+fn previous_array_is_one_load_only_on_the_owning_clock() {
+    let mut sources = rumoca_core::SourceMap::new();
+    let source = sources.add("history.mo", "discrete Real buf[4000];");
+    let at = dae::DaeProvenance::source(Span::from_offsets(source, 0, 23)).unwrap();
+    let model = dae::Dae::construct(sources, |model| {
+        let vector = model.types(|types| {
+            types.derived(dae::ValueType::array(dae::ScalarType::Real, [4000]), at)
+        })?;
+        let buffer = model.variables(|variables| {
+            variables.discrete_real(
+                rumoca_core::VarName::new("buf"),
+                vector,
+                at,
+                Default::default(),
+            )
+        })?;
+        let clock = model.clocks(|clocks| {
+            let interval = rumoca_core::ClockLattice::from_interval_counter(1, 10).unwrap();
+            let clock = clocks.periodic(interval, at)?;
+            clocks.own_discrete_real(clock.into(), buffer, at)?;
+            clocks.periodic(
+                rumoca_core::ClockLattice::from_interval_counter(1, 5).unwrap(),
+                at,
+            )?;
+            Ok(clock)
+        })?;
+        let id = model.temporal(|t| t.previous_discrete_real(clock.into(), buffer, at))?;
+        model.expressions(|e| e.at(at).coordinate(dae::CoordinateInput::Previous(id)))?;
+        Ok(())
+    })
+    .unwrap();
+    model.inspect(|view| {
+        let layout = crate::layout::lower_layout(view).unwrap();
+        let mut compiler = ScalarCompiler::new(view, &layout, None);
+        let expression = view.expression_id(0).unwrap();
+        let (id, previous) = view.previous_values().next().unwrap();
+        let coordinate = dae::CoordinateView::Previous(id);
+        compiler.active_clock = Some(previous.clock());
+        for _ in 0..2 {
+            assert_eq!(
+                compiler
+                    .pack_coordinate(expression, coordinate, at.span())
+                    .unwrap(),
+                Some(0)
+            );
+        }
+        assert_eq!(
+            compiler.ops,
+            [solve::LinearOp::TensorLoad {
+                dst_start: 0,
+                input: solve::TensorInputKind::P,
+                input_start: layout.previous_values[id.index() as usize],
+                count: 4000,
+                seed_start: None,
+                lanes: 1,
+            }]
+        );
+        for clock in [None, Some(view.clocks().nth(1).unwrap().0)] {
+            compiler.active_clock = clock;
+            let error = compiler
+                .pack_coordinate(expression, coordinate, at.span())
+                .unwrap_err();
+            assert!(error.to_string().contains("owning clock"), "{error}");
+        }
+        assert_eq!(compiler.next_register, 4000);
+        assert_eq!(compiler.ops.len(), 1);
+    });
+}
+
+#[test]
 fn full_capacity_tensor_load_program_and_cache_equal_original_loop() {
     let model = model();
     model.inspect(|view| {

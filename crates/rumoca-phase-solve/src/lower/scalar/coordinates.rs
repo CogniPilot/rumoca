@@ -78,6 +78,19 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
             self.leave_context();
             return value.map(Some);
         }
+        let count = scalar_count(self.view, expression);
+        if count <= 1 {
+            return Ok(None);
+        }
+        if let dae::CoordinateView::Previous(id) = coordinate {
+            // The clock layout issues one contiguous P range per previous
+            // identity. Check its owner and endpoints before any cache hit.
+            let start = self.previous_index(id, 0, span)?;
+            self.previous_index(id, count - 1, span)?;
+            return self
+                .load_tensor(solve::TensorInputKind::P, start, count, span)
+                .map(Some);
+        }
         let (variable, pre_variable) = if let Some(variable) = coordinate_variable(coordinate) {
             (variable, false)
         } else if let Some(variable) = pre_coordinate_variable(coordinate) {
@@ -85,10 +98,6 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
         } else {
             return Ok(None);
         };
-        let count = scalar_count(self.view, expression);
-        if count <= 1 {
-            return Ok(None);
-        }
         let sampled_base = (!pre_variable && self.sampled_source).then(|| {
             self.layout
                 .pre_variables
@@ -117,6 +126,47 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
             },
             span,
         )?;
+        self.load_tensor(input, input_start, count, span).map(Some)
+    }
+
+    fn previous_index(
+        &self,
+        id: dae::PreviousId<'dae>,
+        scalar: usize,
+        span: Span,
+    ) -> Result<usize, LowerError> {
+        let previous = self
+            .view
+            .previous(id)
+            .expect("checked previous identity resolves");
+        if self.active_clock != Some(previous.clock()) {
+            return Err(LowerError::non_computable(
+                "previous coordinate escaped its owning clock schedule",
+                span,
+            ));
+        }
+        let variable = previous.variable().index() as usize;
+        if self
+            .layout
+            .variables
+            .get(variable)
+            .is_none_or(|entry| scalar >= entry.count)
+        {
+            return Err(LowerError::contract(
+                "previous coordinate exceeds its variable extent",
+                span,
+            ));
+        }
+        previous_value_index(self.layout, id.index(), scalar, span)
+    }
+
+    fn load_tensor(
+        &mut self,
+        input: solve::TensorInputKind,
+        input_start: usize,
+        count: usize,
+        span: Span,
+    ) -> Result<solve::Reg, LowerError> {
         // Keyed by the input slice read, not by the expression naming it:
         // every element of an expanded comprehension carries its own
         // reference to the same variable, and each must reuse one load
@@ -128,7 +178,7 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
             count,
         };
         if let Some(&start) = self.tensor_load_cache.get(&key) {
-            return Ok(Some(start));
+            return Ok(start);
         }
         let dst_start = self.register_range(count, span)?;
         self.emit(solve::LinearOp::TensorLoad {
@@ -140,7 +190,7 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
             lanes: 1,
         })?;
         self.tensor_load_cache.insert(key, dst_start);
-        Ok(Some(dst_start))
+        Ok(dst_start)
     }
 
     // The first slot is checked by pack_coordinate before this helper. All
@@ -396,17 +446,7 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
         } else if let dae::CoordinateView::Delay(delay_id) = coordinate {
             delay_value_scalar_slot(self.layout, delay_id.index(), scalar, span)?
         } else if let dae::CoordinateView::Previous(previous_id) = coordinate {
-            let previous = self
-                .view
-                .previous(previous_id)
-                .expect("checked previous identity resolves");
-            if self.active_clock != Some(previous.clock()) {
-                return Err(LowerError::non_computable(
-                    "previous coordinate escaped its owning clock schedule",
-                    span,
-                ));
-            }
-            previous_value_scalar_slot(self.layout, previous_id.index(), scalar, span)?
+            solve::scalar_slot_p(self.previous_index(previous_id, scalar, span)?)
         } else if let dae::CoordinateView::Terminal(_) = coordinate {
             solve::scalar_slot_p(
                 self.layout

@@ -2372,12 +2372,12 @@ pub(super) fn pre_variable_scalar_slot(
     Ok(solve::scalar_slot_p(index))
 }
 
-pub(super) fn previous_value_scalar_slot(
+pub(super) fn previous_value_index(
     layout: &LoweredLayout<'_>,
     previous: u32,
     scalar: usize,
     span: Span,
-) -> Result<solve::ScalarSlot, LowerError> {
+) -> Result<usize, LowerError> {
     let base = layout
         .previous_values
         .get(previous as usize)
@@ -2385,10 +2385,8 @@ pub(super) fn previous_value_scalar_slot(
         .ok_or_else(|| {
             LowerError::contract("previous value has no Solve history layout entry", span)
         })?;
-    let index = base
-        .checked_add(scalar)
-        .ok_or_else(|| LowerError::contract("previous-value scalar layout overflow", span))?;
-    Ok(solve::scalar_slot_p(index))
+    base.checked_add(scalar)
+        .ok_or_else(|| LowerError::contract("previous-value scalar layout overflow", span))
 }
 
 pub(super) fn delay_value_scalar_slot(
