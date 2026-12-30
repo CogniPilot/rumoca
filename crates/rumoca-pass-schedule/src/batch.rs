@@ -262,6 +262,19 @@ impl<K: Ord> Profile<K> {
         admitted: impl IntoIterator<Item = (NonZeroU32, &'a K)>,
         budget_bytes: u64,
     ) -> Option<Choice<'a, K>> {
+        self.select_with_timing(objective, admitted, budget_bytes, |_, _, time| time)
+    }
+
+    /// Refine elapsed time between calibration points with an independent
+    /// workload fit. Memory bounds, exact measurements, legal implementations
+    /// and the calibrated domain remain under the batch profile's control.
+    pub fn select_with_timing<'a>(
+        &'a self,
+        objective: Objective,
+        admitted: impl IntoIterator<Item = (NonZeroU32, &'a K)>,
+        budget_bytes: u64,
+        interpolate_ns: impl Fn(NonZeroU32, &K, u64) -> u64,
+    ) -> Option<Choice<'a, K>> {
         admitted
             .into_iter()
             .filter_map(|(worlds, key)| {
@@ -270,8 +283,11 @@ impl<K: Ord> Profile<K> {
                 {
                     return None;
                 }
-                let estimate = self.estimate(key, worlds)?;
-                estimate.fits(budget_bytes).then_some(Choice {
+                let mut estimate = self.estimate(key, worlds)?;
+                if matches!(estimate.source, Source::Interpolated { .. }) {
+                    estimate.elapsed_ns = interpolate_ns(worlds, key, estimate.elapsed_ns);
+                }
+                (estimate.elapsed_ns > 0 && estimate.fits(budget_bytes)).then_some(Choice {
                     worlds,
                     schedule: key,
                     estimate,

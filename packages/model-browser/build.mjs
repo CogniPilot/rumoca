@@ -1,4 +1,4 @@
-import {generateViews} from '../lab/build-weather-runtime.mjs';
+import {generateViews,runCodegen} from '../lab/build-weather-runtime.mjs';
 import { execFileSync } from 'node:child_process';
 import { cpSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { constants, gzipSync } from 'node:zlib';
@@ -7,16 +7,22 @@ import { fileURLToPath } from 'node:url';
 import { buildPreviewReference, buildReference, referenceEntries } from './reference-build.mjs';
 import { visualFiles, checkVisuals, modelPackages, modelMetadata, drivingMetadata, placementModel, placementPoints, scenarioAdapters, checkedSystems } from '../../infra/modelica_models/model-metadata.mjs';
 
-generateViews();
-const {discoverable} = await import('../lab/viewer/gui-launcher.mjs');
-generateViews(undefined, {meshesOnly:true});
 const here = fileURLToPath(new URL('.', import.meta.url));
 const repo = resolve(here, '../..');
 // node build.mjs [out] [--catalog-only] [--main-ref <ref>]: --main-ref names
 // the commit the reference lists as `main` (default HEAD).
 const [outArg, ...flags] = process.argv.slice(2);
 const out = resolve(outArg || join(repo, 'target/model-browser'));
-const catalogOnly = flags.includes('--catalog-only');
+const training = flags.includes('--training');
+const catalogOnly = training || flags.includes('--catalog-only');
+if (training) runCodegen(['--training-catalog']);
+else {
+  generateViews();
+  generateViews(undefined, {meshesOnly:true});
+}
+const {discoverable} = await import('../lab/viewer/gui-launcher.mjs');
+const catalog = join(here,'../lab/viewer/generated/training-tasks.json');
+const entities = training && new Set(JSON.parse(readFileSync(catalog,'utf8')).map(t=>t.model));
 const mainRefAt = flags.indexOf('--main-ref');
 const mainRef = mainRefAt < 0 ? undefined : flags[mainRefAt + 1];
 if (mainRefAt >= 0 && (!mainRef || mainRef.startsWith('--'))) throw Error('--main-ref needs a Git ref');
@@ -50,7 +56,11 @@ function assetNotes(root, destination, base) {
 }
 
 function add(pack, kind, dir, parts, entry, metadata) {
-  metadata = drivingMetadata(join(here, '../lab/viewer/generated'), metadata);
+  if (training && !entities.has([pack,kind,...parts,entry].join('.'))) return;
+  if (training) {
+    // The trainer supplies its own rig. Publish only the model card and source here.
+    metadata = {name:metadata.name, tags:metadata.tags, notice:metadata.notice};
+  } else metadata = drivingMetadata(join(here, '../lab/viewer/generated'), metadata);
   const listed = discoverable({kind, tags:metadata.tags, libraryOnly:!parts.length});
   const folder = parts.at(-1) ?? entry;
   const source = join(dir, entry + '.mo');
@@ -62,15 +72,16 @@ function add(pack, kind, dir, parts, entry, metadata) {
   const qualified = [pack, ...names];
   const vis = join(dir, 'Resources/Visualization', parts.length ? '' : entry);
   // An unlisted entity can still supply meshes to another model's render slots.
-  const assets = visualFiles(vis,metadata).filter(file => listed || file.endsWith('.glb'));
+  const assets = visualFiles(vis,metadata).filter(file =>
+    training ? /^preview\.(png|webp|jpg|svg)$/.test(file) : listed || file.endsWith('.glb'));
   if (!listed && !assets.length) return;
   if (kind === 'Worlds' && assets.includes('manifest.json')) {
     const {scene,tiles,layers} = modelMetadata(vis,'manifest.json');
     if (scene || tiles || layers) metadata = {...metadata,preview:{scene,tiles,layers,...metadata.preview}};
   }
-  if (listed && parts.length) checkVisuals(folder, metadata, assets, kind === 'Entities');
+  if (!training && listed && parts.length) checkVisuals(folder, metadata, assets, kind === 'Entities');
   const audioFolder = join(dir, 'Resources/Audio');
-  const audio = parts.length && existsSync(audioFolder) ? readdirSync(audioFolder, {withFileTypes: true})
+  const audio = !training && parts.length && existsSync(audioFolder) ? readdirSync(audioFolder, {withFileTypes: true})
     .filter(file => file.isFile()).map(file => file.name) : [];
   const destination = join(out, 'models', id);
   mkdirSync(destination, {recursive: true});
@@ -186,10 +197,20 @@ for (const root of packRoots) {
     add(pack,'Systems',systems,[],name,modelMetadata(systems,name+'.json'));
   }
 }
+if (training) {
+  const listed = new Set(items.map(i=>i.model));
+  for (const name of entities) if (!listed.has(name)) throw Error('No library entity matches the training task for '+name);
+}
+mkdirSync(out, {recursive:true});
 items.sort((a,b) => a.name.localeCompare(b.name, 'en'));
 for (const f of ['index.html','catalog.mjs','training.mjs','configure.mjs','gui-browser.mjs','browser-theme.mjs','library-shell.mjs','style.css','audio.html','audio.mjs']) copyFileSync(join(here,f),join(out,f));
+copyFileSync(catalog,join(out,'training-tasks.json'));
+if (training) {
+  const index = join(out,'index.html');
+  writeFileSync(index,readFileSync(index,'utf8').replace('<body>', '<body data-training-catalog>'));
+}
 copyFileSync(join(here,'../lab/viewer/gui-launcher.mjs'),join(out,'gui-launcher.mjs'));
-cpSync(join(standard,'Resources/Audio'),join(out,'audio'),{recursive:true});
+if (!training) cpSync(join(standard,'Resources/Audio'),join(out,'audio'),{recursive:true});
 copyFileSync(join(repo,'assets/brand/rumoca.svg'),join(out,'rumoca.svg'));
 for (const file of ['LICENSE', 'NOTICE']) copyFileSync(join(repo,file), join(out,file+'.txt'));
 // The download is the release's archive, which the release job attaches to the

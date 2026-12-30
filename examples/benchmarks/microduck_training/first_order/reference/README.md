@@ -59,6 +59,39 @@ Both finite-difference checks run separately on CPU. To repeat either one from
 study evidence, use the native run's `projection` directory in place of
 `"$out/projection"`. Neither check is a training stage.
 
+## Native CUDA schedule
+
+The native deployment uses the solver in
+[NablaEngine's `g1_engine/step.py`](https://github.com/sailab-ai/NablaEngine/blob/ac6f419878f4da47dfe6859a8316b5a409fbd656/src/nablaengine/g1_engine/step.py)
+and the objectives in
+[NablaPO's trainer](https://github.com/sailab-ai/NablaPO/tree/7519cca7154688844a46f1864e962f509298730f/src/nablapo/core)
+as algorithm references. `BamWalker.mo` supplies the Modelica operators.
+Rumoca emits binary32 calls with copies up to 256 bytes inlined. The native
+build records the Rumoca, C++ and CUDA compilation times separately.
+
+- The host and device compare their training layouts before allocating the
+  batch. Layout 3 lets the Rust runner check and combine the 48 consecutive
+  world-local stages into one CUDA launch per update. One warp runs each
+  world's eight decisions and their pullbacks. Processing across worlds
+  begins at gradient scaling. Pose recording, CPU runs and older layout 2
+  bundles keep the individual stages.
+- Each physics tick fixes the mass matrix, damping and constraint Jacobian.
+  A warp can reuse its Newton factor while every row weight matches,
+  including the sign of zero. A change triggers refactorization. The reverse
+  pass uses the saved damping factor and checks whether the final weights
+  permit reuse of the Hessian factor. At 512 worlds the two 20×20 factors
+  per tick occupy 50 MiB in total, excluding flags and alignment.
+- Four consecutive samples of each feature share a 128-bit load. The
+  gradient still accumulates one sample at a time in the original order.
+  The line search distributes independent row evaluations across lanes
+  and retains the original order of the two scalar sums.
+
+To compare schedules, use the same upstream projection and first-update
+draws for both deployments. For a full native replay, compare every actor
+checkpoint and both saved evaluation trajectories at the same seed. These
+comparisons test numerical consistency. Report survival and displacement
+separately when interpreting training throughput.
+
 ## Learning and evaluation
 
 Each decision advances four 5 ms steps. The XML requests 10 Newton iterations
@@ -105,6 +138,24 @@ starts test disturbances separately from command changes. Each is evaluated
 for up to 250 decisions. Record the fraction still upright, decisions
 completed, x displacement, forward, lateral and yaw rate errors, and
 tracking return in the `reset_` fields of `quality.tsv`.
+
+### Distinguishing walking from standing
+
+After each trajectory, reconstruct the feet at every 20 ms decision before
+the first fallen pose. MuJoCo forward kinematics uses the same pinned model.
+The floor gap of a foot is the smallest signed sphere-to-plane distance across
+its four collision spheres. The evaluator treats a gap of at most 1 mm as
+geometric support. This measurement does not require a contact force.
+
+In `quality.tsv`, `peak_clearance_m` is the highest gap of either foot, with
+a lower bound of zero. `single_support_s` counts 20 ms for each sample with
+exactly one foot in support. `support_switches` counts changes of side among
+such samples. The `held_out_` and `reset_` columns average each measurement
+across the corresponding episodes. Inspect these alongside displacement and
+survival. A high return with no single support gives no evidence of stepping.
+A switch alone can result from sway, and a short swing can fall between samples.
+
+Run the offline geometry tests with `MUJOCO_GL=disable "$python" "$ref/test_foot_support.py"`.
 
 ## What the checks establish
 

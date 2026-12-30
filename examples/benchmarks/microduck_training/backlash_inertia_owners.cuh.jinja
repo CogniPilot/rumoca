@@ -1,0 +1,13 @@
+{# SPDX-License-Identifier: Apache-2.0
+   Copyright 2026 CogniPilot Foundation #}
+{%- set real_format = "binary32" %}
+{%- set prefix = "RMC_LDL" %}
+{%- set scalar_binary_operators = {"RATIO":"divide","SCALE":"multiply"} %}
+{%- set signatures = [
+    ("RATIO", ["real","real"], [[],[]], "real", [], false),
+    ("CHANGE", ["real"], [[2]], "real", [], false),
+    ("SCALE", ["real","real"], [[],[]], "real", [], false),
+    ("COLUMN", ["real","real","real"], [[6],[3],[3]], "real", [6], false),
+    ("DOT", ["real","real"], [[2],[]], "real", [], false),
+    ("MEAN", ["real"], [[3]], "real", [], false),
+] %}

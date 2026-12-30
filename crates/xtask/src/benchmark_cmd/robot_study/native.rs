@@ -235,12 +235,7 @@ pub(super) fn run(ctx: &Context, robot: Robot, worlds: usize) -> Result<Vec<Samp
         .args(["--updates", if ctx.smoke { "3" } else { "600" }])
         .arg("--batch")
         .arg(BATCH.to_string())
-        .args([
-            "--checkpoint-span",
-            "0",
-            "--cache-products",
-            "--checked-input-slice",
-        ]);
+        .arg("--study-schedule");
     if robot == Robot::Agibot {
         train.arg("--agibot");
     }

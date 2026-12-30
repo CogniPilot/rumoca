@@ -90,7 +90,11 @@ fn isolated_environment(command: &Command) -> bool {
     for (name, value) in command.get_envs() {
         if name == "MODELICAPATH" && value.is_none() {
             isolated = true;
-        } else if name != "RAYON_NUM_THREADS" {
+        } else if name != "RAYON_NUM_THREADS"
+            && !(cfg!(target_os = "linux")
+                && name == super::ALLOW_THP
+                && value == Some(OsStr::new("0")))
+        {
             return false;
         }
     }
@@ -324,6 +328,20 @@ template = "model.jinja"
             .arg("-o")
             .arg(root.join("generated"));
         Ok(command)
+    }
+
+    #[test]
+    fn cache_accepts_only_the_compiler_page_default() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let mut isolated = stage(&tmp.path().canonicalize()?)?;
+        isolated.env(super::super::ALLOW_THP, "0");
+        assert_eq!(
+            Entry::for_command(&isolated)?.is_some(),
+            cfg!(target_os = "linux")
+        );
+        isolated.env(super::super::ALLOW_THP, "1");
+        assert!(Entry::for_command(&isolated)?.is_none());
+        Ok(())
     }
 
     #[test]

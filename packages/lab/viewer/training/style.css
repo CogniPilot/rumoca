@@ -91,3 +91,46 @@ nav{max-width:98%;flex-wrap:wrap;justify-content:center;width:max-content}
   #chart svg{height:84px}
   #chart p{display:none}
 }
+
+#budget{display:grid;grid-template-columns:1fr 1.45fr;gap:.6rem}
+#budget label,#choice{font-size:.85rem;color:var(--muted);display:block}
+#choice{margin-top:.7rem}
+#budget select,#choice select{display:block;width:100%;margin-top:.25rem;min-width:0}
+#modeNote:not(:empty){font-size:.78rem;margin-top:.5rem}
+#inspector:has(#budget:not([hidden])) #stats{margin:.65rem 0}
+#transport #playSpeed{font-size:.8rem}
+@media(max-width:800px){
+  #transport{gap:.4rem}#transport button,#transport select{padding:.35rem}
+  #transport #play{min-width:3rem}#budget label{min-width:0}
+}
+
+#budget:has(#worldCount:not([hidden])){grid-template-columns:minmax(0,.92fr) minmax(0,.79fr) minmax(0,1.22fr);gap:.42rem}
+#budget label{min-width:0}
+#budget select{padding:.5rem .35rem}
+#plan{margin-top:.7rem;border-top:1px solid var(--line);padding-top:.6rem}
+#plan>div{display:flex;align-items:center;justify-content:space-between}
+#planTitle{color:var(--mint);font-size:.88rem}
+#plan p{font-size:.8rem;margin-top:.31rem}
+#plan p:empty{display:none}
+#notice{color:#ffc98c}
+#refit{font-size:.76rem;padding:.27rem .5rem}
+#trials li{font-variant-numeric:tabular-nums;font-size:.86rem}
+#trials ol{margin:.4rem 0}
+#clock:has(progress:indeterminate) strong{font-size:.92rem}
+@media(min-width:801px) and (max-height:860px){
+  #inspector{padding-block:11px}
+  #stats{grid-template-columns:1fr 1fr;gap:.1rem .45rem;padding:.35rem 0}
+  #description{font-size:.85rem}#choice{margin-top:.35rem}#choice select{padding:.49rem .55rem}
+  #budget select{padding:.45rem .27rem}
+  #stage+aside #chart svg{height:83px}
+  #modeNote:not(:empty){margin-top:.3rem}
+}
+
+#pending:has(img){align-content:center;gap:1.25rem}
+#pending img{grid-row:1;width:min(80%,440px);height:min(40dvh,380px);object-fit:contain}
+#pending strong{max-width:34ch;font-weight:600;line-height:1.5}
+@media(min-width:801px) and (max-height:860px){
+  #inspector:has(#policyTools:not([hidden])) #description{display:none}
+  #inspector:has(#policyTools:not([hidden])) #warm{margin-top:.2rem}
+  #inspector:has(#plan:not([hidden])) #chart p{display:none}
+}

@@ -1,0 +1,13 @@
+{# SPDX-License-Identifier: Apache-2.0
+   Copyright 2026 CogniPilot Foundation #}
+{%- set real_format = "binary32" %}
+{%- set prefix = "RMC_HF" %}
+{%- set signatures = [
+    ("CENTER", ["real","real","real","real"], [[3],[4],[3],[]], "real", [4], true),
+    ("LIMIT", ["real","real","real","integer","integer"], [[4],[3,3],[5029,3],[158072,1],[]], "real", [1], true),
+    ("GRID", ["real","real","real"], [[4],[4],[6]], "real", [8], true),
+    ("PRISM", ["real","real","real","integer"], [[4],[3],[],[3]], "real", [7,3], true),
+    ("HIT", ["real","real","real","real","integer","real","real"],
+        [[7,3],[3],[3,3],[5029,3],[158072,1],[],[3]], "real", [8], true),
+    ("SELECT", ["real","integer"], [[50,8],[]], "real", [4,14], true),
+] %}

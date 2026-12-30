@@ -27,6 +27,13 @@ enum Phase {
     Trace
 };
 
+// The host describes actual launch widths. A cooperative stage assigns
+// one warp per sample while the host visits each sample exactly once.
+__host__ __device__ inline int width(int phase) {
+    return phase == Prepare || phase == Close || phase == Load || phase == Fold || phase == Regression
+        ? warpWorkers : 1;
+}
+
 __device__ void initialize(Context c, int i) {
     auto& m = *c.model;
     if (i < size<nu>) {
@@ -120,7 +127,7 @@ __device__ void dispatch(Context c, Frame f, int i) {
             scales(c, f);
         break;
     case Targets:
-        targets(c, i);
+        targets(c, f, i);
         break;
     case Select:
         if (i < workers)
@@ -128,9 +135,9 @@ __device__ void dispatch(Context c, Frame f, int i) {
         break;
     case Regression:
         if (critic)
-            fit(c, m.critic, i);
+            fit(c, f, m.critic, i);
         else
-            fit(c, m.actor, i);
+            fit(c, f, m.actor, i);
         break;
     case Gradient:
         if (critic)
@@ -163,13 +170,13 @@ __device__ void dispatch(Context c, Frame f, int i) {
 
 constexpr int fields = 18, capacitySteps = 6 * horizon + 5 * (epochs + 1) + 6;
 #define TRAIN_LAYOUT                                                                                   \
-    {2,                                                                                                \
+    {3,                                                                                                \
      sizeof(Context),                                                                                  \
      sizeof(Frame),                                                                                    \
      sizeof(Model),                                                                                    \
      sizeof(World),                                                                                    \
      sizeof(Record),                                                                                   \
-     sizeof(Work),                                                                                     \
+     workBytes,                                                                                        \
      sizeof(Input),                                                                                    \
      sizeof(Result),                                                                                   \
      modelWords,                                                                                       \
@@ -193,7 +200,37 @@ __global__ void train_step(Context c, Frame f) {
             reject(*c.model, 311);
         return;
     }
-    evaluate(f.step.op, c.x[i], c.y[i], &c.tape[f.step.index * f.worlds + i].accepted);
+    evaluate<true>(f.step.op, c.x[i], c.y[i], &c.tape[f.step.index * f.worlds + i].accepted);
+}
+// No cross-world reads occur before Scale. Each warp consumes its own
+// accepted trajectory, including every reset, then emits the full adjoint.
+__global__ void train_window(Context c, Frame f) {
+    const int i = blockIdx.x;
+    if (i >= f.worlds)
+        return;
+    if (blockDim.x != workers || f.step.index != 0 || f.step.lanes != f.worlds) {
+        if (owner())
+            reject(*c.model, 311);
+        return;
+    }
+    for (int t = 0; t < horizon; ++t) {
+        f.step.index = t;
+        prepare<true>(c, f, i);
+        join();
+        evaluate<true>(Forward, c.x[i], c.y[i], &c.tape[t * f.worlds + i].accepted);
+        join();
+        closeStep<true>(c, f, i);
+        join();
+    }
+    for (int t = horizon - 1; t >= 0; --t) {
+        f.step.index = t;
+        loadStep<true>(c, f, i);
+        join();
+        evaluate<true>(Pullback, c.x[i], c.y[i], &c.tape[t * f.worlds + i].accepted);
+        join();
+        pullStep<true>(c, f, i);
+        join();
+    }
 }
 __global__ void train_stage(Context c, Frame f) {
     const unsigned i = blockDim.x * blockIdx.x + threadIdx.x;
@@ -203,13 +240,20 @@ __global__ void train_stage(Context c, Frame f) {
             reject(*c.model, 313);
         return;
     }
+    const int group = width(f.step.op);
+    if (group > 1 && (blockDim.x != 2 * group ||
+                      f.step.lanes != group * (f.step.op == Regression ? f.rows() : f.worlds))) {
+        if (i == 0)
+            reject(*c.model, 313);
+        return;
+    }
     if (i < f.step.lanes)
-        dispatch(c, f, i);
+        dispatch(c, f, i / group);
 }
 }
 #else
-// The CPU and device use the same launch sequence. The two large solver
-// calls have one worker on CPU and one cooperating warp per world on CUDA.
+// This is the unfused plan. The headless GPU driver can collapse only the
+// validated world-local sweeps. CPU and preview retain each stage.
 extern "C" int training_plan(int worlds, int* info, int len, Step* out, int capacity) {
     const int values[fields] = TRAIN_LAYOUT;
     if (len != fields || capacity < capacitySteps || worlds < 1 ||
@@ -242,6 +286,9 @@ extern "C" int training_plan(int worlds, int* info, int len, Step* out, int capa
     out[n++] = {Stats, 0, observations};
     out[n++] = {Finish, 0, size<nu>};
     out[n++] = {Trace, 0, rows};
+    static_assert(warpWorkers < traceWords);
+    for (int i = 0; i < n; ++i)
+        out[i].lanes *= width(out[i].op);
     return n;
 }
 #endif
@@ -261,7 +308,7 @@ extern "C" int host_train(int worlds, int updates, uint32_t seed, int replay, fl
         Model model{};
         std::vector<World> pool(worlds);
         std::vector<Record> tape(worlds * horizon);
-        std::vector<Work> rows(worlds * horizon);
+        std::vector<Feature> rows(size_t(worlds) * horizon / chunk * (Group::width + 4));
         std::vector<Input> x(worlds);
         std::vector<Result> y(worlds);
         Context c{&model, pool.data(), tape.data(), rows.data(), x.data(), y.data(), io};
@@ -271,9 +318,9 @@ extern "C" int host_train(int worlds, int updates, uint32_t seed, int replay, fl
                 if ((s.op == Init && k) || (s.op == Trace && !replay))
                     continue;
                 Frame frame{worlds, k, seed, replay, s};
-                for (int i = 0; i < s.lanes; ++i) {
+                for (int i = 0; i < s.lanes / width(s.op); ++i) {
                     if (s.op == Forward || s.op == Pullback)
-                        evaluate(s.op, x[i], y[i], &tape[s.index * worlds + i].accepted);
+                        evaluate<true>(s.op, x[i], y[i], &tape[s.index * worlds + i].accepted);
                     else
                         dispatch(c, frame, i);
                     if (model.status)

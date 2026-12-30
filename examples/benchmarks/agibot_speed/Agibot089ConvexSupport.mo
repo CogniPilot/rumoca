@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Support and simplex arithmetic adapted from MuJoCo Warp 4.1.0, collision_gjk.py.
+// The optional two-triangle quad area follows _area4 from version 3.8.1.
 // Copyright 2025 The Newton Developers.
 // Copyright 2026 CogniPilot Foundation.
 model Agibot089ConvexSupport "Sphere, capsule, box, and mesh support arithmetic"
@@ -1044,11 +1045,17 @@ model Agibot089ConvexSupport "Sphere, capsule, box, and mesh support arithmetic"
 
   function clipQuadArea
     input Real a[3], b[3], c[3], d[3];
+    input Boolean twoTriangles = false;
     output Real area;
   protected
     Real normal[3];
   algorithm
-    normal := projectedCross(a - c, b - d);
+    // Near equal areas, the order of these products selects the surviving vertices.
+    if twoTriangles then
+      normal := projectedCross(a-d,d-b) + projectedCross(b-c,c-a);
+    else
+      normal := projectedCross(a - c, b - d);
+    end if;
     area := 0.5*sqrt(projection(normal, normal));
   end clipQuadArea;
 

@@ -83,7 +83,7 @@ struct Args {
     #[arg(long, default_value_t = 0)]
     checkpoint_blocks_per_sm: u32,
     /// Stream this many sampled training worlds to poses.bin (off by default).
-    #[arg(long, default_value_t=0, value_parser=clap::value_parser!(u32).range(0..=4096))]
+    #[arg(long, default_value_t=0, value_parser=clap::value_parser!(u32).range(0..=i64::from(preview::MAX_LANES)))]
     preview_worlds: u32,
     /// Warm start policy and its moving average. Critic, optimizer and replay are fresh.
     #[arg(long, conflicts_with = "preview_checkpoint")]
@@ -175,7 +175,7 @@ fn prepare_output(args: &Args) -> Result<Network> {
     if args.preview_worlds > args.worlds
         || (args.preview_checkpoint.is_some() && args.preview_worlds == 0)
     {
-        return Err("expected 1..=min(worlds,4096) preview worlds for replay".into());
+        return Err("preview requires at least one world and at most the deployment count".into());
     }
     let actor = args.actor.network(args.worlds.max(args.batch))?;
     let checkpoint = args

@@ -11,6 +11,9 @@ use std::{fs, path::Path};
 
 const CACHE_WORDS: usize = 509;
 const LINKS: usize = 30;
+const LANES_PER_FRAME: u32 = 512;
+// Retain at least four samples per world for interpolation on a full deployment.
+pub(super) const MAX_LANES: u32 = LANES_PER_FRAME * H / 4;
 const BYTES_PER_POSE: usize = (LINKS + 1) * 7 * 4;
 
 pub(super) fn restore(driver: &CudaDriver, actor: &Weights, path: &Path) -> Result<()> {
@@ -52,7 +55,10 @@ fn append(out: &mut Vec<u8>, row: &[f32]) -> Result<()> {
 // Bound readback by reducing the temporal sampling rate, never the requested
 // lane count. The viewer interpolates poses over the same 64-decision window.
 fn sample_stride(count: usize) -> u32 {
-    (count.div_ceil(512).max(1).next_power_of_two()) as u32
+    (count
+        .div_ceil(LANES_PER_FRAME as usize)
+        .max(1)
+        .next_power_of_two()) as u32
 }
 
 // A cached pose precedes the reset in carry_finish. Mark the *next* visible
@@ -168,10 +174,12 @@ mod tests {
     use super::*;
     #[test]
     fn every_lane_fits_the_pose_budget() {
-        for n in 1..=4096 {
+        for n in 1..=MAX_LANES as usize {
             let stride = sample_stride(n);
             assert_eq!(H % stride, 0);
-            assert!(H as usize / stride as usize * n * BYTES_PER_POSE <= 28 * 1024 * 1024);
+            assert!(H / stride >= 4);
+            let bytes = 16 + H as usize / stride as usize * n * (BYTES_PER_POSE + 1);
+            assert!(bytes <= 28 * 1024 * 1024);
         }
     }
     #[test]

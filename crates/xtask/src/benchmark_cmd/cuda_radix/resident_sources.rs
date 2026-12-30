@@ -186,6 +186,8 @@ pub(in crate::benchmark_cmd) fn walking(
                 "package.mo",
                 "Actuators/package.mo",
                 "Actuators/BamServos.mo",
+                "MathUtilities/package.mo",
+                "MathUtilities/fusedMultiplyAdd.mo",
             ],
         )?;
         return Ok(vec![package]);

@@ -2,13 +2,14 @@
 // Copyright 2026 CogniPilot Foundation.
 
 //! Verify 24-decision rollouts and time live PPO updates. The learner carries
-//! its weights, rate and Adam moments through five epochs before updating both
-//! observation normalizers and starting the next rollout.
+//! its weights, rate and Adam moments through five epochs. Each RSL-RL
+//! revision controls when observations update the two normalizers.
 
 #![allow(unsafe_code)]
 
 mod clip;
 pub(crate) mod environment;
+mod layout;
 mod linear;
 mod network;
 mod normalization;
@@ -16,11 +17,18 @@ mod pollen;
 mod projection;
 mod rollout;
 mod sampling;
-mod train;
+pub(crate) mod train;
 mod update_checks;
 mod verify;
 
+#[allow(
+    unused_imports,
+    reason = "The rollout runner imports the resident learner"
+)]
+pub(crate) use train::resident;
+
 use environment::Environment;
+use layout::Layout;
 use linear::{Blas, Libraries, Linear};
 use normalization::Normalizer;
 use rumoca_exec_cuda::{CUdeviceptr, CUfunction, CUmodule, CUstream, CudaDriver, CudaGraphSection};
@@ -215,10 +223,6 @@ struct Pass<'a> {
 }
 
 impl<'a> Pass<'a> {
-    fn new(driver: &'a CudaDriver, rows: u32, outputs: u32) -> Result<Self> {
-        Self::with_inputs(driver, rows, INPUTS, outputs)
-    }
-
     fn with_inputs(
         driver: &'a CudaDriver,
         rows: u32,
@@ -328,7 +332,7 @@ impl<'a> Pass<'a> {
                 }),
                 _ => None,
             };
-            // Each descriptor uses the extents allocated together in Pass::new.
+            // Each descriptor uses the extents allocated together in Pass::with_inputs.
             // The affine, optional activation and workspace use this stream.
             if unsafe { blas.affine(op, stream, projection)? } {
                 continue;
@@ -426,23 +430,29 @@ pub(crate) fn run(
         (linear::WORKSPACE / size_of::<f32>()).try_into()?,
     )?;
     let blas = Blas::new(&libraries, scratch.data)?;
-    if verify::is_pollen(capture)? {
+    let layout = Layout::capture(capture)?;
+    let forwards_only = verify::is_pollen(capture)?;
+    if forwards_only || layout.per_step() {
         if environment.is_some()
             || samples.is_some()
             || updates.is_some()
             || witness.is_some()
             || atomic
         {
-            return Err("Pollen captures support standalone forward checks only".into());
+            return Err("split observation captures require standalone verification".into());
         }
-        return pollen::verify(driver, &blas, build, capture, worlds);
+        if forwards_only {
+            return pollen::verify(driver, &blas, build, capture, worlds);
+        }
     }
-    let ops = Operators::new(driver, driver.load_cubin(&build.join("mlp.cubin"))?, INPUTS)?;
+    let (ops, critic) = layout.operators(driver, build)?;
+    let networks = [&ops, critic.as_ref().unwrap_or(&ops)];
     let modules = [
         driver.load_cubin(&build.join("gradient/mlp_gradient.cubin"))?,
         driver.load_cubin(&build.join("schedule/mlp_schedule.cubin"))?,
         driver.load_cubin(&build.join("returns/mlp_returns.cubin"))?,
     ];
+    layout.check(driver, modules)?;
     check_scalar_rows(
         worlds,
         driver.optional_global_u32(modules[0], "MlpScalarMinimumRows")?,
@@ -451,13 +461,29 @@ pub(crate) fn run(
         if atomic {
             return Err("atomic runs require a timed replay".into());
         }
-        return train::verify_update(&ops, &blas, modules, capture, worlds, environment);
+        return train::verify_update(
+            networks,
+            &blas,
+            modules,
+            capture,
+            worlds,
+            layout,
+            environment,
+        );
     };
     let task = environment.ok_or("timing requires live GPU physics")?;
     if seed_only {
         println!("Live PPO: {worlds} worlds from initial network weights");
     } else if !atomic {
-        train::verify_update(&ops, &blas, modules, capture, worlds, Some(task))?;
+        train::verify_update(
+            networks,
+            &blas,
+            modules,
+            capture,
+            worlds,
+            layout,
+            Some(task),
+        )?;
         task.audit(false)?;
     }
     let timing = train::Timing {

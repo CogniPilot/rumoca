@@ -1,0 +1,7 @@
+{# SPDX-License-Identifier: Apache-2.0
+   Copyright 2026 CogniPilot Foundation.
+   Render frame bodies before the shared min/max prelude finalizes the unit. #}
+{%- from "fmi-typed-functions.jinja" import functions %}
+{%- set framed_bodies %}{{ functions(typed_pure_calls, device=true, workspace=true) }}{% endset %}
+#define RMC_RESIDENT_EXTERNAL_FRAMES
+#define RMC_TYPED_WORKSPACE_OFFSET 0

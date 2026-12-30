@@ -3,6 +3,10 @@
 {%- set real_format = "binary32" %}
 {%- set prefix = "RMC_WALK" %}
 {%- set signatures = [
+    ("SUPPLY", ["real"], [[2]], "real", [7], false),
+    ("RESET", ["real","real","real","boolean"], [[15],[],[],[]], "real", [16], false),
+    ("DELAY", ["real","real","real","real","integer","boolean","boolean"],
+        [[6],[],[],[],[],[],[]], "real", [7], false),
     ("GEARBOX", ["real","real","real","real","real"],
         [[15],[15],[15],[15],[15]], "real", [45], false),
     ("SERVO", ["real","real","real","real","real","real"],

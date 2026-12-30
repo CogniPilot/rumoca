@@ -1,52 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CogniPilot Foundation.
 
+import {durationLabel} from './reward.mjs';
 import * as T from './vendor/three.module.mjs';
 import {GLTFLoader} from './vendor/gltf-loader.mjs';
 
 import {buildAsset,fleet,cartonStock} from './fleet.mjs';
 import {decode,playback} from './playback.mjs';
 import {studioMap} from './worlds/moving-company/surfaces.mjs';
-import {bindCarryGrid} from './generated/moving-materials.mjs';
-import {planarReflection} from './planar-reflection.mjs';
+import {lights} from './training-studio.mjs';
 import {guardedFrame,showPageError} from './frame-errors.mjs';
 
 const get=id=>document.getElementById(id);
-
-function lights(scene,renderer) {
-  scene.background=new T.Color(0xb7cad7);
-  scene.fog=new T.FogExp2(0xbbcfde,.008);
-  scene.add(new T.HemisphereLight(0xeaf5ff,0x9099aa,1.95));
-  const sun=new T.DirectionalLight(0xfff4df,2.3);
-  sun.castShadow=true;
-  sun.shadow.mapSize.set(2048,2048);
-  sun.shadow.normalBias=.01;
-  sun.shadow.bias=-.00005;
-  scene.add(sun);
-  const mirror=planarReflection(renderer,scene,'z');
-  const material=new T.MeshStandardMaterial({color:0x95aebe,roughness:.68});
-  material.onBeforeCompile=shader=>bindCarryGrid(shader,mirror.uniforms);
-  const floor=new T.Mesh(new T.PlaneGeometry(1800,1800),material);
-  floor.receiveShadow=true;
-  scene.add(floor);
-  renderer.shadowMap.autoUpdate=false;
-  let many;
-  return {
-    fit(cols){
-      many=cols>1;
-      const d=Math.max(4,2.27*cols+1);
-      sun.position.set(6,-4,10).setLength(2*d);
-      const camera=sun.shadow.camera;
-      Object.assign(camera,{left:-d,right:d,bottom:-d,top:d,near:.1,far:4*d});
-      camera.updateProjectionMatrix();
-    },
-    render(camera){
-      renderer.shadowMap.needsUpdate=true;
-      mirror.update(camera,floor,many);
-      renderer.render(scene,camera);
-    }
-  };
-}
 
 function orbit(canvas,camera){
   let angle=-1.37,pitch=.67,distance=18;
@@ -84,7 +49,7 @@ function orbit(canvas,camera){
   };
 }
 
-export async function create(){
+export async function create(endpoint){
   const canvas=document.querySelector('canvas');
   const renderer=new T.WebGLRenderer({canvas,antialias:true,alpha:false,powerPreference:'low-power'});
   renderer.setPixelRatio(Math.min(devicePixelRatio,1.4));
@@ -96,10 +61,13 @@ export async function create(){
     const {clientWidth:w,clientHeight:h}=canvas;
     renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix();
   }).observe(canvas);
-  const [gltf,rig,stock]=await Promise.all([new GLTFLoader().loadAsync('./robot.glb'),
-    fetch('./rig.json').then(r=>r.json()),cartonStock()]);
+  const [gltf,rig,stock]=await Promise.all([new GLTFLoader().loadAsync(endpoint+'mesh'),
+    fetch(endpoint+'rig').then(r=>{
+      if(!r.ok)throw Error('Carry rig is unavailable');
+      return r.json();
+    }),cartonStock()]);
   stock.environment=studioMap(renderer,true);
-  const asset=await buildAsset(gltf.scene,rig.visualization.links);
+  const asset=await buildAsset(gltf.scene,rig.visualization.links,'ultra_head_pitch_Link');
   let actors,data,n=0,frames=0,mode='fleet',paused=false,frame=0,last=0;
   const lane=get('lane'),slider=get('timeline');
   get('face').hidden=!asset.visor;
@@ -150,7 +118,7 @@ export async function create(){
   window.addEventListener('pagehide',mute);
   document.addEventListener('visibilitychange',()=>sound?.pause(paused||document.hidden));
   const atEnd=()=>replay&&frame>=frames-1;
-  const format=seconds=>Math.floor(seconds/60)+':'+(seconds%60).toFixed(1).padStart(4,'0');
+  const format=seconds=>durationLabel(seconds,true);
   function showClock(){
     const position=atEnd()?frames:frame;
     slider.value=Math.floor(frame);

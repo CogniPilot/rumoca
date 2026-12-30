@@ -631,6 +631,8 @@ pub(crate) enum VerifyCommand {
     HobieReplay(bench::hobie_replay::Args),
     /// Run Pollen's alpha_walking release trainer with MuJoCo Warp 4.1.
     MicroduckPollen(bench::microduck_pollen::Args),
+    /// Reproduce the original Velocity2 walking teacher from scratch on Warp 3.8.1.
+    MicroduckTeacher(bench::microduck_pollen::TeacherArgs),
     /// Compile and compare the pinned AgiBot free and collision physics steps.
     AgibotSpeed(bench::agibot_speed::Args),
     /// Replay the captured SONIC 089 collision graphs with four worlds.
@@ -888,6 +890,7 @@ pub(crate) fn run(args: VerifyArgs, root: &Path) -> Result<()> {
         VerifyCommand::MicroduckCpuHistory => bench::microduck_cpu::historical(root),
         VerifyCommand::HobieReplay(args) => bench::hobie_replay::run(&args),
         VerifyCommand::MicroduckPollen(args) => bench::microduck_pollen::run(root, &args),
+        VerifyCommand::MicroduckTeacher(args) => bench::microduck_pollen::teacher(root, &args),
         VerifyCommand::AgibotSpeed(args) => bench::agibot_speed::run(root, &args),
         VerifyCommand::AgibotWarpReplay(args) => bench::agibot_warp_replay::run(root, &args),
         VerifyCommand::MjlabAgibot(args) => bench::mjlab_agibot::run(root, &args),

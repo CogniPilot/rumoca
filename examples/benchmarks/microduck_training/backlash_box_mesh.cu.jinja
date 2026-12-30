@@ -1,0 +1,71 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2025 The Newton Developers.
+// Copyright 2026 CogniPilot Foundation.
+// Dispatch for MuJoCo Warp 3.8.1 collision_convex.py, ccd_kernel_builder.
+extern "C" {
+__device__ __constant__ unsigned long long BacklashBoxCertifiedFrameBytes = backlash::frame_bytes;
+__device__ __constant__ unsigned BacklashBoxGraphV1Words = 158072;
+}
+
+// Geometry IDs are shared across all worlds. The suffix alone has a per-world pose.
+// Read-only mesh tables are packed once, in the graph's original traversal order.
+extern "C" __global__ __launch_bounds__(32)
+void BacklashBoxMesh(const int* kinds, const float* extents, const int* mapping,
+    const float* vertices, const int64_t* graph, const float* normals,
+    const int64_t* incidence, const int64_t* polygons, const float* tolerance,
+    const float* fixedPosition, const float* fixedRotation, const float* position,
+    const float* rotation, const int* count, const int* candidates, const int* worlds,
+    int* nacon, int* candidateIndex, float* contacts, int* status, unsigned capacity,
+    unsigned char* frames)
+{
+    using backlash::apply;
+    const unsigned worker = blockIdx.x*blockDim.x+threadIdx.x;
+    unsigned char* frame = frames + worker*backlash::frame_bytes;
+    if (unsigned(*count) > capacity) {
+        atomicExch(status, 50);
+        return;
+    }
+    for (unsigned i = worker; i < unsigned(*count); i += gridDim.x*blockDim.x) {
+        const int a = candidates[2*i], b = candidates[2*i+1];
+        const unsigned world = worlds[i];
+        if (a < 0 || a >= b || b < 1777 || b >= 1852 || world >= capacity/200) {
+            atomicExch(status, 51);
+            return;
+        }
+        const int64_t kind = kinds[a];
+        if (kind == 1) continue;
+        const bool box = a < 1777;
+        const int right = mapping[b-1777], left = box ? right : mapping[a-1777];
+        if (left < 0 || right < 0 || kind != (box ? 6 : 7) || kinds[b] != 7) {
+            atomicExch(status, 52);
+            return;
+        }
+        const unsigned ia = box ? unsigned(a) : 75*world+a-1777;
+        const unsigned ib = 75*world+b-1777;
+        const float* posA = (box ? fixedPosition : position)+3*ia;
+        const float* rotA = (box ? fixedRotation : rotation)+9*ia;
+        const float* posB = position+3*ib;
+        const float* rotB = rotation+9*ib;
+        const float* va = box ? extents+3*a : vertices+5029*3*left;
+        const float* vb = vertices+5029*3*right;
+        float hit[33] = {};
+        apply<RMC_MESH_CCD,RMC_MESH_CCD_PREDICATES>(frame,status,hit,
+            posA,posB,rotA,rotB,va,vb,graph+BacklashBoxGraphV1Words*left,graph+BacklashBoxGraphV1Words*right,tolerance,&kind);
+        if (!(hit[0] < 0.0f)) continue;
+        float result[56] = {};
+        apply<RMC_MESH_CONTACTS,RMC_MESH_CONTACTS_PREDICATES>(frame,status,result,
+            hit,posA,posB,rotA,rotB,va,vb,normals+7553*3*left,normals+7553*3*right,
+            incidence+1372*22*left,incidence+1372*22*right,
+            polygons+290*113*left,polygons+290*113*right,&kind);
+        for (int j = 0; j < 4; ++j) {
+            if (!(result[14*j] < 0.0f)) continue;
+            const unsigned slot = atomicAdd(nacon, 1);
+            if (slot >= capacity) {
+                atomicExch(status, 53);
+                return;
+            }
+            candidateIndex[slot] = i;
+            for (int k = 0; k < 14; ++k) contacts[14*slot+k] = result[14*j+k];
+        }
+    }
+}

@@ -274,6 +274,20 @@ both inner products first.</p>
     product := multiplyQuaternionWithSigns(a, b, true);
   end multiplyQuaternion;
 
+  function frameProduct "Warp 3.8.1 fuses the second product in the two sums in smooth.py"
+    input Real a[4], b[4];
+    input Integer fuseSecond;
+    output Real product[4];
+  algorithm
+    product := multiplyQuaternion(a,b);
+    if fuseSecond == 1 then
+      product[2] := fusedMultiplyAdd(-a[4],b[3],fusedMultiplyAdd(a[3],b[4],
+        fusedMultiplyAdd(a[2],b[1],a[1]*b[2])));
+      product[4] := fusedMultiplyAdd(a[4],b[1],fusedMultiplyAdd(-a[3],b[2],
+        fusedMultiplyAdd(a[2],b[3],a[1]*b[4])));
+    end if;
+  end frameProduct;
+
   function multiplyQuaternionWithSigns
     input Real a[4], b[4];
     input Boolean negateRightFactor;

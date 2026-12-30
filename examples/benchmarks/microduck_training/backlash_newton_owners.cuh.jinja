@@ -1,0 +1,21 @@
+{# SPDX-License-Identifier: Apache-2.0
+   Copyright 2026 CogniPilot Foundation #}
+{%- set real_format = "binary32" %}
+{%- set prefix = "RMC_NEWT" %}
+{%- set signatures = [
+    ("ROW", ["real","real","real","boolean"], [[],[],[],[]], "real", [3], false),
+    ("GRAD", ["real","real","real"], [[],[],[]], "real", [2], false),
+    ("OUTER", ["real","real","real","integer"], [[],[],[],[]], "real", [], false),
+    ("QUAD", ["real","real","real"], [[],[],[]], "real", [3], false),
+    ("STEP", ["integer","real"], [[],[]], "real", [], false),
+    ("SCORE", ["real","real","real","real","real","real","integer"], [[],[3],[],[],[],[],[]], "real", [], false),
+    ("GAUSS", ["real","real","real","real","real","real"], [[34],[34],[34],[34],[34],[34]], "real", [3], false),
+    ("MAC", ["real","real"], [[1,2],[]], "real", [], false),
+    ("DONE", ["real","real","real","real","real","integer"], [[],[],[],[],[],[]], "boolean", [], false),
+    ("ADD", ["real","real"], [[],[]], "real", [], false),
+    ("SUB", ["real","real"], [[],[]], "real", [], false),
+    ("MUL", ["real","real"], [[],[]], "real", [], false),
+    ("DIV", ["real","real"], [[],[]], "real", [], false),
+    ("PIVOT", ["real","boolean"], [[],[]], "real", [2], false),
+] %}
+{%- set scalar_binary_operators = {"ADD":"add","SUB":"subtract","MUL":"multiply","DIV":"divide"} %}

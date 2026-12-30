@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CogniPilot Foundation.
+// Each grid-stride lane owns a complete, checked call frame for its current pair.
+{{ framed_bodies }}
+
+namespace backlash {
+constexpr size_t frame_bytes = {{ solve_blocks.lanes.workspace.call_frame_bytes }};
+static_assert(frame_bytes > 0 && frame_bytes % alignof(int64_t) == 0);
+
+template<auto operation, unsigned checks, typename... Args>
+__device__ __forceinline__ void apply(unsigned char* frame, int* status, float* result, Args... args)
+{
+    const void* in[] = {args...};
+    bool predicates[checks+1] = {};
+    void* out[checks+1] = {result};
+    for (unsigned i = 0; i < checks; ++i) out[i+1] = predicates+i;
+    int error = operation(in, out, nullptr, frame);
+    for (unsigned i = 0; i < checks; ++i) error = error || !predicates[i];
+    if (error) atomicExch(status, 30);
+}
+} // namespace backlash

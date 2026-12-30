@@ -113,6 +113,7 @@ mod tests {
     fn shared_partials_retain_the_original_rows_and_handle_tails() -> Result<()> {
         let limits = ReductionLimits {
             aligned: 984,
+            paired: 492,
             unaligned: 246,
             partials: 1024,
         };

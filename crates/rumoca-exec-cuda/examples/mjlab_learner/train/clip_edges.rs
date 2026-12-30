@@ -3,12 +3,12 @@
 
 //! Untimed binary32 checks at the critic's clipping boundary.
 
-use super::super::{Buffer, Result, launch, update_checks::check_tensor};
+use super::super::{Buffer, Layout, Result, launch, update_checks::check_tensor};
 use rumoca_exec_cuda::{CUmodule, CUstream, CudaDriver};
 use std::path::Path;
 
-pub(super) fn check(driver: &CudaDriver, gradient: CUmodule) -> Result<()> {
-    // Torch 2.14.0+cu130. The first three lanes exercise one ULP below the
+pub(super) fn check(driver: &CudaDriver, gradient: CUmodule, layout: Layout) -> Result<()> {
+    // The first three lanes exercise one ULP below the
     // clamp, exactly on it and one ULP above. In lane four the subtraction
     // itself rounds to the boundary. The last four lanes mirror their signs.
     let signed = |bits: [u32; 4]| {
@@ -44,11 +44,14 @@ pub(super) fn check(driver: &CudaDriver, gradient: CUmodule) -> Result<()> {
     driver.synchronize()?;
     let mut actual = [f32::NAN; 8];
     driver.copy_d2h(&mut actual, slope.data)?;
-    check_tensor(
-        Path::new("clamp gradient"),
-        &actual,
-        &signed([0xbe4ccccd, 0xbdcccccd, 0, 0xbe181aed]),
-    )?;
+    // Torch 2.9.1+cu128 retains the clamped branch at equality, 2.14.0+cu130
+    // drops it. Both use the same max tie split and forward values.
+    let expected = if layout.per_step() {
+        [0xbe4ccccd, 0xbe4ccccd, 0, 0xbe981aed]
+    } else {
+        [0xbe4ccccd, 0xbdcccccd, 0, 0xbe181aed]
+    };
+    check_tensor(Path::new("clamp gradient"), &actual, &signed(expected))?;
     driver.copy_d2h(&mut actual, terms.data)?;
     let expected = [0x3f23d70b, 0x3f23d70b, 0x3f23d70b, 0x3fb4bff9].map(f32::from_bits);
     for lane in actual.as_chunks::<4>().0.iter() {

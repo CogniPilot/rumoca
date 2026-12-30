@@ -12,6 +12,14 @@ constexpr unsigned COORDINATES = 22;
 constexpr unsigned SOLES = 2;
 constexpr unsigned VERTICES = 64;
 constexpr unsigned INCIDENT = 9;
+#ifdef RMC_POLLEN_381
+constexpr bool TREE_ORDER = true;
+constexpr unsigned ROWS = 128;
+extern "C" __device__ __constant__ unsigned RmcPollenContactRows = ROWS;
+#else
+constexpr bool TREE_ORDER = false;
+constexpr unsigned ROWS = 64;
+#endif
 }
 
 // One lane per root-to-leaf path. A repeated prefix is recomputed locally
@@ -76,7 +84,8 @@ void MicroDuckGeometry(const int* parent, const float* localPosition, const floa
     const unsigned geometry = lane % GEOMETRIES;
     const unsigned body = (lane / GEOMETRIES) * BODIES + parent[geometry];
     const void* point[] = {bodyPosition + 3 * body, bodyQuaternion + 4 * body, localPosition + 3 * geometry};
-    const void* orientation[] = {bodyQuaternion + 4 * body, localQuaternion + 4 * geometry};
+    const int64_t tree = TREE_ORDER;
+    const void* orientation[] = {bodyQuaternion + 4 * body, localQuaternion + 4 * geometry, &tree};
     void* center[] = {position + 3 * lane};
     void* rotation[] = {quaternion + 4 * lane};
     if (RMC_SOLE_CENTER(point, center, nullptr) || RMC_SOLE_ORIENTATION(orientation, rotation, nullptr))
@@ -99,12 +108,20 @@ void MicroDuckWalkingContact(const int* soles, const float* position, const floa
     const unsigned sole = soles[foot];
     const unsigned index = plane + sole;
     float rotation[9];
-    int64_t anchor, face;
     const void* pose[] = {quaternion + 4 * index};
     void* matrix[] = {rotation};
+    if (RMC_SOLE_ROTATION(pose, matrix, nullptr)) {
+        atomicExch(status, 2);
+        return;
+    }
+#ifdef RMC_POLLEN_381
+    walking::apply<RMC_SOLE_PLANE, 0, 4>(status, contacts + 56 * lane,
+        position + 3 * index, rotation, vertex + foot * VERTICES * 3, neighbor + foot * VERTICES * INCIDENT);
+#else
+    int64_t anchor, face;
     const void* support[] = {rotation, vertex + foot * VERTICES * 3, neighbor + foot * VERTICES * INCIDENT};
     void* seed[] = {&anchor};
-    if (RMC_SOLE_ROTATION(pose, matrix, nullptr) || RMC_SOLE_SUPPORT(support, seed, nullptr)
+    if (RMC_SOLE_SUPPORT(support, seed, nullptr)
         || anchor < 1 || anchor > VERTICES) {
         atomicExch(status, 2);
         return;
@@ -124,6 +141,7 @@ void MicroDuckWalkingContact(const int* soles, const float* position, const floa
         atomicExch(status, 4);
         return;
     }
+#endif
     const int64_t priorities[] = {priority[0], priority[sole]};
     const int64_t dims[] = {dimension[0], dimension[sole]};
     float pairFriction[6], pairReference[4], pairImpedance[10];
@@ -157,6 +175,7 @@ void MicroDuckSpatial(const float* position, const float* orientation, const flo
     const float* subtreeMass, const float* inertia, float* spatial, int* status, const unsigned* cursor, unsigned worlds)
 {
     using walking::apply;
+    const int64_t tree = TREE_ORDER;
     if (blockIdx.x >= worlds) return;
     const unsigned world = *cursor + blockIdx.x;
     const unsigned first = world * BODIES + 1;
@@ -167,13 +186,13 @@ void MicroDuckSpatial(const float* position, const float* orientation, const flo
         apply<RMC_SOLE_CENTER, 0, 7>(status, centers[lane],
             position + 3*body, orientation + 4*body, localCenter + 3*body);
         apply<RMC_SOLE_ORIENTATION, 0, 7>(status, rotations[lane],
-            orientation + 4*body, localRotation + 4*body);
+            orientation + 4*body, localRotation + 4*body, &tree);
     }
     __syncwarp();
     if (lane > 0 && lane < 17) {
         const int64_t index = lane + 1;
         apply<RMC_SOLE_SUBTREE, RMC_SOLE_SUBTREE_PREDICATES, 7>(status, subtree[lane],
-            centers, mass + first, subtreeMass + body, &index);
+            centers, mass + first, subtreeMass + body, &index, &tree);
     }
     __syncwarp();
     if (lane == 0) {
@@ -210,6 +229,7 @@ void MicroDuckDynamics(const float* spatial, const float* velocity, const float*
     const float* forceRange, const float* applied, float* smooth, int* status, const unsigned* cursor, unsigned worlds)
 {
     using walking::apply;
+    const int64_t tree = TREE_ORDER;
     if (blockIdx.x >= worlds) return;
     const unsigned world = *cursor + blockIdx.x;
     const unsigned lane = threadIdx.x % 32;
@@ -229,7 +249,7 @@ void MicroDuckDynamics(const float* spatial, const float* velocity, const float*
         float row[11];
         apply<RMC_SOLE_MASS_SPAN, RMC_SOLE_MASS_SPAN_PREDICATES, 8>(status, span, &index);
         apply<RMC_SOLE_MASS_ROW, RMC_SOLE_MASS_ROW_PREDICATES, 8>(status, row,
-            inertia, axes, armature + world*21 + lane, &index);
+            inertia, axes, armature + world*21 + lane, &index, &tree);
         for (int64_t i = span[0]; i <= span[1]; ++i) result[i-1] = row[i-span[0]];
         return;
     }
@@ -245,7 +265,7 @@ void MicroDuckDynamics(const float* spatial, const float* velocity, const float*
         float forces[3];
         apply<RMC_SOLE_FORCES, RMC_SOLE_FORCES_PREDICATES, 8>(status, forces,
             wrenches, axes[lane], rates + lane, damping + world*21 + lane, applied + world*21 + lane,
-            control + world*15 + motor, controlRange + 2*motor, forceRange + 2*motor, &index);
+            control + world*15 + motor, controlRange + 2*motor, forceRange + 2*motor, &index, &tree);
         for (unsigned k = 0; k < 3; ++k) result[156+21*k+lane] = forces[k];
     }
 }
@@ -323,11 +343,11 @@ void MicroDuckRows(const float* spatial, const float* qpos, const float* velocit
     if (blockIdx.x >= worlds) return;
     const unsigned world = *cursor + blockIdx.x;
     const unsigned lane = threadIdx.x % 32, warp = threadIdx.x / 32;
-    __shared__ float4 storage[64*7];
+    __shared__ float4 storage[ROWS*7];
     float* table = reinterpret_cast<float*>(storage);
     const float* points = contacts + 112 * world;
     __shared__ unsigned firstContact, contactMask;
-    for (unsigned i = threadIdx.x; i < 64 * 7; i += blockDim.x)
+    for (unsigned i = threadIdx.x; i < ROWS * 7; i += blockDim.x)
         storage[i] = make_float4(0,0,0,0);
     __syncthreads();
 
@@ -343,7 +363,7 @@ void MicroDuckRows(const float* spatial, const float* qpos, const float* velocit
         if (lane == 0) contactMask = mask;
     }
     __syncthreads();
-    if (firstContact + 4*__popc(contactMask) > 64) {
+    if (firstContact + 4*__popc(contactMask) > ROWS) {
         if (threadIdx.x == 0) atomicExch(status, 9);
         return;
     }
@@ -355,6 +375,6 @@ void MicroDuckRows(const float* spatial, const float* qpos, const float* velocit
             ratio, timestep, table + 28*row, status);
     }
     __syncthreads();
-    for (unsigned i = threadIdx.x; i < 64 * 7; i += blockDim.x)
-        reinterpret_cast<float4*>(rows + world * 64 * 28)[i] = storage[i];
+    for (unsigned i = threadIdx.x; i < ROWS * 7; i += blockDim.x)
+        reinterpret_cast<float4*>(rows + world * ROWS * 28)[i] = storage[i];
 }

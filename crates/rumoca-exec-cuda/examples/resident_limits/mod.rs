@@ -101,8 +101,9 @@ fn width(value: &str) -> std::result::Result<u32, &'static str> {
     }
 }
 
+pub(crate) static CONFIG: OnceLock<Config> = OnceLock::new();
+
 pub(crate) fn config() -> &'static Config {
-    static CONFIG: OnceLock<Config> = OnceLock::new();
     CONFIG.get_or_init(|| {
         if cfg!(test) {
             Config::parse_from(["replay"])

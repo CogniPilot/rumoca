@@ -1,0 +1,75 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2025 The Newton Developers.
+// Copyright 2026 CogniPilot Foundation.
+// Sparse element, DOF and joint launches adapted from MuJoCo Warp 3.8.1
+// _src/derivative.py and _src/forward.py. All indices are host-validated.
+
+namespace backlash {
+__device__ __forceinline__ unsigned index()
+{
+    return blockIdx.x*blockDim.x + threadIdx.x;
+}
+} // namespace backlash
+
+// The checked motor, tendon and fluid configuration has no derivatives
+// outside the DOF damping diagonal. Keep the original packed mass intact.
+extern "C" __global__ void BacklashImplicitMass(unsigned worlds, int* status,
+    const float* dt, const int* rows, const int* diagonal, const float* damping,
+    const float* mass, float* implicitMass)
+{
+    const unsigned i = backlash::index();
+    if (i >= worlds*335) return;
+    const unsigned slot = i%335, dof = rows[slot];
+    if (slot != diagonal[dof]) {
+        implicitMass[i] = mass[i];
+        return;
+    }
+    const float entry[2] = {mass[i], damping[(i/335)*34+dof]};
+    walking::apply<RMC_STEP_DIAGONAL>(status, implicitMass+i, entry, dt);
+}
+
+extern "C" __global__ void BacklashAdvanceVelocity(unsigned worlds, int* status,
+    const float* dt, const float* acceleration, float* velocity)
+{
+    const unsigned i = backlash::index();
+    if (i >= worlds*34) return;
+    const float previous = velocity[i];
+    walking::apply<RMC_STEP_RATE>(status, velocity+i, &previous, acceleration+i, dt);
+}
+
+extern "C" __global__ void BacklashPosition(unsigned worlds, int* status,
+    const float* dt, const int* positionStart, const int* velocityStart,
+    const float* velocity, float* position)
+{
+    const unsigned i = backlash::index();
+    if (i >= worlds*29) return;
+    const unsigned world = i/29, joint = i%29;
+    const float* v = velocity + world*34 + velocityStart[joint];
+    float* q = position + world*35 + positionStart[joint];
+    if (joint == 0) {
+        float next[7];
+        walking::apply<RMC_STEP_FREE, RMC_STEP_FREE_PREDICATES>(status, next, q, v, dt);
+        for (unsigned j = 0; j < 7; ++j) q[j] = next[j];
+    } else {
+        const float previous = *q, rateAndStep[2] = {*v, *dt};
+        walking::apply<RMC_STEP_HINGE>(status, q, &previous, rateAndStep);
+    }
+}
+
+extern "C" __global__ void BacklashTime(unsigned worlds, int* status,
+    const float* dt, float* time)
+{
+    const unsigned i = backlash::index();
+    if (i >= worlds) return;
+    const float previous = time[i];
+    walking::apply<RMC_STEP_TIME>(status, time+i, &previous, dt);
+}
+
+// Warp copies the constrained acceleration before implicit damping. It
+// leaves this and the original mass factors available to downstream stages.
+extern "C" __global__ void BacklashWarmStart(unsigned worlds,
+    const float* constrainedAcceleration, float* warmStart)
+{
+    const unsigned i = backlash::index();
+    if (i < worlds*34) warmStart[i] = constrainedAcceleration[i];
+}

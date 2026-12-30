@@ -7,7 +7,8 @@
 mod standardize;
 
 use super::{
-    Buffer, INPUTS, MINIBATCHES, Pass, Result, STEPS, launch, normalization::Statistics, verify,
+    Buffer, Layout, MAX_LIVE_WORLDS, MINIBATCHES, Pass, Result, STEPS, launch,
+    normalization::Statistics, verify,
 };
 use rumoca_exec_cuda::{CUfunction, CUmodule, CUstream, CudaDriver};
 use standardize::Standardize;
@@ -17,25 +18,28 @@ pub(super) const ACTIONS: u32 = 29;
 
 pub(super) enum Inputs {
     Recorded,
+    Split(Layout),
     LiveWithFixedDraws,
     Live,
     Timing,
 }
 
 pub(super) struct Rollout<'a> {
+    pub(super) layout: Layout,
     pub(super) worlds: u32,
     pub(super) rows: u32,
     pub(super) permutation: Buffer<'a>,
     pub(super) shuffle_scratch: Option<[Buffer<'a>; 2]>,
     pub(super) noise: Buffer<'a>,
     pub(super) observations: Buffer<'a>,
+    pub(super) privileged: Option<Buffer<'a>>,
     pub(super) rewards: Buffer<'a>,
     pub(super) dones: Buffer<'a>,
     pub(super) actions: Buffer<'a>,
     means: Buffer<'a>,
     deviations: Buffer<'a>,
     old_log: Buffer<'a>,
-    values: Buffer<'a>,
+    pub(super) values: Buffer<'a>,
     returns: Buffer<'a>,
     raw: Buffer<'a>,
     advantages: Buffer<'a>,
@@ -87,19 +91,32 @@ fn check_rollout_tensor(name: &str, data: &[f32], resets: bool) -> Result<()> {
     }
 }
 
-fn observations<'a>(driver: &'a CudaDriver, capture: &Path, worlds: u32) -> Result<Buffer<'a>> {
-    // The flat preset shares its policy observations with the critic. The
-    // extra row at the end is for bootstrapping only, outside the permutation.
-    let rows = (STEPS as u32 + 1) * worlds;
-    let history = Buffer::matrix(driver, rows, INPUTS[0])?;
+fn observations(
+    history: &Buffer<'_>,
+    capture: &Path,
+    worlds: u32,
+    layout: Layout,
+    critic: bool,
+) -> Result<()> {
+    // Time T bootstraps the critic. The post-step normalizer also consumes
+    // actor observation T, even though no action is sampled at that time.
+    let width = if critic { layout.critic } else { layout.actor };
     let mut input = Vec::with_capacity(history.count);
     for step in 0..=STEPS {
-        let network = if step == STEPS { "critic" } else { "actor" };
-        let dir = capture.join(format!("{network}/{step:03}"));
-        input.extend(verify::load(&dir, "input", (worlds * INPUTS[0]) as usize)?);
+        let (dir, name) = if critic || (step == STEPS && !layout.per_step()) {
+            (capture.join(format!("critic/{step:03}")), "input")
+        } else if step == STEPS {
+            (capture.join("rollout"), "actor_final")
+        } else {
+            (capture.join(format!("actor/{step:03}")), "input")
+        };
+        input.extend(verify::load(&dir, name, (worlds * width) as usize)?);
     }
-    driver.copy_h2d(history.data, &input)?;
-    Ok(history)
+    if input.len() != history.count {
+        return Err("inconsistent observation history".into());
+    }
+    history.driver.copy_h2d(history.data, &input)?;
+    Ok(())
 }
 
 impl<'a> Rollout<'a> {
@@ -111,38 +128,53 @@ impl<'a> Rollout<'a> {
         worlds: u32,
         inputs: Inputs,
     ) -> Result<Self> {
-        let storage = capture.join("rollout");
-        let dir = &storage;
-        let count = STEPS as u32 * worlds;
-        let tensor = |width| Buffer::matrix(driver, count, width);
-        let permutation = tensor(1)?;
-        let noise = tensor(ACTIONS)?;
+        let layout = match inputs {
+            Inputs::Split(layout) if layout.per_step() && (4..=32).contains(&worlds) => layout,
+            Inputs::Split(_) => return Err("expected a small per-step observation capture".into()),
+            _ => Layout::SHARED,
+        };
+        let rollout = Self::allocate(driver, grad, gae, worlds, layout)?;
+        let dir = capture.join("rollout");
         if !matches!(inputs, Inputs::Live | Inputs::Timing) {
             let bytes = fs::read(dir.join("permutation.bin"))?;
-            check_permutation(&bytes, permutation.count)?;
-            driver.copy_bytes_h2d(permutation.data, &bytes)?;
-            noise.load(dir, "noise")?;
+            check_permutation(&bytes, rollout.permutation.count)?;
+            driver.copy_bytes_h2d(rollout.permutation.data, &bytes)?;
+            rollout.noise.load(&dir, "noise")?;
         }
-        let rewards = tensor(1)?;
-        let dones = tensor(1)?;
         let flags = if matches!(inputs, Inputs::Timing) {
             Vec::new()
         } else {
-            verify::load(dir, "dones", dones.count)?
+            verify::load(&dir, "dones", rollout.dones.count)?
         };
         if !flags.iter().all(|&v| v == 0.0 || v == 1.0) {
             return Err("expected binary termination flags".into());
         }
-        let observations = if !matches!(inputs, Inputs::Recorded) {
-            if flags.iter().any(|&v| v != 0.0) {
-                return Err("live PPO check requires an uninterrupted rollout".into());
+        if matches!(inputs, Inputs::Recorded | Inputs::Split(_)) {
+            rollout.rewards.load(&dir, "rewards")?;
+            driver.copy_h2d(rollout.dones.data, &flags)?;
+            observations(&rollout.observations, capture, worlds, layout, false)?;
+            if let Some(history) = &rollout.privileged {
+                observations(history, capture, worlds, layout, true)?;
             }
-            Buffer::matrix(driver, count + worlds, INPUTS[0])?
-        } else {
-            rewards.load(dir, "rewards")?;
-            driver.copy_h2d(dones.data, &flags)?;
-            observations(driver, capture, worlds)?
-        };
+        } else if flags.iter().any(|&v| v != 0.0) {
+            return Err("live PPO check requires an uninterrupted rollout".into());
+        }
+        Ok(rollout)
+    }
+
+    pub(super) fn allocate(
+        driver: &'a CudaDriver,
+        grad: CUmodule,
+        gae: CUmodule,
+        worlds: u32,
+        layout: Layout,
+    ) -> Result<Self> {
+        if !(1..=MAX_LIVE_WORLDS).contains(&worlds) {
+            return Err("unsupported PPO rollout width".into());
+        }
+        let count = STEPS as u32 * worlds;
+        let tensor = |width| Buffer::matrix(driver, count, width);
+        let history = |width| Buffer::matrix(driver, count + worlds, width);
         let (record_value, shuffle_scratch) = if worlds > 32 {
             if driver
                 .optional_global_u32(gae, "MlpReturnsWorldLimitV1")?
@@ -156,17 +188,22 @@ impl<'a> Rollout<'a> {
             ("mlp_record_value", None)
         };
         Ok(Self {
+            layout,
             worlds,
             rows: count / MINIBATCHES as u32,
-            permutation,
+            permutation: tensor(1)?,
             shuffle_scratch,
-            noise,
-            rewards,
-            dones,
-            observations,
-            actions: tensor(ACTIONS)?,
-            means: tensor(ACTIONS)?,
-            deviations: tensor(ACTIONS)?,
+            noise: tensor(layout.actions)?,
+            rewards: tensor(1)?,
+            dones: tensor(1)?,
+            observations: history(layout.actor)?,
+            privileged: layout
+                .per_step()
+                .then(|| history(layout.critic))
+                .transpose()?,
+            actions: tensor(layout.actions)?,
+            means: tensor(layout.actions)?,
+            deviations: tensor(layout.actions)?,
             old_log: tensor(1)?,
             values: Buffer::matrix(driver, count + worlds, 1)?,
             returns: tensor(1)?,
@@ -175,15 +212,52 @@ impl<'a> Rollout<'a> {
             feed: driver.get_function(grad, "mlp_read_observation")?,
             record_action: driver.get_function(grad, "mlp_record_action")?,
             record_value: driver.get_function(grad, record_value)?,
-            gather: driver.get_function(grad, "mlp_gather")?,
+            gather: driver.get_function(
+                grad,
+                if layout.per_step() {
+                    "mlp_gather_split"
+                } else {
+                    "mlp_gather"
+                },
+            )?,
             estimate: driver.get_function(gae, "mlp_returns")?,
             standardize: Standardize::new(driver, gae, count)?,
-            stats: Statistics::new(driver, gae, count)?,
+            stats: Statistics::new(driver, gae, count, layout)?,
         })
     }
 
+    pub(super) fn advance(&self) -> Result<()> {
+        let copy = |history: &Buffer<'_>, width| {
+            launch(
+                history.driver,
+                self.feed,
+                CUstream::null(),
+                self.worlds,
+                width,
+                &[history, history],
+                &[STEPS as u32],
+            )
+        };
+        copy(&self.observations, self.layout.actor)?;
+        if let Some(history) = &self.privileged {
+            copy(history, self.layout.critic)?;
+        }
+        Ok(())
+    }
+
     pub(super) fn feed(&self, pass: &Pass<'_>, step: usize) -> Result<()> {
-        if step > STEPS || pass.rows != self.worlds {
+        let critic = pass.layers[3].bias.count == 1;
+        let history = if critic {
+            self.privileged.as_ref().unwrap_or(&self.observations)
+        } else {
+            &self.observations
+        };
+        let width = if critic {
+            self.layout.critic
+        } else {
+            self.layout.actor
+        };
+        if step > STEPS || pass.rows != self.worlds || pass.widths[0] != width {
             return Err("invalid observation step".into());
         }
         launch(
@@ -191,10 +265,15 @@ impl<'a> Rollout<'a> {
             self.feed,
             CUstream::null(),
             self.worlds,
-            INPUTS[0],
-            &[&self.observations, &pass.observations],
+            width,
+            &[history, &pass.observations],
             &[step.try_into()?],
-        )
+        )?;
+        if self.layout.per_step() && step > 0 {
+            pass.normalizer
+                .update(&self.stats, &pass.observations, self.worlds)?;
+        }
+        Ok(())
     }
 
     pub(super) fn record(
@@ -350,6 +429,9 @@ impl<'a> Rollout<'a> {
     }
 
     pub(super) fn update_statistics(&self, actor: &Pass<'_>, critic: &Pass<'_>) -> Result<()> {
+        if self.layout.per_step() {
+            return Ok(());
+        }
         let count = self.worlds * STEPS as u32;
         let input = self.stats.collect(&self.observations, count)?;
         for pass in [actor, critic] {
@@ -368,32 +450,62 @@ impl<'a> Rollout<'a> {
         Ok(())
     }
 
+    pub(super) fn source(&self) -> Gather<'_, 'a> {
+        Gather {
+            kernel: self.gather,
+            rows: self.rows,
+            layout: self.layout,
+            privileged: self.privileged.as_ref(),
+            inputs: [
+                &self.permutation,
+                &self.observations,
+                &self.actions,
+                &self.means,
+                &self.deviations,
+                &self.old_log,
+                &self.values,
+                &self.advantages,
+                &self.returns,
+            ],
+        }
+    }
+}
+
+/// Both captured trajectories and the live external optimizer use exactly
+/// this time-major input ordering and permutation, repeated for every epoch.
+pub(super) struct Gather<'s, 'a> {
+    pub(super) kernel: CUfunction,
+    pub(super) rows: u32,
+    pub(super) layout: Layout,
+    pub(super) privileged: Option<&'s Buffer<'a>>,
+    pub(super) inputs: [&'s Buffer<'a>; 9],
+}
+
+impl Gather<'_, '_> {
     pub(super) fn gather(
         &self,
         stream: CUstream,
         steps: &Buffer<'_>,
         destinations: [&Buffer<'_>; 9],
     ) -> Result<()> {
-        let mut args = vec![&self.permutation, steps];
-        args.extend([
-            &self.observations,
-            &self.actions,
-            &self.means,
-            &self.deviations,
-            &self.old_log,
-            &self.values,
-            &self.advantages,
-            &self.returns,
-        ]);
+        let mut args = vec![self.inputs[0], steps];
+        args.extend_from_slice(&self.inputs[1..]);
         args.extend(destinations);
+        let sizes = [self.layout.actor, self.layout.critic, MINIBATCHES as u32];
+        let sizes = if let Some(features) = self.privileged {
+            args.push(features);
+            &sizes[..]
+        } else {
+            &sizes[2..]
+        };
         launch(
-            self.returns.driver,
-            self.gather,
+            self.inputs[0].driver,
+            self.kernel,
             stream,
             self.rows,
             32,
             &args,
-            &[MINIBATCHES as u32],
+            sizes,
         )
     }
 }

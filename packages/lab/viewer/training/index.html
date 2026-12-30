@@ -3,18 +3,18 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Box carry · Rumoca Lab</title>
+<title>Training · Rumoca Lab</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <header>
-  <a href="/library/?sim=1&amp;model=Entities.UnitreeG1.Plant&amp;choose=moving-company-carry#entities"><img src="/library/rumoca.svg" alt="">Rumoca Lab</a>
-  <h1>Moving Company</h1>
-  <span id="phase">Connecting</span>
+  <a href="/library/?sim=1#entities"><img src="/library/rumoca.svg" alt="">Rumoca Lab</a>
+  <h1>Training</h1>
+  <span id="phase" role="status">Connecting</span>
 </header>
 <main>
   <section id="stage" aria-label="Training worlds">
-    <canvas></canvas>
+    <canvas aria-label="Training worlds. Drag to orbit and scroll to zoom."></canvas>
     <div id="pending"><strong>Connecting to learner</strong></div>
     <nav hidden>
       <button id="all" aria-pressed="false">All worlds</button>
@@ -27,26 +27,32 @@
       <button id="pause">Pause view</button>
       <button id="sound" aria-pressed="false" title="Listen to the focused robot or the centre of the group">Sound off</button>
     </nav>
-    <div id="transport" hidden role="group" aria-label="Policy replay">
+    <div id="transport" hidden role="group" aria-label="Playback">
       <button id="play">Play</button>
       <input type="range" id="timeline" min="0" max="655" step="1" aria-label="Playback time">
       <output id="timecode" for="timeline" aria-live="off"></output>
+      <select id="playSpeed" hidden aria-label="Playback speed">
+        <option value=".25">¼×</option><option value=".5">½×</option>
+        <option value="1" selected>1×</option><option value="2">2×</option>
+      </select>
+      <button id="live" hidden>Live</button>
     </div>
     <div id="source"></div>
   </section>
   <aside>
     <div id="inspector">
-    <small>HUMANOID &nbsp; / &nbsp; CUDA</small>
+    <small id="method"></small>
     <h2>Loading robot…</h2>
-    <p>2 kg box carry · Level ground · ∇PO</p>
+    <p id="description"></p>
+    <label id="choice" hidden>Training task<select id="task"></select></label>
     <div id="stats">
-      <div>Worlds<b id="worlds">—</b></div>
+      <div><span id="worldsLabel">Worlds</span><b id="worlds">—</b></div>
       <div><span id="rateLabel">Steps/s</span><b id="rate">—</b></div>
-      <div title="Mean reward divided by 0.14, the nominal maximum">Reward<b id="reward">—</b></div>
-      <div>Terminations<b id="term">—</b></div>
+      <div><span id="rewardLabel">Reward</span><b id="reward">—</b></div>
+      <div><span id="termLabel">Terminations</span><b id="term">—</b></div>
     </div>
     <section id="clock" title="Measured learner time since the first step. Setup and auto sizing are separate.">
-      <div><span id="timeLabel">Training time</span><strong id="progress">0.00 min</strong><span id="percent"></span></div>
+      <div><span id="timeLabel">Training time</span><strong id="progress">0:00</strong><span id="percent"></span></div>
       <progress aria-label="Training progress" value="0" max="600"></progress>
     </section>
     <section id="chart">
@@ -54,12 +60,21 @@
         <select aria-label="Reward scale"><option value="normalized">Normalized</option><option value="raw">Raw</option></select>
       </div>
       <div hidden class="plot">
-        <svg role="img" aria-label="Mean step reward by minute and trailing ten-update average" tabindex="0" viewBox="0 0 276 100" preserveAspectRatio="none"></svg>
+        <svg role="img" aria-label="Mean step reward by elapsed time and trailing ten-update average" tabindex="0" viewBox="0 0 276 100" preserveAspectRatio="none"></svg>
         <output></output>
         <p><span>━</span> Mean reward &nbsp; <span>━</span> 10-sample average</p>
       </div>
     </section>
     <p id="message" role="status"></p>
+    <section id="budget" hidden>
+      <label id="worldCount" hidden>Worlds<select id="count"></select></label>
+      <label>Updates<select id="length"></select></label>
+      <label>Run mode<select id="runMode">
+        <option value="watch">Live view</option>
+        <option value="measure">Benchmark</option>
+      </select></label>
+    </section>
+    <p id="modeNote"></p>
     <section id="policies" hidden>
       <label for="policy">Starting policy</label>
       <div class="row">
@@ -73,6 +88,11 @@
       </div>
       <p id="warm" hidden>Warm start with policy weights. Optimizer, critic and replay start fresh.</p>
     </section>
+    <section id="plan" hidden aria-label="Training schedule">
+      <div><h3 id="planTitle">Auto size</h3><button id="refit">Recalibrate</button></div>
+      <p id="forecast"></p><p id="validation"></p><p id="actual"></p>
+      <p id="notice" role="status"></p>
+    </section>
     <details id="trials" hidden><summary>Measured steps/s</summary><ol></ol><p id="limit"></p></details>
     </div>
     <p id="error" role="alert"></p>
@@ -83,6 +103,6 @@
     </div>
   </aside>
 </main>
-<script type="module" src="app.mjs"></script>
+<script type="module" src="start.mjs"></script>
 </body>
 </html>

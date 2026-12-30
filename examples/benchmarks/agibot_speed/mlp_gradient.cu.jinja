@@ -4,7 +4,12 @@
 
 namespace {
 constexpr unsigned channels = {{ solve_blocks.lanes.starts.p[solve.layout.bindings["actionCount"].P.index] }};
-static_assert(channels == 29, "The pinned actor has 29 action channels");
+constexpr int64_t rsl_version = {{ solve_blocks.lanes.starts.p[solve.layout.bindings["rslVersion"].P.index] }};
+constexpr bool step_normalization = rsl_version == 50001;
+static_assert((rsl_version == 50502 && channels == 29) ||
+              (step_normalization && channels >= 3 && channels < 32),
+              "Expected an action head within one warp");
+constexpr unsigned distribution_width = channels >= 16 ? 16 : channels >= 8 ? 8 : channels >= 4 ? 4 : 2;
 {% for function, owner, args in [
   ("add","ADD",["x", "y"]),
   ("norm_root","ROOT",["square"]),
@@ -31,7 +36,15 @@ __device__ inline float clip(float value, float norm) {
 }
 
 // All 32 lanes participate. Lane zero of each group carries its sum.
-__device__ inline float row_sum(float local, unsigned width) {
+__device__ inline float row_sum(float local, unsigned width, bool contiguous = false) {
+    // ATen Reduce.cuh block_x_reduce in Torch 2.9.1 uses ascending shuffles.
+    // The strided (block_y_reduce) axis and multi_tensor_apply still halve.
+    if (step_normalization && contiguous) {
+        for (unsigned offset = 1; offset < width; offset *= 2) {
+            local = add(local, __shfl_down_sync(0xffffffff, local, offset));
+        }
+        return local;
+    }
     for (int offset = width / 2; offset > 0; offset /= 2) {
         local = add(local, __shfl_down_sync(0xffffffff, local, offset));
     }
@@ -57,7 +70,7 @@ __device__ inline float vector_sum(const float *x, unsigned count) {
             __syncthreads();
             if (lane < offset) value = add(value, partial[lane + offset]);
         }
-        return row_sum(value, 32);
+        return row_sum(value, 32, true);
     }
     // Scalar reductions use the largest power of two within the row count.
     // The remaining lanes must not read into a neighboring PPO metric.
@@ -68,7 +81,7 @@ __device__ inline float vector_sum(const float *x, unsigned count) {
         if (t + width < count) partial = add(partial, x[t+width]);
         value = add(value, partial);
     }
-    return row_sum(value, width < 32 ? width : 32);
+    return row_sum(value, width < 32 ? width : 32, true);
 }
 
 constexpr unsigned max_bias_partials = 1024;
@@ -83,11 +96,31 @@ __device__ inline float sum_column(const float *x, unsigned col, unsigned rows,
     }
     return add(add(add(parts[0], parts[1]), parts[2]), parts[3]);
 }
+
+// On small unaligned heads ATen can assign more than one warp to a
+// column. Halve that strided reduction before entering the final warp.
+__device__ inline float sum_workers(float value, unsigned workers) {
+    if (step_normalization && workers > 32) {
+        __shared__ float lanes[512];
+        const unsigned t = threadIdx.x;
+        for (unsigned offset = workers / 2; offset >= 32; offset /= 2) {
+            if (t % workers >= offset && t % workers < 2 * offset) lanes[t] = value;
+            __syncthreads();
+            if (t % workers < offset) value = add(value, lanes[t + offset]);
+        }
+        __syncthreads();
+        return row_sum(value, 32);
+    }
+    return row_sum(value, workers);
+}
 }
 extern "C" {
 __device__ __constant__ unsigned MlpBiasPartialsV1 = max_bias_partials;
+__device__ __constant__ unsigned MlpBiasWorkersV1 = step_normalization ? 256 : 32;
 __device__ __constant__ unsigned MlpEluBiasV1 = 1;
 __device__ __constant__ unsigned MlpScalarMinimumRows = 1;
+__device__ __constant__ unsigned MlpUpdateVersionV1 = rsl_version;
+__device__ __constant__ unsigned MlpActionsV1 = channels;
 }
 #include "mlp_clip.cuh"
 #include "mlp_rollout.cuh"
@@ -157,7 +190,7 @@ extern "C" __global__ void mlp_bias_grad_ordered(
     if (groups == 1) {
         const unsigned col = t / workers;
         float total = col < cols ? sum_column(x, col, rows, cols, t % workers, workers) : 0.0f;
-        total = row_sum(total, workers);
+        total = sum_workers(total, workers);
         if (t % workers == 0 && col < cols) out[col] = total;
         return;
     }
@@ -170,7 +203,7 @@ extern "C" __global__ void mlp_bias_grad_ordered(
     for (unsigned base = 0; base < stride; base += blockDim.x) {
         const unsigned start = base + lane;
         float total = start < stride ? sum_column(x, col, rows, cols, start, stride) : 0.0f;
-        total = row_sum(total, workers);
+        total = sum_workers(total, workers);
         if (start < stride && start % workers == 0) partial[start / workers] = total;
     }
     __syncthreads();
@@ -178,7 +211,7 @@ extern "C" __global__ void mlp_bias_grad_ordered(
     if (lane < workers) {
         for (unsigned i = lane; i < groups; i += workers) sum = add(sum, partial[i]);
     }
-    sum = row_sum(sum, workers);
+    sum = sum_workers(sum, workers);
     if (lane == 0) out[col] = sum;
 }
 
@@ -188,17 +221,17 @@ namespace {
 enum Metric : unsigned { Value, Surrogate, Entropy, Divergence };
 }
 
-// One warp per decision, three independent 16-lane reductions over 29 channels.
+// One warp per decision, three independent reductions over action channels.
 extern "C" __global__ void mlp_actor_grad_metrics(
     const float *action, const float *mean, const float *scale, const float *old_mean,
     const float *old_scale, const float *prior, const float *advantage, float *grad_mean,
     float *grad_scale, float *terms, unsigned rows) {
     const unsigned row = blockIdx.x, lane = threadIdx.x;
-    const int64_t count = rows;
+    const int64_t count = rows, revision = rsl_version;
     float log_prob = 0, divergence = 0, entropy = 0;
-    for (unsigned col = lane; col < channels && lane < 16; col += 16) {
+    for (unsigned col = lane; col < channels && lane < distribution_width; col += distribution_width) {
         const unsigned i = row * channels + col;
-        const void *in[] = {action+i, mean+i, scale+col, old_mean+i, old_scale+i};
+        const void *in[] = {action+i, mean+i, scale+col, old_mean+i, old_scale+i, &revision};
         float density[3];
         void *out[] = {density};
         if (RMC_GRAD_DENSITY(in, out, nullptr)) density[0] = density[1] = density[2] = NAN;
@@ -206,12 +239,12 @@ extern "C" __global__ void mlp_actor_grad_metrics(
         divergence = add(divergence, density[1]);
         entropy = add(entropy, density[2]);
     }
-    log_prob = row_sum(log_prob, 16);
-    divergence = row_sum(divergence, 16);
-    entropy = row_sum(entropy, 16);
+    log_prob = row_sum(log_prob, distribution_width, true);
+    divergence = row_sum(divergence, distribution_width, true);
+    entropy = row_sum(entropy, distribution_width, true);
     float partial[2];
     if (lane == 0) {
-        const void *in[] = {&log_prob, prior+row, advantage+row, &count};
+        const void *in[] = {&log_prob, prior+row, advantage+row, &count, &revision};
         void *out[] = {partial};
         if (RMC_GRAD_SURROGATE(in, out, nullptr)) partial[0] = partial[1] = NAN;
         terms[Surrogate*rows + row] = partial[1];
@@ -221,7 +254,7 @@ extern "C" __global__ void mlp_actor_grad_metrics(
     const float slope = __shfl_sync(0xffffffff, lane == 0 ? partial[0] : 0.0f, 0);
     if (lane < channels) {
         const unsigned i = row * channels + lane;
-        const void *in[] = {action+i, mean+i, scale+lane, &slope, &count};
+        const void *in[] = {action+i, mean+i, scale+lane, &slope, &count, &revision};
         float pair[2];
         void *out[] = {pair};
         if (RMC_GRAD_GAUSSIAN(in, out, nullptr)) pair[0] = pair[1] = NAN;
@@ -253,7 +286,8 @@ extern "C" __global__ void mlp_value_grad_metrics(
     if (i >= rows) return;
     const int64_t count = rows;
     const float prediction[] = {value[i], old_value[i], target[i]};
-    const void *in[] = {prediction, &count};
+    const int64_t revision = rsl_version;
+    const void *in[] = {prediction, &count, &revision};
     float result[2];
     void *out[] = {result};
     if (RMC_GRAD_VALUE(in, out, nullptr)) result[0] = result[1] = NAN;

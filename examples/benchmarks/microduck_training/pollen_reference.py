@@ -24,10 +24,11 @@ import mjlab_microduck
 TASK = "Mjlab-Velocity2-Rough-Backlash-MicroDuck"
 
 
-def release_config(args):
+def release_config(args, *, original=False):
     versions = (mujoco.mj_versionString(), mujoco_warp.__version__, warp.__version__,
                 version("mjlab"), version("rsl-rl-lib"))
-    if versions != ("4.1.0", "4.1.0", "1.20.1", "1.3.0", "5.0.1"):
+    physics = ("3.10.0", "3.8.1", "1.12.0") if original else ("4.1.0", "4.1.0", "1.20.1")
+    if versions != (*physics, "1.3.0", "5.0.1"):
         raise RuntimeError(f"Unexpected physics or training versions {versions}")
     if not Path(mjlab_microduck.__file__).resolve().is_relative_to(Path(os.environ["POLLEN_SRC"])):
         raise RuntimeError("The installed task shadowed the release checkout")
@@ -52,7 +53,8 @@ def release_config(args):
             raise RuntimeError(f"Release mismatch at {path}: {actual} vs {expected}")
 
     agent = asdict(config.agent)
-    for key in ("actor", "critic", "algorithm", "obs_groups", "clip_actions", "seed", "num_steps_per_env"):
+    for key in ("actor", "critic", "algorithm", "obs_groups", "clip_actions", "seed",
+                "num_steps_per_env", "save_interval", "resume", "max_iterations"):
         validate(agent[key], reference[key], key)
     env = recorded["env_cfg"]["value"]
     validate(config.env.decimation, env["decimation"], "decimation")

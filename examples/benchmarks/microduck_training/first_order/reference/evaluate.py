@@ -15,6 +15,7 @@ from nablapo.core.tree import select
 from nablapo.nets import actor
 
 import fixture
+import foot_support
 from walking import tracking
 
 # One training command, two unseen forward speeds and two unseen turning commands.
@@ -87,7 +88,7 @@ def trajectory(env, apply, params, commands, velocities=None):
     return qvel, result
 
 
-def summarize(trace, lane, command, held_out):
+def summarize(trace, lane, command, held_out, model):
     live = trace["live"][:, lane]
     count = int(live.sum())
     if count == 0 or not np.array_equal(live, np.arange(fixture.LIMIT) < count):
@@ -97,15 +98,17 @@ def summarize(trace, lane, command, held_out):
     error = np.where(live[:, None], trace["error"][:, lane], -cmd)
     displacement = trace["qpos"][count - 1, lane, :2]
     rms = np.sqrt(np.mean(error ** 2, axis=0))
-    return dict(command=cmd, held_out=held_out, decisions=count,
-                fell=bool(trace["fallen"][count - 1, lane]),
+    fell = bool(trace["fallen"][count - 1, lane])
+    # Exclude the falling pose as well as every masked post-reset sample.
+    support = foot_support.measure(model[0], model[1], trace["qpos"][:count - int(fell), lane])
+    return dict(command=cmd, held_out=held_out, decisions=count, fell=fell, support=support,
                 displacement_m=displacement, forward_speed_m_s=cmd[0] + error[:, 0].mean(),
                 forward_rmse_m_s=rms[0], lateral_rmse_m_s=rms[1], yaw_rmse_rad_s=rms[2],
                 mean_up_while_live=trace["upright"][:count, lane].mean(),
                 integrated_reward=trace["reward"][:count, lane].sum())
 
 
-def evaluate(cfg, env, path, out):
+def evaluate(cfg, env, path, out, model):
     spec = actor_spec_for(env, cfg, "mlp")
     params, meta = load(path, spec)
     apply = actor.make(spec)[0]
@@ -113,12 +116,12 @@ def evaluate(cfg, env, path, out):
     # kernel selection, so the reset bank uses its own independent scan.
     _, rows = trajectory(env, apply, params, COMMANDS)
     np.savez(out / "trajectory.npz", **rows)
-    result = [summarize(rows, i, cmd, i != 0) for i, cmd in enumerate(COMMANDS)]
+    result = [summarize(rows, i, cmd, i != 0, model) for i, cmd in enumerate(COMMANDS)]
 
     commands = (fixture.COMMAND,) * len(RESET_VELOCITIES)
     qvel, resets = trajectory(env, apply, params, commands, RESET_VELOCITIES)
     np.savez(out / "reset-trajectory.npz", initial_qvel=qvel, **resets)
-    probes = [dict(initial_qvel=qvel[i], result=summarize(resets, i, cmd, True))
+    probes = [dict(initial_qvel=qvel[i], result=summarize(resets, i, cmd, True, model))
               for i, cmd in enumerate(commands)]
     fixture.dump(out / "evaluation.json", dict(results=result, resets=probes, policy=meta,
                  policy_sha256=hashlib.sha256(path.read_bytes()).hexdigest()))

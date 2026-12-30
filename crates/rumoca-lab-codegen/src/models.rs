@@ -157,12 +157,14 @@ const VIEW: &[(&str, &str)] = &[
     ("RumPakStd.Entities.F16.ArcadeImpact", "traffic/impact"),
 ];
 
+const LEVEL_OF_DETAIL: (&str, &str, &str) = (
+    "Rumoca.Rendering.LevelOfDetail",
+    "view-function",
+    "level-of-detail",
+);
+
 const WEB_FUNCTIONS: &[(&str, &str, &str)] = &[
-    (
-        "Rumoca.Rendering.LevelOfDetail",
-        "view-function",
-        "level-of-detail",
-    ),
+    LEVEL_OF_DETAIL,
     (
         "RumPakStd.Entities.AgibotA3Ultra.Visor",
         "display-distance",
@@ -496,11 +498,10 @@ fn source_models(outputs: &Outputs) -> Result<Session> {
     }
     if outputs.includes(Host::Web) {
         load(&mut session, &aircraft.join("FleetBatches.mo"))?;
-        load(
+        load_pack_model(
+            outputs,
             &mut session,
-            &outputs
-                .root
-                .join("modelica/packs/RumPakStd/Worlds/MovingCompany/ReplayAudio.mo"),
+            "RumPakStd.Worlds.MovingCompany.ReplayAudio",
         )?;
     }
     let mut models = VIEW.iter().map(|&(name, _)| name).collect::<Vec<_>>();
@@ -508,14 +509,7 @@ fn source_models(outputs: &Outputs) -> Result<Session> {
         models.extend(WEB_FUNCTIONS.iter().map(|&(name, _, _)| name));
     }
     for name in models {
-        if name.starts_with("RumPakStd.") {
-            let file = outputs
-                .root
-                .join("modelica/packs")
-                .join(name.replace('.', "/"))
-                .with_extension("mo");
-            load(&mut session, &file)?;
-        }
+        load_pack_model(outputs, &mut session, name)?;
     }
     Ok(session)
 }
@@ -562,6 +556,57 @@ fn renderer(session: &mut Session, outputs: &Outputs) -> Result<()> {
     materials::render(session, outputs, stages)
 }
 
+fn load_pack_model(outputs: &Outputs, session: &mut Session, name: &str) -> Result<()> {
+    if name.starts_with("RumPakStd.") {
+        let file = outputs
+            .root
+            .join("modelica/packs")
+            .join(name.replace('.', "/"))
+            .with_extension("mo");
+        load(session, &file)?;
+    }
+    Ok(())
+}
+
+fn web_function(
+    session: &mut Session,
+    outputs: &Outputs,
+    (model, target, file): (&str, &str, &str),
+) -> Result<()> {
+    let path = outputs
+        .root
+        .join("crates/rumoca-lab-codegen/targets")
+        .join(target);
+    let source = compile(
+        session,
+        model,
+        path.to_str().context("non-Unicode view target")?,
+    )?;
+    outputs.write(&format!("packages/lab/viewer/{file}.mjs"), source)
+}
+
+pub(super) fn training_only(outputs: &Outputs) -> Result<()> {
+    let mut session = Session::default();
+    let root = outputs.root.join("modelica/Rumoca/Rendering");
+    load(&mut session, &root.join("LevelOfDetail.mo"))?;
+    load(&mut session, &root.join("SurfaceDetail.mo"))?;
+    for &(package, _) in crate::preview::STUDIO {
+        load(&mut session, &root.join(format!("{package}.mo")))?;
+    }
+    load_pack_model(
+        outputs,
+        &mut session,
+        "RumPakStd.Worlds.MovingCompany.ReplayAudio",
+    )?;
+    for &function in WEB_FUNCTIONS {
+        load_pack_model(outputs, &mut session, function.0)?;
+        web_function(&mut session, outputs, function)?;
+    }
+    crate::gui::training_actions(outputs)?;
+    crate::training::render(outputs)?;
+    crate::preview::render(&mut session, outputs)
+}
+
 pub(crate) fn render(outputs: &Outputs) -> Result<()> {
     let mut session = source_models(outputs)?;
     let banks = if outputs.includes(Host::View) || cfg!(feature = "recordings") {
@@ -591,15 +636,9 @@ pub(crate) fn render(outputs: &Outputs) -> Result<()> {
         renderer(&mut session, outputs)?;
     }
     if outputs.includes(Host::Web) {
-        let targets = outputs.root.join("crates/rumoca-lab-codegen/targets");
-        for &(model, target, file) in WEB_FUNCTIONS {
-            let path = targets.join(target);
-            let source = compile(
-                &mut session,
-                model,
-                path.to_str().context("non-Unicode view target")?,
-            )?;
-            outputs.write(&format!("packages/lab/viewer/{file}.mjs"), source)?;
+        crate::training::render(outputs)?;
+        for &function in WEB_FUNCTIONS {
+            web_function(&mut session, outputs, function)?;
         }
         anyhow::ensure!(
             !banks.is_empty(),
@@ -662,4 +701,73 @@ fn desktop_view(session: &mut Session, outputs: &Outputs) -> Result<()> {
         )?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn training_catalog_matches_browser_and_web_projections() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let catalog = temp.path().join("catalog");
+        crate::generate(Host::TrainingCatalog, catalog.clone(), false, None)?;
+        let web = Outputs {
+            host: Host::Web,
+            root: crate::workspace(),
+            destination: temp.path().join("web"),
+            tracked: None,
+        };
+        crate::gui::browser_controls(&web)?;
+        crate::training::render(&web)?;
+        for file in [
+            "packages/model-browser/gui-browser.mjs",
+            "packages/lab/viewer/gui-launcher.mjs",
+            "packages/lab/viewer/generated/training-tasks.json",
+        ] {
+            ensure!(
+                fs::read(catalog.join(file))? == fs::read(web.destination.join(file))?,
+                "training catalog and web projections differ for {file}"
+            );
+        }
+        ensure!(!catalog.join("packages/lab/viewer/carry").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn training_viewer_matches_web_projections() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let training = temp.path().join("viewer");
+        crate::generate(Host::Training, training.clone(), false, None)?;
+        let web = Outputs {
+            host: Host::Web,
+            root: crate::workspace(),
+            destination: temp.path().join("web"),
+            tracked: None,
+        };
+        let mut session = source_models(&web)?;
+        for &function in WEB_FUNCTIONS {
+            web_function(&mut session, &web, function)?;
+        }
+        crate::gui::training_actions(&web)?;
+        crate::training::render(&web)?;
+        crate::preview::render(&mut session, &web)?;
+        let viewer = web.destination.join("packages/lab/viewer");
+        for file in [
+            "level-of-detail.mjs",
+            "agibot-visor.mjs",
+            "carry/replay-audio.mjs",
+            "gui-actions.mjs",
+            "generated/training-tasks.json",
+            "generated/moving-materials.mjs",
+        ] {
+            ensure!(
+                fs::read(training.join(file))? == fs::read(viewer.join(file))?,
+                "training and web projections differ for {file}"
+            );
+        }
+        assert_eq!(fs::read_dir(&training)?.count(), 5);
+        assert_eq!(fs::read_dir(training.join("generated"))?.count(), 2);
+        Ok(())
+    }
 }

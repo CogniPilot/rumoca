@@ -1,9 +1,8 @@
 use super::{
     Cli, Commands, CoverageCommand, PlaygroundCommand, PythonCommand, RepoCliCommand, RepoCommand,
     RepoCompletionsCommand, RepoGraphCommand, RepoHooksCommand, RepoPolicyCommand,
-    RepoUbuntuCommand, VscodeCommand, WebCommand, classify_candidate,
-    docs_wasm_package_is_up_to_date, is_line_count_excluded_rust_file, rust_target_is_installed,
-    uncovered_functions,
+    RepoUbuntuCommand, VscodeCommand, classify_candidate, docs_wasm_package_is_up_to_date,
+    is_line_count_excluded_rust_file, rust_target_is_installed, uncovered_functions,
 };
 use crate::compile_ceilings;
 use crate::docs_cmd::{DocsBook, DocsCommand};
@@ -14,6 +13,7 @@ use crate::repo_cli_cmd::{
     xtask_cli_launcher_path,
 };
 use crate::verify_cmd::{TemplateRuntimeBackend, VerifyCommand};
+use crate::web_cmd::{WebArgs, WebCommand};
 use clap::CommandFactory;
 use clap::Parser;
 use clap::error::ErrorKind;
@@ -666,6 +666,7 @@ fn cli_parses_web_build() {
     match cli.command {
         Commands::Web(args) => match args.command {
             WebCommand::Build => {}
+            other => panic!("expected web build, got {other:?}"),
         },
         other => panic!("expected web command, got {other:?}"),
     }
@@ -1337,4 +1338,18 @@ fn the_coverage_preflight_returns_llvm_profdata_or_names_the_component() {
             assert!(message.contains("llvm-tools-preview"), "{message}");
         }
     }
+}
+
+#[test]
+fn cli_parses_training_catalog() {
+    let cli = Cli::try_parse_from([
+        "xtask", "web", "train", "--site", "lab", "--tasks", "run.json",
+    ])
+    .unwrap();
+    assert!(matches!(
+        cli.command,
+        Commands::Web(WebArgs {
+            command: WebCommand::Train(_)
+        })
+    ));
 }

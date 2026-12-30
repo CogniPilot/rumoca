@@ -18,6 +18,13 @@ model MjlabReturns "RSL-RL returns and whole-rollout advantage normalization"
     result[3] := result[2] - value;
   end estimate;
 
+  function bootstrapTimeout "RSL-RL process_env_step uses the current value on time limits"
+    input Real transition[3] "Reward, current value, time limit flag";
+    output Real adjusted;
+  algorithm
+    adjusted := transition[1] + 0.99 * (transition[2] * transition[3]);
+  end bootstrapTimeout;
+
   function add
     input Real left, right;
     output Real total;
@@ -91,11 +98,14 @@ model MjlabReturns "RSL-RL returns and whole-rollout advantage normalization"
   end updateStatistics;
 
   parameter Integer horizon = 24 annotation(Evaluate=false);
+  parameter Integer rslVersion = 50502 "RSL-RL release selecting observation and reduction order" annotation(Evaluate=false);
   parameter Integer features = 32 annotation(Evaluate=false);
   input Real reward = 0, done = 0, value = 0, nextValue = 0, nextAdvantage = 0;
   input Real left[3] = {0,0,1}, right[3] = {0,0,1}, stats[2] = {0,1};
   input Integer count(min=2) = 96, previousCount(min=0) = 0;
   input Real oldMean = 0, oldVariance = 1;
+  input Real timeout = 0;
+  output Real adjusted;
   output Integer newCount;
   output Real running[3];
   output Real stepResult[3], observed[3], merged[3], total, summary[2], standardized;
@@ -103,6 +113,7 @@ protected
   Clock update = Clock(1,50);
 equation
   when update then
+    adjusted = bootstrapTimeout({sample(reward),sample(value),sample(timeout)});
     stepResult = estimate(sample(reward),sample(done),sample(value),sample(nextValue),sample(nextAdvantage));
     total = add(sample(value),sample(nextValue));
     observed = observe(sample(left),sample(value));

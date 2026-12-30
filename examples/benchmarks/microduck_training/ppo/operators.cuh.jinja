@@ -1,0 +1,12 @@
+{# SPDX-License-Identifier: Apache-2.0 #}
+{% set project_primal_calls = true %}
+{% set real_format = "binary32" %}
+{% set prefix = "RMC" %}
+{% set signatures = [
+    ("INITIALIZE", ["integer"], [[1]], "real", [1087], true),
+    ("ACT", ["real","real","integer"], [[1087],[51],[1]], "real", [16], false),
+    ("ESTIMATE", ["real","real","real"], [[8],[9],[8]], "real", [16], false),
+    ("GRADIENT", ["real","real","real","real","real"], [[1087],[51],[16],[2],[2]], "real", [1088], false),
+    ("UPDATE", ["real","real","integer"], [[3],[2],[1]], "real", [3], true)
+] %}
+{% set reverse_operators = [] %}

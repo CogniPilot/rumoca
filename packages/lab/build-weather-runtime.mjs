@@ -21,9 +21,9 @@ export function generateViews(directory, {packAssets = false, meshesOnly = false
 export function runCodegen(args, options = {stdio: 'inherit'}) {
   const config = {cwd: root, ...options};
   try {
-    return execFileSync('rumoca-lab-codegen', args, config);
+    return execFileSync(process.env.RUMOCA_LAB_CODEGEN??'rumoca-lab-codegen', args, config);
   } catch (error) {
-    if (error.code !== 'ENOENT') throw error;
+    if (error.code !== 'ENOENT'||process.env.RUMOCA_LAB_CODEGEN) throw error;
     return execFileSync('cargo', ['run', '--locked', '-p', 'rumoca-lab-codegen', '--', ...args], config);
   }
 }

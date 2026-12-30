@@ -12,6 +12,7 @@ pub(crate) struct Solver<'a> {
     driver: &'a CudaDriver,
     module: CUmodule,
     worlds: usize,
+    rows: usize,
     args: Vec<Arg>,
 }
 
@@ -41,7 +42,7 @@ impl<'a> Solver<'a> {
             Address(batch.actuation.damping),
             Address(input("tolerance", 1)?),
             Address(input("ls_tolerance", 1)?),
-            Address(input("timestep", 1)?),
+            Address(batch.timestep),
             Address(batch.advanced),
             Address(batch.status),
             Address(batch.cursor),
@@ -57,6 +58,7 @@ impl<'a> Solver<'a> {
             driver,
             module,
             worlds: batch.worlds,
+            rows: batch.row_capacity,
             args,
         })
     }
@@ -105,9 +107,9 @@ impl<'a> Solver<'a> {
             self.tile("MicroDuckSmoothSolve", 32, &[])?,
             self.lanes("MicroDuckInit", 1, &[])?,
             self.lanes("MicroDuckSeed", 21, &[0, 1])?,
-            self.lanes("MicroDuckResidual", 64, &[2])?,
+            self.lanes("MicroDuckResidual", self.rows, &[2])?,
             self.lanes("MicroDuckMomentum", 21, &[2])?,
-            self.lanes("MicroDuckConstraint", 64, &[3])?,
+            self.lanes("MicroDuckConstraint", self.rows, &[3])?,
             self.lanes("MicroDuckTranspose", 21, &[5])?,
             self.gradient_norm(&[4, 6])?,
             self.tile("MicroDuckHessian", 128, &[5])?,

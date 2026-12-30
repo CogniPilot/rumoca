@@ -23,6 +23,15 @@ pub(crate) struct Train {
     updates: usize,
     #[arg(long)]
     verify_one: Option<PathBuf>,
+    /// Use the first N episode ages from a wider initial state for native draws.
+    #[arg(long, conflicts_with = "verify_one")]
+    worlds: Option<usize>,
+    /// Record every CUDA world after each decision for Lab. Includes readback in timing.
+    #[arg(long, conflicts_with = "verify_one")]
+    record_poses: bool,
+    /// Restore the actor and its observation statistics for a live run.
+    #[arg(long, requires = "record_poses")]
+    warm_start: Option<PathBuf>,
 }
 
 type Layers = Vec<(Vec<Vec<f32>>, Vec<f32>)>;
@@ -31,6 +40,12 @@ type Layers = Vec<(Vec<Vec<f32>>, Vec<f32>)>;
 struct Policy {
     net: Layers,
     obs_norm: (Vec<f32>, Vec<f32>),
+}
+
+#[derive(Deserialize)]
+struct Checkpoint {
+    actor: Policy,
+    count: Option<f32>,
 }
 
 #[derive(Deserialize)]
@@ -228,31 +243,53 @@ impl Train {
         let _ = network(&mut packed, 1);
         let norm = [take(&mut packed, OBS), take(&mut packed, OBS)];
         let policy = json!({"seed":initial.seed,"worlds":initial.worlds,"update":update,
-            "actor":{"net":net,"obs_norm":norm}});
+            "actor":{"net":net,"obs_norm":norm},"count":packed[0]});
         let folder = if update == self.updates {
             self.run.out.clone()
         } else {
             self.run.out.join(format!("ckpt/actor_{update:06}"))
         };
         fs::create_dir_all(&folder)?;
-        fs::write(folder.join("policy.json"), serde_json::to_vec(&policy)?)?;
+        let temp = folder.join("policy.tmp");
+        fs::write(&temp, serde_json::to_vec(&policy)?)?;
+        fs::rename(temp, folder.join("policy.json"))?;
         Ok(())
     }
 
     pub(crate) fn train(&self) -> Result<()> {
-        let initial: Initial = serde_json::from_slice(&fs::read(&self.initial)?)?;
-        let n = initial.worlds;
+        let mut initial: Initial = serde_json::from_slice(&fs::read(&self.initial)?)?;
+        if let Some(path) = &self.warm_start {
+            let saved: Checkpoint = serde_json::from_slice(&fs::read(path)?)?;
+            initial.actor = saved.actor;
+            initial.norm.0.clone_from(&initial.actor.obs_norm.0);
+            initial.norm.1.clone_from(&initial.actor.obs_norm.1);
+            if let Some(count) = saved.count {
+                initial.norm.2 = count;
+            }
+        }
+        let n = self.worlds.unwrap_or(initial.worlds);
+        if n == 0 || n > initial.worlds || initial.worlds != initial.ages.len() {
+            return Err("expected between one and the supplied number of episode ages".into());
+        }
+        initial.worlds = n;
+        initial.ages.truncate(n);
         let replay = self.verify_one.is_some();
         let mut host = Walker::open(&self.run.bundle, Device::Cpu)?;
         let mut io = initial.encode(&mut host, replay)?;
         fs::create_dir_all(&self.run.out)?;
         let mut checkpoints = Vec::new();
+        let mode = match (self.run.device, self.record_poses, replay) {
+            (Device::Cpu, true, _) => return Err("pose recording requires --device cuda".into()),
+            (Device::Cuda, true, _) => resident::Training::Record,
+            (_, _, true) => resident::Training::Replay,
+            _ => resident::Training::Standard,
+        };
         let clock = resident::execute(
             &self.run,
             n,
             self.updates,
             initial.seed,
-            replay,
+            mode,
             &mut io,
             |update, packed| {
                 self.save_policy(&initial, update, packed)?;
@@ -275,12 +312,16 @@ impl Train {
             .first_update_s
             .filter(|t| self.updates > 1 && elapsed_s > *t)
             .map(|t| (transitions - n * HORIZON) as f64 / (elapsed_s - t));
-        let metrics = json!({"seed":initial.seed,"worlds":n,"updates":self.updates,"horizon":HORIZON,
+        let mut metrics = json!({"seed":initial.seed,"worlds":n,"updates":self.updates,"horizon":HORIZON,
             "device":self.run.device,"learner":self.run.device,"elapsed_s":elapsed_s,"setup_s":clock.setup_s,
             "checkpoints":checkpoints,"first_update_s":clock.first_update_s,"warm_steps_per_second":warm_steps_per_second,
-            "first_mean_reward":clock.first_mean_reward,
+            "first_mean_reward":clock.first_mean_reward,"warm_update_ns":clock.warm_update_ns,
             "steps_per_second":transitions as f64/elapsed_s,"mean_reward":io[1],"terminations":io[2] as u64,
             "draws":if replay{"upstream replay"}else{"native counter draws"},"verification":verification});
+        if self.record_poses {
+            metrics["recorded_poses"] = json!(true);
+            metrics["warm_start"] = json!(self.warm_start.is_some());
+        }
         fs::write(
             self.run.out.join("result.json"),
             serde_json::to_vec_pretty(&metrics)?,

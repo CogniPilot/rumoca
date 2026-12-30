@@ -36,6 +36,18 @@ pub(super) struct Sampler {
 }
 
 impl Sampler {
+    pub(super) fn native(
+        driver: &CudaDriver,
+        build: &Path,
+        worlds: u32,
+        actions: u32,
+        seed: u32,
+    ) -> Result<Self> {
+        let mut sampler = Self::new(driver, build, 1, worlds as usize, None, true, Some(seed))?;
+        sampler.plan = Plan::for_actions(worlds, driver.thread_capacity_blocks(THREADS)?, actions);
+        Ok(sampler)
+    }
+
     pub(super) fn new(
         driver: &CudaDriver,
         build: &Path,
@@ -87,12 +99,33 @@ impl Sampler {
     }
 
     pub(super) fn fill(&self, rollout: &Rollout<'_>, update: u32) -> Result<()> {
-        let driver = rollout.noise.driver;
-        let count = DRAWS * rollout.worlds;
-        if count != self.plan.rows || update >= self.updates {
+        if update >= self.updates {
             return Err("unexpected live sample dimensions or update".into());
         }
-        let offset = self.plan.base(update);
+        self.fill_at(rollout, self.plan.base(update))
+    }
+
+    pub(super) fn remaining_updates(&self, offset: u32) -> u32 {
+        (u32::MAX - offset) / self.plan.base(1)
+    }
+
+    pub(super) fn draw(&self, rollout: &Rollout<'_>, offset: u32) -> Result<u32> {
+        let next = offset
+            .checked_add(self.plan.base(1))
+            .ok_or("Philox offset overflow")?;
+        if !offset.is_multiple_of(4) {
+            return Err("expected a complete Philox vector boundary".into());
+        }
+        self.fill_at(rollout, offset)?;
+        Ok(next)
+    }
+
+    fn fill_at(&self, rollout: &Rollout<'_>, offset: u32) -> Result<()> {
+        let driver = rollout.noise.driver;
+        let count = DRAWS * rollout.worlds;
+        if count != self.plan.rows {
+            return Err("unexpected live sample dimensions".into());
+        }
         if let Some((merge, ids)) = self.merge {
             return self.fill_live(rollout, offset, count, merge, ids);
         }
@@ -103,7 +136,7 @@ impl Sampler {
             DRAWS,
             THREADS,
             &[&rollout.noise],
-            &[self.seed, offset, rollout.worlds * ACTIONS],
+            &[self.seed, offset, rollout.worlds * rollout.layout.actions],
         )?;
         launch(
             driver,
@@ -129,7 +162,7 @@ impl Sampler {
             .shuffle_scratch
             .as_ref()
             .ok_or("missing live shuffle workspace")?;
-        let width = rollout.worlds * ACTIONS;
+        let width = rollout.worlds * rollout.layout.actions;
         let stream = CUstream::null();
         launch(
             driver,

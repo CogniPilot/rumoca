@@ -1,0 +1,20 @@
+[
+  {%- for name, var in flat.variables | items if name[-3:] == ".id" %}
+  {%- set prefix = name[:-2] %}
+  {
+    "reference": {{ flat.variables[prefix ~ "reference"].binding.Literal.value.Boolean | tojson }},
+    "model": {{ flat.variables[prefix ~ "entity"].binding.Literal.value.String | tojson }},
+    {%- for field in ["id", "kind", "name", "world", "title", "method", "engine", "description"] %}
+    "{{ field }}": {{ flat.variables[prefix ~ field].binding.Literal.value.String | tojson }},
+    {%- endfor %}
+    {%- set reward = flat.variables[prefix ~ "rewardScale"].binding.Literal.value %}
+    {%- set scale = reward.Real | default(reward.Integer) %}
+    {%- set dt = flat.variables[prefix ~ "dt"].binding.Literal.value %}
+    {%- if scale != 0 %}
+    "rewardScale": {{ scale | tojson }},
+    {%- endif %}
+    "steps": {{ flat.variables[prefix ~ "steps"].binding.Literal.value.Integer | tojson }},
+    "dt": {{ dt.Real | default(dt.Integer) | tojson }}
+  }{{ "," if not loop.last }}
+  {%- endfor %}
+]

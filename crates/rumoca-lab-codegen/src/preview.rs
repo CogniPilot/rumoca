@@ -1,12 +1,12 @@
 //! Shared material bindings for standalone previews and Lab scenes.
 use crate::{
-    Outputs, materials,
+    Host, Outputs, materials,
     models::{MATERIAL_PLAN, material},
 };
 use anyhow::{Context, Result};
 use rumoca_compile::Session;
 
-const STUDIO: &[(&str, &[&str])] = &[
+pub(super) const STUDIO: &[(&str, &[&str])] = &[
     ("CartonFinish", &["Sheet", "Print", "Tape", "Ink", "Film"]),
     (
         "MovingStudio",
@@ -63,6 +63,9 @@ pub(crate) fn render(session: &mut Session, outputs: &Outputs) -> Result<()> {
             "city-materials",
         ),
     ] {
+        if outputs.host == Host::Training && prefix != "Studio" {
+            continue;
+        }
         let mut env = minijinja::Environment::new();
         env.set_undefined_behavior(minijinja::UndefinedBehavior::Strict);
         for &(package, kernels) in kernels {

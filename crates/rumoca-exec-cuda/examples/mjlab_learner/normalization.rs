@@ -1,12 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CogniPilot Foundation.
 
-//! Each network owns its running statistics. RSL-RL updates them only
-//! after the final minibatch, using the unshuffled rollout observations.
+//! Each network owns its running statistics. Its RSL-RL revision selects
+//! post-step observations or the complete unshuffled rollout.
 
-use super::{Buffer, INPUTS, Result, launch};
+mod step;
+
+use super::{Buffer, INPUTS, Layout, Result, STEPS, launch};
 use rumoca_exec_cuda::{CUfunction, CUmodule, CUstream, CudaDriver};
 use std::{fs, path::Path};
+use step::Columns;
+
+// ATen Reduce.cuh packs adjacent, aligned output columns into up to four
+// FP32 elements per lane. The training buffers begin on a 16-byte boundary.
+pub(super) fn column_vector(width: u32) -> u32 {
+    1 << width.trailing_zeros().min(2)
+}
 
 // Match the reduction partition in ATen's setReduceConfig. The parenthesization
 // of the FP32 sums depends on both the tensor layout and the device capacity.
@@ -22,11 +31,24 @@ pub(super) fn reduction_blocks(capacity: u32, grid: u32, values_per_thread: u32)
 
 pub(super) struct Statistics<'a> {
     finish: CUfunction,
+    per_step: Option<Columns<'a>>,
     partials: Option<(CUfunction, Buffer<'a>, u32)>,
 }
 
 impl<'a> Statistics<'a> {
-    pub(super) fn new(driver: &'a CudaDriver, module: CUmodule, rows: u32) -> Result<Self> {
+    pub(super) fn new(
+        driver: &'a CudaDriver,
+        module: CUmodule,
+        rows: u32,
+        layout: Layout,
+    ) -> Result<Self> {
+        if layout.per_step() {
+            return Ok(Self {
+                finish: driver.get_function(module, "mlp_step_statistics")?,
+                per_step: Some(Columns::new(driver, module, rows / STEPS as u32, layout)?),
+                partials: None,
+            });
+        }
         // Each of the 128 reference threads loads four adjacent channels.
         // All 32 channels fit in one output tile with 16 row groups.
         let blocks = reduction_blocks(driver.thread_capacity_blocks(128)?, 1, rows.div_ceil(16));
@@ -40,6 +62,7 @@ impl<'a> Statistics<'a> {
         };
         Ok(Self {
             finish: driver.get_function(module, finish)?,
+            per_step: None,
             partials,
         })
     }
@@ -101,15 +124,22 @@ impl<'a> Normalizer<'a> {
         observations: &Buffer<'_>,
         rows: u32,
     ) -> Result<()> {
+        let (finish, input, threads) = if let Some(columns) = &stats.per_step {
+            let width = u32::try_from(self.mean.count)?;
+            let (kernel, input) = columns.collect(observations, rows, width, stats.finish)?;
+            (kernel, input, width)
+        } else {
+            (stats.finish, observations, 512)
+        };
         let sizes = [rows, stats.partials.as_ref().map_or(0, |p| p.2)];
         launch(
             self.mean.driver,
-            stats.finish,
+            finish,
             CUstream::null(),
             1,
-            512,
+            threads,
             &[
-                observations,
+                input,
                 &self.mean,
                 &self.variance,
                 &self.deviation,
@@ -117,6 +147,25 @@ impl<'a> Normalizer<'a> {
             ],
             &sizes[..if stats.partials.is_some() { 2 } else { 1 }],
         )
+    }
+
+    pub(super) fn save(&self, dir: &Path) -> Result<()> {
+        self.mean.record(dir, "mean", false)?;
+        self.variance.record(dir, "var", false)?;
+        self.deviation.record(dir, "std", false)?;
+        self.count.record(dir, "count", false)
+    }
+
+    pub(super) fn restore(&self, dir: &Path, rows: u32) -> Result<()> {
+        self.mean.load(dir, "mean")?;
+        self.variance.load(dir, "var")?;
+        self.deviation.load(dir, "std")?;
+        let count = fs::read(dir.join("count.bin"))?;
+        if count != i64::from(rows).to_le_bytes() {
+            return Err("checkpoint observation count differs from the training length".into());
+        }
+        self.count.driver.copy_bytes_h2d(self.count.data, &count)?;
+        self.audit(rows)
     }
 
     pub(super) fn audit(&self, rows: u32) -> Result<()> {

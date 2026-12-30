@@ -61,6 +61,14 @@ initializes the fixture. The timed policy is the same in both arms. The
 separate differentiable MicroDuck task has 14 actuators. Comparisons across
 these two methods would confound the task with the learning algorithm.
 
+Run the [14-motor Velocity2 walking teacher](../../../infra/benchmarks/microduck/README.md#velocity2-walking-teacher)
+separately for an end-to-end MicroDuck PPO comparison. It starts both
+networks from fresh weights, uses the published 4,096-world schedule
+and evaluates both checkpoints on the same rough terrain. The two arms
+are Rumoca dynamics and PPO, and MuJoCo Warp 3.8.1 with RSL-RL 5.0.1.
+Report the reset storage correction in both arms. Keep this row separate
+from the 15-motor flat comparison in the table above.
+
 The G1 ∇PO task uses the same flat-ground 2 kg box motion and full-clip
 evaluation for the native and upstream trainers. AgiBot uses a separately
 adapted task on its own plant. Label this row as an external AgiBot port. Both tasks use fixed physics ticks. Contact and saturation

@@ -11,6 +11,57 @@ is enough to run the whole job. The benchmark launcher also writes an ONNX
 actor, its observation and action metadata, and an importable Modelica policy.
 This short run checks that training works.
 
+## Start training from an entity
+
+From the repository root, install the viewer dependencies and open the
+local training library.
+
+```sh
+npm ci --prefix packages/lab --ignore-scripts
+cargo xtask web train
+```
+
+Open [Rumoca Lab](http://127.0.0.1:48652/) and choose an entity. Lab finds
+the training worlds and tasks published by its Modelica pack. If you use
+the full model library, click **Set up training** in the entity dialog.
+
+To run a task, start Lab with its local trainer. For example, use
+`cargo xtask web train --study target/duck-study` after preparing a
+MicroDuck ∇PO study. The [Lab setup instructions](https://github.com/CogniPilot/rumoca/tree/main/packages/lab/training)
+also cover Pollen PPO, G1 and AgiBot carry, and installing your own trainer.
+Tasks without an installed trainer stay visible for inspection.
+
+Select a **World** and **Training task**, then click **Train**. Choose
+a fixed number of worlds or let [Auto size worlds](../codegen/compute-identification.md#choose-a-training-schedule-and-world-count)
+measure the deployment. Review the recommendation and press **Go**.
+**Live view** records poses for replay. **Benchmark** skips pose recording.
+Use the reward curve to monitor training. Evaluate task success separately.
+
+### Publish a task in a Modelica pack
+
+Create `TrainingTasks.mo` at the root of a registered source pack under
+`modelica/packs` and add `TrainingTasks` to its `package.order`. Use a
+constant `Rumoca.ReinforcementLearning.TrainingTask` per task. Here is an
+example for an existing cart entity in a pack called `Local`.
+
+```modelica
+within Local;
+model TrainingTasks
+  constant Rumoca.ReinforcementLearning.TrainingTask balance(
+    id="cart-balance", entity="Local.Entities.Cart.Plant", name="Cart",
+    world="Workshop", title="Balance", method="PPO", engine="Local",
+    description="Stay upright while tracking a velocity command.",
+    steps=16, dt=0.02);
+end TrainingTasks;
+```
+
+Use a globally unique ID and the full class path the model browser displays.
+Here, each update collects 16 decisions per world, 20 ms apart. Use literal
+values for the task metadata. Set `rewardScale` to a positive reference
+reward if you want a normalized display. This changes only the chart.
+Restart the launcher to regenerate the catalog. Lab groups tasks by entity
+and world. It reads executable paths and local assets from the installation.
+
 ## Configure a walking task
 
 For MicroDuck, extend the supplied training model and set the command and

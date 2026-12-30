@@ -587,6 +587,38 @@ Aggregate throughput is `1e9 × W × H / T` steps per second. Fixed
 includes the learner and the rollout. It excludes compilation, initial
 validation, graph capture and warmup.
 
+### Size an interactive training run
+
+In [Rumoca Lab](../simulation/policy-training.md#start-training-from-an-entity),
+choose **Worlds → Auto** and click **Auto size worlds**. On the first run,
+Lab measures short deployments at increasing world counts. Subsequent runs
+can reuse the profile for the same device, software, task and recording
+mode. A profile built with **Live view** includes pose capture. **Benchmark**
+uses its own timings.
+
+The scheduler compares whole updates for the installed trainer at a fixed
+kernel schedule. It uses measured times at sampled counts and fits a timing
+model to rank intermediate counts. It considers only supported counts in
+the measured range that fit the memory budget. It reserves 1 GiB by default
+and checks available memory again before an automatic launch. If memory
+counters are unavailable, Lab reports only measured throughput.
+
+Before recommending a count, Lab runs fresh trials at the predicted best
+size, adjacent eligible sizes and the fastest calibration point. It shows
+predicted and measured time per update, plus the resulting aggregate
+decision rate. The recommendation uses the fastest fresh measurement.
+Overlapping timing ranges can make a small lead inconclusive.
+The best size for throughput can differ from the best learning batch size.
+
+If the measured times drift, inspect competing GPU work and use
+**Recalibrate**. The warning requires at least five warm samples and
+at least 80% outside the 25% timing tolerance in the same direction.
+The check runs again after an automatically sized training run. Use
+independent seeds and repetitions for a benchmark. Adjacent updates from
+one run are correlated.
+
+### Run a controlled scheduling experiment
+
 Run an experiment on the target machine with the same software, numerical
 settings, optimizer, horizon and number of updates throughout. Keep the
 candidate schedules legal for the model. Collect independent repetitions

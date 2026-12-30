@@ -4,15 +4,25 @@
 //! A single minibatch graph reused for every epoch, with a shared KL schedule.
 
 mod clip_edges;
+#[allow(
+    dead_code,
+    reason = "Only the mjlab_update cdylib serves external PPO buffers"
+)]
+pub(crate) mod external;
+#[allow(
+    dead_code,
+    reason = "Only the native plant runner owns a resident learner"
+)]
+pub(crate) mod resident;
 mod timing;
 pub(super) use timing::Timing;
 
 use super::{
-    Blas, Buffer, CudaGraphSection, EPOCHS, MINIBATCHES, Operators, Result, STEPS,
+    Blas, Buffer, CudaGraphSection, EPOCHS, Layout, MINIBATCHES, Operators, Result, STEPS,
     environment::{Bridge, Environment},
     launch,
     network::{Network, Reverse},
-    rollout::{ACTIONS, Inputs, Rollout},
+    rollout::{ACTIONS, Gather, Inputs, Rollout},
     update_checks::UpdateChecks,
 };
 use rumoca_exec_cuda::{CUfunction, CUmodule, CUstream, CudaDriver, CudaGraph};
@@ -43,19 +53,25 @@ struct Batch<'a> {
 }
 
 impl<'a> Batch<'a> {
-    fn new(driver: &'a CudaDriver, grad: CUmodule, sched: CUmodule, rows: u32) -> Result<Self> {
+    fn new(
+        driver: &'a CudaDriver,
+        grad: CUmodule,
+        sched: CUmodule,
+        rows: u32,
+        outputs: u32,
+    ) -> Result<Self> {
         let tensor = |cols| Buffer::matrix(driver, rows, cols);
         let rate = Buffer::matrix(driver, 1, 2)?;
         let steps = Buffer::matrix(driver, 1, 1)?;
         let batch = Self {
-            actions: tensor(ACTIONS)?,
-            old_mean: tensor(ACTIONS)?,
-            old_std: tensor(ACTIONS)?,
+            actions: tensor(outputs)?,
+            old_mean: tensor(outputs)?,
+            old_std: tensor(outputs)?,
             old_log: tensor(1)?,
             advantages: tensor(1)?,
             old_values: tensor(1)?,
             returns: tensor(1)?,
-            grad_scale: tensor(ACTIONS)?,
+            grad_scale: tensor(outputs)?,
             terms: tensor((METRICS + 1) as u32)?,
             metrics: Buffer::matrix(driver, BATCHES as u32, METRICS as u32)?,
             mean: Buffer::matrix(driver, 1, 1)?,
@@ -77,6 +93,19 @@ impl<'a> Batch<'a> {
         driver.copy_bytes_h2d(self.steps.data, &0u32.to_le_bytes())?;
         driver.copy_h2d(self.metrics.data, &[f32::NAN; BATCHES * METRICS])?;
         Ok(())
+    }
+
+    fn metrics(&self, expected: u32) -> Result<[f64; 4]> {
+        let driver = self.rate.driver;
+        let mut rate = [0.0f64];
+        let mut step = [0u8; 4];
+        driver.copy_d2h(&mut rate, self.rate.data)?;
+        driver.copy_bytes_d2h(&mut step, self.steps.data)?;
+        if u32::from_le_bytes(step) != expected || !(1e-5..=1e-2).contains(&rate[0]) {
+            return Err("invalid PPO learning rate or step after update".into());
+        }
+        let [value, surrogate, entropy] = self.loss_metrics()?;
+        Ok([rate[0], value, surrogate, entropy])
     }
 
     /// RSL-RL averages the FP32 minibatch means in order using Python floats.
@@ -176,15 +205,16 @@ impl<'a> Batch<'a> {
 }
 
 pub(super) fn verify_update(
-    ops: &Operators<'_>,
+    ops: [&Operators<'_>; 2],
     blas: &Blas<'_>,
     [gradient, schedule, returns]: [CUmodule; 3],
     capture: &Path,
     worlds: usize,
+    layout: Layout,
     environment: Option<&mut dyn Environment>,
 ) -> Result<()> {
-    let driver = ops.driver;
-    clip_edges::check(driver, gradient)?;
+    let driver = ops[0].driver;
+    clip_edges::check(driver, gradient, layout)?;
     let dir = capture.join("rollout");
     let rollout = Rollout::new(
         driver,
@@ -192,7 +222,9 @@ pub(super) fn verify_update(
         returns,
         capture,
         worlds.try_into()?,
-        if environment.is_some() {
+        if layout.per_step() {
+            Inputs::Split(layout)
+        } else if environment.is_some() {
             Inputs::LiveWithFixedDraws
         } else {
             Inputs::Recorded
@@ -203,20 +235,28 @@ pub(super) fn verify_update(
         .transpose()?;
     let rows = rollout.rows;
     let rev = Reverse::new(driver, gradient)?;
-    let batch = Batch::new(driver, gradient, schedule, rows)?;
+    let batch = Batch::new(driver, gradient, schedule, rows, layout.actions)?;
     let mut actor = Network::start(
-        ops,
+        ops[0],
         blas,
         &rev,
         &capture.join("actor"),
         &rollout,
-        ACTIONS,
+        layout.actions,
         bridge,
     )?;
-    let mut critic = Network::start(ops, blas, &rev, &capture.join("critic"), &rollout, 1, None)?;
+    let mut critic = Network::start(
+        ops[1],
+        blas,
+        &rev,
+        &capture.join("critic"),
+        &rollout,
+        1,
+        None,
+    )?;
     rollout.prepare(&dir)?;
     let mut checks = UpdateChecks::default();
-    let graph = batch_graph(ops, blas, &rev, &rollout, &batch, &actor, &critic)?;
+    let graph = batch_graph(ops, blas, &rev, &rollout.source(), &batch, &actor, &critic)?;
     for i in 0..BATCHES {
         let a = capture.join(format!("actor/{:03}", STEPS + i));
         let c = capture.join(format!("critic/{:03}", STEPS + i + 1));
@@ -236,16 +276,16 @@ pub(super) fn verify_update(
     let [value, surrogate, entropy] = batch.loss_metrics()?;
     println!("PPO update value {value}, surrogate {surrogate}, entropy {entropy}");
     rollout.finish(&dir, &actor.pass, &critic.pass)?;
-    actor.finish(worlds, ACTIONS)?;
-    critic.finish(worlds, 1)?;
-    checks.finish(worlds)
+    actor.finish(worlds, layout, layout.actions)?;
+    critic.finish(worlds, layout, 1)?;
+    checks.finish(worlds, layout)
 }
 
 fn batch_graph<'d>(
-    ops: &Operators<'d>,
+    [actor_ops, critic_ops]: [&Operators<'d>; 2],
     blas: &Blas<'_>,
     rev: &Reverse,
-    rollout: &Rollout<'_>,
+    source: &Gather<'_, '_>,
     batch: &Batch<'_>,
     actor: &Network<'_>,
     critic: &Network<'_>,
@@ -253,10 +293,10 @@ fn batch_graph<'d>(
     // The graph retains fixed device addresses. All parameters, moments and
     // schedule state stay live until the last synchronized invocation.
     unsafe {
-        ops.driver.build_graph_with_capture(
+        actor_ops.driver.build_graph_with_capture(
             &[CudaGraphSection::Capture],
             |_, stream| -> Result<()> {
-                rollout.gather(
+                source.gather(
                     stream,
                     &batch.steps,
                     [
@@ -271,11 +311,11 @@ fn batch_graph<'d>(
                         &batch.returns,
                     ],
                 )?;
-                actor.pass.forward(ops, blas, stream)?;
-                critic.pass.forward(ops, blas, stream)?;
+                actor.pass.forward(actor_ops, blas, stream)?;
+                critic.pass.forward(critic_ops, blas, stream)?;
                 batch.loss_gradients(actor, critic, rev, stream)?;
-                critic.backward(ops, blas, rev, stream)?;
-                actor.backward(ops, blas, rev, stream)?;
+                critic.backward(critic_ops, blas, rev, stream)?;
+                actor.backward(actor_ops, blas, rev, stream)?;
                 actor.step(rev, stream, &batch.corrections)?;
                 critic.step(rev, stream, &batch.corrections)
             },

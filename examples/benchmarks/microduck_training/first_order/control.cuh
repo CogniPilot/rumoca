@@ -16,40 +16,40 @@ struct Response {
     Seed state;
     float raw[nu];
 };
-// Store accepted tick states and integrator accelerations only. Accepted
-// constraint accelerations travel in the next tick's warm start. Rebuilding
-// the row residuals in the original order fixes the implicit active set.
+// Each accepted tick provides its final constraint acceleration through
+// the successor's warm start. Rebuild the row residuals in their original
+// order, reusing the Hessian factor only when the final weights match.
 struct Tape {
     State after[ticks];
     Vector advanced[ticks];
+    Factors factors[ticks];
     bool valid;
 };
-struct Control : Adjoint {
+template <bool taped> struct Controller : Adjoint {
     __device__ void replay(const State& s, const float* ctrl, const Tape& t, int tick) {
-        if (owner()) {
-            dynamics(s);
-            actuate(s, ctrl);
-            floor(s);
-            for (int i = 0; i < n; ++i) {
-                acc[i] = t.after[tick].warm[i];
-                advanced[i] = t.advanced[tick][i];
-            }
+        assemble(s, ctrl);
+        for (int i = rank(); i < n; i += workers) {
+            acc[i] = t.after[tick].warm[i];
+            advanced[i] = t.advanced[tick][i];
         }
         join();
         Operations local;
         for (int r = rank(); r < count; r += workers)
-            row[r].update(local, acc);
+            row[r].update(local, product(r, acc));
         capture(local);
         join();
     }
-    State states[ticks + 1];
+    // Training already retains accepted states on the rollout tape.
+    // Forward integration consumes a state before writing its successor.
+    State slots[taped ? 1 : ticks + 1];
+    __device__ State& state(int tick) { return slots[taped ? 0 : tick]; }
     Seed seed;
     float actionBar[2 * nu], rewardBar[nq + n + 3 + 2 * nu];
     __device__ void run(const State& initial, const float* raw, const float* command, Output& out,
                         const Request* request = nullptr, Response* result = nullptr,
                         Tape* tape = nullptr) {
         if (owner()) {
-            states[0] = initial;
+            state(0) = initial;
             TARGETS(out.action, raw);
             OBSERVE(out.obs, initial.q, initial.v, command, initial.previous);
         }
@@ -62,18 +62,18 @@ struct Control : Adjoint {
                 return;
             }
             if (owner())
-                for (int t = 0; t < ticks; ++t)
-                    states[t + 1] = tape->after[t];
+                state(ticks) = tape->after[ticks - 1];
             join();
         } else {
             if (tape && owner())
                 tape->valid = false;
             for (int tick = 0; tick < ticks; ++tick) {
-                step(states[tick], out.action + nu, states[tick + 1]);
+                step(state(tick), out.action + nu, state(tick + 1),
+                     tape ? tape->factors + tick : nullptr);
                 if (failed())
                     return;
                 if (tape && owner()) {
-                    tape->after[tick] = states[tick + 1];
+                    tape->after[tick] = state(tick + 1);
                     for (int i = 0; i < n; ++i)
                         tape->advanced[tick][i] = advanced[i];
                 }
@@ -82,7 +82,7 @@ struct Control : Adjoint {
                 tape->valid = true;
         }
         if (owner()) {
-            out.next = states[ticks];
+            out.next = state(ticks);
             for (int j = 0; j < nu; ++j)
                 out.next.previous[j] = out.action[j];
             REWARD(out.score, out.next.q, out.next.v, command, out.action, initial.previous);
@@ -104,17 +104,20 @@ struct Control : Adjoint {
         }
         join();
         for (int tick = ticks - 1; tick >= 0; --tick) {
-            if (tape)
-                replay(states[tick], out.action + nu, *tape, tick);
-            else if (tick < ticks - 1)
-                step(states[tick], out.action + nu, states[tick + 1]);
+            if (tape) {
+                if (owner())
+                    state(tick) = tick == 0 ? initial : tape->after[tick - 1];
+                join();
+                replay(state(tick), out.action + nu, *tape, tick);
+            } else if (tick < ticks - 1)
+                step(state(tick), out.action + nu, state(tick + 1));
             if (failed())
                 return;
-            reverse(states[tick], seed, actionBar + nu);
+            reverse(state(tick), seed, actionBar + nu, tape ? tape->factors + tick : nullptr);
             if (failed())
                 return;
             if (owner())
-                seed = load;
+                seed = pull.load;
             join();
         }
         if (owner()) {

@@ -6,9 +6,7 @@
 use crate::{Arg, BODIES, Buffers, CudaDriver, Result, Trace, read, real, verify::same};
 use Arg::{Address, Unsigned};
 
-pub(crate) fn spatial(batch: &Buffers, driver: &CudaDriver, trace: &Trace) -> Result<Vec<Arg>> {
-    let n = batch.samples * BODIES;
-    let input = |name, width| real(driver, &trace.reals(name, n * width)?);
+pub(crate) fn spatial(batch: &Buffers, trace: &Trace) -> Result<Vec<Arg>> {
     if trace.ints("body_parentid", BODIES)?
         != [0, 0, 0, 2, 3, 4, 5, 6, 2, 8, 9, 10, 11, 2, 13, 14, 15, 16]
     {
@@ -19,11 +17,11 @@ pub(crate) fn spatial(batch: &Buffers, driver: &CudaDriver, trace: &Trace) -> Re
         Address(batch.xquat),
         Address(batch.xanchor),
         Address(batch.xaxis),
-        Address(input("body_ipos", 3)?),
-        Address(input("body_iquat", 4)?),
-        Address(input("body_mass", 1)?),
-        Address(input("body_subtreemass", 1)?),
-        Address(input("body_inertia", 3)?),
+        Address(batch.body_ipos),
+        Address(batch.body_iquat),
+        Address(batch.body_mass),
+        Address(batch.body_subtreemass),
+        Address(batch.body_inertia),
         Address(batch.spatial),
         Address(batch.status),
         Address(batch.cursor),
@@ -54,7 +52,7 @@ pub(crate) fn smooth(batch: &Buffers, driver: &CudaDriver, trace: &Trace) -> Res
     Ok(vec![
         Address(batch.spatial),
         Address(batch.velocity),
-        Address(input("dof_armature", n * 21)?),
+        Address(batch.dof_armature),
         Address(batch.actuation.damping),
         Address(input("gravity", 3)?),
         Address(batch.actuation.control),
@@ -121,7 +119,6 @@ pub(crate) fn compare(batch: &Buffers, driver: &CudaDriver, trace: &Trace) -> Re
 }
 
 pub(crate) fn rows(batch: &Buffers, driver: &CudaDriver, trace: &Trace) -> Result<Vec<Arg>> {
-    let n = batch.samples;
     let input = |name, count| real(driver, &trace.reals(name, count)?);
     if batch.soles != [30, 69] {
         return Err("unexpected sole order".into());
@@ -132,17 +129,17 @@ pub(crate) fn rows(batch: &Buffers, driver: &CudaDriver, trace: &Trace) -> Resul
         Address(batch.velocity),
         Address(batch.contacts),
         Address(batch.material),
-        Address(input("body_invweight0", n * BODIES * 2)?),
+        Address(batch.body_invweight0),
         Address(batch.actuation.dry),
-        Address(input("dof_invweight0", n * 21)?),
+        Address(batch.dof_invweight0),
         Address(input("dof_solref", 21 * 2)?),
         Address(input("dof_solimp", 21 * 5)?),
         Address(input("jnt_solref", 16 * 2)?),
         Address(input("jnt_solimp", 16 * 5)?),
         Address(input("jnt_range", 16 * 2)?),
         Address(input("jnt_margin", 16)?),
-        Address(input("impratio_invsqrt", 1)?),
-        Address(input("timestep", 1)?),
+        Address(batch.impratio_invsqrt),
+        Address(batch.timestep),
         Address(batch.rows),
         Address(batch.status),
         Address(batch.cursor),

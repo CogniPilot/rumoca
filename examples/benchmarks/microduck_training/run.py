@@ -50,8 +50,12 @@ def record_manifest(out, upstream, profile, args):
         result["record_all_poses"] = True
     if args.profile_rollout:
         result["profile_rollout"] = True
+    if args.warm_start:
+        result["warm_start_sha256"] = sha256(args.warm_start.read_bytes()).hexdigest()
     if args.rumoca_implicit_kernel:
         result["rumoca_implicit_sha256"] = sha256(args.rumoca_implicit_kernel.read_bytes()).hexdigest()
+    if args.rumoca_derivative_kernel:
+        result["rumoca_derivative_sha256"] = sha256(args.rumoca_derivative_kernel.read_bytes()).hexdigest()
     path = out / "manifest.json"
     if args.resume and path.exists() and json.loads(path.read_text()) != result:
         raise ValueError("A resumed benchmark must use the original manifest")
@@ -91,8 +95,12 @@ def run_tasks(python, out, profile, args):
             command.append("--record-all-poses")
         if args.profile_rollout:
             command.append("--profile-rollout")
+        if args.warm_start:
+            command += ["--warm-start", str(args.warm_start.resolve())]
         if args.rumoca_implicit_kernel:
             command += ["--rumoca-implicit-kernel", str(args.rumoca_implicit_kernel.resolve())]
+        if args.rumoca_derivative_kernel:
+            command += ["--rumoca-derivative-kernel", str(args.rumoca_derivative_kernel.resolve())]
         print(f"Training {task} ({args.profile})", flush=True)
         with (work / "train.log").open("w") as log:
             process = subprocess.run(command, cwd=work, stdout=log, stderr=subprocess.STDOUT)
@@ -127,7 +135,11 @@ def main():
     parser.add_argument("--record-worlds", type=int, default=0)
     parser.add_argument("--record-all-poses", action="store_true")
     parser.add_argument("--profile-rollout", action="store_true")
-    parser.add_argument("--rumoca-implicit-kernel", type=Path,
+    parser.add_argument("--warm-start", type=Path, help="Load flat walking actor, critic and normalizers with a fresh optimizer")
+    kernels = parser.add_mutually_exclusive_group()
+    kernels.add_argument("--rumoca-derivative-kernel", type=Path,
+                         help="Replace only Warp's dense implicit velocity derivative with a Rumoca kernel")
+    kernels.add_argument("--rumoca-implicit-kernel", type=Path,
                         help="Compare the emitted Rumoca implicit solve with the rest of mjlab held fixed")
     parser.add_argument("--cores", type=int, default=2)
     args = parser.parse_args()
@@ -138,9 +150,12 @@ def main():
         parser.error("output is required")
     if args.task is None:
         args.task = [FLAT_WALKING]
-    if args.rumoca_implicit_kernel is not None and args.task != [FLAT_WALKING]:
-        parser.error("the compiled implicit solve is specialized for the pinned flat MicroDuck task")
-    if args.device == "cpu" and (args.rumoca_implicit_kernel or args.profile_rollout):
+    kernel = args.rumoca_implicit_kernel or args.rumoca_derivative_kernel
+    if kernel and args.task != [FLAT_WALKING]:
+        parser.error("the compiled implicit kernels are specialized for the pinned flat MicroDuck task")
+    if args.warm_start is not None and (args.task != [FLAT_WALKING] or args.record_worlds < 1):
+        parser.error("warm starts are for live flat walking runs only")
+    if args.device == "cpu" and (kernel or args.profile_rollout):
         parser.error("the generated implicit kernel and rollout profiler require CUDA")
     if any(value is not None and value < 1 for value in (args.cores, args.environments, args.iterations)):
         parser.error("cores, environments, and iterations must be positive")
@@ -166,19 +181,15 @@ def main():
     else:
         os.environ.setdefault("CUDA_VISIBLE_DEVICES", "0")
 
+    print("Checking the pinned Pollen revision", flush=True)
     upstream = args.upstream.resolve()
     checkout(upstream)
     if not args.no_sync:
         uv = str(Path(args.uv).resolve()) if "/" in args.uv else args.uv
         subprocess.run([uv, "sync", "--frozen", "--python", "3.12"], cwd=upstream, check=True)
     python = upstream / ".venv" / "bin" / "python"
-    registry = subprocess.check_output(
-        [str(python), "-c", "import json; from mjlab.tasks.registry import list_tasks; print(json.dumps(list_tasks()))"],
-        text=True,
-    )
-    task_ids = {name for name in json.loads(registry.splitlines()[-1]) if "MicroDuck" in name}
-    if task_ids != set(MANIFEST["tasks"]):
-        raise ValueError("The installed MicroDuck task registry differs from the benchmark manifest")
+    # The trainer validates the registry after importing MJLab. A separate
+    # interpreter here would load Torch and all of the robot plugins twice.
     out = args.output.resolve()
     out.mkdir(parents=True, exist_ok=args.resume)
     profile = dict(MANIFEST[args.profile])

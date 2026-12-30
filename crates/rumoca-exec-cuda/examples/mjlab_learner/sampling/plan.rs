@@ -34,6 +34,10 @@ pub(super) struct Plan {
 
 impl Plan {
     pub(super) fn new(worlds: u32, capacity: u32) -> Self {
+        Self::for_actions(worlds, capacity, ACTIONS)
+    }
+
+    pub(super) fn for_actions(worlds: u32, capacity: u32, actions: u32) -> Self {
         let rows = worlds * DRAWS;
         let n = f64::from(rows);
         let bits = (n - (6.0 * n * n + 1.0) / (12.0 * 0.9_f64.ln()))
@@ -42,9 +46,9 @@ impl Plan {
         Self {
             rows,
             bits,
-            noise: Draw::new(worlds * ACTIONS, 4, capacity),
+            noise: Draw::new(worlds * actions, 4, capacity),
             keys: Draw::new(rows, 2, capacity),
-            minibatch: Draw::new(rows / MINIBATCHES as u32 * ACTIONS, 4, capacity),
+            minibatch: Draw::new(rows / MINIBATCHES as u32 * actions, 4, capacity),
         }
     }
 
@@ -105,6 +109,16 @@ mod tests {
     use super::*;
 
     const AMPERE_BLOCKS: u32 = 82 * (1536 / THREADS);
+
+    #[test]
+    fn actor_width_also_selects_minibatch_philox_consumption() {
+        let plan = Plan::for_actions(6144, AMPERE_BLOCKS, 15);
+        assert_eq!(plan.noise_words(), 4);
+        assert_eq!(plan.keys_at(0), 24 * 4);
+        assert_eq!(plan.ties_at(0), 24 * 4 + 4);
+        assert_eq!(plan.base(1), 24 * 4 + 4 + 6144 * 24 + 20 * 8);
+        assert_ne!(plan.base(1), Plan::new(6144, AMPERE_BLOCKS).base(1));
+    }
 
     #[test]
     fn reserve_every_rsl_draw_and_collision_shuffle() {

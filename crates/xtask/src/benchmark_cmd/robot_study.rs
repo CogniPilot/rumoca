@@ -14,7 +14,7 @@ mod plan;
 mod ppo;
 mod report;
 mod setup;
-mod telemetry;
+pub(super) mod telemetry;
 #[cfg(test)]
 mod tests;
 

@@ -1,0 +1,20 @@
+{# SPDX-License-Identifier: Apache-2.0
+   Copyright 2026 CogniPilot Foundation #}
+{%- set real_format = "binary32" %}
+{%- set prefix = "RMC_SENSOR" %}
+{%- set signatures = [
+    ("LINK", ["real","real","real","real","integer"], [[21,26],[21],[],[3],[]], "real", [21], true),
+    ("POINT", ["real","real","real"], [[3],[4],[3]], "real", [3], false),
+    ("QUAT", ["real","real","integer"], [[4],[4],[]], "real", [4], false),
+    ("ROTATION", ["real"], [[4]], "real", [3,3], false),
+    ("IMU", ["real","real","real","real","real","real","real"],
+        [[21],[21,26],[21],[21],[3],[3],[3,3]], "real", [9], false),
+    ("CHAIN_LINEAR", ["real","real"], [[5,21],[5]], "real", [6,3], false),
+    ("TRUNK_LINEAR", ["real","real","real","real","real"], [[21],[3],[3],[3],[]], "real", [3], false),
+    ("CHAIN_ANGULAR", ["real","real","real","real","real","real"],
+        [[5,21],[6,3],[5],[5],[3],[3]], "real", [2,3], false),
+    ("TRUNK_ANGULAR", ["real","real","real","real","real","real"],
+        [[21],[3],[],[2,3],[2,3],[2,3]], "real", [3], false),
+    ("COUNTS", ["real"], [[8,14]], "integer", [2], false),
+    ("FORCE", ["real","real","real"], [[8,14],[2,14],[32]], "real", [6], false),
+] %}

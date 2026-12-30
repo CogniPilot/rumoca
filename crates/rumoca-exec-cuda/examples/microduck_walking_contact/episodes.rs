@@ -12,6 +12,18 @@ pub(crate) struct Episodes {
 }
 
 impl Episodes {
+    /// All lanes have independent starting states and reuse the same storage.
+    pub(crate) fn initial(worlds: usize) -> Result<Self> {
+        if !(1..=8192).contains(&worlds) {
+            return Err("expected 1..8192 live walking worlds".into());
+        }
+        Ok(Self {
+            worlds,
+            reset: vec![0; worlds],
+            starts: (0..worlds).collect(),
+        })
+    }
+
     pub(crate) fn new(reset: Vec<i32>) -> Result<Self> {
         // The first physics tick initializes all worlds. Resets only occur
         // between policy decisions, four ticks apart in this walking task.

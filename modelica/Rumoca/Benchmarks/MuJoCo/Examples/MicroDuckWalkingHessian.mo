@@ -31,7 +31,7 @@ package MicroDuckWalkingHessian "One entry of the padded MicroDuck Newton matrix
   end inertiaEntry;
 
   function cell "Assemble an entry in NewtonArithmetic.weightedHessian order"
-    input Real smooth[219], rows[64,28], states[64];
+    input Real smooth[219], rows[:,28], states[size(rows,1)];
     input Integer active, i, j;
     output Real value;
   protected
@@ -39,7 +39,7 @@ package MicroDuckWalkingHessian "One entry of the padded MicroDuck Newton matrix
     Real weight, weighted, accum;
   algorithm
     value := inertiaEntry(smooth,i,j);
-    for tile in 0:3 loop
+    for tile in 0:div(size(rows,1),16)-1 loop
       if 16*tile >= active then
         break;
       end if;

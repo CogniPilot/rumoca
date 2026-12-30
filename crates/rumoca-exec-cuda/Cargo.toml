@@ -13,6 +13,21 @@ path = "examples/actor_regression/bridge.rs"
 crate-type = ["cdylib"]
 
 [[example]]
+name = "pollen_training"
+path = "examples/pollen_training.rs"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "backlash_kinematics"
+path = "examples/backlash_kinematics.rs"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "mjlab_update"
+path = "examples/mjlab_learner/bridge.rs"
+crate-type = ["cdylib"]
+
+[[example]]
 name = "g1_tracking"
 path = "examples/g1_tracking.rs"
 crate-type = ["cdylib"]

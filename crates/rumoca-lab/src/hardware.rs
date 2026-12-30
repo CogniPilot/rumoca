@@ -2,6 +2,7 @@
 mod inventory;
 mod prediction;
 mod runtime;
+mod training;
 use crate::timing::{
     predictor,
     probes::Observation,
@@ -23,6 +24,8 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 pub enum Command {
     /// Inspect host capabilities, run CPU probes or price an exported Solve graph.
     Hardware(Options),
+    /// Plan or validate complete training updates from Lab measurements on stdin.
+    TrainingSchedule,
 }
 
 #[derive(clap::Args)]
@@ -126,7 +129,9 @@ impl Options {
 
 impl Command {
     pub fn run(self) -> Result<()> {
-        let Self::Hardware(options) = self;
+        let Self::Hardware(options) = self else {
+            return training::run();
+        };
         let candidates = options
             .solve_json
             .as_deref()

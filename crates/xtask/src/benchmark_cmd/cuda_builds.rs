@@ -55,6 +55,21 @@ fn fingerprint(file: &Path) -> Result<Hash> {
     Ok(digest)
 }
 
+const ALLOW_THP: &str = "MIMALLOC_ALLOW_THP";
+
+// Short-lived compilers can spend seconds compacting fragmented physical
+// memory for transparent huge pages. mimalloc reads names case-insensitively.
+fn compiler_pages(command: &mut Command, mut names: impl Iterator<Item = std::ffi::OsString>) {
+    if cfg!(target_os = "linux")
+        && !names.any(|key| {
+            key.as_encoded_bytes()
+                .eq_ignore_ascii_case(ALLOW_THP.as_bytes())
+        })
+    {
+        command.env(ALLOW_THP, "0");
+    }
+}
+
 /// A training build already runs several Rumoca processes concurrently.
 pub(super) fn stage_compiler(program: &Path) -> Command {
     let mut command = Command::new(program);
@@ -65,6 +80,7 @@ pub(super) fn stage_compiler(program: &Path) -> Command {
     if std::env::var_os("RAYON_NUM_THREADS").is_none() {
         command.env("RAYON_NUM_THREADS", "2");
     }
+    compiler_pages(&mut command, std::env::vars_os().map(|(name, _)| name));
     command
 }
 
@@ -274,6 +290,24 @@ mod tests {
     struct Cli {
         #[command(flatten)]
         options: BuildOptions,
+    }
+
+    #[test]
+    fn compiler_page_default_respects_inherited_mimalloc_settings() {
+        use std::ffi::OsStr;
+
+        let mut default = Command::new("compiler");
+        compiler_pages(&mut default, std::iter::empty());
+        let entry = (OsStr::new(ALLOW_THP), Some(OsStr::new("0")));
+        assert_eq!(
+            default.get_envs().next(),
+            cfg!(target_os = "linux").then_some(entry)
+        );
+        for key in [ALLOW_THP, "mimalloc_allow_thp", "Mimalloc_Allow_Thp"] {
+            let mut configured = Command::new("compiler");
+            compiler_pages(&mut configured, std::iter::once(key.into()));
+            assert_eq!(configured.get_envs().next(), None);
+        }
     }
 
     #[test]
