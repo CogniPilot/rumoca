@@ -83,6 +83,35 @@ fn rising_edge_checks_arguments_even_if_the_body_ignores_the_input() {
 }
 
 #[test]
+fn a_constant_result_still_owns_its_sampled_invocation() {
+    let dae = compile(
+        r#"function ignore
+    input Boolean b;
+    output Integer y;
+  algorithm
+    y := 1;
+  end ignore;"#,
+        "when sample(0.25, 0.5) then ignore(ignore(true) == 1); ignore(check(1)); end when;",
+    );
+    let rebuilt = rumoca_phase_structural::fold_constant_values(&dae).unwrap();
+    let folded = rebuilt.as_ref().expect("the inner value call folds");
+    folded.inspect(|view| {
+        let calls = (0..view.event_action_count())
+            .map(|i| view.event_action(view.event_action_id(i).unwrap()).unwrap())
+            .filter(|action| {
+                matches!(
+                    action.operation(),
+                    rumoca_ir_dae::EventActionOperation::Invoke { .. }
+                )
+            })
+            .count();
+        assert_eq!(calls, 2);
+    });
+    // The runtime reports a warning once per site, on its first activation.
+    assert_eq!(warnings(&simulate(folded).unwrap()), [(0.25, "over limit")]);
+}
+
+#[test]
 fn a_rising_edge_does_not_keep_observing_a_warning() {
     let dae = compile("", "when time >= 0.25 then check(x); end when;");
     let result = simulate(&dae).unwrap();
