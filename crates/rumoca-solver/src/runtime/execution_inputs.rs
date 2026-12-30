@@ -186,7 +186,8 @@ impl ExecutionInputs {
 }
 
 /// Compare every bit of a stored range, including signed zeros and NaN payloads.
-fn same_range(target: &[f64], source: &[f64]) -> bool {
+#[inline]
+pub(super) fn same_range(target: &[f64], source: &[f64]) -> bool {
     debug_assert_eq!(target.len(), source.len());
     target
         .iter()

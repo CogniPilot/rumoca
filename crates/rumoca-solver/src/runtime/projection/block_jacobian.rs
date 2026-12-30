@@ -1,10 +1,13 @@
 //! Storage of one projection block's Jacobian.
 
 use std::borrow::Cow;
+use std::ops::Range;
 use std::sync::Arc;
 
 use rumoca_eval_solve::linalg::{DenseMatrix, accumulate};
 use rumoca_ir_solve::CompactPatternLayout;
+
+use crate::runtime::execution_inputs::same_range;
 
 /// A projection block's Jacobian, stored densely when the block carries no
 /// structural pattern and compactly, one value per certified entry in the
@@ -27,6 +30,37 @@ enum Storage {
 
 /// The value every entry outside a compact pattern reads.
 static OUTSIDE: f64 = 0.0;
+
+/// Both the affine revision and the torn factor compare compact sources.
+/// Skip identical stretches in contiguous storage before looking up any rows.
+#[inline]
+pub(super) fn changed_row_span(
+    layout: &CompactPatternLayout,
+    held: &[f64],
+    next: &[f64],
+) -> Range<usize> {
+    debug_assert_eq!(held.len(), layout.len());
+    debug_assert_eq!(next.len(), layout.len());
+    // A fixed width lets the bit comparison use packed loads on either end.
+    const WIDTH: usize = 16;
+    let mut start = 0;
+    let mut end = held.len();
+    while start + WIDTH <= end
+        && same_range(&held[start..start + WIDTH], &next[start..start + WIDTH])
+    {
+        start += WIDTH;
+    }
+    while start + WIDTH <= end && same_range(&held[end - WIDTH..end], &next[end - WIDTH..end]) {
+        end -= WIDTH;
+    }
+    let mut entries = held[start..end].iter().zip(&next[start..end]).enumerate();
+    let differs = |&(_, (a, b)): &(usize, (&f64, &f64))| a.to_bits() != b.to_bits();
+    let Some((first, _)) = entries.find(differs) else {
+        return 0..0;
+    };
+    let last = entries.rfind(differs).map_or(first, |(slot, _)| slot);
+    layout.rows_covering_slots(start + first..start + last + 1)
+}
 
 impl BlockJacobian {
     pub(crate) fn dense(matrix: DenseMatrix) -> Self {
@@ -88,8 +122,12 @@ impl BlockJacobian {
             return None;
         }
         let (_, held) = previous.compact_storage()?;
-        Some((0..self.nrows()).filter(move |&row| {
-            let (slots, _) = layout.row(row);
+        let span = changed_row_span(layout, held, values);
+        Some(span.clone().filter(move |&row| {
+            if row == span.start || row + 1 == span.end {
+                return true;
+            }
+            let slots = layout.row_slots(row);
             values[slots.clone()]
                 .iter()
                 .zip(&held[slots])
@@ -187,8 +225,8 @@ impl BlockJacobian {
         match &mut self.storage {
             Storage::Compact { layout, values } => {
                 let (slots, columns) = layout.row(row);
-                for (slot, &column) in slots.zip(columns) {
-                    replace(column, &mut values[slot]);
+                for (entry, &column) in values[slots].iter_mut().zip(columns) {
+                    replace(column, entry);
                 }
             }
             Storage::Dense(matrix) => {

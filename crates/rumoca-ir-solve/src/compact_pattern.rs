@@ -77,10 +77,41 @@ impl CompactPatternLayout {
         self.row_columns.is_empty()
     }
 
+    /// The packed storage of one row, including empty rows.
+    #[inline]
+    #[must_use]
+    pub fn row_slots(&self, row: usize) -> std::ops::Range<usize> {
+        self.row_offsets[row]..self.row_offsets[row + 1]
+    }
+
+    /// The smallest run of rows containing a range of stored entries.
+    /// Repeated offsets are empty rows and never own an endpoint.
+    #[inline]
+    #[must_use]
+    pub fn rows_covering_slots(&self, slots: std::ops::Range<usize>) -> std::ops::Range<usize> {
+        if slots.is_empty() {
+            return 0..0;
+        }
+        assert!(slots.end <= self.len());
+        let ends = &self.row_offsets[1..];
+        let first = if slots.start < ends[0] {
+            0
+        } else {
+            ends.partition_point(|&end| end <= slots.start)
+        };
+        let past_last = if slots.end > self.row_offsets[self.rows - 1] {
+            self.rows
+        } else {
+            ends.partition_point(|&end| end < slots.end) + 1
+        };
+        first..past_last
+    }
+
     /// The slots of `row` and their columns, ascending.
+    #[inline]
     #[must_use]
     pub fn row(&self, row: usize) -> (std::ops::Range<usize>, &[usize]) {
-        let slots = self.row_offsets[row]..self.row_offsets[row + 1];
+        let slots = self.row_slots(row);
         let columns = &self.row_columns[slots.clone()];
         (slots, columns)
     }
@@ -135,6 +166,16 @@ mod tests {
         assert_eq!(layout.slot(3, 0), None);
         assert_eq!(layout.dense_slot(2 * 3), Some(1));
         assert_eq!(layout.row(1).1, &[] as &[usize]);
+    }
+
+    #[test]
+    fn a_slot_range_owns_only_the_rows_between_its_endpoints() {
+        let layout = CompactPatternLayout::of(&pattern());
+        assert_eq!(layout.row_slots(1), 2..2);
+        assert_eq!(layout.rows_covering_slots(0..2), 0..1);
+        assert_eq!(layout.rows_covering_slots(1..3), 0..3);
+        assert_eq!(layout.rows_covering_slots(2..3), 2..3);
+        assert!(layout.rows_covering_slots(2..2).is_empty());
     }
 
     #[test]

@@ -1,10 +1,8 @@
 use super::{ReducedFactor, storage::Pattern};
 use rumoca_eval_solve::linalg::DenseMatrix;
 
-/// A compact update can include unchanged rows between edits. Its endpoints
-/// must still cover both edits, even next to an empty row or a signed zero.
 #[test]
-fn compact_changes_cover_first_and_last_modified_slots() {
+fn pivot_slots_are_relative_to_their_rows() {
     let pattern = Pattern {
         ranges: vec![
             [1, 0, 0],
@@ -19,17 +17,6 @@ fn compact_changes_cover_first_and_last_modified_slots() {
     assert_eq!(pattern.diagonal(0), None);
     assert_eq!(pattern.diagonal(2), Some(2));
     assert_eq!(pattern.diagonal(5), Some(1));
-    let held = [0.0, 2.0, 3.0, f64::NAN, 5.0, 6.0];
-    let owners = [1, 2, 2, 4, 5, 5];
-    assert!(pattern.changed_rows(&held, &held).is_empty());
-    for (first, &start) in owners.iter().enumerate() {
-        for (last, &end) in owners.iter().enumerate().skip(first) {
-            let mut next = held;
-            next[first] = -held[first];
-            next[last] = -held[last];
-            assert_eq!(pattern.changed_rows(&held, &next), start..end + 1);
-        }
-    }
 }
 
 /// The pivot of a one-tear system solves bit for bit as the LU it

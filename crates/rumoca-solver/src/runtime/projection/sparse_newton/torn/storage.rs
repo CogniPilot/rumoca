@@ -48,24 +48,6 @@ impl Pattern {
         let [first, _, selected] = self.ranges[row];
         (selected != 0).then(|| selected - first + 1)
     }
-
-    /// Exclude identical prefixes and suffixes of a compact source. The
-    /// one-based last column of each range is its exclusive Rust endpoint.
-    pub(super) fn changed_rows(&self, held: &[f64], next: &[f64]) -> Range<usize> {
-        debug_assert_eq!(held.len(), self.index.len());
-        debug_assert_eq!(next.len(), self.index.len());
-        let mut entries = held.iter().zip(next).enumerate();
-        let differs = |&(_, (a, b)): &(usize, (&f64, &f64))| a.to_bits() != b.to_bits();
-        let Some((first, _)) = entries.find(differs) else {
-            return 0..0;
-        };
-        let last = entries.rfind(differs).map_or(first, |(slot, _)| slot);
-        let row = |slot| {
-            self.ranges
-                .partition_point(|range| range[1] as usize <= slot)
-        };
-        row(first)..row(last) + 1
-    }
 }
 
 /// Each column is a source row and its coordinate. Guard promotions precede
