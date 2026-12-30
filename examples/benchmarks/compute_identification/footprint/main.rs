@@ -29,7 +29,7 @@ struct Transfer {
     correction: &'static str,
 }
 
-fn transfer(row: &Observation, anchor: &Observation) -> Result<Transfer> {
+fn footprint(row: &Observation, anchor: &Observation) -> Result<(f64, [f64; 32], bool)> {
     let (prior, residual, probe) = stage_footprint::apply(
         &row.work,
         &anchor.work,
@@ -43,6 +43,11 @@ fn transfer(row: &Observation, anchor: &Observation) -> Result<Transfer> {
     if prior <= anchor.fixed || !prior.is_finite() || !residual.iter().all(|x| x.is_finite()) {
         return Err("unsupported transfer, check geometry, counts and fixed cost".into());
     }
+    Ok((prior, residual, probe))
+}
+
+fn transfer(row: &Observation, anchor: &Observation) -> Result<Transfer> {
+    let (prior, residual, probe) = footprint(row, anchor)?;
     if let (Some(work), Some(origin)) = (row.traffic, anchor.traffic) {
         let (residual, supported) = stage_local_traffic::apply(&work, &origin)
             .map_err(|e| format!("local traffic {e:?}"))?;

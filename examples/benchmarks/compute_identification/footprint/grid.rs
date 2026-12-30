@@ -3,7 +3,7 @@
 
 //! Offline grid transfer for the same two compiled variants at two launch sizes.
 
-use super::{FAMILY, Family, Observation, Result, Split, anchor, data, launch_curve, transfer};
+use super::{FAMILY, Family, Observation, Result, Split, anchor, data, footprint, launch_curve};
 use std::fmt::Write;
 
 fn matched(target: &Observation, reference: &Observation) -> bool {
@@ -55,9 +55,10 @@ fn compare(rows: &mut String, key: &str, family: &Family, reference: &Family) ->
         if fit.split != Split::Fit || !matched(row, fit) {
             return Err(format!("expected matching fit for {variant}").into());
         }
-        // Apply the normal geometry and count checks within each grid.
-        transfer(row, base)?;
-        transfer(fit, source)?;
+        // Check geometry and counts within each grid. We have a direct
+        // measurement even when this binary enters a new spill regime.
+        footprint(row, base)?;
+        footprint(fit, source)?;
         let [ratio, linear, constant] = predict(base, source, fit)?;
         let ns = row
             .elapsed

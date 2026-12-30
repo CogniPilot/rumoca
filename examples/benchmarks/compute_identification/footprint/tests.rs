@@ -230,3 +230,15 @@ fn grid_transfer_rejects_unmatched_builds_and_reserved_labels() {
     let changed = reference.replace("0\t0\t8\t8\t0", "0\t0\t7\t8\t0");
     assert!(grid::replay(&target, &changed).is_err());
 }
+
+#[test]
+fn measured_grid_contrast_does_not_extrapolate_spill_coefficients() {
+    let input = traffic_sample().replace("0\t0\t8\t8\t0", "0\t0\t8\t500\t0");
+    let (target, reference) = paired_grids(&input);
+    // The new spill regime cannot train a local correction.
+    assert!(replay(&input.replace("\tsmaller\tholdout\t", "\tsmaller\tfit\t")).is_err());
+    // The same binary was actually timed on the reference grid.
+    let report = grid::replay(&target, &reference).unwrap();
+    let ratio = report.lines().nth(1).unwrap().split('\t').nth(10).unwrap();
+    assert!((ratio.parse::<f64>().unwrap() - 105.).abs() < 1e-10);
+}

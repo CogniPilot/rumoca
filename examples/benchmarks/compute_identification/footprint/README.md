@@ -141,7 +141,10 @@ by the measured candidate-to-control ratio at the reference grid. It
 restores the fixed cost once. `grid.tsv` compares that estimate (`ratio_ns`)
 with scaling the candidate's variable time by the number of blocks
 (`linear_ns`) and reusing its reference time (`constant_ns`). The target
-candidate time appears only as an optional label. The usual same-grid
+candidate time appears only as an optional label. A large change in
+spill traffic can preclude fitting a local correction. It still permits
+a measured grid contrast when that binary's traffic counts match between
+the two grids. The usual same-grid
 reports are unchanged. Treat this as a diagnostic and measure the chosen
 grid, especially across occupancy changes or a different workload mix.
 
