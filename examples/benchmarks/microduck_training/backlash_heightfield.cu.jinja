@@ -11,37 +11,51 @@ __device__ __constant__ unsigned BacklashHeightGraphV11Words = 235896;
 namespace heightfield {
 using backlash::apply;
 
+// A tile owns one complete pair. Numbered lanes within a tile walk the
+// original strip with a tile-width stride. A tail tile can be shorter.
+constexpr unsigned tile_size = 8;
+static_assert(tile_size > 0 && tile_size < 32 && 32 % tile_size == 0);
+#if defined(__CUDA_ARCH__)
+static_assert(__CUDA_ARCH__ >= 700, "Disjoint subgroup barriers require sm_70+");
+#endif
+struct Scratch {
+    float window[8], points[50*8], localCenter[4], limits[6];
+    int valid;
+};
+
+
 __device__ void trace(unsigned char* frame, int* status, const float* origin,
     const float* lengths, const float* samples, const float* position, const float* rotation,
     const float* radius, const float* vertices, const int64_t* graph, const float* tolerance,
-    float* result)
+    float* result, Scratch& scratch, unsigned lane, unsigned width, unsigned mask)
 {
-    // One block owns one pair. All lanes share the same window and exit
-    // together, but retain private scratch for their own Modelica calls.
-    __shared__ float window[8], points[50*8];
-    __shared__ int valid;
-    __shared__ float localCenter[4], limits[6];
-    const unsigned lane = threadIdx.x;
+    // Each tile has disjoint shared rows. Scratch indexing for generated
+    // function calls still uses the physical lane across the whole grid.
+    float* const window = scratch.window;
+    float* const points = scratch.points;
+    float* const localCenter = scratch.localCenter;
+    float* const limits = scratch.limits;
+    int& valid = scratch.valid;
     if (lane == 0) {
         valid = 0;
         localCenter[3] = 0.0f;
         apply<RMC_HF_CENTER,RMC_HF_CENTER_PREDICATES>(frame,status,localCenter,
             origin,lengths,position,radius);
     }
-    __syncthreads();
+    __syncwarp(mask);
     if (localCenter[3] == 0.0f) return;
-    for (unsigned i = lane; i < 6; i += blockDim.x) {
+    for (unsigned i = lane; i < 6; i += width) {
         const int64_t slot = i;
         limits[i] = 0.0f;
         apply<RMC_HF_LIMIT,RMC_HF_LIMIT_PREDICATES>(frame,status,limits+i,
             localCenter,rotation,vertices,graph,&slot);
     }
-    __syncthreads();
+    __syncwarp(mask);
     if (lane == 0) {
         for (unsigned i = 0; i < 8; ++i) window[i] = 0.0f;
         apply<RMC_HF_GRID,RMC_HF_GRID_PREDICATES>(frame,status,window,localCenter,lengths,limits);
     }
-    __syncthreads();
+    __syncwarp(mask);
     const int c0 = int(window[3]), c1 = int(window[4]);
     const int r0 = int(window[5]), r1 = int(window[6]);
     if (c0 == c1 || r0 == r1) return;
@@ -59,7 +73,7 @@ __device__ void trace(unsigned char* frame, int* status, const float* origin,
             return;
         }
         const unsigned batch = (prisms-first < 50-base ? prisms-first : 50-base);
-        for (unsigned slot = lane; slot < batch; slot += blockDim.x) {
+        for (unsigned slot = lane; slot < batch; slot += width) {
             const unsigned index = first+slot;
             const int row = r0 + int(index/span);
             const int col = c0 + int((index%span)/2u);
@@ -76,7 +90,7 @@ __device__ void trace(unsigned char* frame, int* status, const float* origin,
                 apply<RMC_HF_HIT,RMC_HF_HIT_PREDICATES>(frame,status,point,
                     prism,window,rotation,vertices,graph,tolerance,origin);
         }
-        __syncthreads();
+        __syncwarp(mask);
         // Preserve the source strip order, including positive and tied witnesses.
         if (lane == 0) {
             unsigned rank = base;
@@ -90,7 +104,7 @@ __device__ void trace(unsigned char* frame, int* status, const float* origin,
             }
             valid = int(rank);
         }
-        __syncthreads();
+        __syncwarp(mask);
         first += batch;
     }
     if (lane == 0 && valid > 0) {
@@ -110,7 +124,17 @@ void BacklashHeightField(const int* heightId, const float* sizes, const float* s
 {
     const unsigned worker = blockIdx.x*blockDim.x+threadIdx.x;
     unsigned char* frame = frames + worker*backlash::frame_bytes;
-    for (unsigned i = blockIdx.x; i < capacity && i < unsigned(*count); i += gridDim.x) {
+    constexpr unsigned size = heightfield::tile_size;
+    __shared__ heightfield::Scratch scratch[32 / size];
+    const unsigned tile = threadIdx.x / size;
+    const unsigned lane = threadIdx.x % size;
+    const unsigned tiles = (blockDim.x + size - 1) / size;
+    const unsigned available = blockDim.x - tile * size;
+    const unsigned width = available < size ? available : size;
+    const unsigned mask = ((1u << width) - 1u) << (tile * size);
+    const unsigned first = blockIdx.x * tiles + tile;
+    const unsigned stride = gridDim.x * tiles;
+    for (unsigned i = first; i < capacity && i < unsigned(*count); i += stride) {
         const int a = candidates[i*2], b = candidates[i*2+1];
         if (a >= 1777 || heightId[a] < 0) continue;
         const int terrain = heightId[a], mesh = meshId[b-1777];
@@ -122,8 +146,8 @@ void BacklashHeightField(const int* heightId, const float* sizes, const float* s
         float result[56] = {};
         heightfield::trace(frame,status,fixedPosition+3*a,sizes+4*terrain,samples+6400*terrain,
             position+3*body,rotation+9*body,bounds+7*b,vertices+mesh*5029*3,
-            graph+mesh*BacklashHeightGraphV11Words,tolerance,result);
-        if (threadIdx.x == 0) {
+            graph+mesh*BacklashHeightGraphV11Words,tolerance,result,scratch[tile],lane,width,mask);
+        if (lane == 0) {
             for (int j = 0; j < 4; ++j) {
                 if (!(result[14*j] < 0.0f)) continue;
                 const unsigned slot = atomicAdd(nacon, 1);
@@ -135,6 +159,6 @@ void BacklashHeightField(const int* heightId, const float* sizes, const float* s
                 for (int k = 0; k < 14; ++k) contacts[14*slot+k] = result[14*j+k];
             }
         }
-        __syncthreads();
+        __syncwarp(mask);
     }
 }
