@@ -50,7 +50,7 @@ pub(crate) struct MicroduckCudaArgs {
     #[arg(long, conflicts_with_all = ["compare_warp", "implicit_kernel", "walking_contact", "compile_only"])]
     implicit_derivative_kernel: bool,
     /// Build the selected 34-DOF Velocity2 rough stages in OUTPUT (comma-separated).
-    #[arg(long, value_enum, value_delimiter = ',', conflicts_with_all = ["walking_input", "compare_warp", "implicit_kernel", "implicit_derivative_kernel", "compile_only"])]
+    #[arg(long, value_enum, value_delimiter = ',', conflicts_with_all = ["walking_input", "compare_warp", "implicit_kernel", "implicit_derivative_kernel"])]
     backlash: Vec<backlash::Stage>,
     /// Per-call CUDA local array budget for the generated convex collision stages.
     /// Omit to use external frame storage. Check device memory before large runs.
@@ -118,10 +118,10 @@ pub(crate) struct MicroduckCudaArgs {
     /// Measure this many complete training updates after checking all transitions.
     #[arg(long, requires = "walking_policy_build", value_parser = clap::value_parser!(u32).range(1..))]
     timing_samples: Option<u32>,
-    /// Emit the free and contact CUDA sources without running the replay.
+    /// Emit CUDA sources for the selected --backlash stages or the free and contact scenes.
     #[arg(long, conflicts_with_all = ["compare_warp", "implicit_kernel"])]
     compile_only: bool,
-    /// Also time compilation through the GPU binaries with a fresh cache per scene.
+    /// Include NVCC assembly when measuring --compile-only. Omit --build-cache for a cold run.
     #[arg(long, requires = "compile_only")]
     assemble: bool,
     /// CUDA architecture for the standalone free replay.
@@ -1108,13 +1108,14 @@ mod tests {
     }
     use clap::Parser;
 
+    #[derive(Parser)]
+    struct Cli {
+        #[command(flatten)]
+        run: MicroduckCudaArgs,
+    }
+
     #[test]
     fn launch_bounds_are_opt_in_and_limited_to_free_scaling() {
-        #[derive(Parser)]
-        struct Cli {
-            #[command(flatten)]
-            run: MicroduckCudaArgs,
-        }
         let args = "test compiler msl out --compare-warp --python python".split_whitespace();
         assert!(Cli::try_parse_from(args.clone().chain(["--launch-bounds"])).is_err());
         let default = Cli::try_parse_from(args.clone().chain(["--free-scaling"])).unwrap();
@@ -1125,11 +1126,6 @@ mod tests {
 
     #[test]
     fn convex_storage_requires_a_backlash_build_and_a_positive_budget() {
-        #[derive(Parser)]
-        struct Cli {
-            #[command(flatten)]
-            run: MicroduckCudaArgs,
-        }
         let args = "test compiler msl out".split_whitespace();
         let budget = ["--convex-local-bytes", "98304"];
         assert!(Cli::try_parse_from(args.clone().chain(budget)).is_err());
@@ -1137,6 +1133,23 @@ mod tests {
         let tuned = Cli::try_parse_from(stages.clone().chain(budget)).unwrap();
         assert_eq!(tuned.run.convex_local_bytes, Some(98304));
         assert!(Cli::try_parse_from(stages.chain(["--convex-local-bytes", "0"])).is_err());
+    }
+
+    #[test]
+    fn backlash_builds_binaries_unless_only_sources_are_requested() {
+        let stages = "test compiler msl out --backlash heightfield,box-mesh".split_whitespace();
+        let build = Cli::try_parse_from(stages.clone()).unwrap();
+        assert!(build.run.build_cubins());
+        assert!(Cli::try_parse_from(stages.clone().chain(["--assemble"])).is_err());
+        let sources = stages.chain(["--compile-only"]);
+        assert!(
+            !Cli::try_parse_from(sources.clone())
+                .unwrap()
+                .run
+                .build_cubins()
+        );
+        let assembled = Cli::try_parse_from(sources.chain(["--assemble"])).unwrap();
+        assert!(assembled.run.build_cubins());
     }
 
     #[test]

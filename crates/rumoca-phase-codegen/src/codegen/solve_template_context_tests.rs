@@ -58,6 +58,88 @@ fn tensor_domain(count: usize) -> rumoca_core::StructuredIndexDomain {
     }
 }
 
+#[test]
+fn visible_reports_do_not_materialize_scalar_rows() {
+    let mut model = solve::SolveModel::default();
+    let rows = scalar_block(vec![single_slot_row()]);
+    model.visible_projection = solve::VisibleProjection::construct(
+        &model.problem,
+        vec![solve::VisibleProjectionInput::Expression {
+            names: vec!["measured".to_owned()],
+            rows: rows.clone(),
+            metadata: None,
+        }],
+    )
+    .unwrap();
+    let context = super::solve_lazy::model_value(std::sync::Arc::new(model)).unwrap();
+    let legacy = context.get_attr("visible_value_rows").unwrap();
+    let projection = legacy
+        .downcast_object_ref::<super::lazy_scalar_projection::LazyScalarProjection>()
+        .unwrap();
+    let names = context.get_attr("visible_names").unwrap();
+    let meta = context.get_attr("variable_meta").unwrap();
+    assert_eq!(names.len(), Some(1));
+    assert_eq!(
+        names.get_item_by_index(0).unwrap().as_str(),
+        Some("measured")
+    );
+    assert!(meta.get_item_by_index(0).unwrap().is_none());
+    assert!(names.get_item_by_index(1).unwrap().is_undefined());
+    let plan = context.get_attr("visible_value_plan").unwrap();
+    assert!(!projection.initialized());
+    assert_eq!(plan.get_attr("output_count").unwrap().as_usize(), Some(1));
+    assert!(projection.initialized());
+    let programs = legacy.get_attr("programs").unwrap();
+    let actual = programs
+        .downcast_object_ref::<super::solve_lazy::SolveProgramsObject>()
+        .unwrap();
+    assert_eq!(actual.block.programs(), rows.programs());
+}
+
+#[test]
+fn solve_artifact_aliases_share_the_same_jacobian() {
+    let (problem, mut artifacts) = implicit_problem_with_artifacts();
+    let rows = std::mem::take(&mut artifacts.continuous.full_jacobian_v);
+    artifacts.continuous.compact_full_jacobian_v = Some(std::sync::Arc::new(
+        solve::ComputeBlock::from_scalar_program_block(rows),
+    ));
+    let context = super::solve_render_context_value(&problem, &artifacts, None).unwrap();
+    let direct = context.get_attr("solve_artifacts").unwrap();
+    let nested = context
+        .get_attr("solve")
+        .unwrap()
+        .get_attr("artifacts")
+        .unwrap();
+    let legacy = direct
+        .get_attr("continuous")
+        .unwrap()
+        .get_attr("full_jacobian_v")
+        .unwrap();
+    let projection = legacy
+        .downcast_object_ref::<super::lazy_scalar_projection::LazyScalarProjection>()
+        .unwrap();
+    assert!(!projection.initialized());
+    let jacobian = |root: &minijinja::Value| {
+        let continuous = root.get_attr("continuous").unwrap();
+        let plan = continuous.get_attr("full_jacobian_plan").unwrap();
+        assert_eq!(plan.get_attr("output_count").unwrap().as_usize(), Some(1));
+        let rows = continuous
+            .get_attr("full_jacobian_v")
+            .unwrap()
+            .get_attr("programs")
+            .unwrap();
+        rows.downcast_object_ref::<super::solve_lazy::SolveProgramsObject>()
+            .unwrap()
+            .block
+            .clone()
+    };
+    assert!(std::sync::Arc::ptr_eq(
+        &jacobian(&direct),
+        &jacobian(&nested)
+    ));
+    assert!(projection.initialized());
+}
+
 fn implicit_problem_with_artifacts() -> (solve::SolveProblem, solve::SolveArtifacts) {
     let row = single_slot_row();
     let mut problem = solve::SolveProblem::default();

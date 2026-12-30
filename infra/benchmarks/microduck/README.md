@@ -147,12 +147,48 @@ Warp output, with a maximum relative L2 error of 1e-6 per field per
 world. The training flag is independent of contact reuse. Leave it off
 when reproducing the original solver schedule.
 
-### Profile the rough-terrain collision graph
+### Measure compilation of the ten physics stages
+
+Time the Modelica compiler and NVIDIA assembly separately. Give each
+invocation a new output directory. Queue the two longest builds first.
+The build order has no effect on the order of the physics steps.
+
+```sh
+BUILD_STAGES=box-mesh,heightfield,kinematics,forces,inertia,broadphase,constraint,newton,sensors,integration
+cargo xtask verify microduck-cuda "$RUMOCA" "$MSL_ROOT" "$BUILD/source-only" \
+  --backlash "$BUILD_STAGES" --build-jobs 3 --convex-local-bytes 98304 --compile-only
+cargo xtask verify microduck-cuda "$RUMOCA" "$MSL_ROOT" "$BUILD/assembled" \
+  --backlash "$BUILD_STAGES" --build-jobs 3 --convex-local-bytes 98304 --compile-only \
+  --assemble --nvcc "$CUDA/bin/nvcc" --cuda-arch "$ARCH"
+```
+
+The first command generates the CUDA sources without invoking NVCC. The
+second generates the sources again and builds the GPU binaries. Use the
+final wall time for each command because the stage times overlap. Both
+measurements exclude building the Rust tools and the policy learner.
+The default stage build without either flag still produces GPU binaries.
 
 For repeated builds on a trusted machine, pass an absolute
 `--build-cache "$BUILD/compiler-cache"` to `verify microduck-cuda`.
 Keep the cache location fixed and give each new build a fresh output
 directory. Record the hit counts separately from cold compilation.
+
+For policy edits, populate that cache once from an assembled physics
+build. Then use the following pair with a fresh `RUN` directory each
+time. This checks all physics inputs for reuse and compiles the learner
+from scratch. It requires the same cuRAND headers as the learner check.
+
+```sh
+RUN=$(mktemp -d "$BUILD/iteration.XXXXXXXX")
+cargo xtask verify microduck-cuda "$RUMOCA" "$MSL_ROOT" "$RUN/stages" \
+  --backlash "$BUILD_STAGES" --build-jobs 3 --convex-local-bytes 98304 \
+  --nvcc "$CUDA/bin/nvcc" --cuda-arch "$ARCH" --build-cache "$BUILD/compiler-cache"
+cargo xtask verify cuda-mjlab-policy "$RUMOCA" "$RUN/learner" \
+  --nvcc "$CUDA/bin/nvcc" --arch "$ARCH" --curand-include "$POLLEN_SITE/nvidia/curand/include" \
+  --rsl-5-0-1 61 76 14
+```
+
+### Profile the rough-terrain collision graph
 
 The optional `--convex-local-bytes` compiler setting moves arrays into
 per-thread CUDA storage. The 98,304-byte setting used about 8.3 GiB more

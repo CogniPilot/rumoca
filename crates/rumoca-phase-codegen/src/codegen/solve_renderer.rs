@@ -737,8 +737,7 @@ fn solve_render_context_value_with_handles(
             "generated Solve targets do not yet support certified structured quotient initialization".to_string()));
     }
     let artifacts = handle.artifacts();
-    let solve_value = super::solve_lazy::solve_value(handle.clone())?;
-    let artifacts_value = super::solve_lazy::artifacts_value(handle.clone())?;
+    let (solve_value, artifacts_value) = super::solve_lazy::solve_and_artifacts(handle.clone())?;
     let prepared_blocks = solve_template_blocks_value(&handle, local_budget)?;
     let solve_events = solve_events_value(&handle);
     let unlowered_derivative = prepared_blocks.unlowered_derivative;

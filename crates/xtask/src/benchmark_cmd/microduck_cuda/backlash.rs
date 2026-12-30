@@ -9,7 +9,14 @@ use anyhow::{Result, ensure};
 use std::{
     fs,
     path::{Path, PathBuf},
+    time::Instant,
 };
+
+impl MicroduckCudaArgs {
+    pub(super) fn build_cubins(&self) -> bool {
+        !self.compile_only || self.assemble
+    }
+}
 
 #[derive(clap::ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Stage {
@@ -140,7 +147,7 @@ impl Stage {
         }
         super::super::compile_cuda_scene(
             &format!("microduck/backlash-{stage}"),
-            true,
+            args.build_cubins(),
             || bench.compile(&dir, model, &bench.training.join(format!("{model}.mo"))),
             || bench.compile_cubin(&dir, model, &format!("{stage}.cubin")),
         )
@@ -165,10 +172,21 @@ pub(super) fn build(bench: &Benchmark, args: &MicroduckCudaArgs) -> Result<()> {
         );
         jobs.push(builds.submit(move || stage.compile(bench, args)));
     }
+    let start = Instant::now();
     fs::create_dir(&args.output)?;
     builds.run(&args.build, false);
     for job in jobs {
         job.finish()?;
     }
+    let product = if args.build_cubins() {
+        "cubins"
+    } else {
+        "CUDA sources"
+    };
+    println!(
+        "microduck/backlash {} stages, Modelica to {product}, wall time {:.3} s",
+        args.backlash.len(),
+        start.elapsed().as_secs_f64()
+    );
     Ok(())
 }

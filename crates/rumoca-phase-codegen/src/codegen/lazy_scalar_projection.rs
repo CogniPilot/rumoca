@@ -11,17 +11,24 @@ use rumoca_ir_solve as solve;
 use std::sync::{Arc, OnceLock};
 
 #[derive(Debug)]
+enum Source {
+    Compute(Arc<solve::ComputeBlock>),
+    Visible(Arc<solve::SolveModel>),
+    Scalar(Arc<solve::ScalarProgramBlock>),
+}
+
+#[derive(Debug)]
 pub(super) struct LazyScalarProjection {
-    block: Arc<solve::ComputeBlock>,
+    source: Source,
     numbering: RegisterNumbering,
     scalar: OnceLock<Result<Arc<solve::ScalarProgramBlock>, CodegenError>>,
     plan: OnceLock<Result<Value, CodegenError>>,
 }
 
 impl LazyScalarProjection {
-    fn new(block: Arc<solve::ComputeBlock>, numbering: RegisterNumbering) -> Self {
+    fn new(source: Source, numbering: RegisterNumbering) -> Self {
         Self {
-            block,
+            source,
             numbering,
             scalar: OnceLock::new(),
             plan: OnceLock::new(),
@@ -29,10 +36,16 @@ impl LazyScalarProjection {
     }
     fn scalar(&self) -> Result<&Arc<solve::ScalarProgramBlock>, &CodegenError> {
         self.scalar
-            .get_or_init(|| {
-                rumoca_eval_solve::to_scalar_program_block(&self.block)
+            .get_or_init(|| match &self.source {
+                Source::Compute(block) => rumoca_eval_solve::to_scalar_program_block(block)
                     .map(Arc::new)
-                    .map_err(CodegenError::from)
+                    .map_err(CodegenError::from),
+                Source::Visible(model) => model
+                    .visible_projection()
+                    .scalar_rows()
+                    .map(Arc::new)
+                    .map_err(|error| CodegenError::template(error.detail)),
+                Source::Scalar(block) => Ok(block.clone()),
             })
             .as_ref()
     }
@@ -118,7 +131,22 @@ pub(super) fn views(
     block: Arc<solve::ComputeBlock>,
     numbering: RegisterNumbering,
 ) -> (Value, Value) {
-    let projection = Arc::new(LazyScalarProjection::new(block, numbering));
+    projection_views(Source::Compute(block), numbering)
+}
+
+pub(super) fn visible_views(model: Arc<solve::SolveModel>) -> (Value, Value) {
+    projection_views(Source::Visible(model), RegisterNumbering::Issued)
+}
+
+pub(super) fn scalar_views(
+    block: &solve::ScalarProgramBlock,
+    numbering: RegisterNumbering,
+) -> (Value, Value) {
+    projection_views(Source::Scalar(Arc::new(block.clone())), numbering)
+}
+
+fn projection_views(source: Source, numbering: RegisterNumbering) -> (Value, Value) {
+    let projection = Arc::new(LazyScalarProjection::new(source, numbering));
     (
         Value::from_dyn_object(projection.clone()),
         Value::from_object(LazyScalarPlan(projection)),
