@@ -41,7 +41,10 @@ runs:
         for source in "${sources[@]}"; do
           [[ -f "$archive" ]] && break
           rm -f -- "$archive.part"
+          # A stalled mirror gives up after a minute below 100 KiB/s instead
+          # of holding the job until --max-time.
           if curl --fail --location --retry 3 --connect-timeout 20 --max-time 600 \
+              --speed-limit 102400 --speed-time 60 \
               "$source/Blender5.1/$archive" --output "$archive.part" &&
             echo "$sha256  $archive.part" | sha256sum --check -; then
             mv -- "$archive.part" "$archive"
