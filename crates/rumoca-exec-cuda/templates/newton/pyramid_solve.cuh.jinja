@@ -21,7 +21,38 @@ __device__ __forceinline__ bool stopVote(bool stop, bool& valid) {
 struct Product {
 {% if cached_panels %}
     float row[n];
-{% if pair_launch.jacobian_groups %}
+{% if staged %}
+    static constexpr int border=tailWidth-tail;
+    // Seven is the largest triangular side fitting one warp.
+    static constexpr int head=tail<7 ? tail : 7;
+    static constexpr int headCells=head*(head+1)/2;
+    static constexpr int cells=tail*(tail+1)/2;
+    static_assert(first==32 && headCells<=32 && cells-headCells<=32);
+    float cap[2];
+
+    template<class E>
+    __device__ __forceinline__ void stageCorners(Layout<E>& s,int lane) const {
+        static_assert(Layout<E>::capacity>=tail*border+cells);
+        if(lane<headCells) s.projected[tail*border+lane]=cap[0];
+        if(lane<cells-headCells) s.projected[tail*border+headCells+lane]=cap[1];
+        __syncwarp();
+    }
+    template<class E>
+    __device__ __forceinline__ void stage(Layout<E>& s,int lane) const {
+        if(tailMask&(1ull<<lane)){
+            const int c=__popcll(tailMask&((1ull<<lane)-1));
+            #pragma unroll
+            for(int t=0;t<tail;++t) s.projected[t*border+c]=row[first+t];
+        }
+        stageCorners(s,lane);
+    }
+    template<class E>
+    __device__ __forceinline__ static float edge(const Layout<E>& s,int i,int j) {
+        if(j<first) return s.projected[i*border+__popcll(tailMask&((1ull<<j)-1))];
+        const int k=j-first;
+        return s.projected[tail*border+lower(max(i,k),min(i,k))];
+    }
+{% elif pair_launch.jacobian_groups and not distributed %}
     // For a cached Jacobian the leading triangle moves into the warp.
     // Keep a contiguous stripe per lane for coalesced factor resets.
     float lowerPanel[(front+31)/32];
@@ -29,11 +60,20 @@ struct Product {
 
     template<class E>
     __device__ __forceinline__ void load(Layout<E>& s,int lane) {
-{% if pair_launch.jacobian_groups %}
+{% if keep_front %}
+{% if not distributed %}
         #pragma unroll
         for(int offset=0;offset<front;offset+=32)
             if(offset+lane<front) lowerPanel[offset/32]=s.factor[offset+lane];
-{% if compact_tail %}
+{% endif %}
+{% if staged %}
+        #pragma unroll
+        for(int t=0;t<tail;++t) {
+            const int start=lower(t,0)-(t<head ? 0 : headCells);
+            if(lane>=start && lane<=start+t)
+                cap[t>=head]=s.factor[lower(first+t,first+lane-start)];
+        }
+{% elif compact_tail %}
         if(lane<tail) {
             const int i=first+lane;
             #pragma unroll
@@ -55,20 +95,30 @@ struct Product {
 
     template<class E>
     __device__ __forceinline__ void restore(Layout<E>& s,int lane) const {
-{% if cached_panels and pair_launch.jacobian_groups %}
+{% if distributed %}
+        // The warp already owns these values for its next mass product.
+        #pragma unroll
+        for(int i=0;i<first;++i)
+            if(i<=lane) s.factor[lower(lane,i)]=row[i];
+{% elif keep_front %}
         #pragma unroll
         for(int offset=0;offset<front;offset+=32)
             if(offset+lane<front) s.factor[offset+lane]=lowerPanel[offset/32];
 {% endif %}
 {% if compact_tail %}
         // The first warp already holds the entire cross block, including
-        // signed zeros outside the matvec support. Recover the remaining
-        // triangle from the consecutive suffix of each compact row.
+        // signed zeros outside the matvec support. The remaining triangle
+        // has the same owners as before the first factorization.
         #pragma unroll
         for(int t=0;t<tail;++t) {
             s.factor[lower(first+t,lane)]=row[first+t];
+{% if staged %}
+            const int start=lower(t,0)-(t<head ? 0 : headCells);
+            if(lane>=start && lane<=start+t) s.factor[lower(first+t,first+lane-start)]=cap[t>=head];
+{% else %}
             if(lane<=t)
                 s.factor[lower(first+t,first+lane)]=s.mass[t*tailWidth+tailWidth-tail+lane];
+{% endif %}
         }
 {% else %}
         #pragma unroll
@@ -80,6 +130,11 @@ struct Product {
 
 template<bool warmPair=false,class E>
 __device__ __forceinline__ void matvec(const Product& plan,Layout<E>& s,const float* x,float* out,int lane) {
+{% if staged %}
+    // Rebind the lane here so its scratch address is short-lived.
+    lane=__shfl_sync(mask,lane,lane);
+    plan.stage(s,lane);
+{% endif %}
 {% if sparse_panels %}
     constexpr unsigned long long support[]={ {% for panel in panels %}{{ panel.columns }}ull, {% endfor %} };
     static_assert(sizeof(support)/sizeof(support[0])==(n+31)/32);
@@ -96,7 +151,9 @@ __device__ __forceinline__ void matvec(const Product& plan,Layout<E>& s,const fl
 {% if sparse_panels %}
             if(!(support[start/32] & (1ull<<j))) continue;
 {% endif %}
-{% if compact_tail %}
+{% if staged %}
+            const float value=start==0 ? plan.row[j] : Product::edge(s,lane,j);
+{% elif compact_tail %}
             const float value=start==0 ? plan.row[j] : s.mass[tailCell(lane,j)];
 {% else %}
             const float value={% if cached_panels %}start==0 ? plan.row[j] : {% endif %}s.mass[(i>=j ? lower(i,j) : lower(j,i))-front];
@@ -291,30 +348,64 @@ struct Factors {
 {% endif %}
 {% set preload = pair_launch.preload_triangle|default(false) %}
 template<class E>
-__device__ __forceinline__ int minimize(const Product& plan,Layout<E>& s,const E& e,const float* warm,int lane{% if (tree_adjoint|default(false) or tree_box|default(false)) %},bool& stable{% endif %}{% if preload %},const TileJobs& tiles{% endif %}) {
+__device__ __forceinline__ int minimize(const Product& plan,Layout<E>& s,const E& e,const float* warm,int lane{% if distributed %},bool publish{% elif (tree_adjoint|default(false) or tree_box|default(false)) %},bool& stable{% endif %}{% if preload %},const TileJobs& tiles{% endif %}) {
     float cost=start(plan,s,e,warm,lane);
+{% if distributed %}
+    // Rotate the loop to share the gradient and the final factorization.
+    // Only a changed active set or a zero-step tape needs the last solve.
+    const int maxIterations=static_cast<int>(s.parameters[n-3]);
+    bool reuse=false;
+    float trial=0;
+    int it=0;
+    #pragma unroll 1
+    for(;;) {
+        const float norm=gradient(s,e,lane);
+        bool valid=true;
+        bool terminal=!sharedDecision(it<maxIterations);
+        if(it) {
+            const auto decision=point<RMC_PYRAMID_CONVERGED,2>(
+                cost,trial,norm,s.parameters[n-5],s.parameters[n-4]);
+            cost=decision[0];
+            if(stopVote(decision[1],valid)) {
+                if(!valid) return -1;
+                terminal=true;
+            }
+        }
+        if(terminal && (!publish || reuse)) return it;
+{% else %}
     gradient(s,e,lane);
     const int maxIterations=static_cast<int>(s.parameters[n-3]);
     bool reuse=false;
     int it=0;
     while(sharedDecision(it<maxIterations)) {
+{% endif %}
         if(sharedDecision(reuse)) solve<Layout<E>,true>(lane);
         else {
             plan.restore(s,lane);
             hessian(s,e,lane{% if preload %},tiles{% endif %});
             solve<Layout<E>,false>(lane);
         }
+{% if distributed %}
+        if(terminal) return it;
+{% endif %}
         matvec(plan,s,s.direction,s.product,lane);
         project<false>(s,e,s.direction,s.projected,lane);
 {% if pair_launch.uniform_control %}
+{% if not distributed %}
         bool valid=true;
+{% endif %}
         const float alpha=stepLength(s,e,lane,valid);
         if(__any_sync(mask,!valid)) return -1;
 {% else %}
         const float alpha=stepLength(s,e,lane);
 {% endif %}
+{% if not distributed %}
         float trial;
+{% endif %}
         reuse=move<{{ "true" if pair_launch.fuse_update_fold else "false" }}>(s,e,alpha,lane,trial);
+{% if distributed %}
+        ++it;
+{% else %}
 {% if (tree_adjoint|default(false) or tree_box|default(false)) %}
         stable=reuse;
 {% endif %}
@@ -328,8 +419,11 @@ __device__ __forceinline__ int minimize(const Product& plan,Layout<E>& s,const E
 {% else %}
         if(decision[1]) break;
 {% endif %}
+{% endif %}
     }
+{% if not distributed %}
     return it;
+{% endif %}
 }
 template<class E>
 __device__ __forceinline__ bool configure(Layout<E>& s,const E& e,int lane) {
@@ -372,7 +466,7 @@ __device__ __forceinline__ int advance(const E& e,const float* q,const float* v,
 {% if cached_panels %}
     plan.load(s,lane);
 {% endif %}
-{% if (tree_adjoint|default(false) or tree_box|default(false)) %}
+{% if not distributed and (tree_adjoint|default(false) or tree_box|default(false)) %}
     bool stable=false;
 {% endif %}
 {% if preload %}
@@ -380,7 +474,7 @@ __device__ __forceinline__ int advance(const E& e,const float* q,const float* v,
     tiles.load(lane);
 {% endif %}
 {% if (tree_adjoint|default(false) or tree_box|default(false)) %}
-    int steps=minimize(plan,s,e,warm,lane,stable{% if preload %},tiles{% endif %});
+    int steps=minimize(plan,s,e,warm,lane,{{ "tape!=nullptr" if distributed else "stable" }}{% if preload %},tiles{% endif %});
 {% else %}
     int steps=minimize(plan,s,e,warm,lane{% if preload %},tiles{% endif %});
 {% endif %}
@@ -389,16 +483,33 @@ __device__ __forceinline__ int advance(const E& e,const float* q,const float* v,
 {% endif %}
 {% if (tree_adjoint|default(false) or tree_box|default(false)) %}
     if(tape) {
+{% if not distributed %}
         if(!stable) {
             plan.restore(s,lane);
             hessian(s,e,lane{% if preload %},tiles{% endif %});
             solve<Layout<E>,false>(lane);
         }
+{% endif %}
         for(int j=lane;j<packed;j+=32) tape->h[j]=s.factor[j];
         tape->activeSet(s,e,lane);
         if(!lane) tape->step=s.parameters[n-6];
         __syncwarp();
     }
+{% endif %}
+{% if distributed %}
+    // The accepted residual and activity mask are dead. Reserve the
+    // prefix for the output and keep both previous inputs beyond it.
+    constexpr int resultWords=positionCount+2*n+2+roots;
+    static_assert(Layout<E>::capacity>=resultWords+n+positionCount+n);
+    __syncwarp();
+    auto* qcopy=s.residual+resultWords+n;
+    auto* vcopy=qcopy+positionCount;
+    #pragma unroll
+    for(int i=lane;i<positionCount;i+=32) qcopy[i]=q[i];
+    #pragma unroll
+    for(int i=lane;i<n;i+=32) vcopy[i]=v[i];
+    q=qcopy;v=vcopy;
+    __syncwarp();
 {% endif %}
     // Momentum is the RHS of the implicit system. Only the diagonal of
     // the joint submatrix differs from the free mass.
@@ -411,13 +522,27 @@ __device__ __forceinline__ int advance(const E& e,const float* q,const float* v,
     if(tape && !RootBlocks::save(tape->q,s.factor,lane)) return 1;
 {% endif %}
 {% if tree_box|default(false) %}
+{% if staged %}
+    plan.stageCorners(s,lane);
+{% endif %}
     bool freeValid=true;
     if(!lane) {
         float triangle[21];
         #pragma unroll
         for(int i=0;i<6;++i) {
             #pragma unroll
+{% if distributed and pair_inputs[1][0] - 6 >= 32 %}
+            for(int j=0;j<=i;++j) {
+                static_assert(treeDofs>=first && treeDofs+6==n);
+{% if staged %}
+                triangle[lower(i,j)]=Product::edge(s,treeDofs+i-first,treeDofs+j);
+{% else %}
+                triangle[lower(i,j)]=s.mass[tailCell(treeDofs+i-first,treeDofs+j)];
+{% endif %}
+            }
+{% else %}
             for(int j=0;j<=i;++j) triangle[lower(i,j)]=e.slot0[lower(treeDofs+i,treeDofs+j)];
+{% endif %}
         }
         const auto freeRate=checked<6,RMC_PYRAMID_LOADRATE,RMC_PYRAMID_LOADRATE_PREDICATES>(
             freeValid,q+treeDofs+4,v+treeDofs+3,triangle,s.momentum+treeDofs);

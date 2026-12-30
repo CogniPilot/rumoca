@@ -85,7 +85,7 @@ pub use codegen::{
 };
 pub use cuda_map_launch::{
     BucketOrder, CudaMapLaunch, CudaMapTiming, CudaPairLaunch, CudaPullback, CudaPullbackTiming,
-    MassProduct,
+    MassProduct, RecordSchedule,
 };
 pub use errors::CodegenError;
 pub use views::library_functions::render_library_functions;

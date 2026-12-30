@@ -1,0 +1,47 @@
+# Single warp per world with distributed recording. Calibrated on SM 86.
+[differentiation]
+mode = "auto"
+paired_tangents = true
+
+[cuda_maps]
+clamped_rsqrt = true
+min_points = 16
+inline_copy_bytes = 512
+scalarize_extent = 6
+warp_scratch_bytes = 4096
+
+[cuda_maps.pullback]
+separate_contacts = true
+parallel_directions = true
+coalesce_translations = true
+local_body_loads = true
+stage_branch = true
+max_span = 4
+include_split = true
+
+[cuda_maps.pair]
+fuse_update_fold = true
+group_box_contacts = true
+inline_calls = true
+jacobian_groups = 4
+record_schedule = "distributed"
+record_blocks_per_sm = 10
+jacobian_store_width = 4
+mass_product = "cached_panels"
+max_peeled_rows = 9
+min_blocks_per_sm = [12, 0]
+pivot_band = 8
+pivot_unroll = 2
+prefetch_pairs = true
+preload_triangle = true
+producer_pivots = [32, 2]
+queue_batches = 0
+singleton_panel = 22
+threads = [32, 32]
+triangle_rows = 3
+uniform_control = true
+workers_per_world = [32, 32]
+
+[cuda_maps.pair.order]
+buckets = 64
+width = 2

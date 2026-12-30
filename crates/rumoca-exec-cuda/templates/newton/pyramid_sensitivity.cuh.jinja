@@ -6,8 +6,9 @@
 {{ fail("A sensitivity interval uses one cooperative warp per system and step") }}
 {% endif %}
 {% set reverse_plan = typed_pure_calls.cuda_pullback %}
-{% macro interval_bounds(stage) -%}
-{% set minimum = pair_launch.min_blocks_per_sm[stage] -%}
+{% set relay_step = pair_launch.record_schedule|default("standard") != "standard" %}
+{% macro interval_bounds(stage, override=0) -%}
+{% set minimum = override if override else pair_launch.min_blocks_per_sm[stage] -%}
 __launch_bounds__(32{% if minimum %},{{ minimum }}{% endif %})
 {%- endmacro %}
 namespace rumoca_pyramid {
@@ -67,11 +68,11 @@ extern "C" __global__ void {{ interval_bounds(0) }}
     const int failed=__reduce_max_sync(mask,error);
     if(!threadIdx.x) status[blockIdx.x]=failed;
 }
-__device__ __forceinline__ void continueStep(Sample& next,const Sample& x,const Step& z,int lane) {
-    for(int i=lane;i<positionCount;i+=32) next.q[i]=z.next[i];
+__device__ __forceinline__ void continueStep(Sample& next,const Sample& x,const float* state,int lane) {
+    for(int i=lane;i<positionCount;i+=32) next.q[i]=state[i];
     for(int i=lane;i<n;i+=32) {
-        next.v[i]=z.velocity()[i];
-        next.warm[i]=z.acceleration()[i];
+        next.v[i]=state[positionCount+i];
+        next.warm[i]=state[positionCount+n+i];
     }
     if(lane<controlledDofs) next.u[lane]=x.u[lane];
     if(!lane) next.friction=x.friction;
@@ -87,7 +88,7 @@ extern "C" __global__ void {{ interval_bounds(1) }}
     finishStage(!error,status,2);
     if(!continuation || __any_sync(mask,error)) return;
     __syncwarp();
-    continueStep(continuation[blockIdx.x],x,z,threadIdx.x);
+    continueStep(continuation[blockIdx.x],x,z.next,threadIdx.x);
 }
 
 // The implicit derivative consumes the sign of the accepted residual
@@ -170,7 +171,7 @@ __device__ __forceinline__ SavedStep& checkpoint(SavedStep* const* slot,unsigned
 }
 // Write both triangles directly into the caller's residual. The regular
 // step retains its local tape for consumers of the full interval.
-extern "C" __global__ void {{ interval_bounds(1) }}
+extern "C" __global__ void {{ interval_bounds(1, pair_launch.record_blocks_per_sm|default(0)) }}
 {{ model_name }}_record(const Sample* inputs,RmcExchange* systems,Step* steps,int* status,
                        Sample* continuation,SavedStep* const* slot,unsigned tick) {
     const int w=blockIdx.x,lane=threadIdx.x&31;
@@ -179,14 +180,27 @@ extern "C" __global__ void {{ interval_bounds(1) }}
     auto& z=steps[w];
     auto& s=checkpoint(slot,tick);
     const auto& x=inputs[w];
+{% if relay_step %}
+    // advance consumes all active predicates before the first result
+    // store. Only publish a successful step after all lanes have joined.
+    auto* output=blockStorage<System>().residual;
+    const int error=advance(e,x.q,x.v,x.warm,output,output+stateWidth,&s);
+{% else %}
     const int error=advance(e,x.q,x.v,x.warm,z.next,z.advanced,&s);
+{% endif %}
     if(__any_sync(mask,error)) {
         if(!lane) status[w]=2;
         return;
     }
     __syncwarp();
-    if(continuation) continueStep(continuation[w],x,z,lane);
+{% if relay_step %}
+    if(continuation) continueStep(continuation[w],x,output,lane);
+    for(int j=lane;j<stateWidth;j+=32) z.next[j]=s.z.next[j]=output[j];
+    for(int j=lane;j<n;j+=32) z.advanced[j]=s.z.advanced[j]=output[stateWidth+j];
+{% else %}
+    if(continuation) continueStep(continuation[w],x,z.next,lane);
     for(int j=lane;j<stateWidth;j+=32) s.z.next[j]=z.next[j];
     for(int j=lane;j<n;j+=32) s.z.advanced[j]=z.advanced[j];
+{% endif %}
 }
 }

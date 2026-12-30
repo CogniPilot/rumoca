@@ -38,7 +38,7 @@ __device__ __forceinline__ bool prepare(Layout<E>& s,const E& e,int lane) {
             s.edges[g] = count;
             if constexpr(Layout<E>::compact) {
                 const auto bits=e.support[g];
-                if(g<32) s.support[g]=bits;
+                if(g<Layout<E>::keptSupport) s.support[g]=bits;
                 touched|=bits;
             } else {
                 unsigned long long bits=0;
