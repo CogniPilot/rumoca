@@ -247,6 +247,17 @@ struct QueuedFunction {
 pub(super) const QUEUE_ROUND: usize = 256;
 
 impl QueuedFunctions {
+    #[cfg(test)]
+    pub(super) fn body(&self, id: FuncId) -> &cranelift_codegen::ir::Function {
+        &self
+            .0
+            .iter()
+            .find(|item| item.function == id)
+            .unwrap()
+            .context
+            .func
+    }
+
     /// Queue `function`, built in `context`, which is left as `fresh`. Whether
     /// a round of queued functions is now due.
     pub(super) fn push(

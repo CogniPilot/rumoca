@@ -23,6 +23,11 @@ pub(super) struct OwnedJitModule {
 }
 
 impl OwnedJitModule {
+    #[cfg(test)]
+    pub(super) fn queued_body(&self, id: FuncId) -> &ir::Function {
+        self.queued.body(id)
+    }
+
     pub(super) fn new(module: JITModule) -> Self {
         Self {
             module: Some(module),
