@@ -120,13 +120,18 @@ impl<'d> Pool<'d> {
             .ok_or("interval buffer overflow")?;
         self.bytes(len)
     }
-    pub(crate) fn mapped_bytes(&mut self, len: std::num::NonZeroUsize) -> Result<Ptr> {
-        let owner = self.driver.mapped_bytes(len)?;
-        let ptr = owner.device_ptr();
-        self.mapped.push(owner);
-        Ok(ptr)
-    }
     pub(crate) fn bytes(&mut self, len: usize) -> Result<Ptr> {
+        self.allocate_bytes(len, false)
+    }
+
+    pub(crate) fn allocate_bytes(&mut self, len: usize, map_host: bool) -> Result<Ptr> {
+        if map_host {
+            let size = std::num::NonZeroUsize::new(len).ok_or("empty host mapping")?;
+            let owner = self.driver.mapped_bytes(size)?;
+            let ptr = owner.device_ptr();
+            self.mapped.push(owner);
+            return Ok(ptr);
+        }
         let ptr = self.driver.alloc_bytes(len)?;
         self.allocations.push(ptr);
         Ok(ptr)

@@ -151,6 +151,45 @@ fn add_record_layout(
     );
 }
 
+fn places(plan: &StructuralRecordFieldPlan) -> Vec<(DefId, usize)> {
+    plan.places
+        .iter()
+        .map(|place| (place.owner, place.ordinal))
+        .collect()
+}
+
+/// `record First Real q; extends S; end First;` keeps `p` after `q`.
+#[test]
+fn an_inherited_field_has_its_own_place_in_each_record() {
+    let (inherited, base, derived) = (DefId::new(30), DefId::new(31), DefId::new(32));
+    let field = |name: &str, def_id, dims: &[i64]| flat::RecordField {
+        name: name.to_string(),
+        def_id,
+        dims: dims.to_vec(),
+    };
+    let mut model = flat::Model::new();
+    add_record_layout(&mut model, base, "S", inherited, "p", &[]);
+    model.record_types.insert(
+        derived,
+        flat::RecordType {
+            name: "First".to_string(),
+            fields: vec![field("q", DefId::new(33), &[]), field("p", inherited, &[])],
+        },
+    );
+
+    let fields = declared_record_fields(&model).expect("each record has its own place");
+    let plan = &fields[&inherited];
+    assert_eq!(places(plan), [(base, 0), (derived, 1)]);
+    assert!(plan.has_place(0) && plan.has_place(1) && !plan.has_place(2));
+
+    // One declaration still has one shape.
+    model.record_types[&derived].fields[1] = field("p", inherited, &[3]);
+    assert!(matches!(
+        declared_record_fields(&model),
+        Err(ToDaeError::MissingSemanticIdentity { .. })
+    ));
+}
+
 #[test]
 fn inherited_field_projection_accepts_distinct_sibling_layouts() {
     let inherited = DefId::new(20);
@@ -197,9 +236,8 @@ fn inherited_field_projection_accepts_distinct_sibling_layouts() {
     let fields = declared_record_fields(&model).expect("shared inherited field is unambiguous");
     let marker = &fields[&inherited];
 
-    assert_eq!(marker.ordinal, 0);
     assert_eq!(marker.shape.as_ref(), [0]);
-    assert_eq!(marker.owners.as_ref(), [first_owner, second_owner]);
+    assert_eq!(places(marker), [(first_owner, 0), (second_owner, 0)]);
 }
 
 fn member_access(
@@ -784,9 +822,8 @@ fn function_specialization_reads_declared_shape_of_structural_record_field() {
     let plan = plans
         .structural(&field)
         .expect("the structural field occurrence has a retained certificate");
-    assert_eq!(plan.owners.as_ref(), [record, alias]);
+    assert_eq!(places(plan), [(record, 0), (alias, 0)]);
     assert_eq!(plan.field, samples);
-    assert_eq!(plan.ordinal, 0);
     let roles = HashMap::from([
         (VarName::new("a"), PlannedRole::Algebraic),
         (VarName::new("b"), PlannedRole::Algebraic),
@@ -911,7 +948,7 @@ fn function_local_record_reference_uses_structural_layout_without_model_instance
     let plan = plans
         .structural(&field)
         .expect("retained record layout proves the structural field");
-    assert_eq!(plan.owners.as_ref(), [record]);
+    assert_eq!(places(plan), [(record, 0)]);
     assert_eq!(plan.shape.as_ref(), [3]);
 }
 

@@ -37,8 +37,7 @@ fn selected_outer_branch_still_requires_a_defined_inner_condition() {
     let error = Compiler::new()
         .model("SelectedTail")
         .compile_str(&source, "SelectedTail.mo")
-        .err()
-        .expect("count is read on the selected path");
+        .expect_err("count is read on the selected path");
     super::undefined_source::assert_refusal(
         &error,
         &source,

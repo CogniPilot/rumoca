@@ -323,7 +323,7 @@ fn a_forked_fold_states_where_its_passes_leave_their_carries() {
         shape_views("FoldWorkers.Gather"),
         [serde_json::json!({
             "kind": "in_place_traces",
-            "cells": { "registers": [2, 10], "slots": [4], "arms": {}, "folds": {} },
+            "cells": { "registers": [2, 9], "slots": [4], "arms": {}, "folds": {} },
         })]
     );
     // The carry's load (1) and the conditional's result (4) hold its cells;

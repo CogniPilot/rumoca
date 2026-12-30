@@ -119,7 +119,8 @@ fn a_parameter_function_refresh_runs_once_per_tick_and_publishes_each_tick() {
 #[test]
 fn a_time_reading_refresh_keeps_every_event_refresh() {
     let work = tempdir().expect("time refresh work directory");
-    let root = packaged(super::PRE_AT_TICK_MODEL, "PreAtTick", work.path());
+    let model = super::pre_at_tick_model("sample(0.1, 0.1)");
+    let root = packaged(&model, "PreAtTick", work.path());
     let source = fs::read_to_string(root.join("sources/model.c")).unwrap();
     assert!(!source.contains("ME-NUM-011"));
     assert!(!source.contains("rmc_clocked_tick"));

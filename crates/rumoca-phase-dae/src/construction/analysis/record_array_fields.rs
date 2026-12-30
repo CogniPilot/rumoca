@@ -30,11 +30,26 @@ pub(in crate::construction) enum RecordArrayFieldPlan {
 /// lower and type-check before selecting the retained field ordinal.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::construction) struct StructuralRecordFieldPlan {
-    pub(in crate::construction) owners: Box<[rumoca_core::DefId]>,
+    places: Box<[RecordFieldPlace]>,
     pub(in crate::construction) field: rumoca_core::DefId,
-    pub(in crate::construction) ordinal: usize,
     pub(in crate::construction) name: VarName,
     shape: Box<[i64]>,
+}
+
+/// Where one record keeps the field. A record inherits a field at its extends
+/// clause (MLS §7.1), after the fields it declares before the clause, so the
+/// same declaration has its own place in each record that inherits it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct RecordFieldPlace {
+    owner: rumoca_core::DefId,
+    ordinal: usize,
+}
+
+impl StructuralRecordFieldPlan {
+    /// Whether some record that holds the field keeps it at `ordinal`.
+    pub(in crate::construction) fn has_place(&self, ordinal: usize) -> bool {
+        self.places.iter().any(|place| place.ordinal == ordinal)
+    }
 }
 
 /// Exact proof that a field-shaped Flat node names a function's sole result.
@@ -257,10 +272,13 @@ fn declared_record_fields(
     let mut fields = HashMap::new();
     for (owner, record) in &flat.record_types {
         for (ordinal, field) in record.fields.iter().enumerate() {
-            let plan = StructuralRecordFieldPlan {
-                owners: vec![*owner].into_boxed_slice(),
-                field: field.def_id,
+            let place = RecordFieldPlace {
+                owner: *owner,
                 ordinal,
+            };
+            let plan = StructuralRecordFieldPlan {
+                places: Box::new([place]),
+                field: field.def_id,
                 name: VarName::new(&field.name),
                 shape: field.dims.clone().into_boxed_slice(),
             };
@@ -269,14 +287,14 @@ fn declared_record_fields(
                     entry.insert(plan);
                 }
                 std::collections::hash_map::Entry::Occupied(mut entry)
-                    if same_structural_projection(entry.get(), &plan) =>
+                    if same_field(entry.get(), &plan) =>
                 {
-                    merge_structural_owner(entry.get_mut(), *owner);
+                    add_place(entry.get_mut(), place);
                 }
                 std::collections::hash_map::Entry::Occupied(_) => {
                     return Err(ToDaeError::MissingSemanticIdentity {
                         identity: format!(
-                            "record field declaration {} has one exact retained layout",
+                            "record field declaration {} has one exact retained name and shape",
                             field.def_id.index()
                         ),
                     });
@@ -287,24 +305,15 @@ fn declared_record_fields(
     Ok(fields)
 }
 
-fn merge_structural_owner(plan: &mut StructuralRecordFieldPlan, owner: rumoca_core::DefId) {
-    if plan.owners.contains(&owner) {
-        return;
-    }
-    let mut owners = plan.owners.to_vec();
-    owners.push(owner);
-    owners.sort_by_key(|owner| owner.index());
-    plan.owners = owners.into_boxed_slice();
+fn add_place(plan: &mut StructuralRecordFieldPlan, place: RecordFieldPlace) {
+    let mut places = plan.places.to_vec();
+    places.push(place);
+    places.sort_by_key(|place| (place.owner.index(), place.ordinal));
+    plan.places = places.into_boxed_slice();
 }
 
-fn same_structural_projection(
-    lhs: &StructuralRecordFieldPlan,
-    rhs: &StructuralRecordFieldPlan,
-) -> bool {
-    lhs.field == rhs.field
-        && lhs.ordinal == rhs.ordinal
-        && lhs.name == rhs.name
-        && lhs.shape == rhs.shape
+fn same_field(lhs: &StructuralRecordFieldPlan, rhs: &StructuralRecordFieldPlan) -> bool {
+    lhs.field == rhs.field && lhs.name == rhs.name && lhs.shape == rhs.shape
 }
 
 fn collect_plans(

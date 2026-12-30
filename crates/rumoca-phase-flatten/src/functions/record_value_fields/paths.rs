@@ -472,6 +472,7 @@ fn land<'tree, 'path>(
 pub(super) struct WholeWriteExpander<'record> {
     pub(super) record: &'record SplitRecord,
     pub(super) function_name: &'record str,
+    pub(super) constructor_fields: &'record ConstructorFields,
     pub(super) aggregate_values: &'record HashSet<String>,
     /// Split nodes whose record-valued local holds a whole value, in first
     /// use order.
@@ -677,14 +678,13 @@ impl<'record> WholeWriteExpander<'record> {
             .map(|field| field.param.clone())
             .collect::<Vec<_>>();
         let mut values = Vec::with_capacity(params.len());
-        expand_record_arg(
-            self.function_name,
-            value,
-            &params,
-            None,
-            Some(self.aggregate_values),
-            &mut values,
-        )?;
+        let scope = RecordArgScope {
+            function_name: self.function_name,
+            constructors: self.constructor_fields,
+            local_record_params: None,
+            aggregate_record_values: Some(self.aggregate_values),
+        };
+        expand_record_arg(&scope, value, &params, &mut values)?;
         Ok(fields
             .iter()
             .zip(values)

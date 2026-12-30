@@ -165,7 +165,7 @@ impl Replay {
         }
         eprintln!("Mapped replay requires {bytes} host bytes with budget {budget}");
 
-        pool.mapped_bytes(bytes)
+        pool.allocate_bytes(bytes.get(), mapped)
     }
 
     fn begin_kernel(self) -> &'static str {

@@ -116,8 +116,8 @@ fn constructor_inputs_match(
 
 /// One step of the walk a record constructor's inputs come from.
 enum ConstructorInputStep<'c> {
-    /// A component of a record visited, in order; a later step with the same
-    /// name (a redeclaration) replaces it in place.
+    /// A component of a record visited, in order; [`PlacedInputs`] says where
+    /// one whose name is already placed goes.
     Component(&'c str, &'c ast::Component),
     /// An extended record has been walked; its extends clause's value
     /// modifications apply now.
@@ -125,9 +125,10 @@ enum ConstructorInputStep<'c> {
 }
 
 /// The walk a record constructor's inputs are laid out by (MLS 3.7 §12.6):
-/// each extended record's first, then the record's own components. The
-/// constructor signature and the binding of positional constructor arguments
-/// both take their order from this one walk.
+/// the record's own components in declaration order, each extended record's
+/// at the place of its extends clause (§7.1). The constructor signature and
+/// the binding of positional constructor arguments both take their order from
+/// this one walk.
 fn walk_constructor_inputs<'c, 't: 'c, E>(
     class_index: &ast::ClassDefIndex<'t>,
     class_def: &'c ast::ClassDef,
@@ -137,38 +138,95 @@ fn walk_constructor_inputs<'c, 't: 'c, E>(
     if !visited.insert(class_def as *const ast::ClassDef as usize) {
         return Ok(());
     }
+    let mut own = class_def.components.iter().peekable();
     for ext in &class_def.extends {
+        let stands_before =
+            |component: &ast::Component| component.name_token.location.start < ext.location.start;
+        while let Some((name, component)) = own.next_if(|(_, own)| stands_before(own)) {
+            step(ConstructorInputStep::Component(name.as_str(), component))?;
+        }
         if let Some(base) = constructor_base_class(class_index, ext) {
             walk_constructor_inputs(class_index, base, visited, step)?;
             step(ConstructorInputStep::ExtendsWalked(ext))?;
         }
     }
-    for (name, component) in &class_def.components {
+    for (name, component) in own {
         step(ConstructorInputStep::Component(name.as_str(), component))?;
     }
     Ok(())
 }
 
+/// The inputs a constructor walk has placed so far. Both lists the walk
+/// fills, the signature's inputs and the components positional arguments
+/// bind to, place a name met again by this one rule:
+/// - a `redeclare` element stands where it is written, as Instantiate places
+///   the component itself (MLS 3.7 §7.3 names no place), so it moves an
+///   input already there to its own place;
+/// - a `redeclare` element already placed keeps its place and declaration
+///   when the element it replaces is met later, at an extends clause written
+///   after it;
+/// - any other element met again replaces the input in place (§5.6.1.4).
+struct PlacedInputs<T> {
+    placed: Vec<PlacedInput<T>>,
+}
+
+struct PlacedInput<T> {
+    name: String,
+    redeclared: bool,
+    value: T,
+}
+
+impl<T> PlacedInputs<T> {
+    fn new() -> Self {
+        Self { placed: Vec::new() }
+    }
+
+    fn place(&mut self, name: &str, redeclared: bool, value: T) {
+        let input = PlacedInput {
+            name: name.to_string(),
+            redeclared,
+            value,
+        };
+        match self.placed.iter().position(|placed| placed.name == name) {
+            None => self.placed.push(input),
+            Some(known) if redeclared => {
+                self.placed.remove(known);
+                self.placed.push(input);
+            }
+            Some(known) if self.placed[known].redeclared => {}
+            Some(known) => self.placed[known] = input,
+        }
+    }
+
+    fn get_mut(&mut self, name: &str) -> Option<&mut T> {
+        self.placed
+            .iter_mut()
+            .find(|placed| placed.name == name)
+            .map(|placed| &mut placed.value)
+    }
+
+    fn into_values(self) -> impl Iterator<Item = T> {
+        self.placed.into_iter().map(|placed| placed.value)
+    }
+}
+
 /// The record's components in the order of its constructor's inputs
-/// ([`walk_constructor_inputs`]), a redeclared component keeping its first
-/// position. A positional constructor call binds its arguments in this order.
+/// ([`walk_constructor_inputs`], placed by [`PlacedInputs`]). A positional
+/// constructor call binds its arguments in this order.
 pub(crate) fn record_constructor_input_components<'tree>(
     class_index: &ast::ClassDefIndex<'tree>,
     class_def: &'tree ast::ClassDef,
 ) -> Vec<(&'tree str, &'tree ast::Component)> {
-    let mut inputs: Vec<(&str, &ast::Component)> = Vec::new();
+    let mut inputs = PlacedInputs::new();
     let walked =
         walk_constructor_inputs(class_index, class_def, &mut HashSet::new(), &mut |step| {
             if let ConstructorInputStep::Component(name, component) = step {
-                match inputs.iter_mut().find(|(known, _)| *known == name) {
-                    Some(input) => input.1 = component,
-                    None => inputs.push((name, component)),
-                }
+                inputs.place(name, component.is_redeclare, (name, component));
             }
             Ok::<(), std::convert::Infallible>(())
         });
     match walked {
-        Ok(()) => inputs,
+        Ok(()) => inputs.into_values().collect(),
         Err(never) => match never {},
     }
 }
@@ -187,8 +245,7 @@ fn collect_constructor_params(
     class_index: &ast::ClassDefIndex<'_>,
     class_def: &ast::ClassDef,
     visited_classes: &mut HashSet<usize>,
-    params: &mut Vec<rumoca_core::FunctionParam>,
-    param_index: &mut HashMap<String, usize>,
+    params: &mut PlacedInputs<rumoca_core::FunctionParam>,
     source_map: &rumoca_core::SourceMap,
     expressions: FunctionExpressionContext<'_>,
 ) -> Result<(), FlattenError> {
@@ -198,7 +255,7 @@ fn collect_constructor_params(
         visited_classes,
         &mut |step| match step {
             ConstructorInputStep::ExtendsWalked(ext) => {
-                apply_extends_modification_defaults(ext, params, param_index, expressions)
+                apply_extends_modification_defaults(ext, params, expressions)
             }
             ConstructorInputStep::Component(comp_name, component) => {
                 let param = convert_component_to_param(
@@ -210,12 +267,7 @@ fn collect_constructor_params(
                     &qualify::ImportMap::default(),
                     &HashSet::new(),
                 )?;
-                if let Some(index) = param_index.get(comp_name).copied() {
-                    params[index] = param;
-                } else {
-                    param_index.insert(comp_name.to_string(), params.len());
-                    params.push(param);
-                }
+                params.place(comp_name, component.is_redeclare, param);
                 Ok(())
             }
         },
@@ -228,8 +280,7 @@ fn collect_constructor_params(
 /// `nc = 5` and that `a`, not `Coeff`'s own defaults.
 fn apply_extends_modification_defaults(
     ext: &ast::Extend,
-    params: &mut [rumoca_core::FunctionParam],
-    param_index: &HashMap<String, usize>,
+    params: &mut PlacedInputs<rumoca_core::FunctionParam>,
     expressions: FunctionExpressionContext<'_>,
 ) -> Result<(), FlattenError> {
     for modification in ext.modifications.iter().filter(|m| !m.redeclare) {
@@ -239,7 +290,7 @@ fn apply_extends_modification_defaults(
         let [part] = target.parts.as_slice() else {
             continue;
         };
-        let Some(&index) = param_index.get(part.ident.text.as_ref()) else {
+        let Some(param) = params.get_mut(part.ident.text.as_ref()) else {
             continue;
         };
         if matches!(value.as_ref(), ast::Expression::Empty { .. }) {
@@ -247,7 +298,7 @@ fn apply_extends_modification_defaults(
         }
         let qualified =
             qualify_function_expr(value, &qualify::ImportMap::default(), &HashSet::new());
-        params[index].default = Some(ast_lower::expression_from_ast_with_intrinsics(
+        param.default = Some(ast_lower::expression_from_ast_with_intrinsics(
             &qualified,
             expressions.predefined_intrinsics,
         )?);
@@ -265,15 +316,13 @@ pub(super) fn convert_constructor_signature(
     type_catalog: FunctionTypeCatalog<'_>,
 ) -> Result<rumoca_core::Function, FlattenError> {
     let span = required_location_span(source_map, &class_def.location, "constructor signature")?;
-    let mut params = Vec::new();
-    let mut param_index = HashMap::new();
+    let mut params = PlacedInputs::new();
     let mut visited_classes = HashSet::new();
     collect_constructor_params(
         class_index,
         class_def,
         &mut visited_classes,
         &mut params,
-        &mut param_index,
         source_map,
         FunctionExpressionContext {
             predefined_intrinsics,
@@ -284,7 +333,7 @@ pub(super) fn convert_constructor_signature(
     let mut func = rumoca_core::Function::new(qualified_name, span);
     func.def_id = class_def.def_id;
     func.is_constructor = true;
-    for param in params {
+    for param in params.into_values() {
         func.add_input(param);
     }
     normalize_function_local_references(&mut func);

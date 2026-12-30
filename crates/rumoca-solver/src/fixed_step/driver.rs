@@ -64,7 +64,7 @@ impl Default for FixedStepConfig {
 }
 
 /// How one fixed step advances the states.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum FixedStepScheme {
     /// Every state from the stages of the explicit method the order selects.
     #[default]

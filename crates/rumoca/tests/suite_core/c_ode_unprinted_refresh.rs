@@ -251,8 +251,12 @@ fn a_lane_derivative_of_a_model_with_only_states_reads_its_slots_in_place() {
 /// Clang rejects an unused `static inline` helper in a C unit under
 /// `-Werror=unused-function`, and every compiler rejects a call without a
 /// definition, so a unit defines a Real extremum helper exactly when it calls
-/// it, whichever route prints the call: a scalar row, a kernel row, or a
-/// typed body. `pick` takes an Integer minimum, which needs no helper.
+/// it, whichever route prints the call: a scalar row, a kernel row, a typed
+/// body, or a step kernel. In a c-ode unit the model decides which helpers
+/// are called; `pick` takes an Integer minimum, which needs no helper. An FMI
+/// unit also prints the step kernels its interface calls (`DoStep` checks its
+/// communication point with a Real maximum), so there only the rule itself is
+/// checked, in every file.
 #[test]
 fn a_unit_defines_exactly_the_real_extremum_helpers_it_calls() {
     for (model, minimum, maximum) in [
@@ -266,15 +270,30 @@ fn a_unit_defines_exactly_the_real_extremum_helpers_it_calls() {
         for target in ["c-ode", "fmi2", "fmi3"] {
             let files = render_for(target, &format!("UnprintedRefresh.{model}"))
                 .unwrap_or_else(|error| panic!("{target} {model}: {error}"));
-            for (helper, called) in [("rumoca_real_min(", minimum), ("rumoca_real_max(", maximum)] {
-                let calling = files
-                    .iter()
-                    .filter(|file| calls_what_it_defines(file, helper));
-                assert_eq!(calling.count() > 0, called, "{target} {model}: {helper}");
-            }
+            check_helpers(target, model, &files, minimum, maximum);
             if target != "fmi2" {
                 compile_units(target, model, &files);
             }
+        }
+    }
+}
+
+/// Hold every file of `files` to the helper rule, and a c-ode unit also to
+/// the helpers its model calls.
+fn check_helpers(
+    target: &str,
+    model: &str,
+    files: &[RenderedTargetFile],
+    minimum: bool,
+    maximum: bool,
+) {
+    for (helper, called) in [("rumoca_real_min(", minimum), ("rumoca_real_max(", maximum)] {
+        let calling = files
+            .iter()
+            .filter(|file| calls_what_it_defines(file, helper))
+            .count();
+        if target == "c-ode" {
+            assert_eq!(calling > 0, called, "{target} {model}: {helper}");
         }
     }
 }

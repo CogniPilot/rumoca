@@ -39,6 +39,10 @@ pub use report_payload::{
     SimulationRequestSummary, SimulationRunMetrics, build_simulation_metrics_value,
     build_simulation_payload, projection_fallbacks_value,
 };
+/// The elementary Real functions, for the kernels generated into this crate. A
+/// numerical driver may not name the compiler core.
+#[cfg(not(kani))]
+pub(crate) use rumoca_core::real_math;
 #[cfg(not(kani))]
 pub use runtime::eval_at::{EvalAtReport, EvalAtSlot};
 #[cfg(not(kani))]

@@ -40,7 +40,9 @@
 mod paths;
 
 use super::*;
-use crate::function_lowering::{expand_record_arg, record_field_column_param};
+use crate::function_lowering::{
+    ConstructorFields, RecordArgScope, expand_record_arg, record_field_column_param,
+};
 use paths::{BodyPaths, SplitRewriter, WholeWriteExpander, expand_array_copies};
 use rumoca_core::{ComponentRefPart, ComponentReference, Expression, Span, Statement};
 
@@ -53,6 +55,7 @@ pub(crate) fn split_branch_assigned_records(flat: &mut flat::Model) -> Result<()
         .filter(|function| function.is_constructor)
         .cloned()
         .collect::<Vec<_>>();
+    let constructor_fields = ConstructorFields::collect(&constructors);
     for function in flat.functions.values_mut() {
         if function.is_constructor || function.external.is_some() {
             continue;
@@ -69,7 +72,7 @@ pub(crate) fn split_branch_assigned_records(flat: &mut flat::Model) -> Result<()
             else {
                 break;
             };
-            split_record(function, &record)?;
+            split_record(function, &record, &constructor_fields)?;
         }
     }
     Ok(())
@@ -502,6 +505,7 @@ fn collect_nodes<'tree>(fields: &'tree [SplitField], visit: &mut impl FnMut(&'tr
 fn split_record(
     function: &mut rumoca_core::Function,
     record: &SplitRecord,
+    constructor_fields: &ConstructorFields,
 ) -> Result<(), FlattenError> {
     let aggregate_values = function
         .outputs
@@ -513,6 +517,7 @@ fn split_record(
     let mut expander = WholeWriteExpander {
         record,
         function_name: function.name.as_str(),
+        constructor_fields,
         aggregate_values: &aggregate_values,
         value_locals: Vec::new(),
         root_held: false,

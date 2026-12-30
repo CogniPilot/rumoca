@@ -86,7 +86,7 @@ Try a gravity-compensated mass approaching a floor at 1 m/s from a gap of
 4 mm. A spring and damper push the mass upward from touchdown until the
 compressive force reaches zero. The observation time stays at 20 ms.
 
-```sh
+```bash
 rumoca sim examples/models/ContactSensitivity.mo --source-root modelica \
   --model ContactSensitivity.Comparison --output contact.csv
 ```

@@ -57,7 +57,7 @@ pub(super) fn projection(compiler: &mut Session) -> String {
 pub(super) fn declarations(model: &solve::SolveModel) -> BTreeMap<String, Fields> {
     let mut records = BTreeMap::new();
     for (path, slot) in model.problem.layout.scalar_bindings() {
-        let Some((name, field)) = path.split_once('.') else {
+        let Some((name, field)) = rumoca_core::split_first_top_level(&path) else {
             continue;
         };
         let value = match slot {
