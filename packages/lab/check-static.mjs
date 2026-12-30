@@ -311,7 +311,8 @@ try {
     await page.waitForFunction('(' + clock + ')() > ' + before, null, {timeout: 120000, polling: 250});
     assert.deepEqual(failures, [], 'every request of the basin start is answered');
     assert.deepEqual([...loaded].filter(path => !path.startsWith(prefix)), [], 'nothing is requested from outside the prefix');
-    for (const file of ['fmi3/OnrTumblehome.wasm', 'fmi3/OnrtWake.wasm', 'assets/onrt/geometry.bin', 'assets/onrt/Case3.12-000_EFD.dat']) {
+    assert.deepEqual([...loaded].filter(path => /_EFD\.dat$/i.test(path)), [], 'the basin requests no measured trial record');
+    for (const file of ['fmi3/OnrTumblehome.wasm', 'fmi3/OnrtWake.wasm', 'assets/onrt/geometry.bin']) {
       assert.ok(loaded.has(prefix + 'sim/' + file), 'the basin loads ' + file);
     }
     assert.equal(await page.locator('a[href*="onrt-propeller"]').count(), 0, 'the basin page offers no page that is not published');

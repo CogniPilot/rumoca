@@ -5,19 +5,17 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
+import { withheldNames as NAMES } from '../../packages/lab/withheld-data.mjs';
+import { published } from '../../packages/lab/site.mjs';
 
 // Data from the ONR Tumblehome workshop downloads (IIHR's measured records and open-water curves,
 // the hull IGES and the W2025 propeller CAD) is not redistributed: those downloads state no terms
-// of reuse. This row refuses it anywhere in docs/ or modelica/, by file name, by the text that
-// carried it, and by the bytes of every file removed for it.
+// of reuse. This row refuses it anywhere in docs/, modelica/ or packages/, by file name, by the text that
+// carried it, and by the bytes of every file removed for it. The same names are refused in
+// packages/ and in the published site, whatever supplies its files (packages/lab/withheld-data.mjs).
 
 const repo = fileURLToPath(new URL('../../', import.meta.url));
 
-// The workshop files themselves, under any folder.
-const NAMES = [
-  /_EFD\.dat$/i, /open[_-]?water[^/]*\.(dat|json|csv|txt)$/i, /propeller_IIHR/i, /onrt_wo?_gap/i,
-  /\.(igs|iges)$/i, /(onrt|w2025|tumblehome)[^/]*\.(stl|obj|ply|glb|gltf)$/i,
-];
 
 // Text that marked the data inside a file: the open-water file's name, the plant's provenance
 // comments, and the IIHR values at J = 0.8 and J = 0.1 as they were transcribed.
@@ -56,11 +54,11 @@ export function withheld(files, removed = REMOVED) {
 }
 
 // Every tracked regular file (mode 100644 or 100755): submodules and links carry no bytes here.
-const tracked = () => execFileSync('git', ['ls-files', '-s', '-z', '--', 'docs', 'modelica'], { cwd: repo, encoding: 'utf8' })
+const tracked = () => execFileSync('git', ['ls-files', '-s', '-z', '--', 'docs', 'modelica', 'packages'], { cwd: repo, encoding: 'utf8' })
   .split('\0').filter(line => /^1006[0-9]{2} /.test(line)).map(line => line.slice(line.indexOf('\t') + 1))
   .map(path => ({ path, bytes: readFileSync(join(repo, path)) }));
 
-test('no workshop data is in docs/ or modelica/', () => {
+test('no workshop data is in docs/, modelica/ or packages/', () => {
   assert.deepEqual(withheld(tracked()), []);
 });
 
@@ -80,4 +78,14 @@ test('the row refuses each kind of withheld data', () => {
   assert.deepEqual(withheld([file('docs/x/renamed.png', 'blade render')], new Map([[sha, 'render']])), ['docs/x/renamed.png: the removed render']);
   assert.equal(REMOVED.size, 10);
   assert.deepEqual(withheld([file('docs/x/fine.md', 'The ONR Tumblehome, L = 3.147 m (Wang et al., 2016).')]), []);
+});
+
+test('the published site refuses every workshop file name, whatever folder supplies it', () => {
+  const paths = [
+    'assets/onrt/Case3.12-000_EFD.dat', 'assets/onrt/ONRT_1.1-2_EFD.dat', 'assets/onrt/open-water.json',
+    'assets/x/Open_Water_EFD.dat', 'assets/x/propeller_IIHR.csv', 'assets/x/onrt_wo_gap.igs',
+    'assets/x/hull.iges', 'assets/x/onrt-port-blade.stl', 'assets/x/tumblehome.glb',
+  ];
+  for (const path of paths) assert.ok(NAMES.some(name => name.test(path)), path + ' is not a workshop name');
+  assert.deepEqual(paths.filter(published), []);
 });

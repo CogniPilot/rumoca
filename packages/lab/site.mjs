@@ -14,6 +14,7 @@ import hosts from './viewer/world-hosts.json' with {type:'json'};
 import provenance from './viewer-provenance.json' with {type:'json'};
 import audioIndex from '../../modelica/packs/RumPakStd/Resources/Audio/index.json' with {type:'json'};
 import {movingCompany} from './moving-company.mjs';
+import {withheldPath} from './withheld-data.mjs';
 import {modelMetadata} from '../../infra/modelica_models/model-metadata.mjs';
 
 // What /sim is made of. The development server answers requests from this
@@ -49,8 +50,10 @@ const replacedMusic = new Set(libraryMusic.map(file=>'assets/audio/'+file.slice(
 
 // The model basin's page loads these files of assets/onrt/. The rest of that
 // folder is the recorded flow fields of the basin's propeller page, 118 MB,
-// which /sim leaves out to keep room under the site's budget (site-size.mjs).
-const basinAsset = /^assets\/onrt\/(materials\/|geometry\.bin$|parts\.json$|wake\.json$|rumoca-logo-color\.svg$|(Case3\.12-000|ONRT_1\.1-2)_EFD\.dat$)/;
+// which /sim leaves out to keep room under the site's budget (site-size.mjs),
+// and the basin's measured trial records (*_EFD.dat), which are not
+// redistributed (.github/scripts/withheld-data.test.mjs).
+const basinAsset = /^assets\/onrt\/(materials\/|geometry\.bin$|parts\.json$|wake\.json$|rumoca-logo-color\.svg$)/;
 
 // A sound the library publishes too, which a module of the viewer loads from
 // the library. /sim does not publish the checkout's copy.
@@ -64,8 +67,9 @@ export const librarySounds = Object.freeze([
 
 // Not published: the basin's propeller page and the wind tunnel, with their
 // data, the recordings and sounds the library publishes, any hidden file, and
-// the notices of the 0.10.4 compiler distribution, which /sim does not ship.
-const unpublished = [path => Object.hasOwn(provenance.contactData, path) || path === 'bathymetry.js',
+// the notices of the 0.10.4 compiler distribution, which /sim does not ship,
+// and any workshop file that is not redistributed (withheld-data.mjs).
+const unpublished = [withheldPath, path => Object.hasOwn(provenance.contactData, path) || path === 'bathymetry.js',
   /^(?:wreck-cabin-route|wreck-current|wreck-fish|piccard-flood)\.mjs$/,
   /(^|\/)\./, path => path.startsWith('assets/onrt/') && !basinAsset.test(path), /^assets\/yru-tunnel\//,
   // Ocean's pinned checkout also carries per-model loaders. The shared FMI

@@ -11,8 +11,8 @@ aside>details>summary{padding:8px 10px;min-height:36px;font-size:14px;font-weigh
 aside>details[open]>summary{border-bottom:1px solid #9ad7d530}
 .pane-body{padding:8px 10px}.pane-body>:first-child{margin-top:0}.pane-body>:last-child{margin-bottom:0}
 .run-bar{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin:.65rem 0}.run-bar label{margin:0}
-#readout{font-variant-numeric:tabular-nums}#gauge svg{display:block;width:100%;background:#0b222b}
-#measuredValue{color:#66deea}#computedValue{color:#ffbd77}.wave-values{display:flex;flex-wrap:wrap;gap:0 12px}
+#readout{font-variant-numeric:tabular-nums}
+.wave-values{display:flex;flex-wrap:wrap;gap:0 12px}
 .flow-link{display:flex;align-items:center;justify-content:space-between;min-height:44px;padding:.5rem .75rem;margin:.4rem 0 .6rem;border-radius:5px;background:#a4e4d7;color:#102e36;font-weight:650;text-decoration:none}
 .flow-link:hover{background:#c4f2e9}.flow-link:active{background:#84d1c2}
 .flow-link:focus-visible,summary:focus-visible,button:focus-visible,select:focus-visible{outline:2px solid #ffca7f;outline-offset:2px}
@@ -24,7 +24,7 @@ aside>details[open]>summary{border-bottom:1px solid #9ad7d530}
 <div id="crtOverlay" aria-hidden="true" hidden></div>
 <aside aria-label="Basin controls"><div class="basin-heading"><h1>ONR Tumblehome</h1><div role="group" aria-label="Audio shortcuts"><button id="sound" type="button" aria-label="Mute audio" title="Mute audio" aria-pressed="false"><span aria-hidden="true">🔊</span></button> <button id="hudMusic" type="button" aria-label="Radio" aria-controls="musicRadio" aria-expanded="false" title="Open radio"><span aria-hidden="true">♫</span></button></div><a href="./?menu=1" aria-label="Return to the Rumoca Lab main menu">Main menu</a></div>
 <div id="readout" aria-live="off">Loading vessel and wave solver…</div>
-<div class="run-bar"><label>Run <select id="mode"><option value="drive">Free running</option><option value="tow">Straight tow</option><option value="turn">IIHR 35° port turn</option><option value="iihr" selected>IIHR head-seas replay</option></select></label> <button id="reset">Reset run</button></div>
+<div class="run-bar"><label>Run <select id="mode"><option value="drive" selected>Free running</option><option value="tow">Straight tow</option><option value="turn">IIHR 35° port turn</option></select></label> <button id="reset">Reset run</button></div>
 <div class="row"><a href="./?menu=1&amp;training=onrt" target="_blank" rel="noopener">Model training</a></div>
 <details id="manual"><summary>Helm and experiment</summary>
 <div class="pane-body">
@@ -44,18 +44,6 @@ aside>details[open]>summary{border-bottom:1px solid #9ad7d530}
 <label>Ramp (cycles) <input id="ramp" type="number" min=".25" max="4" step=".25" value="2"></label>
 <div class="row"><button id="generate" disabled>Send wave train</button><button id="stopTrain" disabled>Ramp down</button></div>
 <small id="generatorStatus"></small>
-</div></details>
-<details id="comparison" hidden><summary>Head-seas comparison</summary>
-<div class="pane-body">
-<small style="color:#6cf3ff">Cyan ghost · IIHR measurement</small><small> / Solid hull · simulation</small>
-<label>Ghost position <select id="ghostOffset"><option value="0.85">Alongside (+0.85 m north)</option><option value="0">Measured coordinates</option></select></label>
-<div id="difference"><span id="trackGap"></span><span id="heaveGap"></span></div><small id="rpmHistory"></small>
-<section id="gauge" aria-label="Bow wave comparison">
-<h4 style="margin:.65em 0 .25em">Bow water elevation</h4>
-<small class="wave-values"><span id="measuredValue"></span><span id="computedValue"></span></small>
-<svg viewBox="0 0 300 80" role="img" aria-label="Measured and simulated bow water elevation against time"><path d="M0 40H300" stroke="#55737e"/><polyline id="gaugeTrace" fill="none" stroke="#66deea"/><polyline id="simTrace" fill="none" stroke="#ffbd77" stroke-dasharray="4 2"/><line id="gaugeCursor" y1="0" y2="80" stroke="white"/></svg>
-<small id="gaugeRange"></small><br><small id="gaugeError"></small><p><small>The virtual gauge follows the bow, 100 mm to starboard of the forward perpendicular. Iowa specifies that position through release.</small></p></section>
-<div class="row"><a href="https://t2015.nmri.go.jp/Instructions_ONRT/Case_3.12/Case3.12-000.zip">IIHR Case 3.12 data</a> · <a href="https://w2025.nl/download/onrt-sample-files/">W2025 shafts</a></div>
 </div></details>
 <details id="turnPanel" hidden><summary>Turning comparison</summary>
 <div class="pane-body">
