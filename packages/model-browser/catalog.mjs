@@ -1,4 +1,4 @@
-import {mountTraining} from './training.mjs';
+import {discover,mountTraining} from './training.mjs';
 import {discoverable, displayTags} from './gui-launcher.mjs';
 import {browserWidgets as gui, browserChoices} from './gui-browser.mjs';
 import {buildConfiguration,groupNames,typeOf} from './configure.mjs';
@@ -9,10 +9,11 @@ const dialog = document.querySelector('dialog');
 const element = (tag,text='',className='') => Object.assign(document.createElement(tag),{textContent:text,className});
 const address = new URL(location.href);
 const inSim = address.searchParams.get('sim')==='1';
-const tabs = Object.values(gui).filter(w=>w.role==='tab');
+const training = document.body.hasAttribute('data-training-catalog');
+const tabs = Object.values(gui).filter(w=>w.role==='tab'&&(!training||w.choiceSource==='Entities'));
 const rows = Object.values(gui).sort((a,b)=>a.row-b.row);
 const controls = {};
-let items = [], tab, category='', config;
+let items = [], tab, category='', config, tasks=[];
 function thumbnail(item) {
   const thumb=element('span','','thumb');
   thumb.classList.toggle('landscape',item.kind==='Worlds');
@@ -129,7 +130,12 @@ function card(item) {
   const state=config?.capability(item);
   const line=element('span','','card-type');
   line.append(element('span',displayTags(item).join(' · ' )||item.kind,'type'));
-  if (state) line.append(element('span',gui[state].label,'capability '+state));
+  const offered=tasks.filter(t=>t.model===item.model);
+  if(offered.length){
+    const installed=offered.filter(t=>t.available).length;
+    const tag=installed?installed+(installed===1?' task':' tasks'):'Setup needed';
+    line.append(element('span',tag,installed?'capability active':'capability'));
+  } else if (state) line.append(element('span',gui[state].label,'capability '+state));
   copy.append(line,element('strong',item.name));
   if (item.description && item.description!==item.name) copy.append(element('span',item.description,'description'));
   if (item.thumbnail) button.append(thumbnail(item));
@@ -232,18 +238,19 @@ function selectTab() {
 }
 
 async function init() {
-  document.title=$('browserTitle').textContent=inSim?gui.launch.label:gui.title.label+' · Rumoca';
+  document.title=$('browserTitle').textContent=training?'Rumoca Lab · Training':inSim?gui.launch.label:gui.title.label+' · Rumoca';
   $('closeDetails').textContent=gui.closeDetails.label;
   $('closeDetails').setAttribute('aria-label',gui.details.activeLabel);
   $('browser').querySelector('section').setAttribute('aria-label',gui.cards.label);
   const response=await fetch('./catalog.json');
   if (!response.ok) throw Error('The catalog could not be loaded.');
   items=(await response.json()).filter(discoverable);
+  if(training) tasks=await discover();
   const core=await fetch('./documentation/catalog.json');
   if (core.ok) items.push(...await core.json());
   filters();
   if (inSim) controls.sort.value='recommended';
-  try {
+  if(!training)try {
     const sim=await import('../sim/launch-catalog.mjs');
     config=buildConfiguration(sim,await sim.loadPlacements(items),address);
     config.shortcuts($('shortcuts'));

@@ -130,3 +130,29 @@ fn recomputation_requires_product_storage_and_a_single_source_of_launch_settings
     let words: Vec<_> = cmd.get_args().collect();
     assert!(words.windows(2).any(|w| w == ["--recompute-mask", "33"]));
 }
+
+#[test]
+fn interactive_runs_can_apply_the_study_launch() {
+    let args = parse("--study-schedule --preview-worlds 128 --probe-updates 7").unwrap();
+    let mut cmd = Command::new("cargo");
+    configure_execution(&args, &mut cmd).unwrap();
+    assert_eq!(
+        cmd.get_args().collect::<Vec<_>>(),
+        [
+            "--task-worlds-per-block",
+            "32",
+            "--checkpoint-span",
+            "0",
+            "--cache-products",
+            "--checked-input-slice"
+        ]
+    );
+    for conflict in [
+        "--checkpoint-span 1",
+        "--execution-plan plan.toml",
+        "--cache-products",
+        "--serial-sampling",
+    ] {
+        assert!(parse(&format!("--study-schedule {conflict}")).is_err());
+    }
+}

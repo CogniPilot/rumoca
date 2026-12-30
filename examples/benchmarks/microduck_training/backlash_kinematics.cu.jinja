@@ -1,0 +1,188 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CogniPilot Foundation.
+// Schedule for the body operators in BacklashKinematics.mo. Only the validated
+// Velocity2 rough topology reaches these kernels. The three movable branches
+// evaluate a common free joint locally, with a single publisher for its rows.
+
+namespace backlash {
+using walking::apply;
+
+template<int N>
+__device__ inline void copy(float* destination, const float* source) {
+    for (int i=0; i<N; ++i) destination[i]=source[i];
+}
+
+extern "C" __global__ void BacklashFrames(
+    const int* start, const int* branches, const int* firstJoint,
+    const float* mount, const float* orientation, const float* anchor, const float* axis,
+    const float* qpos0, const float* qpos, float* xpos, float* xquat,
+    float* xanchor, float* xaxis, int* status, unsigned worlds) {
+    const unsigned job=blockIdx.x*blockDim.x+threadIdx.x;
+    const unsigned w=job/4, branch=job%4;
+    if (w>=worlds) return;
+    float parent[7]={0,0,0,1,0,0,0};
+    if (branch==0) {
+        copy<3>(xpos+3*17*w,parent);
+        copy<4>(xquat+4*17*w,parent+3);
+    }
+    for (int i=start[branch]; i<start[branch+1]; ++i) {
+        const int body=branches[i], joint=firstJoint[body];
+        float frame[19];
+        if (joint>0) {
+            const int coordinate=6+joint;
+            apply<RMC_BODY_PAIR,RMC_BODY_PAIR_PREDICATES,40>(status,frame,parent,
+                mount+3*body,orientation+4*body,anchor+3*joint,axis+3*joint,
+                qpos+35*w+coordinate,qpos0+coordinate);
+        } else {
+            const int64_t kind=joint;
+            apply<RMC_BODY_BASE,RMC_BODY_BASE_PREDICATES,40>(status,frame,parent,parent+3,
+                mount+3*body,orientation+4*body,anchor,axis,qpos+35*w,qpos0,&kind);
+        }
+        copy<7>(parent,frame);
+        if (joint==0 && branch!=1) continue;
+        copy<3>(xpos+3*(17*w+body),frame);
+        copy<4>(xquat+4*(17*w+body),frame+3);
+        for (int j=0; j<(joint>0 ? 2 : joint+1); ++j) {
+            const unsigned at=3*(29*w+joint+j);
+            copy<3>(xanchor+at,frame+7+6*j);
+            copy<3>(xaxis+at,frame+10+6*j);
+        }
+    }
+}
+
+// World-welded terrain and the origin markers retain their initial frames.
+// The caller supplies the start of the contiguous moving suffix in each table.
+extern "C" __global__ void BacklashTransforms(
+    const float* xpos, const float* xquat, const float* ipos, const float* iquat,
+    const int* geomBody, const float* geomPos, const float* geomQuat,
+    const int* siteBody, const float* sitePos, const float* siteQuat,
+    float* xmat, float* xipos, float* ximat, float* geomXpos, float* geomXmat,
+    float* siteXpos, float* siteXmat, int* status, unsigned worlds) {
+    constexpr unsigned width=17+75+7;
+    const unsigned job=blockIdx.x*blockDim.x+threadIdx.x;
+    const unsigned w=job/width, index=job%width;
+    if (w>=worlds) return;
+    const bool body=index<17, geom=index>=17 && index<17+75;
+    const unsigned local=body ? index : geom ? index-17 : index-17-75;
+    const unsigned id=body ? index : geom ? geomBody[local] : siteBody[local];
+    const unsigned link=17*w+id;
+    const unsigned out=body ? link : (geom ? 75 : 7)*w+local;
+    const float* position=body ? ipos+3*link : (geom ? geomPos : sitePos)+3*local;
+    const float* orientation=body ? iquat+4*link : (geom ? geomQuat : siteQuat)+4*local;
+    float* point=(body ? xipos : geom ? geomXpos : siteXpos)+3*out;
+    float* matrix=(body ? ximat : geom ? geomXmat : siteXmat)+9*out;
+    float q[4];
+    const int64_t fuseSecond=1, localOrder=0;
+    apply<RMC_BODY_POINT>(status,point,xpos+3*link,xquat+4*link,position);
+    apply<RMC_BODY_QUAT>(status,q,xquat+4*link,orientation,&fuseSecond);
+    apply<RMC_BODY_MATRIX>(status,matrix,q,&localOrder);
+    if (body) {
+        apply<RMC_BODY_MATRIX>(status,xmat+9*link,xquat+4*link,&fuseSecond);
+    }
+}
+
+// plan[body] = depth, child count, child ids (up to three, in tree order).
+// A parent owns all its additions at one level. The reverse sweep accumulates
+// unnormalized first moments and, separately, root-relative composite inertias.
+template<int Width, bool IncludeWorld>
+__device__ inline void reduce(int* status, float (&field)[17][Width], const int* plan) {
+    const unsigned lane=threadIdx.x;
+    __syncwarp();
+    for (int level=5; level>=(IncludeWorld ? 0 : 1); --level) {
+        if (lane<17 && plan[5*lane]==level) {
+            for (int i=0; i<plan[5*lane+1]; ++i) {
+                const int child=plan[5*lane+2+i];
+                for (int j=0; j<Width; ++j) {
+                    float sum;
+                    apply<RMC_BODY_ADD>(status,&sum,&field[lane][j],&field[child][j]);
+                    field[lane][j]=sum;
+                }
+            }
+        }
+        __syncwarp();
+    }
+}
+
+extern "C" __global__ __launch_bounds__(32)
+void BacklashSpatial(
+    const int* plan, const int* root, const float* xmat, const float* xipos,
+    const float* ximat, const float* xanchor, const float* xaxis, const float* mass,
+    const float* subtreeMass, const float* inertia, float* center, float* cinert,
+    float* cdof, int* status) {
+    __shared__ float field[17][3];
+    const unsigned lane=threadIdx.x, w=blockIdx.x, row=17*w+lane;
+    if (lane<17) apply<RMC_BODY_MOMENT>(status,field[lane],xipos+3*row,mass+row);
+    reduce<3,true>(status,field,plan);
+    if (lane<17) apply<RMC_BODY_CENTER>(status,center+3*row,subtreeMass+row,field[lane]);
+    __syncwarp();
+    if (lane<17) {
+        apply<RMC_BODY_SHIFT>(status,cinert+10*row,xipos+3*row,ximat+9*row,
+            mass+row,inertia+3*row,center+3*(17*w+root[lane]));
+    }
+    const float* base=center+3*(17*w+2);
+    if (lane==0) {
+        apply<RMC_BODY_FREE_AXES>(status,cdof+6*34*w,xmat+9*(17*w+2),base,xanchor+3*29*w);
+    } else if (lane<29) {
+        const unsigned at=3*(29*w+lane);
+        apply<RMC_BODY_HINGE>(status,cdof+6*(34*w+lane+5),xaxis+at,base,xanchor+at);
+    }
+}
+
+extern "C" __global__ void BacklashVelocity(
+    const int* start, const int* branches, const int* firstDof, const float* cdof,
+    const float* qvel, float* cvel, float* cdofDot, int* status, unsigned worlds) {
+    const unsigned job=blockIdx.x*blockDim.x+threadIdx.x;
+    const unsigned w=job/4, branch=job%4;
+    if (w>=worlds) return;
+    float parent[6]={};
+    if (branch==0) copy<6>(cvel+6*17*w,parent);
+    for (int i=start[branch]; i<start[branch+1]; ++i) {
+        const int body=branches[i], dof=firstDof[body];
+        float* out=cvel+6*(17*w+body);
+        if (dof<0) {
+            copy<6>(out,parent);
+            continue;
+        }
+        const unsigned first=34*w+dof;
+        float state[42];
+        if (dof==0) {
+            apply<RMC_BODY_FREE_MOTION>(status,state,cdof+6*first,qvel+first);
+            if (branch==1) copy<36>(cdofDot+6*first,state+6);
+        } else {
+            apply<RMC_BODY_PAIR_MOTION>(status,state,parent,cdof+6*first,qvel+first);
+            copy<12>(cdofDot+6*first,state+6);
+        }
+        copy<6>(parent,state);
+        if (dof!=0 || branch==1) copy<6>(out,state);
+    }
+}
+
+extern "C" __global__ __launch_bounds__(64)
+void BacklashMass(
+    const int* plan, const int* body, const int* parent, const int* offset,
+    const float* armature, const float* cdof, const float* cinert, float* crb,
+    float* qM, int* status) {
+    __shared__ float field[17][10];
+    const unsigned lane=threadIdx.x, w=blockIdx.x;
+    if (lane<32) {
+        const unsigned at=10*(17*w+lane);
+        if (lane<17) copy<10>(field[lane],cinert+at);
+        reduce<10,false>(status,field,plan);
+        if (lane<17) copy<10>(crb+at,field[lane]);
+    }
+    __syncthreads();
+    if (lane>=34) return;
+    float momentum[6];
+    const float* axes=cdof+6*34*w;
+    apply<RMC_BODY_MOMENTUM>(status,momentum,field[body[lane]],axes+6*lane);
+    unsigned index=335*w+offset[lane];
+    float prior=armature[34*w+lane];
+    for (int row=int(lane); row>=0; row=parent[row]) {
+        float value;
+        apply<RMC_BODY_DOT>(status,&value,axes+6*row,momentum);
+        apply<RMC_BODY_ADD>(status,qM+index,&prior,&value);
+        prior=0;
+        ++index;
+    }
+}
+} // namespace backlash

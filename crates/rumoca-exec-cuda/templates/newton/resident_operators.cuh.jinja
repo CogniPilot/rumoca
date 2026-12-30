@@ -39,12 +39,15 @@ typedef struct ModelInstance { bool assertion_failed; } ModelInstance;
 
 {{ function_prototypes(table, device=true, root_zero_inputs=false) }}
 {{ device_assertions(device=true) }}
+{#- A caller that rendered workspace-backed definitions emits them after the prelude. #}
+{%- if framed_bodies is not defined %}
 #ifndef RMC_RESIDENT_EXTERNAL_FRAMES
 {{ functions(table, device=true, workspace=false) }}
 {%- if adjoints %}
 {% from "fmi-typed-functions.jinja" import pullbacks %}{{ pullbacks(adjoints, device=true) }}
 {%- endif %}
 #endif
+{%- endif %}
 {%- endset %}
 {{ real_extremum_prelude("cuda") }}
 {{ printed_operators }}

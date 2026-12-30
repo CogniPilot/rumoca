@@ -142,7 +142,7 @@ class SamplingCapture(ExitStack):
         if self.physics is not None:
             self.physics.write_frames(root / "physics")
             self.physics.tick = 0
-        elif not self.deterministic:
+        if not self.deterministic:
             history = snapshot(storage.observations["policy"], (*shape, 32))
             if self.bootstrap is None:
                 raise RuntimeError("Missing bootstrap observation")

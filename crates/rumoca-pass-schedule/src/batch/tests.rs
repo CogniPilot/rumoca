@@ -262,3 +262,25 @@ fn layout_predictions_are_local_and_never_become_measurements() {
             .unwrap()
     );
 }
+
+#[test]
+fn timing_fit_changes_only_interpolated_times_and_preserves_capacity() {
+    let profile = Profile::fit([run(1, 2, 10, 4), run(1, 4, 24, 8)]).unwrap();
+    let choose = |bytes| {
+        profile.select_with_timing(
+            Objective::MaxThroughput,
+            [2, 3, 4, 5].map(|count| (n(count), &1)),
+            bytes,
+            |worlds, key, linear| {
+                assert_eq!((worlds.get(), *key, linear), (3, 1, 17));
+                11
+            },
+        )
+    };
+    let winner = choose(8).unwrap();
+    assert_eq!(winner.worlds, n(3));
+    assert_eq!(winner.estimate.elapsed_ns, 11);
+    assert_eq!(winner.estimate.allowance_bytes, 2);
+    assert_eq!(choose(7).unwrap().worlds, n(2));
+    assert!(choose(3).is_none());
+}

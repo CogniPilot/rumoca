@@ -4101,6 +4101,8 @@ On an RTX 3090 the pinned Warp 4.1 deterministic graph supports the
 256-world example in [the training tutorial](../robot-rl.md), while the
 8,192-world graph requested a 2,441,946,623-byte workspace and failed
 Warp's signed 32-bit array dimension check before training.
+For a full-width learner check on that device, use the
+[untimed deterministic physics groups](../robot-rl.md#verify-a-large-policy-batch-in-smaller-physics-groups).
 The 8,192-world case collects 196,608 transitions per update and
 trains on 49,152 transitions per minibatch. Beyond 32 worlds the
 sampler sorts random keys in tiles and merges the tiles across the

@@ -13,12 +13,11 @@ import numpy as np
 import torch
 import warp as wp
 
-from verify_walking_step import GPU_PACKAGES, DeterminismType, check_gpu_versions, walking_environment
-
 
 def timed_walking_environment(args):
     """Time the reference model separately from loading the saved policy."""
     from mjlab.scene import Scene
+    from verify_walking_step import walking_environment
     from mjlab.sim.sim import Simulation
 
     compile_scene, init = Scene.compile, Simulation.__init__
@@ -157,6 +156,8 @@ def report_hosted_capture(args, sim, widths):
     expected = 2 * ticks + 2 * args.steps if args.reuse_physics_graphs else ticks + 1
     if submissions != expected:
         raise ValueError(f"expected {expected} graph submissions, captured {submissions}")
+    from verify_walking_step import GPU_PACKAGES
+
     versions = "\t".join(f"{key}={value}" for key, value in GPU_PACKAGES.items())
     print(f"microduck_capture_v1\tseed={args.seed}\tworlds={args.worlds}\t{versions}"
           f"\tgpu={sim.wp_device.name}\tsm={sim.wp_device.arch}\tpower=unmeasured"
@@ -199,9 +200,8 @@ def report_hosted_capture(args, sim, widths):
                   f"\tsubmissions={submissions}\tcheck={check}\tgradient_threads={width}")
 
 
-def record_constraint_rows(data, append):
+def record_constraint_rows(data, append, capacity=64):
     """Keep the dense trace layout, clearing only unused capacity on the host."""
-    capacity = 64
     counts = data.nefc.numpy()
     if np.any((counts < 0) | (counts > capacity)):
         raise ValueError("invalid walking constraint count")
@@ -215,6 +215,8 @@ def record_constraint_rows(data, append):
 
 
 def capture(args, env, policy):
+    from verify_walking_step import DeterminismType
+
     sim = env.unwrapped.sim
     model, data = sim.wp_model, sim.wp_data
     sim.wp_model.opt.deterministic = DeterminismType.ALL
@@ -325,6 +327,8 @@ def main():
     if not args.policy_build and (args.grounded_state or args.reuse_physics_graphs or args.default_warp_control or args.servo_cubin
                                   or args.ppo_epochs is not None or args.timing_samples is not None):
         parser.error("select --policy-build to run the hosted comparison")
+    from verify_walking_step import check_gpu_versions
+
     check_gpu_versions()
     env, policy = timed_walking_environment(args)
     try:

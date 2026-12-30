@@ -15,7 +15,7 @@ __device__ inline int sumCount(int count) {
 }
 // For positive, finite binary32 values, integer bit order is numerical
 // order. Binary selection keeps the exact two central values without a sort.
-__device__ float ordered(const Record* rows, int count, int ordinal) {
+__device__ float ordered(Stripe rows, int count, int ordinal) {
     uint32_t prefix = 0;
     for (uint32_t mask = 1u << 30; mask; mask >>= 1) {
         uint32_t bits = prefix | mask;
@@ -26,8 +26,13 @@ __device__ float ordered(const Record* rows, int count, int ordinal) {
         std::memcpy(&pivot, &bits, 4);
 #endif
         int below = 0;
-        for (int k = rank(); k < count; k += workers)
-            below += (rows[k].norm > 0 && rows[k].norm < pivot);
+#ifdef __CUDACC__
+#pragma unroll 8
+#endif
+        for (int k = rank(); k < count; k += workers) {
+            float value = rows[k];
+            below += value > 0 && value < pivot;
+        }
         if (sumCount(below) <= ordinal)
             prefix = bits;
     }
@@ -40,27 +45,69 @@ __device__ float ordered(const Record* rows, int count, int ordinal) {
 #endif
 }
 
+// Given the upper median, count and maximize the strictly smaller
+// positive entries. If too few are smaller, the median pair is tied.
+__device__ float lowerMedian(Stripe rows, int n, int ordinal, float hi) {
+    int below = 0;
+    float lower = 0;
+#ifdef __CUDACC__
+#pragma unroll 8
+#endif
+    for (int i = rank(); i < n; i += workers) {
+        const float v = rows[i];
+        if (v > 0 && v < hi) {
+            ++below;
+            lower = fmaxf(lower, v);
+        }
+    }
+#ifdef __CUDACC__
+    for (int shift = workers / 2; shift; shift >>= 1)
+        lower = fmaxf(lower, __shfl_xor_sync(0xffffffff, lower, shift));
+#endif
+    return sumCount(below) == ordinal ? lower : hi;
+}
+
 __device__ void scales(Context c, Frame f) {
     auto& m = *c.model;
+    // The same four columns are idle during scale selection.
+    auto [norm, fall, rewardColumn, window] = c.stripes(f.rows());
     int live = 0;
+    for (int i = rank(); i < f.rows(); i += workers) {
+        norm[i] = c.tape[i].norm;
+        fall[i] = float(c.tape[i].fall);
+        rewardColumn[i] = c.tape[i].reward;
+        live += c.tape[i].norm > 0;
+    }
+    for (int i = rank(); i < f.worlds; i += workers)
+        window[i] = c.pool[i].window[2];
+    join();
     if (owner()) {
-        m.objective = m.meanReward = m.policyLoss = m.valueLoss = 0;
+        float objective = 0, reward = 0, falls = m.terminations;
+#ifdef __CUDACC__
+#pragma unroll 16
+#endif
         for (int i = 0; i < f.worlds; ++i)
-            m.objective -= c.pool[i].window[2] / f.worlds;
+            objective -= window[i] / f.worlds;
+#ifdef __CUDACC__
+#pragma unroll 16
+#endif
         for (int i = 0; i < f.rows(); ++i) {
-            live += c.tape[i].norm > 0;
-            m.terminations += float(c.tape[i].fall);
-            m.meanReward += c.tape[i].reward;
+            falls += fall[i];
+            reward += rewardColumn[i];
         }
-        m.meanReward /= f.rows();
+        m.policyLoss = m.valueLoss = 0;
+        m.objective = objective;
+        m.meanReward = reward / f.rows();
+        m.terminations = falls;
     }
     live = sumCount(live);
     float threshold = 0;
     if (live) {
-        const float lo = ordered(c.tape, f.rows(), (live - 1) / 2);
-        const float hi = live % 2 ? lo : ordered(c.tape, f.rows(), live / 2);
+        const float hi = ordered(norm, f.rows(), live / 2);
+        const float lo = live % 2 ? hi : lowerMedian(norm, f.rows(), live / 2, hi);
         threshold = 1.5f * (lo + hi);
     }
+    join();
     for (int i = rank(); i < f.rows(); i += workers) {
         auto& r = c.tape[i];
         r.shrink = fminf(1.f, threshold / (r.norm + 1e-30f));
@@ -69,20 +116,23 @@ __device__ void scales(Context c, Frame f) {
             float g = r.gradient[k] * r.shrink;
             ss += g * g;
         }
-        c.rows[i].loss = ss;
+        norm[i] = ss;
     }
     join();
     if (!owner())
         return;
     float sum = 0;
+#ifdef __CUDACC__
+#pragma unroll 16
+#endif
     for (int i = 0; i < f.rows(); ++i)
-        sum += c.rows[i].loss;
+        sum += norm[i];
     m.gain = 0.1f / sqrtf(sum / ((live ? live : 1) * nu) + 1e-30f);
     if (!isfinite(sum))
         reject(m, 305);
 }
 
-__device__ void targets(Context c, int i) {
+__device__ void targets(Context c, Frame f, int i) {
     auto& r = c.tape[i];
     bool live = r.norm > 0;
     Operations op;
@@ -93,6 +143,7 @@ __device__ void targets(Context c, int i) {
         live = live || fabsf(r.policy[j]) > 1;
     }
     r.weight = float(live);
+    c.stripes(f.rows()).weight[i] = r.weight;
     check(*c.model, op.status);
 }
 
@@ -102,6 +153,9 @@ __device__ void selectBatch(Context c, Frame f) {
     const bool critic = k == epochs;
     const int offset = modelWords + f.worlds + f.rows() * (nu + k);
     int count = 0;
+    // training_plan bounds the number of rows by INT32_MAX / traceWords.
+    static_assert(INT32_MAX / traceWords <= (1 << 24));
+    const auto data = c.stripes(f.rows());
     for (int i = rank(); i < f.rows(); i += workers) {
         int sample = critic ? i : pick(f, i, 2 * nu + k, f.rows());
         if (f.replay)
@@ -110,42 +164,65 @@ __device__ void selectBatch(Context c, Frame f) {
             reject(m, 306);
             sample = 0;
         }
-        c.rows[i].sample = sample;
-        count += critic ? 1 : int(c.tape[sample].weight);
+        data.sample[i] = float(sample);
+        if (critic && !f.replay)
+            data.swap[i] = float(pick(f, i, 2 * nu + epochs, i + 1));
+        count += critic ? 1 : int(data.weight[sample]);
     }
     count = sumCount(count);
     join();
     if (!owner())
         return;
     m.totalWeight = fmaxf(1.f, float(count));
-    if (critic && !f.replay) {
+    // The counter draws are independent. Apply the Fisher-Yates swaps
+    // in the same order as the scalar path.
+    if (critic && !f.replay)
         for (int i = f.rows() - 1; i > 0; --i) {
-            int j = pick(f, i, 2 * nu + epochs, i + 1);
-            int x = c.rows[i].sample;
-            c.rows[i].sample = c.rows[j].sample;
-            c.rows[j].sample = x;
+            const int j = int(data.swap[i]);
+            float x = data.sample[i];
+            data.sample[i] = data.sample[j];
+            data.sample[j] = x;
         }
-    }
 }
 
-template <int out> __device__ void fit(Context c, Net<out>& net, int i) {
+template <int out> __device__ void fit(Context c, Frame f, Net<out>& net, int i) {
     auto& m = *c.model;
-    auto& row = c.rows[i];
-    const auto& r = c.tape[row.sample];
-    Network op;
-    float pred[out];
+    const auto data = c.stripes(f.rows());
+    auto* dst = c.group(i / chunk);
+    const int slot = i % chunk;
+    const auto& r = c.tape[int(data.sample[i])];
+    Network<> op;
+    auto& row = op.tile().row;
+    auto* pred = op.tile().output;
     constexpr bool critic = out == 1;
     op.apply(m, net, r.obs, !critic, row, pred);
     const float weight = (critic ? 1.f : r.weight) / (m.totalWeight * out);
-    row.loss = 0;
-    for (int j = 0; j < out; ++j) {
-        const float x[] = {pred[j], critic ? r.td : r.target[j], weight};
-        float y[3];
-        op.MSE(y, x);
-        row.loss += y[0];
-        row.dy[j] = y[1];
+    if (leader()) {
+        float loss = 0;
+        for (int j = 0; j < out; ++j) {
+            const float x[] = {pred[j], critic ? r.td : r.target[j], weight};
+            float y[3];
+            op.MSE(y, x);
+            loss += y[0];
+            row.dy[j] = y[1];
+        }
+        data.loss[i] = loss;
+        dst[Group::f + observations].x[slot] = 1;
+        dst[Group::u + h].x[slot] = 1;
+        dst[Group::v + h].x[slot] = 1;
     }
+    join();
     op.pull(net, row, row.dy);
+    for (int j = laneIndex(); j < h; j += workers) {
+        dst[Group::u + j].x[slot] = row.u[j];
+        dst[Group::v + j].x[slot] = row.v[j];
+        dst[Group::du + j].x[slot] = row.du[j];
+        dst[Group::dv + j].x[slot] = row.dv[j];
+    }
+    for (int j = laneIndex(); j < observations; j += workers)
+        dst[Group::f + j].x[slot] = row.f[j];
+    for (int j = laneIndex(); j < out; j += workers)
+        dst[Group::dy + j].x[slot] = row.dy[j];
     check(m, op.status);
 }
 
@@ -153,26 +230,47 @@ template <int out> __device__ void gradients(Context c, Net<out>& net, int count
     // One owner for each coordinate, accumulating the sampled rows in order.
     const int width = index < end ? h : out;
     const int offset = index < middle ? 0 : (index < end ? middle : end);
-    const int j = (index - offset) / width, k = (index - offset) % width;
+    // Place eight contiguous output loads and four adjacent inputs in a
+    // warp. Each owner still traverses all sampled rows in order.
+    const int coordinates = index < middle ? observations + 1 : h + 1;
+    const int tile = width % 8 ? width : 8;
+    const int local = index - offset;
+    const int j = (local / tile) % coordinates;
+    const int k = (local / (tile * coordinates)) * tile + local % tile;
+    const int x = j + (index < middle ? Group::f : index < end ? Group::u : Group::v);
+    const int d = k + (index < middle ? Group::du : index < end ? Group::dv : Group::dy);
     float sum = 0;
-    for (int i = 0; i < count; ++i) {
-        const auto& r = c.rows[i];
-        const float* x = index < middle ? r.f : (index < end ? r.u : r.v);
-        const float* d = index < middle ? r.du : (index < end ? r.dv : r.dy);
-        const float input = j == (index < middle ? observations : h) ? 1.f : x[j];
-        sum = fmaf(d[k], input, sum);
+#ifdef __CUDACC__
+#pragma unroll 8
+#endif
+    for (int i = 0; i < count / chunk; ++i) {
+        const auto* r = c.group(i);
+        const Feature feature = r[x];
+        const Feature sensitivity = r[d];
+        for (int p = 0; p < chunk; ++p)
+            sum = fmaf(sensitivity.x[p], feature.x[p], sum);
     }
-    net.gradient[index] = sum;
+    net.gradient[offset + j * width + k] = sum;
 }
 
 __device__ void corrections(Context c, Frame f) {
     auto& m = *c.model;
     const bool critic = f.step.index == epochs;
     float scale = 1.f, loss = 0;
-    for (int i = 0; i < f.rows(); ++i)
-        loss += c.rows[i].loss;
+    const Stripe losses = c.stripes(f.rows()).loss;
+#ifdef __CUDACC__
+#pragma unroll 8
+#endif
+    for (int i = 0; i < f.rows() / chunk; ++i) {
+        const Feature packed = losses.data[i];
+        for (float value : packed.x)
+            loss += value;
+    }
     if (critic) {
         float sum = 0;
+#ifdef __CUDACC__
+#pragma unroll 8
+#endif
         for (float g : m.critic.gradient)
             sum = fmaf(g, g, sum);
         scale = fmaxf(1.f, sqrtf(sum));

@@ -1,0 +1,3 @@
+run	cell	engine	seed	order	transitions	seconds	steps_s	evidence
+1	agibot-nablapo-2560-nabla-seed0	NablaEngine	0	full	98304000	955.0197486877441	102933.99705616113	agibot-nablapo-2560-nabla-seed0/seed-0/eval_hoi_box_nominal.json
+1	agibot-nablapo-2560-rumoca-seed0	Rumoca	0	full	98304000	471.723122062	208393.4312362997	agibot-nablapo-2560-rumoca-seed0/training/training.tsv

@@ -365,6 +365,9 @@ fn mjlab_live_worlds_require_timing_and_allow_a_sampling_check() {
     assert!(parse(&[base, timed, live, width, output].concat()).is_err());
     assert!(parse(&[base, timed, live, sampling, output].concat()).is_err());
     assert!(parse(&[base, timed, live, width, sampling, output].concat()).is_ok());
+    let physics = &["--mjlab-record-physics"][..];
+    assert!(parse(&[base, timed, live, width, sampling, physics].concat()).is_err());
+    assert!(parse(&[base, timed, live, width, sampling, output, physics].concat()).is_ok());
     assert!(parse(&[base, timed, width].concat()).is_err());
     assert!(parse(&[base, live, width].concat()).is_err());
     assert!(parse(&[timed, live, width].concat()).is_err());

@@ -30,7 +30,7 @@ extern "C" __global__ void mlp_norm_total(
     float sum = t < 8 ? norm_sq(0.0f, norms[t]) : 0.0f;
     // The ninth actor tensor has a separate accumulator in the stacked norm.
     if (!t && count == 9) sum = add(sum, norm_sq(0.0f, norms[8]));
-    sum = row_sum(sum, 8);
+    sum = row_sum(sum, 8, true);
     if (!t) *total = norm_root(sum);
 }
 

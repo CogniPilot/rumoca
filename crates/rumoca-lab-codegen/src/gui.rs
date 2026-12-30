@@ -184,6 +184,15 @@ fn pack_model(
     base: &str,
 ) -> Result<()> {
     let mut source = format!("model {name}\n{base}");
+    for qualified in pack_classes(root, session, class)? {
+        source.push_str(&format!("  extends {qualified};\n"));
+    }
+    source.push_str(&format!("end {name};"));
+    session.add_document(&format!("{name}.mo"), &source)
+}
+
+pub(super) fn pack_classes(root: &Path, session: &mut Session, class: &str) -> Result<Vec<String>> {
+    let mut classes = Vec::new();
     let packs = fs::read_dir(root.join("modelica/packs"))?;
     let mut paths = packs
         .map(|entry| entry.map(|e| e.path().join(format!("{class}.mo"))))
@@ -196,10 +205,9 @@ fn pack_model(
             .and_then(|s| s.to_str())
             .context("Invalid pack name")?;
         load(session, &path)?;
-        source.push_str(&format!("  extends {pack}.{class};\n"));
+        classes.push(format!("{pack}.{class}"));
     }
-    source.push_str(&format!("end {name};"));
-    session.add_document(&format!("{name}.mo"), &source)
+    Ok(classes)
 }
 
 fn panels(root: &Path, session: &mut Session, filter: Option<&str>) -> Result<Vec<Projection>> {
@@ -777,6 +785,32 @@ pub(crate) fn chart_layers(root: &Path) -> Result<rumoca_ir_flat::Model> {
     session
         .compile_model_flat_strict_reachable_uncached_with_recovery("WorldCharts")
         .map_err(anyhow::Error::msg)
+}
+
+pub(crate) fn browser_controls(outputs: &Outputs) -> Result<()> {
+    let root = outputs.root.as_path();
+    let mut session = gui_session(root)?;
+    for panel in shared()
+        .into_iter()
+        .filter(|p| matches!(p.template, "browser.mjs" | "launcher.mjs"))
+    {
+        outputs.write(&panel.output, render(root, &mut session, &panel)?)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn training_actions(outputs: &Outputs) -> Result<()> {
+    let root = outputs.root.as_path();
+    let mut session = gui_session(root)?;
+    load(
+        &mut session,
+        &root.join("modelica/Rumoca/Weather/package.mo"),
+    )?;
+    let panel = shared()
+        .into_iter()
+        .find(|p| p.template == "actions.mjs")
+        .context("missing session controls")?;
+    outputs.write(&panel.output, render(root, &mut session, &panel)?)
 }
 
 pub(crate) fn render_panels(outputs: &Outputs, filter: Option<&str>) -> Result<()> {

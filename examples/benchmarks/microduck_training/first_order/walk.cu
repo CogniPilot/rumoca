@@ -35,15 +35,24 @@ static_assert(sizeof(Input) ==
 static_assert(sizeof(Result) ==
               (2 * (nq + 3 * n + nu + 2) + n + observations + 2 + 3 * nu + 1) * sizeof(float));
 
+#ifdef __CUDACC__
+// The network and solver are never live at the same time in one world.
+template <bool taped> __device__ __forceinline__ unsigned char* scratch() {
+    __shared__ __align__(128) unsigned char bytes[sizeof(Controller<taped>)];
+    return bytes;
+}
+#endif
+template <bool taped = false>
 __device__ __noinline__ void evaluate(int mode, const Input& data, Result& result,
                                       Tape* tape = nullptr) {
+    using Control = Controller<taped>;
     if (owner())
         result = {};
 #ifdef __CUDACC__
     // One warp per block keeps the dense working set out of each thread's
     // local stack. Each evaluation begins a fresh object lifetime.
-    __shared__ __align__(16) unsigned char storage[sizeof(Control)];
-    static_assert(alignof(Control) <= 16);
+    auto* storage = scratch<taped>();
+    static_assert(alignof(Control) <= 128);
     if (owner())
         ::new (storage) Control;
     join();

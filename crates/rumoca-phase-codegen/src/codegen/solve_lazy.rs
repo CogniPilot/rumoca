@@ -18,6 +18,7 @@ use minijinja::Value;
 use minijinja::value::{Enumerator, Object, ObjectRepr};
 use rumoca_ir_solve as solve;
 
+use super::lazy_scalar_projection;
 use super::scalar_program_plan::{RegisterNumbering, ScalarProgramPlan};
 use crate::errors::CodegenError;
 
@@ -176,26 +177,16 @@ impl SolveRenderHandle {
 pub(super) fn model_value(model: Arc<solve::SolveModel>) -> Result<Value, CodegenError> {
     // The retained model carries the demanded visible projection; templates
     // read its derived scalar names, metadata and checked value rows.
-    let view = model.visible_projection();
-    let visible_rows = Arc::new(
-        view.scalar_rows()
-            .map_err(|error| CodegenError::template(error.detail))?,
-    );
-    let visible_names = Value::from_serialize(
-        (0..view.scalar_count())
-            .map(|point| view.name(point))
-            .collect::<Vec<_>>(),
-    );
-    let variable_meta = Value::from_serialize(
-        (0..view.scalar_count())
-            .map(|point| view.metadata(point))
-            .collect::<Vec<_>>(),
-    );
-    let visible = scalar_program_block_value(visible_rows.clone());
-    let visible_plan = Value::from_object(ScalarProgramPlan::new(
-        visible_rows,
-        RegisterNumbering::Issued,
-    )?);
+    let count = model.visible_projection().scalar_count();
+    let names = model.clone();
+    let visible_names = lazy_seq(count, move |i| {
+        Value::from_serialize(names.visible_projection().name(i))
+    });
+    let metadata = model.clone();
+    let variable_meta = lazy_seq(count, move |i| {
+        Value::from_serialize(metadata.visible_projection().metadata(i))
+    });
+    let (visible, visible_plan) = lazy_scalar_projection::visible_views(model.clone());
     let directional_owners =
         super::pure_call_families::directional_owners_value(&model.pure_calls)?;
     Ok(lazy_map(
@@ -509,9 +500,8 @@ pub(super) fn compute_block_value(
     block: Arc<solve::ComputeBlock>,
     numbering: RegisterNumbering,
 ) -> Result<Value, CodegenError> {
-    super::lazy_scalar_projection::validate(&block)?;
-    let (scalar_programs, scalar_plan) =
-        super::lazy_scalar_projection::views(block.clone(), numbering);
+    lazy_scalar_projection::validate(&block)?;
+    let (scalar_programs, scalar_plan) = lazy_scalar_projection::views(block.clone(), numbering);
     let output_count = block.len()?;
     let uses_linear_solve = block.uses_linear_solve_component();
     let nodes = nodes_value(block.clone())?;
@@ -1491,7 +1481,7 @@ fn events_value(handle: SolveRenderHandle) -> Result<Value, CodegenError> {
     ))
 }
 
-pub(super) fn artifacts_value(handle: SolveRenderHandle) -> Result<Value, CodegenError> {
+fn artifacts_value(handle: SolveRenderHandle) -> Result<Value, CodegenError> {
     let numbering = handle.register_numbering();
     let continuous = continuous_artifacts_value(handle.clone())?;
     let initial = &handle.artifacts().initialization;
@@ -1505,26 +1495,26 @@ pub(super) fn artifacts_value(handle: SolveRenderHandle) -> Result<Value, Codege
         ),
         (
             "update_jacobian_v",
-            optional_scalar_plan(initial.update_jacobian_v.as_ref(), numbering)?,
+            optional_scalar_plan(initial.update_jacobian_v.as_ref(), numbering),
         ),
     ]);
     let discrete = &handle.artifacts().discrete;
     let discrete = resolved_artifact_map([
         (
             "rhs_jacobian_v",
-            optional_scalar_plan(discrete.rhs_jacobian_v.as_ref(), numbering)?,
+            optional_scalar_plan(discrete.rhs_jacobian_v.as_ref(), numbering),
         ),
         (
             "runtime_assignment_jacobian_v",
-            optional_scalar_plan(discrete.runtime_assignment_jacobian_v.as_ref(), numbering)?,
+            optional_scalar_plan(discrete.runtime_assignment_jacobian_v.as_ref(), numbering),
         ),
         (
             "guarded_jacobian_v",
-            optional_scalar_plan(discrete.guarded_jacobian_v.as_ref(), numbering)?,
+            optional_scalar_plan(discrete.guarded_jacobian_v.as_ref(), numbering),
         ),
         (
             "structured_jacobian_v",
-            optional_scalar_plan(discrete.structured_jacobian_v.as_ref(), numbering)?,
+            optional_scalar_plan(discrete.structured_jacobian_v.as_ref(), numbering),
         ),
     ]);
     Ok(lazy_map(
@@ -1550,23 +1540,13 @@ fn resolved_artifact_map(
     Value::from_serialize(present)
 }
 
-/// The lazy plan object for a scalar program block that is always present.
-fn scalar_plan_value(
-    block: &solve::ScalarProgramBlock,
-    numbering: RegisterNumbering,
-) -> Result<Value, CodegenError> {
-    ScalarProgramPlan::new(Arc::new(block.clone()), numbering).map(Value::from_object)
-}
-
 /// The lazy plan object for an optional scalar program block, or `None` when
 /// the artifact is absent.
 fn optional_scalar_plan(
     block: Option<&solve::ScalarProgramBlock>,
     numbering: RegisterNumbering,
-) -> Result<Option<Value>, CodegenError> {
-    block
-        .map(|block| scalar_plan_value(block, numbering))
-        .transpose()
+) -> Option<Value> {
+    block.map(|block| lazy_scalar_projection::scalar_views(block, numbering).1)
 }
 
 /// Lazy `solve.artifacts.continuous` map: the continuous Jacobian / mass-matrix
@@ -1583,16 +1563,15 @@ fn continuous_artifacts_value(handle: SolveRenderHandle) -> Result<Value, Codege
         numbering,
     )?;
     let c = &handle.artifacts().continuous;
-    let full_jacobian = match &c.compact_full_jacobian_v {
-        Some(block) => rumoca_eval_solve::to_scalar_program_block(block)?,
-        None => c.full_jacobian_v.clone(),
+    let (full_jacobian, full_jacobian_plan) = match &c.compact_full_jacobian_v {
+        Some(block) => {
+            lazy_scalar_projection::validate(block)?;
+            lazy_scalar_projection::views(block.clone(), numbering)
+        }
+        None => lazy_scalar_projection::scalar_views(&c.full_jacobian_v, numbering),
     };
-    let full_jacobian_plan = scalar_plan_value(&full_jacobian, numbering)?;
-    let full_jacobian = Arc::new(full_jacobian);
-    let implicit_full_jacobian_plan = scalar_plan_value(
-        &handle.artifacts().continuous.implicit_jacobian_v_scalar,
-        numbering,
-    )?;
+    let (_, implicit_full_jacobian_plan) =
+        lazy_scalar_projection::scalar_views(&c.implicit_jacobian_v_scalar, numbering);
     Ok(lazy_map(
         &[
             "mass_matrix",
@@ -1609,7 +1588,7 @@ fn continuous_artifacts_value(handle: SolveRenderHandle) -> Result<Value, Codege
                 "implicit_jacobian_v" => Some(implicit_jacobian_v.clone()),
                 "full_jacobian_plan" => Some(full_jacobian_plan.clone()),
                 "implicit_full_jacobian_plan" => Some(implicit_full_jacobian_plan.clone()),
-                "full_jacobian_v" => Some(scalar_program_block_value(full_jacobian.clone())),
+                "full_jacobian_v" => Some(full_jacobian.clone()),
                 "mass_matrix" => Some(Value::from_serialize(&c.mass_matrix)),
                 _ => None,
             }
@@ -1621,7 +1600,9 @@ fn continuous_artifacts_value(handle: SolveRenderHandle) -> Result<Value, Codege
 /// `artifacts` field (templates access `solve.artifacts.*`). Structural fields
 /// (`layout`, `solve_layout`, targets) serialize eagerly (small); op-heavy
 /// sub-systems are produced lazily.
-pub(super) fn solve_value(handle: SolveRenderHandle) -> Result<Value, CodegenError> {
+pub(super) fn solve_and_artifacts(
+    handle: SolveRenderHandle,
+) -> Result<(Value, Value), CodegenError> {
     let numbering = handle.register_numbering();
     let initialization = minijinja::context! {
         residual => compute_block_value(Arc::new(handle.problem().initialization.residual().clone()), numbering)?,
@@ -1631,8 +1612,9 @@ pub(super) fn solve_value(handle: SolveRenderHandle) -> Result<Value, CodegenErr
     let continuous = continuous_value(handle.clone())?;
     let discrete = discrete_value(handle.clone())?;
     let events = events_value(handle.clone())?;
-    let artifacts_value = artifacts_value(handle.clone())?;
-    Ok(lazy_map(
+    let artifacts = artifacts_value(handle.clone())?;
+    let artifacts_value = artifacts.clone();
+    let problem = lazy_map(
         &[
             "schema_version",
             "layout",
@@ -1670,7 +1652,8 @@ pub(super) fn solve_value(handle: SolveRenderHandle) -> Result<Value, CodegenErr
             "artifacts" => Some(artifacts_value.clone()),
             _ => None,
         },
-    ))
+    );
+    Ok((problem, artifacts))
 }
 
 pub(super) fn clock_render_schedule(schedule: &solve::PeriodicEventSchedule) -> Value {

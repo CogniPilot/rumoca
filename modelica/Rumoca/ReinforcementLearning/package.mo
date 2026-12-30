@@ -25,5 +25,9 @@ the policy moves a point along one axis. The example supplies
 <a href='modelica://Rumoca.ReinforcementLearning.Reset'>Reset</a> to start an episode
 and <a href='modelica://Rumoca.ReinforcementLearning.Step'>Step</a> to advance it
 by one action. The same interface can describe a robot controller.</p>
+<p>To offer a task in Rumoca Lab, add a
+<a href='modelica://Rumoca.ReinforcementLearning.TrainingTask'>TrainingTask</a>
+record to the <code>TrainingTasks</code> model in your pack. Lab reads the
+entity, training method and rollout timing from this record.</p>
 </html>"));
 end ReinforcementLearning;

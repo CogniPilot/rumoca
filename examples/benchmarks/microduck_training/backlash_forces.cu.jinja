@@ -1,0 +1,172 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CogniPilot Foundation.
+// Launch schedule adapted from MuJoCo Warp 3.8.1 passive.py, smooth.py,
+// forward.py and support.py, Copyright 2025 The Newton Developers.
+// The flattened index is wp.tid()'s (world, item) in row-major order.
+// The host checks the Velocity2 tree, actuator and joint layout up front.
+
+namespace backlash {
+
+__device__ __forceinline__ unsigned index()
+{
+    return blockIdx.x*blockDim.x + threadIdx.x;
+}
+
+} // namespace backlash
+
+extern "C" __global__ void BacklashDamping(unsigned worlds, int* status,
+    const int* dof, const float* qvel, const float* damping, float* spring, float* damper)
+{
+    const unsigned item = backlash::index();
+    if (item >= worlds*29) return;
+    const unsigned joint = item % 29, first = (item/29)*34 + dof[joint];
+    for (unsigned i = 0; i < (joint == 0 ? 6 : 1); ++i) {
+        const unsigned j = first+i;
+        float result[2];
+        walking::apply<RMC_FORCE_DAMPING>(status, result, qvel+j, damping+j);
+        spring[j] = result[0];
+        damper[j] = result[1];
+    }
+}
+
+extern "C" __global__ void BacklashPassive(unsigned worlds, int* status,
+    const float* spring, const float* damper, float* passive)
+{
+    const unsigned j = backlash::index();
+    if (j < worlds*34) walking::apply<RMC_FORCE_ADD>(status, passive+j, spring+j, damper+j);
+}
+
+extern "C" __global__ void BacklashGravity(unsigned worlds, int* status,
+    const float* gravity, float* cacc)
+{
+    const unsigned world = backlash::index();
+    if (world < worlds) walking::apply<RMC_FORCE_WORLD>(status, cacc+world*17*6, gravity);
+}
+
+extern "C" __global__ void BacklashAcceleration(unsigned worlds, int* status,
+    const int* branches, const int* starts, const int* first, const int* count,
+    const float* rates, const float* cdofDot, float* cacc)
+{
+    const unsigned item = backlash::index();
+    if (item >= worlds*4) return;
+    const unsigned world = item/4, branch = item%4;
+    float* out = cacc+world*17*6;
+    float current[6];
+    for (unsigned k = 0; k < 6; ++k) current[k] = out[k];
+    for (int p = starts[branch]; p < starts[branch+1]; ++p) {
+        const int body = branches[p];
+        for (int i = 0; i < count[body]; ++i) {
+            const unsigned j = world*34 + first[body] + i;
+            float next[6];
+            walking::apply<RMC_FORCE_ADVANCE>(status, next, current, cdofDot+6*j, rates+j);
+            for (unsigned k = 0; k < 6; ++k) current[k] = next[k];
+        }
+        // Each branch computes the common trunk locally. Only its first
+        // occurrence writes the shared result, avoiding coincident stores.
+        if (body != 2 || branch == 1) {
+            for (unsigned k = 0; k < 6; ++k) out[6*body+k] = current[k];
+        }
+    }
+}
+
+extern "C" __global__ void BacklashWrench(unsigned worlds, int* status,
+    const float* cinert, const float* cvel, const float* cacc, float* cfrc)
+{
+    const unsigned body = backlash::index();
+    if (body >= worlds*17) return;
+    if (body % 17 == 0) {
+        for (int i = 0; i < 6; ++i) cfrc[6*body+i] = 0;
+        return;
+    }
+    walking::apply<RMC_FORCE_WRENCH>(status, cfrc+6*body, cinert+10*body,
+                                     cvel+6*body, cacc+6*body);
+}
+
+// One invocation per nonempty depth, deepest first. Match _cfrc_backward's
+// atomic scatter for siblings that share a parent (including the three limbs).
+extern "C" __global__ void BacklashReduce(unsigned worlds, const int* parent, float* cfrc,
+    unsigned width, unsigned left, unsigned middle, unsigned right)
+{
+    const unsigned item = backlash::index();
+    if (item >= worlds*width) return;
+    const unsigned world = item/width, node = item%width;
+    const unsigned body = node == 0 ? left : node == 1 ? middle : right;
+    const unsigned source = 6*(world*17+body), target = 6*(world*17+parent[body]);
+    for (unsigned k = 0; k < 6; ++k) atomicAdd(cfrc+target+k, cfrc[source+k]);
+}
+
+extern "C" __global__ void BacklashBias(unsigned worlds, int* status, const int* body,
+    const float* cdof, const float* cfrc, float* bias)
+{
+    const unsigned j = backlash::index();
+    if (j >= worlds*34) return;
+    const unsigned b = (j/34)*17 + body[j%34];
+    walking::apply<RMC_FORCE_DOT>(status, bias+j, cdof+6*j, cfrc+6*b);
+}
+
+// BAM has already written the motor control. BiasType.NONE leaves the
+// XML position actuator's old biasprm unused, as in _actuator_force.
+extern "C" __global__ void BacklashMotors(unsigned worlds, int* status, const float* ctrl,
+    const float* ctrlRange, const float* gain, const float* forceRange, float* force)
+{
+    const unsigned i = backlash::index();
+    if (i >= worlds*14) return;
+    const unsigned m = i%14;
+    walking::apply<RMC_FORCE_MOTOR>(status, force+i, ctrl+i, ctrlRange+2*m,
+                                    gain+10*m, forceRange+2*m);
+}
+
+extern "C" __global__ void BacklashClear(unsigned worlds, float* actuator)
+{
+    const unsigned j = backlash::index();
+    if (j < worlds*34) actuator[j] = 0;
+}
+
+// A scalar hinge has one moment, its first gear component. Resolve it
+// by transmission ID, independent of Warp's packed row allocation order.
+extern "C" __global__ void BacklashTransmit(unsigned worlds, int* status,
+    const int* trnid, const int* dof, const float* gear, const float* force, float* actuator)
+{
+    const unsigned i = backlash::index();
+    if (i >= worlds*14) return;
+    const unsigned m = i%14, j = (i/14)*34 + dof[trnid[2*m]];
+    float contribution;
+    walking::apply<RMC_FORCE_GEAR>(status, &contribution, gear+6*m, force+i);
+    atomicAdd(actuator+j, contribution);
+}
+
+extern "C" __global__ void BacklashSmooth(unsigned worlds, int* status, const float* passive,
+    const float* bias, const float* actuator, const float* applied, float* smooth)
+{
+    const unsigned j = backlash::index();
+    if (j >= worlds*34) return;
+    walking::apply<RMC_FORCE_SMOOTH>(status, smooth+j, passive+j, bias+j, actuator+j, applied+j);
+}
+
+extern "C" __global__ void BacklashApply(unsigned worlds, int* status, const int* parent,
+    const int* root, const int* body, const float* cdof, const float* xipos,
+    const float* center, const float* xfrc, float* smooth)
+{
+    const unsigned j = backlash::index();
+    if (j >= worlds*34) return;
+    const unsigned first = (j/34)*17;
+    const int owner = body[j%34];
+    float accumulated = 0;
+    for (int b = owner; b < 17; ++b) {
+        const float* external = xfrc + 6*(first+b);
+        bool empty = true;
+        for (int k = 0; k < 6; ++k) empty &= external[k] == 0;
+        if (empty) continue;
+        int ancestor = b;
+        while (ancestor && ancestor != owner) ancestor = parent[ancestor];
+        if (!ancestor) continue;
+        float part, next;
+        walking::apply<RMC_FORCE_LOAD>(status, &part, cdof+6*j,
+            xipos+3*(first+b), center+3*(first+root[b]), external);
+        walking::apply<RMC_FORCE_ADD>(status, &next, &accumulated, &part);
+        accumulated = next;
+    }
+    float result;
+    walking::apply<RMC_FORCE_ADD>(status, &result, smooth+j, &accumulated);
+    smooth[j] = result;
+}

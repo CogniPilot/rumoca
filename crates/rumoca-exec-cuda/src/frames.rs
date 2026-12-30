@@ -10,7 +10,14 @@ use super::{CUdeviceptr, CUmodule, CudaDriver, CudaError};
 #[derive(Clone, Copy)]
 pub enum CudaFrameUse {
     PerItem,
-    GridStride { threads: u32 },
+    GridStride {
+        threads: u32,
+    },
+    /// Independent grid-stride workers without warp collectives. Spread the
+    /// available frames over up to one resident wave of single-warp blocks.
+    Independent {
+        resident_blocks: u32,
+    },
 }
 
 struct Layout {
@@ -40,19 +47,15 @@ impl Layout {
         }
         let (count, grid) = match usage {
             CudaFrameUse::PerItem => (items, None),
-            CudaFrameUse::GridStride { threads } => {
-                if !(1..=1024).contains(&threads) {
-                    return Err(invalid("invalid one-dimensional CUDA block size"));
+            CudaFrameUse::GridStride { threads } => Self::workers(items, budget / frame, threads)?,
+            CudaFrameUse::Independent { resident_blocks } => {
+                if resident_blocks == 0 {
+                    return Err(invalid("no resident CUDA blocks"));
                 }
-                let capacity = budget / frame / threads as usize;
-                let blocks = capacity.min(items.div_ceil(threads) as usize) as u32;
-                let stride = blocks
-                    .checked_mul(threads)
-                    .ok_or_else(|| invalid("grid stride overflow"))?;
-                (items - 1)
-                    .checked_add(stride)
-                    .ok_or_else(|| invalid("grid index overflow"))?;
-                (stride, Some((blocks, threads)))
+                let wave = resident_blocks as usize;
+                let slots = (budget / frame).min(wave.saturating_mul(32));
+                let lanes = (slots.min(items as usize) / wave).clamp(1, 32);
+                Self::workers(items, slots, 1 << lanes.ilog2())?
             }
         };
         let bytes = frame
@@ -64,6 +67,25 @@ impl Layout {
             )));
         }
         Ok(Self { count, bytes, grid })
+    }
+
+    fn workers(
+        items: u32,
+        slots: usize,
+        threads: u32,
+    ) -> Result<(u32, Option<(u32, u32)>), CudaError> {
+        if !(1..=1024).contains(&threads) {
+            return Err(invalid("invalid one-dimensional CUDA block size"));
+        }
+        let capacity = slots / threads as usize;
+        let blocks = capacity.min(items.div_ceil(threads) as usize) as u32;
+        let stride = blocks
+            .checked_mul(threads)
+            .ok_or_else(|| invalid("grid stride overflow"))?;
+        (items - 1)
+            .checked_add(stride)
+            .ok_or_else(|| invalid("grid index overflow"))?;
+        Ok((stride, Some((blocks, threads))))
     }
 }
 
@@ -148,6 +170,28 @@ mod tests {
                 assert_full_coverage(stride, items as usize);
             }
         }
+    }
+
+    #[test]
+    fn independent_workers_spread_limited_frames_and_reuse_each_slot() {
+        let usage = Independent {
+            resident_blocks: 96,
+        };
+        for items in [1, 63, 160, 1_027, 819_200] {
+            for slots in [1, 96, 473, 20_000] {
+                let layout = Layout::fit(items, 512, slots * 512, usage).unwrap();
+                let (blocks, threads) = layout.grid.unwrap();
+                assert!(threads.is_power_of_two() && threads <= 32);
+                assert!(blocks >= 96.min(items).min(slots as u32));
+                assert_eq!(layout.count, blocks * threads);
+                assert!(layout.bytes <= slots.min(96 * 32) * 512);
+                assert_full_coverage(layout.count as usize, items as usize);
+            }
+        }
+        assert!(Layout::fit(100, 512, 511, usage).is_err());
+        assert!(Layout::fit(100, 8, 800, Independent { resident_blocks: 0 }).is_err());
+        assert!(Layout::fit(u32::MAX, 8, 8, usage).is_ok());
+        assert!(Layout::fit(u32::MAX, 8, 16, usage).is_err());
     }
 
     fn assert_full_coverage(stride: usize, items: usize) {

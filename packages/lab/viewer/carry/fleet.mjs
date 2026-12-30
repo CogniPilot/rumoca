@@ -2,80 +2,12 @@
 // Copyright 2026 CogniPilot Foundation.
 
 import * as T from './vendor/three.module.mjs';
-import {MeshoptSimplifier} from './meshopt.mjs';
+export {buildAsset} from './training-asset.mjs';
 import {display} from './visor.mjs';
 import {board} from './worlds/moving-company/carton.mjs';
 import {shell} from './worlds/moving-company/shell.mjs';
 import {paper} from './worlds/moving-company/printing.mjs';
 import {renderInstances} from './render-instances.mjs';
-
-const levels=[{pixels:210,band:50},{pixels:74,band:24},{pixels:32,band:12}];
-const budgets=[1,.24,.065,.024];
-
-function surface(source,level) {
-  const geom=source.geometry.clone();
-  source.updateMatrix();
-  geom.applyMatrix4(source.matrix);
-  const index=geom.index.array;
-  if (level && index.length>90) {
-    const target=3*Math.max(12,Math.floor(index.length*budgets[level]/3));
-    // CAD triangles split for crease normals. Weld by position before reducing
-    // topology, then compact so a far draw never uploads the full vertex set.
-    const {array:raw}=geom.attributes.position;
-    const unique=new Map(),coordinates=[];
-    const welded=Uint32Array.from(index,i=>{
-      const key=raw[i*3]+','+raw[i*3+1]+','+raw[i*3+2];
-      if(!unique.has(key)){
-        unique.set(key,coordinates.length/3);
-        coordinates.push(raw[i*3],raw[i*3+1],raw[i*3+2]);
-      }
-      return unique.get(key);
-    });
-    const xyz=new Float32Array(coordinates);
-    let [indices]=MeshoptSimplifier.simplify(welded,xyz,3,target,1,[]);
-    if(indices.length>target*1.35||indices.length<12) {
-      const [small]=MeshoptSimplifier.simplifySloppy(welded,xyz,3,null,target,1);
-      if(small.length>=12)indices=small;
-    }
-    if(indices.length<12)indices=welded;
-    const [map,count]=MeshoptSimplifier.compactMesh(indices);
-    const out=new Float32Array(3*count);
-    map.forEach((dest,i)=>{if(dest<count)out.set(xyz.subarray(3*i,3*i+3),dest*3);});
-    geom.deleteAttribute('normal');
-    geom.setAttribute('position',new T.BufferAttribute(out,3));
-    geom.setIndex(new T.BufferAttribute(indices,1));
-    geom.computeVertexNormals();
-  }
-  const positions=geom.attributes.position;
-  const rgb=new Float32Array(positions.count*3);
-  for(let i=0;i<positions.count;i++)source.material.color.toArray(rgb,i*3);
-  geom.setAttribute('color',new T.BufferAttribute(rgb,3));
-  return geom;
-}
-
-// Use the same articulated, dithered Modelica LOD stack as other Lab worlds.
-// The saved transforms are world-space. Only each visual's local offset belongs here.
-export async function buildAsset(template,links) {
-  await MeshoptSimplifier.ready;
-  const asset=new T.Group();
-  asset.userData.levels=levels;
-  for(const [link,name] of links.entries()) {
-    const body=template.getObjectByName(name);
-    if(!body)throw Error('Missing link '+name);
-    for(const source of body.children.filter(n=>n.isMesh)){
-      for(const level of budgets.keys()){
-        const node=new T.Mesh(surface(source,level));
-        node.userData={link,level};
-        if(source.name==='ultra_head_pitch_Link'){
-          asset.visor??=new T.Group();
-          asset.visor.userData.levels=levels;
-          asset.visor.add(node);
-        }else asset.add(node);
-      }
-    }
-  }
-  return asset;
-}
 
 // CarryPayload is a sealed cuboid. Keep the artwork and tape from the
 // moving world, without adding openings the contact solver cannot see.

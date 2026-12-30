@@ -4,6 +4,8 @@
 //! Experimental matched MicroDuck BAM step, pullback and first-order learner.
 mod build;
 mod check;
+mod ppo;
+mod preview;
 mod resident;
 mod runtime;
 mod train;
@@ -19,6 +21,8 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 enum Command {
     Build(build::Build),
     Train(train::Train),
+    /// Train the same flat-ground plant with the Modelica PPO learner.
+    Ppo(ppo::Train),
     Check {
         #[command(flatten)]
         run: Run,
@@ -39,6 +43,7 @@ struct Run {
 
 fn main() -> Result<()> {
     match Command::parse() {
+        Command::Ppo(spec) => spec.train(),
         Command::Train(spec) => spec.train(),
         Command::Build(spec) => spec.build(),
         Command::Check { run, projection } => {

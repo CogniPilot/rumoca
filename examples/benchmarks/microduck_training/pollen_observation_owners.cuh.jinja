@@ -1,0 +1,33 @@
+{# SPDX-License-Identifier: Apache-2.0
+   Copyright 2026 CogniPilot Foundation #}
+{%- set real_format = "binary32" %}
+{%- set prefix = "RMC_OBSERVE" %}
+{%- set signatures = [
+    ("ADVANCE", ["real"] * 6, [[21],[43],[4],[27],[40],[]], "real", [27], false),
+    ("ACTOR", ["real"] * 9, [[22],[15],[15],[15],[14],[27],[27],[40],[]], "real", [65], false),
+    ("CRITIC", ["real"] * 9, [[22],[21],[15],[15],[14],[43],[4],[6],[]], "real", [80], false),
+] %}
+{# Match log(abs(x)+1) before contracting to the CUDA log1pf primitive.
+   Rounding 1+abs(x) first would erase small contact force observations. #}
+{%- set found = namespace(count=0) %}
+{%- for owner in typed_pure_calls.owners if owner.symbol|default(none) is none %}
+  {%- if owner.inputs|length == 1 and owner.inputs[0].dimensions == []
+      and owner.inputs[0].scalar.kind == "real" and owner.inputs[0].scalar.profile.format == real_format
+      and owner.outputs|length == 1 and owner.outputs[0].role.kind == "result"
+      and owner.outputs[0].value_type == owner.inputs[0] %}
+    {%- set ops = owner.body.operations|map(attribute="operation")|list %}
+    {%- if ops|map(attribute="operation")|list == ["load","unary","constant","convert","binary","unary","store"] %}
+      {%- set x, magnitude, one, cast, sum, logarithm, out = ops %}
+      {%- if x.slot == 0 and magnitude.operator == "abs" and magnitude.operand == x.destination
+          and one.value.kind.kind == "integer" and one.value.kind.bits == 1
+          and cast.operator == "integer_to_real" and cast.operand == one.destination
+          and sum.operator == "add" and sum.lhs == magnitude.destination and sum.rhs == cast.destination
+          and logarithm.operator == "log" and logarithm.operand == sum.destination
+          and out.slot == 1 and out.source == logarithm.destination %}
+        {%- set found.count = found.count + 1 %}
+      {%- endif %}
+    {%- endif %}
+  {%- endif %}
+{%- endfor %}
+{%- if found.count != 1 %}{{ fail("Expected exactly one binary32 log(abs(x) + 1) owner") }}{% endif %}
+#define RMC_OBSERVE_MAGNITUDE(x) log1pf(fabsf(x))

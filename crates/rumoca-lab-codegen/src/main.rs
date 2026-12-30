@@ -23,13 +23,19 @@ struct Args {
     /// Compile just the Modelica renderer for WebGPU into the selected output directory.
     #[arg(long, requires = "output", conflicts_with_all = ["entity", "pack_assets", "meshes_only", "authoring_only"])]
     renderer_only: bool,
+    /// Generate the shared training viewer's controls, rendering and replay functions.
+    #[arg(long, requires = "output", conflicts_with_all = ["check", "entity", "pack_assets", "meshes_only", "authoring_only", "renderer_only"])]
+    training_only: bool,
+    /// Build only the library controls and Modelica catalog needed for training.
+    #[arg(long, conflicts_with_all = ["check", "entity", "pack_assets", "meshes_only", "authoring_only", "renderer_only", "training_only"])]
+    training_catalog: bool,
     /// Parse JSON [file, source] pairs on stdin and export public reference headers.
     #[arg(long, exclusive = true)]
     reference: bool,
     /// Validate one entity’s Controls.mo and generate its deck only.
     #[arg(long)]
     entity: Option<String>,
-    /// Write a complete projection tree, including native sources, to a private directory.
+    /// Destination for generated projections. With --training-only, this is the viewer directory.
     #[arg(long)]
     output: Option<PathBuf>,
 }
@@ -43,7 +49,11 @@ fn main() -> Result<()> {
         return rumoca_lab_codegen::meshes::export(&args.output.unwrap_or_else(workspace))
             .map(drop);
     }
-    let host = if args.renderer_only {
+    let host = if args.training_catalog {
+        Host::TrainingCatalog
+    } else if args.training_only {
+        Host::Training
+    } else if args.renderer_only {
         Host::WebGpu
     } else if args.authoring_only {
         Host::Authoring

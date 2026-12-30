@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CogniPilot Foundation.
 
-//! Replay native walking substeps with recorded inputs or a resident Modelica policy.
+// Replay native walking substeps with recorded inputs or a resident Modelica policy.
 
-#![allow(unsafe_code)]
-
+#[allow(unsafe_code)]
 mod estimate;
+#[allow(unsafe_code)]
 mod learner;
 mod linear_launch;
+#[allow(unsafe_code)]
 mod microduck_walking_contact {
     pub(super) mod advance;
     pub(super) mod branches;
@@ -18,6 +19,10 @@ mod microduck_walking_contact {
     pub(super) mod training;
     pub(super) mod verify;
 }
+#[path = "backlash/packed.rs"]
+mod packed;
+#[allow(unsafe_code)]
+mod pollen;
 mod resident_limits;
 
 use microduck_walking_contact::{
@@ -183,6 +188,18 @@ fn read(driver: &CudaDriver, ptr: CUdeviceptr, n: usize) -> Result<Vec<f32>> {
 
 struct Buffers {
     samples: usize,
+    row_capacity: usize,
+    body_mass: CUdeviceptr,
+    body_subtreemass: CUdeviceptr,
+    body_inertia: CUdeviceptr,
+    body_ipos: CUdeviceptr,
+    body_iquat: CUdeviceptr,
+    body_invweight0: CUdeviceptr,
+    dof_armature: CUdeviceptr,
+    dof_invweight0: CUdeviceptr,
+    geom_friction: CUdeviceptr,
+    timestep: CUdeviceptr,
+    impratio_invsqrt: CUdeviceptr,
     actuation: servo::Actuation,
     worlds: usize,
     cursor: CUdeviceptr,
@@ -212,12 +229,37 @@ impl Buffers {
         if policy {
             training::validate(&episodes)?;
         }
+        Self::allocate(driver, trace, servo, policy, episodes, 64)
+    }
+
+    fn allocate(
+        driver: &CudaDriver,
+        trace: &Trace,
+        servo: Option<&Path>,
+        policy: bool,
+        episodes: episodes::Episodes,
+        row_capacity: usize,
+    ) -> Result<Self> {
         let samples = episodes.reset.len();
-        if samples > u32::MAX as usize / (64 * 28) {
+        if !matches!(row_capacity, 64 | 128) || samples > u32::MAX as usize / (row_capacity * 28) {
             return Err("invalid body-frame batch size".into());
         }
+        let input = |key, n| real(driver, &trace.reals(key, n)?);
+        let bodies = samples * BODIES;
         Ok(Self {
             samples,
+            row_capacity,
+            body_mass: input("body_mass", bodies)?,
+            body_subtreemass: input("body_subtreemass", bodies)?,
+            body_inertia: input("body_inertia", bodies * 3)?,
+            body_ipos: input("body_ipos", bodies * 3)?,
+            body_iquat: input("body_iquat", bodies * 4)?,
+            body_invweight0: input("body_invweight0", bodies * 2)?,
+            dof_armature: input("dof_armature", samples * 21)?,
+            dof_invweight0: input("dof_invweight0", samples * 21)?,
+            geom_friction: input("geom_friction", samples * GEOMS * 3)?,
+            timestep: input("timestep", 1)?,
+            impratio_invsqrt: input("impratio_invsqrt", 1)?,
             actuation: servo::Actuation::new(driver, trace, &episodes, servo, policy)?,
             worlds: episodes.worlds,
             cursor: upload32(driver, &[0])?,
@@ -232,8 +274,8 @@ impl Buffers {
             velocity: episodes.state(driver, trace, "qvel", 21)?,
             spatial: driver.alloc::<f32>(samples * 21 * 26)?,
             smooth: driver.alloc::<f32>(samples * 219)?,
-            rows: driver.alloc::<f32>(samples * 64 * 28)?,
-            advanced: driver.alloc::<f32>(samples * 193)?,
+            rows: driver.alloc::<f32>(samples * row_capacity * 28)?,
+            advanced: driver.alloc::<f32>(samples * (129 + row_capacity))?,
             geom_pos: driver.alloc::<f32>(samples * GEOMS * 3)?,
             geom_quat: driver.alloc::<f32>(samples * GEOMS * 4)?,
             contacts: driver.alloc::<f32>(samples * FEET * 56)?,
@@ -279,7 +321,7 @@ impl Buffers {
             Address(real(driver, &hulls.corners)?),
             Address(upload32(driver, &trace.ints("geom_priority", GEOMS)?)?),
             Address(upload32(driver, &trace.ints("geom_condim", GEOMS)?)?),
-            Address(input("geom_friction", self.samples * GEOMS * 3)?),
+            Address(self.geom_friction),
             Address(input("geom_solref", GEOMS * 2)?),
             Address(input("geom_solimp", GEOMS * 5)?),
             Address(input("geom_adhesion", GEOMS)?),
@@ -332,6 +374,9 @@ fn main() -> Result<()> {
 
 fn run() -> Result<()> {
     let args: Vec<_> = resident_limits::args().collect();
+    if args.first().is_some_and(|arg| arg == "pollen") {
+        return pollen::run(&args);
+    }
     if !matches!(args.len(), 2 | 3 | 5) {
         return Err("usage: microduck_walking_contact [--walking-newton PATH] CUBIN TRACE_DIRECTORY [SERVO_CUBIN [POLICY_BUILD TIMING_SAMPLES]]".into());
     }
@@ -376,6 +421,7 @@ struct Physics<'d> {
     boundary: Option<rumoca_exec_cuda::CudaGraph<'d>>,
 }
 
+#[allow(unsafe_code)]
 impl<'d> Physics<'d> {
     fn build(driver: &'d CudaDriver, stages: &PhysicsStages<'_>) -> Result<Self> {
         let PhysicsStages {
@@ -437,7 +483,7 @@ fn with_stages(
     let branches = branches::arguments(batch, driver, trace)?;
     let geometry = batch.geometry_arguments(driver, trace)?;
     let contact = batch.contact_arguments(driver, trace)?;
-    let spatial = dynamics::spatial(batch, driver, trace)?;
+    let spatial = dynamics::spatial(batch, trace)?;
     let smooth = dynamics::smooth(batch, driver, trace)?;
     let rows = dynamics::rows(batch, driver, trace)?;
     let solver = advance::Solver::new(driver, newton, batch, trace)?;
@@ -481,7 +527,11 @@ fn with_stages(
         kernel(smooth_fn, n * 64, 64, &smooth, &[]),
         kernel(rows_fn, n * 256, 256, &rows, &[]),
     ];
-    let integration = solver.integrate(forward.clone(), &next)?;
+    let mut integration = solver.integrate(forward.clone(), &next)?;
+    if batch.samples == batch.worlds {
+        // The online integrator reuses its input slot. A replay advances its cursor.
+        integration.pop();
+    }
     let actuation = &batch.actuation;
     let motor: Vec<_> = actuation
         .servo

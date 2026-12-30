@@ -68,6 +68,15 @@ struct Point {
     yaw_rmse_rad_s: f64,
     mean_up_while_live: f64,
     integrated_reward: f64,
+    support: Option<Support>,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+struct Support {
+    threshold_m: f64,
+    peak_clearance_m: f64,
+    single_support_decisions: u32,
+    support_switches: u32,
 }
 
 #[derive(Deserialize)]
@@ -98,6 +107,45 @@ fn validate_point(p: &Point, command: [f64; 3], held_out: bool) -> Result<()> {
             && p.integrated_reward <= f64::from(p.decisions) * 0.12 + 1e-4,
         "invalid walking evaluation point"
     );
+    Ok(())
+}
+
+fn support_metrics(
+    rows: &[Point; 5],
+    resets: &[Reset; 8],
+    scores: &mut BTreeMap<String, f64>,
+) -> Result<()> {
+    let points = rows.iter().chain(resets.iter().map(|reset| &reset.result));
+    // Older studies contain no support measurements. Never average a partial set.
+    if points.clone().all(|p| p.support.is_none()) {
+        return Ok(());
+    }
+    for (i, point) in points.enumerate() {
+        let Some(s) = point.support else {
+            anyhow::bail!("missing foot support for walking lane {i}");
+        };
+        let single = s.single_support_decisions;
+        ensure!(
+            s.threshold_m == 0.001
+                && s.peak_clearance_m >= 0.
+                && (single == 0 || s.peak_clearance_m > s.threshold_m)
+                && single <= point.decisions.saturating_sub(u32::from(point.fell))
+                && s.support_switches <= single.saturating_sub(1),
+            "invalid foot support for walking lane {i}"
+        );
+        let (prefix, count) = match i {
+            0 => ("", 1.),
+            1..=4 => ("held_out_", 4.),
+            _ => ("reset_", 8.),
+        };
+        for (name, value) in [
+            ("peak_clearance_m", s.peak_clearance_m),
+            ("single_support_s", f64::from(single) * 0.02),
+            ("support_switches", f64::from(s.support_switches)),
+        ] {
+            *scores.entry(format!("{prefix}{name}")).or_default() += value / count;
+        }
+    }
     Ok(())
 }
 
@@ -210,6 +258,7 @@ pub(super) fn score(trial: &Trial<'_>, dir: &Path, policy: &Path) -> Result<BTre
     );
     let mut scores = metrics(&eval.results)?;
     scores.extend(reset_metrics(&eval.resets)?);
+    support_metrics(&eval.results, &eval.resets, &mut scores)?;
     Ok(scores)
 }
 
@@ -230,6 +279,7 @@ mod tests {
             yaw_rmse_rad_s: 0.,
             mean_up_while_live: 1.,
             integrated_reward: 27.,
+            support: None,
         })
     }
 
@@ -303,6 +353,50 @@ mod tests {
         rows[0].initial_qvel[6] = 0.;
         rows[0].result.command[0] = 0.15;
         assert!(reset_metrics(&rows).is_err());
+    }
+
+    #[test]
+    fn report_complete_support_sets_and_accept_legacy_evaluations() -> Result<()> {
+        let (mut rows, mut resets) = (nominal(), probes());
+        let mut scores = BTreeMap::new();
+        support_metrics(&rows, &resets, &mut scores)?;
+        assert!(scores.is_empty());
+        let stance = Support {
+            threshold_m: 0.001,
+            peak_clearance_m: 0.0004,
+            single_support_decisions: 0,
+            support_switches: 0,
+        };
+        let step = Support {
+            peak_clearance_m: 0.007,
+            single_support_decisions: 10,
+            support_switches: 2,
+            ..stance
+        };
+        rows[0].support = Some(stance);
+        assert!(support_metrics(&rows, &resets, &mut BTreeMap::new()).is_err());
+        for p in rows
+            .iter_mut()
+            .chain(resets.iter_mut().map(|r| &mut r.result))
+        {
+            p.support = Some(stance);
+        }
+        rows[1].support = Some(step);
+        resets[0].result.support = Some(step);
+        support_metrics(&rows, &resets, &mut scores)?;
+        assert_eq!(scores["support_switches"], 0.);
+        assert_eq!(scores["held_out_single_support_s"], 0.05);
+        assert_eq!(scores["reset_support_switches"], 0.25);
+        rows[1].support = Some(Support {
+            support_switches: 10,
+            ..step
+        });
+        assert!(support_metrics(&rows, &resets, &mut scores).is_err());
+        rows[1].support = Some(step);
+        rows[1].decisions = 10;
+        rows[1].fell = true;
+        assert!(support_metrics(&rows, &resets, &mut scores).is_err());
+        Ok(())
     }
 
     #[test]

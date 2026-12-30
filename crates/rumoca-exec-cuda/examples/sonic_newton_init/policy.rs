@@ -5,6 +5,7 @@
 //! Decisions occur at 50 Hz. The Modelica drive runs at 200 Hz using the held action.
 
 mod mjlab;
+mod physics_log;
 mod seed;
 mod witness;
 pub(crate) use mjlab::verify_update;

@@ -73,7 +73,7 @@ def main():
         fixture.dump(args.out / "projection.json", result)
     elif args.mode == "evaluate":
         from evaluate import evaluate
-        evaluate(res.config, task.make_env(), args.policy, args.out)
+        evaluate(res.config, task.make_env(), args.policy, args.out, model)
     elif args.mode == "initial":
         from replay import initial
         fixture.dump(args.out / "initial.json", initial(res.config, model))

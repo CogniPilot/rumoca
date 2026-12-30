@@ -9,7 +9,7 @@ mod setup;
 #[cfg(test)]
 mod tests;
 
-use super::{Context, Engine, Robot, Sample, curve::Curve};
+use super::{Context, Engine, Robot, Sample, curve::Curve, plan::CarryResets};
 use crate::benchmark_cmd::{
     microduck_cuda::hash,
     nabla::{ENGINE, NABLAPO},
@@ -28,6 +28,9 @@ const SMOKE: u32 = 3;
 #[derive(clap::Args, Debug, Clone, Default, PartialEq, Eq)]
 #[group(id = "NablaExternal")]
 pub(super) struct External {
+    // Fixed by the benchmark protocol. The general study CLI keeps its original recipe.
+    #[arg(skip)]
+    pub(super) carry_resets: CarryResets,
     /// Use the existing Python 3.12 interpreter from NablaPO's locked environment.
     #[arg(long)]
     nabla_python: Option<PathBuf>,
@@ -119,6 +122,14 @@ impl Environment {
         Ok(cmd)
     }
 
+    fn train(&self, ctx: &Context, run: &Path, recipe: Recipe) -> Result<Command> {
+        let mut cmd = self.hoi(ctx, run, recipe)?;
+        if ctx.nabla.carry_resets == CarryResets::UniformValidFrames {
+            cmd.arg("--uniform-frame-resets");
+        }
+        Ok(cmd)
+    }
+
     fn library(&self, key: &str) -> Result<PathBuf> {
         ensure!(
             key.len() == 20 && key.bytes().all(|c| c.is_ascii_hexdigit()),
@@ -199,7 +210,7 @@ pub(super) fn run(ctx: &Context, robot: Robot, worlds: usize) -> Result<Vec<Samp
         };
         let name = format!("seed-{seed}");
         let run = ctx.out.join(&name);
-        ctx.exec(&mut env.hoi(ctx, &run, recipe)?, &format!("{name}.log"))?;
+        ctx.exec(&mut env.train(ctx, &run, recipe)?, &format!("{name}.log"))?;
         env.provenance(ctx, &run, recipe)?;
         let (seconds, curve) = quality::reference(&run, updates)?;
         // The upstream clock starts after compilation and excludes protocol evaluations.

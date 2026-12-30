@@ -1,0 +1,99 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2025 The Newton Developers.
+// Copyright 2026 CogniPilot Foundation.
+// Velocity2 projection of MuJoCo Warp 3.8.1 smooth.py and sensor.py.
+extern "C" __global__ __launch_bounds__(32)
+void BacklashSensors(unsigned worlds, int* status, const float* cvel, const float* xipos,
+    const float* com, const float* ximat, const float* mass, const float* subtreeMass,
+    const float* inertia, const float* xquat, const float* siteQuat, const float* cdof,
+    const float* velocity, const float* acceleration, const float* gravity, const float* site,
+    const float* siteMatrix, float* sensor)
+{
+    using walking::apply;
+    const unsigned w = blockIdx.x, lane = threadIdx.x;
+    if (w >= worlds) return;
+    const unsigned root = 17*w+2;
+    float* out = sensor+28*w;
+    __shared__ float links[16][21], masses[16], totals[16], linear[3][18], angular[3][6], trunk[3];
+    if (lane < 16) {
+        // Both legs have five bodies. A zero-mass leaf pads the four-link neck
+        // so all three chains use the same subtree reduction.
+        if (lane != 10) {
+            const unsigned id = root+lane-(lane>10);
+            apply<RMC_V2_LINK,0,62>(status,links[lane],cvel+6*id,xipos+3*id,com+3*root,
+                com+3*id,ximat+9*id,mass+id,inertia+3*id);
+            masses[lane] = mass[id];
+            totals[lane] = subtreeMass[id];
+        } else {
+            for (int i = 0; i < 21; ++i) links[lane][i] = 0;
+            masses[lane] = 0;
+            totals[lane] = 0;
+        }
+    }
+    if (lane == 16) {
+        const int64_t order = 1;
+        apply<RMC_V2_QUAT,0,62>(status,out,xquat+4*root,siteQuat,&order);
+    }
+    if (lane < 9) out[19+lane] = 0;
+    __syncwarp();
+    if (lane < 3) {
+        unsigned first = 1+lane*5;
+        apply<RMC_V2_CHAIN_LINEAR,0,62>(status,linear[lane],links[first],totals+first);
+    }
+    if (lane == 3) {
+        apply<RMC_V2_IMU,0,62>(status,out+7,links[0],cdof+204*w,velocity+34*w,
+            acceleration+34*w,gravity,site+21*w,siteMatrix+63*w);
+        for (int i = 0; i < 3; ++i) out[4+i] = out[7+i];
+    }
+    __syncwarp();
+    if (!lane)
+        apply<RMC_V2_TRUNK_LINEAR,0,62>(status,trunk,links[0],linear[0],linear[1],linear[2],totals);
+    __syncwarp();
+    if (lane < 3) {
+        unsigned first = 1+lane*5;
+        apply<RMC_V2_CHAIN_ANGULAR,0,62>(status,angular[lane],links[first],linear[lane],
+            masses+first,totals+first,links[0]+18,trunk);
+    }
+    __syncwarp();
+    if (!lane)
+        apply<RMC_V2_TRUNK_ANGULAR,0,62>(status,out+16,links[0],trunk,masses,angular[0],angular[1],angular[2]);
+}
+
+// Match one active contact to the two sole sensors or the root-subtree sensor.
+// The global queue contains contacts for all worlds in append order.
+extern "C" __global__ void BacklashTouch(unsigned worlds, int* status, const int* nacon,
+    const int* candidateIndex, const int* pair, const int* world, const float* contact,
+    const float* friction, const int* rows, const float* force, float* sensor)
+{
+    const unsigned i = blockIdx.x*blockDim.x+threadIdx.x;
+    if (i >= worlds*200 || i >= unsigned(*nacon)) return;
+    const unsigned pairId = candidateIndex[i];
+    if (pairId >= worlds*200 || unsigned(world[pairId]) >= worlds) {
+        atomicExch(status,63);
+        return;
+    }
+    const unsigned w = world[pairId];
+    float* out = sensor+28*w;
+    if (pair[2*pairId] >= 1777) {
+        atomicAdd(out+27,1.0f);
+        return;
+    }
+    int foot = pair[2*pairId+1];
+    if (foot != 1803 && foot != 1849) {
+        atomicExch(status,64);
+        return;
+    }
+    float edges[4], point[3];
+    for (int k = 0; k < 4; ++k) {
+        const unsigned r = rows[4*i+k];
+        if (r >= 1500) {
+            atomicExch(status,65);
+            return;
+        }
+        edges[k] = force[w*1500+r];
+    }
+    walking::apply<RMC_V2_FORCE,0,62>(status,point,contact+14*i+5,friction+5*i,edges);
+    float* sole = out + (foot == 1803 ? 19 : 23);
+    atomicAdd(sole,1.0f);
+    for (int j = 0; j < 3; ++j) atomicAdd(sole+1+j,point[j]);
+}

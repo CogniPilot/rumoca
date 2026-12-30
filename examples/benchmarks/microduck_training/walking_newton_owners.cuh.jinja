@@ -2,17 +2,25 @@
    Copyright 2026 CogniPilot Foundation #}
 {%- set real_format = "binary32" %}
 {%- set prefix = "RMC_SOLE" %}
+{%- set row_capacity = 128 if model_name == "PollenWalkingNewton" else 64 %}
 {%- set signatures = [
-    ("COUNT", ["real"], [[64,28]], "integer", [], true),
+    ("POLYNOMIAL", ["real","real","real","real","real","real"], [[21],[21],[21],[21],[21],[21]], "real", [3], false),
+    ("TRIAL", ["real","real","real","real","integer","integer","integer","integer","real"],
+       [[3],[row_capacity,28],[row_capacity],[row_capacity],[],[],[],[],[]], "real", [2], false),
+    ("BEST", ["real"], [[20,2]], "real", [], false),
+    ("OBJECTIVE", ["real","real","real","integer","integer"], [[3],[row_capacity,28],[row_capacity],[],[]], "real", [], false),
+    ("ADVANCE", ["real","real"], [[1,2],[]], "real", [], false),
+    ("CONVERGED", ["real","real","real","real","real","integer"], [[],[],[],[],[],[]], "boolean", [], false),
+    ("COUNT", ["real"], [[row_capacity,28]], "integer", [], true),
     ("TRACE", ["real"], [[219]], "real", [], false),
     ("INERTIA", ["real","integer","integer"], [[219],[],[]], "real", [], false),
     ("DAMPED", ["real","real"], [[2],[]], "real", [], false),
     ("SEED", ["real","real","integer","boolean","boolean"], [[],[],[],[],[]], "real", [], false),
     ("MASS", ["real","real","integer"], [[219],[21],[]], "real", [], true),
     ("PROJECT", ["real","real","boolean"], [[28],[21],[]], "real", [], false),
-    ("TRANSPOSE", ["real","real","integer","integer"], [[64,28],[64],[],[]], "real", [], false),
+    ("TRANSPOSE", ["real","real","integer","integer"], [[row_capacity,28],[row_capacity],[],[]], "real", [], false),
     ("HESSIAN", ["real","real","real","integer","integer","integer"],
-       [[219],[64,28],[64],[],[],[]], "real", [], false),
+       [[219],[row_capacity,28],[row_capacity],[],[],[]], "real", [], false),
     ("CHANGE", ["real","real","real","real","integer"], [[],[],[],[],[]], "real", [], false),
     ("TERMS", ["real","real"], [[],[]], "real", [3], false),
     ("INTEGRATE", ["real","real","real","real"], [[22],[21],[21],[]], "real", [43], true),

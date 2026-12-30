@@ -84,6 +84,9 @@ pub(crate) struct Train {
     actor: g1_motion::Actor,
     #[arg(long, default_value_t = 0)]
     seed: u32,
+    /// Reuse the Lab launcher's prebuilt g1_adjoint binary for repeated local probes.
+    #[arg(long)]
+    trainer: Option<PathBuf>,
     /// Time a short run with the full replay allocation. Do not save weights.
     #[arg(long, value_parser=clap::value_parser!(u32).range(2..=32), conflicts_with="preview_checkpoint")]
     probe_updates: Option<u32>,
@@ -93,6 +96,9 @@ pub(crate) struct Train {
     /// Apply the world count and launch choices from compute schedule. Supply its selected physics module.
     #[arg(long, conflicts_with_all = ["record_execution", "initial_policy", "preview_checkpoint", "worlds", "checkpoint_span", "checkpoint_blocks_per_sm", "task_worlds_per_block"])]
     execution_plan: Option<PathBuf>,
+    /// Use the same reverse partition and actor pullback as the robot study.
+    #[arg(long, conflicts_with_all = ["execution_plan", "cache_products", "checked_input_slice", "serial_sampling", "checkpoint_span", "checkpoint_blocks_per_sm", "task_worlds_per_block", "preview_checkpoint"])]
+    study_schedule: bool,
     /// Retain the actor's packed matrix products for the input pullback.
     #[arg(long, conflicts_with_all = ["execution_plan", "preview_checkpoint"])]
     cache_products: bool,
@@ -118,7 +124,7 @@ pub(crate) struct Train {
     #[arg(long, requires="checkpoint_span", value_parser=clap::value_parser!(u32).range(0..=32))]
     checkpoint_blocks_per_sm: Option<u32>,
     /// Stream this many sampled training worlds to poses.bin (off by default).
-    #[arg(long, default_value_t=0, value_parser=clap::value_parser!(u32).range(0..=4096))]
+    #[arg(long, default_value_t = 0)]
     preview_worlds: u32,
     /// Warm start policy and its moving average. Critic, optimizer and replay are fresh.
     #[arg(long, conflicts_with = "preview_checkpoint")]
@@ -148,9 +154,11 @@ pub(super) fn train(a: &Train) -> Result<()> {
     task_lock
         .try_lock()
         .context("carry task is busy, retry after the current run")?;
-    let mut command = Command::new("cargo");
-    command
-        .args([
+    let mut command = if let Some(trainer) = &a.trainer {
+        Command::new(trainer.canonicalize()?)
+    } else {
+        let mut cargo = Command::new("cargo");
+        cargo.args([
             "run",
             "--quiet",
             "--locked",
@@ -161,7 +169,10 @@ pub(super) fn train(a: &Train) -> Result<()> {
             "--example",
             "g1_adjoint",
             "--",
-        ])
+        ]);
+        cargo
+    };
+    command
         .arg(a.physics.canonicalize()?)
         .arg("--carry-train")
         .arg(&a.output)
@@ -199,6 +210,14 @@ fn configure_execution(a: &Train, command: &mut Command) -> Result<()> {
         .arg(a.task_worlds_per_block.to_string());
     if a.mapped_replay {
         command.arg("--mapped-replay");
+    }
+    if a.study_schedule {
+        command.args([
+            "--checkpoint-span",
+            "0",
+            "--cache-products",
+            "--checked-input-slice",
+        ]);
     }
     if a.cache_products {
         command.arg("--cache-products");

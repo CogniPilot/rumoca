@@ -1,0 +1,446 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2025 The Newton Developers.
+// Copyright 2026 CogniPilot Foundation.
+// Sparse operators and launch phases adapted from MuJoCo Warp 3.8.1
+// solver.py, support.py, block_cholesky.py. Math is in BacklashNewton.mo.
+// The driver loads the tested row partition together with this kernel.
+extern "C" {
+__device__ __constant__ unsigned BacklashNewtonThreads = 64;
+}
+
+namespace backlash_newton {
+using walking::apply;
+constexpr int axes=34, rows=1500, padded=1504, tile=16, trials=50, iterations=30;
+constexpr int quadratic=1;
+
+template<auto operation>
+__device__ inline float binary(int* status, float a, float b) {
+    float out;
+    apply<operation>(status,&out,&a,&b);
+    return out;
+}
+
+__device__ inline float mac(int* status, float a, float b, float c) {
+    float pair[2]={a,b}, out;
+    apply<RMC_NEWT_MAC>(status,&out,pair,&c);
+    return out;
+}
+
+struct Sparse {
+    const int *mass_i, *mass_j, *offsets, *columns, *entries;
+    const float *mass;
+    int active, dry;
+    const int *width, *address, *column;
+    const float *jac, *weight, *reference, *loss;
+    const float *smooth, *free;
+    float *force, *work;
+    int *state, *changes; // solver_niter is free until this world exits.
+    // The residual and lower Hessian persist between passes in separate
+    // regions of the existing 5*rows scratch. Each search lane forms its
+    // own three coefficients, so there is no row polynomial table.
+    static constexpr int stride=48;
+    static_assert(stride>=axes && stride*stride+axes+2<=3*rows);
+    // The direction buffer temporarily holds changed row IDs, all exact in f32.
+    static_assert(rows<=1<<24);
+    __device__ inline float* direction() const { return work+rows; }
+    __device__ inline float* hessian() const { return work+2*rows; }
+    __device__ inline float* force_sum() const { return hessian()+stride*stride; }
+    __device__ inline float* cost() const { return force_sum()+axes; }
+    __device__ inline float* norm() const { return cost()+1; }
+    __device__ inline float* h(int i,int j) const { return hessian()+i*stride+j; }
+
+    __device__ inline float mv(int* status, int i, const float* x) const {
+        float acc=0;
+        for (int j=offsets[i]; j<offsets[i+1]; ++j)
+            acc=mac(status,mass[entries[j]],x[columns[j]],acc);
+        return acc;
+    }
+    __device__ inline float jv(int* status, int r, const float* x) const {
+        float acc=0;
+        for (int i=address[r], end=i+width[r]; i<end; ++i)
+            acc=mac(status,jac[i],x[column[i]],acc);
+        return acc;
+    }
+};
+
+struct Frame {
+    float lower[axes][axes], pivot[2];
+    float qacc[axes], ma[axes], constraint[axes], rhs[axes], search[axes], mv[axes];
+    float smooth[3], alpha[trials], score[trials];
+    float previous, cost, squared, step;
+    int changed, invalid, unsorted;
+    bool done;
+};
+
+__device__ inline bool valid(const Sparse& a, Frame& s, unsigned columns, int* status) {
+    if (!threadIdx.x) s.invalid=s.unsorted=0;
+    __syncthreads();
+    if (unsigned(a.active)>rows || unsigned(a.dry)>unsigned(a.active)) {
+        if (!threadIdx.x) atomicExch(status,71);
+        return false;
+    }
+    for (int r=threadIdx.x; r<a.active; r+=int(blockDim.x)) {
+        const unsigned start=a.address[r], n=a.width[r];
+        if (n>axes || start>columns || n>columns-start || !(a.weight[r]>0) ||
+                !isfinite(a.weight[r])) {
+            atomicExch(&s.invalid,1);
+            continue;
+        }
+        for (unsigned j=start; j<start+n; ++j) {
+            if (unsigned(a.column[j])>=axes) atomicExch(&s.invalid,1);
+            if (j!=start && a.column[j]>=a.column[j-1]) atomicExch(&s.unsorted,1);
+        }
+    }
+    __syncthreads();
+    if (!threadIdx.x && s.invalid) atomicExch(status,72);
+    return !s.invalid;
+}
+
+// Preserve the distinct column order and product associations of _JTDAJ_sparse
+// and update_gradient_h_incremental_sparse. Each row contributes at most once.
+__device__ inline void outer(int* status, const Sparse& a, int r, int64_t delta, int mask, int owner) {
+    // Keep one atomic emission per inner-loop iteration. Peeling rows of
+    // unequal lengths interleaves their sparse contributions differently.
+    const int start=a.address[r], end=start+a.width[r];
+    #pragma unroll 1
+    for (int i=start; i<end; ++i) {
+        // For descending columns, i names the greater coordinate during
+        // build and the smaller during update. Every contribution to a
+        // given lower cell therefore has the same warp-group owner.
+        if ((a.column[i]&mask)!=owner || (delta && a.jac[i]==0)) continue;
+        #pragma unroll 1
+        for (int j=delta ? start : i; j<(delta ? i+1 : end); ++j) {
+            if (delta && a.jac[j]==0) continue;
+            float h;
+            apply<RMC_NEWT_OUTER>(status,&h,a.jac+i,a.jac+j,a.weight+r,&delta);
+            const int row=a.column[i], col=a.column[j];
+            atomicAdd(row>=col ? a.h(row,col) : a.h(col,row),h);
+        }
+    }
+}
+
+__device__ inline void refresh(int* status, const Sparse& a, Frame& s, bool initial) {
+    if (!threadIdx.x) {
+        s.previous=s.cost;
+        s.cost=0;
+        s.squared=0;
+        s.changed=initial;
+    }
+    if (!threadIdx.x) {
+        *a.cost()=0;
+        *a.norm()=0;
+        *a.changes=0;
+    }
+    for (int i=threadIdx.x; i<axes; i+=int(blockDim.x)) a.force_sum()[i]=0;
+    __syncthreads();
+    // Warp linearizes (world, row) and (world, dof) independently. Preserve
+    // the lane of each atomic contributor inside this world's block. Skip
+    // the initial partial warp's prefix, then cover the tail by striding.
+    const int rowLane=int(threadIdx.x)-int(blockIdx.x*rows%warpSize);
+    for (int r=rowLane; r<a.active; r+=int(blockDim.x)) {
+        if (r<0) continue;
+        const bool old=!initial && a.state[r]==quadratic;
+        const bool dry=r<a.dry;
+        float result[3];
+        apply<RMC_NEWT_ROW>(status,result,a.work+r,a.weight+r,a.loss+r,&dry);
+        a.force[r]=result[0];
+        a.state[r]=int(result[1]);
+        // Preserve the four cost emission sites in the pinned sm_86
+        // update_constraint_efc. All contributions still use global FP32 atomics.
+        const unsigned live=__activemask();
+        const int linearNegative=2, linearPositive=3, state=int(result[1]);
+        if (!dry && state==quadratic) atomicAdd(a.cost(),result[2]);
+        __syncwarp(live);
+        if (dry && state==quadratic) atomicAdd(a.cost(),result[2]);
+        __syncwarp(live);
+        if (state==linearPositive) atomicAdd(a.cost(),result[2]);
+        __syncwarp(live);
+        if (state==linearNegative) atomicAdd(a.cost(),result[2]);
+        const bool active=int(result[1])==quadratic;
+        if (!initial && old!=active)
+            a.direction()[atomicAdd(a.changes,1)]=float(r);
+    }
+    // Stage boundaries preserve the row stream for J^T f and the separate
+    // compressed change stream for the incremental Hessian. Each pass
+    // reads only the entries appended during that pass.
+    __syncthreads();
+    for (int r=rowLane; r<a.active; r+=int(blockDim.x)) {
+        if (r<0) continue;
+        const float force=a.force[r];
+        #pragma unroll 1
+        for (int j=a.address[r], end=j+a.width[r]; j<end; ++j)
+            atomicAdd(a.force_sum()+a.column[j],binary<RMC_NEWT_MUL>(status,a.jac[j],force));
+    }
+    if (!threadIdx.x && !initial) s.changed=*a.changes;
+    __syncthreads();
+    // For a small sorted set each group of whole warps sees the same
+    // rows at the same lane offsets. Partition the outer column by its
+    // low bits. Non-descending rows or a longer set use one group.
+    const int n=initial ? a.active : s.changed;
+    const int offset=int(blockIdx.x*rows%warpSize);
+    const int block=blockDim.x;
+    int slots=block, owner=0, mask=0;
+    if (!s.unsorted && (block==64 || block==128) && n+offset<=block/2) {
+        const int shift=n+offset<=32 ? 5 : 6;
+        slots=1<<shift;
+        owner=int(threadIdx.x)>>shift;
+        mask=(block>>shift)-1;
+    }
+    for (int p=int(threadIdx.x)-owner*slots-offset; p<n; p+=slots) {
+        if (p<0) continue;
+        const int r=initial ? p : int(a.direction()[p]);
+        const bool active=a.state[r]==quadratic;
+        if (!initial || active) outer(status,a,r,initial ? 0 : (active ? 1 : -1),mask,owner);
+    }
+    __syncthreads();
+    if (!threadIdx.x) s.cost=*a.cost();
+    for (int i=threadIdx.x; i<axes; i+=int(blockDim.x)) s.constraint[i]=a.force_sum()[i];
+    __syncthreads();
+    if (initial) {
+        for (int p=threadIdx.x; p<335; p+=int(blockDim.x)) {
+            float& h=*a.h(a.mass_i[p],a.mass_j[p]);
+            h=binary<RMC_NEWT_ADD>(status,h,a.mass[p]);
+        }
+    }
+    const int dofLane=int(threadIdx.x)-int(blockIdx.x*axes%warpSize);
+    for (int i=dofLane; i<axes; i+=int(blockDim.x)) {
+        if (i<0) continue;
+        float grad[2];
+        apply<RMC_NEWT_GRAD>(status,grad,s.ma+i,a.smooth+i,s.constraint+i);
+        s.rhs[i]=grad[0];
+        atomicAdd(a.norm(),grad[1]);
+    }
+    if (!threadIdx.x) {
+        apply<RMC_NEWT_GAUSS>(status,s.smooth,s.ma,a.smooth,s.qacc,a.free,s.search,s.mv);
+        s.cost=binary<RMC_NEWT_ADD>(status,s.cost,s.smooth[0]);
+    }
+    __syncthreads();
+    if (!threadIdx.x) s.squared=*a.norm();
+    __syncthreads();
+}
+
+__device__ inline float subtract_product(int* status, float value, float a, float b) {
+    return mac(status,binary<RMC_NEWT_MUL>(status,-1,a),b,value);
+}
+
+// Lower Cholesky. The remaining 14 identity padding rows are decoupled.
+// A panel first subtracts each complete previous 16-column product. Within
+// the diagonal block POTRF supplies its scale. The separate TRSM calls
+// multiply by a rounded reciprocal of the stored diagonal instead.
+__device__ inline void factor(int* status, const Sparse& a, Frame& s) {
+    for (int k=0; k<axes; k+=tile) {
+        const int end=k+tile<axes ? k+tile : axes;
+        for (int p=threadIdx.x; p<(axes-k)*tile; p+=int(blockDim.x)) {
+            const int i=k+p/tile, j=k+p%tile;
+            if (j>i) continue;
+            float entry=*a.h(i,j);
+            for (int t=0; t<k; t+=tile) {
+                float sum=0;
+                for (int u=t; u<t+tile; ++u)
+                    sum=mac(status,s.lower[i][u],s.lower[j][u],sum);
+                entry=binary<RMC_NEWT_SUB>(status,entry,sum);
+            }
+            s.lower[i][j]=entry;
+        }
+        __syncthreads();
+        for (int j=k; j<end; ++j) {
+            // Each dot reads only completed columns. The block covers
+            // every row, so the pivot and its column can proceed together.
+            const int i=j+threadIdx.x;
+            float h=0;
+            if (i<axes) {
+                h=s.lower[i][j];
+                for (int u=k; u<j; ++u)
+                    h=subtract_product(status,h,s.lower[i][u],s.lower[j][u]);
+            }
+            if (!threadIdx.x) {
+                if (!(h>0) || !isfinite(h)) {
+                    s.invalid=1;
+                    atomicExch(status,73);
+                } else {
+                    const bool lastColumn=j+1==k+tile;
+                    apply<RMC_NEWT_PIVOT>(status,s.pivot,&h,&lastColumn);
+                    s.lower[j][j]=s.pivot[0];
+                }
+            }
+            __syncthreads();
+            if (s.invalid) return;
+            if (i<axes && i>j) {
+                const float scale=i<end ? s.pivot[1] : binary<RMC_NEWT_DIV>(status,1,s.pivot[0]);
+                s.lower[i][j]=binary<RMC_NEWT_MUL>(status,h,scale);
+            }
+            __syncthreads();
+        }
+    }
+}
+
+template<bool transpose>
+__device__ inline void substitute(int* status, Frame& s) {
+    constexpr int last=(axes-1)/tile*tile;
+    static_assert(tile<=32);
+    for (int n=0; n<=last; n+=tile) {
+        const int k=transpose ? last-n : n, end=k+tile<axes ? k+tile : axes;
+        if (threadIdx.x<warpSize) {
+            const int lane=threadIdx.x;
+            const bool live=lane<end-k;
+            const int i=transpose ? end-1-lane : k+lane;
+            float rhs=0, inverse=0;
+            if (live) {
+                rhs=s.rhs[i];
+                inverse=binary<RMC_NEWT_DIV>(status,1,s.lower[i][i]);
+                for (int t=transpose ? end : 0; t<(transpose ? axes : k); t+=tile) {
+                    float sum=0;
+                    for (int j=t; j<t+tile && j<axes; ++j) {
+                        const float entry=transpose ? s.lower[j][i] : s.lower[i][j];
+                        sum=mac(status,entry,s.rhs[j],sum);
+                    }
+                    rhs=binary<RMC_NEWT_SUB>(status,rhs,sum);
+                }
+            }
+            // At pivot u every later lane has subtracted exactly the
+            // first u columns in solve order. Lane u now owns the scalar
+            // result. All 32 lanes join its broadcast, even for a tail.
+            for (int u=0; u<end-k; ++u) {
+                if (lane==u) rhs=binary<RMC_NEWT_MUL>(status,rhs,inverse);
+                const float value=__shfl_sync(0xffffffffu,rhs,u);
+                if (live && lane>u) {
+                    const int j=transpose ? end-1-u : k+u;
+                    const float entry=transpose ? s.lower[j][i] : s.lower[i][j];
+                    rhs=subtract_product(status,rhs,entry,value);
+                }
+            }
+            if (live) s.rhs[i]=rhs;
+        }
+        __syncthreads();
+    }
+}
+
+__device__ inline void linesearch(int* status, const Sparse& a, Frame& s) {
+    for (int i=threadIdx.x; i<axes; i+=int(blockDim.x))
+        s.search[i]=binary<RMC_NEWT_MUL>(status,-1,s.rhs[i]);
+    __syncthreads();
+    for (int i=threadIdx.x; i<axes; i+=int(blockDim.x))
+        s.mv[i]=a.mv(status,i,s.search);
+    for (int r=threadIdx.x; r<a.active; r+=int(blockDim.x)) {
+        a.direction()[r]=a.jv(status,r,s.search);
+    }
+    __syncthreads();
+    if (!threadIdx.x)
+        apply<RMC_NEWT_GAUSS>(status,s.smooth,s.ma,a.smooth,s.qacc,a.free,s.search,s.mv);
+    __syncthreads();
+    for (int i=threadIdx.x; i<trials; i+=int(blockDim.x)) {
+        const float minimum=1e-6f, zero=0;
+        const int64_t lane=i, gauss=0;
+        float alpha, score;
+        apply<RMC_NEWT_STEP>(status,&alpha,&lane,&minimum);
+        apply<RMC_NEWT_SCORE>(status,&score,&alpha,s.smooth,&zero,&zero,&zero,&zero,&gauss);
+        for (int r=0; r<a.active; ++r) {
+            const int64_t region=r<a.dry ? 1 : 2;
+            const float* row=a.work+r;
+            float term, poly[3];
+            apply<RMC_NEWT_QUAD>(status,poly,row,a.direction()+r,a.weight+r);
+            apply<RMC_NEWT_SCORE>(status,&term,&alpha,poly,row,a.direction()+r,a.weight+r,a.loss+r,&region);
+            score=binary<RMC_NEWT_ADD>(status,score,term);
+        }
+        s.alpha[i]=alpha;
+        s.score[i]=score;
+    }
+    __syncthreads();
+    if (!threadIdx.x) {
+        float best=1e15f;
+        int winner=0;
+        for (int i=0; i<trials; ++i) {
+            if (s.score[i]<best) {
+                best=s.score[i];
+                winner=i;
+            }
+        }
+        s.step=s.alpha[winner];
+    }
+    __syncthreads();
+    // Warp's linesearch_qacc_ma and linesearch_jaref use array +=, which
+    // rounds the product before the atomic add. Each output has one writer.
+    for (int i=threadIdx.x; i<axes; i+=int(blockDim.x)) {
+        s.qacc[i]=binary<RMC_NEWT_ADD>(status,s.qacc[i],
+            binary<RMC_NEWT_MUL>(status,s.step,s.search[i]));
+        s.ma[i]=binary<RMC_NEWT_ADD>(status,s.ma[i],
+            binary<RMC_NEWT_MUL>(status,s.step,s.mv[i]));
+    }
+    for (int r=threadIdx.x; r<a.active; r+=int(blockDim.x)) {
+        float* row=a.work+r;
+        row[0]=binary<RMC_NEWT_ADD>(status,row[0],binary<RMC_NEWT_MUL>(status,s.step,a.direction()[r]));
+    }
+    __syncthreads();
+}
+
+extern "C" __global__ void BacklashBeginNewton(int* last) {
+    if (!threadIdx.x) *last=0;
+}
+
+extern "C" __global__ void BacklashNewton(unsigned columns, int* status,
+        const int* mass_i, const int* mass_j, const int* offsets, const int* cols,
+        const int* entries, const float* mean, unsigned meanStride,
+        const float* tolerance, unsigned toleranceStride, const float* mass,
+        const float* smooth, const float* free, const float* warm,
+        const int* active, const int* dry, const int* width, const int* address,
+        const int* column, const float* J, const float* D, const float* reference,
+        const float* loss, float* force, int* state, float* workspace, float* qacc,
+        float* ma, float* constraint, int* count, int* last) {
+    const unsigned w=blockIdx.x, v=axes*w, r=rows*w;
+    const Sparse a{mass_i,mass_j,offsets,cols,entries,mass+w*335,
+        active[w],dry[w],width+r,address+r,column+w*columns,J+w*columns,
+        D+w*padded,reference+r,loss+r,smooth+v,free+v,force+r,workspace+5*r,state+w*padded,count+w};
+    __shared__ Frame s;
+    if (!valid(a,s,columns,status)) return;
+    if (!threadIdx.x) { s.cost=0; s.done=false; }
+    for (int i=threadIdx.x; i<axes*axes; i+=int(blockDim.x)) *a.h(i/axes,i%axes)=0;
+    for (int i=threadIdx.x; i<axes; i+=int(blockDim.x)) {
+        s.qacc[i]=warm[v+i];
+        s.ma[i]=a.mv(status,i,warm+v);
+        s.search[i]=s.mv[i]=0;
+    }
+    for (int i=threadIdx.x; i<a.active; i+=int(blockDim.x))
+        a.work[i]=binary<RMC_NEWT_SUB>(status,a.jv(status,i,warm+v),a.reference[i]);
+    __syncthreads();
+
+    // Match solve_init and each _solver_iteration. Execute each world's
+    // convergence predicate after applying the accepted step.
+    for (int pass=0; ; ++pass) {
+        refresh(status,a,s,pass==0);
+        if (s.changed) factor(status,a,s);
+        if (s.invalid) return;
+        substitute<false>(status,s);
+        substitute<true>(status,s);
+        if (pass && !threadIdx.x) {
+            const int64_t size=axes;
+            apply<RMC_NEWT_DONE>(status,&s.done,&s.previous,&s.cost,&s.squared,
+                mean+w*meanStride,tolerance+w*toleranceStride,&size);
+            if (!isfinite(s.cost) || !isfinite(s.squared)) atomicExch(status,74);
+        }
+        __syncthreads();
+        if (s.done || pass==iterations) {
+            if (!threadIdx.x) {
+                count[w]=pass;
+                atomicMax(last,pass);
+            }
+            break;
+        }
+        linesearch(status,a,s);
+    }
+    for (int i=threadIdx.x; i<axes; i+=int(blockDim.x)) {
+        qacc[v+i]=s.qacc[i];
+        ma[v+i]=s.ma[i];
+        constraint[v+i]=s.constraint[i];
+    }
+}
+
+// In the sparse 3.8.1 loop qfrc_constraint.zero_() runs for the whole batch
+// before each scatter, including worlds that have already finished. Restore
+// this last-iteration result after the independent per-world loops complete.
+extern "C" __global__ void BacklashEndNewton(unsigned worlds, const int* count,
+        const int* last, float* constraint) {
+    const unsigned i=blockIdx.x*blockDim.x+threadIdx.x;
+    if (i<worlds*axes && count[i/axes]<*last) constraint[i]=0;
+}
+
+} // namespace backlash_newton

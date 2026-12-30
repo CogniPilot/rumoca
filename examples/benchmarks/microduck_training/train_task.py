@@ -11,11 +11,34 @@ from pathlib import Path
 from time import perf_counter, time_ns
 
 
+from startup import Startup
+
+
 class TrainingBudgetReached(Exception):
     """Stop at the end of a completed PPO update."""
 
 
-def benchmark_runner(base, result, audit_gradients, record_worlds, record_all_poses, log_dir, seconds, profile, kernel):
+def start_from_weights(algorithm, path, result):
+    """Warm-start the same two networks without importing code, RNG or optimizer state."""
+    import torch
+
+    with path.open("rb") as source:
+        result["warm_start_sha256"] = file_digest(source, "sha256").hexdigest()
+        source.seek(0)
+        state = torch.load(source, map_location="cpu", weights_only=True)
+    for key, model in (("actor_state_dict", algorithm.actor), ("critic_state_dict", algorithm.critic)):
+        parameters = model.state_dict()
+        saved = state[key]
+        if parameters.keys() != saved.keys():
+            raise ValueError(f"Incompatible {key} in walking checkpoint")
+        for name, value in saved.items():
+            if (not isinstance(value, torch.Tensor) or value.dtype != parameters[name].dtype
+                    or value.shape != parameters[name].shape or not torch.isfinite(value).all()):
+                raise ValueError(f"Invalid {key} tensor {name}")
+    algorithm.load(state, {"actor": True, "critic": True}, strict=True)
+
+
+def benchmark_runner(base, result, audit_gradients, record_worlds, record_all_poses, log_dir, seconds, profile, kernel, startup, warm_start=None, capture=None, derivative_kernel=None):
     import torch
 
     def synchronize():
@@ -28,6 +51,9 @@ def benchmark_runner(base, result, audit_gradients, record_worlds, record_all_po
             result.setdefault("checkpoints", {})[Path(path).name] = perf_counter() - self.started
 
         def learn(self, *args, **kwargs):
+            startup.mark("Preparing the training log and replay")
+            if warm_start:
+                start_from_weights(self.alg, warm_start, result)
             archive = None
             step = self.env.step
             log = self.logger.log
@@ -45,9 +71,15 @@ def benchmark_runner(base, result, audit_gradients, record_worlds, record_all_po
 
                 self.env.step = recorded_step
 
+            # Bound the diagnostic cost even for a full-length reference run.
+            # Reuse logging boundaries without introducing a CUDA synchronization.
+            boundaries = []
+
             def observed_log(*log_args, **log_kwargs):
                 log(*log_args, **log_kwargs)
                 elapsed = perf_counter() - self.started
+                if len(boundaries) < 65:
+                    boundaries.append(elapsed)
                 if archive:
                     archive.publish(log_kwargs["it"], elapsed)
                 if seconds is not None and elapsed >= seconds:
@@ -56,14 +88,22 @@ def benchmark_runner(base, result, audit_gradients, record_worlds, record_all_po
                     result["budget_reached"] = True
                     raise TrainingBudgetReached
 
-            if archive or seconds is not None:
-                self.logger.log = observed_log
+            self.logger.log = observed_log
             try:
                 with ExitStack() as scopes:
+                    if capture:
+                        from capture_learner import capture_update
+
+                        scopes.enter_context(capture_update(self.alg, result["environments"], capture))
                     if kernel is not None:
                         from implicit_compare import compiled_integration
 
                         scopes.enter_context(compiled_integration(self.env.unwrapped.sim, kernel))
+                    if derivative_kernel is not None:
+                        from implicit_derivative import compiled_derivative
+
+                        context = compiled_derivative(self.env.unwrapped.sim, derivative_kernel)
+                        result["derivative_assembly"] = scopes.enter_context(context)
                     if profile:
                         from profile_rollout import profile_training
 
@@ -72,6 +112,13 @@ def benchmark_runner(base, result, audit_gradients, record_worlds, record_all_po
             finally:
                 self.env.step = step
                 self.logger.log = log
+                if boundaries:
+                    result["first_update_seconds"] = boundaries[0]
+                    if len(boundaries) > 1 and len(boundaries) < 65 and "training_wall_seconds" in result:
+                        boundaries[-1] = result["training_wall_seconds"]
+                    result["warm_update_ns"] = [
+                        round(1e9 * (stop - start)) for start, stop in zip(boundaries, boundaries[1:])
+                    ]
                 if archive:
                     archive.close()
                     result["recorded_worlds"] = archive.count
@@ -80,6 +127,7 @@ def benchmark_runner(base, result, audit_gradients, record_worlds, record_all_po
 
         def learn_until_budget(self, *args, **kwargs):
             synchronize()
+            startup.finish(result)
             self.started = perf_counter()
             result["training_started_unix_ns"] = time_ns()
             try:
@@ -169,18 +217,37 @@ def main():
     parser.add_argument("--record-worlds", type=int, default=0)
     parser.add_argument("--record-all-poses", action="store_true")
     parser.add_argument("--profile-rollout", action="store_true")
-    parser.add_argument("--rumoca-implicit-kernel", type=Path)
+    parser.add_argument("--capture-learner", type=Path, help="Save one initial update, outside throughput comparisons")
+    parser.add_argument("--warm-start", type=Path)
+    kernels = parser.add_mutually_exclusive_group()
+    kernels.add_argument("--rumoca-implicit-kernel", type=Path)
+    kernels.add_argument("--rumoca-derivative-kernel", type=Path)
     args = parser.parse_args()
+    if args.capture_learner and (args.iterations != 1 or args.task != "Mjlab-Velocity-Flat-MicroDuck"
+                                 or args.warm_start or args.seconds or args.record_worlds):
+        parser.error("the learner capture requires one fresh, unrecorded flat walking update")
 
+    kernel = args.rumoca_implicit_kernel or args.rumoca_derivative_kernel
+    if kernel and args.task != "Mjlab-Velocity-Flat-MicroDuck":
+        parser.error("generated implicit kernels require the flat MicroDuck task")
     if args.device == "cpu":
-        if args.rumoca_implicit_kernel or args.profile_rollout:
+        if kernel or args.profile_rollout:
             parser.error("the generated implicit kernel and rollout profiler require CUDA")
         os.environ["CUDA_VISIBLE_DEVICES"] = ""
     else:
         os.environ.setdefault("CUDA_VISIBLE_DEVICES", "0")
 
+    startup = Startup()
+    startup.mark("Loading PyTorch")
     import torch
+    startup.mark("Loading MJLab and Pollen tasks")
     from mjlab.scripts import train
+    from mjlab.tasks.registry import list_tasks
+
+    manifest = json.loads(Path(__file__).with_name("manifest.json").read_text())
+    if {name for name in list_tasks() if "MicroDuck" in name} != set(manifest["tasks"]):
+        raise ValueError("The installed MicroDuck task registry differs from the benchmark manifest")
+    startup.mark("Configuring the training device")
 
     if args.device == "cuda" and not torch.cuda.is_available():
         raise RuntimeError("CUDA was selected and no visible CUDA device is available")
@@ -203,6 +270,8 @@ def main():
         "environments": args.environments,
         "training_budget_seconds": args.seconds,
     }
+    if args.capture_learner:
+        result["learner_capture"] = True
     if args.device == "cuda":
         result["gpu"] = torch.cuda.get_device_name(0)
     if args.rumoca_implicit_kernel is not None:
@@ -210,15 +279,23 @@ def main():
         with args.rumoca_implicit_kernel.open("rb") as source:
             result["rumoca_implicit_sha256"] = file_digest(source, "sha256").hexdigest()
     base = train.load_runner_cls(args.task) or train.MjlabOnPolicyRunner
+    if args.rumoca_derivative_kernel is not None:
+        result["backend"] = "rumoca-derivative-mjlab"
+        with args.rumoca_derivative_kernel.open("rb") as source:
+            result["rumoca_derivative_sha256"] = file_digest(source, "sha256").hexdigest()
     runner = benchmark_runner(
         base, result, args.audit_gradients, args.record_worlds or (8 if args.record_all_poses else 0),
         args.record_all_poses, args.log_dir, args.seconds, args.profile_rollout,
-        args.rumoca_implicit_kernel,
+        args.rumoca_implicit_kernel, startup, args.warm_start, args.capture_learner, args.rumoca_derivative_kernel,
     )
     train.load_runner_cls = lambda task: runner
 
     start = perf_counter()
-    train.run_train(args.task, config, args.log_dir)
+    startup.mark("Starting the Pollen environment")
+    with startup:
+        startup.observe_environment()
+        startup.watch(runner, "__init__", "Initializing the PPO networks")
+        train.run_train(args.task, config, args.log_dir)
     if args.device == "cuda":
         torch.cuda.synchronize()
     result["environment_setup_and_training_seconds"] = perf_counter() - start

@@ -1,74 +1,100 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CogniPilot Foundation.
 
-// Enable only local task/model pairs advertised by the native launcher.
+// Static library builds also carry the pack catalog. Only the local training
+// host can mark a task runnable or announce a live session.
+export async function discover(){
+  for(const url of [new URL('training-tasks.json',import.meta.url),'/api/training/tasks']){
+    const response=await fetch(url,{cache:'no-store'}).catch(()=>null);
+    if(!response?.ok||!response.headers.get('content-type')?.startsWith('application/json'))continue;
+    const tasks=await response.json().catch(()=>null);
+    if(Array.isArray(tasks))return tasks.sort((a,b)=>Number(!!a.reference)-Number(!!b.reference));
+  }
+  return [];
+}
+
 export async function mountTraining(parent,item) {
-  const model={'RumPakStd.Entities.UnitreeG1.Plant':'g1','RumPakStd.Entities.AgibotA3Ultra.Plant':'agibot'}[item.model];
-  if(!model)return;
   const identity=parent.firstElementChild;
-  const response=await fetch('/api/training/carry/status',{cache:'no-store'}).catch(()=>null);
-  if(!response?.ok || !response.headers.get('content-type')?.startsWith('text/tab-separated-values'))return;
-  const [phase,,,,,,,,,,robot='g1']=(await response.text()).split('\n')[0].split('\t');
-  if(robot!==model)return;
-  if(parent.firstElementChild!==identity)return;
+  const tasks=(await discover()).filter(t=>t.model===item.model);
+  if(!tasks.length||parent.firstElementChild!==identity)return;
   let form=parent.querySelector('form.configuration');
-  if(!form) {
+  if(!form){
     form=document.createElement('form');
     form.className='configuration';
     form.innerHTML='<label class="wide">World<select id="worldType"></select></label>';
-    parent.prepend(form);
+    const anchor=parent.querySelector('.thumb')??identity;
+    anchor.after(form);
   }
   const world=form.querySelector('#worldType');
   if(!world)return;
-  const id='moving-company-carry';
-  const only=!world.options.length;
-  world.add(new Option('Moving Company · Box carry',id));
-  const panel=document.createElement('div');
-  panel.className='actions wide';
-  const note=document.createElement('p');
-  note.textContent='2 kg box on level ground · CUDA · 600 updates. Auto measures throughput before you start.';
-  const button=document.createElement('button');
-  button.type='button';
-  button.className='primary';
-  const watch=['attached','training','sizing','ready','stopping'].includes(phase);
-  button.textContent=watch?'Watch training':'Train';
-  panel.append(note,button);
-  if(phase==='finished'){
-    const replay=document.createElement('a');
-    replay.href='/training/';
-    replay.textContent='View last run';
-    panel.append(replay);
-  }
+  const only=!world.options.length,params=new URL(location.href).searchParams;
   const fields=[...form.children].filter(el=>!el.contains(world));
-  const hidden=new Map();
-  form.append(panel);
-  function select(event) {
-    const train=world.value===id;
-    panel.hidden=!train;
-    if(train) {
-      event?.stopImmediatePropagation();
-      for(const el of fields){if(!hidden.has(el))hidden.set(el,el.hidden);el.hidden=true;}
-    } else {
+  const hidden=new Map(),groups=new Map();
+  const enabled=task=>task.available??!!task.phase;
+  const preferred=tasks.find(enabled)??tasks[0];
+  for(const t of tasks){
+    if(!groups.has(t.world))groups.set(t.world,{key:'training-'+t.id,tasks:[]});
+    groups.get(t.world).tasks.push(t);
+  }
+  for(const [name,{key}] of groups)world.add(new Option(name+' · Training',key));
+  // Keep existing world and simulation settings intact when switching modes.
+  const shortcut=document.createElement('button');
+  if(!only){
+    shortcut.type='button';shortcut.id='setupTraining';
+    shortcut.textContent='Set up training';
+    shortcut.className='match';
+    const launch=form.querySelector('#launchFleet');
+    if(launch)launch.after(shortcut);else form.prepend(shortcut);
+    shortcut.onclick=()=>{
+      world.value=groups.get(preferred.world).key;
+      select();
+      method.focus();
+    };
+  }
+  const section=document.createElement('div');
+  section.className='wide actions';
+  const label=document.createElement('label'),method=document.createElement('select');
+  method.id='trainingMethod';
+  label.className='wide';label.append('Training task',method);
+  const note=document.createElement('p'),button=document.createElement('button');
+  note.className='wide';
+  button.type='button';button.className='primary';
+  section.append(button);
+  form.append(label,note,section);
+  const current=()=>tasks.find(t=>t.id===method.value);
+  function describe(){
+    const t=current();
+    note.textContent=t.description+(enabled(t)?'':' '+(t.reason??'Open this library with the local Lab trainer to run this task.'));
+    button.disabled=!enabled(t);
+    const live=['Starting','Training','Stopping','Sizing','attached','training','sizing','ready','stopping'].includes(t.phase);
+    button.textContent=button.disabled?'Trainer unavailable':live?'Watch training':'Train';
+  }
+  function select(event){
+    const group=[...groups.values()].find(g=>g.key===world.value);
+    label.hidden=note.hidden=section.hidden=!group;
+    shortcut.hidden=!!group;
+    if(!group){
       for(const [el,wasHidden] of hidden)el.hidden=wasHidden;
       hidden.clear();
+      return;
     }
+    event?.stopImmediatePropagation();
+    for(const el of fields){if(!hidden.has(el))hidden.set(el,el.hidden);el.hidden=true;}
+    method.replaceChildren(...group.tasks.map(t=>new Option(t.title+' · '+t.method+' · '+t.engine+(t.reference?' (reference)':''),t.id)));
+    method.value=(group.tasks.find(t=>t.id===params.get('choose'))??group.tasks.find(enabled)??group.tasks[0]).id;
+    describe();
   }
+  method.onchange=describe;
   world.addEventListener('change',select,true);
   form.addEventListener('submit',event=>{
-    if(world.value!==id)return;
+    if(section.hidden)return;
     event.preventDefault();event.stopImmediatePropagation();button.click();
   },true);
-  button.onclick=async()=>{
-    button.disabled=true;
-    if(!watch) {
-      const res=await fetch('/api/training/carry/size',{method:'POST',headers:{'X-Rumoca-Lab':'1'}}).catch(()=>null);
-      if(!res?.ok && res?.status!==409){
-        note.textContent='Could not reach the local trainer. Check the service and try again.';
-        button.disabled=false;return;
-      }
-    }
-    location.assign('/training/');
+  button.onclick=()=>{
+    location.assign('/training/?task='+encodeURIComponent(current().id));
   };
-  if(only || new URL(location.href).searchParams.get('choose')===id)world.value=id;
+  const requested=params.get('choose');
+  const chosen=tasks.find(t=>t.id===requested||(requested==='moving-company-carry'&&t.id==='carry'));
+  if(only||chosen)world.value=groups.get((chosen??preferred).world).key;
   select();
 }

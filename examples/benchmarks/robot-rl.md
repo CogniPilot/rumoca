@@ -329,6 +329,50 @@ MJLab run overlapped CPU compilation. An independent repeat
 without that build measured 9,001 transitions/s. The native runs used
 the GPU separately. The nondeterministic result has no bitwise physics guarantee.
 
+### Verify a large policy batch in smaller physics groups
+
+Warp 1.20.1 can exhaust the deterministic reduction workspace before
+MJLab starts training. On the 24 GiB RTX 3090, the 8,192-world graph
+first requested a 2,441,946,623-byte array with a signed 32-bit shape.
+The gradient stage alone would need 28,549,050,879 bytes of scratch.
+
+Use `--physics-batch` **only for an untimed deterministic sampling
+capture**. The pinned Warp and MJLab packages stay unchanged. One
+physics graph runs on consecutive groups of independent worlds at each
+tick. Every group retains its own positions, velocities, time, controls,
+warm starts and solver flags. Its contact pool is local to that group.
+One set of Modelica signals, actor, critic, random stream, observation
+statistics and PPO minibatches spans all worlds. Rumoca still integrates
+the full batch in one deployment.
+
+Check the grouping against a width that fits on the GPU first. The
+only additional file is `physics_batch.bin`, the graph width as a
+little-endian unsigned 32-bit value. Compare all other files, including
+solver flags and learned parameters.
+
+```bash
+capture=(--updates 2 --repeats 1 --deterministic)
+cargo xtask "${agi[@]}" "${capture[@]}" --worlds 32 \
+  --capture-sampling "$BUILD/full-32"
+cargo xtask "${agi[@]}" "${capture[@]}" --worlds 32 --physics-batch 8 \
+  --capture-sampling "$BUILD/grouped-32"
+diff -qr --exclude=physics_batch.bin "$BUILD/full-32" "$BUILD/grouped-32"
+
+cargo xtask "${agi[@]}" "${capture[@]}" --worlds 8192 --physics-batch 256 \
+  --capture-sampling "$BUILD/grouped-8192"
+cargo xtask verify cuda-sonic-newton-init "$RUMOCA" "$MSL_ROOT" \
+  "$BUILD/check-8192" "${check_mjlab[@]}" --mjlab-live-worlds 8192 \
+  --mjlab-samples 1 --mjlab-updates 2 --mjlab-check-sampling "$BUILD/grouped-8192"
+```
+
+Allow about 8.5 GiB of storage for the two large rollouts. This checks
+numerical agreement with grouped deterministic physics. Use the original
+full-width default Warp graph for launch analysis and performance results.
+It has a different reduction order and a shared contact pool.
+See the [RTX 3090 checks](robot-training/PROGRESS.md#agibot-sonic-089-ppo)
+for the byte comparisons at 32 and 512 worlds, the 8,192-world learner
+and the separate full-width launch audit.
+
 ### Check the generated CUDA deployment
 
 Use separate profiles for the reference capture and native check. The

@@ -43,6 +43,27 @@ void MicroDuckHeldControl(float* control, float* friction, float* damping,
     }
 }
 
+__device__ __forceinline__ void writeMicroDuckDrive(const void* inputs[], float* control,
+    float* friction, float* damping, float* load, int* status, unsigned i)
+{
+    float result[46];
+    void* outputs[1 + RMC_WALK_SERVO_PREDICATES] = {result};
+    bool predicates[1 + RMC_WALK_SERVO_PREDICATES];
+    for (unsigned p = 0; p < RMC_WALK_SERVO_PREDICATES; ++p) outputs[1+p] = predicates+p;
+    int error = RMC_WALK_SERVO(inputs, outputs, nullptr);
+    for (unsigned p = 0; p < RMC_WALK_SERVO_PREDICATES; ++p) error = error || !predicates[p];
+    if (error) {
+        atomicExch(status, 11);
+        return;
+    }
+    for (int joint = 0; joint < 15; ++joint) {
+        control[i*15 + joint] = result[joint];
+        friction[i*21 + joint + 6] = result[15 + joint];
+        damping[i*21 + joint + 6] = result[30 + joint];
+    }
+    load[i] = result[45];
+}
+
 extern "C" __global__ __launch_bounds__(128)
 void MicroDuckServo(const float* motor, const float* supply, const float* target,
     const float* position, const float* velocity, float* history,
@@ -67,20 +88,70 @@ void MicroDuckServo(const float* motor, const float* supply, const float* target
     }
     const void* inputs[] = {motor, supply + i*7, target + i*15, position + i*22 + 7,
         velocity + i*21 + 6, history + i*45};
-    float result[46];
-    void* outputs[1 + RMC_WALK_SERVO_PREDICATES] = {result};
-    bool predicates[1 + RMC_WALK_SERVO_PREDICATES];
-    for (unsigned p = 0; p < RMC_WALK_SERVO_PREDICATES; ++p) outputs[1+p] = predicates+p;
-    int error = RMC_WALK_SERVO(inputs, outputs, nullptr);
-    for (unsigned p = 0; p < RMC_WALK_SERVO_PREDICATES; ++p) error = error || !predicates[p];
-    if (error) {
-        atomicExch(status, 11);
+    writeMicroDuckDrive(inputs, control, friction, damping, load, status, i);
+}
+
+// Direct training launches. All planes are contiguous [world, component]
+// except for the shared [joint, parameter] table. See live_servo.py.
+extern "C" __global__ __launch_bounds__(128)
+void MicroDuckServoSupply(const float* draws, float* supply, int* status, unsigned worlds)
+{
+    const unsigned i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= worlds) return;
+    const float* u = draws + i*2;
+    const void* inputs[] = {u};
+    void* outputs[] = {supply + i*7};
+    if (!(u[0] >= 0 && u[0] < 1 && u[1] >= 0 && u[1] < 1) ||
+        RMC_WALK_SUPPLY(inputs, outputs, nullptr)) atomicExch(status, 14);
+}
+
+// Call once per scene write. The extra refresh launch runs for the entire
+// batch when any lane resets, before the policy-boundary forward solve.
+extern "C" __global__ __launch_bounds__(128)
+void MicroDuckLiveServo(const float* motor, float* supply,
+    const float* action, const float* home, const float* encoderBias,
+    const float* qpos, const float* qvel, const float* applied,
+    const float* bias, const float* constraint, const float* dry,
+    const int* lag, const int* reset, const float* frictionUnit,
+    float* delay, float* control, float* friction, float* damping,
+    float* target, float* load, int* status, unsigned worlds, unsigned refresh)
+{
+    const unsigned i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= worlds) return;
+    const int64_t steps = lag[i];
+    const bool restart = reset[i] == 1, hold = refresh != 0;
+    if (steps < 3 || steps > 6 || refresh > 1 || unsigned(reset[i]) > refresh ||
+        (restart && !(frictionUnit[i] >= 0 && frictionUnit[i] < 1))) {
+        atomicExch(status, 15);
         return;
     }
-    for (int joint = 0; joint < 15; ++joint) {
-        control[i*15 + joint] = result[joint];
-        friction[i*21 + joint + 6] = result[15 + joint];
-        damping[i*21 + joint + 6] = result[30 + joint];
+    const unsigned first = 15*i, dof = 21*i + 6;
+    float* battery = supply + i*7;
+    for (unsigned joint = first; joint < first+15; ++joint) {
+        float* history = delay + 6*joint;
+        float next[7];
+        const void* inputs[] = {history, action+joint, home+joint, encoderBias+joint,
+            &steps, &restart, &hold};
+        void* outputs[] = {next};
+        if (RMC_WALK_DELAY(inputs, outputs, nullptr)) {
+            atomicExch(status, 16);
+            return;
+        }
+        for (unsigned j = 0; j < 6; ++j) history[j] = next[j];
+        target[joint] = next[6];
     }
-    load[i] = result[45];
+
+    float previous[16], history[45];
+    const void* resetInputs[] = {control+first, battery+6, frictionUnit+i, &restart};
+    void* resetOutputs[] = {previous};
+    const void* state[] = {previous, applied+dof, bias+dof, constraint+dof, dry+first};
+    void* carried[] = {history};
+    if (RMC_WALK_RESET(resetInputs, resetOutputs, nullptr) ||
+        RMC_WALK_GEARBOX(state, carried, nullptr)) {
+        atomicExch(status, 12);
+        return;
+    }
+    battery[6] = previous[15];
+    const void* inputs[] = {motor, battery, target+first, qpos+i*22+7, qvel+dof, history};
+    writeMicroDuckDrive(inputs, control, friction, damping, load, status, i);
 }

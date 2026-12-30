@@ -1,0 +1,201 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CogniPilot Foundation.
+// Sparse launch and append order adapted from MuJoCo Warp 3.8.1 constraint.py,
+// Copyright 2025 The Newton Developers. Arithmetic is in BacklashConstraint.mo.
+namespace backlash_rows {
+using walking::apply;
+constexpr unsigned rows = 1500, padded = 1504, capacity = 200;
+enum Kind { Dry = 1, Stop = 3, Pyramid = 6 };
+
+__device__ inline unsigned index() { return blockIdx.x * blockDim.x + threadIdx.x; }
+
+struct Rows {
+    int *type, *id;
+    float *pos, *margin, *vel, *aref, *D, *loss;
+    __device__ void write(unsigned w, unsigned r, int kind, int item, const float* v, float dry) {
+        const unsigned i = rows*w+r;
+        type[i]=kind;
+        id[i]=item;
+        pos[i]=v[0];
+        margin[i]=v[1];
+        vel[i]=v[2];
+        aref[i]=v[3];
+        D[padded*w+r]=v[4];
+        loss[i]=dry;
+    }
+};
+
+// Keep raw pointers as independent graph arguments, including the padded D.
+#define ROW_OUTPUTS int* type, int* id, float* pos, float* margin, float* vel, float* aref, float* D, float* loss
+#define ROWS Rows{type,id,pos,margin,vel,aref,D,loss}
+#define JOINT_OUTPUTS int* count, int* nefc, int* nnz, int* width, int* address, int* col, float* J, ROW_OUTPUTS
+
+extern "C" __global__ void BacklashZeroRows(unsigned worlds, int* status, const int* nacon,
+        const int* ncollision, int* ne, int* nf, int* nl, int* nefc, int* nnz) {
+    const unsigned w = index();
+    if (w >= worlds) return;
+    if (!w && (unsigned(*nacon) > worlds*capacity || unsigned(*ncollision) > worlds*capacity))
+        atomicExch(status,61);
+    ne[w]=nf[w]=nl[w]=nefc[w]=nnz[w]=0;
+}
+
+__device__ inline void joint(unsigned w, unsigned columns, int* status, int kind,
+        int item, int dof, float jac, const float* values, float dry, JOINT_OUTPUTS) {
+    atomicAdd(count+w,1);
+    const unsigned r = atomicAdd(nefc+w,1);
+    const unsigned start = atomicAdd(nnz+w,1);
+    if (r>=rows || start>=columns) { atomicExch(status,62); return; }
+    width[w*rows+r]=1;
+    address[w*rows+r]=start;
+    col[w*columns+start]=dof;
+    J[w*columns+start]=jac;
+    ROWS.write(w,r,kind,item,values,dry);
+}
+#define JOINT_DATA count,nefc,nnz,width,address,col,J,type,id,pos,margin,vel,aref,D,loss
+
+extern "C" __global__ void BacklashDryRows(unsigned worlds, unsigned columns, int* status,
+        const float* dt, const float* rate, const float* weight, const float* ref,
+        const float* imp, const float* dry, JOINT_OUTPUTS) {
+    const unsigned i = index();
+    if (i>=worlds*34 || dry[i]<=0) return;
+    const unsigned dof=i%34;
+    float tail[5];
+    apply<RMC_EFC_DRY>(status,tail,rate+i,weight+i,ref+2*dof,imp+5*dof,dt);
+    joint(i/34,columns,status,Dry,dof,dof,1,tail,dry[i],JOINT_DATA);
+}
+
+extern "C" __global__ void BacklashLimitRows(unsigned worlds, unsigned columns, int* status,
+        const float* dt, const float* rate, const float* weight, const float* ref, const float* imp,
+        const float* qpos, const int* hinge, const int* qposadr, const int* dofadr,
+        const float* bounds, unsigned rangeStride, const float* safety, JOINT_OUTPUTS) {
+    const unsigned i=index();
+    if (i>=worlds*28) return;
+    const unsigned w=i/28, j=hinge[i%28], dof=dofadr[j];
+    float row[6];
+    apply<RMC_EFC_STOP>(status,row,qpos+35*w+qposadr[j],rate+34*w+dof,
+        bounds+w*rangeStride+2*j,safety+j,weight+34*w+dof,ref+2*j,imp+5*j,dt);
+    if (row[0]!=0) joint(w,columns,status,Stop,j,dof,row[0],row+1,0,JOINT_DATA);
+}
+
+#undef JOINT_DATA
+#undef JOINT_OUTPUTS
+
+// Each pair of strictly descending ancestor paths has a common tail. Merge
+// the two remaining prefixes in descending DOF order. No common column
+// appears, so the path that contributed each column uniquely owns its axis.
+struct Paths {
+    int left,right;
+    __device__ Paths(const int* pair, const int* body, const int* weld, const int* adr,
+            const int* count) {
+        const int a=weld[body[pair[0]]], b=weld[body[pair[1]]];
+        left=adr[a]+count[a]-1;
+        right=adr[b]+count[b]-1;
+    }
+    __device__ bool done() const { return left==right || (left<0 && right<0); }
+    __device__ int next(const int* parent) {
+        int& current=left>right ? left : right;
+        const int col=current;
+        current=parent[col];
+        return col;
+    }
+};
+#define TREE const int* body, const int* weld, const int* adr, const int* count, const int* parent
+#define QUEUE const int* nacon, const int* candidate, const int* owner, const int* pairs, const float* contact
+
+extern "C" __global__ void BacklashContactInit(unsigned worlds, unsigned columns, int* status,
+        QUEUE, TREE, const int* ncollision, const int* tags, const int* priority,
+        const float* friction, unsigned frictionStride, const float* ref, const float* imp,
+        float* contactFriction, float* contactRef, float* contactImp, int* row,
+        int* nefc, int* nnz, int* width, int* address, int* id) {
+    const unsigned i=index();
+    if (i>=capacity*worlds || i>=unsigned(*nacon)) return;
+    for (int e=0; e<4; ++e) row[4*i+e]=-1;
+    const unsigned slot=candidate[i];
+    if (slot>=unsigned(*ncollision) || slot>=capacity*worlds || tags[2*slot]!=-1) {
+        atomicExch(status,63);
+        return;
+    }
+    const unsigned w=owner[slot];
+    const int* pair=pairs+2*slot;
+    if (w>=worlds || unsigned(pair[0])>=1852 || unsigned(pair[1])>=1852) {
+        atomicExch(status,63);
+        return;
+    }
+    int64_t ranks[2];
+    float mu[6], refs[4], imps[10], material[14];
+    for (int k=0; k<2; ++k) {
+        const int g=pair[k];
+        ranks[k]=priority[g];
+        for (int t=0; t<3; ++t) mu[3*k+t]=friction[w*frictionStride+3*g+t];
+        for (int t=0; t<2; ++t) refs[2*k+t]=ref[2*g+t];
+        for (int t=0; t<5; ++t) imps[5*k+t]=imp[5*g+t];
+    }
+    apply<RMC_EFC_PAIR,RMC_EFC_PAIR_PREDICATES,64>(status,material,ranks,mu,refs,imps);
+    for (int t=0; t<5; ++t) {
+        contactFriction[5*i+t]=material[1+t];
+        contactImp[5*i+t]=material[8+t];
+    }
+    for (int t=0; t<2; ++t) contactRef[2*i+t]=material[6+t];
+    if (contact[14*i]>=0) return;
+    const unsigned first=atomicAdd(nefc+w,4);
+    Paths path(pair,body,weld,adr,count);
+    unsigned n=0;
+    while (!path.done()) { path.next(parent); ++n; }
+    const unsigned start=atomicAdd(nnz+w,4*n);
+    if (first+4>rows || start+4*n>columns) { atomicExch(status,65); return; }
+    for (unsigned e=0; e<4; ++e) {
+        const unsigned r=w*rows+first+e;
+        row[4*i+e]=first+e;
+        id[r]=i;
+        width[r]=n;
+        address[r]=start+e*n;
+    }
+}
+
+extern "C" __global__ void BacklashContactJac(unsigned worlds, unsigned columns, int* status,
+        QUEUE, TREE, const int* root, const float* com, const float* cdof, const float* rate,
+        const float* mu, const int* row, const int* width, const int* address,
+        int* col, float* J, float* Jqvel) {
+    const unsigned k=index(), i=k/4;
+    if (i>=worlds*capacity || i>=unsigned(*nacon) || row[k]<0) return;
+    const unsigned slot=candidate[i], w=owner[slot], r=w*rows+row[k];
+    const int* pair=pairs+2*slot;
+    const float* witness=contact+14*i;
+    const int64_t e=k%4;
+    Paths path(pair,body,weld,adr,count);
+    float total=0;
+    for (int n=0; n<width[r]; ++n) {
+        const int64_t side=path.left>path.right ? 1 : 2;
+        const int base=root[weld[body[pair[side-1]]]];
+        const unsigned j=path.next(parent), dof=w*34+j;
+        const unsigned p=w*columns+address[r]+n;
+        float entry[2];
+        apply<RMC_EFC_ENTRY>(status,entry,cdof+6*dof,witness+1,com+3*(w*17+base),
+            witness+5,witness+8+3*(e/2),mu+5*i+e/2,&side,&e,&total,rate+dof);
+        col[p]=j;
+        J[p]=entry[0];
+        total=entry[1];
+    }
+    Jqvel[r]=total;
+}
+
+extern "C" __global__ void BacklashContactUpdate(unsigned worlds, int* status, QUEUE,
+        const int* body, const float* weight, const float* ratio, const float* dt,
+        const float* mu, const float* ref, const float* imp, const int* row,
+        const float* Jqvel, ROW_OUTPUTS) {
+    const unsigned k=index(), i=k/4;
+    if (i>=worlds*capacity || i>=unsigned(*nacon) || row[k]<0) return;
+    const unsigned slot=candidate[i], w=owner[slot], r=row[k];
+    const int* pair=pairs+2*slot;
+    float tail[5];
+    apply<RMC_EFC_CONTACT>(status,tail,contact+14*i,Jqvel+w*rows+r,
+        weight+2*(w*17+body[pair[0]]),weight+2*(w*17+body[pair[1]]),
+        mu+5*i,ratio,ref+2*i,imp+5*i,dt);
+    ROWS.write(w,r,Pyramid,i,tail,0);
+}
+
+#undef ROW_OUTPUTS
+#undef ROWS
+#undef TREE
+#undef QUEUE
+} // namespace backlash_rows

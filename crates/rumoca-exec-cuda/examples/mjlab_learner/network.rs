@@ -7,8 +7,8 @@ mod audit;
 mod hidden;
 
 use super::{
-    Blas, Buffer, Checks, CudaGraphSection, Operators, Pass, Result, STEPS, clip::Clip,
-    environment::Bridge, launch, normalization::reduction_blocks, rollout::Rollout,
+    Blas, Buffer, Checks, CudaGraphSection, INPUTS, Layout, Operators, Pass, Result, STEPS,
+    clip::Clip, environment::Bridge, launch, normalization::reduction_blocks, rollout::Rollout,
     update_checks::UpdateChecks,
 };
 use hidden::Hidden;
@@ -17,6 +17,7 @@ use std::path::Path;
 
 pub(super) struct Reverse {
     module: CUmodule,
+    worker_limit: u32,
     bias: CUfunction,
     reductions: Option<ReductionLimits>,
     elu: CUfunction,
@@ -25,18 +26,26 @@ pub(super) struct Reverse {
 
 struct ReductionLimits {
     aligned: u32,
+    paired: u32,
     unaligned: u32,
     partials: u32,
 }
 
-// ATen Reduce.cuh setReduceConfig, for contiguous FP32 rows. The vectorized
-// hidden layers assign four columns to each x lane. The 29-channel heads
-// use scalar loads. Preserve the two levels of the reduction separately.
+// ATen Reduce.cuh setReduceConfig, for contiguous FP32 rows. Reproduce the
+// worker tree per column even when ATen vectorizes multiple adjacent columns.
 impl ReductionLimits {
     fn groups(&self, rows: u32, cols: u32) -> Result<(u32, u32)> {
         let (width, height, capacity) = match cols {
             128 | 256 | 512 => (128, 4, self.aligned),
-            29 => (16, 32, self.unaligned),
+            3..32 => {
+                let width = 1 << cols.ilog2();
+                let capacity = match super::normalization::column_vector(cols) {
+                    4 => self.aligned,
+                    2 => self.paired,
+                    _ => self.unaligned,
+                };
+                (width, 512 / width, capacity)
+            }
             1 => return Ok((1, 1)),
             _ => return Err("unexpected policy gradient width".into()),
         };
@@ -65,6 +74,7 @@ impl Reverse {
         let reductions = match driver.optional_global_u32(module, "MlpBiasPartialsV1")? {
             Some(partials) => Some(ReductionLimits {
                 aligned: driver.thread_capacity_blocks(128)?,
+                paired: driver.thread_capacity_blocks(256)?,
                 unaligned: driver.thread_capacity_blocks(512)?,
                 partials,
             }),
@@ -77,6 +87,9 @@ impl Reverse {
         };
         Ok(Self {
             module,
+            worker_limit: driver
+                .optional_global_u32(module, "MlpBiasWorkersV1")?
+                .unwrap_or(32),
             bias: driver.get_function(module, symbol)?,
             reductions,
             elu: driver.get_function(module, "mlp_elu_grad")?,
@@ -102,9 +115,12 @@ impl Reverse {
         let rows = u32::try_from(x.count / out.count)?;
         if let Some(limits) = &self.reductions {
             let (workers, groups) = limits.groups(rows, cols)?;
+            if workers > self.worker_limit {
+                return Err("rebuild the PPO gradient module for multi-warp action heads".into());
+            }
             let (grid, block) = if cols == 1 {
                 (1, contiguous_threads(rows))
-            } else if groups == 1 {
+            } else if groups == 1 && workers <= 32 {
                 ((cols * workers).div_ceil(128), 128)
             } else {
                 (cols, (groups * workers).next_multiple_of(32).min(512))
@@ -208,7 +224,13 @@ impl<'a> Network<'a> {
         mut bridge: Option<Bridge<'_>>,
     ) -> Result<Self> {
         let driver = ops.driver;
-        let pass = Pass::new(driver, rollout.worlds, outputs)?;
+        let mut widths = INPUTS;
+        widths[0] = if outputs == 1 {
+            rollout.layout.critic
+        } else {
+            rollout.layout.actor
+        };
+        let pass = Pass::with_inputs(driver, rollout.worlds, widths, outputs)?;
         pass.load_weights(&dir.join("000"))?;
         let mut scale = None;
         if outputs > 1 {
@@ -239,6 +261,11 @@ impl<'a> Network<'a> {
             }
         }
         drop(graph);
+        if outputs > 1 && rollout.layout.per_step() {
+            // There is no actor inference at the critic's bootstrap step.
+            rollout.feed(&pass, STEPS)?;
+            driver.synchronize()?;
+        }
         Self::training(pass.with_rows(rollout.rows)?, scale, rev, checks)
     }
 
@@ -296,6 +323,13 @@ impl<'a> Network<'a> {
 
     pub(super) fn scale_gradient(&self) -> &Buffer<'a> {
         &self.params[0].grad
+    }
+
+    pub(super) fn optimizer_arrays(&self) -> impl Iterator<Item = [&Buffer<'a>; 4]> {
+        parameters(&self.pass, self.scale.as_ref())
+            .into_iter()
+            .zip(&self.params)
+            .map(|(param, state)| [param, &state.first, &state.second, &state.clipped])
     }
 
     pub(super) fn backward(
@@ -389,8 +423,12 @@ impl<'a> Network<'a> {
         Ok(())
     }
 
-    pub(super) fn finish(self, worlds: usize, outputs: u32) -> Result<()> {
-        self.checks.finish(worlds, outputs)
+    pub(super) fn finish(self, worlds: usize, layout: Layout, outputs: u32) -> Result<()> {
+        if layout.per_step() {
+            self.checks.finish_split(worlds, layout, outputs)
+        } else {
+            self.checks.finish(worlds, outputs)
+        }
     }
 }
 
@@ -419,12 +457,18 @@ mod tests {
     fn column_sums_split_rows_before_splitting_blocks() -> Result<()> {
         let mut limits = ReductionLimits {
             aligned: 984,
+            paired: 492,
             unaligned: 246,
             partials: 1024,
         };
         assert_eq!(limits.groups(24, 512)?, (1, 1));
         assert_eq!(limits.groups(192, 512)?, (4, 1));
         assert_eq!(limits.groups(192, 29)?, (1, 1));
+        assert_eq!(limits.groups(96, 15)?, (1, 1));
+        assert_eq!(limits.groups(256, 15)?, (64, 1));
+        assert_eq!(limits.groups(6144 * 6, 15)?, (64, 36));
+        assert_eq!(limits.groups(4096 * 6, 14)?, (64, 24));
+        assert_eq!(limits.groups(4096 * 6, 16)?, (32, 48));
         assert_eq!(limits.groups(1536, 29)?, (32, 1));
         for cols in [128, 256, 512] {
             assert_eq!(limits.groups(1536, cols)?, (4, 24));

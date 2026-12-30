@@ -14,6 +14,19 @@ const ACTIONS: usize = 29;
 const FEATURES: usize = 32;
 
 pub(super) fn mode(dir: &Path) -> Result<&'static str> {
+    if dir.join("warp_control.bin").try_exists()? {
+        ensure!(
+            data(dir, "deterministic", 1)? == [0],
+            "conflicting Warp control flags"
+        );
+        return match data(dir, "warp_control", 1)?[0] {
+            3 => Ok("warp-contacts-and-rows"),
+            4 => Ok("warp-atomics"),
+            5 => Ok("warp-atomics-and-contacts"),
+            6 => Ok("warp-atomics-and-rows"),
+            _ => anyhow::bail!("invalid Warp ordering control"),
+        };
+    }
     match data(dir, "deterministic", 1)?[0] {
         0 => Ok("nondeterministic"),
         1 => Ok("deterministic"),

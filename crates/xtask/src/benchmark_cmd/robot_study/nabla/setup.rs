@@ -88,40 +88,54 @@ fn source(ctx: &Context, existing: Option<&Path>, repo: &str, rev: &str) -> Resu
     Ok(dir)
 }
 
-fn interpreter(ctx: &Context, root: &Path, po: &Path, managed: &Path) -> Result<PathBuf> {
+fn cached_interpreter(venv: &Path) -> Result<Option<PathBuf>> {
+    let ready = venv.join("ready");
+    if !ready.is_file() {
+        return Ok(None);
+    }
+    ensure!(
+        fs::read_to_string(ready)? == NABLAPO,
+        "the cached environment was installed for another NablaPO revision"
+    );
+    let python = venv.join("bin/python");
+    Ok(python.is_file().then_some(python))
+}
+
+fn interpreter(
+    ctx: &Context,
+    root: &Path,
+    po: &Path,
+    managed: &Path,
+) -> Result<(PathBuf, Option<PathBuf>)> {
     if let Some(python) = &ctx.nabla.nabla_python {
         // Canonicalizing bin/python follows the symlink out of the virtual environment.
         ensure!(python.is_file(), "missing --nabla-python interpreter");
-        return Ok(absolute(python)?);
+        return Ok((absolute(python)?, None));
     }
     let venv = root.join("venv");
-    if !venv.join("ready").is_file() {
-        ensure!(
-            !ctx.offline,
-            "offline cache lacks NablaPO's environment, supply --nabla-python"
-        );
-        ensure!(
-            ctx.nabla.nabla_po.is_none(),
-            "use --nabla-python with --nabla-po to keep the supplied checkout unmodified"
-        );
-        ctx.exec(
-            ctx.command("bash")
-                .arg(po.join("scripts/setup_env.sh"))
-                .arg(&venv)
-                .env("MENAGERIE_DIR", managed)
-                .env("PYTHON", "python3.12")
-                .env_remove("ENGINE_SPEC")
-                .env_remove("PYTHONPATH")
-                .env("PYTHONNOUSERSITE", "1"),
-            "nabla-install.log",
-        )?;
-        fs::write(venv.join("ready"), NABLAPO)?;
+    if let Some(python) = cached_interpreter(&venv)? {
+        return Ok((python, None));
     }
     ensure!(
-        fs::read_to_string(venv.join("ready"))? == NABLAPO,
-        "the cached environment was installed for another NablaPO revision"
+        !ctx.offline,
+        "offline cache lacks NablaPO's environment, supply --nabla-python"
     );
-    Ok(venv.join("bin/python"))
+    ensure!(
+        ctx.nabla.nabla_po.is_none(),
+        "use --nabla-python with --nabla-po to keep the supplied checkout unmodified"
+    );
+    ctx.exec(
+        ctx.command("bash")
+            .arg(po.join("scripts/setup_env.sh"))
+            .arg(&venv)
+            .env("MENAGERIE_DIR", managed)
+            .env("PYTHON", "python3.12")
+            .env_remove("ENGINE_SPEC")
+            .env_remove("PYTHONPATH")
+            .env("PYTHONNOUSERSITE", "1"),
+        "nabla-install.log",
+    )?;
+    Ok((venv.join("bin/python"), Some(venv.join("ready"))))
 }
 
 pub(super) fn environment(ctx: &Context) -> Result<Environment> {
@@ -133,16 +147,12 @@ pub(super) fn environment(ctx: &Context) -> Result<Environment> {
         .as_ref()
         .unwrap_or(&ctx.nvcc)
         .canonicalize()?;
-    let output = ctx.command(&nvcc).arg("--version").output()?;
-    let version = std::str::from_utf8(&output.stdout)?;
-    ensure!(
-        output.status.success() && version.lines().any(|s| s.ends_with(", V12.9.86")),
-        "NablaEngine requires --nabla-nvcc pointing to the tested CUDA 12.9.86 toolkit"
-    );
+    ctx.verify_nvcc(&nvcc, "12.9.86", "nabla-nvcc.txt")
+        .context("NablaEngine requires --nabla-nvcc from CUDA 12.9.86")?;
     let checkout = source(ctx, opt.nabla_engine.as_deref(), "NablaEngine", ENGINE)?;
     let po = source(ctx, opt.nabla_po.as_deref(), "NablaPO", NABLAPO)?;
     let managed = root.join("mujoco_menagerie");
-    let python = interpreter(ctx, &root, &po, &managed)?;
+    let (python, ready) = interpreter(ctx, &root, &po, &managed)?;
     let menagerie = if let Some(path) = &opt.nabla_menagerie {
         path.canonicalize()?
     } else {
@@ -176,7 +186,12 @@ pub(super) fn environment(ctx: &Context) -> Result<Environment> {
             .env("CUDA_VISIBLE_DEVICES", ""),
         "nabla-environment.log",
     )?;
-    fs::write(ctx.out.join("nabla-nvcc.txt"), version)?;
+    // Publish a managed installation only after the package, source and asset checks.
+    if let Some(marker) = ready {
+        let mut temp = tempfile::NamedTempFile::new_in(root.join("venv"))?;
+        std::io::Write::write_all(&mut temp, NABLAPO.as_bytes())?;
+        temp.persist(marker)?;
+    }
     Ok(Environment {
         checkout,
         python,
@@ -223,7 +238,10 @@ pub(super) fn evaluator_files(
                 seed: 0,
                 updates: SMOKE,
             };
-            ctx.exec(&mut env.hoi(ctx, &run, probe)?, "nabla-evaluator-setup.log")?;
+            ctx.exec(
+                &mut env.train(ctx, &run, probe)?,
+                "nabla-evaluator-setup.log",
+            )?;
             env.provenance(ctx, &run, probe)?;
             run
         };
@@ -257,4 +275,26 @@ pub(super) fn evaluator(
         updates: field("run.updates")?,
     };
     Ok((reference, recipe))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn incomplete_nabla_install_is_not_a_cache_hit() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let venv = dir.path();
+        fs::create_dir(venv.join("bin"))?;
+        let python = venv.join("bin/python");
+        fs::write(&python, b"interpreter")?;
+        assert!(cached_interpreter(venv)?.is_none());
+        fs::write(venv.join("ready"), "other revision")?;
+        assert!(cached_interpreter(venv).is_err());
+        fs::write(venv.join("ready"), NABLAPO)?;
+        assert_eq!(cached_interpreter(venv)?.as_ref(), Some(&python));
+        fs::remove_file(python)?;
+        assert!(cached_interpreter(venv)?.is_none());
+        Ok(())
+    }
 }

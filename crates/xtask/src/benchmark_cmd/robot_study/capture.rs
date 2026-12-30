@@ -20,7 +20,7 @@ use std::{
 #[cfg(test)]
 mod tests;
 
-const FORMAT: u32 = 3;
+pub(super) const FORMAT: u32 = 3;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(super) struct Manifest {
@@ -30,7 +30,7 @@ pub(super) struct Manifest {
     pub(super) edits: Option<String>,
     pub(super) machine: serde_json::Value,
     pub(super) plan: Plan,
-    tools: BTreeMap<String, String>,
+    pub(super) tools: BTreeMap<String, String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -167,7 +167,7 @@ fn compatible(machine: &serde_json::Value, prior: &serde_json::Value) -> bool {
     .all(|k| machine[k] == prior[k])
 }
 
-fn read_verified<T: DeserializeOwned>(dir: &Path, name: &str) -> Result<T> {
+pub(super) fn read_verified<T: DeserializeOwned>(dir: &Path, name: &str) -> Result<T> {
     let path = dir.join(format!("{name}.json"));
     let checksum = path.with_extension("sha256");
     let bytes = fs::read(&path).with_context(|| format!("read {}", path.display()))?;
@@ -181,7 +181,7 @@ fn read_verified<T: DeserializeOwned>(dir: &Path, name: &str) -> Result<T> {
     serde_json::from_slice(&bytes).with_context(|| format!("decode {}", path.display()))
 }
 
-fn load_manifest(dir: &Path) -> Result<Manifest> {
+pub(super) fn load_manifest(dir: &Path) -> Result<Manifest> {
     let data: Manifest = read_verified(dir, "manifest")?;
     ensure!(
         data.format == FORMAT && !data.plan.cases.is_empty(),
@@ -190,7 +190,7 @@ fn load_manifest(dir: &Path) -> Result<Manifest> {
     Ok(data)
 }
 
-fn write_checked(dir: &Path, name: &str, value: &impl Serialize) -> Result<()> {
+pub(super) fn write_checked(dir: &Path, name: &str, value: &impl Serialize) -> Result<()> {
     let bytes = serde_json::to_vec_pretty(value)?;
     let path = dir.join(format!("{name}.json"));
     fs::write(

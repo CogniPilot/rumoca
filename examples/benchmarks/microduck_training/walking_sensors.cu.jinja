@@ -1,0 +1,103 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CogniPilot Foundation.
+// Launch schedule adapted from MuJoCo Warp 3.8.1 smooth.py and sensor.py,
+// Copyright 2025 The Newton Developers.
+
+namespace walking {
+
+// The solver packs friction, limits, self, then the two soles. Only read
+// the live tail of the constraint plane, including when both feet are airborne.
+__device__ void ground(int* status, float* data, const float* points,
+                       const float* material, const float* sample, unsigned capacity)
+{
+    int64_t count[2];
+    apply<RMC_SENSOR_COUNTS, 0, 32>(status, count, points);
+    const unsigned used = unsigned(sample[128 + capacity]);
+    const unsigned width = 4 * unsigned(count[0] + count[1]);
+    if (used > capacity || used < 15 + width || width > 32) {
+        atomicExch(status, 32);
+        return;
+    }
+    float edges[32] = {}, force[6];
+    for (unsigned j = 0; j < width; ++j) edges[j] = sample[63 + used - width + j];
+    apply<RMC_SENSOR_FORCE, 0, 32>(status, force, points, material, edges);
+    for (unsigned side = 0; side < 2; ++side) {
+        data[19 + side*4] = float(count[side]);
+        for (unsigned k = 0; k < 3; ++k) data[20 + side*4 + k] = force[3*side + k];
+    }
+}
+
+} // namespace walking
+
+// One warp per world after force recovery and before the implicit writeback.
+// Site outputs are the seven moving sites only. The static origins never move.
+extern "C" __global__ __launch_bounds__(32)
+void MicroDuckSensors(const float* position, const float* orientation, const float* spatial,
+    const float* velocity, const float* mass, const float* subtreeMass, const float* inertia,
+    const float* advanced, const float* contacts, const float* material, const float* selfFound,
+    const int* siteBody, const float* sitePos, const float* siteQuat, const float* gravity,
+    float* sensorData, float* cvel, float* siteXpos, float* siteXmat, int* status,
+    const unsigned* cursor, unsigned worlds, unsigned capacity)
+{
+    using walking::apply;
+    if (blockIdx.x >= worlds) return;
+    const unsigned lane = threadIdx.x, world = *cursor + blockIdx.x;
+    const unsigned first = 18 * world;
+    const float* axes = spatial + 21*26*world;
+    const float* rates = velocity + 21*world;
+    const float* sample = advanced + (129+capacity)*world;
+    float* data = sensorData + 28*world;
+    float* points = siteXpos + 7*3*world;
+    float* frames = siteXmat + 7*9*world;
+    __shared__ float links[16][21], linear[3][18], angular[3][6], root[3];
+    if (lane < 16) {
+        const int64_t id = 2+lane;
+        const unsigned body = first+id;
+        apply<RMC_SENSOR_LINK, RMC_SENSOR_LINK_PREDICATES, 32>(status, links[lane],
+            axes, rates, mass+body, inertia+3*body, &id);
+        for (unsigned i = 0; i < 6; ++i) cvel[body*6+i] = links[lane][i];
+    }
+    if (lane < 12) cvel[first*6+lane] = 0;
+    if (lane >= 16 && lane < 23) {
+        const unsigned site = lane-16, body = first + siteBody[site];
+        const int64_t tree = 1;
+        float quat[4];
+        apply<RMC_SENSOR_POINT, 0, 32>(status, points+3*site,
+            position+3*body, orientation+4*body, sitePos+3*site);
+        apply<RMC_SENSOR_QUAT, 0, 32>(status, quat, orientation+4*body, siteQuat+4*site, &tree);
+        apply<RMC_SENSOR_ROTATION, 0, 32>(status, frames+9*site, quat);
+        if (!site) for (unsigned i = 0; i < 4; ++i) data[i] = quat[i];
+    }
+    if (lane == 23) {
+        data[27] = selfFound[world];
+        walking::ground(status, data, contacts+112*world, material+28*world, sample, capacity);
+    }
+    __syncwarp();
+
+    // The three disjoint five-joint chains share their final root only.
+    const unsigned start = first+3+lane*5;
+    if (lane < 3) {
+        apply<RMC_SENSOR_CHAIN_LINEAR, 0, 32>(status, linear[lane],
+            links[1+lane*5], subtreeMass+start);
+    }
+    if (lane == 3) {
+        apply<RMC_SENSOR_IMU, 0, 32>(status, data+7,
+            links[0], axes, rates, sample+21, gravity, points, frames);
+        for (unsigned i = 0; i < 3; ++i) data[4+i] = data[7+i];
+    }
+    __syncwarp();
+    if (!lane) {
+        apply<RMC_SENSOR_TRUNK_LINEAR, 0, 32>(status, root,
+            links[0], linear[0], linear[1], linear[2], subtreeMass+first+2);
+    }
+    __syncwarp();
+    if (lane < 3) {
+        apply<RMC_SENSOR_CHAIN_ANGULAR, 0, 32>(status, angular[lane], links[1+lane*5],
+            linear[lane], mass+start, subtreeMass+start, links[0]+18, root);
+    }
+    __syncwarp();
+    if (!lane) {
+        apply<RMC_SENSOR_TRUNK_ANGULAR, 0, 32>(status, data+16,
+            links[0], root, mass+first+2, angular[0], angular[1], angular[2]);
+    }
+}

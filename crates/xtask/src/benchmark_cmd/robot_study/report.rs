@@ -79,6 +79,12 @@ impl Table {
             "Study"
         };
         writeln!(self.markdown, "## {mark} {id} · {gpu}\n")?;
+        if data.plan.carry_resets == super::plan::CarryResets::UniformValidFrames {
+            writeln!(
+                self.markdown,
+                "Both humanoid carry trainers sample valid reset frames uniformly. This overrides the NablaPO adaptive sampler.\n"
+            )?;
+        }
         writeln!(
             self.markdown,
             "Revision `{}` · {} of {} cases complete.\n",
@@ -249,7 +255,7 @@ impl Table {
     }
 
     fn save(mut self, dir: &Path) -> Result<()> {
-        self.markdown.push_str("## Reading the table\n\nRates count learner environment transitions per second. The ratio divides Rumoca by the measured reference in the same row. Empty entries have no matched measurement. PPO times short training windows with optimizer updates. Each seed contributes the geometric mean of both process orders after the median of five repeats in each order. ∇PO times training through weight export, excluding build, JIT and independent evaluation. It counts 64 decisions per learner world and update for box carry and 8 for the experimental MicroDuck walk. Its speed and yaw probes are exploratory. The two methods use different tasks and budgets.\n\nRates and ratios are geometric means across seeds. Where at least four paired seeds are available, the interval resamples paired seeds. It does not cover differences between machines. First success times use the first saved checkpoint at or above 90%. A missing time means the threshold was not observed. See `samples.tsv` for each measurement, `checkpoints.tsv` for the carry learning curves and `quality.tsv` for diagnostics.\n");
+        self.markdown.push_str("## Reading the table\n\nRates count learner environment transitions per second. The ratio divides Rumoca by the measured reference in the same row. Empty entries have no matched measurement. PPO times short training windows with optimizer updates. Each seed contributes the geometric mean of both process orders after the median of five repeats in each order. ∇PO times training through weight export, retaining any in-loop JIT and checkpoint costs. Build time and independent evaluation are separate. It counts 64 decisions per learner world and update for box carry and 8 for the experimental MicroDuck walk. Its speed and yaw probes are exploratory. The two methods use different tasks and budgets.\n\nRates and ratios are geometric means across seeds. Where at least four paired seeds are available, the interval resamples paired seeds. It does not cover differences between machines. First success times use the first saved checkpoint at or above 90%. A missing time means the threshold was not observed. See `samples.tsv` for each measurement, `checkpoints.tsv` for the carry learning curves and `quality.tsv` for diagnostics.\n");
         fs::write(dir.join("report.md"), self.markdown)?;
         fs::write(dir.join("results.tsv"), self.summary)?;
         fs::write(dir.join("samples.tsv"), self.samples)?;

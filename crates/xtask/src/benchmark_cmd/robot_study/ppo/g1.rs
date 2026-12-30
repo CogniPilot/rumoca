@@ -63,7 +63,7 @@ fn build(f: &Fixture<'_>, reference: &Path) -> Result<()> {
             "--integer-deployment",
             "compact",
             "--deployment",
-            "examples/benchmarks/robot-paper/data/g1-packet.toml",
+            "examples/benchmarks/robot-training/data/g1-packet.toml",
         ]);
     configure(f, &mut cmd);
     ctx.exec(&mut cmd, "ppo-forward.log")?;

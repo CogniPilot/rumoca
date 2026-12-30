@@ -21,6 +21,7 @@ mod preview;
 mod raster_ops;
 mod recordings;
 mod sky;
+mod training;
 mod viewport;
 mod water_ops;
 
@@ -35,6 +36,8 @@ pub enum Host {
     View,
     PackAssets,
     Authoring,
+    Training,
+    TrainingCatalog,
     Bevy,
     WebGpu,
     Web,
@@ -71,7 +74,14 @@ impl Outputs {
             );
             return Ok(());
         }
-        let path = self.destination.join(relative);
+        let path = if self.host == Host::Training {
+            relative
+                .strip_prefix("packages/lab/viewer/")
+                .context("expected a viewer asset in the training projection")?
+        } else {
+            relative
+        };
+        let path = self.destination.join(path);
         let bytes = source.as_ref();
         if fs::read(&path).as_deref().ok() == Some(bytes) {
             return Ok(());
@@ -350,6 +360,13 @@ pub fn generate(
     std::thread::Builder::new()
         .stack_size(32 * 1024 * 1024)
         .spawn(move || {
+            if host == Host::TrainingCatalog {
+                gui::browser_controls(&outputs)?;
+                return training::render(&outputs);
+            }
+            if host == Host::Training {
+                return models::training_only(&outputs);
+            }
             if host == Host::WebGpu {
                 return models::renderer_only(&outputs);
             }

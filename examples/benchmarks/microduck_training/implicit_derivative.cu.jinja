@@ -1,0 +1,43 @@
+// SPDX-License-Identifier: Apache-2.0
+// Dense symmetric scatter adapted from MuJoCo Warp 3.8.1,
+// mujoco_warp/_src/derivative.py, _qderiv_actuator_passive.
+// Copyright 2025 The Newton Developers.
+// Copyright 2026 CogniPilot Foundation.
+#include <cuda_runtime.h>
+
+// One block owns a complete world. The validated source table mirrors
+// lower-triangle ancestors and identifies structural zeros and diagonals.
+extern "C" __global__ __launch_bounds__(128)
+void pollen_implicit_derivative(
+    const float* mass, const float* damping, const float* timestep,
+    const float* velocity, const float2* polynomial, const int* source,
+    float* result, unsigned nv, unsigned pitch, unsigned dampingWorlds,
+    unsigned timeWorlds, unsigned polynomialWorlds, unsigned fused)
+{
+    const unsigned lane = threadIdx.x, world = blockIdx.x;
+    const unsigned cells = pitch * pitch;
+    mass += size_t(world) * cells;
+    result += size_t(world) * cells;
+    for (unsigned k = lane; k < cells; k += blockDim.x) {
+        const int cell = source[k];
+        if (cell != -2) result[k] = cell < 0 ? 0.0f : mass[cell];
+    }
+    if (lane >= nv) return;
+    const unsigned index = lane * (pitch + 1);
+    const float rate = damping[size_t(world % dampingWorlds) * nv + lane];
+    const float step = timestep[world % timeWorlds];
+    const float2 poly = polynomial[size_t(world % polynomialWorlds) * nv + lane];
+    // BAM updates damping in place. Never reuse a host snapshot or accept
+    // changed polynomial coefficients after graph capture.
+    if (poly.x != 0.0f || poly.y != 0.0f || !isfinite(velocity[size_t(world) * nv + lane])
+        || !isfinite(rate) || !isfinite(step) || step <= 0.0f) __trap();
+    const float entry[] = {mass[index], rate, step};
+    void* out[] = {result + index};
+    if (fused) {
+        const void* in[] = {entry};
+        if (RMC_IMPLICIT_FUSED(in, out, nullptr)) __trap();
+    } else {
+        const void* in[] = {entry, &step};
+        if (RMC_IMPLICIT_ROUNDED(in, out, nullptr)) __trap();
+    }
+}

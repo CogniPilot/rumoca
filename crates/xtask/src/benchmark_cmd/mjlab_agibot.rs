@@ -43,9 +43,20 @@ pub(crate) struct Args {
     /// Record CUDA sampling state and PPO permutations across consecutive updates without timing.
     #[arg(long, group = "capture", conflicts_with_all = ["profile", "rollout_steps"])]
     capture_sampling: Option<PathBuf>,
+    /// Include per-tick states, forces and solver diagnostics in an untimed default-mode capture.
+    #[arg(long, requires = "capture_sampling", conflicts_with = "deterministic")]
+    capture_physics: bool,
+    /// Isolate one class of Warp ordering guarantees in a diagnostic trace.
+    #[arg(long, requires = "capture_physics", value_parser = [
+        "contacts-and-rows", "atomics", "atomics-and-contacts", "atomics-and-rows"
+    ])]
+    order_control: Option<String>,
     /// Enable all MuJoCo Warp determinism options during capture.
     #[arg(long, requires = "capture")]
     deterministic: bool,
+    /// Run independent groups of worlds on a smaller Warp graph during untimed checks.
+    #[arg(long, requires_all = ["capture_sampling", "deterministic"], value_parser = clap::value_parser!(u32).range(1..))]
+    physics_batch: Option<u32>,
 }
 
 fn validate_capture(args: &Args) -> Result<()> {
@@ -67,6 +78,13 @@ fn validate_capture(args: &Args) -> Result<()> {
             !dir.try_exists()?,
             "sampling capture needs a fresh directory"
         );
+        if let Some(batch) = args.physics_batch {
+            let worlds = args.worlds[0];
+            ensure!(
+                batch < worlds && worlds.is_multiple_of(batch),
+                "--physics-batch must be a positive proper divisor of the world count"
+            );
+        }
     }
     Ok(())
 }
@@ -120,6 +138,15 @@ fn reference_command(fixture: &Path, args: &Args) -> Result<Command> {
     }
     if args.deterministic {
         command.arg("--deterministic");
+    }
+    if args.capture_physics {
+        command.arg("--capture-physics");
+    }
+    if let Some(control) = &args.order_control {
+        command.arg("--order-control").arg(control);
+    }
+    if let Some(batch) = args.physics_batch {
+        command.arg("--physics-batch").arg(batch.to_string());
     }
     command
         .arg("--worlds")
@@ -290,6 +317,60 @@ mod tests {
         assert!(parse(&[&["8"][..], &capture].concat()).is_err());
         std::fs::create_dir(&target)?;
         assert!(parse(&capture).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn default_physics_traces_require_an_untimed_learner_capture() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let path = temp.path().join("samples");
+        let trace = [
+            "--capture-sampling",
+            path.to_str().unwrap(),
+            "--repeats",
+            "1",
+            "--capture-physics",
+        ];
+        let command = reference_command(Path::new("fixture"), &parse(&trace)?)?;
+        assert!(command.get_args().any(|arg| arg == "--capture-physics"));
+        assert!(parse(&["--capture-physics"]).is_err());
+        let control = ["--order-control", "atomics"];
+        let ordered = parse(&[&trace[..], &control].concat())?;
+        let command = reference_command(Path::new("fixture"), &ordered)?;
+        assert!(command.get_args().any(|arg| arg == "atomics"));
+        assert!(parse(&control).is_err());
+        assert!(parse(&[&trace[..], &["--order-control", "all"]].concat()).is_err());
+        for extra in ["--profile", "--deterministic", "--preallocate-adam"] {
+            assert!(parse(&[&trace[..], &[extra]].concat()).is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn physics_batches_only_partition_untimed_ordered_captures() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let path = temp.path().join("samples");
+        let capture = [
+            "--capture-sampling",
+            path.to_str().unwrap(),
+            "--repeats",
+            "1",
+        ];
+        let ordered = [&capture[..], &["--deterministic", "--physics-batch"]].concat();
+        let args = parse(&[&ordered[..], &["2"]].concat())?;
+        let command = reference_command(Path::new("fixture"), &args)?;
+        assert!(
+            command
+                .get_args()
+                .collect::<Vec<_>>()
+                .windows(2)
+                .any(|pair| pair == [OsStr::new("--physics-batch"), OsStr::new("2")])
+        );
+        for batch in ["0", "3", "4", "8"] {
+            assert!(parse(&[&ordered[..], &[batch]].concat()).is_err());
+        }
+        assert!(parse(&["--physics-batch", "2"]).is_err());
+        assert!(parse(&[&capture[..], &["--physics-batch", "2"]].concat()).is_err());
         Ok(())
     }
 

@@ -83,6 +83,9 @@ pub(crate) struct Config {
     /// Save live PPO inputs outside timing after checking the reference learner.
     #[arg(long, requires_all = ["mjlab_live_worlds", "mjlab_check_sampling"])]
     pub(crate) mjlab_record_live: Option<PathBuf>,
+    /// Write untimed native physics frames with the same layout as the Warp capture.
+    #[arg(long, requires = "mjlab_record_live")]
+    pub(crate) mjlab_record_physics: bool,
     /// Sizes from an ordered reference graph for the two sparse Hessians and force transpose.
     #[arg(long, requires_all = ["mjlab_live_worlds", "mjlab_check_sampling"], conflicts_with = "atomic_scatter")]
     pub(crate) mjlab_launch_profile: Option<PathBuf>,
@@ -101,8 +104,9 @@ fn width(value: &str) -> std::result::Result<u32, &'static str> {
     }
 }
 
+pub(crate) static CONFIG: OnceLock<Config> = OnceLock::new();
+
 pub(crate) fn config() -> &'static Config {
-    static CONFIG: OnceLock<Config> = OnceLock::new();
     CONFIG.get_or_init(|| {
         if cfg!(test) {
             Config::parse_from(["replay"])

@@ -3,7 +3,7 @@
 
 //! Read captured RSL-RL tensors and compare native network stages.
 
-use super::{EPOCHS, INPUTS, MINIBATCHES, Result, STEPS};
+use super::{EPOCHS, INPUTS, Layout, MINIBATCHES, Result, STEPS};
 use std::{collections::BTreeMap, fs, io::Read, path::Path};
 
 const ACTOR_CALLS: usize = STEPS + EPOCHS * MINIBATCHES;
@@ -147,6 +147,20 @@ impl Checks {
         self.finish_with_features(worlds, INPUTS[0], outputs)
     }
 
+    pub(super) fn finish_split(self, worlds: usize, layout: Layout, outputs: u32) -> Result<()> {
+        if !layout.per_step() || !(4..=32).contains(&worlds) {
+            return Err("expected a per-step observation capture".into());
+        }
+        let features = if outputs == 1 {
+            layout.critic
+        } else if outputs == layout.actions {
+            layout.actor
+        } else {
+            return Err("network output and captured action widths disagree".into());
+        };
+        self.finish_stages(worlds, features, outputs)
+    }
+
     pub(super) fn finish_with_features(
         self,
         worlds: usize,
@@ -158,6 +172,10 @@ impl Checks {
         {
             return Err("expected 4 to 32 worlds and a pinned actor or critic shape".into());
         }
+        self.finish_stages(worlds, features, outputs)
+    }
+
+    fn finish_stages(self, worlds: usize, features: u32, outputs: u32) -> Result<()> {
         let stages = [
             ("normalized", features),
             ("affine0", INPUTS[1]),
@@ -331,6 +349,16 @@ mod tests {
                 .finish_with_features(4, 61, 1)
                 .is_err()
         );
+        Ok(())
+    }
+
+    #[test]
+    fn per_step_capture_requires_distinct_actor_and_critic_inputs() -> Result<()> {
+        let layout = Layout::split("65 80 15")?;
+        complete_width(65, 15).finish_split(4, layout, 15)?;
+        complete_width(80, 1).finish_split(4, layout, 1)?;
+        assert!(complete_width(65, 1).finish_split(4, layout, 1).is_err());
+        assert!(complete_width(65, 29).finish_split(4, layout, 29).is_err());
         Ok(())
     }
 

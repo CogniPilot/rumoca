@@ -19,7 +19,7 @@ export function checkViewerProgram(name, bytes) {
 // These standalone entry points serve the training viewer as well as Lab.
 // The code generator checks their contents and rejects tracked copies.
 const projections=new Set(['agibot-visor.mjs','level-of-detail.mjs','carry/replay-audio.mjs']);
-for(const directory of ['viewer','authoring','preview','carry-lab']){
+for(const directory of ['viewer','authoring','preview','carry-lab','training']){
   const root=new URL('./'+directory+'/',import.meta.url);
   for(const file of await readdir(root,{recursive:true})){
     const name=file.replaceAll('\\','/');

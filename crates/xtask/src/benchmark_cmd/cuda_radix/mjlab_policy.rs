@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CogniPilot Foundation.
 
-//! Generate the Modelica learner and verify a captured MJLab PPO update
-//! or Pollen's actor and critic forwards.
+//! Generate the Modelica learner and verify a captured MJLab PPO update.
+//! Old Pollen 3750 captures contain only the actor and critic forwards.
 
 use super::{
     CallPrecision, checked, compile_with_roots, prepare_resident_target, resident_sources,
@@ -27,7 +27,7 @@ pub(crate) struct PolicyArgs {
     nvcc: PathBuf,
     #[arg(long, default_value = "sm_86")]
     arch: String,
-    /// Compare all actor and critic layers, plus gradients and Adam for AgiBot.
+    /// Compare all actor and critic layers, plus gradients and Adam for complete captures.
     #[arg(long, requires_all = ["capture", "cublas_lt"])]
     check: bool,
     /// Tensors from mjlab-agibot --capture-policy or microduck-pollen --capture.
@@ -36,6 +36,9 @@ pub(crate) struct PolicyArgs {
     /// cuBLASLt shared library used by the pinned comparison.
     #[arg(long, requires = "check")]
     cublas_lt: Option<PathBuf>,
+    /// Compile a split-observation RSL-RL 5.0.1 learner without a replay.
+    #[arg(long = "rsl-5-0-1", num_args=3, value_names=["ACTOR", "CRITIC", "ACTIONS"], conflicts_with="capture")]
+    rsl_layout: Vec<usize>,
     /// Also build the device sampler using the CUDA Toolkit cuRAND headers.
     #[arg(long)]
     curand_include: Option<PathBuf>,
@@ -111,14 +114,16 @@ fn compile_reverse_stage(
     output: &Path,
     model: &str,
     stage: &str,
-    headers: &[&str],
+    actions: Option<usize>,
 ) -> Result<PathBuf> {
     let build = output.join(stage);
     std::fs::create_dir(&build)?;
     let stem = format!("mlp_{stage}");
     let code = format!("{stem}.cu");
     let mut files = vec![code.as_str()];
-    files.extend_from_slice(headers);
+    if stage == "gradient" {
+        files.extend(["mlp_clip.cuh", "mlp_rollout.cuh"]);
+    }
     prepare_resident_target(
         root,
         fixture,
@@ -128,24 +133,94 @@ fn compile_reverse_stage(
         &files,
     )?;
     let sources = resident_sources::stage(&root.join("modelica/Rumoca"), &build)?;
-    compile_with_roots(&policy.compiler, &build, fixture, model, &[&sources])?;
+    if let Some(actions) = actions {
+        let name = format!("{model}Rsl501");
+        let head = if stage == "gradient" {
+            format!(",actionCount={actions}")
+        } else {
+            String::new()
+        };
+        fs::write(
+            build.join(format!("{name}.mo")),
+            format!(
+                "within;\nmodel {name}\n  extends {model}(rslVersion=50001{head});\nend {name};\n"
+            ),
+        )?;
+        compile_with_roots(
+            &policy.compiler,
+            &build,
+            &build,
+            &name,
+            &[&fixture.join(format!("{model}.mo")), &sources],
+        )?;
+    } else {
+        compile_with_roots(&policy.compiler, &build, fixture, model, &[&sources])?;
+    }
     compile(policy, &build, &stem)
 }
 
-fn compile_pollen(root: &Path, policy: &PolicyArgs, fixture: &Path, output: &Path) -> Result<()> {
+fn split_layout(text: &str) -> Result<[usize; 3]> {
+    let dims = text
+        .split_whitespace()
+        .map(str::parse)
+        .collect::<Result<Vec<usize>, _>>()?;
+    split_dimensions(&dims)
+}
+
+fn split_dimensions(dims: &[usize]) -> Result<[usize; 3]> {
+    let &[actor, critic, actions] = dims else {
+        anyhow::bail!("Expected actor inputs, critic inputs and action count");
+    };
     anyhow::ensure!(
-        policy.curand_include.is_none(),
-        "Pollen forward checks do not build a sampler"
+        (2..128).contains(&actor) && (2..128).contains(&critic) && (3..32).contains(&actions),
+        "Unsupported split observations or action reduction width: {dims:?}"
     );
+    Ok([actor, critic, actions])
+}
+
+fn compile_pollen(root: &Path, policy: &PolicyArgs, fixture: &Path) -> Result<()> {
+    anyhow::ensure!(
+        policy.curand_include.is_none() || !policy.rsl_layout.is_empty(),
+        "Captured split-observation checks use the original random draws"
+    );
+    let output = &policy.output;
+    let (widths, actions) = if !policy.rsl_layout.is_empty() {
+        let [actor, critic, actions] = split_dimensions(&policy.rsl_layout)?;
+        ([actor, critic], Some(actions))
+    } else if let Some(capture) = &policy.capture
+        && capture.join("rsl_5_0_1.txt").try_exists()?
+    {
+        anyhow::ensure!(
+            !capture.join("pollen_3750.txt").try_exists()?,
+            "Conflicting policy formats"
+        );
+        let [actor, critic, actions] =
+            split_layout(&fs::read_to_string(capture.join("rsl_5_0_1.txt"))?)?;
+        ([actor, critic], Some(actions))
+    } else {
+        ([61, 76], None)
+    };
     let mut builds = Builds::default();
-    let [actor, critic] = [("actor", 61), ("critic", 76)].map(|(network, width)| {
+    let [actor, critic] = [("actor", widths[0]), ("critic", widths[1])].map(|(network, width)| {
         builds.submit(move || {
             compile_pollen_network(root, policy, fixture, &output.join(network), width)
         })
     });
+    let reverse = actions.map(|n| schedule_reverse(&mut builds, root, policy, fixture, Some(n)));
+    let sampler = policy
+        .curand_include
+        .as_ref()
+        .map(|_| builds.submit(move || compile_sampler(policy, fixture)));
     builds.run(&policy.build, false);
     actor.finish()?;
     critic.finish()?;
+    if let Some(finish) = reverse {
+        finish()?;
+    }
+    if let Some(job) = sampler {
+        let name = "mlp_sampling.cubin";
+        fs::rename(job.finish()?.join(name), output.join(name))?;
+    }
     Ok(())
 }
 
@@ -258,6 +333,25 @@ pub(super) fn schedule_agibot<'a>(
         generate_policy(root, policy, fixture, output)?;
         compile(policy, output, "mlp")
     });
+    let reverse = schedule_reverse(builds, root, policy, fixture, None);
+    let directory = output.clone();
+    move || {
+        actor.finish()?;
+        if let Some(job) = sampler {
+            publish_sampler(&job.finish()?, &directory)?;
+        }
+        reverse()
+    }
+}
+
+fn schedule_reverse<'a>(
+    builds: &mut Builds<'a>,
+    root: &'a Path,
+    policy: &'a PolicyArgs,
+    fixture: &'a Path,
+    actions: Option<usize>,
+) -> impl FnOnce() -> Result<()> + use<> {
+    let output = &policy.output;
     let gradient = builds.submit(move || {
         compile_reverse_stage(
             root,
@@ -266,7 +360,7 @@ pub(super) fn schedule_agibot<'a>(
             output,
             "MjlabGradient",
             "gradient",
-            &["mlp_clip.cuh", "mlp_rollout.cuh"],
+            actions,
         )
     });
     let returns = builds.submit(move || {
@@ -277,16 +371,11 @@ pub(super) fn schedule_agibot<'a>(
             output,
             "MjlabReturns",
             "returns",
-            &[],
+            actions,
         )
     });
     let schedule = builds.submit(move || compile_schedule(root, policy, fixture, output));
-    let directory = output.clone();
     move || {
-        actor.finish()?;
-        if let Some(job) = sampler {
-            publish_sampler(&job.finish()?, &directory)?;
-        }
         gradient.finish()?;
         returns.finish()?;
         schedule.finish()?;
@@ -318,6 +407,7 @@ pub(super) fn training(
         check: false,
         capture: None,
         cublas_lt: None,
+        rsl_layout: Vec::new(),
     };
     prepare_output(&mut policy)?;
     Ok(Some(policy))
@@ -339,10 +429,14 @@ pub(super) fn run(root: &Path, args: &PolicyArgs) -> Result<()> {
     let mut policy = args.clone();
     prepare_output(&mut policy)?;
     let fixture = root.join("examples/benchmarks/agibot_speed");
-    let workload = if let Some(capture) = &policy.capture
-        && capture.join("pollen_3750.txt").try_exists()?
-    {
-        compile_pollen(root, &policy, &fixture, &policy.output)?;
+    let split_capture = match &policy.capture {
+        Some(path) => {
+            path.join("pollen_3750.txt").try_exists()? || path.join("rsl_5_0_1.txt").try_exists()?
+        }
+        None => false,
+    };
+    let workload = if split_capture || !policy.rsl_layout.is_empty() {
+        compile_pollen(root, &policy, &fixture)?;
         "Pollen"
     } else {
         let mut builds = Builds::default();
@@ -376,4 +470,24 @@ pub(super) fn run(root: &Path, args: &PolicyArgs) -> Result<()> {
         )?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn split_policy_dimensions_are_validated_before_compilation() {
+        assert_eq!(super::split_layout("65 80 15\n").unwrap(), [65, 80, 15]);
+        assert_eq!(super::split_layout("57 69 13").unwrap(), [57, 69, 13]);
+        for invalid in [
+            "65 15",
+            "65 80 15 1",
+            "128 80 15",
+            "65 80 32",
+            "61 76 0",
+            "65 80 33",
+        ] {
+            assert!(super::split_layout(invalid).is_err());
+        }
+        assert_eq!(super::split_layout("61 76 14").unwrap(), [61, 76, 14]);
+    }
 }

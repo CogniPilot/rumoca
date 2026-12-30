@@ -48,7 +48,7 @@ export function decode(raw){
   const n=header.getUint32(8,true),frames=header.getUint32(12,true);
   const words=n*frames*stride,end=16+4*words;
   const flagged=version===0x47315032;
-  if((!flagged&&version!==0x47315031)||!n||n>4096||!frames||frames>656||
+  if((!flagged&&version!==0x47315031)||!n||n>8192||!frames||frames>656||
      raw.byteLength!==end+(flagged?n*frames:0))throw Error('Invalid pose sample');
   const data=new Float32Array(raw,16,words);
   const reset=flagged ? new Uint8Array(raw,end) : null;

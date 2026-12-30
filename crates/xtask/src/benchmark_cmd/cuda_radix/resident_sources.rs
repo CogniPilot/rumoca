@@ -186,6 +186,8 @@ pub(in crate::benchmark_cmd) fn walking(
                 "package.mo",
                 "Actuators/package.mo",
                 "Actuators/BamServos.mo",
+                "MathUtilities/package.mo",
+                "MathUtilities/fusedMultiplyAdd.mo",
             ],
         )?;
         return Ok(vec![package]);
@@ -202,7 +204,7 @@ pub(in crate::benchmark_cmd) fn walking(
     Ok(vec![package, modelica])
 }
 
-pub(super) fn stage(library: &Path, output: &Path) -> Result<PathBuf> {
+pub(in crate::benchmark_cmd) fn stage(library: &Path, output: &Path) -> Result<PathBuf> {
     let sources = output.join("sources");
     fs::create_dir(&sources)?;
     let package = sources.join("Rumoca");

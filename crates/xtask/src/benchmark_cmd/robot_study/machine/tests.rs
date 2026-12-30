@@ -79,3 +79,45 @@ fn requires_compatible_driver_and_native_code_target() -> Result<()> {
     assert!(toolkit("garbage", TARGETS, "sm_86", "600.0").is_err());
     Ok(())
 }
+
+#[test]
+fn compiler_discovery_respects_explicit_path_and_search_order() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path().canonicalize()?;
+    let cuda = root.join("bin/nvcc");
+    let on_path = root.join("nvcc");
+    std::fs::create_dir(root.join("bin"))?;
+    std::fs::write(&cuda, b"toolkit")?;
+    let resolve = |explicit| {
+        super::resolve_nvcc(
+            explicit,
+            [root.clone()].into_iter(),
+            [root.clone()].into_iter(),
+        )
+    };
+    assert_eq!(resolve(None)?, cuda);
+    std::fs::write(&on_path, b"path")?;
+    assert_eq!(resolve(None)?, on_path);
+    assert_eq!(resolve(Some(&cuda))?, cuda);
+    assert!(resolve(Some(std::path::Path::new("missing"))).is_err());
+    assert!(resolve(Some(&root)).is_err());
+    Ok(())
+}
+
+#[test]
+fn alternate_compiler_must_match_gpu_and_exact_patch_release() -> Result<()> {
+    let card = fixture(BLACKWELL)?;
+    card.check_toolkit(NVCC, TARGETS, "13.4.92")?;
+    assert!(
+        card.check_toolkit(NVCC, "sm_86 sm_120a", "13.4.92")
+            .is_err()
+    );
+    assert!(card.check_toolkit(NVCC, TARGETS, "12.9.86").is_err());
+    let release = "Cuda compilation tools, release 12.9, V12.9.86";
+    card.check_toolkit(release, TARGETS, "12.9.86")?;
+    assert!(
+        card.check_toolkit(&format!("{release}0"), TARGETS, "12.9.86")
+            .is_err()
+    );
+    Ok(())
+}

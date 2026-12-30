@@ -2,6 +2,8 @@
 
 ## Recorded comparisons
 
+[MicroDuck PPO training and closed-loop checks](microduck/README.md) time Pollen’s flat walking task on Rumoca and MuJoCo Warp, then replay either engine’s trajectory in Rumoca Lab.
+
 | Workload | Rumoca research implementation | Reference | Comparison |
 | --- | ---: | ---: | --- |
 | TRELLIS.2 output projection, input and weight gradients | 73.80 µs | 79.25 µs, PyTorch explicit gradient | 6.9% lower latency |

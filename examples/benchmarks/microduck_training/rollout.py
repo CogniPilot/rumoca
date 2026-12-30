@@ -43,7 +43,7 @@ class RolloutArchive:
 
 
 class MJLabRolloutCapture:
-    def __init__(self, env, directory: Path, world_count, all_poses):
+    def __init__(self, env, directory: Path, world_count, all_poses, *, backend="mujoco-warp"):
         import mujoco
 
         self.sim = env.unwrapped.sim
@@ -56,7 +56,7 @@ class MJLabRolloutCapture:
         self.capture_seconds = 0.0
         model = self.sim.mj_model
         layout = {
-            "backend": "mujoco-warp",
+            "backend": backend,
             "environments": self.environments,
             "worlds": list(range(self.count)),
             "all_pose_stride": self.all_pose_stride,

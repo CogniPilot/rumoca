@@ -5,11 +5,14 @@
 model MicroDuckWalkingNewton "Dense Newton solve and damped integration for flat walking"
   import Arithmetic = Rumoca.Benchmarks.MuJoCo.Warp.NewtonArithmetic;
   import Stages = Rumoca.Benchmarks.MuJoCo.Warp.NewtonStages;
+  import Parallel = Rumoca.Benchmarks.MuJoCo.Warp.ParallelLine;
   import Line = Rumoca.Benchmarks.MuJoCo.Warp.NewtonLine;
   import Hessian = Rumoca.Benchmarks.MuJoCo.Examples.MicroDuckWalkingHessian;
   import Integration = Rumoca.Benchmarks.MuJoCo.Warp.Integration;
   import Layout = Rumoca.Benchmarks.MuJoCo.Examples.MicroDuckLayout;
   import Rumoca.MathUtilities.fusedMultiplyAdd;
+
+  constant Integer rowCapacity = 64 "Legacy floor-only replay";
 
   // Warp's dense walking specialization rounds the reciprocal before the FMA.
   package WalkingNewton
@@ -29,11 +32,11 @@ model MicroDuckWalkingNewton "Dense Newton solve and damped integration for flat
   end WalkingNewton;
 
   function activeRows
-    input Real rows[64,28];
+    input Real rows[:,28];
     output Integer count;
   algorithm
     count := 0;
-    for i in 1:64 loop
+    for i in 1:size(rows,1) loop
       if rows[i,27] <= 0 then
         break;
       end if;
@@ -82,12 +85,12 @@ model MicroDuckWalkingNewton "Dense Newton solve and damped integration for flat
   end projectRow;
 
   function transposeRow
-    input Real rows[64,28], force[64];
+    input Real rows[:,28], force[size(rows,1)];
     input Integer count, axis;
     output Real value;
   algorithm
     value := 0;
-    for row in 1:64 loop
+    for row in 1:size(rows,1) loop
       if row > count then
         break;
       end if;
@@ -119,8 +122,8 @@ model MicroDuckWalkingNewton "Dense Newton solve and damped integration for flat
   end integrateState;
 
   input Real smooth[219] = zeros(219), velocity[21] = zeros(21), stepSize = 0.005;
-  input Real configuration[22] = zeros(22), rows[64,28] = ones(64,28);
-  input Real warm[21] = zeros(21), states[64] = zeros(64), prior[64] = zeros(64);
+  input Real configuration[22] = zeros(22), rows[rowCapacity,28] = ones(rowCapacity,28);
+  input Real warm[21] = zeros(21), states[rowCapacity] = zeros(rowCapacity), prior[rowCapacity] = zeros(rowCapacity);
   input Real denseRow[28] = zeros(28), entry = 0, factor = 1, previousValue = 0;
   input Integer rowIndex = 1, columnIndex = 1, count = 15, oldState = 0, iteration = 0, limit = 10;
   input Boolean changed = true, active = true, frictionRow = true, equalityRow = false;
@@ -136,11 +139,23 @@ model MicroDuckWalkingNewton "Dense Newton solve and damped integration for flat
   output Real inertiaReciprocal, seed, ma, projectionValue, rowForce, transposeValue;
   output Real h, adjusted, grad, gradSquare, nextScale, nextNorm, nextDecrement, recovered, integrated[43];
   output Real linear[2], equality[2], rowPoint[4], quadratic[3], decision[7], trialAlpha[3], updated[11];
+  input Real parallelTrials[20,2] = zeros(20,2), parallelRay[1,2] = zeros(1,2);
+  output Real polynomial[3], candidate[2], parallelAlpha, objective, nextValue;
+  output Boolean parallelDone;
   output Real rowTrials[3,3], tileSum, advanced;
 protected
   Clock tick = Clock(1,200);
 equation
   when tick then
+    polynomial = Parallel.smooth(sample(warm),sample(velocity),sample(warm),sample(velocity),
+      sample(warm),sample(velocity));
+    candidate = Parallel.trial(sample(point),sample(rows),sample(prior),sample(states),
+      sample(count),15,sample(rowIndex),20,1e-6);
+    parallelAlpha = Parallel.best(sample(parallelTrials));
+    objective = Parallel.objective(sample(point),sample(rows),sample(prior),sample(count),15);
+    nextValue = Parallel.advance(sample(parallelRay),sample(entry));
+    parallelDone = Parallel.converged(sample(costAtZero),sample(improvement),sample(norm),
+      sample(inertiaScale),sample(tolerance),21);
     activeCount = activeRows(sample(rows));
     inertiaReciprocal = scaleInertia(sample(smooth));
     diagonal = Hessian.inertiaEntry(sample(smooth),sample(rowIndex),sample(columnIndex));
@@ -182,3 +197,9 @@ equation
     integrated = integrateState(sample(configuration),sample(velocity),sample(warm),sample(stepSize));
   end when;
 end MicroDuckWalkingNewton;
+
+model PollenWalkingNewton "Self-contact and both soles on the flat training task"
+  // 15 friction rows, at most one active limit per hinge, and six pairs
+  // with at most four points and four pyramid edges per point.
+  extends MicroDuckWalkingNewton(rowCapacity=128);
+end PollenWalkingNewton;

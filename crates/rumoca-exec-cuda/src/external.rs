@@ -101,7 +101,7 @@ impl CudaDriver {
     ///
     /// # Safety
     /// The given native stream must be live through all uses of the result.
-    pub(super) unsafe fn external_stream(&self, raw: *mut c_void) -> Result<CUstream, CudaError> {
+    pub unsafe fn external_stream(&self, raw: *mut c_void) -> Result<CUstream, CudaError> {
         if self.shared()?.context(raw)? != self.ctx {
             return Err(CudaError::InvalidInput {
                 operation: "cuStreamGetCtx",

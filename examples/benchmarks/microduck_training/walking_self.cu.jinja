@@ -1,0 +1,147 @@
+// SPDX-License-Identifier: Apache-2.0
+// Dispatch of Modelica owners for the MuJoCo Warp 3.8.1 mesh pair and dense row layout.
+// Copyright 2025 The Newton Developers.
+// Copyright 2026 CogniPilot Foundation.
+
+{{ framed_bodies }}
+
+namespace pollen {
+constexpr size_t frame_bytes = {{ solve_blocks.lanes.workspace.call_frame_bytes }};
+static_assert(frame_bytes > 0 && frame_bytes % alignof(int64_t) == 0);
+constexpr unsigned pairs = 4, geoms = 73, bodies = 18, columns = 28;
+
+template<auto operation, unsigned checks, typename... Args>
+__device__ __forceinline__ void apply(unsigned char* frame, int* status, float* result, Args... args)
+{
+    const void* in[] = {args...};
+    bool predicates[checks+1] = {};
+    void* out[checks+1] = {result};
+    for (unsigned i = 0; i < checks; ++i) out[i+1] = predicates+i;
+    int error = operation(in, out, nullptr, frame);
+    for (unsigned i = 0; i < checks; ++i) error = error || !predicates[i];
+    if (error) atomicExch(status, 30);
+}
+} // namespace pollen
+
+extern "C" {
+__device__ __constant__ unsigned long long PollenSelfFrameBytes = pollen::frame_bytes;
+}
+
+// Topology is stored per endpoint, in the order of the implicit candidate list.
+// A worker owns one call frame across its complete sequence of pairs.
+extern "C" __global__ __launch_bounds__(32)
+void MicroDuckSelfPairs(const int* ids, const float* bounds, const float* vertices,
+    const int64_t* graph, const float* normals, const int64_t* incidence, const int64_t* polygon,
+    const float* tolerance, const float* position, const float* quaternion, const float* friction,
+    const int64_t* priority, const float* reference, const float* impedance, float* contacts,
+    float* material, int* status, const unsigned* cursor, unsigned worlds, unsigned char* frames)
+{
+    using namespace pollen;
+    const unsigned worker = blockIdx.x * blockDim.x + threadIdx.x;
+    unsigned char* frame = frames + worker * frame_bytes;
+    for (unsigned item = worker; item < pairs*worlds; item += blockDim.x * gridDim.x) {
+        const unsigned pair = item % pairs, world = *cursor + item/pairs;
+        const unsigned index = world*pairs + pair;
+        const unsigned a = pair*2, b = a+1;
+        const unsigned ia = geoms*world + ids[a], ib = geoms*world + ids[b];
+        float rotationA[9], rotationB[9], hit[33];
+        apply<RMC_SELF_ROTATION,0>(frame,status,rotationA,quaternion+4*ia);
+        apply<RMC_SELF_ROTATION,0>(frame,status,rotationB,quaternion+4*ib);
+        apply<RMC_SELF_PENETRATION,RMC_SELF_PENETRATION_PREDICATES>(frame,status,hit,
+            position+3*ia,position+3*ib,rotationA,rotationB,bounds+7*a,bounds+7*b,
+            vertices+143*3*a,vertices+143*3*b,graph+64*13*a,graph+64*13*b,tolerance);
+        apply<RMC_SELF_CONTACTS,RMC_SELF_CONTACTS_PREDICATES>(frame,status,contacts+56*index,
+            hit,position+3*ia,position+3*ib,rotationA,rotationB,vertices+143*3*a,vertices+143*3*b,
+            normals+278*3*a,normals+278*3*b,incidence+143*13*a,incidence+143*13*b,
+            polygon+278*20*a,polygon+278*20*b);
+        const int64_t dimensions[2] = {3,3};
+        const float adhesion[2] = {};
+        float pairFriction[6];
+        for (unsigned j = 0; j < 3; ++j) {
+            pairFriction[j] = friction[3*ia+j];
+            pairFriction[3+j] = friction[3*ib+j];
+        }
+        apply<RMC_SELF_MATERIAL,RMC_SELF_MATERIAL_PREDICATES>(frame,status,material+14*index,
+            priority+a,dimensions,pairFriction,reference+2*a,impedance+5*a,adhesion);
+    }
+}
+
+namespace pollen {
+__device__ void point_rows(unsigned lane, unsigned char* frame, int* status,
+    const int64_t* body, const float* state, const float* velocity, const float* point,
+    const float* surface, const float* weight, const float* ratio, const float* dt, float* rows)
+{
+    float edge[8] = {};
+    if (lane < 24) {
+        const int64_t column = lane+1;
+        apply<RMC_SELF_EDGES,RMC_SELF_EDGES_PREDICATES>(frame,status,edge,state,point,
+            surface,velocity,body,&column);
+        for (unsigned i = 0; i < 4; ++i) rows[columns*i+lane] = edge[i];
+    }
+    float speed = 0;
+    for (unsigned i = 0; i < 4; ++i) {
+        float product = edge[4+i];
+        for (unsigned offset = 16; offset; offset >>= 1) {
+            const float other = __shfl_down_sync(0xffffffffu,product,offset);
+            if (lane < offset && lane+offset < 24) {
+                const float local = product;
+                apply<RMC_SELF_ADD,0>(frame,status,&product,&local,&other);
+            }
+        }
+        const float total = __shfl_sync(0xffffffffu,product,0);
+        if (lane == i) speed = total;
+    }
+    if (lane < 4)
+        apply<RMC_SELF_TAIL,RMC_SELF_TAIL_PREDICATES>(frame,status,rows+lane*columns+24,
+            point,surface,weight,ratio,dt,&speed,body);
+}
+} // namespace pollen
+
+// A warp handles a complete world. Keep the compact joint prefix intact, then
+// insert mesh contacts before the terrain rows, in implicit candidate order.
+extern "C" __global__ __launch_bounds__(32)
+void MicroDuckSelfRows(const int64_t* body, const float* spatial, const float* velocity,
+    const float* terrain, const float* contacts, const float* material, const float* weight,
+    const float* ratio, const float* dt, float* rows, float* found, int* status,
+    const unsigned* cursor, unsigned worlds, unsigned capacity, unsigned char* frames)
+{
+    using namespace pollen;
+    const unsigned lane = threadIdx.x;
+    unsigned char* frame = frames + (blockIdx.x*blockDim.x+lane)*frame_bytes;
+    for (unsigned item = blockIdx.x; item < worlds; item += gridDim.x) {
+        const unsigned world = *cursor+item;
+        const float* points = contacts+56*pairs*world;
+        unsigned mask = __ballot_sync(0xffffffffu, lane < pairs*4 && points[14*lane+4] >= 0);
+        const unsigned count = __popc(mask);
+        if (lane == 0) found[world] = count;
+        if (!count) continue;
+
+        float* table = rows+world*capacity*columns;
+        unsigned used = 0;
+        for (unsigned i = 0; i < capacity; i += 32) {
+            const unsigned index = i+lane;
+            used += __popc(__ballot_sync(0xffffffffu, index < capacity && table[columns*index+26] > 0));
+        }
+        const float* floor = terrain+112*world;
+        const unsigned floorMask = __ballot_sync(0xffffffffu,
+            lane < 8 && floor[14*lane+4] >= 0 && floor[14*lane] < 0);
+        const unsigned floorRows = 4*__popc(floorMask);
+        if (used < floorRows+15 || used+4*count > capacity) {
+            if (lane == 0) atomicExch(status,31);
+            continue;
+        }
+        unsigned start = used-floorRows;
+        for (unsigned i = used; i > start; --i) {
+            if (lane < columns) table[(i-1+4*count)*columns+lane] = table[(i-1)*columns+lane];
+            __syncwarp();
+        }
+        while (mask) {
+            const unsigned point = __ffs(mask)-1, pair = point/4;
+            point_rows(lane,frame,status,body+2*pair,spatial+21*26*world,velocity+21*world,
+                points+14*point,material+14*(world*pairs+pair),weight+2*(world*bodies+1),
+                ratio,dt,table+columns*start);
+            start += 4;
+            mask &= mask-1;
+        }
+    }
+}

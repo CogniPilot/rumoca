@@ -32,6 +32,78 @@ def set_head_pose_ranges(config, limits):
     config.curriculum.pop("head_pose_range", None)
 
 
+class WalkingDiagnostics:
+    """Observe the first episode while leaving mjlab's automatic resets intact."""
+
+    def __init__(self, config, steps):
+        from mjlab.managers.recorder_manager import RecorderTerm, RecorderTermCfg
+
+        class TerminalFrame(RecorderTerm):
+            def record_pre_reset(recorder, env_ids):
+                self.before_reset(recorder._env, env_ids)
+
+        config.recorders["walking_evaluation"] = RecorderTermCfg(func=TerminalFrame)
+        self.steps = steps
+        self.entity = config.commands["twist"].entity_name
+
+    def world_xy(self, env):
+        # At record_pre_reset, xpos still lags integration by one substep.
+        # The free joint's translation in qpos is already in the world frame.
+        addresses = env.scene[self.entity].data.indexing.free_joint_q_adr
+        if len(addresses) != 7:
+            raise RuntimeError("Walking evaluation requires one floating base")
+        return env.sim.data.qpos[:, addresses[:2]]
+
+    def begin(self, env):
+        import torch
+
+        self.origin = self.world_xy(env).clone()
+        self.terminal = torch.zeros_like(self.origin)
+        self.ended = torch.zeros(env.num_envs, dtype=torch.bool, device=env.device)
+        self.completed = torch.zeros_like(self.ended)
+        self.minimum = self.origin.new_full((3,), float("inf"))
+        self.maximum = -self.minimum
+
+    def before_reset(self, env, ids):
+        first = ids[~self.ended[ids]]
+        self.terminal[first] = self.world_xy(env)[first]
+        self.ended[first] = True
+        # A normal episode time limit on the very last scheduled frame is
+        # completion. A simultaneous fall or out-of-bounds reset is a failure.
+        terms = env.termination_manager
+        timeout_only = terms.get_term("time_out")[first]
+        for name in terms.active_terms:
+            if name != "time_out":
+                timeout_only &= ~terms.get_term(name)[first]
+        self.completed[first] = timeout_only & (env.episode_length_buf[first] == self.steps)
+
+    def observe_command(self, env):
+        import torch
+
+        twist = env.command_manager.get_command("twist")
+        self.minimum = torch.minimum(self.minimum, twist.amin(dim=0))
+        self.maximum = torch.maximum(self.maximum, twist.amax(dim=0))
+
+    def report(self, env, alive, speed):
+        import torch
+
+        expected = self.minimum.new_tensor([speed, 0.0, 0.0])
+        if not torch.equal(self.minimum, expected) or not torch.equal(self.maximum, expected):
+            raise RuntimeError(f"Walking command drifted: {self.minimum.tolist()} to {self.maximum.tolist()}")
+        if not torch.equal(self.ended, ~alive):
+            raise RuntimeError("Terminal positions do not cover the first resets")
+        end = torch.where(alive[:, None], self.world_xy(env), self.terminal)
+        displacement = torch.linalg.vector_norm(end - self.origin, dim=1)
+        if not bool(displacement.isfinite().all()):
+            raise RuntimeError("Nonfinite first-episode displacement")
+        return dict(
+            forward_command_min_mps=float(self.minimum[0]),
+            forward_command_max_mps=float(self.maximum[0]),
+            mean_horizontal_displacement_m=float(displacement.mean()),
+            survived_to_horizon_fraction=float((alive | self.completed).float().mean()),
+        )
+
+
 def onnx_policy(checkpoint, actor_width, action_width):
     import onnxruntime as ort
     import torch
@@ -56,7 +128,7 @@ def onnx_policy(checkpoint, actor_width, action_width):
     return infer
 
 
-def score(protocol, checkpoint):
+def score(protocol, checkpoint, *, device="cuda:0"):
     os.environ["MUJOCO_GL"] = "disable"
     os.environ.setdefault("WANDB_MODE", "disabled")
     import torch
@@ -76,7 +148,8 @@ def score(protocol, checkpoint):
         torch.manual_seed(seed)
         env_config = deepcopy(config.env)
         env_config.seed = seed
-        env = train.ManagerBasedRlEnv(cfg=env_config, device="cuda:0")
+        diagnostics = WalkingDiagnostics(env_config, steps) if walking else None
+        env = train.ManagerBasedRlEnv(cfg=env_config, device=device)
         try:
             # Apply the same initial curriculum point for every checkpoint.
             env.common_step_counter = protocol["curriculum_step"]
@@ -86,12 +159,14 @@ def score(protocol, checkpoint):
             if checkpoint.suffix == ".onnx":
                 policy = onnx_policy(checkpoint, observed["actor"].shape[-1], env.action_manager.total_action_dim)
             else:
-                runner = base(wrapped, asdict(config.agent), device="cuda:0")
-                runner.load(str(checkpoint), map_location="cuda:0")
-                policy = runner.get_inference_policy(device="cuda:0")
+                runner = base(wrapped, asdict(config.agent), device=device)
+                runner.load(str(checkpoint), map_location=device)
+                # mjlab restores the *training* curriculum counter on load.
+                env.common_step_counter = protocol["curriculum_step"]
+                policy = runner.get_inference_policy(device=device)
             with torch.inference_mode():
-                returns = torch.zeros(worlds, dtype=torch.float64, device="cuda:0")
-                alive = torch.ones(worlds, dtype=torch.bool, device="cuda:0")
+                returns = torch.zeros(worlds, dtype=torch.float64, device=device)
+                alive = torch.ones(worlds, dtype=torch.bool, device=device)
                 tracked = returns.clone()
                 velocity_tracked = returns.clone()
                 head_tracked = returns.clone()
@@ -99,12 +174,14 @@ def score(protocol, checkpoint):
                 head_squared_error = returns.clone()
                 first_episode_samples = returns.clone()
                 if walking:
+                    diagnostics.begin(env)
                     robot = env.scene[env_config.commands["twist"].entity_name]
                     neck, names = robot.find_joints_by_actuator_names(NECK_NAMES)
                     if tuple(names) != NECK_NAMES:
                         raise RuntimeError(f"Unexpected head joint order {names}")
                 for _ in range(steps):
                     if walking:
+                        diagnostics.observe_command(env)
                         head_command = env.command_manager.get_command("head_pose").clone()
                     observed, rewards, dones, _ = wrapped.step(policy(observed))
                     returns += rewards
@@ -133,6 +210,7 @@ def score(protocol, checkpoint):
                 if walking:
                     count = float(first_episode_samples.sum())
                     measurement.update(
+                        **diagnostics.report(env, alive, walking["forward_mps"]),
                         score=float(tracked.sum()) / (steps * worlds),
                         velocity_tracking_fraction=float(velocity_tracked.sum()) / (steps * worlds),
                         head_tracking_fraction=float(head_tracked.sum()) / (steps * worlds),
@@ -161,6 +239,8 @@ def main():
     args = parser.parse_args()
     if args.steps < 1 or args.worlds < 1 or args.curriculum_step < 0:
         parser.error("worlds and steps must be positive and curriculum step nonnegative")
+    if min(args.seeds) < 0 or len(set(args.seeds)) != len(args.seeds):
+        parser.error("evaluation seeds must be distinct and nonnegative")
     work = args.task_dir.resolve()
     run = json.loads((work / "metrics.json").read_text())
     manifest = json.loads((work.parent / "manifest.json").read_text())

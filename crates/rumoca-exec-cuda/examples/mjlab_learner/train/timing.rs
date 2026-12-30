@@ -5,7 +5,7 @@
 //! optimizer state across all updates within each measured sample.
 
 use super::{
-    super::{Pass, sampling::Sampler, verify::Checks},
+    super::{INPUTS, Pass, sampling::Sampler, verify::Checks},
     ACTIONS, Batch, Blas, Bridge, Buffer, CUmodule, CUstream, CudaGraph, CudaGraphSection, EPOCHS,
     Environment, Inputs, MINIBATCHES, Network, Operators, Result, Reverse, Rollout, STEPS,
     batch_graph,
@@ -50,22 +50,28 @@ impl Metrics {
     }
 }
 
-struct Model<'d> {
+pub(super) struct Model<'d> {
     inference: CudaGraph<'d>,
-    pass: Pass<'d>,
-    training: Network<'d>,
+    pub(super) pass: Pass<'d>,
+    pub(super) training: Network<'d>,
 }
 
 impl<'d> Model<'d> {
-    fn new(
+    pub(super) fn new(
         ops: &Operators<'d>,
         blas: &Blas<'_>,
         rev: &Reverse,
         rollout: &Rollout<'_>,
         outputs: u32,
     ) -> Result<Self> {
-        let pass = Pass::new(ops.driver, rollout.worlds, outputs)?;
-        let scale = (outputs == ACTIONS)
+        let mut widths = INPUTS;
+        widths[0] = if outputs == 1 {
+            rollout.layout.critic
+        } else {
+            rollout.layout.actor
+        };
+        let pass = Pass::with_inputs(ops.driver, rollout.worlds, widths, outputs)?;
+        let scale = (outputs == rollout.layout.actions)
             .then(|| Buffer::matrix(ops.driver, 1, outputs))
             .transpose()?;
         // Both views share parameters and normalization state. The activations
@@ -87,6 +93,10 @@ impl<'d> Model<'d> {
 
     fn predict(&self, rollout: &Rollout<'_>, step: usize) -> Result<()> {
         rollout.feed(&self.pass, step)?;
+        self.infer(rollout, step)
+    }
+
+    pub(super) fn infer(&self, rollout: &Rollout<'_>, step: usize) -> Result<()> {
         // These graphs only reference this model, the operator modules and
         // the common workspace, which are all live on the same stream.
         unsafe {
@@ -183,7 +193,6 @@ impl Update<'_, '_> {
     fn record_live(&self, root: &Path, count: u32, losses: [f64; 3]) -> Result<()> {
         self.check_steps(count)?;
         let dir = root.join(format!("update-{count:03}"));
-        fs::create_dir(&dir)?;
         self.rollout.record_live(root, &dir)?;
         for (name, model) in [("actor", &self.actor), ("critic", &self.critic)] {
             let path = dir.join(name);
@@ -329,6 +338,10 @@ impl Timing {
             if let Some(dir) = &expected {
                 update.bridge.check_rollout(dir)?;
             }
+            if warmup && let Some(root) = &self.record_live {
+                // A live physics trace can write tick frames before the PPO update.
+                fs::create_dir(root.join(format!("update-{:03}", i + 1)))?;
+            }
             sampler.fill(&update.rollout, i)?;
             update.execute(Some(&mut metrics))?;
             if warmup {
@@ -380,14 +393,14 @@ impl Timing {
         )?;
         let bridge = Bridge::start(task, driver, grad, &rollout)?;
         let rev = Reverse::new(driver, grad)?;
-        let batch = Batch::new(driver, grad, sched, rollout.rows)?;
+        let batch = Batch::new(driver, grad, sched, rollout.rows, ACTIONS)?;
         let actor = Model::new(ops, blas, &rev, &rollout, ACTIONS)?;
         let critic = Model::new(ops, blas, &rev, &rollout, 1)?;
         let minibatch = batch_graph(
-            ops,
+            [ops; 2],
             blas,
             &rev,
-            &rollout,
+            &rollout.source(),
             &batch,
             &actor.training,
             &critic.training,

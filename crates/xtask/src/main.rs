@@ -12,6 +12,7 @@ mod coverage_run_cmd;
 mod crate_dag_cmd;
 mod docs_cmd;
 mod http_fetch;
+mod lab_training;
 mod library_compile_times;
 mod licenses_cmd;
 mod lsp_benchmark_cmd;
@@ -33,6 +34,7 @@ mod vscode_cmd;
 mod vscode_python_env;
 mod wasm_smoke;
 mod wasm_tooling;
+mod web_cmd;
 
 use anyhow::{Context, Result, bail, ensure};
 use clap::{Args, CommandFactory, Parser, Subcommand, ValueEnum};
@@ -55,7 +57,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use verify_cmd::VerifyArgs;
 
-use xtask::web_assets;
+use web_cmd::WebArgs;
 
 #[derive(Debug, Parser)]
 #[command(name = "xtask")]
@@ -179,18 +181,6 @@ enum VscodeCommand {
     Test,
     /// Watch Rust/TypeScript and launch the Extension Development Host
     Edit(VscodeHostArgs),
-}
-
-#[derive(Debug, Args, Clone)]
-struct WebArgs {
-    #[command(subcommand)]
-    command: WebCommand,
-}
-
-#[derive(Debug, Subcommand, Clone)]
-enum WebCommand {
-    /// Install npm dependencies if needed and rebuild packages/rumoca-web/vendor
-    Build,
 }
 
 #[derive(Debug, Args, Clone)]
@@ -477,7 +467,7 @@ fn main() -> Result<()> {
         Commands::Compute(args) => benchmark_cmd::compute::run(&repo_root(), &args),
         Commands::Verify(args) => verify_cmd::run(args, &repo_root()),
         Commands::Vscode(args) => cmd_vscode(args),
-        Commands::Web(args) => cmd_web(args),
+        Commands::Web(args) => web_cmd::run(args),
         Commands::Playground(args) => cmd_playground(args),
         Commands::Python(args) => cmd_python(args),
         Commands::Coverage(args) => cmd_coverage(args),
@@ -497,16 +487,6 @@ fn cmd_vscode(args: VscodeArgs) -> Result<()> {
         VscodeCommand::InstallCheck(args) => vscode_cmd::install_check_vscode_ext(args),
         VscodeCommand::Test => vscode_cmd::run_vscode_ci(&repo_root()),
         VscodeCommand::Edit(args) => vscode_cmd::vscode_dev(args),
-    }
-}
-
-fn cmd_web(args: WebArgs) -> Result<()> {
-    match args.command {
-        WebCommand::Build => {
-            let vendor_dir = web_assets::build_web_vendor_assets(&repo_root())?;
-            println!("Built web vendor assets: {}", vendor_dir.display());
-            Ok(())
-        }
     }
 }
 

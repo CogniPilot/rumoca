@@ -12,12 +12,12 @@ __device__ void restart(World& lane) {
     lane.age = 0;
 }
 
-__device__ void prepare(Context c, Frame f, int i) {
+template <bool fused = false> __device__ void prepare(Context c, Frame f, int i) {
     const int t = f.step.index, idx = t * f.worlds + i;
     auto& m = *c.model;
     auto& r = c.tape[idx];
     auto& lane = c.pool[i];
-    if (!t) {
+    if (!t && leader()) {
         lane.window[0] = lane.window[2] = 0;
         lane.window[1] = 1;
         if (!f.update) {
@@ -26,14 +26,16 @@ __device__ void prepare(Context c, Frame f, int i) {
         }
     }
     Input& x = c.x[i];
-    x = {};
-    x.command[0] = 0.25f;
-    x.x = r.before = lane.state;
-    Network op;
-    op.OBSERVE(r.obs, x.x.q, x.x.v, x.command, x.x.previous);
-    Work row;
-    op.apply(m, m.actor, r.obs, false, row, r.policy);
-    for (int j = 0; j < nu; ++j) {
+    Network<fused> op;
+    if (leader()) {
+        x = {};
+        x.command[0] = 0.25f;
+        x.x = r.before = lane.state;
+        op.OBSERVE(r.obs, x.x.q, x.x.v, x.command, x.x.previous);
+    }
+    join();
+    op.apply(m, m.actor, r.obs, false, op.tile().row, r.policy);
+    for (int j = laneIndex(); j < nu; j += workers) {
         float noise;
         if (f.replay)
             noise = c.io[modelWords + f.worlds + idx * nu + j];
@@ -46,7 +48,7 @@ __device__ void prepare(Context c, Frame f, int i) {
     check(m, op.status);
 }
 
-__device__ void closeStep(Context c, Frame f, int i) {
+template <bool fused = false> __device__ void closeStep(Context c, Frame f, int i) {
     auto& m = *c.model;
     const auto& out = c.y[i];
     if (out.status != 0)
@@ -54,15 +56,20 @@ __device__ void closeStep(Context c, Frame f, int i) {
     auto& lane = c.pool[i];
     const int t = f.step.index;
     auto& r = c.tape[t * f.worlds + i];
-    lane.state = r.after = out.next.next;
-    r.reward = out.next.score[0];
-    r.fall = out.next.score[1] != 0;
+    Network<fused> op;
+    if (leader()) {
+        lane.state = r.after = out.next.next;
+        r.reward = out.next.score[0];
+        r.fall = out.next.score[1] != 0;
+        op.OBSERVE(r.post, lane.state.q, lane.state.v, c.x[i].command, lane.state.previous);
+    }
+    join();
+    op.apply(m, m.critic, r.post, false, op.tile().row, &r.nextValue);
+    check(m, op.status);
+    if (!leader())
+        return;
     const bool timeout = ++lane.age >= 250;
     r.done = r.fall || timeout;
-    Network op;
-    op.OBSERVE(r.post, lane.state.q, lane.state.v, c.x[i].command, lane.state.previous);
-    Work row;
-    op.apply(m, m.critic, r.post, false, row, &r.nextValue);
     const float controls[] = {lane.window[0], lane.window[1], lane.window[2], r.reward,
                               r.nextValue,    float(r.fall),  float(timeout), float(t + 1 == horizon)};
     float y[5];
@@ -78,18 +85,22 @@ __device__ void closeStep(Context c, Frame f, int i) {
     check(m, op.status);
 }
 
-__device__ void loadStep(Context c, Frame f, int i) {
+template <bool fused = false> __device__ void loadStep(Context c, Frame f, int i) {
     auto& m = *c.model;
     const int t = f.step.index;
     auto& r = c.tape[t * f.worlds + i];
     auto& lane = c.pool[i];
     // The pre-reset state is needed only by the critic at a timeout or
     // live horizon end. It is captured before the reset.
-    if (r.done || t + 1 == horizon)
+    if (leader() && (r.done || t + 1 == horizon))
         lane.load = {};
-    Network op;
+    join();
+    Network<fused> op;
     if (r.valueSeed != 0)
         op.observation(m, m.critic, r.post, r.after, &r.valueSeed, lane.load);
+    check(m, op.status);
+    if (!leader())
+        return;
     Input& x = c.x[i];
     x.x = r.before;
     for (int j = 0; j < nu; ++j)
@@ -103,22 +114,25 @@ __device__ void loadStep(Context c, Frame f, int i) {
     check(m, op.status);
 }
 
-__device__ void pullStep(Context c, Frame f, int i) {
+template <bool fused = false> __device__ void pullStep(Context c, Frame f, int i) {
     auto& m = *c.model;
     const auto& out = c.y[i];
     if (out.status != 0)
         reject(m, int(out.status));
     auto& lane = c.pool[i];
     auto& r = c.tape[f.step.index * f.worlds + i];
-    lane.load = out.bar.state;
-    r.norm = 0;
-    for (int j = 0; j < nu; ++j) {
-        const float g = out.bar.raw[j];
-        r.gradient[j] = g;
-        r.norm += g * g;
+    if (leader()) {
+        lane.load = out.bar.state;
+        r.norm = 0;
+        for (int j = 0; j < nu; ++j) {
+            const float g = out.bar.raw[j];
+            r.gradient[j] = g;
+            r.norm += g * g;
+        }
+        r.norm = sqrtf(r.norm);
     }
-    r.norm = sqrtf(r.norm);
-    Network op;
+    join();
+    Network<fused> op;
     op.observation(m, m.actor, r.obs, r.before, r.gradient, lane.load);
     if (!isfinite(r.norm))
         op.status = 304;

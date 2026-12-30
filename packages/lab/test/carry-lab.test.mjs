@@ -4,12 +4,13 @@
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {readFile,mkdtemp,rm,writeFile} from 'node:fs/promises';
+import {mkdir,readFile,mkdtemp,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {Support,Listen} from '../viewer/generated/moving-materials.mjs';
 import {decode,playback,audioFrames} from '../viewer/carry/playback.mjs';
-import {history,series} from '../viewer/carry/reward.mjs';
+import {history,series} from '../viewer/training/reward.mjs';
+import {Carry} from '../carry-lab/service.mjs';
 import {Session,best,throughput} from '../carry-lab/session.mjs';
 
 function recording(n,frames){
@@ -31,6 +32,13 @@ test('pause the complete take at the last pose and never tween across a recorded
   assert.notEqual(replay.sample(0,2.7).region,replay.sample(0,3).region);
   assert.throws(()=>decode(bytes.slice(0,-1)),/Invalid/);
   assert.equal(playback(decode(recording(2,5))).advance(4,2),1);
+});
+
+test('the viewer accepts the full four-frame pose budget for 8192 worlds',()=>{
+  const data=decode(recording(8192,4));
+  assert.equal(data.n,8192);
+  assert.equal(data.span.length,8192*4);
+  assert.throws(()=>decode(recording(8193,1)),/Invalid/);
 });
 
 function take(full){
@@ -115,4 +123,37 @@ test('Lab publishes recorded sample duration and counts without starting trainin
   assert.match(session.status(),/^idle\t16\t600\t1/);
   assert.match(session.status(),/reward\t1\t0.05\t3.5\n$/);
   assert.equal(session.action('go'),false);
+});
+
+test('carry advertises the installed robot and yields training to another live task',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'rumoca-carry-'));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  await mkdir(join(dir,'carry'));
+  for(const file of ['gui-actions.mjs','agibot-visor.mjs','carry/replay-audio.mjs'])
+    await writeFile(join(dir,file),'');
+  const opts={views:dir,output:dir,task:dir,repo:dir};
+  const g1=new Carry({...opts,robot:'g1',attach:dir,pid:process.pid,worlds:8});
+  assert.equal(g1.info().model,'RumPakStd.Entities.UnitreeG1.Plant');
+  assert.equal(g1.busy(),true);
+  assert.equal(g1.stop(),false);
+  const a3=new Carry({...opts,robot:'agibot'});
+  assert.equal(a3.info().id,'carry');
+  assert.equal(a3.info().model,'RumPakStd.Entities.AgibotA3Ultra.Plant');
+  assert.equal(a3.files.get('/training/robot.glb'),join(dir,'robot.glb'));
+  assert.equal(a3.files.get('/training/replay-audio.mjs'),join(dir,'carry/replay-audio.mjs'));
+  for(const file of ['','style.css','start.mjs','reward.mjs'])
+    assert.equal(a3.files.has('/training/'+file),false);
+  assert.equal(a3.busy(),false);
+  const res={writeHead(code){this.code=code;},end(body){this.body=body;}};
+  const api=path=>new URL('http://localhost/api/training/carry/'+path);
+  a3.action=()=>assert.fail('must not launch a second trainer');
+  for(const command of ['size','go','watch']){
+    await a3.request({method:'POST'},res,api(command),true);
+    assert.equal(res.code,409);
+  }
+  await a3.request({method:'GET'},res,api('status'),true);
+  assert.equal(res.code,200);
+  assert.equal(res.body,a3.status());
+  await a3.request({method:'GET'},res,api('poses'),false);
+  assert.equal(res.code,404);
 });

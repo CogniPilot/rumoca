@@ -20,13 +20,13 @@ pub(crate) const STATE: usize = SEED + V;
 // Input order is state, raw action, command, next cotangent, obs cotangent, reward cotangent.
 pub(crate) const COMMAND: usize = STATE + JOINTS;
 pub(crate) const LOAD: usize = COMMAND + 3;
-const INPUT: usize = LOAD + SEED + OBS + 1;
+pub(super) const INPUT: usize = LOAD + SEED + OBS + 1;
 // Output is next state, obs, reward, fall flag, action, ctrl, state and raw gradients, status.
 pub(crate) const SCORE: usize = STATE + OBS;
 pub(crate) const ACTION: usize = SCORE + 2;
 pub(crate) const BAR: usize = ACTION + 2 * JOINTS;
 pub(crate) const RAW_BAR: usize = BAR + SEED;
-const OUTPUT: usize = RAW_BAR + JOINTS + 1;
+pub(super) const OUTPUT: usize = RAW_BAR + JOINTS + 1;
 pub(crate) type Input = [f32; INPUT];
 pub(crate) type Output = [f32; OUTPUT];
 pub(crate) type State = [f32; STATE];
@@ -88,7 +88,7 @@ impl Gpu {
     }
 }
 
-fn enqueue_walk(
+pub(super) fn enqueue_walk(
     driver: &CudaDriver,
     function: CUfunction,
     mut mode: i32,

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Multicontact feature selection, polygon clipping, and contact publication
 // adapted from MuJoCo Warp 4.1.0, collision_gjk.py and collision_convex.py,
-// with optional edge matching and clipping from MuJoCo Warp 4.2.0, collision_gjk.py.
+// with the two-triangle area order of MuJoCo Warp 3.8.1 and optional edge
+// matching and clipping from MuJoCo Warp 4.2.0, collision_gjk.py.
 // Copyright 2025 The Newton Developers.
 // Copyright 2026 CogniPilot Foundation.
 model Agibot089ConvexManifold "Up to four ordered contacts per implicit convex pair"
@@ -31,15 +32,15 @@ model Agibot089ConvexManifold "Up to four ordered contacts per implicit convex p
   end feature;
 
   function intersect
-    input Integer first[degree+1], second[degree+1];
-    output Integer common[degree+1] "Count and first two matches in traversal order";
+    input Integer first[:], second[size(first,1)];
+    output Integer common[size(first,1)] "Count and first two matches in traversal order";
   algorithm
-    common := fill(0,degree+1);
-    for i in 1:degree loop
+    common := fill(0,size(first,1));
+    for i in 1:size(first,1)-1 loop
       if i > first[1] or common[1] == 2 then
         break;
       end if;
-      for j in 1:degree loop
+      for j in 1:size(first,1)-1 loop
         if j > second[1] or common[1] == 2 then
           break;
         end if;
@@ -51,29 +52,73 @@ model Agibot089ConvexManifold "Up to four ordered contacts per implicit convex p
     end for;
   end intersect;
 
+  function featureWord "Count (slot 1) or a zero-based ID in source order"
+    input Integer table[:,:], id, slot;
+    output Integer value;
+  protected
+    Integer first, next, cursor, width;
+  algorithm
+    // Dense tables have shape [rows,width]. CSR tables use [width,blocks]
+    // with blocks > width. Both layouts decode to width words per row.
+    if size(table,1) >= size(table,2) then
+      value := table[id+1,slot];
+    else
+      // The one-based offsets and zero-based IDs occupy one contiguous array.
+      width := size(table,2);
+      first := table[1+div(id,width),1+mod(id,width)];
+      next := table[1+div(id+1,width),1+mod(id+1,width)];
+      assert(first >= 1 and next >= first and next-first < size(table,1) and
+        next-1 <= size(table,1)*width and slot <= next-first+1, "Invalid compressed feature row");
+      if slot == 1 then
+        value := next-first;
+      else
+        cursor := first+slot-3;
+        value := table[1+div(cursor,width),1+mod(cursor,width)];
+      end if;
+    end if;
+  end featureWord;
+
+  function featureRow
+    input Integer table[:,:], id;
+    output Integer values[min(size(table,1),size(table,2))];
+  algorithm
+    if size(table,1) >= size(table,2) then
+      values := table[id+1,1:min(size(table,1),size(table,2))];
+    else
+      values := fill(0,size(values,1));
+      values[1] := featureWord(table,id,1);
+      for i in 1:size(values,1)-1 loop
+        if i > values[1] then
+          break;
+        end if;
+        values[i+1] := featureWord(table,id,i+1);
+      end for;
+    end if;
+  end featureRow;
+
   function normals
     input Integer kind, ids[4];
-    input Real rotation[3,3], direction[3], normal[polygons,3];
-    input Integer incidence[maxVertices,degree+1];
-    output Real result[degree+1,4] "Normal and polygon index per row, count in last row";
+    input Real rotation[3,3], direction[3], normal[:,3];
+    input Integer incidence[:,:];
+    output Real result[min(size(incidence,1),size(incidence,2)),4] "Normal and polygon index per row, count in last row";
   protected
-    Integer selected[degree+1], k, n, dim;
+    Integer selected[size(result,1)], k, n, dim;
     Real signs[3], local[3], fallback[4];
   algorithm
-    result := zeros(degree+1,4);
+    result := zeros(size(result,1),4);
     dim := ids[1];
     n := 0;
     if kind == 7 then
-      selected := incidence[ids[2]+1,:];
+      selected := featureRow(incidence,ids[2]);
       if dim >= 2 then
-        selected := intersect(selected,incidence[ids[3]+1,:]);
+        selected := intersect(selected,featureRow(incidence,ids[3]));
       end if;
       if dim == 3 and selected[1] > 0 then
-        selected := intersect(selected,incidence[ids[4]+1,:]);
+        selected := intersect(selected,featureRow(incidence,ids[4]));
         selected[1] := min(selected[1],1);
       end if;
       n := selected[1];
-      for i in 1:degree loop
+      for i in 1:size(result,1)-1 loop
         if i > n then
           break;
         end if;
@@ -98,7 +143,7 @@ model Agibot089ConvexManifold "Up to four ordered contacts per implicit convex p
         result[1,:] := fallback;
       end if;
     end if;
-    result[degree+1,1] := n;
+    result[size(result,1),1] := n;
   end normals;
 
   function alignedFaces
@@ -131,15 +176,18 @@ model Agibot089ConvexManifold "Up to four ordered contacts per implicit convex p
   end alignedFaces;
 
   function previousVertex
-    input Integer polygon[corners+1], id;
+    input Integer polygon[:,:], face, id;
     output Integer vertex;
+  protected
+    Integer count;
   algorithm
+    count := featureWord(polygon,face,1);
     vertex := id;
-    for i in 1:corners loop
-      if i > polygon[1] then
+    for i in 1:min(size(polygon,1),size(polygon,2))-1 loop
+      if i > count then
         break;
-      elseif polygon[i+1] == id then
-        vertex := polygon[if i == 1 then polygon[1]+1 else i];
+      elseif featureWord(polygon,face,i+1) == id then
+        vertex := featureWord(polygon,face,if i == 1 then count+1 else i);
         break;
       end if;
     end for;
@@ -166,22 +214,22 @@ model Agibot089ConvexManifold "Up to four ordered contacts per implicit convex p
 
   function edges
     input Integer kind, ids[4];
-    input Real rotation[3,3], position[3], extent[3], witness[3], vertices[maxVertices,3];
-    input Integer incidence[maxVertices,degree+1], polygon[polygons,corners+1];
+    input Real rotation[3,3], position[3], extent[3], witness[3], vertices[:,3];
+    input Integer incidence[:,:], polygon[:,:];
     input Boolean boxPair;
-    output Real candidates[degree+1,6] "Direction and endpoint. Last row holds anchor and count";
+    output Real candidates[min(size(incidence,1),size(incidence,2)),6] "Direction and endpoint. Last row holds anchor and count";
   protected
     constant Integer bit[3] = {1,2,4};
     Real endpoints[2,3], anchor[3], endpoint[3];
     Integer n, id, index;
   algorithm
-    candidates := zeros(degree+1,6);
+    candidates := zeros(size(candidates,1),6);
     if kind == 3 then
       endpoints := C.manifoldCapsuleEdge(rotation[:,3],position,witness,extent[2]);
       candidates[1,1:3] := rotation[:,3];
       candidates[1,4:6] := endpoints[2,:];
-      candidates[degree+1,1:3] := endpoints[1,:];
-      candidates[degree+1,4] := 1;
+      candidates[size(candidates,1),1:3] := endpoints[1,:];
+      candidates[size(candidates,1),4] := 1;
       return;
     end if;
     id := ids[2];
@@ -190,12 +238,12 @@ model Agibot089ConvexManifold "Up to four ordered contacts per implicit convex p
       n := 3;
     else
       anchor := C.manifoldFaceVertex(rotation,vertices[id+1,:],position,false);
-      n := incidence[id+1,1];
+      n := featureWord(incidence,id,1);
     end if;
     if ids[1] == 2 then
       n := 1;
     end if;
-    for i in 1:degree loop
+    for i in 1:size(candidates,1)-1 loop
       if i > n then
         break;
       end if;
@@ -207,15 +255,15 @@ model Agibot089ConvexManifold "Up to four ordered contacts per implicit convex p
         endpoint := boxCorner(rotation,extent,position,index,if ids[1] == 1 then i+2 else 2,boxPair);
       else
         if ids[1] == 1 then
-          index := previousVertex(polygon[incidence[id+1,i+1]+1,:],id);
+          index := previousVertex(polygon,featureWord(incidence,id,i+1),id);
         end if;
         endpoint := C.manifoldFaceVertex(rotation,vertices[index+1,:],position,false);
       end if;
       candidates[i,1:3] := C.manifoldUnitDirection(endpoint-anchor,false);
       candidates[i,4:6] := endpoint;
     end for;
-    candidates[degree+1,1:3] := anchor;
-    candidates[degree+1,4] := n;
+    candidates[size(candidates,1),1:3] := anchor;
+    candidates[size(candidates,1),4] := n;
   end edges;
 
   function alignedEdge
@@ -253,33 +301,34 @@ model Agibot089ConvexManifold "Up to four ordered contacts per implicit convex p
 
   function recoverFace
     input Integer kind, faceId;
-    input Real rotation[3,3], position[3], extent[3], vertices[maxVertices,3];
-    input Integer polygon[polygons,corners+1];
+    input Real rotation[3,3], position[3], extent[3], vertices[:,3];
+    input Integer polygon[:,:];
     input Boolean boxPair;
-    output Real result[corners+1,3];
+    output Real result[min(size(polygon,1),size(polygon,2)),3];
   protected
     Integer count, vertex;
   algorithm
-    result := zeros(corners+1,3);
+    result := zeros(size(result,1),3);
     if kind == 6 then
       result[1:4,:] := C.manifoldBoxFace(rotation,position,extent,faceId,boxPair);
-      result[corners+1,1] := 4;
+      result[size(result,1),1] := 4;
     else
-      count := polygon[faceId+1,1];
-      for i in 1:corners loop
+      count := featureWord(polygon,faceId,1);
+      for i in 1:size(result,1)-1 loop
         if i > count then
           break;
         end if;
-        vertex := polygon[faceId+1,2+count-i];
+        vertex := featureWord(polygon,faceId,2+count-i);
         result[i,:] := C.manifoldFaceVertex(rotation,vertices[vertex+1,:],position,false);
       end for;
-      result[corners+1,1] := count;
+      result[size(result,1),1] := count;
     end if;
   end recoverFace;
 
   function reduceQuad
-    input Real polygon[clipLimit,3];
+    input Real polygon[:,3];
     input Integer n;
+    input Boolean twoTriangles = false;
     output Integer result[4];
   protected
     Integer b,c,d,j;
@@ -289,23 +338,23 @@ model Agibot089ConvexManifold "Up to four ordered contacts per implicit convex p
     c := 3;
     d := 4;
     result := {1,b,c,d};
-    best := C.clipQuadArea(polygon[1,:],polygon[b,:],polygon[c,:],polygon[d,:]);
-    for a in 1:clipLimit loop
+    best := C.clipQuadArea(polygon[1,:],polygon[b,:],polygon[c,:],polygon[d,:],twoTriangles);
+    for a in 1:size(polygon,1) loop
       if a > n then
         break;
       end if;
-      for nextD in 1:clipLimit loop
+      for nextD in 1:size(polygon,1) loop
         j := if d == n then 1 else d+1;
-        area := C.clipQuadArea(polygon[a,:],polygon[b,:],polygon[c,:],polygon[j,:]);
+        area := C.clipQuadArea(polygon[a,:],polygon[b,:],polygon[c,:],polygon[j,:],twoTriangles);
         if area <= best then
           break;
         end if;
         d := j;
         best := area;
         result := {a,b,c,d};
-        for middle in 1:clipLimit loop
+        for middle in 1:size(polygon,1) loop
           j := if c == n then 1 else c+1;
-          area := C.clipQuadArea(polygon[a,:],polygon[b,:],polygon[j,:],polygon[d,:]);
+          area := C.clipQuadArea(polygon[a,:],polygon[b,:],polygon[j,:],polygon[d,:],twoTriangles);
           if area <= best then
             break;
           end if;
@@ -313,9 +362,9 @@ model Agibot089ConvexManifold "Up to four ordered contacts per implicit convex p
           best := area;
           result := {a,b,c,d};
         end for;
-        for nextB in 1:clipLimit loop
+        for nextB in 1:size(polygon,1) loop
           j := if b == n then 1 else b+1;
-          area := C.clipQuadArea(polygon[a,:],polygon[j,:],polygon[c,:],polygon[d,:]);
+          area := C.clipQuadArea(polygon[a,:],polygon[j,:],polygon[c,:],polygon[d,:],twoTriangles);
           if area <= best then
             break;
           end if;

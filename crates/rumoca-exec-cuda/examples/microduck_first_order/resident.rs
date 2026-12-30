@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CogniPilot Foundation.
 
-//! Execute a checked program with identical stage boundaries on host and
-//! device. Only the initial buffers, progress scalars and export cross PCIe.
+//! Check the host plan against the deployment before launching it. A headless
+//! GPU batch can run each independent trajectory in one warp. Recording keeps
+//! per-decision boundaries for preview frames.
 #![allow(unsafe_code)]
 
 use crate::{
     Result, Run,
+    preview::Preview,
     runtime::{self, Device, Input, JOINTS, OBS, Output},
 };
 use libloading::Library;
@@ -25,9 +27,23 @@ pub(super) const MODEL: usize = size(JOINTS) + size(1) + 2 * OBS + 1;
 const FIELDS: usize = 18;
 const MAX_STEPS: usize = 128;
 const INIT: i32 = 0;
+const PREPARE: i32 = 1;
+const CLOSE: i32 = 4;
+const LOAD: i32 = 5;
+const FOLD: i32 = 6;
+const SCALE: i32 = 7;
+const WINDOW: i32 = 17;
+const WINDOW_STEPS: usize = 6 * HORIZON;
+const WINDOW_LAYOUT: i32 = 3;
 const TRACE_OUTPUT: i32 = 16;
 
-#[derive(Copy, Clone, Default)]
+pub(super) enum Training {
+    Standard,
+    Replay,
+    Record,
+}
+
+#[derive(Copy, Clone, Default, Eq, PartialEq)]
 #[repr(C)]
 struct Step {
     op: i32,
@@ -88,6 +104,60 @@ fn check_history(schedule: &[Step], worlds: i32) -> Result<()> {
     Ok(())
 }
 
+// Only the consecutive forward and reverse sweeps are world-local.
+// Keep sampling, reductions and optimizer calls in the host's exact order.
+fn collapse_window(schedule: &mut Vec<Step>, worlds: i32) -> Result<()> {
+    let lanes = worlds
+        .checked_mul(runtime::WARP as i32)
+        .ok_or("lane overflow")?;
+    let init = Step {
+        op: INIT,
+        index: 0,
+        lanes: size(JOINTS) as i32,
+    };
+    let scale = Step {
+        op: SCALE,
+        index: 0,
+        lanes: runtime::WARP as i32,
+    };
+    if worlds < 1
+        || schedule.first() != Some(&init)
+        || schedule.get(WINDOW_STEPS + 1) != Some(&scale)
+        || schedule[WINDOW_STEPS + 1..].iter().any(|s| s.op <= FOLD)
+    {
+        return Err("invalid fused trajectory".into());
+    }
+    let (steps, _) = schedule[1..=WINDOW_STEPS].as_chunks::<3>();
+    for (i, group) in steps.iter().enumerate() {
+        let (before, solve, after, index) = if i < HORIZON {
+            (PREPARE, runtime::Mode::Forward, CLOSE, i)
+        } else {
+            (LOAD, runtime::Mode::Pullback, FOLD, 2 * HORIZON - i - 1)
+        };
+        let step = |op, lanes| Step {
+            op,
+            index: index as i32,
+            lanes,
+        };
+        if *group
+            != [
+                step(before, lanes),
+                step(solve as i32, worlds),
+                step(after, lanes),
+            ]
+        {
+            return Err("unexpected world-local launch".into());
+        }
+    }
+    let fused = Step {
+        op: WINDOW,
+        index: 0,
+        lanes: worlds,
+    };
+    schedule.splice(1..=WINDOW_STEPS, [fused]);
+    Ok(())
+}
+
 impl Plan {
     fn new(bundle: &Path, worlds: usize, steps: usize, seed: u32, replay: bool) -> Result<Self> {
         let worlds = i32::try_from(worlds)?;
@@ -118,7 +188,7 @@ impl Plan {
         if count == 0
             || count > MAX_STEPS
             || info.iter().any(|&x| x <= 0)
-            || info[0] != 2
+            || !matches!(info[0], 2 | WINDOW_LAYOUT)
             || info[16] != count as i32
             || info[17] != runtime::WARP as i32
             || info[1] != size_of::<Context>() as i32
@@ -182,6 +252,7 @@ impl Plan {
 struct DeviceProgram {
     driver: CudaDriver,
     walk: CUfunction,
+    window: Option<CUfunction>,
     stage: CUfunction,
     context: Context,
 }
@@ -217,9 +288,13 @@ impl DeviceProgram {
         driver.copy_h2d(context[6], io)?;
         let walk = driver.get_function(module, "train_step")?;
         let stage = driver.get_function(module, "train_stage")?;
+        let window = (plan.info[0] == WINDOW_LAYOUT)
+            .then(|| driver.get_function(module, "train_window"))
+            .transpose()?;
         Ok(Self {
             driver,
             walk,
+            window,
             stage,
             context,
         })
@@ -232,18 +307,24 @@ impl DeviceProgram {
             context.as_mut_ptr().cast(),
             ptr::from_mut(&mut frame).cast(),
         ];
-        let (kernel, grid, block, label) =
-            if s.op == runtime::Mode::Forward as i32 || s.op == runtime::Mode::Pullback as i32 {
-                (self.walk, frame.worlds as u32, runtime::WARP, "train_step")
-            } else {
-                let block = if s.lanes == 1 { 1 } else { 64 };
-                (
-                    self.stage,
-                    (s.lanes as u32).div_ceil(block),
-                    block,
-                    "train_stage",
-                )
-            };
+        let (kernel, grid, block, label) = if s.op == WINDOW {
+            (
+                self.window.ok_or("missing train_window")?,
+                frame.worlds as u32,
+                runtime::WARP,
+                "train_window",
+            )
+        } else if s.op == runtime::Mode::Forward as i32 || s.op == runtime::Mode::Pullback as i32 {
+            (self.walk, frame.worlds as u32, runtime::WARP, "train_step")
+        } else {
+            let block = if s.lanes == 1 { 1 } else { 64 };
+            (
+                self.stage,
+                (s.lanes as u32).div_ceil(block),
+                block,
+                "train_stage",
+            )
+        };
         // SAFETY: the matched module's exported ABI agrees on each extent
         // and the two by-value records. The driver owns all seven allocations.
         unsafe {
@@ -259,7 +340,7 @@ impl DeviceProgram {
         Ok(())
     }
 
-    fn update(&self, plan: &Plan, update: i32) -> Result<()> {
+    fn update(&self, plan: &Plan, update: i32, preview: &mut Option<Preview>) -> Result<()> {
         for &step in &plan.schedule {
             if (step.op == INIT && update != 0)
                 || (step.op == TRACE_OUTPUT && plan.frame.replay == 0)
@@ -271,6 +352,11 @@ impl DeviceProgram {
                 step,
                 ..plan.frame
             })?;
+            if step.op == CLOSE
+                && let Some(view) = preview
+            {
+                view.capture(&self.driver, self.context[1], step.index)?;
+            }
         }
 
         Ok(())
@@ -300,34 +386,55 @@ impl DeviceProgram {
         plan: &Plan,
         io: &mut [f32],
         setup: Instant,
+        mut preview: Option<Preview>,
         mut save: impl FnMut(usize, &[f32]) -> Result<()>,
     ) -> Result<Timing> {
         let setup_s = setup.elapsed().as_secs_f64();
         let started = Instant::now();
         let mut first_update_s = None;
         let mut first_mean_reward = None;
+        let mut warm_update_ns = Vec::new();
+        let mut previous = None;
         // The reference starts the clock before saving its initial actor.
         save(0, &io[..MODEL])?;
         for update in 0..plan.updates {
-            self.update(plan, update)?;
-            if update == 0 || (update + 1) % 10 == 0 || update + 1 == plan.updates {
+            self.update(plan, update, &mut preview)?;
+            let report = preview.is_some()
+                || update == 0
+                || (update + 1) % 10 == 0
+                || update + 1 == plan.updates;
+            if report {
                 self.progress(update, io)?;
+            }
+            if let Some(view) = &mut preview {
+                view.publish(started.elapsed().as_secs_f32(), io[1], io[2])?;
             }
             let done = update + 1;
             if done == plan.updates || done % 100 == 0 {
                 self.driver.copy_d2h(io, self.context[6])?;
                 save(done as usize, &io[REPORT..REPORT + MODEL])?;
             }
-            if update == 0 {
-                first_update_s = Some(started.elapsed().as_secs_f64());
+            // Observe only existing synchronized boundaries. A headless run
+            // reports the mean per update in each block between progress reads.
+            if !report || warm_update_ns.len() >= 64 {
+                continue;
+            }
+            let now = started.elapsed();
+            if let Some((last, end)) = previous {
+                let nanos = now.saturating_sub(end).as_nanos() / (done - last) as u128;
+                warm_update_ns.push(u64::try_from(nanos)?);
+            } else {
+                first_update_s = Some(now.as_secs_f64());
                 first_mean_reward = Some(io[1]);
             }
+            previous = Some((done, now));
         }
         Ok(Timing {
             setup_s,
             elapsed_s: started.elapsed().as_secs_f64(),
             first_update_s,
             first_mean_reward,
+            warm_update_ns,
         })
     }
 }
@@ -337,6 +444,7 @@ pub(super) struct Timing {
     pub elapsed_s: f64,
     pub first_update_s: Option<f64>,
     pub first_mean_reward: Option<f32>,
+    pub warm_update_ns: Vec<u64>,
 }
 
 pub(super) fn execute(
@@ -344,13 +452,14 @@ pub(super) fn execute(
     n: usize,
     updates: usize,
     seed: u32,
-    replay: bool,
+    mode: Training,
     io: &mut Vec<f32>,
     mut save: impl FnMut(usize, &[f32]) -> Result<()>,
 ) -> Result<Timing> {
+    let replay = matches!(mode, Training::Replay);
     let bundle = &run.bundle;
     let setup = Instant::now();
-    let plan = Plan::new(bundle, n, updates, seed, replay)?;
+    let mut plan = Plan::new(bundle, n, updates, seed, replay)?;
     let draws = if replay {
         n * HORIZON * (JOINTS + EPOCHS + 1)
     } else {
@@ -371,9 +480,18 @@ pub(super) fn execute(
                 elapsed_s,
                 first_update_s: None,
                 first_mean_reward: None,
+                warm_update_ns: Vec::new(),
             }
         }
-        Device::Cuda => DeviceProgram::new(bundle, &plan, io)?.run(&plan, io, setup, save)?,
+        Device::Cuda => {
+            let view = matches!(mode, Training::Record)
+                .then(|| Preview::new(&run.out, n, updates, plan.info[4]))
+                .transpose()?;
+            if view.is_none() && plan.info[0] == WINDOW_LAYOUT {
+                collapse_window(&mut plan.schedule, plan.frame.worlds)?;
+            }
+            DeviceProgram::new(bundle, &plan, io)?.run(&plan, io, setup, view, save)?
+        }
     };
     if io[0] != 0. || io[6] != updates as f32 || !io.iter().all(|v| v.is_finite()) {
         return Err("invalid learner report".into());
@@ -408,5 +526,76 @@ mod tests {
         assert!(check_history(&calls, 7).is_err());
         calls[HORIZON] = calls[HORIZON + 1];
         assert!(check_history(&calls, 7).is_err());
+    }
+
+    #[test]
+    fn fusion_requires_a_complete_uninterrupted_window() {
+        let worlds = 7;
+        let init = Step {
+            op: INIT,
+            index: 0,
+            lanes: size(JOINTS) as i32,
+        };
+        let mut calls = vec![init];
+        let lanes = worlds * runtime::WARP as i32;
+        let mut append = |[before, solve, after]: [i32; 3], index| {
+            calls.extend([
+                Step {
+                    op: before,
+                    index,
+                    lanes,
+                },
+                Step {
+                    op: solve,
+                    index,
+                    lanes: worlds,
+                },
+                Step {
+                    op: after,
+                    index,
+                    lanes,
+                },
+            ]);
+        };
+        for t in 0..HORIZON as i32 {
+            append([1, 2, 4], t);
+        }
+        for t in (0..HORIZON as i32).rev() {
+            append([5, 3, 6], t);
+        }
+        let cross_world = Step {
+            op: 7,
+            index: 0,
+            lanes: runtime::WARP as i32,
+        };
+        calls.push(cross_world);
+        for i in 0..calls.len() {
+            assert!(collapse_window(&mut calls[..i].to_vec(), worlds).is_err());
+            let mut broken = calls.clone();
+            broken[i].lanes += 1;
+            assert!(collapse_window(&mut broken, worlds).is_err());
+            broken[i] = calls[i];
+            broken[i].index += 1;
+            assert!(collapse_window(&mut broken, worlds).is_err());
+            broken[i] = calls[i];
+            broken.swap(i, (i + 1) % calls.len());
+            assert!(collapse_window(&mut broken, worlds).is_err());
+        }
+        calls.push(calls[1]);
+        assert!(collapse_window(&mut calls, worlds).is_err());
+        calls.pop();
+        collapse_window(&mut calls, worlds).unwrap();
+        assert!(
+            calls
+                == [
+                    init,
+                    Step {
+                        op: WINDOW,
+                        index: 0,
+                        lanes: worlds
+                    },
+                    cross_world
+                ]
+        );
     }
 }

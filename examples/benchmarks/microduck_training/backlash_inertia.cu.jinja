@@ -1,0 +1,217 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2025 The Newton Developers.
+// Copyright 2026 CogniPilot Foundation.
+// Level traversal adapted from MuJoCo Warp 3.8.1 smooth.py, _factor_i_sparse
+// and _solve_LD_sparse_fused. Each block keeps one world's scratch in shared
+// memory across the same barriers as the level launches in the reference.
+
+namespace inertia {
+
+struct Tree {
+    const int *nodes, *offsets;
+    unsigned levels;
+
+    __device__ const int* edge(unsigned level) const {
+        unsigned e = offsets[level] + threadIdx.x;
+        return e < unsigned(offsets[level+1]) ? nodes + 3*e : nullptr;
+    }
+};
+
+__device__ inline float ratio(int* status, float value, float pivot)
+{
+    float result = 0.0f;
+    if (!(pivot > 0.0f) || !isfinite(pivot)) {
+        atomicExch(status, 41);
+        return result;
+    }
+    walking::apply<RMC_LDL_RATIO,0,41>(status, &result, &value, &pivot);
+    if (!isfinite(result)) atomicExch(status, 41);
+    return result;
+}
+
+__device__ inline void scatter(int* status, float* target, float a, float b)
+{
+    const float terms[2] = {a, b};
+    float update = 0.0f;
+    walking::apply<RMC_LDL_CHANGE,0,42>(status, &update, terms);
+    atomicAdd(target, update);
+}
+
+template<bool upward>
+__device__ inline void sweep(int* status, Tree tree, const float* lower, float* x)
+{
+    for (unsigned pass = 0; pass < tree.levels; ++pass) {
+        const int* node = tree.edge(upward ? tree.levels-1-pass : pass);
+        if (node) {
+            const int dst = node[upward ? 0 : 1], src = node[upward ? 1 : 0];
+            scatter(status, x + dst, lower[node[2]], x[src]);
+        }
+        __syncthreads();
+    }
+}
+
+} // namespace inertia
+
+extern "C" __global__ __launch_bounds__(64)
+void BacklashFactor(const int* row, const int* count, const int* fromMass,
+                    const int* nodes, const int* offsets, const float* mass,
+                    float* lower, float* inverse, int* status,
+                    unsigned dofs, unsigned cells, unsigned levels)
+{
+    __shared__ float matrix[335];
+    const unsigned tid = threadIdx.x;
+    const size_t base = size_t(blockIdx.x) * cells;
+    const inertia::Tree tree = {nodes, offsets, levels};
+    for (unsigned j = tid; j < cells; j += blockDim.x)
+        matrix[j] = mass[base + fromMass[j]];
+    __syncthreads();
+    for (unsigned pass = 0; pass < levels; ++pass) {
+        const int* edge = tree.edge(levels-1-pass);
+        if (edge) {
+            // Within a level each source occurs once. An ancestor prefix
+            // includes the unscaled coefficient at its last position.
+            const int i = edge[0], k = edge[1], slot = edge[2];
+            const float multiplier = inertia::ratio(status, matrix[slot], matrix[row[k]+count[k]-1]);
+            for (int j = 0; j < count[i]; ++j)
+                inertia::scatter(status, matrix + row[i]+j, matrix[row[k]+j], multiplier);
+            matrix[slot] = multiplier;
+        }
+        __syncthreads();
+    }
+    for (unsigned j = tid; j < cells; j += blockDim.x) lower[base+j] = matrix[j];
+    if (tid < dofs)
+        inverse[size_t(blockIdx.x)*dofs+tid] = inertia::ratio(status, 1.0f, matrix[row[tid]+count[tid]-1]);
+}
+
+extern "C" __global__ __launch_bounds__(64)
+void BacklashSolve(const int* nodes, const int* offsets, const float* lower,
+                   const float* inverse, const float* force, float* solution,
+                   int* status, unsigned dofs, unsigned cells, unsigned levels)
+{
+    __shared__ float x[64];
+    const unsigned tid = threadIdx.x;
+    const size_t index = size_t(blockIdx.x)*dofs + tid;
+    const inertia::Tree tree = {nodes, offsets, levels};
+    lower += size_t(blockIdx.x)*cells;
+    if (tid < dofs) x[tid] = force[index];
+    __syncthreads();
+    inertia::sweep<true>(status, tree, lower, x);
+    if (tid < dofs) {
+        float value = x[tid];
+        walking::apply<RMC_LDL_SCALE,0,43>(status, x + tid, inverse + index, &value);
+    }
+    __syncthreads();
+    inertia::sweep<false>(status, tree, lower, x);
+    if (tid < dofs) {
+        if (!isfinite(x[tid])) atomicExch(status, 43);
+        solution[index] = x[tid];
+    }
+}
+
+// MuJoCo Warp 3.8.1 io.py, set_const_0. Assign one independent RHS to
+// each lane. A world shares the same factor for all rest-pose projections.
+// Keep the level order of _solve_LD_sparse_fused. Within a level use the
+// CSR order to resolve simultaneous contributions to the same ancestor.
+namespace rest {
+constexpr unsigned dofs = 34, moving = 15, columns = 6*moving;
+constexpr unsigned lanes = 128;
+static_assert(dofs + columns <= lanes);
+
+struct Projection {
+    float jac[dofs][columns+1], x[dofs][lanes], diagonal[dofs+columns];
+    float lower[335];
+};
+
+__device__ void project(Projection& p, int* status, const int* row, const int* count,
+                        const int* col, const float* axis, const float* point, const float* com)
+{
+    for (unsigned index = threadIdx.x; index < moving*dofs; index += lanes) {
+        const unsigned group = index/dofs;
+        const unsigned body = group+2;
+        // Six base DOFs. Each moving descendant adds an actuated and
+        // a passive hinge. The row of its last DOF contains the full path.
+        const unsigned last = 5+2*group;
+        if (index%dofs >= unsigned(count[last])) continue;
+        const int source = col[row[last]+index%dofs];
+        float entry[6];
+        walking::apply<RMC_LDL_COLUMN,0,44>(status, entry, axis+6*source, point+3*body, com+6);
+        for (unsigned a = 0; a < 6; ++a) p.jac[source][6*group+a] = entry[a];
+    }
+}
+
+template<bool upward>
+__device__ void sweep(Projection& p, const int* nodes, const int* offsets, int* status)
+{
+    const unsigned lane = threadIdx.x;
+    for (int pass = 0; pass < 15; ++pass) {
+        const unsigned level = upward ? 14-pass : pass;
+        for (int e = offsets[level]; e < offsets[level+1]; ++e) {
+            const int* edge = nodes+3*e;
+            const int dst = edge[upward ? 0 : 1], src = edge[upward ? 1 : 0];
+            const float terms[2] = {p.lower[edge[2]],p.x[src][lane]};
+            float delta;
+            walking::apply<RMC_LDL_CHANGE,0,44>(status, &delta, terms);
+            p.x[dst][lane] = __fadd_rn(p.x[dst][lane], delta);
+        }
+    }
+}
+
+__device__ void contractions(Projection& p, int* status, float* acc)
+{
+    const unsigned lane = threadIdx.x;
+    if (lane < dofs) p.diagonal[lane] = p.x[lane][lane];
+    const bool motor = lane >= 6 && lane < dofs && (lane-6)%2 == 0;
+    if (!motor && (lane < dofs || lane >= dofs+columns)) return;
+    float sum = 0.0f;
+    for (unsigned j = 0; j < dofs; ++j) {
+        float y = p.x[j][lane], a = motor ? y : p.jac[j][lane-dofs], prev = sum;
+        const float pair[2] = {a,y};
+        walking::apply<RMC_LDL_DOT,0,44>(status,&sum,pair,&prev);
+    }
+    if (motor) acc[(lane-6)/2] = sqrtf(sum);
+    else p.diagonal[lane] = sum;
+}
+} // namespace rest
+
+extern "C" __global__ __launch_bounds__(128)
+void BacklashRestWeights(const int* row, const int* count, const int* col,
+    const int* nodes, const int* offsets, const float* lower, const float* inverse,
+    const float* axis, const float* point, const float* com, float* joint,
+    float* body, float* acceleration, int* status)
+{
+    using namespace rest;
+    __shared__ Projection p;
+    const unsigned w = blockIdx.x, lane = threadIdx.x;
+    for (unsigned j = lane; j < 335; j += lanes) p.lower[j] = lower[w*335+j];
+    if (lane < columns)
+        for (unsigned j = 0; j < dofs; ++j) p.jac[j][lane] = 0.0f;
+    __syncthreads();
+    project(p,status,row,count,col,axis+204*w,point+51*w,com+51*w);
+    __syncthreads();
+    if (lane < dofs+columns) {
+        for (unsigned j = 0; j < dofs; ++j)
+            p.x[j][lane] = lane < dofs ? float(j==lane) : p.jac[j][lane-dofs];
+        sweep<true>(p,nodes,offsets,status);
+        for (unsigned j = 0; j < dofs; ++j) {
+            float v = p.x[j][lane];
+            walking::apply<RMC_LDL_SCALE,0,44>(status, &p.x[j][lane],inverse+dofs*w+j,&v);
+        }
+        sweep<false>(p,nodes,offsets,status);
+        contractions(p,status,acceleration+14*w);
+    }
+    __syncthreads();
+    if (lane < dofs + columns) {
+        const float x = p.diagonal[lane];
+        if (!isfinite(x) || x < 0) atomicExch(status, 44);
+    }
+    if (lane < dofs) {
+        float weight = p.diagonal[lane];
+        if (lane < 6)
+            walking::apply<RMC_LDL_MEAN,0,44>(status, &weight, p.diagonal+3*(lane/3));
+        joint[w*dofs+lane] = weight;
+        float spatial = 0.0f;
+        if (lane >= 4)
+            walking::apply<RMC_LDL_MEAN,0,44>(status, &spatial, p.diagonal+dofs+3*(lane-4));
+        body[34*w+lane] = spatial;
+    }
+}

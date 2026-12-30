@@ -1,5 +1,7 @@
 mod archive;
+mod backlash;
 mod launch;
+mod pollen;
 mod training;
 
 use super::cuda_builds::{BuildOptions, Builds, checked, stage_compiler};
@@ -44,11 +46,24 @@ pub(crate) struct MicroduckCudaArgs {
     /// Build the implicit integration solver for the pinned flat Pollen task.
     #[arg(long, conflicts_with = "compare_warp")]
     implicit_kernel: bool,
+    /// Build the velocity derivative while retaining the pinned Pollen factor and solve.
+    #[arg(long, conflicts_with_all = ["compare_warp", "implicit_kernel", "walking_contact", "compile_only"])]
+    implicit_derivative_kernel: bool,
+    /// Build the selected 34-DOF Velocity2 rough stages in OUTPUT (comma-separated).
+    #[arg(long, value_enum, value_delimiter = ',', conflicts_with_all = ["walking_input", "compare_warp", "implicit_kernel", "implicit_derivative_kernel"])]
+    backlash: Vec<backlash::Stage>,
+    /// Per-call CUDA local array budget for the generated convex collision stages.
+    /// Omit to use external frame storage. Check device memory before large runs.
+    #[arg(long, requires = "backlash", value_parser = clap::value_parser!(u32).range(1..))]
+    convex_local_bytes: Option<u32>,
+    /// Build the walking physics without a trace or a prescribed-action replay.
+    #[arg(long, group = "walking_input", conflicts_with_all = ["compile_only","compare_warp","implicit_kernel","implicit_derivative_kernel"])]
+    pollen_physics: bool,
     /// Verify a native walking rollout. Repeat to check multiple traces on one cubin.
-    #[arg(long, conflicts_with_all = ["compare_warp", "implicit_kernel", "compile_only"])]
+    #[arg(long, group = "walking_input", conflicts_with_all = ["compare_warp", "implicit_kernel", "compile_only"])]
     walking_contact: Vec<PathBuf>,
     /// Use the generated Modelica headers from this cuda-binned build.
-    #[arg(long, requires = "walking_contact")]
+    #[arg(long, requires = "walking_input")]
     binned: Option<PathBuf>,
     /// Use the walking cubin already built in OUTPUT to check additional traces.
     #[arg(long, requires = "walking_contact")]
@@ -57,7 +72,7 @@ pub(crate) struct MicroduckCudaArgs {
     #[arg(long, requires = "walking_contact")]
     full_source_roots: bool,
     /// Compile the Modelica BAM controller in a fresh directory and drive the walking graph with it.
-    #[arg(long, requires = "walking_contact", group = "walking_servo")]
+    #[arg(long, requires = "walking_input", group = "walking_servo")]
     walking_servo_build: Option<PathBuf>,
     /// Reuse an existing Modelica BAM controller instead of compiling it.
     #[arg(long, requires = "walking_contact", group = "walking_servo")]
@@ -103,10 +118,10 @@ pub(crate) struct MicroduckCudaArgs {
     /// Measure this many complete training updates after checking all transitions.
     #[arg(long, requires = "walking_policy_build", value_parser = clap::value_parser!(u32).range(1..))]
     timing_samples: Option<u32>,
-    /// Emit the free and contact CUDA sources without running the replay.
+    /// Emit CUDA sources for the selected --backlash stages or the free and contact scenes.
     #[arg(long, conflicts_with_all = ["compare_warp", "implicit_kernel"])]
     compile_only: bool,
-    /// Also time compilation through the GPU binaries with a fresh cache per scene.
+    /// Include NVCC assembly when measuring --compile-only. Omit --build-cache for a cold run.
     #[arg(long, requires = "compile_only")]
     assemble: bool,
     /// CUDA architecture for the standalone free replay.
@@ -124,6 +139,8 @@ pub(crate) struct MicroduckCudaArgs {
 }
 
 struct Benchmark {
+    pollen_physics: bool,
+    convex_local_bytes: Option<u32>,
     compiler: PathBuf,
     msl: PathBuf,
     full_source_roots: bool,
@@ -142,9 +159,13 @@ enum CudaTarget {
     Free,
     Contact,
     Implicit,
+    ImplicitDerivative,
     Walking,
     Newton,
     Servo,
+    SelfContact,
+    Sensors,
+    Backlash(backlash::Stage),
 }
 
 fn log(command: &mut Command, path: &Path) -> Result<()> {
@@ -162,6 +183,14 @@ pub(super) fn cuda_runtime(command: &mut Command) -> Result<&mut Command> {
         command.env("LD_LIBRARY_PATH", env::join_paths(paths)?);
     }
     Ok(command)
+}
+
+pub(super) fn backlash_modules() -> impl Iterator<Item = PathBuf> {
+    use clap::ValueEnum;
+    backlash::Stage::value_variants().iter().map(|stage| {
+        let name = stage.names().0;
+        Path::new(name).join(format!("{name}.cubin"))
+    })
 }
 
 pub(super) fn hash(path: &Path) -> Result<String> {
@@ -187,6 +216,16 @@ impl Benchmark {
     fn stage_walking_template(&self, target: &Path, variant: CudaTarget) -> Result<&'static str> {
         let shared = &self.newton;
         let (name, owners) = match variant {
+            CudaTarget::Backlash(stage) => stage.template(),
+            CudaTarget::ImplicitDerivative => (
+                "implicit_derivative.cu.jinja",
+                "implicit_derivative_owners.cuh.jinja",
+            ),
+            CudaTarget::Sensors => (
+                "walking_sensors.cu.jinja",
+                "walking_sensors_owners.cuh.jinja",
+            ),
+            CudaTarget::SelfContact => ("walking_self.cu.jinja", "walking_self_owners.cuh.jinja"),
             CudaTarget::Servo => ("walking_servo.cu.jinja", "walking_servo_owners.cuh.jinja"),
             CudaTarget::Newton => ("walking_newton.cu.jinja", "walking_newton_owners.cuh.jinja"),
             _ => (
@@ -215,8 +254,20 @@ impl Benchmark {
             parts.push(shared.join("newton_line_resident.cu.jinja"));
             parts.push(shared.join("newton_binned_warp.cuh.jinja"));
         }
-        if matches!(variant, CudaTarget::Walking | CudaTarget::Newton) {
+        if matches!(
+            variant,
+            CudaTarget::Walking
+                | CudaTarget::Newton
+                | CudaTarget::Sensors
+                | CudaTarget::Backlash(_)
+        ) {
             parts.push(self.training.join("walking_apply.cuh.jinja"));
+        }
+        if matches!(
+            variant,
+            CudaTarget::Backlash(backlash::Stage::BoxMesh | backlash::Stage::Heightfield)
+        ) {
+            parts.push(self.training.join("backlash_frames.cuh.jinja"));
         }
         parts.push(self.training.join(name));
         let body = parts
@@ -256,7 +307,13 @@ impl Benchmark {
                 .insert("tile_bytes".into(), Value::Integer(4096));
         }
         match variant {
-            CudaTarget::Walking | CudaTarget::Newton | CudaTarget::Servo => {
+            CudaTarget::Walking
+            | CudaTarget::Newton
+            | CudaTarget::SelfContact
+            | CudaTarget::Backlash(_)
+            | CudaTarget::Sensors
+            | CudaTarget::Servo
+            | CudaTarget::ImplicitDerivative => {
                 let name = self.stage_walking_template(target, variant)?;
                 source.insert("template".into(), Value::String(name.into()));
                 profile["specialization"]["integer_deployment"] = Value::String("wide".into());
@@ -300,6 +357,15 @@ impl Benchmark {
             }
         }
         manifest.extend(profile);
+        if let Some(bytes) = self.convex_local_bytes
+            && matches!(
+                variant,
+                CudaTarget::Backlash(backlash::Stage::BoxMesh | backlash::Stage::Heightfield)
+            )
+        {
+            manifest.insert("cuda_local_arrays".into(), Value::Boolean(true));
+            manifest["specialization"]["local_budget_bytes"] = Value::Integer(i64::from(bytes));
+        }
         fs::write(
             target.join("target.toml"),
             toml::to_string_pretty(&manifest)?,
@@ -312,8 +378,13 @@ impl Benchmark {
         let start = Instant::now();
         let roots = if matches!(
             model,
-            "MicroDuckWalkingContact" | "MicroDuckWalkingNewton" | "MicroDuckWalkingServo"
-        ) {
+            "MicroDuckWalkingContact"
+                | "MicroDuckWalkingNewton"
+                | "PollenWalkingNewton"
+                | "MicroDuckWalkingServo"
+                | "PollenReward"
+        ) || backlash::Stage::for_model(model).is_some()
+        {
             super::cuda_radix::resident_sources::walking(
                 &self.library,
                 dir,
@@ -328,11 +399,15 @@ impl Benchmark {
                 self.msl.clone(),
             ]
         };
-        let entry = super::cuda_radix::resident_sources::local_entry(
-            src,
-            dir,
-            roots.first().map(PathBuf::as_path),
-        )?;
+        let entry = if let Some(stage) = backlash::Stage::for_model(model) {
+            stage.local_entry(src, dir)?
+        } else {
+            super::cuda_radix::resident_sources::local_entry(
+                src,
+                dir,
+                roots.first().map(PathBuf::as_path),
+            )?
+        };
         let mut command = stage_compiler(&self.compiler);
         command
             .arg("--cache-dir")
@@ -454,7 +529,18 @@ impl Benchmark {
                 dir.join(format!("nvcc-{blocks}.log"))
             }
         };
-        if matches!(model, "MicroDuckWalkingContact" | "MicroDuckWalkingNewton") {
+        if matches!(
+            model,
+            "MicroDuckWalkingContact"
+                | "MicroDuckWalkingNewton"
+                | "PollenWalkingNewton"
+                | "MicroDuckSelfContact"
+                | "PollenReward"
+        ) || backlash::Stage::for_model(model).is_some()
+        {
+            if self.pollen_physics {
+                nvcc.arg("-DRMC_POLLEN_381");
+            }
             super::cuda_builds::split_compile(&mut nvcc);
             nvcc.arg("-DRMC_CUDA_KEEP_LONG_FOLDS");
         }
@@ -467,26 +553,59 @@ impl Benchmark {
         )
     }
 
-    fn build_implicit(&self, dir: &Path) -> Result<()> {
+    fn build_implicit(&self, dir: &Path, derivative: bool) -> Result<()> {
+        let (variant, model, artifact) = if derivative {
+            (
+                CudaTarget::ImplicitDerivative,
+                "PollenImplicitDerivative",
+                "implicit-derivative.cubin",
+            )
+        } else {
+            (
+                CudaTarget::Implicit,
+                "PollenImplicitSolve",
+                "pollen-implicit.cubin",
+            )
+        };
         fs::create_dir(dir)?;
-        self.stage_target(&dir.join("target"), CudaTarget::Implicit)?;
-        let model = "PollenImplicitSolve";
-        self.compile(dir, model, &self.training.join("PollenImplicitSolve.mo"))?;
-        self.compile_cubin(dir, model, "pollen-implicit.cubin")?;
-        println!("{}", dir.join("pollen-implicit.cubin").display());
+        self.stage_target(&dir.join("target"), variant)?;
+        self.compile(dir, model, &self.training.join(format!("{model}.mo")))?;
+        self.compile_cubin(dir, model, artifact)?;
+        println!("{}", dir.join(artifact).display());
         Ok(())
+    }
+
+    fn build_sensors(&self, args: &MicroduckCudaArgs) -> Result<()> {
+        let dir = args.output.join("sensors");
+        fs::create_dir(&dir)?;
+        let model = "PollenReward";
+        self.stage_target(&dir.join("target"), CudaTarget::Sensors)?;
+        super::compile_cuda_scene(
+            "microduck/walking-sensors",
+            true,
+            || self.compile(&dir, model, &self.training.join(format!("{model}.mo"))),
+            || self.compile_cubin(&dir, model, "walking-sensors.cubin"),
+        )
     }
 
     fn build_newton(&self, root: &Path, args: &MicroduckCudaArgs) -> Result<()> {
         let solver = args.output.join("newton");
         fs::create_dir(&solver)?;
-        let model = "MicroDuckWalkingNewton";
+        let model = if args.pollen_physics {
+            "PollenWalkingNewton"
+        } else {
+            "MicroDuckWalkingNewton"
+        };
         self.stage_target(&solver.join("target"), CudaTarget::Newton)?;
         super::compile_cuda_scene(
             "microduck/walking-newton",
             true,
             || {
-                self.compile(&solver, model, &self.training.join(format!("{model}.mo")))?;
+                self.compile(
+                    &solver,
+                    model,
+                    &self.training.join("MicroDuckWalkingNewton.mo"),
+                )?;
                 Self::stage_gradient_headers(root, args)
             },
             || self.compile_cubin(&solver, model, "walking-newton.cubin"),
@@ -504,6 +623,10 @@ impl Benchmark {
         let servo = builds.submit(|| self.build_servo(args));
         let mut jobs = Vec::new();
         if !args.replay_walking {
+            if args.pollen_physics {
+                jobs.push(builds.submit(|| self.build_sensors(args)));
+                jobs.push(builds.submit(|| pollen::build_self_contact(self, root, args)));
+            }
             jobs.push(builds.submit(|| self.build_newton(root, args)));
             jobs.push(builds.submit(|| {
                 let model = "MicroDuckWalkingContact";
@@ -918,6 +1041,8 @@ pub(crate) fn run(root: &Path, args: MicroduckCudaArgs) -> Result<()> {
     );
     let benchmarks = root.join("examples/benchmarks");
     let mut bench = Benchmark {
+        pollen_physics: args.pollen_physics,
+        convex_local_bytes: args.convex_local_bytes,
         compiler: args.compiler.canonicalize()?,
         msl: args.modelica_standard_library.canonicalize()?,
         full_source_roots: args.full_source_roots,
@@ -930,10 +1055,13 @@ pub(crate) fn run(root: &Path, args: MicroduckCudaArgs) -> Result<()> {
         nvcc: args.nvcc.clone(),
         arch: args.cuda_arch.clone(),
     };
-    if args.implicit_kernel {
-        return bench.build_implicit(&args.output);
+    if !args.backlash.is_empty() {
+        return backlash::build(&bench, &args);
     }
-    if !args.walking_contact.is_empty() {
+    if args.implicit_kernel || args.implicit_derivative_kernel {
+        return bench.build_implicit(&args.output, args.implicit_derivative_kernel);
+    }
+    if args.pollen_physics || !args.walking_contact.is_empty() {
         return bench.verify_walking_contact(root, &args);
     }
     verify_checksums(&bench.gate.join("fixture"))?;
@@ -980,19 +1108,48 @@ mod tests {
     }
     use clap::Parser;
 
+    #[derive(Parser)]
+    struct Cli {
+        #[command(flatten)]
+        run: MicroduckCudaArgs,
+    }
+
     #[test]
     fn launch_bounds_are_opt_in_and_limited_to_free_scaling() {
-        #[derive(Parser)]
-        struct Cli {
-            #[command(flatten)]
-            run: MicroduckCudaArgs,
-        }
         let args = "test compiler msl out --compare-warp --python python".split_whitespace();
         assert!(Cli::try_parse_from(args.clone().chain(["--launch-bounds"])).is_err());
         let default = Cli::try_parse_from(args.clone().chain(["--free-scaling"])).unwrap();
         assert!(!default.run.launch_bounds);
         let tuned = Cli::try_parse_from(args.chain(["--free-scaling", "--launch-bounds"])).unwrap();
         assert!(tuned.run.launch_bounds);
+    }
+
+    #[test]
+    fn convex_storage_requires_a_backlash_build_and_a_positive_budget() {
+        let args = "test compiler msl out".split_whitespace();
+        let budget = ["--convex-local-bytes", "98304"];
+        assert!(Cli::try_parse_from(args.clone().chain(budget)).is_err());
+        let stages = args.chain(["--backlash", "heightfield,box-mesh"]);
+        let tuned = Cli::try_parse_from(stages.clone().chain(budget)).unwrap();
+        assert_eq!(tuned.run.convex_local_bytes, Some(98304));
+        assert!(Cli::try_parse_from(stages.chain(["--convex-local-bytes", "0"])).is_err());
+    }
+
+    #[test]
+    fn backlash_builds_binaries_unless_only_sources_are_requested() {
+        let stages = "test compiler msl out --backlash heightfield,box-mesh".split_whitespace();
+        let build = Cli::try_parse_from(stages.clone()).unwrap();
+        assert!(build.run.build_cubins());
+        assert!(Cli::try_parse_from(stages.clone().chain(["--assemble"])).is_err());
+        let sources = stages.chain(["--compile-only"]);
+        assert!(
+            !Cli::try_parse_from(sources.clone())
+                .unwrap()
+                .run
+                .build_cubins()
+        );
+        let assembled = Cli::try_parse_from(sources.chain(["--assemble"])).unwrap();
+        assert!(assembled.run.build_cubins());
     }
 
     #[test]

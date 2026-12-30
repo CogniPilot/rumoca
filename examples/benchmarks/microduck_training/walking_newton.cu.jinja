@@ -5,7 +5,7 @@
 #include <cuda_runtime.h>
 
 namespace walking {
-constexpr int nv = 21, capacity = 64, friction_rows = 15;
+constexpr int nv = 21, capacity = {{ row_capacity }}, friction_rows = 15;
 using Upper = rumoca_dense::Upper<nv>;
 static_assert(Upper::covers_triangle());
 
@@ -15,6 +15,9 @@ struct Live {
     float state[capacity], residual[capacity], jv[capacity];
     float ma[nv], gradient[nv], direction[nv], mv[nv];
     float scale, inertia, alpha, improvement, decrement, search_dot;
+#ifdef RMC_POLLEN_381
+    float previous_cost, cost;
+#endif
     int64_t count, iteration;
     unsigned changed, quadratic[capacity/32];
     bool done, refresh;
@@ -24,6 +27,11 @@ struct Newton : Live {
 };
 // Each live world retains its own Newton state across dependent graph stages.
 extern "C" {
+#ifdef RMC_POLLEN_381
+__device__ __constant__ float RmcPollenMeanInertia;
+__device__ __constant__ unsigned RmcPollenNewtonRows = capacity;
+static_assert(capacity >= 2*friction_rows + 6*4*4);
+#endif
 __device__ __constant__ unsigned long long RmcNewtonFrameBytes = sizeof(Newton);
 }
 
@@ -31,7 +39,7 @@ struct Sample {
     float free[nv], qacc[nv], constraint[nv], force[capacity];
     float next[43], step_acceleration[nv], iterations, count;
 };
-static_assert(sizeof(Sample) == 193 * sizeof(float));
+static_assert(sizeof(Sample) == (129 + capacity) * sizeof(float));
 
 template<bool damped>
 __device__ void solve_mass(float* matrix, const float* smooth, const float* damping,
@@ -80,7 +88,7 @@ extern "C" __global__ void MicroDuckSmoothSolve(WALKING_ARGS)
 extern "C" __global__ void MicroDuckInit(WALKING_ARGS)
 {
     WALKING_WORLD(blockIdx.x * blockDim.x + threadIdx.x);
-    apply<RMC_SOLE_COUNT, RMC_SOLE_COUNT_PREDICATES>(status, &s.count, rows + 64*28*world);
+    apply<RMC_SOLE_COUNT, RMC_SOLE_COUNT_PREDICATES>(status, &s.count, rows + capacity*28*world);
     apply<RMC_SOLE_TRACE>(status, &s.inertia, smooth + 219*world);
     s.scale = 1;
     norm[batch] = 0;
@@ -154,7 +162,7 @@ extern "C" __global__ void MicroDuckTranspose(WALKING_ARGS)
     WALKING_WORLD(tid / nv);
     if (s.done || !s.changed) return;
     const int64_t axis = tid % nv + 1;
-    apply<RMC_SOLE_TRANSPOSE>(status, sample.constraint + axis - 1, rows + 64*28*world,
+    apply<RMC_SOLE_TRANSPOSE>(status, sample.constraint + axis - 1, rows + capacity*28*world,
         sample.force, &s.count, &axis);
 }
 
@@ -199,7 +207,7 @@ extern "C" __global__ void MicroDuckHessian(WALKING_ARGS)
     const int count = s.count;
     const int used = (count + 15) & ~15;
     for (int k = threadIdx.x; k < used * 7; k += blockDim.x)
-        tile[k] = reinterpret_cast<const float4*>(rows + 64*28*world)[k];
+        tile[k] = reinterpret_cast<const float4*>(rows + capacity*28*world)[k];
     if (threadIdx.x < used) states[threadIdx.x] = s.state[threadIdx.x];
     __syncthreads();
     for (unsigned index = threadIdx.x; index < Upper::size; index += blockDim.x) {
@@ -264,6 +272,14 @@ __device__ __forceinline__ void stop(Live& s,Sample& sample,const float* norm,
                                     unsigned batch,const float* tolerance,int* status)
 {
     const int64_t limit = 10;
+#ifdef RMC_POLLEN_381
+    const int64_t dofs = nv;
+    const float inertia = RmcPollenMeanInertia;
+    apply<RMC_SOLE_CONVERGED>(status, &s.done, &s.previous_cost, &s.cost, norm+batch,
+                              &inertia, tolerance, &dofs);
+    const int64_t iteration = s.iteration + 1;
+    s.done |= iteration == limit;
+#else
     const void* in[] = {&s.inertia, norm+batch, &s.decrement, &s.improvement, &s.alpha,
                         tolerance, &s.iteration, &limit};
     bool overflow;
@@ -274,9 +290,56 @@ __device__ __forceinline__ void stop(Live& s,Sample& sample,const float* norm,
         s.done = true;
         return;
     }
+#endif
     s.iteration = iteration;
     sample.iterations = float(iteration);
 }
+
+#ifdef RMC_POLLEN_381
+// Warp 3.8.1 evaluates all candidate costs at a common iterate. Separate
+// the collective choice from the writes so no lane observes a partial update.
+__device__ __forceinline__ void move_along(float alpha,float direction,float* value,int* status)
+{
+    const float ray[2] = {alpha, direction}, old = *value;
+    apply<RMC_SOLE_ADVANCE>(status, value, ray, &old);
+}
+
+__device__ void parallel_step(Live& s, Sample& sample, const float* smooth,
+                              const float* rows, int* status)
+{
+    const int lane = threadIdx.x;
+    const int64_t dry = friction_rows, candidate = lane, trials = 20;
+    const float minimum_step = 1.e-6f;
+    __shared__ float polynomial[3], points[40];
+    if (!lane) {
+        apply<RMC_SOLE_POLYNOMIAL>(status, polynomial, s.ma, smooth+198, sample.qacc,
+                                  sample.free, s.direction, s.mv);
+        apply<RMC_SOLE_OBJECTIVE>(status, &s.previous_cost, polynomial, rows,
+                                 s.residual, &s.count, &dry);
+    }
+    __syncwarp();
+    if (lane < trials) {
+        apply<RMC_SOLE_TRIAL>(status, points+2*lane, polynomial, rows, s.residual, s.jv,
+                              &s.count, &dry, &candidate, &trials, &minimum_step);
+    }
+    __syncwarp();
+    if (!lane) apply<RMC_SOLE_BEST>(status, &s.alpha, points);
+    __syncwarp();
+    if (lane < nv) {
+        move_along(s.alpha, s.direction[lane], sample.qacc+lane, status);
+        move_along(s.alpha, s.mv[lane], s.ma+lane, status);
+    }
+    for (int row = lane; row < s.count; row += 32)
+        move_along(s.alpha, s.jv[row], s.residual+row, status);
+    __syncwarp();
+    if (!lane) {
+        apply<RMC_SOLE_POLYNOMIAL>(status, polynomial, s.ma, smooth+198, sample.qacc,
+                                  sample.free, s.direction, s.mv);
+        apply<RMC_SOLE_OBJECTIVE>(status, &s.cost, polynomial, rows, s.residual, &s.count, &dry);
+    }
+    __syncwarp();
+}
+#endif
 
 __device__ __forceinline__ bool line_step(Live& s, Sample& sample, const float* smooth,
                                       const float* rows, float tol, float lineTol, int* status)
@@ -293,6 +356,10 @@ __device__ __forceinline__ bool line_step(Live& s, Sample& sample, const float* 
             apply<RMC_SOLE_PROJECT>(status, s.jv+row, rows + 28*row, s.direction, &subtract);
         __syncwarp();
     }
+#ifdef RMC_POLLEN_381
+    parallel_step(s, sample, smooth, rows, status);
+    bool refresh = true, update = false;
+#else
     const rumoca_line::Axes<const float*, float*> axes{
         smooth + 198, s.direction, s.mv, s.ma, nv};
     const rumoca_line::Rows<const float*, rumoca_line::Strided> constraints{
@@ -301,6 +368,7 @@ __device__ __forceinline__ bool line_step(Live& s, Sample& sample, const float* 
         lane, s.scale, s.decrement, s.search_dot, s.inertia, tol, lineTol);
     __syncwarp();
     bool refresh = selected.exhausted, update = false;
+#endif
     static_assert(capacity % 32 == 0);
     #pragma unroll
     for (int base = 0; base < capacity; base += 32) {
@@ -314,8 +382,10 @@ __device__ __forceinline__ bool line_step(Live& s, Sample& sample, const float* 
         refresh |= __any_sync(0xffffffffu, changed);
     }
     if (!lane) {
+#ifndef RMC_POLLEN_381
         s.improvement = selected.improvement;
         s.alpha = selected.alpha;
+#endif
         s.changed = refresh;
     }
     __syncwarp();
@@ -347,6 +417,9 @@ extern "C" __global__ void MicroDuckNewton(WALKING_ARGS)
         s.ma[lane] = start.ma[lane];
         s.gradient[lane] = start.gradient[lane];
         sample.qacc[lane] = output[world].qacc[lane];
+#ifdef RMC_POLLEN_381
+        sample.free[lane] = output[world].free[lane];
+#endif
     }
     for (unsigned k = lane; k < Upper::size; k += 32) {
         const Upper e(k);
@@ -406,9 +479,15 @@ extern "C" __global__ void MicroDuckRecover(WALKING_ARGS)
     const unsigned tid = blockIdx.x * blockDim.x + threadIdx.x;
     WALKING_WORLD(tid / nv);
     const int axis = tid % nv;
+#ifdef RMC_POLLEN_381
+    const int64_t column = axis + 1;
+    apply<RMC_SOLE_TRANSPOSE>(status, sample.constraint + axis, rows + 28*capacity*world,
+        sample.force, &s.count, &column);
+#else
     const bool active = s.count > 0;
     apply<RMC_NEWTON_CONVERGENCE_RECOVER>(status, sample.constraint + axis,
         s.ma + axis, smooth + 219*world + 198 + axis, s.gradient + axis, &s.scale, &active);
+#endif
 }
 
 extern "C" __global__ void MicroDuckDampedSolve(WALKING_ARGS)
@@ -424,8 +503,9 @@ extern "C" __global__ void MicroDuckIntegrate(WALKING_ARGS)
     WALKING_WORLD(blockIdx.x * blockDim.x + threadIdx.x);
     apply<RMC_SOLE_INTEGRATE, RMC_SOLE_INTEGRATE_PREDICATES>(status, sample.next,
         position + 22*world, velocity + nv*world, sample.step_acceleration, step);
-    const unsigned next = world + worlds;
-    if (next >= samples || reset[next]) return;
+    const bool resident = samples == worlds;
+    const unsigned next = resident ? world : world + worlds;
+    if (!resident && (next >= samples || reset[next])) return;
     for (int i = 0; i < 22; ++i) position[22 * next + i] = sample.next[i];
     for (int i = 0; i < nv; ++i) {
         velocity[nv * next + i] = sample.next[22+i];

@@ -2,7 +2,10 @@
 // Copyright 2026 CogniPilot Foundation.
 #include "mlp_returns_owners.cuh"
 
+constexpr unsigned returns_version = {{ solve_blocks.lanes.starts.p[solve.layout.bindings["rslVersion"].P.index] }};
+static_assert(returns_version == 50502 || returns_version == 50001);
 extern "C" {
+__device__ __constant__ unsigned MlpReturnsVersionV1 = returns_version;
 __device__ __constant__ unsigned MlpReturnsWorldLimitV1 = 8192;
 __device__ __constant__ unsigned MlpStatisticsV2 = 1;
 __device__ __constant__ unsigned MlpStandardizeV2 = 1;
@@ -95,8 +98,17 @@ __device__ inline void reduce_block(float *sums, Moments *moments, unsigned sum_
                                     unsigned std_width, unsigned occupied) {
     const unsigned t = threadIdx.x;
     __syncthreads();
-    for (unsigned offset = std_width / 2; offset; offset /= 2) {
+    constexpr unsigned first = returns_version == 50001 ? 32 : 1;
+    for (unsigned offset = std_width / 2; offset >= first; offset /= 2) {
         if (t < offset && t + offset < occupied) {
+            if (offset < sum_width) sums[t] = add(sums[t], sums[t + offset]);
+            moments[t] = combine(moments[t], moments[t + offset]);
+        }
+        __syncthreads();
+    }
+    // Torch 2.9.1 block_x_reduce consumes the final warp low stride first.
+    for (unsigned offset = 1; offset < min(std_width, first); offset *= 2) {
+        if (t % (2 * offset) == 0 && t + offset < min(occupied, first)) {
             if (offset < sum_width) sums[t] = add(sums[t], sums[t + offset]);
             moments[t] = combine(moments[t], moments[t + offset]);
         }
@@ -189,18 +201,38 @@ struct Partial {
 };
 static_assert(sizeof(Partial) == 4 * sizeof(float));
 
+__device__ inline Partial collect_column(
+    const float *observations, unsigned rows, unsigned width, unsigned feature,
+    unsigned start, unsigned stride) {
+    float part[4] = {};
+    Moments state[2] = {};
+    for (unsigned base = start; base < rows; base += 4 * stride) {
+        #pragma unroll
+        for (unsigned j = 0; j < 4; ++j) {
+            const unsigned row = base + j * stride;
+            if (row < rows) {
+                const float *x = observations + row * width + feature;
+                part[j] = add(part[j], *x);
+                state[j % 2] = observe(state[j % 2], x);
+            }
+        }
+    }
+    const float sum = add(add(add(part[0], part[1]), part[2]), part[3]);
+    return {sum, state[1].values[2] ? combine(state[0], state[1]) : state[0]};
+}
+
 // The two consumers share the same unnormalized observations. Store one
 // partial per block and channel, and merge it in the reference row order.
 template<bool merge, bool publish>
 __device__ inline void statistics(
     const float *observations, const Partial *input, Partial *output,
     float *mean, float *var, float *deviation, int64_t *count,
-    unsigned rows, unsigned blocks) {
+    unsigned rows, unsigned blocks, unsigned width = features) {
     __shared__ float sums[16 * features];
     __shared__ Moments moments[16 * features];
     __shared__ int64_t next_count;
-    const unsigned t = threadIdx.x, group = t / features, feature = t % features;
-    const unsigned groups = rows < 256 ? 1 : 16;
+    const unsigned t = threadIdx.x, group = t / width, feature = t % width;
+    const unsigned groups = rows < 256 || returns_version == 50001 ? 1 : 16;
     const int64_t n = rows;
     if (!publish && !t) {
         const void *in[] = {count, &n};
@@ -209,43 +241,31 @@ __device__ inline void statistics(
     }
     if (merge) {
         Partial total = {};
-        if (group < blocks) total = input[group * features + feature];
+        if (group < blocks) total = input[group * width + feature];
         for (unsigned i = group + groups; i < blocks; i += groups) {
-            const Partial next = input[i * features + feature];
+            const Partial next = input[i * width + feature];
             total.sum = add(total.sum, next.sum);
             total.state = combine(total.state, next.state);
         }
         sums[t] = total.sum;
         moments[t] = total.state;
     } else if (group < groups) {
-        float part[4] = {};
-        Moments state[2] = {};
-        const unsigned stride = groups * gridDim.x;
-        for (unsigned base = group + blockIdx.x * groups; base < rows; base += 4 * stride) {
-            #pragma unroll
-            for (unsigned j = 0; j < 4; ++j) {
-                const unsigned row = base + j * stride;
-                if (row < rows) {
-                    const float *x = observations + row * features + feature;
-                    part[j] = add(part[j], *x);
-                    state[j % 2] = observe(state[j % 2], x);
-                }
-            }
-        }
-        sums[t] = add(add(add(part[0], part[1]), part[2]), part[3]);
-        moments[t] = combine(state[0], state[1]);
+        const Partial p = collect_column(observations, rows, width, feature,
+                                         group + blockIdx.x * groups, groups * gridDim.x);
+        sums[t] = p.sum;
+        moments[t] = p.state;
     }
     __syncthreads();
     for (unsigned offset = groups / 2; offset; offset /= 2) {
         if (group < offset && (!merge || group + offset < blocks)) {
-            const unsigned other = t + offset * features;
+            const unsigned other = t + offset * width;
             sums[t] = add(sums[t], sums[other]);
             moments[t] = combine(moments[t], moments[other]);
         }
         __syncthreads();
     }
     if (publish) {
-        if (!group) output[blockIdx.x * features + feature] = {sums[t], moments[t]};
+        if (!group) output[blockIdx.x * width + feature] = {sums[t], moments[t]};
         return;
     }
     if (!t) *count = next_count;
@@ -267,6 +287,74 @@ extern "C" __global__ void mlp_update_statistics(
     int64_t *count, unsigned rows) {
     statistics<false, false>(observations, nullptr, nullptr, mean, var, deviation, count, rows, 1);
 }
+
+{% if (solve_blocks.lanes.starts.p[solve.layout.bindings["rslVersion"].P.index]|float) == 50001 %}
+extern "C" __global__ void mlp_timeout(
+    const float *rewards, const float *dones, const float *timeout, const float *values,
+    float *adjusted, unsigned worlds, unsigned step) {
+    const unsigned world = blockIdx.x * blockDim.x + threadIdx.x;
+    if (world >= worlds) return;
+    const unsigned i = step * worlds + world;
+    const float transition[] = {rewards[i], values[i], timeout[world]};
+    const void *in[] = {transition};
+    void *out[] = {adjusted+i};
+    if ((dones[i] != 0 && dones[i] != 1) || (timeout[world] != 0 && timeout[world] != 1)
+        || RMC_RETURNS_TIMEOUT(in, out, nullptr)) adjusted[i] = NAN;
+}
+
+namespace {
+__device__ inline Partial merge_column(Partial left, Partial right) {
+    if (!right.state.values[2]) return left;
+    if (!left.state.values[2]) return right;
+    return {add(left.sum, right.sum), combine(left.state, right.state)};
+}
+
+__device__ inline void reduce_column(Partial *lanes, unsigned workers) {
+    const unsigned t = threadIdx.x;
+    __syncthreads();
+    for (unsigned offset = workers / 2; offset; offset /= 2) {
+        if (t % workers < offset) lanes[t] = merge_column(lanes[t], lanes[t + offset]);
+        __syncthreads();
+    }
+}
+}
+
+// ATen splits noncontiguous reductions along block.y, then grid.y. Pack
+// one feature's independent work into a CTA but keep both reduction trees.
+extern "C" __global__ void mlp_step_partials(
+    const float *observations, Partial *output, unsigned rows, unsigned workers) {
+    __shared__ Partial lanes[512];
+    const unsigned t = threadIdx.x;
+    lanes[t] = collect_column(observations, rows, gridDim.x, blockIdx.x, t, blockDim.x);
+    reduce_column(lanes, workers);
+    if (blockDim.x > workers) {
+        Partial p = {};
+        if (t < workers)
+            for (unsigned i = t * workers; i < blockDim.x; i += workers * workers)
+                p = merge_column(p, lanes[i]);
+        __syncthreads();
+        lanes[t] = p;
+        reduce_column(lanes, workers);
+    }
+    if (!t) output[blockIdx.x] = lanes[0];
+}
+
+extern "C" __global__ void mlp_finish_step_statistics(
+    const Partial *input, float *mean, float *var, float *deviation,
+    int64_t *count, unsigned rows) {
+    statistics<true, false>(nullptr, input, nullptr, mean, var, deviation, count, rows, 1, blockDim.x);
+}
+
+// One worker per feature in a small per-step batch. The host bounds both
+// the observation width and the world count before admitting this schedule.
+extern "C" __global__ void mlp_step_statistics(
+    const float *observations, float *mean, float *var, float *deviation,
+    int64_t *count, unsigned rows) {
+    statistics<false, false>(observations, nullptr, nullptr, mean, var, deviation, count, rows, 1, blockDim.x);
+}
+{% else %}
+static_assert(returns_version == 50502);
+{% endif %}
 
 extern "C" __global__ void mlp_statistics_partials(
     const float *observations, Partial *output, unsigned rows) {

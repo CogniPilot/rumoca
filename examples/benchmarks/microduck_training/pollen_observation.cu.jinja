@@ -1,0 +1,38 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CogniPilot Foundation.
+#include "pollen_observation_owners.cuh"
+
+extern "C" {
+__device__ __constant__ unsigned PollenObservationV1[] = {
+    22, 21, 15, 15, 4, 15, 14, 43, 4, 1, 40, 27, 65, 80
+};
+}
+
+extern "C" __global__ void pollen_observation(
+    const float *qpos, const float *qvel, const float *home, const float *bias,
+    const float *imu, const float *action, const float *command, const float *sensor,
+    const float *timers, const float *done, const float *draws, float *history,
+    float *actor, float *critic, unsigned worlds) {
+    const unsigned w = blockIdx.x * blockDim.x + threadIdx.x;
+    if (w >= worlds) return;
+    float next[27], magnitude[6];
+    const float *frame = sensor + 43*w;
+    float *previous = history + 27*w;
+    const void *advance[] = {qvel + 21*w, frame, imu + 4*w, previous, draws + 40*w, done + w};
+    void *advanced[] = {next};
+    const void *policy[] = {qpos + 22*w, home + 15*w, bias + 15*w, action + 15*w,
+                            command + 14*w, previous, next, draws + 40*w, done + w};
+    void *policy_out[] = {actor + 65*w};
+    for (unsigned i = 0; i < 6; ++i) magnitude[i] = RMC_OBSERVE_MAGNITUDE(frame[22+i]);
+    const void *value[] = {qpos + 22*w, qvel + 21*w, home + 15*w, action + 15*w,
+                           command + 14*w, frame, timers + 4*w, magnitude, done + w};
+    void *value_out[] = {critic + 80*w};
+    if (RMC_OBSERVE_ADVANCE(advance, advanced, nullptr)
+        || RMC_OBSERVE_ACTOR(policy, policy_out, nullptr)
+        || RMC_OBSERVE_CRITIC(value, value_out, nullptr)) {
+        for (unsigned i = 0; i < 65; ++i) actor[65*w+i] = NAN;
+        for (unsigned i = 0; i < 80; ++i) critic[80*w+i] = NAN;
+        return;
+    }
+    for (unsigned i = 0; i < 27; ++i) previous[i] = next[i];
+}

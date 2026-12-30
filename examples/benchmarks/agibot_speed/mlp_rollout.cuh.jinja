@@ -12,7 +12,7 @@ extern "C" __global__ void mlp_publish_action(
     float applied;
     void *out[] = {&applied};
     if (RMC_GRAD_BOUND(in, out, nullptr)) applied = NAN;
-    task_action[world * stride + lane] = applied;
+    task_action[world * stride + lane] = step_normalization ? history[i] : applied;
 }
 
 extern "C" __global__ void mlp_collect_signals(
@@ -41,23 +41,24 @@ extern "C" __global__ void mlp_record_action(
     const unsigned world = blockIdx.x, lane = threadIdx.x;
     const unsigned row = step * gridDim.x + world;
     float log_prob = 0;
-    for (unsigned col = lane; col < channels && lane < 16; col += 16) {
+    const int64_t revision = rsl_version;
+    for (unsigned col = lane; col < channels && lane < distribution_width; col += distribution_width) {
         const unsigned i = row * channels + col;
         const float channel[] = {mean[world*channels + col], scale[col], noise[i]};
-        const void *sample_in[] = {channel};
+        const void *sample_in[] = {channel, &revision};
         float draw[2];
         void *sample_out[] = {draw};
         if (RMC_GRAD_DRAW(sample_in, sample_out, nullptr)) draw[0] = draw[1] = NAN;
         actions[i] = draw[0];
         means[i] = channel[0];
         deviations[i] = draw[1];
-        const void *density_in[] = {draw, channel, draw+1, channel, draw+1};
+        const void *density_in[] = {draw, channel, draw+1, channel, draw+1, &revision};
         float terms[3];
         void *density_out[] = {terms};
         if (RMC_GRAD_DENSITY(density_in, density_out, nullptr)) terms[0] = NAN;
         log_prob = add(log_prob, terms[0]);
     }
-    const float total = row_sum(log_prob, 16);
+    const float total = row_sum(log_prob, distribution_width, true);
     if (lane == 0) old_log[row] = total;
 }
 
@@ -73,15 +74,39 @@ extern "C" __global__ void mlp_record_value_grid(
 
 // The same permutation is used for every epoch. The schedule advances the
 // step counter only after the minibatch has consumed its inputs.
-extern "C" __global__ void mlp_gather(
+{% set split = (solve_blocks.lanes.starts.p[solve.layout.bindings["rslVersion"].P.index]|float) == 50001 %}
+{% if split %}
+extern "C" __global__ void mlp_rollout_sums(
+    const float *rewards, const float *dones, float *sums, unsigned count) {
+    const float value = vector_sum(blockIdx.x ? dones : rewards, count);
+    if (!threadIdx.x) sums[blockIdx.x] = value;
+}
+{% endif %}
+static_assert(step_normalization == {{ "true" if split else "false" }});
+extern "C" __global__ void mlp_gather{% if split %}_split{% endif %}(
     const unsigned *ids, const unsigned *steps, const float *observations,
     const float *actions, const float *means, const float *scales, const float *probs,
     const float *values, const float *advantages, const float *returns,
     float *actor, float *critic, float *action, float *mean, float *scale,
-    float *prob, float *old_value, float *advantage, float *target, unsigned batches) {
+    float *prob, float *old_value, float *advantage, float *target,
+{% if split %}
+    const float *privileged, unsigned actor_width, unsigned critic_width,
+{% endif %}
+    unsigned batches) {
     const unsigned row = blockIdx.x, lane = threadIdx.x;
     const unsigned source = ids[(*steps % batches) * gridDim.x + row];
+{% if split %}
+    if (source >= batches * gridDim.x) {
+        if (!lane) prob[row] = NAN;
+        return;
+    }
+    for (unsigned i = lane; i < actor_width; i += blockDim.x)
+        actor[actor_width*row + i] = observations[actor_width*source + i];
+    for (unsigned i = lane; i < critic_width; i += blockDim.x)
+        critic[critic_width*row + i] = privileged[critic_width*source + i];
+{% else %}
     actor[32*row + lane] = critic[32*row + lane] = observations[32*source + lane];
+{% endif %}
     if (lane < channels) {
         action[channels*row + lane] = actions[channels*source + lane];
         mean[channels*row + lane] = means[channels*source + lane];

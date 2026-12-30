@@ -129,13 +129,51 @@ model MicroDuckWalkingContact "Flat walking contact for the two Pollen sole mesh
     end for;
   end planeFace;
 
+  // MuJoCo Warp 3.8.1 smooth.py accumulates from the leaves towards the
+  // floating root. Choose ascending sibling order for its unordered atomic adds.
+  function treeSum "A floating base and unbranched limbs, stored in preorder"
+    input Real field[17,:];
+    input Integer body;
+    output Real total[size(field,2)];
+  protected
+    Integer child, last;
+    Real limb[size(field,2)];
+  algorithm
+    total := field[body,:];
+    child := body + 1;
+    for branch in 1:3 loop
+      if child >= body + Layout.subtreeSize[body] then
+        break;
+      end if;
+      last := child + Layout.subtreeSize[child] - 1;
+      limb := field[last,:];
+      for offset in 1:4 loop
+        if last-offset < child then
+          break;
+        end if;
+        limb := limb + field[last-offset,:];
+      end for;
+      total := total + limb;
+      child := last + 1;
+    end for;
+  end treeSum;
+
   function subtreeCenter "One ordered moment per dynamic subtree, as in Warp smooth.py"
     input Real centers[17,3], mass[17], subtreeMass;
     input Integer body;
+    input Integer treeOrder;
     output Real center[3];
   protected
-    Real moment[3];
+    Real moment[3], weighted[17,3];
   algorithm
+    if treeOrder == 1 then
+      for k in 1:17 loop
+        weighted[k,:] := centers[k,:]*mass[k];
+      end for;
+      moment := treeSum(weighted,body);
+      center := Geometry.centerFromMoment(moment,subtreeMass,centers[body,:]);
+      return;
+    end if;
     moment := zeros(3);
     for offset in 0:15 loop
       if offset >= Layout.subtreeSize[body] then
@@ -226,19 +264,24 @@ model MicroDuckWalkingContact "Flat walking contact for the two Pollen sole mesh
     input Real wrenches[17,6], motion[6], velocity, damping, applied;
     input Real control, controlRange[2], forceRange[2];
     input Integer axis;
+    input Integer treeOrder;
     output Real values[3];
   protected
     Real composite[6], passive[1], result[1], clipped;
     Integer body;
   algorithm
     body := Layout.axisBody[axis];
-    composite := wrenches[body,:];
-    for offset in 1:15 loop
-      if offset >= Layout.subtreeSize[body] then
-        break;
-      end if;
-      composite := composite + wrenches[body+offset,:];
-    end for;
+    if treeOrder == 1 then
+      composite := treeSum(wrenches,body);
+    else
+      composite := wrenches[body,:];
+      for offset in 1:15 loop
+        if offset >= Layout.subtreeSize[body] then
+          break;
+        end if;
+        composite := composite + wrenches[body+offset,:];
+      end for;
+    end if;
     values[1] := Rigid.spatialDot(motion,composite);
     values[2] := 0;
     if axis > 6 then
@@ -260,19 +303,24 @@ model MicroDuckWalkingContact "Flat walking contact for the two Pollen sole mesh
   function massRow "The longest row contains six base axes and five hinges"
     input Real inertia[17,10], axes[21,6], armature;
     input Integer axis;
+    input Integer treeOrder;
     output Real values[11];
   protected
     Real composite[10], momentum[6];
     Integer body, first, count;
   algorithm
     body := Layout.axisBody[axis];
-    composite := inertia[body,:];
-    for offset in 1:15 loop
-      if offset >= Layout.subtreeSize[body] then
-        break;
-      end if;
-      composite := composite + inertia[body+offset,:];
-    end for;
+    if treeOrder == 1 then
+      composite := treeSum(inertia,body);
+    else
+      composite := inertia[body,:];
+      for offset in 1:15 loop
+        if offset >= Layout.subtreeSize[body] then
+          break;
+        end if;
+        composite := composite + inertia[body+offset,:];
+      end for;
+    end if;
     momentum := Rigid.inertiaProduct(composite,axes[axis,:],true);
     first := Layout.packedStart[axis];
     count := Layout.diagonal[axis] - first + 1;
@@ -372,10 +420,13 @@ model MicroDuckWalkingContact "Flat walking contact for the two Pollen sole mesh
   output Real frame[13] = Frames.bodyFrame(bodyPosition, bodyOrientation, localPosition, localOrientation,
     localAnchor, localAxis, q, referencePosition, kind);
   output Real position[3] = Frames.transformPoint(bodyPosition, bodyOrientation, localPosition);
-  output Real orientation[4] = Frames.multiplyQuaternion(bodyOrientation, localOrientation);
+  input Integer treeOrder = 0 "True for the Warp 3.8.1 frame and reduction order";
+  output Real orientation[4] = Frames.frameProduct(bodyOrientation, localOrientation,treeOrder);
   output Real rotation[3,3] = Frames.rotationMatrix(orientation);
   input Real vertex[64,3] = zeros(64,3), normals[9,3] = zeros(9,3);
   input Integer neighbor[64,9] = fill(0,64,9), faceCount = 1, vertexCount = 3;
+  output Real graphContacts[4,14] = Rumoca.Benchmarks.MuJoCo.Warp.PlaneConvex.horizontal(
+    position,rotation,vertex,neighbor);
   output Integer anchor = support(rotation, vertex, neighbor);
   output Integer face = incidentFace(rotation, normals, faceCount);
   input Real corners[4,3] = zeros(4,3), margin = 0, gap = 0;
@@ -387,7 +438,7 @@ model MicroDuckWalkingContact "Flat walking contact for the two Pollen sole mesh
   input Real centers[17,3] = zeros(17,3), masses[17] = ones(17), mass = 1, subtreeMass = 1;
   input Real rootCenter[3] = zeros(3), principal[3] = ones(3), bodyInertia[10] = zeros(10);
   input Integer bodyIndex = 2, axisIndex = 1;
-  output Real center[3] = subtreeCenter(centers,masses,subtreeMass,bodyIndex);
+  output Real center[3] = subtreeCenter(centers,masses,subtreeMass,bodyIndex,treeOrder);
   output Real floorMoment[3] = floorCenter(position,mass,rootCenter,mass,subtreeMass);
   output Real shiftedInertia[10] = Geometry.bodyInertia(position,orientation,mass,principal,rootCenter);
   output Real baseAxes[6,6] = freeAxes(bodyOrientation,rootCenter,localAnchor);
@@ -400,9 +451,9 @@ model MicroDuckWalkingContact "Flat walking contact for the two Pollen sole mesh
   input Real inertia[17,10] = zeros(17,10), wrenches[17,6] = zeros(17,6);
   output Real base[2,6] = baseMotion(baseAxes,rates,gravity);
   output Real wrench[6] = walkingWrench(base,axes,velocity,bodyInertia,bodyIndex);
-  output Real forceComponents[3] = axisForce(wrenches,motion,speed,damping,applied,control,controlRange,forceRange,axisIndex);
+  output Real forceComponents[3] = axisForce(wrenches,motion,speed,damping,applied,control,controlRange,forceRange,axisIndex,treeOrder);
   output Integer packedSpan[2] = massSpan(axisIndex);
-  output Real packedRow[11] = massRow(inertia,axes,armature,axisIndex);
+  output Real packedRow[11] = massRow(inertia,axes,armature,axisIndex,treeOrder);
   input Real samplePoint[14] = zeros(14), bodyWeight[17,2] = ones(17,2);
   input Real hingePosition = 0, hingeSpeed = 0, dry = 1, dofWeight = 1;
   input Real rowRef[2] = ones(2), rowImp[5] = ones(5), bounds[2] = zeros(2), safety = 0;

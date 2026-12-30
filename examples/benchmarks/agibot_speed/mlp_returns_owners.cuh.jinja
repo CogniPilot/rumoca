@@ -4,6 +4,7 @@
 {%- set prefix = "RMC_RETURNS" %}
 {%- set signatures = [
   ("ESTIMATE", ["real","real","real","real","real"], [[],[],[],[],[]], "real", [3], false),
+  ("TIMEOUT", ["real"], [[3]], "real", [], false),
   ("ADD", ["real","real"], [[],[]], "real", [], false),
   ("OBSERVE", ["real","real"], [[3],[]], "real", [3], false),
   ("MERGE", ["real","real"], [[3],[3]], "real", [3], false),

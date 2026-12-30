@@ -19,6 +19,15 @@ use std::{
 
 const TICKS: usize = 96;
 
+pub(super) const STAGES: [(&str, usize); 6] = [
+    ("xpos", BODIES * 3),
+    ("xquat", BODIES * 4),
+    ("M", MASS_ENTRIES),
+    ("qfrc_smooth", DOFS),
+    ("qacc_smooth", DOFS),
+    ("qfrc_constraint", DOFS),
+];
+
 pub(crate) struct Addresses {
     pub(crate) position: CUdeviceptr,
     pub(crate) velocity: CUdeviceptr,
@@ -294,7 +303,6 @@ impl Witness {
             return Err(format!("expected an MJLab capture of {worlds} worlds").into());
         }
         let state = |name, width| Field::load(&root, name, width, TICKS + 1, false);
-        let stage = |name, width| Field::load(&root, name, width, TICKS, false);
         let counter = |name| Field::load(&root, name, 1, TICKS, true);
         let overflow = counter("overflow")?;
         // Preserve the no-overflow gate on small fixtures. Large rollouts
@@ -313,6 +321,8 @@ impl Witness {
             .into());
         }
         let position = state("qpos", QPOS)?;
+        let [xpos, xquat, mass, smooth_force, smooth_accel, constraint] =
+            STAGES.map(|(name, width)| Field::load(&root, name, width, TICKS, false));
         let pose = position.frame(0).as_chunks::<WORD>().0[..QPOS]
             .iter()
             .copied()
@@ -328,12 +338,12 @@ impl Witness {
             ],
             controls: Field::load(&root, "ctrl", MOTORS, TICKS, false)?,
             stages: [
-                stage("xpos", BODIES * 3)?,
-                stage("xquat", BODIES * 4)?,
-                stage("M", MASS_ENTRIES)?,
-                stage("qfrc_smooth", DOFS)?,
-                stage("qacc_smooth", DOFS)?,
-                stage("qfrc_constraint", DOFS)?,
+                xpos?,
+                xquat?,
+                mass?,
+                smooth_force?,
+                smooth_accel?,
+                constraint?,
             ],
             diagnostics: [counter("solver_niter")?, counter("nefc")?],
             overflow,

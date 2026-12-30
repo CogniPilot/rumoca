@@ -88,7 +88,7 @@ impl Ownership {
             ),
         };
         let width = self
-            .width(worlds, captured, threads, blocks)
+            .width(worlds, captured, source.row_budget, threads, blocks)
             .ok_or_else(|| format!("{entry} has no valid strided launch at {block} threads"))?;
         let width = if shared_bytes == 0
             && captured >= hessian::WARP

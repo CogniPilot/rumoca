@@ -1,0 +1,17 @@
+{# SPDX-License-Identifier: Apache-2.0
+   Copyright 2026 CogniPilot Foundation #}
+{%- set real_format = "binary32" %}
+{%- set prefix = "RMC_FORCE" %}
+{%- set scalar_binary_operators = {"ADD":"add","GEAR":"multiply"} %}
+{%- set signatures = [
+    ("DAMPING", ["real","real"], [[],[]], "real", [2], false),
+    ("ADD", ["real","real"], [[],[]], "real", [], false),
+    ("WORLD", ["real"], [[3]], "real", [6], false),
+    ("ADVANCE", ["real","real","real"], [[6],[6],[]], "real", [6], false),
+    ("WRENCH", ["real","real","real"], [[10],[6],[6]], "real", [6], false),
+    ("DOT", ["real","real"], [[6],[6]], "real", [], false),
+    ("MOTOR", ["real","real","real","real"], [[],[2],[],[2]], "real", [], false),
+    ("GEAR", ["real","real"], [[],[]], "real", [], false),
+    ("SMOOTH", ["real","real","real","real"], [[],[],[],[]], "real", [], false),
+    ("LOAD", ["real","real","real","real"], [[6],[3],[3],[6]], "real", [], false),
+] %}

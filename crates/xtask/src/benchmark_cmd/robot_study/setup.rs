@@ -73,6 +73,14 @@ pub(super) fn lock(ctx: &Context) -> Result<fs::File> {
     Ok(file)
 }
 
+// Cargo replaces its executable on rebuild. Keep command dispatch and the
+// manifest digest tied to the same bytes for every arm of a long study.
+fn pin_tool(source: &Path, dir: &Path, name: &str) -> Result<PathBuf> {
+    let local = dir.join(format!("{name}{}", env::consts::EXE_SUFFIX));
+    fs::copy(source, &local).with_context(|| format!("pin {name} in {}", dir.display()))?;
+    Ok(local)
+}
+
 pub(super) fn prepare(
     root: &Path,
     out: &Path,
@@ -91,12 +99,13 @@ pub(super) fn prepare(
         .prefix("setup-")
         .tempdir_in(out)?
         .keep();
+    let xtask = pin_tool(&env::current_exe()?, &dir, "xtask")?;
     let mut ctx = Context {
         root: root.to_owned(),
         out: dir,
         modules: out.join("modules"),
         cache: cache.canonicalize()?,
-        xtask: env::current_exe()?,
+        xtask,
         machine,
         nvcc: machine::nvcc()?,
         compiler: cargo_target_dir(root).join("msl-fast/rumoca"),
@@ -138,5 +147,22 @@ pub(super) fn prepare(
         "missing Rumoca binary at {}",
         ctx.compiler.display()
     );
+    ctx.compiler = pin_tool(&ctx.compiler, &ctx.out, "rumoca")?;
     Ok(ctx)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cargo_rebuild_does_not_change_study_tool() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let current = dir.path().join("current");
+        fs::write(&current, b"first build")?;
+        let pinned = pin_tool(&current, dir.path(), "xtask")?;
+        fs::write(&current, b"second build")?;
+        assert_eq!(fs::read(pinned)?, b"first build");
+        Ok(())
+    }
 }

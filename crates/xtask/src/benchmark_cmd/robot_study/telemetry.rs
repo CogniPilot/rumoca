@@ -8,6 +8,7 @@ use anyhow::{Context as _, Result};
 use std::{
     fs::{self, File},
     io::Write,
+    path::Path,
     process::Command,
     sync::mpsc::{self, RecvTimeoutError},
     thread,
@@ -78,8 +79,17 @@ fn sample(file: &mut File, uuid: &str) -> Result<()> {
 }
 
 pub(super) fn measure(ctx: &mut Context, case: &Case) -> Result<Vec<Sample>> {
-    let uuid = ctx.machine.uuid.clone();
-    let mut file = File::create_new(ctx.out.join("gpu.tsv"))?;
+    with_gpu_samples(ctx.machine.uuid.clone(), &ctx.out.join("gpu.tsv"), || {
+        ctx.measure(case)
+    })
+}
+
+pub(in crate::benchmark_cmd) fn with_gpu_samples<T>(
+    uuid: String,
+    path: &Path,
+    run: impl FnOnce() -> Result<T>,
+) -> Result<T> {
+    let mut file = File::create_new(path)?;
     writeln!(
         file,
         "unix_ms\thost_load_1m\tpstate\tgpu_pct\tmemory_busy_pct\tused_mib\tsm_mhz\tmem_mhz\tpower_w\ttemp_c\tother_compute_processes\tother_compute_mib"
@@ -92,7 +102,7 @@ pub(super) fn measure(ctx: &mut Context, case: &Case) -> Result<Vec<Sample>> {
         }
         sample(&mut file, &uuid)
     });
-    let result = ctx.measure(case);
+    let result = run();
     drop(finish);
     worker.join().ok().context("GPU sampling thread failed")??;
     result

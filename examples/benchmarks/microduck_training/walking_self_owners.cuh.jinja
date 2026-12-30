@@ -1,0 +1,20 @@
+{# SPDX-License-Identifier: Apache-2.0
+   Copyright 2026 CogniPilot Foundation #}
+{%- set real_format = "binary32" %}
+{%- set prefix = "RMC_SELF" %}
+{%- set scalar_binary_operators = {"ADD": "add"} %}
+{%- set signatures = [
+    ("ADD", ["real","real"], [[],[]], "real", [], false),
+    ("ROTATION", ["real"], [[4]], "real", [3,3], false),
+    ("PENETRATION", ["real","real","real","real","real","real","real","real","integer","integer","real"],
+        [[3],[3],[3,3],[3,3],[7],[7],[143,3],[143,3],[64,13],[64,13],[]], "real", [33], true),
+    ("CONTACTS", ["real","real","real","real","real","real","real","real","real","integer","integer","integer","integer"],
+        [[33],[3],[3],[3,3],[3,3],[143,3],[143,3],[278,3],[278,3],[143,13],[143,13],[278,20],[278,20]],
+        "real", [4,14], true),
+    ("MATERIAL", ["integer","integer","real","real","real","real"],
+        [[2],[2],[2,3],[2,2],[2,5],[2]], "real", [14], true),
+    ("EDGES", ["real","real","real","real","integer","integer"],
+        [[21,26],[14],[14],[21],[2],[]], "real", [8], true),
+    ("TAIL", ["real","real","real","real","real","real","integer"],
+        [[14],[14],[17,2],[],[],[],[2]], "real", [4], true),
+] %}

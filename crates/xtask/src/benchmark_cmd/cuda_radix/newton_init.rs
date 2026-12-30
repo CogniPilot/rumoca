@@ -10,9 +10,8 @@ mod rollout_batch;
 mod solver;
 
 use super::{
-    Args, CallPrecision, checked, compile_resident_model as compile_model, create_build,
-    machine_code, mjlab_policy, nvcc, policy_fixture::DEFAULT_WORLDS, prepare_resident_target,
-    prepare_target,
+    Args, CallPrecision, checked, compile_model, create_build, machine_code, mjlab_policy, nvcc,
+    policy_fixture::DEFAULT_WORLDS, prepare_resident_target, prepare_target,
 };
 use crate::benchmark_cmd::cuda_builds::{self as builds, BuildOptions, Builds};
 use crate::benchmark_cmd::numpy::{Format, read_field};
@@ -234,6 +233,9 @@ struct TrainingArgs {
     /// Save one untimed live trajectory per reduction mode for offline comparison.
     #[arg(long, requires_all = ["mjlab_live_worlds", "mjlab_check_sampling"])]
     mjlab_record_live: Option<PathBuf>,
+    /// Include the state, solver counters and six physics stages at every tick of the live recording.
+    #[arg(long, requires = "mjlab_record_live")]
+    mjlab_record_physics: bool,
     /// Reuse a measured build's signals and require byte-identical local cubins and trace inputs.
     #[arg(long, requires_all = ["mjlab_live_worlds", "mjlab_check_sampling"])]
     mjlab_measured_build: Option<PathBuf>,
@@ -544,6 +546,9 @@ fn append_replay_options(
     }
     if let Some(output) = &args.training.mjlab_record_live {
         run.arg("--mjlab-record-live").arg(absolute(output)?);
+    }
+    if args.training.mjlab_record_physics {
+        run.arg("--mjlab-record-physics");
     }
     if args.training.mjlab_recorded_physics {
         run.arg("--mjlab-recorded-physics");

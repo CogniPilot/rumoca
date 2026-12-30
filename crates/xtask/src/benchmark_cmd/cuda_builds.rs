@@ -5,7 +5,7 @@
 //! The caller assembles results and checks cross-stage ABIs after all workers join.
 
 mod cache;
-mod modelica;
+pub(super) mod modelica;
 
 use anyhow::{Context, Result, ensure};
 use blake3::{Hash, Hasher};
@@ -55,6 +55,21 @@ fn fingerprint(file: &Path) -> Result<Hash> {
     Ok(digest)
 }
 
+const ALLOW_THP: &str = "MIMALLOC_ALLOW_THP";
+
+// Short-lived compilers can spend seconds compacting fragmented physical
+// memory for transparent huge pages. mimalloc reads names case-insensitively.
+fn compiler_pages(command: &mut Command, mut names: impl Iterator<Item = std::ffi::OsString>) {
+    if cfg!(target_os = "linux")
+        && !names.any(|key| {
+            key.as_encoded_bytes()
+                .eq_ignore_ascii_case(ALLOW_THP.as_bytes())
+        })
+    {
+        command.env(ALLOW_THP, "0");
+    }
+}
+
 /// A training build already runs several Rumoca processes concurrently.
 pub(super) fn stage_compiler(program: &Path) -> Command {
     let mut command = Command::new(program);
@@ -65,6 +80,7 @@ pub(super) fn stage_compiler(program: &Path) -> Command {
     if std::env::var_os("RAYON_NUM_THREADS").is_none() {
         command.env("RAYON_NUM_THREADS", "2");
     }
+    compiler_pages(&mut command, std::env::vars_os().map(|(name, _)| name));
     command
 }
 
@@ -155,6 +171,15 @@ struct CacheOptions {
     /// Reuse unchanged stages in a trusted local directory. Use absolute compiler and output paths.
     #[arg(long, value_name = "DIR")]
     build_cache: Option<PathBuf>,
+}
+
+impl BuildOptions {
+    pub(super) fn uncached(jobs: NonZeroUsize) -> Self {
+        Self {
+            build_jobs: Some(jobs),
+            ..Self::default()
+        }
+    }
 }
 
 /// Compile one generated CUDA module with the same cache as multi-stage builds.
@@ -274,6 +299,24 @@ mod tests {
     struct Cli {
         #[command(flatten)]
         options: BuildOptions,
+    }
+
+    #[test]
+    fn compiler_page_default_respects_inherited_mimalloc_settings() {
+        use std::ffi::OsStr;
+
+        let mut default = Command::new("compiler");
+        compiler_pages(&mut default, std::iter::empty());
+        let entry = (OsStr::new(ALLOW_THP), Some(OsStr::new("0")));
+        assert_eq!(
+            default.get_envs().next(),
+            cfg!(target_os = "linux").then_some(entry)
+        );
+        for key in [ALLOW_THP, "mimalloc_allow_thp", "Mimalloc_Allow_Thp"] {
+            let mut configured = Command::new("compiler");
+            compiler_pages(&mut configured, std::iter::once(key.into()));
+            assert_eq!(configured.get_envs().next(), None);
+        }
     }
 
     #[test]

@@ -1,0 +1,80 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2025 The Newton Developers.
+// Copyright 2026 CogniPilot Foundation.
+// Pair dispatch and global queue adapted from MuJoCo Warp 3.8.1,
+// collision_driver.py, _nxn_broadphase and _add_geom_pair.
+
+extern "C" __global__ void BacklashClear(int* count, int* contacts)
+{
+    *count = 0;
+    *contacts = 0;
+}
+
+// A refresh and the next integration can present identical geometry. The
+// model arrays are immutable. Compare all dynamic inputs without hashing.
+// The first replay starts dirty and never reads uninitialized snapshots.
+extern "C" __global__ void BacklashCompareGeometry(
+    const float* position, const float* rotation, unsigned words,
+    unsigned* previous, int* state)
+{
+    const unsigned i = blockIdx.x * blockDim.x + threadIdx.x;
+    const unsigned mask = __ballot_sync(0xffffffffu, i < words);
+    if (i >= words) return;
+    const unsigned split = words / 4;
+    const unsigned value = __float_as_uint(i < split ? position[i] : rotation[i - split]);
+    const bool changed = state[1] < 0 || value != previous[i];
+    if (__any_sync(mask, changed) && (threadIdx.x & 31u) == 0)
+        atomicExch(state, 1);
+    previous[i] = value;
+}
+
+extern "C" __global__ void BacklashPublishGeometry(int* state, int* count, int* contacts)
+{
+    if (state[0]) {
+        state[1] = *count;
+        state[2] = *contacts;
+        state[0] = 0;
+    } else {
+        *count = state[1];
+        *contacts = state[2];
+        ++state[3];
+    }
+}
+
+{% for suffix in ["", "IfChanged"] %}
+extern "C" __global__ __launch_bounds__(256)
+void BacklashCandidates{{ suffix }}(const int* pairs, const int* tags, const float* bounds,
+                        const float* fixedPosition, const float* fixedRotation,
+                        const float* position, const float* rotation, int* count,
+                        int* candidates, int* pairIds, int* worlds, int* status,
+                        unsigned total, unsigned pairsPerWorld, unsigned staticCount,
+                        unsigned movingCount, unsigned capacity{% if suffix %}, const int* state{% endif %})
+{
+{% if suffix %}
+    if (!state[0]) return;
+{% endif %}
+    const unsigned index = blockIdx.x * blockDim.x + threadIdx.x;
+    if (index >= total) return;
+    const unsigned world = index / pairsPerWorld, pair = index % pairsPerWorld;
+    const unsigned a = pairs[2*pair], b = pairs[2*pair+1];
+    const size_t base = size_t(world)*movingCount;
+    const size_t ib = base + b-staticCount;
+    const float* pa = a < staticCount ? fixedPosition + 3*a : position + 3*(base+a-staticCount);
+    const float* ra = a < staticCount ? fixedRotation + 9*a : rotation + 9*(base+a-staticCount);
+    bool keep = false;
+    walking::apply<RMC_PAIR_OVERLAP,RMC_PAIR_OVERLAP_PREDICATES,44>(status, &keep, pa, position + 3*ib,
+        ra, rotation + 9*ib, bounds + 7*a, bounds + 7*b);
+    if (!keep && tags[2*pair+1] < 0) return;
+    const unsigned slot = atomicAdd(count, 1);
+    if (slot >= capacity) {
+        atomicExch(status, 45);
+        return;
+    }
+    // Pair type order is checked once when binding the immutable topology.
+    candidates[2*slot] = a;
+    candidates[2*slot+1] = b;
+    pairIds[2*slot] = tags[2*pair];
+    pairIds[2*slot+1] = tags[2*pair+1];
+    worlds[slot] = world;
+}
+{% endfor %}

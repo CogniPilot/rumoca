@@ -1,0 +1,12 @@
+{# SPDX-License-Identifier: Apache-2.0
+   Copyright 2026 CogniPilot Foundation #}
+{%- set real_format = "binary32" %}
+{%- set prefix = "RMC_STEP" %}
+{%- set scalar_binary_operators = {"TIME":"add"} %}
+{%- set signatures = [
+    ("DIAGONAL", ["real","real"], [[2],[]], "real", [], false),
+    ("RATE", ["real","real","real"], [[],[1],[]], "real", [], false),
+    ("FREE", ["real","real","real"], [[7],[6],[]], "real", [7], true),
+    ("HINGE", ["real","real"], [[],[2]], "real", [], false),
+    ("TIME", ["real","real"], [[],[]], "real", [], false),
+] %}

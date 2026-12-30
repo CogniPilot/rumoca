@@ -66,6 +66,8 @@ export function mountSidebar(root, definition, widgets, active) {
   for(const w of members) {
     if(w.role==='selector'){root.append(themeControl(w));continue;}
     if(w.role==='toggle')continue;
+    if(document.body.hasAttribute('data-training-catalog')&&
+       (w.role==='tab'&&w.choiceSource!=='Entities'||w.id==='sounds'||w.id==='launch'))continue;
     const link=element('a');
     link.id=w.id;
     const home = active==='catalog';

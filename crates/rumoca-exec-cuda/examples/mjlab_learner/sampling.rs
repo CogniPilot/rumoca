@@ -36,6 +36,18 @@ pub(super) struct Sampler {
 }
 
 impl Sampler {
+    pub(super) fn native(
+        driver: &CudaDriver,
+        build: &Path,
+        worlds: u32,
+        actions: u32,
+        seed: u32,
+    ) -> Result<Self> {
+        let mut sampler = Self::new(driver, build, 1, worlds as usize, None, true, Some(seed))?;
+        sampler.plan = Plan::for_actions(worlds, driver.thread_capacity_blocks(THREADS)?, actions);
+        Ok(sampler)
+    }
+
     pub(super) fn new(
         driver: &CudaDriver,
         build: &Path,
@@ -87,12 +99,33 @@ impl Sampler {
     }
 
     pub(super) fn fill(&self, rollout: &Rollout<'_>, update: u32) -> Result<()> {
-        let driver = rollout.noise.driver;
-        let count = DRAWS * rollout.worlds;
-        if count != self.plan.rows || update >= self.updates {
+        if update >= self.updates {
             return Err("unexpected live sample dimensions or update".into());
         }
-        let offset = self.plan.base(update);
+        self.fill_at(rollout, self.plan.base(update))
+    }
+
+    pub(super) fn remaining_updates(&self, offset: u32) -> u32 {
+        (u32::MAX - offset) / self.plan.base(1)
+    }
+
+    pub(super) fn draw(&self, rollout: &Rollout<'_>, offset: u32) -> Result<u32> {
+        let next = offset
+            .checked_add(self.plan.base(1))
+            .ok_or("Philox offset overflow")?;
+        if !offset.is_multiple_of(4) {
+            return Err("expected a complete Philox vector boundary".into());
+        }
+        self.fill_at(rollout, offset)?;
+        Ok(next)
+    }
+
+    fn fill_at(&self, rollout: &Rollout<'_>, offset: u32) -> Result<()> {
+        let driver = rollout.noise.driver;
+        let count = DRAWS * rollout.worlds;
+        if count != self.plan.rows {
+            return Err("unexpected live sample dimensions".into());
+        }
         if let Some((merge, ids)) = self.merge {
             return self.fill_live(rollout, offset, count, merge, ids);
         }
@@ -103,7 +136,7 @@ impl Sampler {
             DRAWS,
             THREADS,
             &[&rollout.noise],
-            &[self.seed, offset, rollout.worlds * ACTIONS],
+            &[self.seed, offset, rollout.worlds * rollout.layout.actions],
         )?;
         launch(
             driver,
@@ -129,7 +162,7 @@ impl Sampler {
             .shuffle_scratch
             .as_ref()
             .ok_or("missing live shuffle workspace")?;
-        let width = rollout.worlds * ACTIONS;
+        let width = rollout.worlds * rollout.layout.actions;
         let stream = CUstream::null();
         launch(
             driver,
@@ -277,6 +310,15 @@ enum Comparison {
 }
 
 impl Comparison {
+    fn physics_groups(&self, worlds: u32, marker: &[u8]) -> Result<u32> {
+        let width = u32::from_le_bytes(marker.try_into()?);
+        if *self != Self::Physics || width == 0 || width >= worlds || !worlds.is_multiple_of(width)
+        {
+            return Err("invalid physics batch in MJLab deterministic capture".into());
+        }
+        Ok(worlds / width)
+    }
+
     fn select(mode: &[u8], initial: bool, observations: bool) -> Result<Self> {
         match (mode, initial, observations) {
             ([1], false, false) => Ok(Self::Physics),
@@ -300,6 +342,9 @@ struct Witness {
 
 impl Witness {
     fn load(dir: &Path, plan: &Plan, updates: u32) -> Result<Self> {
+        if dir.join("warp_control.bin").try_exists()? {
+            return Err("partial Warp ordering controls are only for offline comparison".into());
+        }
         let rows = plan.rows as usize * updates as usize;
         let worlds = plan.rows / DRAWS;
         let initial_seed = match fs::read(dir.join("seed.bin")) {
@@ -327,6 +372,14 @@ impl Witness {
             dir.join("initial").try_exists()?,
             dir.join("update-001/observations.bin").try_exists()?,
         )?;
+        let batch = dir.join("physics_batch.bin");
+        if batch.try_exists()? {
+            let groups = mode.physics_groups(worlds, &fs::read(batch)?)?;
+            println!(
+                "Untimed MJLab reference used {groups} physics groups of {} worlds per tick and one {worlds}-world learner",
+                worlds / groups
+            );
+        }
         if initial_seed.is_some() && mode != Comparison::Learner {
             return Err(
                 "a seeded MJLab rollout needs its full initial policy and learner inputs".into(),
@@ -383,6 +436,19 @@ impl Witness {
 #[cfg(test)]
 mod tests {
     use super::{Comparison, Result};
+
+    #[test]
+    fn physics_groups_require_a_complete_ordered_partition() -> Result<()> {
+        let check = |mode: Comparison, width: u32| mode.physics_groups(8192, &width.to_le_bytes());
+        assert_eq!(check(Comparison::Physics, 256)?, 32);
+        for width in [0, 300, 8192, 16384] {
+            assert!(check(Comparison::Physics, width).is_err());
+        }
+        assert!(check(Comparison::Learner, 256).is_err());
+        assert!(check(Comparison::Sampling, 256).is_err());
+        assert!(Comparison::Physics.physics_groups(8192, &[1]).is_err());
+        Ok(())
+    }
 
     #[test]
     fn incomplete_learner_captures_never_fall_back_to_sampling() -> Result<()> {
