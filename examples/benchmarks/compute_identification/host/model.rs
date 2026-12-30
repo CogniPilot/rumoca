@@ -7,7 +7,7 @@ use super::{
     Result, contrast_batch,
     data::{self, Layout, Split, Work},
     features, grid, initialize_fit,
-    regression::{Fit, Update},
+    regression::{DurationPullback, Fit, Update},
     residual_batch,
 };
 use std::{
@@ -94,6 +94,10 @@ impl Machine {
     }
 
     pub fn describe(&self, work: Work, layout: Layout) -> Result<Basis> {
+        self.sample(work, layout)?.basis()
+    }
+
+    pub fn sample(&self, work: Work, layout: Layout) -> Result<Service<'_>> {
         let mut p = self.p;
         for (key, value) in [
             ("groups", work.groups),
@@ -118,17 +122,45 @@ impl Machine {
             return Err(format!("invalid layout {layout:?}: Modelica resident={resident}").into());
         }
         let offset = slot("shape")?;
-        let shape = &y[offset..offset + 12].try_into()?;
+        let start = slot("service")?;
+        Ok(Service {
+            shape: y[offset..offset + 12].try_into()?,
+            time: [
+                value("issueNs")?,
+                value("memoryNs")?,
+                value("dependencyNs")?,
+                get(&p, "dispatchNs")?,
+            ],
+            projection: &self.projection,
+            service: y[start..start + 11].try_into()?,
+            raw: value("estimatedNs")?,
+        })
+    }
+}
+
+#[derive(Clone)]
+pub struct Service<'a> {
+    pub shape: [f64; 12],
+    pub time: [f64; 4],
+    pub projection: &'a [f64; 403],
+    pub service: [f64; 11],
+    pub raw: f64,
+}
+
+impl Service<'_> {
+    pub fn basis(&self) -> Result<Basis> {
+        let [issue, memory, dependency, dispatch] = self.time;
         let (linear, hidden, base) = features::apply(
-            shape,
-            value("issueNs")?,
-            value("memoryNs")?,
-            value("dependencyNs")?,
-            get(&p, "dispatchNs")?,
-            &self.projection,
+            &self.shape,
+            issue,
+            memory,
+            dependency,
+            dispatch,
+            self.projection,
+            &self.service,
         )
         .map_err(|e| format!("basis {e:?}"))?;
-        let raw = value("estimatedNs")?;
+        let raw = self.raw;
         if !(raw > 0.
             && base > 0.
             && linear
@@ -332,4 +364,87 @@ impl Predictors {
                 .predict(&x.hidden, self.analytic.predict(&x.linear, x.base)?),
         }
     }
+}
+
+/// A pullback for a calibrated layer, optionally followed by a residual layer.
+/// The residual layer consumes the primary output as its `base`.
+#[derive(Debug)]
+pub struct PredictionPullback {
+    pub primary: DurationPullback,
+    pub residual: Option<DurationPullback>,
+}
+
+impl PredictionPullback {
+    pub fn value(&self) -> f64 {
+        self.residual.as_ref().unwrap_or(&self.primary).value
+    }
+}
+
+impl Predictors {
+    /// Hold the selected method and all discrete layout choices fixed.
+    /// For a standalone neural head, base = 1000 ns is a normalization constant.
+    pub fn duration_vjp(&self, method: Method, x: &Basis, seed: f64) -> Result<PredictionPullback> {
+        let (primary, residual) = match method {
+            Method::Parametric => (self.analytic.duration_vjp(&x.linear, x.base, seed)?, None),
+            Method::Neural => (self.neural.duration_vjp(&x.hidden, 1000., seed)?, None),
+            Method::Hybrid => {
+                let base = self.analytic.predict(&x.linear, x.base)?;
+                let head = self.hybrid.duration_vjp(&x.hidden, base, seed)?;
+                (
+                    self.analytic.duration_vjp(&x.linear, x.base, head.base)?,
+                    Some(head),
+                )
+            }
+            Method::Fixed | Method::Raw => return Err("expected a fitted predictor".into()),
+        };
+        Ok(PredictionPullback { primary, residual })
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn hybrid_base_cotangent_reaches_the_first_head() {
+    let fit = Fit {
+        weights: std::array::from_fn(|i| (0.8 * i as f64).cos() * 0.05),
+    };
+    let x = Basis {
+        linear: std::array::from_fn(|i| (i as f64).cos()),
+        hidden: std::array::from_fn(|i| (0.1 * i as f64).sin()),
+        raw: 1400.,
+        base: 1500.,
+    };
+    let model = Predictors {
+        analytic: fit.clone(),
+        neural: Fit::default(),
+        hybrid: fit,
+        fixed: 0,
+    };
+    let seed = -0.246;
+    let vjp = model.duration_vjp(Method::Hybrid, &x, seed).unwrap();
+    assert_eq!(
+        vjp.value().to_bits(),
+        model.estimate(Method::Hybrid, &x).unwrap().to_bits()
+    );
+    let pair = vjp.residual.unwrap();
+    let direction = |i| (i as f64 + 0.3).sin();
+    let directional = |h: f64| {
+        let mut m = model.clone();
+        for i in 0..32 {
+            m.analytic.weights[i] += h * direction(i);
+            m.hybrid.weights[i] += h * direction(i + 32);
+        }
+        m.estimate(Method::Hybrid, &x).unwrap()
+    };
+    let h = 1e-5;
+    let lhs = seed * (directional(h) - directional(-h)) / (2. * h);
+    let rhs = vjp
+        .primary
+        .weights
+        .iter()
+        .chain(&pair.weights)
+        .enumerate()
+        .map(|(i, v)| direction(i) * v)
+        .sum::<f64>();
+    assert!((lhs - rhs).abs() <= 1e-7 * rhs.abs().max(1.));
+    assert!(model.duration_vjp(Method::Fixed, &x, seed).is_err());
 }

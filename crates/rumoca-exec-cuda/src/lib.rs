@@ -27,7 +27,7 @@ pub use graph::{
 };
 pub use graph_timer::{CudaGraphTimer, CudaSequence, CudaSubmissionCost};
 pub use packed_gather::{CudaPackedGather, PackedGatherBatch, PackedGatherEntry};
-pub use pinned::PinnedBytes;
+pub use pinned::{MappedBytes, PinnedBytes};
 pub use pointwise_map::{
     CudaKernelResources, CudaMap, CudaMapBuffers, CudaMapEntry, CudaMapGraphStage, CudaSmLimits,
 };

@@ -23,8 +23,7 @@ fn advance(physics: &Interval<'_>, data: &[f32], rows: CUdeviceptr) -> Result<CU
     let driver = physics.pool.driver();
     driver.copy_h2d(physics.frames[0].x, &x)?;
     let mut ops = Vec::new();
-    physics.append_step(&mut ops, Rule::Exact, true, None)?;
-    physics.append_box_loads(&mut ops, rows, None)?;
+    physics.append_step_with_loads(&mut ops, Rule::Exact, true, None, Some(rows))?;
     let graph = physics.capture(&ops)?;
     // SAFETY: both pools are live through synchronization, including the last contact rows.
     unsafe { graph.enqueue(CUstream::null())? };

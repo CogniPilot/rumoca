@@ -201,6 +201,32 @@ fn a_literal_aggregate_can_be_returned_from_the_device_table() {
     let source = render_for_target(&table, 0, true);
     assert!(source.contains("static __device__ int64_t"), "{source}");
     assert!(source.contains("if (out[0]) rmc_device_copy("), "{source}");
+    assert!(source.contains("__noinline__ void rmc_device_copy("));
+    assert!(!source.contains("rmc_counted_copy("));
+}
+
+#[test]
+fn inline_device_copies_keep_aligned_walk_out_of_callers() {
+    let mut environment = super::super::super::create_environment();
+    environment
+        .add_template(
+            "device_copy",
+            r#"{% from "cuda-device-support.cu.jinja" import typed_copy %}{{ typed_copy(512, 2) }}"#,
+        )
+        .unwrap();
+    let source = environment
+        .get_template("device_copy")
+        .unwrap()
+        .render(())
+        .unwrap();
+    let (walk, caller) = source
+        .split_once("RMC_NOINLINE void rmc_device_copy")
+        .unwrap();
+    assert!(walk.contains("__noinline__ void rmc_counted_copy("));
+    assert!(walk.contains("#pragma unroll 2"));
+    assert!(!caller.contains("__builtin_assume_aligned"));
+    assert!(caller.contains("if (bytes <= 512u)"));
+    assert!(caller.contains("rmc_counted_copy(destination, source, bytes)"));
 }
 
 #[test]

@@ -119,7 +119,7 @@ impl Calibration {
                     .map_err(|_| "transfer features")?
             }
         };
-        let (_, hidden, _) = features::apply(&shape, 1., 1., 1., 1., &self.projection)
+        let (_, hidden, _) = features::apply(&shape, 1., 1., 1., 1., &self.projection, &[0.; 11])
             .map_err(|_| "hidden features")?;
         if base <= 0. || !base.is_finite() || !analytic.iter().chain(&hidden).all(|x| x.is_finite())
         {

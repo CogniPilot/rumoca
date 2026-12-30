@@ -134,6 +134,105 @@ fit.
   has enough distinct graphs in a single chain sweep to demonstrate
   generalization.
 
+## How to search a discrete schedule
+
+Separate changes to the program from changes to the parameters of a
+fixed implementation. A split pullback has a different graph of launches,
+dependencies and scratch buffers than a fused pullback. A dense multiply
+and a packed multiply have different access patterns. Giving either pair
+arbitrary numeric labels and differentiating those numbers does not
+estimate the cost of a switch.
+
+### Design evidence
+
+* [Zhao, Sharif, Adve and Misailovic, Felix, ASPLOS 2024](https://doi.org/10.1145/3620666.3651348)
+  optimize a relaxed schedule, project it onto integers, check the result
+  and measure candidates. Their [factor transformation](https://github.com/uiuc-arc/felix/blob/4a0002258941f9c4ddcc8d0717badf27207f450c/src/felix/feat_transform.cc#L519-L565)
+  gives exact loop tiling a useful coordinate system. For 96 iterations,
+  distribute five factors of two and one factor of three among the levels
+  of the nest. Nonnegative exponents whose sums are 5 and 1 preserve the
+  iteration count. A masked final tile needs a separate coverage argument.
+  Their [optimizer](https://github.com/uiuc-arc/felix/blob/4a0002258941f9c4ddcc8d0717badf27207f450c/python/tvm/felix/optim.py#L141-L216)
+  also collects candidates along multiple trajectories. Keep the actual
+  variant, its schedule and its score together through filtering and reranking.
+* [Anderson et al., GPU autoscheduling for Halide](https://arxiv.org/abs/2012.07145)
+  spend more time on expensive stages and sample related schedules in
+  groups. In a training graph the useful quantity is the time saved on
+  the critical path per second spent compiling and measuring. Recompute
+  this priority after changing fusion or memory placement.
+* [BaCO](https://arxiv.org/abs/2212.11142) handles ordered choices, permutations
+  and constraints. This is a candidate for the outer search when layouts
+  have few observations and no common smooth parameterization. Compare
+  against structural sampling under the same compilation and timing budget.
+* [Rockmate](https://proceedings.mlr.press/v202/zhao23b.html) uses the
+  structure of the backward pass to plan recomputation. [Welder](https://www.usenix.org/conference/osdi23/presentation/shi)
+  considers reuse at the level of tiles. The [layout pass](hybrid-expression-graphs.md#a-small-exact-layout-search)
+  can exploit shared conversions when costs are additive. A compiler can
+  also offer mixed dense and sparse candidates, as in [SparseTIR](https://arxiv.org/abs/2207.04606)
+  and [Insum](https://arxiv.org/abs/2510.17505). Charge index reads, packing,
+  workspace and synchronization to the candidate that requires them.
+* The [TileSight preprint](https://arxiv.org/abs/2607.22432) models tile
+  traffic, pipeline overlap and cache reuse. The [STEP preprint](https://arxiv.org/abs/2612.32631)
+  tracks the transformation that created each operation when constructing
+  a schedule for NPUs. Both motivate recording the origin of work in the
+  cost graph. Neither study establishes accuracy for contact dynamics on
+  an RTX 3090.
+
+### Differentiate the fitted model and keep legal candidates
+
+The map experiment uses a local approximation to screen a finite set.
+Given a legal baseline and an alternative, compute the hardware descriptors
+for both, including the discrete effects of partial waves and occupancy
+limits. Dot the duration gradient at the baseline with the descriptor
+difference. The derivative is with respect to the continuous inputs to
+the timing model. It makes no smoothness assumption about CUDA's integer
+launch decisions. Retain the baseline and reprice every short-listed
+layout using the full predictor. Following the candidate search in
+[Felix](https://doi.org/10.1145/3620666.3651348), keep several proposals
+alive. In particular, keep each original layout index paired with its
+own cost through [sorting and feasibility filtering](https://github.com/uiuc-arc/felix/blob/4a0002258941f9c4ddcc8d0717badf27207f450c/python/tvm/felix/optim.py#L352-L381).
+
+The compiler emits derivatives of the Modelica feature and prediction
+functions. Rust connects their pullbacks to the resource schedule.
+For a composition, seed each invocation with the derivative of the
+makespan with respect to that invocation's price. Sum the seeds for
+a shared family before propagating through its predictor. For the hybrid
+include the path from the correction through the calibrated baseline.
+The reported slopes use unrounded durations. The rescheduled comparison
+rounds to nanoseconds and reruns the schedule with the changed family
+price. Ties can change the active path. Test the effects of a discrete
+choice by repricing the actual graph.
+
+On one RTX 3090 recording with 120 held-out pointwise workloads, screening
+to three of eleven choices matched the full parametric predictor's choice
+in 116 cases. The geometric mean measured slowdown relative to the best
+timed layout was 1.0152 versus 1.0150 for all eleven. For the hybrid the
+choices matched in 103 cases, with slowdowns of 1.0130 and 1.0132.
+These differences are too small to establish a model ranking. Report the
+time to build all hardware descriptions separately from screening. The
+forward and reverse checks in the generated host also compare with centered
+finite differences away from branch boundaries.
+
+### What to test
+
+For a fixed order, seed each group's duration with its
+[critical-path contribution](execution-time-model.md#analytical-sensitivities).
+Apply the Modelica cost function's pullback to continuous features before
+rounding nanoseconds. At a tie, inspect the other critical paths as well.
+For a change to a discrete setting, reprice the legal schedule, including
+new transfers, launches, tails and resource limits. Probe both sides of a
+register-allocation threshold. Two variants with the same occupancy can
+still differ in issue stalls, spills and locality.
+
+Keep one cost per executable and input shape. Include precision,
+determinism, deployment, device and toolchain in the identity. Compare the
+best complete update selected by each search with the best fitting
+measurement in a held-out set. Report the time penalty, misses of the
+memory limit and the number of probes as well as mean percentage error.
+When reusing a measured control, report error on the change separately.
+A large unchanged part of the update can hide a model that ranks every
+change incorrectly.
+
 ## When continuous time is useful
 
 A [neural ODE](https://arxiv.org/abs/1806.07366) learns a state derivative.

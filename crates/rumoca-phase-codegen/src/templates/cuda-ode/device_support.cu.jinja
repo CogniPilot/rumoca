@@ -104,15 +104,11 @@ static __device__ bool {{ name }}_try_warp(RmcCudaFactorWorker* worker, const vo
 {% endmacro %}
 
 {%- macro typed_copy(inline_bytes=0, unroll=1) -%}
-/* Keep large typed copies as a counted walk. A sized memcpy here can
- * expand thousands of loads and stores into the caller's PTX. */
-RMC_UNUSED static __device__ RMC_NOINLINE void rmc_device_copy(void* destination, const void* source, size_t bytes) {
-{% if inline_bytes > 0 %}
-    if (bytes <= {{ inline_bytes }}u) {
-        if (destination != source) memcpy(destination, source, bytes);
-        return;
-    }
-{% endif %}
+{%- set walk = "rmc_counted_copy" if inline_bytes > 0 else "rmc_device_copy" -%}
+/* Keep the guarded alignment assumptions inside the counted walk. CUDA
+ * may inline the surrounding typed calls, including their local arrays. */
+RMC_UNUSED static __device__ __noinline__ void {{ walk }}(void* destination, const void* source, size_t bytes) {
+    if (destination == source) return;
     unsigned char* dst = (unsigned char*)destination;
     const unsigned char* src = (const unsigned char*)source;
 #if defined(__CUDA_ARCH__)
@@ -135,6 +131,15 @@ RMC_UNUSED static __device__ RMC_NOINLINE void rmc_device_copy(void* destination
 #endif
     for (size_t i = 0; i < bytes; ++i) dst[i] = src[i];
 }
+{% if inline_bytes > 0 %}
+RMC_UNUSED static __device__ RMC_NOINLINE void rmc_device_copy(void* destination, const void* source, size_t bytes) {
+    if (bytes <= {{ inline_bytes }}u) {
+        if (destination != source) memcpy(destination, source, bytes);
+    } else {
+        {{ walk }}(destination, source, bytes);
+    }
+}
+{% endif %}
 {%- endmacro %}
 
 {%- macro packed_arithmetic(real_format) -%}

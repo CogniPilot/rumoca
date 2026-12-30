@@ -11,13 +11,16 @@
 //!
 //! At each cut, two prefixes with the same live producers, implementations
 //! and materialized copies have identical future choices. Keep the cheaper
-//! prefix. Work can grow exponentially with the number of live alternatives,
+//! prefix, or the nondominated time and storage tradeoffs when allocations
+//! must fit a capacity. Work can grow exponentially with the number of live alternatives,
 //! so a failed budget returns no recommendation. Keep the original deployment
 //! in that case. Concurrent resources require a separate schedule evaluation.
 
+mod marginal;
 #[cfg(test)]
 mod tests;
 
+pub use marginal::{ResidentAnalysis, ResidentCost, analyze_resident};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt,
@@ -52,11 +55,30 @@ pub struct Selection {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum LayoutError {
-    InvalidInput { region: usize, input: usize },
-    WrongArity { region: usize, variant: usize },
-    WrongChoiceCount { expected: usize, found: usize },
-    UnknownVariant { region: usize, variant: usize },
-    Infeasible { region: usize },
+    InvalidInput {
+        region: usize,
+        input: usize,
+    },
+    WrongArity {
+        region: usize,
+        variant: usize,
+    },
+    WrongChoiceCount {
+        expected: usize,
+        found: usize,
+    },
+    WrongAllocationCount {
+        region: usize,
+        expected: usize,
+        found: usize,
+    },
+    UnknownVariant {
+        region: usize,
+        variant: usize,
+    },
+    Infeasible {
+        region: usize,
+    },
     BudgetExceeded,
     TimeOverflow,
 }
@@ -75,6 +97,16 @@ impl fmt::Display for LayoutError {
             }
             Self::WrongChoiceCount { expected, found } => {
                 write!(f, "expected {expected} region choices, found {found}")
+            }
+            Self::WrongAllocationCount {
+                region,
+                expected,
+                found,
+            } => {
+                write!(
+                    f,
+                    "expected {expected} allocation prices at region {region}, found {found}"
+                )
             }
             Self::UnknownVariant { region, variant } => {
                 write!(f, "unknown variant {variant} for region {region}")
@@ -154,62 +186,185 @@ fn extend(
 }
 
 #[derive(Clone, Copy, Default)]
-struct Prefix {
+struct Point {
     // Saturating here cannot hide a representable solution. Costs never decrease.
     ns: u128,
     parent: Option<usize>,
 }
 
-/// Return the minimum supplied serial cost, or fail without a partial plan.
-/// Ties retain the first transition in deterministic frontier and variant order.
-pub fn select(regions: &[Region], budget: usize) -> Result<Selection, LayoutError> {
-    let last = last_uses(regions)?;
-    let mut current = BTreeMap::from([(Frontier::new(), Prefix::default())]);
-    let mut trace = Vec::new();
-    let mut evaluations = 0;
-    for (region, task) in regions.iter().enumerate() {
-        let mut next = BTreeMap::<Frontier, Prefix>::new();
-        let transitions = current.iter().flat_map(|(frontier, prefix)| {
-            (0..task.variants.len()).map(move |variant| (frontier, prefix, variant))
-        });
-        for (frontier, prefix, variant) in transitions {
-            if evaluations == budget {
-                return Err(LayoutError::BudgetExceeded);
-            }
-            evaluations += 1;
-            let Some((state, cost)) = extend(regions, &last, frontier, region, variant, |_| {})
-            else {
-                continue;
-            };
-            let ns = prefix.ns.saturating_add(cost);
-            if next.get(&state).is_some_and(|prev| prev.ns <= ns) {
-                continue;
-            }
-            let parent = Some(trace.len());
-            trace.push((variant, prefix.parent));
-            next.insert(state, Prefix { ns, parent });
-        }
-        if next.is_empty() {
-            return Err(LayoutError::Infeasible { region });
-        }
-        current = next;
-    }
-    let winner = current[&Frontier::new()];
-    let mut choices = Vec::with_capacity(regions.len());
-    let mut link = winner.parent;
+type Curve = BTreeMap<u64, Point>;
+type Cut = BTreeMap<Frontier, Curve>;
+type Trace = Vec<(usize, Option<usize>)>;
+
+fn boundary() -> Cut {
+    Cut::from([(Frontier::new(), Curve::from([(0, Point::default())]))])
+}
+
+fn follow(trace: &Trace, mut link: Option<usize>, choices: &mut Vec<usize>) {
     while let Some(i) = link {
         let (variant, parent) = trace[i];
         choices.push(variant);
         link = parent;
     }
+}
+
+/// Serial execution with a capacity for allocations that survive the whole pass.
+/// Reserve temporary workspace, including live conversion copies, separately.
+#[derive(Debug, PartialEq, Eq)]
+pub struct ResidentPlan {
+    pub plan: Plan,
+    pub resident_bytes: u64,
+}
+
+/// Minimize time, breaking ties by resident storage. Each row of `bytes` prices
+/// the persistent allocations of one region's variants in declaration order.
+/// Unlike live values these allocations survive the region's final consumer
+/// (for example a forward tape needed in a subsequent reverse traversal).
+pub fn plan_resident(
+    regions: &[Region],
+    bytes: &[Vec<u64>],
+    capacity: u64,
+    budget: usize,
+) -> Result<ResidentPlan, LayoutError> {
+    validate_bytes(regions, bytes)?;
+    let Forward {
+        selection,
+        resident_bytes,
+        ..
+    } = search(regions, capacity, budget, |r, v| bytes[r][v], drop)?;
+    Ok(ResidentPlan {
+        plan: materialize(regions, selection)?,
+        resident_bytes,
+    })
+}
+
+fn validate_bytes(regions: &[Region], bytes: &[Vec<u64>]) -> Result<(), LayoutError> {
+    if bytes.len() != regions.len() {
+        return Err(LayoutError::WrongChoiceCount {
+            expected: regions.len(),
+            found: bytes.len(),
+        });
+    }
+    for (region, (r, row)) in regions.iter().zip(bytes).enumerate() {
+        if row.len() != r.variants.len() {
+            return Err(LayoutError::WrongAllocationCount {
+                region,
+                expected: r.variants.len(),
+                found: row.len(),
+            });
+        }
+    }
+    Ok(())
+}
+
+// Costs strictly decrease with storage on each live frontier. Only the
+// immediate predecessor needs to be checked for dominance.
+// Discard the consecutive larger allocations that the new point dominates.
+fn admit(
+    curve: &mut Curve,
+    bytes: u64,
+    ns: u128,
+    variant: usize,
+    link: Option<usize>,
+    trace: &mut Trace,
+) {
+    if curve
+        .range(..=bytes)
+        .next_back()
+        .is_some_and(|(_, p)| p.ns <= ns)
+    {
+        return;
+    }
+    while let Some((&key, p)) = curve.range(bytes..).next() {
+        if p.ns < ns {
+            break;
+        }
+        curve.remove(&key);
+    }
+    let parent = Some(trace.len());
+    trace.push((variant, link));
+    curve.insert(bytes, Point { ns, parent });
+}
+
+/// Return the minimum supplied serial cost, or fail without a partial plan.
+/// Ties retain the first transition in deterministic frontier and variant order.
+pub fn select(regions: &[Region], budget: usize) -> Result<Selection, LayoutError> {
+    Ok(search(regions, 0, budget, |_, _| 0, drop)?.selection)
+}
+
+struct Forward {
+    selection: Selection,
+    resident_bytes: u64,
+    trace: Trace,
+    last: Vec<usize>,
+}
+
+fn charge(evaluations: &mut usize, budget: usize) -> Result<(), LayoutError> {
+    if *evaluations >= budget {
+        return Err(LayoutError::BudgetExceeded);
+    }
+    *evaluations += 1;
+    Ok(())
+}
+
+fn search(
+    regions: &[Region],
+    capacity: u64,
+    budget: usize,
+    bytes: impl Fn(usize, usize) -> u64,
+    mut save: impl FnMut(Cut),
+) -> Result<Forward, LayoutError> {
+    let last = last_uses(regions)?;
+    let mut current = boundary();
+    let mut trace = Vec::new();
+    let mut evaluations = 0;
+    for (region, task) in regions.iter().enumerate() {
+        let mut next = Cut::new();
+        let transitions = current.iter().flat_map(|(frontier, curve)| {
+            curve.iter().flat_map(move |(&used, prefix)| {
+                (0..task.variants.len()).map(move |variant| (frontier, used, prefix, variant))
+            })
+        });
+        for (frontier, used, prefix, variant) in transitions {
+            charge(&mut evaluations, budget)?;
+            let allocation = bytes(region, variant);
+            if allocation > capacity - used {
+                continue;
+            }
+            let Some((state, cost)) = extend(regions, &last, frontier, region, variant, |_| {})
+            else {
+                continue;
+            };
+            let ns = prefix.ns.saturating_add(cost);
+            let allocated = used + allocation;
+            let curve = next.entry(state).or_default();
+            admit(curve, allocated, ns, variant, prefix.parent, &mut trace);
+        }
+        if next.is_empty() {
+            return Err(LayoutError::Infeasible { region });
+        }
+        save(current);
+        current = next;
+    }
+    let (&resident_bytes, winner) = current[&Frontier::new()]
+        .last_key_value()
+        .expect("a feasible, nonempty cost curve");
+    let mut choices = Vec::with_capacity(regions.len());
+    follow(&trace, winner.parent, &mut choices);
     choices.reverse();
-    Ok(Selection {
+    let selection = Selection {
         choices,
         duration_ns: winner
             .ns
             .try_into()
             .map_err(|_| LayoutError::TimeOverflow)?,
         evaluations,
+    };
+    Ok(Forward {
+        selection,
+        resident_bytes,
+        trace,
+        last,
     })
 }
 
@@ -242,7 +397,10 @@ pub struct Plan {
 /// The search stores only predecessor links. Replay its winning transitions
 /// once so the consumer never needs to infer which buffers to copy.
 pub fn plan(regions: &[Region], budget: usize) -> Result<Plan, LayoutError> {
-    let selection = select(regions, budget)?;
+    materialize(regions, select(regions, budget)?)
+}
+
+fn materialize(regions: &[Region], selection: Selection) -> Result<Plan, LayoutError> {
     let mut plan = plan_for(regions, &selection.choices)?;
     debug_assert_eq!(selection.duration_ns, plan.selection.duration_ns);
     plan.selection.evaluations = selection.evaluations;

@@ -26,6 +26,7 @@ implicitStage
 diagonalTrial
 hermiteStep
 hermiteSample
+EventSensitivity
 NumericalDifferentiation
 BackwardDifferences
 DifferenceGrid

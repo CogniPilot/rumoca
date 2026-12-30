@@ -8,34 +8,17 @@
 use anyhow::{Context, Result, ensure};
 use blake3::{Hash, Hasher};
 use std::{
-    collections::BTreeMap,
     ffi::OsStr,
     fs,
     io::{ErrorKind, Write},
     path::{Path, PathBuf},
     process::Command,
-    sync::Mutex,
 };
 use tempfile::NamedTempFile;
 
 fn field(hash: &mut Hasher, data: &[u8]) {
     hash.update(&(data.len() as u64).to_le_bytes());
     hash.update(data);
-}
-
-// All workers in one run use the same pinned compiler.
-fn compiler(program: &Path) -> Result<Hash> {
-    static BINARIES: Mutex<BTreeMap<PathBuf, Hash>> = Mutex::new(BTreeMap::new());
-    let mut binaries = BINARIES.lock().expect("compiler fingerprints");
-    let program = program.canonicalize()?;
-    if let Some(hash) = binaries.get(&program) {
-        return Ok(*hash);
-    }
-    let digest = Hasher::new()
-        .update_reader(fs::File::open(&program)?)?
-        .finalize();
-    binaries.insert(program, digest);
-    Ok(digest)
 }
 
 fn hash_tree(hash: &mut Hasher, stage: &Path, root: &Path) -> Result<bool> {
@@ -172,7 +155,8 @@ impl Entry {
             return Ok(None);
         }
         let mut hash = Hasher::new_derive_key("rumoca xtask staged CUDA Modelica v1");
-        hash.update(compiler(Path::new(command.get_program()))?.as_bytes());
+        let compiler = Path::new(command.get_program()).canonicalize()?;
+        hash.update(super::fingerprint(&compiler)?.as_bytes());
         field(&mut hash, model.as_bytes());
         hash.update(&(roots.len() as u64).to_le_bytes());
         for pair in roots.as_chunks::<2>().0 {
@@ -391,6 +375,7 @@ template = "model.jinja"
         let mut command = stage(&dir)?;
         let mut key = Entry::for_command(&command)?.unwrap().key;
         for path in [
+            "compiler",
             "local/Another.mo",
             "sources/Library/package.mo",
             "target/model.jinja",
@@ -401,6 +386,34 @@ template = "model.jinja"
             key = changed;
         }
         assert!(Entry::for_command(command.arg("--another-option"))?.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn header_products_relocate_but_changed_call_precision_misses() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let root = tmp.path().canonicalize()?;
+        let compile = |name: &str, bits: u32| -> Result<Entry> {
+            let dir = root.join(name);
+            let command = stage(&dir)?;
+            fs::write(
+                dir.join("target/target.toml"),
+                format!(
+                    "call_precision = \"f{bits}\"\n[[files]]\npath = \"op.cuh\"\ntemplate = \"model.jinja\"\n"
+                ),
+            )?;
+            Ok(Entry::for_command(&command)?.unwrap())
+        };
+        let first = compile("first", 32)?;
+        let cache = root.join("cache");
+        fs::create_dir(first.stage.join("generated"))?;
+        fs::write(first.stage.join("generated/op.cuh"), "operator")?;
+        first.publish(&cache)?;
+        let other = compile("other", 64)?;
+        assert!(!other.restore(&cache)?);
+        let same = compile("same", 32)?;
+        assert!(same.restore(&cache)?);
+        assert_eq!(fs::read(same.stage.join("generated/op.cuh"))?, b"operator");
         Ok(())
     }
 

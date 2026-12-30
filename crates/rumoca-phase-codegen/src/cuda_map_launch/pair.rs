@@ -39,9 +39,21 @@ pub struct CudaPairLaunch {
     pub pivot_band: u32,
     /// Unroll count inside a band. Changing it never reorders the pivots.
     pub pivot_unroll: u32,
-    /// Maximum rows owned by one lane per triangular tile. Zero uses
-    /// the fixed strided assignment. Both orders preserve each cell's fold.
+    /// Peel leading pivots when at most this many rows exceed one warp.
+    /// Zero keeps all excess rows in the trailing block.
+    pub max_peeled_rows: u32,
+    /// Maximum rows owned by one lane per triangular tile. For systems
+    /// wider than a warp, tiling also folds adjacent equal supports in the
+    /// transpose product. Zero keeps fixed strides and fixed vector owners.
     pub triangle_rows: u32,
+    /// Load the tile mapping once per lane before the Newton iterations.
+    pub preload_triangle: bool,
+    /// Leading width for single-contact updates. Zero reuses the group layout.
+    pub singleton_panel: u32,
+    /// Pack scene pairs into words and read the next batch during the current one.
+    pub prefetch_pairs: bool,
+    /// Run capsule–box narrow-phase calls together and merge hits in pair order.
+    pub group_box_contacts: bool,
     pub mass_product: MassProduct,
     /// Number of contact groups to retain in shared memory for repeated
     /// Jacobian products. Zero reads all groups from the exchange buffer.
@@ -73,7 +85,12 @@ impl Default for CudaPairLaunch {
             order: None,
             pivot_band: 32,
             pivot_unroll: 2,
+            max_peeled_rows: 3,
             triangle_rows: 0,
+            preload_triangle: false,
+            singleton_panel: 0,
+            prefetch_pairs: false,
+            group_box_contacts: false,
             mass_product: MassProduct::Packed,
             jacobian_groups: 0,
             jacobian_store_width: 1,
@@ -117,6 +134,29 @@ impl CudaPairLaunch {
                 "CUDA warp-wide control requires a full cooperative consumer",
             ));
         }
+        if self.group_box_contacts && (self.workers_per_world[0] != 32 || self.queue_batches != 0) {
+            return Err(CodegenError::template(
+                "CUDA contact grouping requires a cooperative producer and a full prefix queue",
+            ));
+        }
+        if self.prefetch_pairs && self.workers_per_world[0] != 32 {
+            return Err(CodegenError::template(
+                "CUDA pair prefetch requires a cooperative producer",
+            ));
+        }
+        if self.preload_triangle && self.triangle_rows == 0 {
+            return Err(CodegenError::template(
+                "CUDA tile preloading requires a triangular tile map",
+            ));
+        }
+        if self.singleton_panel > 32
+            || ((self.preload_triangle || self.singleton_panel != 0)
+                && self.workers_per_world[1] != 32)
+        {
+            return Err(CodegenError::template(
+                "CUDA Hessian panels require a cooperative consumer and at most 32 columns",
+            ));
+        }
         if self.jacobian_groups > 32 {
             return Err(CodegenError::template(
                 "CUDA contact cache cannot exceed one warp of groups",
@@ -125,6 +165,12 @@ impl CudaPairLaunch {
         if self.queue_batches > 32 {
             return Err(CodegenError::template(
                 "CUDA prefix queues support at most 32 batches before draining",
+            ));
+        }
+        // The cooperative factor accepts at most 41 rows and maps 32 to lanes.
+        if self.max_peeled_rows > 9 {
+            return Err(CodegenError::template(
+                "CUDA cooperative factors can peel at most 9 leading rows",
             ));
         }
         let valid = |[band, unroll]: [u32; 2]| {
@@ -193,6 +239,88 @@ pub(crate) fn triangle_tiles(side: u32, max_rows: u32) -> Result<Value, Error> {
 mod tests {
     use super::*;
     #[test]
+    fn panels_and_prefetch_require_their_cooperative_owners() {
+        for workers in [[1, 1], [32, 1], [1, 32], [32, 32]] {
+            let mut plan = CudaPairLaunch {
+                workers_per_world: workers,
+                prefetch_pairs: true,
+                ..Default::default()
+            };
+            assert_eq!(plan.validate().is_ok(), workers[0] == 32);
+            plan.prefetch_pairs = false;
+            plan.group_box_contacts = true;
+            assert!(plan.validate().is_err());
+            plan.queue_batches = 0;
+            assert_eq!(plan.validate().is_ok(), workers[0] == 32);
+            plan.group_box_contacts = false;
+            plan.preload_triangle = true;
+            assert!(plan.validate().is_err());
+            plan.triangle_rows = 3;
+            assert_eq!(plan.validate().is_ok(), workers[1] == 32);
+            plan.preload_triangle = false;
+            plan.singleton_panel = 32;
+            assert_eq!(plan.validate().is_ok(), workers[1] == 32);
+            plan.singleton_panel = 33;
+            assert!(plan.validate().is_err());
+        }
+    }
+
+    // Check every partial support. Columns are sorted and distinct, so a
+    // bijection on lower coordinates also proves write ownership in H.
+    fn check_panel(cut: usize, count: usize) {
+        let span = (2 * cut).saturating_sub(32).max(cut.div_ceil(2));
+        let mut writes = [[0u8; 32]; 32];
+        for lane in 0..32 {
+            let (col, skip) = if lane < cut {
+                (lane, 0)
+            } else {
+                (lane - cut, span)
+            };
+            let first = col + skip;
+            let end = count.min(cut).min(first + span);
+            for row in writes.iter_mut().take(end).skip(first) {
+                row[col] += 1;
+            }
+            for row in writes.iter_mut().take(count).skip(lane.max(cut)) {
+                row[lane] += 1;
+            }
+        }
+        for (row, cells) in writes.iter().enumerate() {
+            for (col, &owners) in cells.iter().enumerate() {
+                assert_eq!(owners, u8::from(row < count && col <= row));
+            }
+        }
+    }
+
+    #[test]
+    fn singleton_panels_cover_exactly_the_lower_triangle() {
+        for cut in 1..=32 {
+            for count in 0..=32 {
+                check_panel(cut, count);
+            }
+        }
+    }
+
+    #[test]
+    fn prefetch_reads_exactly_the_published_pair_indices() {
+        for count in (1usize..=65).chain([127, 128, 129, 32766, 32767]) {
+            check_prefetch(count);
+        }
+    }
+
+    fn check_prefetch(count: usize) {
+        for lane in 0..32 {
+            let mut next = (lane < count).then_some(lane);
+            for base in (1..=count).step_by(32) {
+                let id = base + lane;
+                assert_eq!(next, (id <= count).then_some(id - 1));
+                next = (id + 32 <= count).then_some(id + 31);
+            }
+            assert!(next.is_none());
+        }
+    }
+
+    #[test]
     fn warp_control_requires_a_cooperative_consumer() {
         for workers in [[1, 1], [32, 1], [1, 32], [32, 32]] {
             let plan = CudaPairLaunch {
@@ -242,6 +370,73 @@ mod tests {
                 ..Default::default()
             };
             assert_eq!(plan.validate().is_ok(), jacobian_groups <= 32);
+        }
+    }
+
+    fn trace_transpose_warp(trace: &mut [Vec<(usize, u32)>], batch: usize, groups: &[u64]) {
+        let mut starts = 1_u32;
+        for (i, pair) in groups.windows(2).enumerate() {
+            if pair[0] != pair[1] {
+                starts |= 2 << i;
+            }
+        }
+        while starts != 0 {
+            let begin = starts.trailing_zeros() as usize;
+            starts &= starts - 1;
+            let end = groups.len().min(starts.trailing_zeros() as usize);
+            let mut bits = groups[begin];
+            assert!(bits.count_ones() <= 32);
+            for lane in 0..bits.count_ones() {
+                let column = bits.trailing_zeros() as usize;
+                bits &= bits - 1;
+                trace[column].extend((begin..end).map(|g| (batch * 32 + g, lane)));
+            }
+        }
+    }
+
+    // Trace (contact group, compact column) rather than a rounded sum.
+    // Equal traces prove every operand and its order, including runs
+    // split by a warp boundary and columns absent from intervening groups.
+    fn check_ordered_transpose(masks: &[u64]) {
+        let mut trace = vec![Vec::new(); 41];
+        for (batch, groups) in masks.chunks(32).enumerate() {
+            trace_transpose_warp(&mut trace, batch, groups);
+        }
+        for (column, actual) in trace.iter().enumerate() {
+            let bit = 1_u64 << column;
+            let expected = masks.iter().enumerate().filter_map(|(group, bits)| {
+                (bits & bit != 0).then_some((group, (bits & (bit - 1)).count_ones()))
+            });
+            assert!(expected.eq(actual.iter().copied()), "column {column}");
+        }
+    }
+
+    #[test]
+    fn tiled_transpose_preserves_the_ordered_fold_per_column() {
+        for packed in 0..512 {
+            check_ordered_transpose(&[packed & 7, (packed >> 3) & 7, packed >> 6]);
+        }
+        let full = u64::from(u32::MAX) << 9;
+        let columns = [full, 1 << 40, 0, (1 << 40) | 1, full];
+        for repeat in [1, 2, 3, 7, 31, 32, 33] {
+            let groups: Vec<_> = (0..93)
+                .map(|i| columns[(i / repeat) % columns.len()])
+                .collect();
+            for length in [0, 1, 31, 32, 33, 63, 64, 65, 93] {
+                check_ordered_transpose(&groups[..length]);
+            }
+        }
+    }
+
+    #[test]
+    fn factor_peeling_keeps_the_narrow_default_and_bounds_the_prefix() {
+        let default: CudaPairLaunch = serde_json::from_str("{}").unwrap();
+        assert_eq!(default.max_peeled_rows, 3);
+        for width in [0, 1, 3, 4, 9, 10] {
+            let plan: CudaPairLaunch =
+                serde_json::from_value(serde_json::json!({"max_peeled_rows": width})).unwrap();
+            assert_eq!(plan.max_peeled_rows, width);
+            assert_eq!(plan.validate().is_ok(), width <= 9);
         }
     }
 

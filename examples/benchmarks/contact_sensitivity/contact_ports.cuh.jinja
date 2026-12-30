@@ -1,0 +1,57 @@
+{# SPDX-License-Identifier: Apache-2.0
+   Copyright 2026 CogniPilot Foundation #}
+{% for mode in ["EVENT","GRID","SCREEN"] %}
+__device__ __forceinline__ int run_{{ mode }}(const double* state, const double* seed, double* result) {
+    const int64_t steps = {{ ticks }};
+    const void* inputs[] = {state, seed, &steps};
+    bool valid[RMC_TIMING_{{ mode }}_PREDICATES+1] = {};
+    void* outputs[RMC_TIMING_{{ mode }}_PREDICATES+1] = {result};
+    for(int j=0;j<RMC_TIMING_{{ mode }}_PREDICATES;++j) outputs[j+1] = valid+j;
+    int rc = RMC_TIMING_{{ mode }}(inputs, outputs, nullptr);
+    for(int j=0;j<RMC_TIMING_{{ mode }}_PREDICATES;++j) rc |= !valid[j];
+    return rc;
+}
+{% endfor %}
+
+// All graph stages use the same storage. queue[0] counts candidates, each
+// owning one slot in queue[1..n] and one disjoint row in the original order.
+#define CONTACT_BATCH const double* points, const double* seed, double* events, int* status, unsigned n, unsigned* queue
+{% for mode in ["EVENT","GRID"] %}
+extern "C" __global__ void timing_{{ mode }}(CONTACT_BATCH) {
+    unsigned i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i < n) status[i] = run_{{ mode }}(points+2*i, seed, events+6*i);
+}
+{% endfor %}
+
+extern "C" __global__ void timing_CLEAR(CONTACT_BATCH) {
+    queue[0] = 0;
+}
+
+extern "C" __global__ void timing_PARTITION(CONTACT_BATCH) {
+    unsigned i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= n) return;
+    unsigned lanes = __activemask();
+    double screened[7] = {};
+    int rc = run_SCREEN(points+2*i, seed, screened);
+    status[i] = rc;
+    bool solve = !rc && screened[0] != 0.0;
+    unsigned pending = __ballot_sync(lanes, solve);
+    if (!solve) {
+        for (int j=0; j<6; ++j) events[6*i+j] = screened[j+1];
+        return;
+    }
+    unsigned lane = threadIdx.x % 32;
+    unsigned leader = __ffs(pending)-1;
+    unsigned offset = 0;
+    if (lane == leader) offset = atomicAdd(queue, __popc(pending));
+    offset = __shfl_sync(pending, offset, leader);
+    queue[1+offset+__popc(pending & ((1u<<lane)-1))] = i;
+}
+
+extern "C" __global__ void timing_RESOLVE(CONTACT_BATCH) {
+    unsigned j = blockIdx.x * blockDim.x + threadIdx.x;
+    if (j >= queue[0]) return;
+    unsigned i = queue[1+j];
+    status[i] = run_EVENT(points+2*i, seed, events+6*i);
+}
+#undef CONTACT_BATCH

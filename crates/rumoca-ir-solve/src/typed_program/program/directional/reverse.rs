@@ -354,6 +354,10 @@ struct ReverseBuilder<'primal, 'program> {
     active: Vec<bool>,
     /// Each primal register's accumulated adjoint; none is zero.
     adjoints: Vec<Option<ProgramRegister<'program>>>,
+    /// Unmodified tensor carries of a map pullback initialized from +0.
+    /// A caller-supplied adjoint could contain -0, where adding an untouched
+    /// +0 and leaving the value in place have different IEEE results.
+    zero_carries: Vec<ProgramRegister<'program>>,
     /// Each primal slot's accumulated adjoint; none is zero.
     slot_adjoints: Vec<Option<ProgramRegister<'program>>>,
     /// Whether a register's adjoint may hold the zero an untaken `Select`
@@ -477,6 +481,7 @@ impl<'primal, 'program> ReverseBuilder<'primal, 'program> {
             slots,
             values: vec![None; registers],
             adjoints: vec![None; registers],
+            zero_carries: Vec::new(),
             slot_adjoints: vec![None; slot_count],
             guarded: vec![false; registers],
             slot_guarded: vec![false; slot_count],
@@ -1172,8 +1177,13 @@ impl<'primal, 'program> ReverseBuilder<'primal, 'program> {
             return Ok(());
         }
         let mut initial = Vec::with_capacity(real.len());
+        let mut fresh_tensors = Vec::with_capacity(real.len());
         for &index in &real {
             let register = captures[index];
+            fresh_tensors.push(
+                self.adjoints[register.index()].is_none()
+                    && !body.inputs()[index].dimensions().is_empty(),
+            );
             let start = match self.adjoints[register.index()].take() {
                 Some(adjoint) => adjoint,
                 None => self.zero(&self.type_of(register), provenance)?,
@@ -1229,6 +1239,9 @@ impl<'primal, 'program> ReverseBuilder<'primal, 'program> {
                 for (carry, &index) in real_captures.iter().enumerate() {
                     let running = sweep.builder.load(carried[carry], provenance)?;
                     sweep.slot_adjoints[index] = Some(running);
+                    sweep
+                        .zero_carries
+                        .extend(fresh_tensors[carry].then_some(running));
                 }
                 sweep.backward()?;
                 for (carry, &index) in real_captures.iter().enumerate() {

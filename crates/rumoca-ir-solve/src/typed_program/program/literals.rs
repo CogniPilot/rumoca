@@ -114,6 +114,7 @@ impl TypedProgram {
                 literals[destination.index()] = exact_integer_literal(
                     literals[operand.index()].as_ref(),
                     self.register_types()[destination.index()].element_type(),
+                    remaining,
                 );
             }
             SolveOperation::ConstructAggregate {
@@ -171,20 +172,40 @@ impl TypedProgram {
     }
 }
 
-fn exact_integer_literal(source: Option<&Literal>, target: SolveScalarType) -> Option<Literal> {
-    let Some(Literal::Scalar(SolveValueKind::Integer(value))) = source else {
+fn exact_integer_literal(
+    source: Option<&Literal>,
+    target: SolveScalarType,
+    remaining: &mut usize,
+) -> Option<Literal> {
+    let convert = |value| exact_integer_value(value, target);
+    match source? {
+        Literal::Scalar(value) => convert(*value).map(Literal::Scalar),
+        Literal::Table(values) => {
+            *remaining = remaining.checked_sub(values.len())?;
+            let entries = values.iter().copied().map(convert);
+            Some(Literal::Table(entries.collect::<Option<_>>()?))
+        }
+        Literal::IntegerFill(_) => None,
+    }
+}
+
+fn exact_integer_value(value: SolveValueKind, target: SolveScalarType) -> Option<SolveValueKind> {
+    let SolveValueKind::Integer(value) = value else {
         return None;
     };
-    let bits = match target {
+    match target {
         SolveScalarType::Real {
             format: SolveRealFormat::Binary32,
-        } if value.unsigned_abs() <= 1 << 24 => SolveValueKind::Real32((*value as f32).to_bits()),
+        } if value.unsigned_abs() <= 1 << 24 => {
+            Some(SolveValueKind::Real32((value as f32).to_bits()))
+        }
         SolveScalarType::Real {
             format: SolveRealFormat::Binary64,
-        } if value.unsigned_abs() <= 1 << 53 => SolveValueKind::Real64((*value as f64).to_bits()),
-        _ => return None,
-    };
-    Some(Literal::Scalar(bits))
+        } if value.unsigned_abs() <= 1 << 53 => {
+            Some(SolveValueKind::Real64((value as f64).to_bits()))
+        }
+        _ => None,
+    }
 }
 
 fn finite_literal(value: SolveValueKind) -> bool {

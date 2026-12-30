@@ -87,7 +87,7 @@ impl Network {
         Ok(())
     }
 
-    pub(super) fn check(&self, batch: u32, available: u32) -> Result<()> {
+    pub(crate) fn check(&self, batch: u32, available: u32) -> Result<()> {
         let rows = batch
             .checked_mul(2)
             .filter(|&v| v > 0 && v <= i32::MAX as u32)

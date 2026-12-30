@@ -3,7 +3,7 @@
 
 //! Page-locked host storage for transfers using the driver's lifetime.
 
-use super::{CUresult, CudaDriver, CudaError, cuda_check};
+use super::{CUdeviceptr, CUresult, CudaDriver, CudaError, cuda_check};
 use std::{ffi::c_void, num::NonZeroUsize, ptr::NonNull, slice};
 
 type Allocate = unsafe extern "C" fn(*mut *mut c_void, usize) -> CUresult;
@@ -79,3 +79,114 @@ impl Drop for PinnedBytes<'_> {
         });
     }
 }
+
+/// Page-locked host storage reserved for kernels on this driver's context.
+/// There is no host slice while the device can read or write the allocation.
+pub struct MappedBytes<'a> {
+    mapping: Mapping<PinnedBytes<'a>>,
+}
+
+impl MappedBytes<'_> {
+    /// Use only with the allocating context. Finish enqueueing work before
+    /// dropping this owner. Order overlapping accesses with stream dependencies.
+    pub fn device_ptr(&self) -> CUdeviceptr {
+        self.mapping.address
+    }
+}
+
+impl CudaDriver {
+    /// Allocate zeroed, host-backed device storage outside capture. Verify
+    /// both the live device and the actual address in its current context.
+    pub fn mapped_bytes(&self, bytes: NonZeroUsize) -> Result<MappedBytes<'_>, CudaError> {
+        const CAN_MAP_HOST_MEMORY: i32 = 19;
+        const UNIFIED_ADDRESSING: i32 = 41;
+        let capabilities = self.in_context::<_, CudaError>(|| {
+            Ok([
+                self.device_limit(CAN_MAP_HOST_MEMORY)?,
+                self.device_limit(UNIFIED_ADDRESSING)?,
+            ])
+        })?;
+        let mapping = Mapping::new(capabilities, || self.pinned_bytes(bytes))?;
+        Ok(MappedBytes { mapping })
+    }
+
+    fn mapped_address(&self, host: CUdeviceptr) -> Result<CUdeviceptr, CudaError> {
+        type Attribute = unsafe extern "C" fn(*mut c_void, i32, CUdeviceptr) -> CUresult;
+        const DEVICE_POINTER: i32 = 3;
+        // SAFETY: the signature matches CUDA's cuPointerGetAttribute.
+        let query = unsafe { self._lib.get::<Attribute>(b"cuPointerGetAttribute\0") }
+            .map_err(|e| CudaError::MissingSymbol(format!("cuPointerGetAttribute: {e}")))?;
+        let mut ptr = 0u64;
+        // SAFETY: DEVICE_POINTER writes a CUdeviceptr. The caller owns the live allocation.
+        cuda_check(
+            unsafe { query((&raw mut ptr).cast(), DEVICE_POINTER, host) },
+            "cuPointerGetAttribute",
+        )?;
+        Ok(ptr)
+    }
+}
+
+trait HostAllocation {
+    fn addresses(&self) -> Result<(CUdeviceptr, CUdeviceptr), CudaError>;
+    fn synchronize(&self) -> Result<(), CudaError>;
+}
+
+impl HostAllocation for PinnedBytes<'_> {
+    fn addresses(&self) -> Result<(CUdeviceptr, CUdeviceptr), CudaError> {
+        let host = self.ptr.as_ptr().addr() as CUdeviceptr;
+        let device = self
+            .driver
+            .in_context(|| self.driver.mapped_address(host))?;
+        Ok((host, device))
+    }
+
+    fn synchronize(&self) -> Result<(), CudaError> {
+        self.driver.in_context(|| self.driver.synchronize())
+    }
+}
+
+struct Mapping<T: HostAllocation> {
+    owner: Option<T>,
+    address: CUdeviceptr,
+}
+
+impl<T: HostAllocation> Mapping<T> {
+    fn new(
+        capabilities: [u32; 2],
+        allocate: impl FnOnce() -> Result<T, CudaError>,
+    ) -> Result<Self, CudaError> {
+        if capabilities.contains(&0) {
+            return Err(CudaError::InvalidInput {
+                operation: "mapped_bytes",
+                message: "device must support host mapping and unified addressing".into(),
+            });
+        }
+        let owner = allocate()?;
+        let (host, address) = owner.addresses()?;
+        if address == 0 || address != host {
+            return Err(CudaError::InvalidInput {
+                operation: "mapped_bytes",
+                message: "expected a unified address for cuMemAllocHost".into(),
+            });
+        }
+        Ok(Self {
+            owner: Some(owner),
+            address,
+        })
+    }
+}
+
+impl<T: HostAllocation> Drop for Mapping<T> {
+    fn drop(&mut self) {
+        // Include every stream, even on an early error. If synchronization
+        // fails, never free a mapping that might still be in flight.
+        if let Some(owner) = self.owner.take()
+            && owner.synchronize().is_err()
+        {
+            std::mem::forget(owner);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

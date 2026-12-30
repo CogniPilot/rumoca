@@ -315,21 +315,6 @@ impl Snapshots<'_> {
     }
 }
 
-/// Whether some conditional in `statements`, at any depth, owns a loop and so
-/// needs the branch-selection captures of this pass.
-pub(super) fn contains_loop_conditional(statements: &[rumoca_core::Statement]) -> bool {
-    statements.iter().any(|statement| match statement {
-        rumoca_core::Statement::For { equations, .. } => contains_loop_conditional(equations),
-        rumoca_core::Statement::While { block, .. } => contains_loop_conditional(&block.stmts),
-        rumoca_core::Statement::If {
-            cond_blocks,
-            else_block,
-            ..
-        } => branches_contain_loop(cond_blocks, else_block.as_deref()),
-        _ => false,
-    })
-}
-
 fn branches_contain_loop(
     cond_blocks: &[rumoca_core::StatementBlock],
     else_block: Option<&[rumoca_core::Statement]>,

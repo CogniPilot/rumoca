@@ -52,7 +52,7 @@ extern "C" __global__ void scene_contacts(const float *q,const float *v,const fl
     const int ncon=scanPairs(t.manifold,lane,true);
     if(!lane) rows[0]=ncon;
     for(int i=lane;i<ncon;i+=32) {
-        const auto& h=t.manifold.points[i];
+        const auto& h=t.manifold.inOrder(i);
         auto *row=rows+1+i*9;
         row[0]=(h.pair>>16)-1;
         row[1]=h.endpoint;
@@ -89,6 +89,24 @@ extern "C" __global__ void {{ model_name }}_box_loads(
     }
 }
 {% endif %}
+
+// Exercise the deployed factor solve independently of contact generation.
+// Each input row contains a lower triangle and its right hand side.
+extern "C" __global__ void scene_factor_solve(float* rows,unsigned order) {
+    if(order!=n || blockDim.x!=32) {
+        if(!blockIdx.x && !threadIdx.x) rows[0]=NAN;
+        return;
+    }
+    const int lane=threadIdx.x;
+    auto* row=rows+blockIdx.x*(packed+n);
+    auto& s=blockStorage<Layout<RmcExchange>>();
+    for(int i=lane;i<packed;i+=32) s.matrix()[i]=row[i];
+    for(int i=lane;i<n;i+=32) s.right()[i]=row[packed+i];
+    __syncwarp();
+    solve<Layout<RmcExchange>,false>(lane);
+    for(int i=lane;i<packed;i+=32) row[i]=s.matrix()[i];
+    for(int i=lane;i<n;i+=32) row[packed+i]=s.right()[i];
+}
 
 // Out-of-band probe of the two factorizations needed by the adjoint.
 // The replay compares these before looking at the resulting gradients.

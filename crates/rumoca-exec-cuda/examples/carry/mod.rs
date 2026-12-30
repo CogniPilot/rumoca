@@ -4,7 +4,8 @@
 //! Compare every possible box slot, including those missing in the reference.
 
 mod carry_interval;
-mod plant;
+mod guards;
+mod refinement;
 pub(super) mod starts;
 pub(super) mod train;
 
@@ -35,6 +36,10 @@ struct Args {
     pullback: bool,
     #[arg(long, requires = "pullback")]
     finite_difference: bool,
+    #[arg(long)]
+    time_guards: Option<PathBuf>,
+    #[arg(long, requires_all = ["time_guards", "pullback"])]
+    step_study: Option<PathBuf>,
 }
 
 fn status(driver: &CudaDriver, status: CUdeviceptr, n: usize) -> Result<()> {
@@ -185,9 +190,8 @@ fn evaluate(
     Ok(out)
 }
 
-fn contact_ids(points: &[f32]) -> String {
-    points
-        .as_chunks::<9>()
+fn witness_ids(a: &[f32]) -> String {
+    a.as_chunks::<9>()
         .0
         .iter()
         .map(|x| format!("{}.{}", x[0], x[1]))
@@ -249,8 +253,8 @@ fn compare_scene(data: &Capture, rows: &[f32], ordered: bool) -> Result<()> {
             if ordered && order < 3 {
                 eprintln!(
                     "sample {i} actual   {}\n           expected {}",
-                    contact_ids(actual),
-                    contact_ids(points)
+                    witness_ids(actual),
+                    witness_ids(points)
                 );
             }
             order += 1;
@@ -356,9 +360,15 @@ pub(super) fn run(
     } else {
         args.reference.clone()
     };
-    carry_interval::forward::verify(driver, module, &reference, &dir)?;
+    let states = carry_interval::forward::verify(driver, module, &reference, &dir)?;
+    if let Some(path) = &args.time_guards {
+        guards::run(driver, path, &reference, &states)?;
+    }
     if args.pullback {
         carry_interval::gradient::verify(driver, module, &reference, &dir, args.finite_difference)?;
+    }
+    if let (Some(study), Some(floor)) = (&args.step_study, &args.time_guards) {
+        refinement::run(driver, module, &reference, &dir, study, floor)?;
     }
     Ok(())
 }

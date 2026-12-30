@@ -27,7 +27,6 @@ model G1Tiles "G1 split deployment and independent point functions used by the t
       geomOrientation=Rig.geomOrientation,geomHalfLength=Rig.geomHalfLength);
   end TrainingData;
   replaceable package Scene = TrainingData constrainedby TreeData;
-  function diagonal = Cholesky.pivot(redeclare function estimate = DeviceRounding.inverseRoot);
 
   function implicitParameters
     import fma = Rumoca.MathUtilities.fusedMultiplyAdd;
@@ -53,7 +52,6 @@ model G1Tiles "G1 split deployment and independent point functions used by the t
   output Real scaleOut[1];
   output Real accumulateOut[2];
   output Real reciprocalOut[1];
-  output Real pivotOut[2];
   output Real projectOut[4];
   output Real pullbackOut[3];
   output Real transposeTermOut[1];
@@ -73,7 +71,6 @@ equation
     scaleOut = Products.scale(sample(operands[1:2]));
     accumulateOut = Products.accumulate(sample(operands[1:3]));
     reciprocalOut = Cholesky.reciprocal(sample(operands[1:1]));
-    pivotOut = diagonal(sample(operands[1:1]));
     projectOut = Stages.project(sample(operands[1:4]));
     pullbackOut = Stages.pullback(sample(operands[1:5]));
     transposeTermOut = Products.transposeTerm(sample(operands[1:6]));

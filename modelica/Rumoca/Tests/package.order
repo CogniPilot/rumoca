@@ -26,6 +26,7 @@ RootLocationTests
 TrajectoryTests
 BodyOrientationTests
 DifferentialEquationTests
+EventSensitivityTests
 PackedLinearAlgebraTests
 SparseLinearAlgebraTests
 LieGroupsTests

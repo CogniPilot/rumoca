@@ -2,7 +2,7 @@
 // Copyright 2026 CogniPilot Foundation.
 
 //! Sum the kernels for each decision before comparing whole-sequence times.
-//! One block owns one world. All compared traces use one GPU.
+//! Reverse kernels assign one block per world. A preceding map may pack worlds.
 
 use super::device_events;
 use anyhow::{Context, Result, ensure};
@@ -30,6 +30,9 @@ pub(super) struct Args {
     /// Kernel immediately preceding each reverse sequence. Excluded from the sum.
     #[arg(long)]
     boundary: String,
+    /// Independent worlds processed by each boundary block. The timed kernels still own one world each.
+    #[arg(long, default_value = "1")]
+    boundary_worlds_per_block: NonZeroU32,
     /// Ordered kernel names per split tick, separated by commas.
     #[arg(long, value_delimiter = ',', required = true)]
     split: Vec<String>,
@@ -117,7 +120,7 @@ struct Origin<'a> {
 }
 
 impl<'a> Origin<'a> {
-    fn event(&mut self, line: &'a str, worlds: u32) -> Result<(&'a str, u64)> {
+    fn event(&mut self, line: &'a str, blocks: u32) -> Result<(&'a str, u64)> {
         let mut fields = line.split('\t');
         let [
             Some(gpu),
@@ -141,7 +144,7 @@ impl<'a> Origin<'a> {
             *self.stream.get_or_insert(stream) == stream,
             "expected one process, context and stream"
         );
-        ensure!(x.parse::<u32>()? == worlds, "wrong batch size");
+        ensure!(x.parse::<u32>()? == blocks, "wrong grid size");
         let start = start.parse::<u64>()?;
         let end = end.parse::<u64>()?;
         // Adjacent kernels on a single stream can have slightly overlapping
@@ -175,7 +178,14 @@ fn samples<'a>(args: &Args, raw: &'a str, span: u32) -> Result<(&'a str, Vec<u64
     for i in 0..decisions {
         let mut next = |expected: &str| -> Result<u64> {
             let line = lines.next().context("incomplete trace")?;
-            let (symbol, dt) = origin.event(line, args.worlds.get())?;
+            let blocks = if expected == args.boundary {
+                args.worlds
+                    .get()
+                    .div_ceil(args.boundary_worlds_per_block.get())
+            } else {
+                args.worlds.get()
+            };
+            let (symbol, dt) = origin.event(line, blocks)?;
             ensure!(
                 symbol == expected,
                 "decision {i} expected {expected}, got {symbol}"
@@ -336,6 +346,26 @@ mod tests {
         );
         assert_eq!(samples(&args, &events("BJBJBJ"), 2).unwrap().1, [4, 6]);
         assert_eq!(samples(&args, &events("BJJBJJBJJ"), 1).unwrap().1, [11, 17]);
+    }
+
+    #[test]
+    fn packed_boundary_does_not_change_the_reverse_grid() {
+        let mut args = arguments();
+        args.boundary_worlds_per_block = 3.try_into().unwrap();
+        let packed = events("BJBJBJ")
+            .lines()
+            .map(|line| {
+                if line.ends_with('B') {
+                    line.replace("\t4\t1\t1\t", "\t2\t1\t1\t")
+                } else {
+                    line.to_owned()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert_eq!(samples(&args, &packed, 2).unwrap().1, [4, 6]);
+        assert!(samples(&args, &packed.replace("\t4\t1\t1\t", "\t2\t1\t1\t"), 2).is_err());
+        assert!(samples(&args, &events("BJBJBJ"), 2).is_err());
     }
 
     #[test]

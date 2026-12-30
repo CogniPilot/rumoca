@@ -4,6 +4,8 @@
 //! A complete warmed update, tied to a single hardware and workload identity.
 //! Schedule values describe logical choices independent of the batch shape.
 
+pub(crate) mod actor;
+
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -28,4 +30,29 @@ pub(crate) struct Measurement {
     #[serde(default)]
     pub memory_basis: MemoryBasis,
     pub schedule: BTreeMap<String, u64>,
+}
+
+// TOML integers are signed. Keep the entire bit set representable, including
+// the highest bit, without changing any existing all-products plan.
+pub(crate) fn record_recompute(schedule: &mut BTreeMap<String, u64>, mask: u64) {
+    if mask != 0 {
+        schedule.insert("recompute_low".into(), mask & u64::from(u32::MAX));
+        schedule.insert("recompute_high".into(), mask >> 32);
+    }
+}
+
+pub(crate) fn read_recompute(
+    schedule: &mut BTreeMap<String, u64>,
+    cache: bool,
+) -> Result<u64, &'static str> {
+    match (
+        schedule.remove("recompute_low"),
+        schedule.remove("recompute_high"),
+    ) {
+        (None, None) => Ok(0),
+        (Some(lo), Some(hi)) if cache && (lo | hi) != 0 && (lo | hi) <= u64::from(u32::MAX) => {
+            Ok(lo | (hi << 32))
+        }
+        _ => Err("invalid activation retention schedule"),
+    }
 }

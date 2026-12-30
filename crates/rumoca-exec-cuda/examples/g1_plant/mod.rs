@@ -77,10 +77,16 @@ impl Layout {
         {
             return Err(format!("incompatible interval layout {words:?}").into());
         }
+        let present = |name| driver.has_function(module, &scene.symbol(name));
+        let kernels = pullback::Kernels::checked(
+            present("saved_dual")?,
+            present("saved_gradient")?,
+            present("saved_pullback")?,
+        )?;
         Ok(Self {
             dual: words[6],
             exchange: words[7],
-            pullback: pullback::plan(&words[8..], worlds, ticks)?,
+            pullback: pullback::plan(&words[8..], worlds, ticks, kernels)?,
         })
     }
 }
@@ -89,6 +95,7 @@ pub(crate) struct Pool<'d> {
     driver: &'d CudaDriver,
     n: usize,
     allocations: Vec<Ptr>,
+    mapped: Vec<rumoca_exec_cuda::MappedBytes<'d>>,
 }
 
 impl<'d> Pool<'d> {
@@ -97,6 +104,7 @@ impl<'d> Pool<'d> {
             driver,
             n,
             allocations: Vec::new(),
+            mapped: Vec::new(),
         }
     }
 
@@ -112,6 +120,12 @@ impl<'d> Pool<'d> {
             .ok_or("interval buffer overflow")?;
         self.bytes(len)
     }
+    pub(crate) fn mapped_bytes(&mut self, len: std::num::NonZeroUsize) -> Result<Ptr> {
+        let owner = self.driver.mapped_bytes(len)?;
+        let ptr = owner.device_ptr();
+        self.mapped.push(owner);
+        Ok(ptr)
+    }
     pub(crate) fn bytes(&mut self, len: usize) -> Result<Ptr> {
         let ptr = self.driver.alloc_bytes(len)?;
         self.allocations.push(ptr);
@@ -121,6 +135,7 @@ impl<'d> Pool<'d> {
 
 impl Drop for Pool<'_> {
     fn drop(&mut self) {
+        self.mapped.clear();
         for ptr in self.allocations.drain(..) {
             let _ = self.driver.free(ptr);
         }
@@ -144,7 +159,7 @@ pub(crate) struct Observation {
 pub(crate) struct Interval<'d> {
     pub(crate) pool: Pool<'d>,
     module: CUmodule,
-    pub(crate) scene: Scene,
+    scene: Scene,
     pub(crate) frames: Vec<Frame>,
     pub(crate) seed: Ptr,
     pub(crate) tail: Ptr,
@@ -238,7 +253,7 @@ impl<'d> Interval<'d> {
     // Allocate while planning, never during graph replay. A recorded step
     // publishes its active set before the next assembly. Only a pullback
     // reading live solver state requires all tick workspaces to coexist.
-    pub(crate) fn exchange(&self, tick: usize, checkpoint: Option<Ptr>) -> Result<Ptr> {
+    fn exchange(&self, tick: usize, checkpoint: Option<Ptr>) -> Result<Ptr> {
         let slot = if checkpoint.is_some() { 0 } else { tick };
         let mut pool = self.exchanges.borrow_mut();
         while pool.allocations.len() <= slot {
@@ -269,6 +284,17 @@ impl<'d> Interval<'d> {
         reset_errors: bool,
         checkpoint: Option<Checkpoint>,
     ) -> Result<()> {
+        self.append_step_with_loads(launches, rule, reset_errors, checkpoint, None)
+    }
+
+    pub(crate) fn append_step_with_loads(
+        &self,
+        launches: &mut Vec<Launch>,
+        rule: Rule,
+        reset_errors: bool,
+        checkpoint: Option<Checkpoint>,
+        box_loads: Option<Ptr>,
+    ) -> Result<()> {
         let status = checkpoint.map_or(self.status, |c| c.status);
         let observation = checkpoint.and_then(|c| c.observation).or(self.observation);
         for i in 0..self.frames.len() {
@@ -298,6 +324,25 @@ impl<'d> Interval<'d> {
             let frame = self.frame(self.frames.len() - 1, checkpoint);
             launches.push(Launch::new("observe", &[frame.x, frame.z, o.value, status]));
         }
+        if let Some(rows) = box_loads {
+            self.append_box_loads(launches, rows, checkpoint)?;
+        }
+        Ok(())
+    }
+
+    /// Export the active contact rows while the last substep is still live.
+    fn append_box_loads(
+        &self,
+        launches: &mut Vec<Launch>,
+        rows: Ptr,
+        checkpoint: Option<Checkpoint>,
+    ) -> Result<()> {
+        if self.scene.roots() != 2 {
+            return Err("box contacts require a free payload".into());
+        }
+        let end = self.exchange(self.frames.len() - 1, checkpoint.map(|c| c.slot))?;
+        let status = checkpoint.map_or(self.status, |c| c.status);
+        launches.push(Launch::new("box_loads", &[end, rows, status]));
         Ok(())
     }
 

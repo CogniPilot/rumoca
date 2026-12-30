@@ -11,6 +11,8 @@ mod carry;
 mod g1_plant;
 mod g1_sensitivity;
 mod training_cost;
+mod training_host;
+mod training_plan;
 mod training_residency;
 
 use g1_plant::{DIFF, INPUT, NQ, NU, NV, OUTPUT, Result, Rule, STATE};
@@ -209,6 +211,7 @@ fn main() -> Result<()> {
                 .next_if(|s| s == "--walking")
                 .map(|_| rest.next().ok_or("missing walking reference"))
                 .transpose()?;
+            let measure = rest.next_if(|s| s == "--time-interval").is_some();
             let mut ok = true;
             if n == 0 || n > 1 << 20 || rest.peek().is_none() {
                 return Err("invalid G1 reference batch".into());
@@ -223,6 +226,7 @@ fn main() -> Result<()> {
                         .as_ref()
                         .map(|root| Path::new(root).join(&name))
                         .as_deref(),
+                    measure,
                 )?;
             }
             if !ok {

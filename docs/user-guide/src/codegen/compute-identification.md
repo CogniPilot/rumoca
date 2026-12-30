@@ -84,6 +84,39 @@ Recompute the table after changing the graph, batch width or device.
 Measure the resulting program and check its outputs before using the
 schedule. The probe does not time the full robot or its policy update.
 
+### Use timing sensitivities to narrow the search
+
+The default fit prices every candidate layout. To check whether a
+shortlist is useful on a new GPU, rerun the RowPipeline example
+in a fresh directory.
+
+```bash
+cargo xtask compute fit --input "$out/gpu" --output "$out/short" \
+  --compiler "$RUMOCA" --modelica "$graph" --worlds 64 \
+  --diagnostics --map-shortlist 3
+```
+
+For each eligible map this retains the baseline and proposes up to two
+other layouts. The proposals use a timing gradient evaluated at the
+baseline. The predictor then evaluates each retained layout at its own
+thread count, occupancy and tail length. The selected layout always
+has integer launch dimensions. A smaller list can miss a good layout
+near an occupancy change.
+
+* Compare `measured_ns / best_ns` by budget in `sensitivity.tsv`. With
+  `--test` the separate test workloads appear in `sensitivity-test.tsv`.
+  `search_ns` times ranking and scoring after the hardware descriptions
+  for all candidates are available.
+* In `map-sensitivity.tsv`, a negative `slope_ns` predicts a saving for
+  the whole composition. Compare it with `change_ns`, the change after
+  repricing all uses of the map and rescheduling. Both are estimates.
+* `map-weights.tsv` gives the estimated duration's sensitivity to each
+  fitted coefficient. The hybrid model exposes a separate residual head.
+
+These files cover the compiler's eligible pointwise maps and their
+single-stream compositions. A fixed layout requires no search. A raw
+timing table has no fitted gradient. Keep the full search for that case.
+
 ## Choose forward or reverse differentiation
 
 A loss gradient is a vector–Jacobian product (VJP) with a scalar seed of
@@ -186,6 +219,51 @@ additional entries.
 Check the generated register count and the measured time. Reuse can help
 a long solve and cost more on a short solve. Include both batch sizes when
 you need one target to serve both, then verify on separate inputs.
+
+### Select where contact data lives
+
+The optional `clamped_rsqrt = true` in `[cuda_maps]` specializes a
+single-precision native reciprocal square root after a scalar maximum.
+A positive, normal constant must be one of the maximum's operands. This
+guarantees a positive normal input or positive infinity even when the
+other operand is NaN. The result is normal or positive zero, so flushing
+subnormals on that instruction cannot change a value. Checks, additional
+operations in a wrapper and unknown bounds keep the usual lowering.
+The option leaves the rest of the graph's floating-point behavior intact.
+
+A cooperative producer can set `prefetch_pairs = true` in
+`[cuda_maps.pair]` when the graph provides an ordered scene table.
+The compiler checks every row before packing two 8-bit shape indices and
+a 16-bit source index. Each lane fetches its next row while processing
+the current one. This changes the storage and leaves contact order intact.
+
+With a full prefix queue (`queue_batches = 0`), `group_box_contacts`
+lets a warp evaluate capsule–box candidates together. The graph must
+contain one floor–box pair. Each hit receives its rank in the original
+sequence before assembly. Multiple endpoints of one pair stay together.
+This can reduce branch divergence when different shape pairs share a warp.
+It also adds work for the merge. Check both sparse and dense contact clips.
+
+For a cooperative consumer, `preload_triangle = true` reads the lane
+assignments once before the solver loop. This requires nonzero
+`triangle_rows`. With `singleton_panel`, a group with a single contact
+can use a separate distribution of its triangle across lanes. Zero
+disables the alternative. A positive value sets the first panel width
+in columns, up to the smaller of the support width and 32.
+
+The reverse pass has three independent placement choices in
+`[cuda_maps.pullback]` on a warp-cooperative deployment.
+
+| Setting | Effect |
+|---|---|
+| `stage_branch` | Share branch information and direction values between lanes. |
+| `local_body_loads` | Keep each body's covector in its owning lane. Requires `parallel_directions`. |
+| `coalesce_translations` | Process adjacent active translation columns together for each root. |
+
+Time the whole update when changing placement. A saved load may cost
+registers or shared memory and reduce the number of resident blocks.
+The [compiled stage experiment](https://github.com/CogniPilot/rumoca/tree/main/examples/benchmarks/compute_identification/footprint)
+shows how to compare the predicted and measured effects offline.
 
 ### Estimate triangular work from generated bands
 
@@ -367,8 +445,14 @@ the observation pullback, dispatch and learner from this comparison.
 Check the end-to-end training rate separately.
 
 For calibration, omit `timings` and set `max_span` to the width to test.
-A zero width uses separate stages. A positive width joins that many steps
-at a time and shortens the final span as needed. The optional
+A zero width uses separate stages. A positive width normally joins
+that many steps at a time and shortens the final span as needed.
+Set `include_split = true` with a positive width to emit both
+implementations for calibration. The G1 trainer checks the exported
+kernels before graph capture and uses separate stages for an unpriced
+batch when both implementations are available. Pass `--checkpoint-span 0`
+or a legal positive span to time each choice on the same module.
+The optional
 `separate_contacts` setting keeps contact code in a device function
 within the gradient kernel. Hold it fixed while comparing spans.
 See `examples/benchmarks/unitree_g1/first_order/tracking.md` for the
@@ -570,6 +654,142 @@ The report leaves extra time undefined if the chosen pair exceeded the
 budget. Verify close contenders by timing them again in alternating order.
 Changing the batch size can change learning dynamics. Evaluate time to
 the target return separately.
+
+### Predict the effect of caching actor products
+
+For a fixed rollout horizon, holding intermediate actor products trades
+device memory for fewer repeated forward passes. Probe both cache settings
+at one small count and the uncached setting again at a larger count.
+Keep the same model, replay capacity, physics module, learner and hardware.
+Pass `--pair-caches` to borrow information between profiles whose only
+difference is the presence of `cache_products = 1`. For example, time both
+settings at 1,024 worlds and the uncached version at 2,048. Keep both
+measurements at 1,536 separate for validation.
+
+```bash
+cargo xtask compute schedule --input "$out/fit" --output "$out/paired.toml" \
+  --pair-caches --worlds 1536 --validate "$out/check" \
+  --memory-mib 22528 --reserve-mib 1024
+```
+
+The model takes the median of the observed extra bytes per world at matched
+counts. It subtracts this charge before interpolating the common allocation,
+then adds it back for a cached candidate. At the nearest measured toggle,
+the difference in update time per world converts unmatched endpoints into
+the requested variant before timing interpolation. A cache can also slow a
+run down. The scheduler always prefers a direct measurement or two
+observations bracketing the count with the same cache setting.
+
+For disjoint counts, supply the known allocation difference and the time
+spent in stages with work independent of world count. The latter can come
+from an independent profiler trace of fixed learner minibatches. For
+example, the G1 compact actor at 64 decisions caches 7,680 two-byte products
+and eight triples of four-byte normalization statistics for 63 extra
+decisions. It retains 32 two-byte latent products for all 64 decisions.
+That adds `(7680 × 2 + 8 × 3 × 4) × 63 + 32 × 2 × 64 = 977824` bytes per
+world. An RTX 3090 trace measured 229.7836 ms for actor fit with a fixed
+minibatch of 16,384. Exclude critic fit from that fixed cost because its
+minibatch scales with worlds times horizon divided by four.
+
+```bash
+cargo xtask compute schedule --input "$out/fit" --output "$out/capacity.toml" \
+  --pair-caches --cache-bytes-per-world 977824 --fixed-update-ns 229783600 \
+  --worlds auto --candidates 2048,3072,3200,3328,3456,3840 \
+  --memory-mib 22528 --reserve-mib 1024
+```
+
+The fallback subtracts the fixed time from the nearest same-variant timing,
+scales the remaining time by world count, then restores the fixed time.
+The report marks the assumptions in `cost.paired`. Both variants must have
+been measured. Estimates stay within their combined range. The memory
+allowance includes disagreement after removing the cache and the largest
+interior interpolation error. With only two sizes the scheduler reserves at
+least the larger observed allocation. The model cannot see every temporary
+allocation or competing process. Keep the reserve and runtime memory checks.
+
+The carry trainer samples memory after graph capture and after the last
+update while all five learner graphs are alive. The deployment identifier
+starts with `fit-graphs-v1:`. Earlier profiles sampled after releasing
+those graphs. You can still analyze them together offline. Record new
+probes before applying a carry plan. Keep old and new profiles separate.
+
+#### Compare replay in GPU and host memory
+
+For the carry trainer, `--mapped-replay` moves the replay archive to
+page-locked host memory. The GPU writes and gathers the same rows through a
+unified pointer. Weights, active states and the reverse tape stay on the
+GPU. This can admit more worlds. Traffic across the CPU–GPU link can
+also slow down a fixed-size run. Measure both placements.
+
+1. Run `cargo xtask verify cuda-g1-train` with `--updates 600
+   --probe-updates 9 --record-execution` at several world counts. Repeat
+   with `--mapped-replay` in separate output directories. Use the same
+   task with the joint-frame gather, seed and other arguments throughout.
+2. Put each successful probe directory under `$out/placements`. Search
+   both placements under the two memory budgets.
+
+```bash
+cargo xtask compute schedule --input "$out/placements" \
+  --output "$out/placement.toml" --worlds auto --measured-only \
+  --memory-mib 22528 --reserve-mib 256 \
+  --mapped-replay --host-memory-mib 4096
+```
+
+3. Pass `--execution-plan "$out/placement.toml" --mapped-replay` to the
+   same training command in place of the probe and recording options.
+   Omit the explicit world count. The plan determines the placement.
+   Without permission the selector ignores mapped candidates and the
+   trainer refuses a mapped plan.
+
+The optional host cap can only reduce the live allowance. Linux must
+report available RAM and cgroup v2 limits. The allowance respects the
+tightest ancestor, leaves at least 2 GiB free and uses at most half the
+headroom. Each probe records the exact archive stride. For example, a
+600-update run with 1,009 slots and 174 FP32 words uses 702,264 host bytes
+per world. At launch the trainer verifies the bound layout and checks
+available space again. A plan that no longer fits requires a fresh
+selection.
+
+#### RTX 3090 checks on historical G1 recordings
+
+The following memory comparisons concern the historical sampling boundary.
+Recheck the capacity on the target GPU before a deployment.
+
+Withholding the cached 2,048-world measurement for one launch in a
+six-schedule G1 check left five schedulable variants at 1,536 worlds.
+Pairing restored the sixth. The model predicted 949.20 ms per update for
+that variant against a held-out median of 967.15 ms. Across all six
+schedules the mean absolute percentage errors were 1.19% for time and
+0.16% for memory, with the same fastest schedule as the measurements.
+Separate disjoint-count checks picked the fastest option at 2,560 worlds
+and a 3.80% slower option at 3,072. Remeasure close choices.
+
+In a separate test, the scheduler saw both variants at 2,048 worlds and
+only the uncached variant at 3,840. We froze its prediction before examining
+either 3,200-world result. Each run allocated all 1,000 replay slots and
+measured six updates after one warmup.
+
+| At 3,200 worlds | Predicted ms/update | Measured ms/update | Predicted MiB | Sampled MiB |
+|---|---:|---:|---:|---:|
+| Cached | 1,289.12 | 1,326.96 | 21,175.2 | 21,174 |
+| Uncached | 1,382.52 | 1,413.76 | 18,184.6 | 18,184 |
+
+The paired model inferred 979,968 bytes per cached world. It picked the
+faster variant at 3,200, with 2.53% mean timing error and 0.0044% mean
+memory error over both variants. With a 21,504 MiB budget it rejected
+3,456 cached worlds. A separate probe at that size failed during graph
+creation. The uncached 4,096-world probe also failed, outside the range
+the model could price.
+
+The automatic search across those counts favored 3,200 cached worlds.
+They achieved 154,338 steps/s, spending 0.78% more time per step than
+the measured 155,546 steps/s at 3,840 uncached worlds. The model ranked
+the variants at a fixed size more accurately than the two best sizes.
+
+Short probes can also miss long-run drift. In one 600-update G1 run at
+2,048 worlds, updates 2–5 averaged 996.46 ms. The complete run averaged
+1,029.40 ms per update and the last 100 averaged 1,052.92 ms. Use the
+probe for sizing and a separate complete run for reporting throughput.
 
 ## Tune the distribution of independent work
 

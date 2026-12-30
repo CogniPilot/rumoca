@@ -4,11 +4,14 @@
 //! Rediscover an algorithm by configuration, never by deserializing
 //! vendor-private descriptors or assuming a stable heuristic order.
 
+mod ffi;
+
 use super::{
-    BYTES, Handle, Matrix, Ptr, Result, check,
-    ffi::{Algorithm, Api, Candidate, Owned},
-    geometry::Geometry,
+    Ptr, Result,
+    blas::{BF16, BYTES, COMPUTE_32F, Destroy, Handle, Init, Matrix, check, geometry::Geometry},
 };
+pub(super) use ffi::Api;
+use ffi::{Algorithm, Candidate, Owned};
 use rumoca_exec_cuda::CUstream;
 use std::collections::BTreeSet;
 
@@ -20,8 +23,8 @@ const PRECISION_MASK: u64 = 0xffff00;
 #[derive(Clone, Copy)]
 pub(crate) struct Choice {
     shape: Geometry,
-    config: [u32; 9],
-    algo: Algorithm,
+    pub(super) config: [u32; 9],
+    pub(super) algo: Algorithm,
     pub workspace: usize,
     pub waves: f32,
 }
@@ -120,7 +123,7 @@ impl<'a> Options<'a> {
         Ok(valid)
     }
 
-    fn admit(&self, algo: Algorithm, parallel: bool) -> Result<Option<Choice>> {
+    pub(super) fn admit(&self, algo: Algorithm, parallel: bool) -> Result<Option<Choice>> {
         let mut config = [0; 9];
         for (key, attribute) in (0..).zip(&mut config) {
             *attribute = self.api.config(&algo, key)?;

@@ -470,6 +470,14 @@ extern "C" __global__ void fit_returns(
 extern "C" __global__ void fit_pick(
     const Packed* features, const unsigned* ids, Packed* dst, unsigned rows, unsigned width) {
     const unsigned i=blockIdx.x*blockDim.x+threadIdx.x;
+    if (width>=blockDim.x && width<=8*blockDim.x) {
+        const unsigned row=blockIdx.x;
+        if (row>=rows) return;
+        const unsigned source=ids[row]*width, dest=row*width;
+        #pragma unroll 4
+        for(unsigned j=threadIdx.x;j<width;j+=blockDim.x) dst[dest+j]=features[source+j];
+        return;
+    }
     if (i<rows*width) dst[i]=features[ids[i/width]*width+i%width];
 }
 
@@ -498,16 +506,10 @@ extern "C" __global__ void fit_average(
     average[i]=y;
 }
 
-extern "C" __global__ void fit_statistics(
-    const float* observations, float* stats, unsigned rows, unsigned width,
+__device__ __forceinline__ void fit_join_statistics(
+    float a, float b, float* stats, unsigned rows, unsigned width,
     float rate, float floorVariance, FitState* state) {
     const unsigned col=blockIdx.x;
-    float a=0, b=0;
-    for (unsigned j=threadIdx.x; j<rows; j+=blockDim.x) {
-        float v=observations[j*width+col];
-        a+=v;
-        b+=v*v;
-    }
     const float total=rmc_block_sum(a);
     __syncthreads();
     const float squares=rmc_block_sum(b);
@@ -520,6 +522,26 @@ extern "C" __global__ void fit_statistics(
         atomicOr(&state->error,8u);
     stats[col]=pair[0];
     stats[width+col]=pair[1];
+}
+
+extern "C" __global__ void fit_statistics(
+    const float* observations, float* stats, unsigned rows, unsigned width,
+    float rate, float floorVariance, FitState* state) {
+    const unsigned col=blockIdx.x;
+    float a=0, b=0;
+    for (unsigned j=threadIdx.x; j<rows; j+=blockDim.x) {
+        float v=observations[j*width+col];
+        a+=v;
+        b+=v*v;
+    }
+    fit_join_statistics(a,b,stats,rows,width,rate,floorVariance,state);
+}
+
+extern "C" __global__ void fit_statistics_join(
+    const float2* lanes, float* stats, unsigned rows, unsigned width,
+    float rate, float floorVariance, FitState* state) {
+    const float2 chain=lanes[blockIdx.x*blockDim.x+threadIdx.x];
+    fit_join_statistics(chain.x,chain.y,stats,rows,width,rate,floorVariance,state);
 }
 
 // Use one global target mean for all critic partitions. Both evaluations

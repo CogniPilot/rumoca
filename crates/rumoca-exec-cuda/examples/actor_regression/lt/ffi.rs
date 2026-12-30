@@ -11,7 +11,7 @@ use std::{ffi::c_void, marker::PhantomData, path::Path, ptr};
 
 #[derive(Clone, Copy, Default)]
 #[repr(C)]
-pub(super) struct Algorithm([u64; 8]);
+pub(crate) struct Algorithm([u64; 8]);
 
 #[derive(Clone, Copy, Default)]
 #[repr(C)]
@@ -70,8 +70,8 @@ type Multiply = unsafe extern "C" fn(
     Handle,
 ) -> i32;
 
-pub(super) struct Api {
-    pub handle: Handle,
+pub(crate) struct Api {
+    pub(super) handle: Handle,
     destroy: Destroy,
     operation: Operation,
     operation_destroy: Destroy,
@@ -81,9 +81,9 @@ pub(super) struct Api {
     preference: Init,
     preference_destroy: Destroy,
     preference_set: Set,
-    pub query: Query,
-    pub validate: Validate,
-    pub multiply: Multiply,
+    pub(super) query: Query,
+    pub(super) validate: Validate,
+    pub(super) multiply: Multiply,
     config: Get,
     capability: Get,
     pub version: usize,
@@ -113,13 +113,17 @@ impl Drop for Owned<'_> {
 }
 
 impl Api {
-    pub(super) fn open(path: &Path) -> Result<Self> {
-        // SAFETY: the supplied path must name the trusted cuBLASLt shared library.
+    pub(crate) fn supported(version: usize) -> bool {
+        (120000..140000).contains(&version)
+    }
+
+    pub(crate) fn open(path: &Path) -> Result<Self> {
+        // SAFETY: the supplied path names the trusted cuBLASLt library or cuBLAS linked to it.
         // Resolve the complete interface before creating the owning handle.
         unsafe {
             let lib = Library::new(path)?;
             let version = lib.get::<unsafe extern "C" fn() -> usize>(b"cublasLtGetVersion")?();
-            if !(120000..140000).contains(&version) {
+            if !Self::supported(version) {
                 return Err(format!("unsupported cuBLASLt version {version}").into());
             }
             let init = *lib.get::<Init>(b"cublasLtCreate")?;

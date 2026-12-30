@@ -4,8 +4,8 @@
 //! Retain the solver checkpoints across decisions. The live Newton workspace
 //! is shared by all ticks of a world, including the reverse sweep.
 use super::{
-    A, Blas, CudaDriver, CudaGraph, F, H, Modules, Pass, Plan, Pool, Ptr, Result, Tape, U, Weights,
-    enqueue,
+    A, Blas, Checkpoints, CudaDriver, CudaGraph, F, H, LIVE_GOALS, Modules, Pass, Plan, Pool, Ptr,
+    Result, Search, SliceId, Tape, U, Weights, enqueue,
 };
 use crate::{
     action_targets::graph::PROJECTION,
@@ -18,10 +18,12 @@ pub(super) struct Rollout<'a> {
     evaluate: CudaGraph<'a>,
     step: CudaGraph<'a>,
     record: CudaGraph<'a>,
+    cost: Option<CudaGraph<'a>>,
     replay: CudaGraph<'a>,
     seed: CudaGraph<'a>,
     pull: CudaGraph<'a>,
     back: CudaGraph<'a>,
+    pub(super) slice: Option<SliceId>,
 }
 
 pub(super) struct Session<'a, 'd> {
@@ -44,6 +46,7 @@ struct Work {
     forces: Ptr,
     obs: Ptr,
     slope: Ptr,
+    cost: Option<Ptr>,
     motor: Ptr,
     loss: Ptr,
     norms: Ptr,
@@ -51,9 +54,15 @@ struct Work {
 }
 
 impl<'a> Session<'a, '_> {
-    pub(super) fn capture(&self, pool: &mut Pool<'_>, words: usize) -> Result<Rollout<'a>> {
+    pub(super) fn capture(
+        &self,
+        pool: &mut Pool<'_>,
+        checkpoints: &Checkpoints,
+        cache_products: bool,
+        recompute_mask: u64,
+        search: Option<&Search>,
+    ) -> Result<Rollout<'a>> {
         let n = self.t.n;
-        let stride = u32::try_from(4 * words * 4 * n as usize)?;
         let saved = Checkpoint {
             slot: pool.bytes(8)?,
             input: self.physics.frames[0].x,
@@ -61,39 +70,58 @@ impl<'a> Session<'a, '_> {
             observation: None,
             status: self.physics.status,
         };
+        let window = cache_products.then_some((self.t.clock, H));
+        let actor = Pass::frozen(pool, self.actor, n, self.m.fit, window, recompute_mask)?;
         let w = Work {
             saved,
-            stride,
-            base: pool.bytes(stride as usize * H as usize)?,
-            actor: Pass::new(pool, self.actor, n)?,
-            critic: Pass::new(pool, self.critic, n)?,
+            stride: checkpoints.stride,
+            base: checkpoints.base,
+            actor,
+            critic: Pass::frozen(pool, self.critic, n, self.m.fit, None, 0)?,
             forces: pool.rows(320 * 4)?,
             obs: pool.rows(918 * 4)?,
             slope: pool.rows(918 * 4)?,
+            cost: self
+                .driver
+                .has_function(self.m.task, "carry_cost_pull")?
+                .then(|| pool.rows(4 * 142 * H as usize))
+                .transpose()?,
             motor: pool.rows(29 * 4)?,
             loss: pool.rows(29 * 4)?,
             norms: pool.rows(4)?,
             projection: pool.bytes(PROJECTION)?,
         };
         let mut ops = Vec::new();
-        self.physics
-            .append_step(&mut ops, Rule::Exact, true, Some(saved))?;
-        self.physics
-            .append_box_loads(&mut ops, w.forces, Some(saved))?;
+        self.physics.append_step_with_loads(
+            &mut ops,
+            Rule::Exact,
+            true,
+            Some(saved),
+            Some(w.forces),
+        )?;
         let step = self.physics.capture(&ops)?;
         ops.clear();
         self.physics
             .append_pullback(&mut ops, Rule::Exact, Some(saved))?;
         let pull = self.physics.capture(&ops)?;
+        let forward = self.forward(&w, false)?;
+        let evaluate = self.forward(&w, true)?;
+        let record = self.record(&w)?;
+        let cost = w.cost.map(|cost| self.cost_pull(cost)).transpose()?;
+        let replay = self.replay(&w)?;
+        let seed = self.seed(&w)?;
+        let (back, slice) = self.back(&w, search)?;
         Ok(Rollout {
-            forward: self.forward(&w, false)?,
-            evaluate: self.forward(&w, true)?,
+            forward,
+            evaluate,
             step,
-            record: self.record(&w)?,
-            replay: self.replay(&w)?,
-            seed: self.seed(&w)?,
+            record,
+            cost,
+            replay,
+            seed,
             pull,
-            back: self.back(&w)?,
+            back,
+            slice,
         })
     }
 
@@ -111,14 +139,19 @@ impl<'a> Session<'a, '_> {
     fn forward(&self, w: &Work, avg: bool) -> Result<CudaGraph<'a>> {
         let n = self.t.n;
         let mut p = Plan::new(self.driver, self.m.task);
-        p.map_worlds("carry_observe", n, vec![A(self.t.ptr), U(n)])?;
+        p.map_worlds(
+            "carry_observe",
+            n,
+            self.t.task_block,
+            vec![A(self.t.ptr), U(n)],
+        )?;
         p.grid(
             "carry_inputs",
             [n, 1, 1],
             vec![A(self.t.ptr), U(n), A(w.actor.input), A(w.actor.history)],
         )?;
         p.bind_module(self.m.fit);
-        w.actor.forward(&mut p, self.actor, avg)?;
+        w.actor.predict(&mut p, self.actor, avg)?;
         p.bind_module(self.m.task);
         p.grid(
             "carry_slot",
@@ -128,6 +161,7 @@ impl<'a> Session<'a, '_> {
         p.map_worlds(
             "carry_command",
             n,
+            self.t.task_block,
             vec![
                 A(self.t.ptr),
                 U(n),
@@ -144,6 +178,7 @@ impl<'a> Session<'a, '_> {
         p.map_worlds(
             "carry_finish",
             n,
+            self.t.task_block,
             vec![
                 A(self.t.ptr),
                 U(n),
@@ -155,9 +190,21 @@ impl<'a> Session<'a, '_> {
         p.grid(
             "carry_record",
             [n, 1, 1],
-            vec![A(self.t.ptr), U(n), U(self.t.capacity)],
+            vec![A(self.t.ptr), U(n), U(self.t.replay.slots())],
         )?;
         self.tick(&mut p, false)?;
+        p.capture(self.blas)
+    }
+
+    fn cost_pull(&self, cost: Ptr) -> Result<CudaGraph<'a>> {
+        let n = self.t.n;
+        let mut p = Plan::new(self.driver, self.m.task);
+        p.map_worlds(
+            "carry_cost_pull",
+            n * H,
+            self.t.task_block,
+            vec![A(self.t.ptr), U(n), U(n * H), A(cost)],
+        )?;
         p.capture(self.blas)
     }
 
@@ -173,16 +220,21 @@ impl<'a> Session<'a, '_> {
         p.map_worlds(
             "carry_command",
             n,
+            self.t.task_block,
             vec![A(self.t.ptr), U(n), A(0), A(self.physics.frames[0].x)],
         )?;
+        // Interior recomputations restore their input from a cached
+        // predecessor. Only external inputs and the history splice need
+        // actor data from the task. Older modules always write both.
+        let restore = self.t.replay.packed() && !w.actor.needs_inputs(self.actor);
         p.grid(
             "carry_recompute",
             [n, 1, 1],
             vec![
                 A(self.t.ptr),
                 U(n),
-                A(w.actor.input),
-                A(w.actor.history),
+                A(if restore { 0 } else { w.actor.input }),
+                A(if restore { 0 } else { w.actor.history }),
                 A(w.obs),
                 A(w.critic.seed),
                 U(H),
@@ -215,28 +267,32 @@ impl<'a> Session<'a, '_> {
     fn seed(&self, w: &Work) -> Result<CudaGraph<'a>> {
         let n = self.t.n;
         let mut p = Plan::new(self.driver, self.m.task);
-        p.map_worlds(
-            "carry_seed",
-            n,
-            vec![
-                A(self.t.ptr),
-                U(n),
-                A(w.critic.prediction),
-                A(w.critic.input_bar),
-                A(w.slope),
-                A(self.physics.seed),
-                A(w.motor),
-            ],
-        )?;
+        let mut args = vec![
+            A(self.t.ptr),
+            U(n),
+            A(w.critic.prediction),
+            A(w.critic.input_bar),
+            A(w.slope),
+            A(self.physics.seed),
+            A(w.motor),
+        ];
+        let name = if let Some(cost) = w.cost {
+            args.push(A(cost));
+            "carry_seed_from_cost"
+        } else {
+            "carry_seed"
+        };
+        p.map_worlds(name, n, self.t.task_block, args)?;
         p.capture(self.blas)
     }
 
-    fn back(&self, w: &Work) -> Result<CudaGraph<'a>> {
+    fn back(&self, w: &Work, search: Option<&Search>) -> Result<(CudaGraph<'a>, Option<SliceId>)> {
         let n = self.t.n;
         let mut p = Plan::new(self.driver, self.m.task);
         p.map_worlds(
             "carry_control_pull",
             n,
+            self.t.task_block,
             vec![
                 A(self.t.ptr),
                 U(n),
@@ -249,6 +305,12 @@ impl<'a> Session<'a, '_> {
         clip(&mut p, self.driver, self.m.targets, w, n, self.t.error)?;
         p.bind_module(self.m.fit);
         w.actor.reverse(&mut p, self.actor, None)?;
+        let bound = search
+            .map(|s| {
+                w.actor
+                    .input_slice(&mut p, self.actor, self.blas, s, LIVE_GOALS)
+            })
+            .transpose()?;
         p.bind_module(self.m.task);
         p.grid(
             "carry_shift",
@@ -256,11 +318,16 @@ impl<'a> Session<'a, '_> {
             vec![
                 A(self.t.ptr),
                 U(n),
-                A(w.actor.input_bar),
+                A(bound.as_ref().map_or(w.actor.input_bar, |b| b.input_bar)),
                 A(w.actor.history_bar),
             ],
         )?;
-        p.capture(self.blas)
+        let id = bound.as_ref().map(|b| b.id);
+        let graph = match bound {
+            Some(b) => b.capture(&p, self.blas)?,
+            None => p.capture(self.blas)?,
+        };
+        Ok((graph, id))
     }
 }
 
@@ -315,6 +382,9 @@ impl Rollout<'_> {
     }
 
     pub(super) fn reverse(&self) -> Result<()> {
+        if let Some(cost) = &self.cost {
+            enqueue(cost)?;
+        }
         for _ in 0..H {
             for graph in [&self.replay, &self.seed, &self.pull, &self.back] {
                 enqueue(graph)?;

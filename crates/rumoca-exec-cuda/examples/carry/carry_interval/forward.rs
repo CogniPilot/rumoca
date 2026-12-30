@@ -3,6 +3,7 @@
 
 //! One action held for four physics ticks, with an independent first-tick tape check.
 use super::{Capture, ErrorNorm, N, Path, Result, field};
+use crate::g1_plant::{Pool, Scene};
 use rumoca_exec_cuda::{
     CUdeviceptr, CUmodule, CUstream, CudaDriver, CudaKernelArgument as Arg, CudaKernelStage,
     CudaStagePair, StagePairBuffers,
@@ -10,6 +11,91 @@ use rumoca_exec_cuda::{
 
 const STATE: usize = 129;
 const TICKS: usize = 4;
+const ORDER: usize = Scene::new(true).velocity();
+const TRIANGLE: usize = ORDER * (ORDER + 1) / 2;
+const WORDS: usize = TRIANGLE + ORDER;
+const CASES: usize = 4;
+const _: () = assert!(ORDER >= 36 && ORDER <= 41);
+
+fn factor_cases() -> [[f32; WORDS]; CASES] {
+    let lower = |i: usize, j: usize| i * (i + 1) / 2 + j;
+    let mut cases = [[0.0; WORDS]; CASES];
+    for row in &mut cases {
+        for i in 0..ORDER {
+            row[lower(i, i)] = 1.0;
+        }
+    }
+    // The first pivot has a zero-coefficient self update. The last
+    // belongs to the high block and must retain the sign of zero.
+    cases[0][TRIANGLE] = -0.0;
+    cases[1][WORDS - 1] = -0.0;
+    // Row 31 first rounds -min_subnormal * 0.25 to -0. The next
+    // coefficient is -0 on tape but +0 in the published lane's copy.
+    cases[2][lower(ORDER - 1, 31)] = f32::from_bits(1);
+    cases[2][lower(ORDER - 2, 31)] = -0.0;
+    cases[2][WORDS - 1] = 0.25;
+    cases[2][WORDS - 2] = 1.0;
+    // The leading rows cross two column buffers before the reverse sweep.
+    // Distinguish every lane's RHS and vary its exactly representable scale.
+    for i in 0..ORDER {
+        cases[3][lower(i, i)] = [1.0, 4.0, 16.0][i % 3];
+        cases[3][TRIANGLE + i] = (i + 1) as f32;
+    }
+    cases
+}
+
+fn check_factor_order(driver: &CudaDriver, module: CUmodule) -> Result<()> {
+    let name = "scene_factor_solve";
+    if !driver.has_function(module, name)? {
+        println!("Older module without the signed-zero factor probe");
+        return Ok(());
+    }
+    let mut actual = factor_cases();
+    let mut expected = actual;
+    expected[0][TRIANGLE] = 0.0;
+    expected[2][TRIANGLE + 31] = -0.0;
+    for i in 0..ORDER {
+        let diagonal = i * (i + 1) / 2 + i;
+        expected[3][TRIANGLE + i] /= actual[3][diagonal];
+        expected[3][diagonal] = actual[3][diagonal].sqrt();
+    }
+    let mut pool = Pool::new(driver, CASES);
+    let rows = pool.rows(size_of::<[f32; WORDS]>())?;
+    driver.copy_h2d(rows, actual.as_flattened())?;
+    let stage = CudaKernelStage {
+        function: driver.get_function(module, name)?,
+        grid: [CASES as u32, 1, 1],
+        block: [32, 1, 1],
+        shared_bytes: 0,
+        arguments: &[Arg::Address(rows), Arg::Unsigned(ORDER as u32)],
+        predecessors: &[],
+    };
+    // SAFETY: one warp per packed triangle and RHS. The entry checks
+    // the order before indexing, and the pool outlives the graph.
+    let probe = unsafe { driver.build_kernel_graph(&[stage])? };
+    unsafe { probe.enqueue(CUstream::null())? };
+    driver.synchronize()?;
+    driver.copy_d2h(actual.as_flattened_mut(), rows)?;
+    for (i, (x, y)) in actual
+        .as_flattened()
+        .iter()
+        .zip(expected.as_flattened())
+        .enumerate()
+    {
+        if x.to_bits() != y.to_bits() {
+            return Err(format!(
+                "factor order case {} at word {}: got {:08x}, expected {:08x}",
+                i / WORDS,
+                i % WORDS,
+                x.to_bits(),
+                y.to_bits()
+            )
+            .into());
+        }
+    }
+    println!("Signed-zero factor checks passed at order {ORDER}");
+    Ok(())
+}
 
 fn factors(
     driver: &CudaDriver,
@@ -93,6 +179,7 @@ fn execute(
     dir: &Path,
 ) -> Result<[Vec<f32>; TICKS]> {
     let pair = driver.bind_stage_pair(module, "G1Carry")?;
+    check_factor_order(driver, module)?;
     let worlds = N as u32;
     let friction = driver.alloc::<f32>(N)?;
     let offset = driver.alloc::<f32>(N * 3)?;
@@ -155,7 +242,7 @@ pub(in super::super) fn verify(
     module: CUmodule,
     data: &Capture,
     dir: &Path,
-) -> Result<()> {
+) -> Result<[Vec<f32>; TICKS]> {
     let result = execute(driver, module, data, dir)?;
     let four = field(dir, "step4", N * 254)?;
     let mut different = 0;
@@ -199,5 +286,5 @@ pub(in super::super) fn verify(
     if different != 0 {
         return Err("forward results differ".into());
     }
-    Ok(())
+    Ok(result)
 }

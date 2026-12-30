@@ -12,8 +12,39 @@ pub(crate) mod window;
 
 use crate::g1_plant::{
     BODY_ROWS, DIFF, INPUT, Interval, NQ, NU, NV, OBSERVATION, OUTPUT, Result, Rule, STATE,
+    checkpoint::{Checkpoint, ReverseLaunch, checkpoint_words},
 };
-use rumoca_exec_cuda::{CUmodule, CUstream, CudaDriver};
+use rumoca_exec_cuda::{CUdeviceptr as Ptr, CUmodule, CUstream, CudaDriver};
+
+impl Interval<'_> {
+    pub(crate) fn bind_variable_checkpoint(&mut self, launch: ReverseLaunch) -> Result<usize> {
+        self.bind_checkpoint(launch, checkpoint_words)
+    }
+}
+
+/// Own one interval of recorded physics, including the graph's indirection slot.
+pub(crate) fn checkpoint(physics: &mut Interval<'_>) -> Result<(Checkpoint, Ptr, usize)> {
+    let words = physics.bind_variable_checkpoint(ReverseLaunch::default())?;
+    let ticks = physics.frames.len();
+    let bytes = ticks.checked_mul(4 * words).ok_or("record overflow")?;
+    let base = physics.pool.rows(bytes)?;
+    let slot = physics.pool.bytes(size_of_val(&base))?;
+    physics
+        .pool
+        .driver()
+        .copy_bytes_h2d(slot, &base.to_le_bytes())?;
+    Ok((
+        Checkpoint {
+            slot,
+            input: physics.frames[0].x,
+            output: physics.frames[ticks - 1].z,
+            observation: None,
+            status: physics.status,
+        },
+        base,
+        words,
+    ))
+}
 
 pub(crate) struct Batch {
     pub(crate) next: Vec<f32>,
