@@ -1,9 +1,31 @@
-//! A rejected parameter write leaves the component on its previous values.
+//! A rejected write leaves the component on its previous values.
 
 use rumoca_ir_solve as solve;
 
-use super::{block, fixture_instance_config, refresh_owned};
+use super::{block, fixture_instance_config, harmonic_oscillator, instantiate, refresh_owned};
+use crate::fmi_me::finite::FiniteValues;
 use crate::fmi_me::{MeModelSource, SolveMeKernel};
+
+#[test]
+fn finite_states_still_require_the_component_width_and_an_active_lifecycle() {
+    let mut kernel = instantiate(&harmonic_oscillator());
+    kernel.enter_initialization_mode().unwrap();
+    kernel.exit_initialization_mode().unwrap();
+    kernel.update_discrete_states().unwrap();
+    kernel.enter_continuous_time_mode().unwrap();
+
+    let states = FiniteValues::new(&[-0.0, 4.0]).unwrap();
+    kernel.set_finite_continuous_states(states).unwrap();
+    let short = FiniteValues::new(&[1.0]).unwrap();
+    assert!(kernel.set_finite_continuous_states(short).is_err());
+    assert!(kernel.set_continuous_states(&[2.0, f64::NAN]).is_err());
+    let mut retained = [0.0; 2];
+    kernel.get_continuous_states(&mut retained).unwrap();
+    assert_eq!(retained.map(f64::to_bits), [-0.0, 4.0].map(f64::to_bits));
+
+    kernel.terminate().unwrap();
+    assert!(kernel.set_finite_continuous_states(states).is_err());
+}
 
 /// One Float64 input `u` (parameter 0) that is the delay time of a channel
 /// whose delayed value lands in parameter 1.

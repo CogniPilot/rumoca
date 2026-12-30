@@ -1,7 +1,7 @@
 //! Backward differences on a uniform grid. Rejected trials use separate
 //! storage and cannot alter the last accepted polynomial.
 
-use super::equations::{Failure, Trial};
+use super::equations::{Failure, Trial, finite};
 use super::{
     MeIntegrationError, MeNumericalFailure, accepted_interval_contains, decay::Series, kernels,
     numerical,
@@ -246,10 +246,7 @@ impl History {
             }
             Extension::Series => self.series.sample(from_left, states),
         }
-        if !states.iter().all(|value| value.is_finite()) {
-            return Err(numerical(failure, "nonfinite BDF sample"));
-        }
-        Ok(())
+        finite(states).map_err(|_| numerical(failure, "nonfinite BDF sample"))
     }
 }
 

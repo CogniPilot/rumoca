@@ -17,6 +17,7 @@
 use std::rc::Rc;
 
 use super::MeError;
+use super::finite::FiniteValues;
 use super::integrator::{
     MeAdvanceRequest, MeContinuousPoint, MeDerivativeComponent, MeDerivativeController,
     MeIntegrationError, MeIntegratorBackend, MeNumericalSetup, MeStepProposal, sample_complete,
@@ -104,14 +105,14 @@ impl MeDerivativeComponent for OdeComponent {
     fn derivatives_into(
         &self,
         time: f64,
-        states: &[f64],
+        states: FiniteValues<'_>,
         _event_boundary: Option<f64>,
         out: &mut [f64],
     ) -> Result<(), MeError> {
         self.system
-            .derivatives_into(time, states, out)
+            .derivatives_into(time, states.as_slice(), out)
             .map_err(|message| MeError::Evaluation { message })?;
-        if let Some(index) = out.iter().position(|value| !value.is_finite()) {
+        if let Err(index) = FiniteValues::new(out) {
             return Err(MeError::Evaluation {
                 message: format!("derivative {index} is not finite at t={time}"),
             });
@@ -135,7 +136,7 @@ impl MeDerivativeComponent for OdeComponent {
         };
         (jacobian.product)(time, states, seed, out)
             .map_err(|message| MeError::Evaluation { message })?;
-        if let Some(index) = out.iter().position(|value| !value.is_finite()) {
+        if let Err(index) = FiniteValues::new(out) {
             return Err(MeError::Evaluation {
                 message: format!("Jacobian product {index} is not finite at t={time}"),
             });
@@ -160,12 +161,12 @@ impl MeDerivativeComponent for OdeComponent {
     fn kinematic_derivatives_into(
         &self,
         time: f64,
-        states: &[f64],
+        states: FiniteValues<'_>,
         _event_boundary: Option<f64>,
         out: &mut [f64],
     ) -> Result<(), MeError> {
         self.system
-            .kinematic_derivatives_into(time, states, out)
+            .kinematic_derivatives_into(time, states.as_slice(), out)
             .map_err(|message| MeError::Evaluation { message })?;
         let kinematic = self.system.kinematic_states();
         if let Some(&index) = kinematic
@@ -629,8 +630,9 @@ mod tests {
             error,
             MeError::DirectionalDerivativeUnavailable { .. }
         ));
+        let states = FiniteValues::new(&[2.0]).unwrap();
         component
-            .derivatives_into(0.0, &[2.0], None, &mut out)
+            .derivatives_into(0.0, states, None, &mut out)
             .expect("evaluates");
         assert_eq!(out, [-2.0]);
         assert_eq!(component.state_count(), 1);

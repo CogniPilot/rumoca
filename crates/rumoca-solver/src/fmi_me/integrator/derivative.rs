@@ -26,6 +26,7 @@ use std::{
 };
 
 use super::{MeCartesianPartition, MeIntegrationError, MeNumericalFailure};
+use crate::fmi_me::finite::FiniteValues;
 use crate::fmi_me::{MeError, MeTime, instance::MeKernelCell};
 
 thread_local! {
@@ -74,7 +75,7 @@ pub(in crate::fmi_me) trait MeDerivativeComponent {
     fn derivatives_into(
         &self,
         time: f64,
-        states: &[f64],
+        states: FiniteValues<'_>,
         event_boundary: Option<f64>,
         out: &mut [f64],
     ) -> Result<(), MeError>;
@@ -133,7 +134,7 @@ pub(in crate::fmi_me) trait MeDerivativeComponent {
     fn kinematic_derivatives_into(
         &self,
         _time: f64,
-        _states: &[f64],
+        _states: FiniteValues<'_>,
         _event_boundary: Option<f64>,
         _out: &mut [f64],
     ) -> Result<(), MeError> {
@@ -183,13 +184,13 @@ impl MeDerivativeComponent for KernelDerivatives {
     fn derivatives_into(
         &self,
         time: f64,
-        states: &[f64],
+        states: FiniteValues<'_>,
         event_boundary: Option<f64>,
         out: &mut [f64],
     ) -> Result<(), MeError> {
         let mut kernel = self.kernel.borrow_mut()?;
         kernel.set_time(MeTime::new(time, event_boundary))?;
-        kernel.set_continuous_states(states)?;
+        kernel.set_finite_continuous_states(states)?;
         kernel.continuous_state_derivatives_into(out)
     }
 
@@ -240,15 +241,23 @@ impl MeDerivativeComponent for KernelDerivatives {
     fn kinematic_derivatives_into(
         &self,
         time: f64,
-        states: &[f64],
+        states: FiniteValues<'_>,
         event_boundary: Option<f64>,
         out: &mut [f64],
     ) -> Result<(), MeError> {
         let mut kernel = self.kernel.borrow_mut()?;
         kernel.set_time(MeTime::new(time, event_boundary))?;
-        kernel.set_continuous_states(states)?;
+        kernel.set_finite_continuous_states(states)?;
         kernel.kinematic_state_derivatives_into(out)
     }
+}
+
+fn trial_states(time: f64, states: &[f64]) -> Result<FiniteValues<'_>, MeIntegrationError> {
+    FiniteValues::new(states).map_err(|_| {
+        MeIntegrationError::from(MeError::NonFiniteValue {
+            message: format!("trial state at t={time} is not finite"),
+        })
+    })
 }
 
 /// The authored message for a recorded trial fault's code, or `None` when its
@@ -348,16 +357,12 @@ impl DerivativeCell {
         // A method that retries after a discard can form its next trial from
         // the discarded NaN values. That trial is one more point the component
         // cannot evaluate, not a contract failure.
-        if !states.iter().all(|value| value.is_finite()) {
-            return Err(MeIntegrationError::from(MeError::NonFiniteValue {
-                message: format!("trial state at t={time} is not finite"),
-            }));
-        }
+        let checked = trial_states(time, states)?;
         // A trial point's evaluation runs in its own trial-fault scope, so a
         // failed presence check inside it is this instance's, at this time.
         let (evaluated, fault) = rumoca_eval_solve::with_trial_fault_scope(|| {
             self.component
-                .derivatives_into(time, states, self.event_boundary.get(), out)
+                .derivatives_into(time, checked, self.event_boundary.get(), out)
         });
         if let Some(code) = fault
             && self.trial_fault.get().is_none()
@@ -413,11 +418,7 @@ impl DerivativeCell {
         if !current {
             return Err(MeIntegrationError::NoEvaluatedPoint { time });
         }
-        if !states.iter().all(|value| value.is_finite()) {
-            return Err(MeIntegrationError::from(MeError::NonFiniteValue {
-                message: format!("trial state at t={time} is not finite"),
-            }));
-        }
+        let states = trial_states(time, states)?;
         self.root_probe_current.set(false);
         self.component
             .kinematic_derivatives_into(time, states, self.event_boundary.get(), out)
@@ -848,6 +849,7 @@ impl MeDerivativeController {
         event_boundary: Option<f64>,
         out: &mut [f64],
     ) -> Result<(), MeError> {
+        let states = FiniteValues::continuous_states(states)?;
         self.shared
             .component
             .derivatives_into(time, states, event_boundary, out)
@@ -922,11 +924,11 @@ impl MeDerivativeComponent for ClosureDerivatives {
     fn derivatives_into(
         &self,
         time: f64,
-        states: &[f64],
+        states: FiniteValues<'_>,
         _event_boundary: Option<f64>,
         out: &mut [f64],
     ) -> Result<(), MeError> {
-        let values = (self.derivative)(time, states);
+        let values = (self.derivative)(time, states.as_slice());
         if values.len() != out.len() {
             return Err(MeError::Contract {
                 reason: format!(
@@ -1032,7 +1034,7 @@ mod tests {
         fn derivatives_into(
             &self,
             _: f64,
-            _: &[f64],
+            _: FiniteValues<'_>,
             _: Option<f64>,
             out: &mut [f64],
         ) -> Result<(), MeError> {
@@ -1321,11 +1323,11 @@ mod tests {
         fn derivatives_into(
             &self,
             _time: f64,
-            states: &[f64],
+            states: FiniteValues<'_>,
             _event_boundary: Option<f64>,
             out: &mut [f64],
         ) -> Result<(), MeError> {
-            if states[0] > 1.0 {
+            if states.as_slice()[0] > 1.0 {
                 return Err((self.failure)());
             }
             out[0] = 1.0;
@@ -1496,7 +1498,7 @@ mod trial_fault_tests {
         fn derivatives_into(
             &self,
             time: f64,
-            _: &[f64],
+            _: FiniteValues<'_>,
             _: Option<f64>,
             out: &mut [f64],
         ) -> Result<(), MeError> {

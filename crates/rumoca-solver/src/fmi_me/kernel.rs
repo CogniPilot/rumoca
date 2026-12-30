@@ -23,6 +23,7 @@ mod solver_guess;
 #[cfg(feature = "native-wasm")]
 pub use native_typed::{MePendingNativeComponent, MePendingNativeState};
 
+use super::finite::FiniteValues;
 use super::integrator::reached_event_time;
 use super::lifecycle::{MeLifecycle, MeLifecycleCommand, MeLifecycleViolation, MeState};
 use super::{
@@ -631,19 +632,30 @@ impl SolveMeKernel {
     }
 
     pub(crate) fn set_continuous_states(&mut self, states: &[f64]) -> Result<(), MeError> {
+        let target = self.continuous_state_buffer(states.len())?;
+        target.copy_from_slice(FiniteValues::continuous_states(states)?.as_slice());
+        Ok(())
+    }
+
+    pub(super) fn set_finite_continuous_states(
+        &mut self,
+        states: FiniteValues<'_>,
+    ) -> Result<(), MeError> {
+        let states = states.as_slice();
+        self.continuous_state_buffer(states.len())?
+            .copy_from_slice(states);
+        Ok(())
+    }
+
+    fn continuous_state_buffer(&mut self, width: usize) -> Result<&mut [f64], MeError> {
         self.require_active_lifecycle("set_continuous_states")?;
-        if states.len() != self.state_count {
+        if width != self.state_count {
             return Err(contract(format!(
-                "continuous state buffer has {} entries for {} continuous states",
-                states.len(),
+                "continuous state buffer has {width} entries for {} continuous states",
                 self.state_count
             )));
         }
-        if states.iter().any(|value| !value.is_finite()) {
-            return Err(contract("continuous state values must all be finite"));
-        }
-        self.states.copy_from_slice(states);
-        Ok(())
+        Ok(&mut self.states)
     }
 
     pub(crate) fn get_continuous_states(&self, states: &mut [f64]) -> Result<(), MeError> {

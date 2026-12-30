@@ -1,5 +1,6 @@
 //! Only trial evaluations cross the numerical method boundary.
 
+use crate::fmi_me::finite::FiniteValues;
 use crate::fmi_me::{MeDerivativeHandle, MeIntegrationError, MeNumericalFailure, MeWorkCounts};
 
 use super::numerical;
@@ -59,11 +60,9 @@ impl Source for MeDerivativeHandle {
 }
 
 pub(super) fn finite(values: &[f64]) -> Trial<()> {
-    if values.iter().all(|v| v.is_finite()) {
-        Ok(())
-    } else {
-        Err(Failure::NonFinite)
-    }
+    FiniteValues::new(values)
+        .map(|_| ())
+        .map_err(|_| Failure::NonFinite)
 }
 
 /// Counters describe real operations, including rejected trials, and never

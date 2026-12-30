@@ -11,6 +11,7 @@
 //! nominal suppresses without reevaluation" is therefore satisfied literally: a
 //! suppressed row never runs an FMI getter at all.
 
+use super::finite::FiniteValues;
 use super::integrator::canonical_coordinate;
 use crate::{
     solver::{SimResult, SimTermination, SimVariableMeta},
@@ -353,7 +354,7 @@ impl MeTraceRecorder {
                 expected: self.names.len(),
             });
         }
-        if let Some(index) = values.iter().position(|value| !value.is_finite()) {
+        if let Err(index) = FiniteValues::new(values) {
             return Err(MeTraceViolation::NonFiniteValue { index, time });
         }
         match decision {

@@ -24,6 +24,7 @@
 //! guessed or compared.
 
 use super::MeError;
+use super::finite::FiniteValues;
 use crate::fixed_step;
 use crate::numerics::{coincides, scaled_tolerance};
 
@@ -446,7 +447,7 @@ impl MeContinuousPoint {
                 states.len()
             )));
         }
-        if let Some(index) = states.iter().position(|value| !value.is_finite()) {
+        if let Err(index) = FiniteValues::new(&states) {
             return Err(MeIntegrationError::contract(format!(
                 "continuous point state {index} is not finite"
             )));
@@ -1028,7 +1029,7 @@ pub(in crate::fmi_me) fn sample_complete(
 ) -> Result<(), MeIntegrationError> {
     states.fill(f64::NAN);
     backend.sample(time, states)?;
-    let Some(index) = states.iter().position(|value| !value.is_finite()) else {
+    let Err(index) = FiniteValues::new(states) else {
         return Ok(());
     };
     Err(MeIntegrationError::contract(format!(
