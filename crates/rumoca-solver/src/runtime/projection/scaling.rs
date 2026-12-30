@@ -550,13 +550,25 @@ pub(super) fn scaled_jacobian(
     row_scales: &[f64],
     variable_scales: &[f64],
 ) -> DenseMatrix {
-    DenseMatrix::from_fn(jacobian.nrows(), jacobian.ncols(), |row, column| {
+    DenseMatrix::from_fn(
+        jacobian.nrows(),
+        jacobian.ncols(),
+        scaled_entries(jacobian, row_scales, variable_scales),
+    )
+}
+
+pub(super) fn scaled_entries<'a>(
+    jacobian: &'a BlockJacobian,
+    row_scales: &'a [f64],
+    variable_scales: &'a [f64],
+) -> impl Fn(usize, usize) -> f64 + 'a {
+    move |row, column| {
         scaled_coefficient(
             jacobian[(row, column)],
             variable_scales[column],
             row_scales[row],
         )
-    })
+    }
 }
 
 fn unscale_newton_delta(mut delta: Vec<f64>, variable_scales: &[f64]) -> Option<Vec<f64>> {
