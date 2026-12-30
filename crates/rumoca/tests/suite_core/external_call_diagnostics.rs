@@ -492,10 +492,61 @@ end CheckPath;"#
 }
 
 #[test]
-fn only_the_checked_writer_requires_an_ordered_mat_write() {
+fn replayed_file_procedures_cannot_mutate_host_paths() {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("event.mat");
-    for (axes, checked) in [([1, 2], true), ([2, 1], false)] {
+    let folder = dir.path().join("empty");
+    let existing = dir.path().join("existing.mat");
+    let missing = dir.path().join("absent");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(&existing, b"original").unwrap();
+    for (symbol, target) in [
+        ("ModelicaInternal_removeFile", &existing),
+        ("ModelicaInternal_rmdir", &folder),
+        ("ModelicaInternal_mkdir", &missing),
+    ] {
+        let source = format!(
+            r#"model Event
+  impure function operation
+    input String name;
+    external "C" {symbol}(name);
+  end operation;
+  Real x(start=0, fixed=true);
+equation
+  der(x) = 1;
+algorithm
+  when terminal() then
+    operation("{}");
+  end when;
+end Event;"#,
+            target.to_string_lossy().replace('\\', "/")
+        );
+        let compiled = Compiler::new()
+            .model("Event")
+            .compile_str(&source, "Event.mo")
+            .expect("the foreign declaration is valid Modelica");
+        let rebuilt = replay_function_wire(&serde_json::to_value(&compiled.dae).unwrap());
+        let error = simulate_dae_with_diagnostics(&rebuilt, &SimOptions::default())
+            .expect_err("an external declaration cannot grant filesystem access");
+        assert_eq!(error.diagnostic_code(), "EL001", "{error}");
+        assert!(error.to_string().contains(symbol), "{error}");
+        assert_eq!(std::fs::read(&existing).unwrap(), b"original");
+        assert!(folder.is_dir());
+        assert!(!missing.exists());
+    }
+}
+
+#[test]
+fn mat_writer_declarations_cannot_create_or_truncate_files() {
+    let dir = tempfile::tempdir().unwrap();
+    for (axes, checked, existing) in [
+        ([1, 2], true, false),
+        ([2, 1], false, false),
+        ([1, 2], true, true),
+    ] {
+        let path = dir.path().join("event.mat");
+        if existing {
+            std::fs::write(&path, b"original").unwrap();
+        }
         let [row, col] = axes;
         let source = format!(
             r#"model Writer
@@ -521,7 +572,8 @@ end Writer;"#,
             .model("Writer")
             .compile_str(&source, "writer.mo")
             .expect("the foreign declaration is valid Modelica");
-        let error = simulate_dae_with_diagnostics(&compiled.dae, &SimOptions::default())
+        let rebuilt = replay_function_wire(&serde_json::to_value(&compiled.dae).unwrap());
+        let error = simulate_dae_with_diagnostics(&rebuilt, &SimOptions::default())
             .expect_err("declaring an interface cannot enable a file write");
         assert_eq!(error.diagnostic_code(), "EL001", "{error}");
         let message = error.to_string();
@@ -529,7 +581,11 @@ end Writer;"#,
         assert_eq!(message.contains("ordered MAT write"), checked, "{message}");
         let span = error.source_span().unwrap();
         assert!(source[span.start.0..span.end.0].starts_with("store("));
-        assert!(!path.exists());
+        if existing {
+            assert_eq!(std::fs::read(path).unwrap(), b"original");
+        } else {
+            assert!(!path.exists());
+        }
     }
 }
 

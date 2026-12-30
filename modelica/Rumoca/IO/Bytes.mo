@@ -1,10 +1,9 @@
 within Rumoca.IO;
-package Bytes "Binary file I/O and one-based byte-buffer operations"
+package Bytes "Binary file reads and one-based byte-buffer operations"
   constant String printable=" !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~";
 
   impure function fileSize = FileIO.fileSize "Length of a binary file in octets";
   impure function readRange = FileIO.readRange "Read octets starting at a zero-based offset";
-  impure function writeFile = FileIO.writeFile "Replace a file with a byte buffer";
   impure function readFile "Read a binary file into octets represented by Integers from 0 through 255"
     input String path;
     output Integer bytes[:];

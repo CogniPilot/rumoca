@@ -1,5 +1,5 @@
 within Rumoca.IO;
-package MAT "Encode dense real matrices in MATLAB v4, v6 and v7 files"
+package MAT "Encode dense real matrices as MATLAB v4, v6 and v7 byte buffers"
   function encodeRealMatrix "Build a single-matrix MAT file without file access"
     input String matrixName "Nonempty printable ASCII name";
     input Real matrix[:,:] "Finite entries";
@@ -85,24 +85,6 @@ package MAT "Encode dense real matrices in MATLAB v4, v6 and v7 files"
     assert(offset==total,"Truncated MAT v4 header");
     assert(total-(last-first)<=maxSize-size(addition,1),"MAT file is too large");
   end planLevel4Update;
-
-  impure function writeRealMatrix "Create a MAT file or append to an existing dense real MAT v4 file"
-    input String fileName;
-    input String matrixName;
-    input Real matrix[:,:];
-    input Boolean append=false;
-    input String format="4" "Version for a new file";
-    output Boolean success;
-  protected
-    Integer bytes[:];
-  algorithm
-    if append then
-      bytes:=appendRealMatrix(Bytes.readFile(fileName),matrixName,matrix);
-    else
-      bytes:=encodeRealMatrix(matrixName,matrix,format);
-    end if;
-    success:=FileIO.writeFile(fileName,bytes);
-  end writeRealMatrix;
 
 protected
   constant Integer maxSize=2147483647 "Largest signed 32-bit byte count";
@@ -257,5 +239,5 @@ protected
     end for;
   end binary64;
   annotation(Documentation(info="<html><p>All versions use little-endian binary64 values in column order. Version 6 writes a level 5 matrix element. Version 7 wraps it in a zlib stream with stored blocks, preserving the data without reducing its size.</p>
-<p>Append reads an existing dense real v4 file through the selected byte transport. It validates the layout, replaces an existing matrix of the same name and preserves all other records before writing the complete buffer. The format argument selects the version for new files only.</p></html>"));
+<p><code>encodeRealMatrix</code> returns an Integer array of octets. <code>appendRealMatrix</code> validates a supplied dense real v4 buffer and returns a new buffer. It replaces a matrix of the same name and preserves all other records. Neither operation accesses a file.</p></html>"));
 end MAT;

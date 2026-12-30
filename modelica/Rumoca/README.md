@@ -55,7 +55,7 @@ end Example;
 | `GNSS` | Satellite geometry and receiver observations for a local world |
 | `GUI` | Shared host actions for simulation viewers |
 | `Hardware` | Execution time estimates for prepared work groups |
-| `IO` | Byte transport, line and token readers, structured data readers and MAT v4, v6 and v7 output |
+| `IO` | Read-only file access, text and structured data readers, and in-memory MAT v4, v6 and v7 encoding |
 | `LieGroups` | Lie group library for rigid body mechanics |
 | `FEA` | Structural finite elements |
 | `FFT` | Fast Fourier transforms of any length in Modelica |
