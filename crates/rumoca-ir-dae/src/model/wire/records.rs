@@ -190,6 +190,12 @@ pub(super) enum FunctionStatementInput {
         #[serde(deserialize_with = "deserialize_provenance")]
         provenance: DaeProvenance,
     },
+    Procedure {
+        function: u32,
+        arguments: Vec<u32>,
+        #[serde(deserialize_with = "deserialize_provenance")]
+        provenance: DaeProvenance,
+    },
 }
 
 #[derive(Serialize, Deserialize)]

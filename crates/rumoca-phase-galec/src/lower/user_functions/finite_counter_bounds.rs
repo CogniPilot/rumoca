@@ -91,7 +91,8 @@ fn collect_sites<'dae>(
             }
             dae::FunctionStatementView::Assertion { .. } => {}
             // No proof is issued for simultaneous writes or another lifetime.
-            dae::FunctionStatementView::AssignmentGroup { .. }
+            dae::FunctionStatementView::Procedure { .. }
+            | dae::FunctionStatementView::AssignmentGroup { .. }
             | dae::FunctionStatementView::For { .. }
             | dae::FunctionStatementView::RequireAssigned { .. }
             | dae::FunctionStatementView::CarryAssigned { .. } => return None,

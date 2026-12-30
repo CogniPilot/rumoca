@@ -1121,6 +1121,15 @@ pub(super) fn has_call_result(flat: &flat::Model, callee: &rumoca_core::Referenc
         .is_some_and(|function| !function.outputs.is_empty())
 }
 
+/// Pure checking functions are replayed by their assertion owner. Only a
+/// resolved procedure with no results can occupy an ordered effect statement.
+pub(super) fn is_procedure(flat: &flat::Model, callee: &rumoca_core::Reference) -> bool {
+    callee
+        .resolved_function()
+        .and_then(|reference| flat.get_function_instance(reference.instance_id))
+        .is_some_and(|f| f.outputs.is_empty() && !f.is_constructor && !f.body_is_pure())
+}
+
 struct ShapeAnalyzer<'flat> {
     flat: &'flat flat::Model,
     analysis: FunctionShapeAnalysis,
@@ -1578,17 +1587,26 @@ impl ShapeAnalyzer<'_> {
                     .iter()
                     .map(|argument| self.discover_value_shape(argument, values))
                     .collect::<Result<Vec<_>, _>>()?;
-                // A when action still executes the specialization when the
-                // caller discards its results. Initial assertion replay and
-                // terminal prints have their own owners.
-                if outputs.iter().all(Option::is_none)
-                    && !(in_when && has_call_result(self.flat, comp))
-                {
+                // Both an event discarding its results and an ordered procedure
+                // inside a function need an exact callee specialization.
+                let procedure = outputs.is_empty()
+                    && !self.active_specializations.is_empty()
+                    && is_procedure(self.flat, comp);
+                let discarded = in_when && has_call_result(self.flat, comp);
+                if !procedure && !discarded && outputs.iter().all(Option::is_none) {
                     return Ok(());
                 }
                 let function = comp.var_name().clone();
                 let input_values = self.keyed_input_values(&function, args, values, *span);
-                self.certify_regular_call(comp, function, inputs, input_values, *span)?;
+                let (_, prefix) =
+                    self.certify_regular_call(comp, function, inputs, input_values, *span)?;
+                if procedure && !prefix.is_empty() {
+                    return Err(ToDaeError::unsupported_flat(
+                        "function call statement",
+                        "an implicitly vectorized procedure needs ordered iteration",
+                        *span,
+                    ));
+                }
                 Ok(())
             }
             rumoca_core::Statement::Reinit {

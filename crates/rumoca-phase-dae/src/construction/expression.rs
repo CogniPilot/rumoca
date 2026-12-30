@@ -1397,6 +1397,21 @@ struct VectorizedCallOperands<'dae> {
 }
 
 impl<'dae> LoweredCallOperands<'dae> {
+    pub(super) fn procedure(
+        self,
+        construction: &mut dae::DaeConstruction<'dae>,
+        body: &dae::FunctionBody<'dae>,
+        provenance: dae::DaeProvenance,
+    ) -> Result<(), dae::DaeConstructionError> {
+        if self.vectorization.is_some() {
+            return Err(dae::DaeConstructionError::ShapeMismatch {
+                span: provenance.span(),
+            });
+        }
+        construction
+            .functions(|owner| owner.procedure(body, self.function, &self.arguments, provenance))
+    }
+
     pub(super) fn result(
         &self,
         construction: &mut dae::DaeConstruction<'dae>,

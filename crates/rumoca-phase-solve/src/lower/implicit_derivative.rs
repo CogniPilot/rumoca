@@ -469,6 +469,18 @@ impl<'dae> AffineProof<'_, 'dae> {
     ) -> Result<(), LowerError> {
         for statement in statements {
             match statement {
+                dae::FunctionStatementView::Procedure {
+                    function,
+                    provenance,
+                    ..
+                } => {
+                    return Err(crate::CallLoweringError::unsupported_procedure(
+                        self.view,
+                        function,
+                        provenance.span(),
+                    )
+                    .into_lower_error(provenance.span()));
+                }
                 dae::FunctionStatementView::Assertion { condition, .. }
                     if self.expression(condition)? == Affinity::Affine =>
                 {

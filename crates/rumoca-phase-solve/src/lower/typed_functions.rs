@@ -569,6 +569,12 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
                 dae::FunctionStatementView::Assignment { definition } => {
                     self.gated_function_definition_value(definition, &mut gate)?;
                 }
+                // Admission rejects ordered procedures before issuing a pure body.
+                dae::FunctionStatementView::Procedure { provenance, .. } => {
+                    return Err(solve::SolveProgramConstructionError::InvalidCallInterface {
+                        provenance: provenance.span(),
+                    });
+                }
                 dae::FunctionStatementView::AssignmentGroup { definitions, .. } => {
                     for definition in definitions.iter() {
                         self.gated_function_definition_value(definition, &mut gate)?;

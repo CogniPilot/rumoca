@@ -73,6 +73,19 @@ legal once its ledger row records it, and only crossing a 250-line step forces
 the row to be rewritten. Measured, checked, and stated as an acceptance contract
 in `crates/rumoca/tests/suite_gates/dae_loc_trigger_test.rs`.
 
+**2026-12-30 procedure statement review**
+
+Against `9a20d3a1e`, core adds 77 lines to reach 23,206 and wire adds
+20 to reach 6,690. All three ceilings still cover the 29,896 lines.
+`expression::call_nodes` checks the parameter interface once for both
+call forms. The statement constructor in `model` also checks that the
+callee is complete and has no results, and that every argument is
+available there. The view preserves its source and lexical position.
+`wire::function_graph` records the callee even when there are no
+arguments. Replay uses the same active body for procedures, scoped
+branches, quotient operations and reads, and shares the statement
+projection for assignments and assertions. No result slot is needed.
+
 **2026-12-30 external return enumeration review**
 
 Relative to `a9cd0fac2`, core adds 51 lines to reach 23,129 and wire adds

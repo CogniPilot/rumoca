@@ -1,5 +1,6 @@
-use super::*;
 mod scoped_branches;
+
+use super::*;
 use scoped_branches::{BranchReplayFrame, ConditionalReplayFrame};
 use serde::Serialize;
 use serde::ser::SerializeSeq;
@@ -233,6 +234,15 @@ fn project_statements(
                         .collect(),
                 }
             }
+            FunctionStatementWire::Procedure {
+                function,
+                arguments,
+                provenance,
+            } => FunctionStatementInput::Procedure {
+                function: *function,
+                arguments: arguments.clone(),
+                provenance: *provenance,
+            },
             FunctionStatementWire::Assertion {
                 condition,
                 message,
@@ -543,6 +553,11 @@ enum ReplayOp<'wire> {
     EndConditional,
     Assign(AssignmentInput),
     AssignGroup(AssignmentGroupInput<'wire>),
+    Procedure {
+        function: u32,
+        arguments: &'wire [u32],
+        provenance: DaeProvenance,
+    },
     Assert(AssertionInput),
     BeginFold(FoldInput<'wire>),
     Continue(ContinuationInput),
@@ -683,15 +698,38 @@ fn push_statement_operation<'wire>(
             carried: *carried,
             provenance: *provenance,
         }),
-        FunctionStatementInput::Assignment { .. } => {
-            operations.push(ReplayOp::Assign(assignment(statement)?))
-        }
+        FunctionStatementInput::Assignment {
+            target,
+            rhs,
+            provenance,
+        } => operations.push(ReplayOp::Assign(AssignmentInput {
+            target: *target,
+            rhs: *rhs,
+            provenance: *provenance,
+        })),
         FunctionStatementInput::AssignmentGroup { assignments } => {
             operations.push(ReplayOp::AssignGroup(AssignmentGroupInput { assignments }))
         }
-        FunctionStatementInput::Assertion { .. } => {
-            operations.push(ReplayOp::Assert(assertion(statement)?))
-        }
+        FunctionStatementInput::Procedure {
+            function,
+            arguments,
+            provenance,
+        } => operations.push(ReplayOp::Procedure {
+            function: *function,
+            arguments,
+            provenance: *provenance,
+        }),
+        FunctionStatementInput::Assertion {
+            condition,
+            message,
+            level,
+            provenance,
+        } => operations.push(ReplayOp::Assert(AssertionInput {
+            condition: *condition,
+            message: *message,
+            level: *level,
+            provenance: *provenance,
+        })),
         FunctionStatementInput::For {
             domain,
             targets,
@@ -765,51 +803,6 @@ fn push_fold_operations<'wire>(
     Ok(())
 }
 
-fn assignment(statement: &FunctionStatementInput) -> Result<AssignmentInput, DaeConstructionError> {
-    match statement {
-        FunctionStatementInput::Assignment {
-            target,
-            rhs,
-            provenance,
-        } => Ok(AssignmentInput {
-            target: *target,
-            rhs: *rhs,
-            provenance: *provenance,
-        }),
-        FunctionStatementInput::AssignmentGroup { .. }
-        | FunctionStatementInput::RequireAssigned { .. }
-        | FunctionStatementInput::Assertion { .. } => {
-            Err(malformed("functions.statements.assignment"))
-        }
-        FunctionStatementInput::For { .. } | FunctionStatementInput::Conditional { .. } => {
-            Err(malformed("functions.statements.nesting"))
-        }
-    }
-}
-
-fn assertion(statement: &FunctionStatementInput) -> Result<AssertionInput, DaeConstructionError> {
-    match statement {
-        FunctionStatementInput::Assertion {
-            condition,
-            message,
-            level,
-            provenance,
-        } => Ok(AssertionInput {
-            condition: *condition,
-            message: *message,
-            level: *level,
-            provenance: *provenance,
-        }),
-        FunctionStatementInput::Assignment { .. }
-        | FunctionStatementInput::AssignmentGroup { .. }
-        | FunctionStatementInput::RequireAssigned { .. }
-        | FunctionStatementInput::For { .. }
-        | FunctionStatementInput::Conditional { .. } => {
-            Err(malformed("functions.statements.assertion"))
-        }
-    }
-}
-
 /// Replay one function-owned dynamic quotient through the exact open body.
 ///
 /// The record carries only the semantic inputs; the body-capability
@@ -827,13 +820,7 @@ fn replay_function_quotient<'dae>(
     let lhs = mapped(&ids.expressions, lhs, "expression", provenance)?;
     let rhs = mapped(&ids.expressions, rhs, "expression", provenance)?;
     let state = function_state_mut(functions, function_raw, provenance)?;
-    let body = match state.capability.as_ref() {
-        Some(ReplayCapability::Body(body)) => body,
-        Some(ReplayCapability::Fold(loop_body)) => loop_body.body(),
-        Some(ReplayCapability::External(_)) | None => {
-            return Err(malformed("expressions.nodes.function_quotient_owner"));
-        }
-    };
+    let body = active_body(state, provenance)?;
     let quotient = dae.function_runtime_quotient(body, builtin, [lhs, rhs], provenance)?;
     if quotient.index() as usize != ids.expressions.len() {
         return Err(malformed("expressions.nodes.function_quotient_owner"));
@@ -1040,6 +1027,25 @@ fn apply_next_ready_operation<'dae>(
             }
             apply_assignment_group(wire, dae, ids, state, group)?;
         }
+        ReplayOp::Procedure {
+            function,
+            arguments,
+            provenance,
+        } => {
+            if arguments
+                .iter()
+                .any(|&raw| raw as usize >= ids.expressions.len())
+            {
+                return Ok(false);
+            }
+            let target = mapped(&ids.functions, function, "function", provenance)?;
+            let arguments = arguments
+                .iter()
+                .map(|&raw| mapped_expression(ids, raw, provenance))
+                .collect::<Result<Vec<_>, _>>()?;
+            let body = active_body(state, provenance)?;
+            dae.functions(|functions| functions.procedure(body, target, &arguments, provenance))?;
+        }
         ReplayOp::Assert(assertion) => {
             if [assertion.condition, assertion.message]
                 .into_iter()
@@ -1197,6 +1203,21 @@ fn apply_assignment_group<'dae>(
     })
 }
 
+fn active_body<'state, 'dae>(
+    state: &'state FunctionReplay<'_, '_, 'dae>,
+    provenance: DaeProvenance,
+) -> Result<&'state FunctionBody<'dae>, DaeConstructionError> {
+    match state
+        .capability
+        .as_ref()
+        .ok_or_else(|| incomplete("function capability", state.function_index, provenance))?
+    {
+        ReplayCapability::Body(body) => Ok(body),
+        ReplayCapability::Fold(body) => Ok(body.body()),
+        ReplayCapability::External(_) => Err(malformed("functions.external")),
+    }
+}
+
 fn body_for_definition<'state, 'wire, 'group, 'dae>(
     dae: &mut DaeConstruction<'dae>,
     state: &'state FunctionReplay<'wire, 'group, 'dae>,
@@ -1204,15 +1225,7 @@ fn body_for_definition<'state, 'wire, 'group, 'dae>(
     definition: u32,
     provenance: DaeProvenance,
 ) -> Result<&'state FunctionBody<'dae>, DaeConstructionError> {
-    let body = match state
-        .capability
-        .as_ref()
-        .ok_or_else(|| incomplete("function capability", state.function_index, provenance))?
-    {
-        ReplayCapability::Body(body) => body,
-        ReplayCapability::Fold(body) => body.body(),
-        ReplayCapability::External(_) => return Err(malformed("functions.external")),
-    };
+    let body = active_body(state, provenance)?;
     let value_id = FunctionValueId::from_raw(state.function_index as u32, value);
     let current =
         dae.functions(|functions| functions.current_definition_id(body, value_id, provenance))?;

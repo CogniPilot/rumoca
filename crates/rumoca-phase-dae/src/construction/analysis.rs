@@ -395,7 +395,8 @@ pub(super) enum FunctionStatementPlan {
         selected: Option<usize>,
         statements: Vec<FunctionStatementPlan>,
     },
-    /// MLS §11.2.1.1 assignment from a call with multiple results.
+    /// MLS §11.2.1.1 assignment from a call with multiple results, or
+    /// one ordered procedure with no receiving slots and no results.
     ///
     /// One entry per *receiving slot* written at the call site, in source
     /// order, so entry `i` names the target of result ordinal `i`. `None` is an

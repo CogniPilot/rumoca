@@ -220,7 +220,8 @@ fn function_dependencies(
     children: &ExpressionChildren,
 ) -> Result<(Vec<usize>, usize), DaeConstructionError> {
     let mut pending = Vec::new();
-    push_statement_roots(&function.statements, &mut pending);
+    let mut dependencies = Vec::new();
+    push_statement_roots(&function.statements, &mut pending, &mut dependencies);
     // An external interface roots its own argument expressions, so they are
     // replayed inside the owning component exactly like body assignments.
     if let Some(external) = &function.external {
@@ -231,7 +232,6 @@ fn function_dependencies(
         }
     }
     let mut seen = vec![false; children.source_count];
-    let mut dependencies = Vec::new();
     let mut expression_end = 0;
     while let Some(raw) = pending.pop() {
         let expression = raw as usize;
@@ -247,17 +247,18 @@ fn function_dependencies(
             function: callee, ..
         } = wire.expressions.nodes[record]
         {
-            let callee = callee as usize;
-            if callee >= wire.functions.len() {
-                return Err(malformed("expressions.nodes.call.function"));
-            }
-            if !dependencies.contains(&callee) {
-                dependencies.push(callee);
-            }
+            dependencies.push(callee as usize);
         }
         children.push(&wire.expressions, record, &mut pending)?;
     }
     dependencies.sort_unstable();
+    dependencies.dedup();
+    if dependencies
+        .last()
+        .is_some_and(|&index| index >= wire.functions.len())
+    {
+        return Err(malformed("functions.call.function"));
+    }
     Ok((dependencies, expression_end))
 }
 
@@ -326,11 +327,23 @@ fn expression_scopes(
     Ok(scopes)
 }
 
-fn push_statement_roots(statements: &[FunctionStatementInput], pending: &mut Vec<u32>) {
+fn push_statement_roots(
+    statements: &[FunctionStatementInput],
+    pending: &mut Vec<u32>,
+    dependencies: &mut Vec<usize>,
+) {
     for statement in statements {
         match statement {
             FunctionStatementInput::Assignment { rhs, .. } => pending.push(*rhs),
             FunctionStatementInput::RequireAssigned { .. } => {}
+            FunctionStatementInput::Procedure {
+                function,
+                arguments,
+                ..
+            } => {
+                dependencies.push(*function as usize);
+                pending.extend(arguments);
+            }
             FunctionStatementInput::AssignmentGroup { assignments } => {
                 pending.extend(assignments.iter().map(|assignment| assignment.rhs));
             }
@@ -346,7 +359,7 @@ fn push_statement_roots(statements: &[FunctionStatementInput], pending: &mut Vec
                 ..
             } => {
                 pending.extend(continuation.iter().copied());
-                push_statement_roots(statements, pending);
+                push_statement_roots(statements, pending, dependencies);
             }
             FunctionStatementInput::Conditional {
                 conditions,
@@ -356,7 +369,7 @@ fn push_statement_roots(statements: &[FunctionStatementInput], pending: &mut Vec
             } => {
                 pending.extend(conditions.iter().copied());
                 for branch in branches.iter().chain(std::iter::once(fallback)) {
-                    push_statement_roots(&branch.statements, pending);
+                    push_statement_roots(&branch.statements, pending, dependencies);
                 }
             }
         }

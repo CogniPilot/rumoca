@@ -401,6 +401,16 @@ fn project_function_statement(statement: dae::FunctionStatementView<'_>) -> Valu
                 }))
                 .collect::<Vec<_>>(),
         }),
+        dae::FunctionStatementView::Procedure {
+            function,
+            arguments,
+            provenance,
+        } => json!({
+            "kind": "procedure",
+            "function": function.index(),
+            "arguments": expression_ids(arguments),
+            "provenance": provenance,
+        }),
         dae::FunctionStatementView::Assertion {
             condition,
             message,

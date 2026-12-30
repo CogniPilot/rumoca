@@ -27,6 +27,11 @@ pub enum FunctionStatementView<'dae> {
     AssignmentGroup {
         definitions: FunctionDefinitionValues<'dae>,
     },
+    Procedure {
+        function: FunctionId<'dae>,
+        arguments: ExpressionOperands<'dae>,
+        provenance: DaeProvenance,
+    },
     Assertion {
         condition: ExprId<'dae>,
         message: ExprId<'dae>,
@@ -95,6 +100,18 @@ impl<'dae> FunctionStatementView<'dae> {
                     function,
                     raw: definitions,
                 },
+            },
+            FunctionStatementWire::Procedure {
+                function,
+                arguments,
+                provenance,
+            } => Self::Procedure {
+                function: FunctionId::from_raw(*function),
+                arguments: ExpressionOperands {
+                    raw: arguments,
+                    marker: PhantomData,
+                },
+                provenance: *provenance,
             },
             FunctionStatementWire::Assertion {
                 condition,

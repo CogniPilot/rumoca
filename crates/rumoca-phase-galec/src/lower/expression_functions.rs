@@ -1222,7 +1222,7 @@ impl<'a, 'dae> ExpressionLowerer<'a, 'dae> {
             .view
             .function(function)
             .expect("checked function identity resolves");
-        let Some(assertion) = first_function_assertion(function_view.statements()) else {
+        let Some(assertion) = first_function_assertion(function_view.statements())? else {
             return Ok(());
         };
         if !self.capture_assertions {
@@ -1291,6 +1291,11 @@ impl<'a, 'dae> ExpressionLowerer<'a, 'dae> {
                         conditional.declaration().span(),
                     ));
                 }
+                dae::FunctionStatementView::Procedure { provenance, .. } => {
+                    return Err(function_assertions::unsupported_procedure(
+                        provenance.span(),
+                    ));
+                }
                 dae::FunctionStatementView::RequireAssigned { provenance, .. }
                 | dae::FunctionStatementView::CarryAssigned { provenance, .. } => {
                     return Err(unsupported(
@@ -1303,7 +1308,7 @@ impl<'a, 'dae> ExpressionLowerer<'a, 'dae> {
                     fold,
                     statements,
                     provenance,
-                } if first_function_assertion(statements.clone()).is_some() => {
+                } if first_function_assertion(statements.clone())?.is_some() => {
                     self.lower_function_loop_assertions(fold, statements, provenance.span())?;
                 }
                 dae::FunctionStatementView::Assignment { .. }

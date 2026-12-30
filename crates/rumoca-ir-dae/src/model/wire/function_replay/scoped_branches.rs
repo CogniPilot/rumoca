@@ -97,7 +97,7 @@ pub(super) fn projection_count(
     if conditional.branches.len() != conditional.branch_count || conditional.branch_count == 0 {
         return Err(malformed("functions.statements.conditional"));
     }
-    let body = active_body(state)?;
+    let body = active_body(state, conditional.provenance)?;
     let ordinals = conditional
         .branches
         .iter()
@@ -172,18 +172,6 @@ pub(super) fn end_conditional<'dae>(
             definition_start,
         },
     )
-}
-
-fn active_body<'state, 'dae>(
-    state: &'state FunctionReplay<'_, '_, 'dae>,
-) -> Result<&'state FunctionBody<'dae>, DaeConstructionError> {
-    match state.capability.as_ref() {
-        Some(ReplayCapability::Body(body)) => Ok(body),
-        Some(ReplayCapability::Fold(body)) => Ok(body.body()),
-        Some(ReplayCapability::External(_)) | None => {
-            Err(malformed("functions.statements.conditional"))
-        }
-    }
 }
 
 pub(super) fn require_assigned<'dae>(

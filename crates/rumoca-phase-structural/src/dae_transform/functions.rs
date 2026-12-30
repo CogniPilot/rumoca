@@ -710,6 +710,13 @@ impl<'source, 'target> FunctionRebuilder<'source, '_, 'target> {
                 dae::FunctionStatementView::AssignmentGroup { definitions, .. } => {
                     self.assign_group(target, function, &mut body, definitions)?
                 }
+                dae::FunctionStatementView::Procedure {
+                    function,
+                    arguments,
+                    provenance,
+                } => {
+                    self.rebuild_procedure(target, &body, function, arguments, provenance)?;
+                }
                 dae::FunctionStatementView::Assertion {
                     condition,
                     message,
@@ -732,6 +739,22 @@ impl<'source, 'target> FunctionRebuilder<'source, '_, 'target> {
             }
         }
         Ok(body)
+    }
+
+    fn rebuild_procedure(
+        &mut self,
+        target: &mut dae::DaeConstruction<'target>,
+        body: &dae::FunctionBody<'target>,
+        function: dae::FunctionId<'source>,
+        arguments: dae::ExpressionOperands<'source>,
+        provenance: dae::DaeProvenance,
+    ) -> Result<(), dae::DaeConstructionError> {
+        let callee = self.functions[function.index() as usize].id;
+        let arguments = arguments
+            .iter()
+            .map(|arg| self.rebuild_expression(target, body, arg))
+            .collect::<Result<Vec<_>, _>>()?;
+        target.functions(|owner| owner.procedure(body, callee, &arguments, provenance))
     }
 
     fn rebuild_assertion(
@@ -1019,6 +1042,20 @@ impl<'source, 'target> FunctionRebuilder<'source, '_, 'target> {
                 } => {
                     loop_body = self.rebuild_nested_loop(
                         target, function, loop_body, fold, statements, provenance,
+                    )?;
+                    continue;
+                }
+                dae::FunctionStatementView::Procedure {
+                    function,
+                    arguments,
+                    provenance,
+                } => {
+                    self.rebuild_procedure(
+                        target,
+                        loop_body.body(),
+                        function,
+                        arguments,
+                        provenance,
                     )?;
                     continue;
                 }

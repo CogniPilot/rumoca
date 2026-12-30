@@ -1,13 +1,17 @@
 //! Keep source-language capability failures distinct from checked IR failures.
 
 use rumoca_core::{Span, VarName};
-use rumoca_ir_dae::{ExternalFunctionView, IoInterface};
+use rumoca_ir_dae::{DaeView, ExternalFunctionView, FunctionId, IoInterface};
 use rumoca_ir_solve as solve;
 
 /// A failure while issuing the finite, source-owned pure-call graph.
 #[derive(Debug, Clone)]
 pub enum CallLoweringError {
     Construction(solve::SolveProgramConstructionError),
+    UnsupportedProcedure {
+        function: String,
+        provenance: Span,
+    },
     UnsupportedExternal {
         language: String,
         function: String,
@@ -18,6 +22,23 @@ pub enum CallLoweringError {
 }
 
 impl CallLoweringError {
+    pub(crate) fn unsupported_procedure<'dae>(
+        view: DaeView<'dae>,
+        id: FunctionId<'dae>,
+        provenance: Span,
+    ) -> Self {
+        let Some(function) = view.function(id) else {
+            return solve::SolveProgramConstructionError::WireMismatch.into();
+        };
+        match function.external() {
+            Some(external) => Self::unsupported_external(function.name(), external, provenance),
+            None => Self::UnsupportedProcedure {
+                function: function.name().to_string(),
+                provenance,
+            },
+        }
+    }
+
     pub(crate) fn unsupported_external(
         function: &VarName,
         external: ExternalFunctionView<'_>,
@@ -36,7 +57,8 @@ impl CallLoweringError {
     pub fn source_span(&self) -> Option<Span> {
         match self {
             Self::Construction(error) => error.source_span(),
-            Self::UnsupportedExternal { provenance, .. } => Some(*provenance),
+            Self::UnsupportedProcedure { provenance, .. }
+            | Self::UnsupportedExternal { provenance, .. } => Some(*provenance),
         }
     }
 
@@ -49,7 +71,8 @@ impl CallLoweringError {
                 provenance,
             }) => crate::LowerError::unsupported(message, provenance),
             Self::Construction(_) => crate::LowerError::contract(message, fallback),
-            Self::UnsupportedExternal { provenance, .. } => {
+            Self::UnsupportedProcedure { provenance, .. }
+            | Self::UnsupportedExternal { provenance, .. } => {
                 crate::LowerError::unsupported(message, provenance)
             }
         }
@@ -66,6 +89,10 @@ impl std::fmt::Display for CallLoweringError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Construction(error) => std::fmt::Display::fmt(error, formatter),
+            Self::UnsupportedProcedure { function, .. } => write!(
+                formatter,
+                "procedure `{function}` requires ordered execution unavailable in a pure Solve call"
+            ),
             Self::UnsupportedExternal {
                 language,
                 function,

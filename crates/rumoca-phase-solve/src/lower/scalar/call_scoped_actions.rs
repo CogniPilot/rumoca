@@ -466,6 +466,16 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
             ),
             dae::FunctionStatementView::Assignment { .. }
             | dae::FunctionStatementView::AssignmentGroup { .. } => Ok(()),
+            dae::FunctionStatementView::Procedure {
+                function,
+                provenance,
+                ..
+            } => Err(crate::CallLoweringError::unsupported_procedure(
+                self.view,
+                function,
+                provenance.span(),
+            )
+            .into_lower_error(provenance.span())),
             dae::FunctionStatementView::Assertion {
                 condition,
                 message,
@@ -521,6 +531,16 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
             ),
             dae::FunctionStatementView::Assignment { .. }
             | dae::FunctionStatementView::AssignmentGroup { .. } => Ok(()),
+            dae::FunctionStatementView::Procedure {
+                function,
+                provenance,
+                ..
+            } => Err(crate::CallLoweringError::unsupported_procedure(
+                self.view,
+                function,
+                provenance.span(),
+            )
+            .into_lower_error(provenance.span())),
             dae::FunctionStatementView::Assertion {
                 condition,
                 message,
@@ -1283,7 +1303,8 @@ fn has_check(statements: dae::FunctionStatements<'_>) -> bool {
     statements.into_iter().any(|statement| match statement {
         dae::FunctionStatementView::Assignment { .. }
         | dae::FunctionStatementView::AssignmentGroup { .. } => false,
-        dae::FunctionStatementView::Assertion { .. }
+        dae::FunctionStatementView::Procedure { .. }
+        | dae::FunctionStatementView::Assertion { .. }
         | dae::FunctionStatementView::RequireAssigned { .. }
         | dae::FunctionStatementView::CarryAssigned { .. } => true,
         dae::FunctionStatementView::Conditional { conditional } => {

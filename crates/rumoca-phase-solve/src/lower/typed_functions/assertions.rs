@@ -6,6 +6,7 @@ use std::{
     sync::Arc,
 };
 
+use super::CallLoweringError;
 use super::assigned_sources::{FunctionAssertionCondition, FunctionAssertionMessage};
 use rumoca_ir_dae as dae;
 use rumoca_ir_solve as solve;
@@ -57,7 +58,7 @@ impl<'dae> FunctionAssertionInventory<'dae> {
     pub(super) fn discover(
         view: dae::DaeView<'dae>,
         function: dae::FunctionView<'dae>,
-    ) -> Result<Self, solve::SolveProgramConstructionError> {
+    ) -> Result<Self, CallLoweringError> {
         let mut assertions = Vec::new();
         let mut loops = HashMap::new();
         let mut conditionals = HashMap::new();
@@ -137,7 +138,7 @@ fn inspect_body_expressions<'dae>(
 pub(super) fn assertion_conditions<'dae>(
     view: dae::DaeView<'dae>,
     function: dae::FunctionView<'dae>,
-) -> Result<Vec<FunctionAssertion<'dae>>, solve::SolveProgramConstructionError> {
+) -> Result<Vec<FunctionAssertion<'dae>>, CallLoweringError> {
     Ok(FunctionAssertionInventory::discover(view, function)?.assertions)
 }
 
@@ -147,9 +148,20 @@ fn collect_assertion_conditions<'dae>(
     assertions: &mut Vec<FunctionAssertion<'dae>>,
     loops: &mut HashMap<dae::FunctionFoldId<'dae>, LoopStatements<'dae>>,
     conditionals: &mut HashMap<dae::FunctionConditionalId<'dae>, ConditionalStatements<'dae>>,
-) -> Result<(), solve::SolveProgramConstructionError> {
+) -> Result<(), CallLoweringError> {
     for statement in statements {
         match statement {
+            dae::FunctionStatementView::Procedure {
+                function,
+                provenance,
+                ..
+            } => {
+                return Err(CallLoweringError::unsupported_procedure(
+                    view,
+                    function,
+                    provenance.span(),
+                ));
+            }
             dae::FunctionStatementView::RequireAssigned {
                 conditional,
                 value,
@@ -202,7 +214,7 @@ fn collect_assertion_conditions<'dae>(
                     )
                     .is_some()
                 {
-                    return Err(solve::SolveProgramConstructionError::WireMismatch);
+                    return Err(solve::SolveProgramConstructionError::WireMismatch.into());
                 }
             }
         }
@@ -216,7 +228,7 @@ fn collect_branch_assertions<'dae>(
     assertions: &mut Vec<FunctionAssertion<'dae>>,
     loops: &mut HashMap<dae::FunctionFoldId<'dae>, LoopStatements<'dae>>,
     conditionals: &mut HashMap<dae::FunctionConditionalId<'dae>, ConditionalStatements<'dae>>,
-) -> Result<BranchStatements<'dae>, solve::SolveProgramConstructionError> {
+) -> Result<BranchStatements<'dae>, CallLoweringError> {
     let start = assertions.len();
     collect_assertion_conditions(view, branch.statements(), assertions, loops, conditionals)?;
     Ok(BranchStatements {
@@ -231,7 +243,7 @@ fn collect_conditional_assertions<'dae>(
     assertions: &mut Vec<FunctionAssertion<'dae>>,
     loops: &mut HashMap<dae::FunctionFoldId<'dae>, LoopStatements<'dae>>,
     conditionals: &mut HashMap<dae::FunctionConditionalId<'dae>, ConditionalStatements<'dae>>,
-) -> Result<(), solve::SolveProgramConstructionError> {
+) -> Result<(), CallLoweringError> {
     let start = assertions.len();
     let branches = conditional
         .branches()
@@ -256,7 +268,7 @@ fn collect_conditional_assertions<'dae>(
         )
         .is_some()
     {
-        return Err(solve::SolveProgramConstructionError::WireMismatch);
+        return Err(solve::SolveProgramConstructionError::WireMismatch.into());
     }
     Ok(())
 }
@@ -401,6 +413,9 @@ fn collect_statement_roots<'dae>(
                 {
                     collect_statement_roots(branch.statements(), roots, has_state);
                 }
+            }
+            dae::FunctionStatementView::Procedure { arguments, .. } => {
+                roots.extend(arguments.iter())
             }
             dae::FunctionStatementView::Assignment { definition } => roots.push(definition.rhs()),
             dae::FunctionStatementView::AssignmentGroup { definitions, .. } => {

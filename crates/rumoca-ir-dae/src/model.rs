@@ -10,26 +10,26 @@ mod function_loops;
 mod function_reads;
 mod function_region_views;
 mod function_regions;
-use function_regions::FunctionRegion;
 mod function_scopes;
 pub(crate) mod initial_parameters;
 mod model_conditionals;
 mod runtime_quotients;
-pub use model_conditionals::{ModelArm, ModelConditional, ModelConditionalKind};
 pub(crate) mod scoped_conditionals;
 mod storage;
 mod value_types;
 mod variable_types;
 mod variables;
-pub use variables::Variables;
-pub(crate) use variables::{scalar_fixed, uniform_fixed};
 mod view;
 mod wire;
 
 pub use function_region_views::{FunctionBranchView, FunctionConditionalBodyView};
+use function_regions::FunctionRegion;
 pub use function_regions::{FunctionAssignedState, FunctionBranchFinish, FunctionBranchOwner};
 use initial_parameters::InitialParameterValueEntry;
+pub use model_conditionals::{ModelArm, ModelConditional, ModelConditionalKind};
 use std::marker::PhantomData;
+pub use variables::Variables;
+pub(crate) use variables::{scalar_fixed, uniform_fixed};
 
 use rumoca_core::{
     ComponentReference, ExternalTableData, InlineAnnotation, SourceMap, Span, StateSelect,
@@ -213,7 +213,8 @@ pub(crate) use construction_checks::{
 /// 64 carries the complete native table inventory and its time coordinates.
 /// 65 appends a when action for a call whose results are discarded.
 /// 66 retains the canonical enumeration declaration of an external return.
-pub const DAE_SCHEMA_VERSION: u16 = 66;
+/// 67 retains ordered procedure statements inside function bodies.
+pub const DAE_SCHEMA_VERSION: u16 = 67;
 
 pub use domains::Domains;
 pub(crate) use domains::insert_domain;
@@ -608,6 +609,11 @@ enum FunctionStatementWire {
     },
     AssignmentGroup {
         definitions: Vec<u32>,
+    },
+    Procedure {
+        function: u32,
+        arguments: Vec<u32>,
+        provenance: DaeProvenance,
     },
     Assertion {
         condition: u32,
@@ -1680,6 +1686,54 @@ impl<'dae> Functions<'_, 'dae> {
             });
         }
         self.append_assertion(&mut loop_body.body, condition, message, level, provenance)
+    }
+
+    /// Append a call with no declared results in the active region.
+    /// Its argument reads belong to this exact point in statement order.
+    pub fn procedure(
+        &mut self,
+        body: &FunctionBody<'dae>,
+        function: FunctionId<'dae>,
+        arguments: &[ExprId<'dae>],
+        provenance: DaeProvenance,
+    ) -> Result<(), DaeConstructionError> {
+        check_provenance(self.source_map, provenance)?;
+        // Calls through an unfinished recursive group cannot order effects.
+        let first_open = match body.construction {
+            FunctionConstruction::Acyclic => body.function.index(),
+            FunctionConstruction::Recursive { start, .. } => start,
+        };
+        if function.index() >= first_open {
+            return Err(DaeConstructionError::InvalidFunctionDependency {
+                function: body.function.index(),
+                target: function.index(),
+                span: provenance.span(),
+            });
+        }
+        expect_complete_function(self.storage, function, provenance)?;
+        let results = self
+            .storage
+            .checked_call_results(function, arguments, provenance)?;
+        if !results.is_empty() {
+            return Err(invalid_arity(0, results.len(), provenance));
+        }
+        for &argument in arguments {
+            expect_function_body_expression(self.storage, body, argument, provenance)?;
+            validate_function_value_reads(self.storage, body, argument, provenance)?;
+            if crate::expression::carries_assigned_state(self.storage, argument.index()) {
+                return Err(DaeConstructionError::InvalidAssignedStatePass {
+                    span: provenance.span(),
+                });
+            }
+        }
+        function_build_state_mut(self.storage, body)
+            .statements
+            .push(FunctionStatementWire::Procedure {
+                function: function.index(),
+                arguments: arguments.iter().copied().map(ExprId::index).collect(),
+                provenance,
+            });
+        Ok(())
     }
 
     fn append_assertion(

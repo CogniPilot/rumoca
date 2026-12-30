@@ -58,6 +58,7 @@ fn assert_same_rhs_definitions(view: dae::DaeView<'_>) {
             | dae::FunctionStatementView::Conditional { .. }
             | dae::FunctionStatementView::RequireAssigned { .. }
             | dae::FunctionStatementView::CarryAssigned { .. }
+            | dae::FunctionStatementView::Procedure { .. }
             | dae::FunctionStatementView::Assertion { .. }
             | dae::FunctionStatementView::For { .. } => None,
         })
@@ -100,6 +101,7 @@ fn assert_same_rhs_definitions(view: dae::DaeView<'_>) {
             | dae::FunctionStatementView::RequireAssigned { .. }
             | dae::FunctionStatementView::CarryAssigned { .. }
             | dae::FunctionStatementView::AssignmentGroup { .. }
+            | dae::FunctionStatementView::Procedure { .. }
             | dae::FunctionStatementView::Assertion { .. } => None,
         })
         .expect("sum fixture retains its fold");

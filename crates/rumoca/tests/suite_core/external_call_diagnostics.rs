@@ -169,6 +169,184 @@ fn initial_residual_preserves_the_foreign_call_site() {
     );
 }
 
+fn replay_function_wire(wire: &serde_json::Value) -> rumoca_ir_dae::Dae {
+    let rebuilt = serde_json::from_value(wire.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&rebuilt).unwrap(), *wire);
+    rebuilt
+}
+
+#[test]
+fn a_resultless_procedure_keeps_its_place_and_inputs_across_replay() {
+    let source = r#"model Ordered
+  impure function send
+    input Real data;
+    input String label;
+    external "C" send_packet(data, label);
+  end send;
+  function report
+    input Real t;
+    output Boolean done;
+  protected
+    Real stage;
+  algorithm
+    stage := t;
+    send(stage, "first");
+    stage := t + 1;
+    send(stage, "second");
+    done := stage > 0;
+  end report;
+  Real x(start=0, fixed=true);
+equation
+  der(x) = 1;
+algorithm
+  when sample(0, 0.5) then
+    report(x);
+  end when;
+end Ordered;"#;
+    let compiled = Compiler::new()
+        .model("Ordered")
+        .compile_str(source, "Ordered.mo")
+        .expect("a procedure occupies a statement without defining a result");
+    let wire = serde_json::to_value(&compiled.dae).unwrap();
+    let functions = wire["storage"]["functions"].as_array().unwrap();
+    let report = functions
+        .iter()
+        .position(|f| f["statements"].as_array().unwrap().len() == 5)
+        .expect("the five ordered statements survive construction");
+    let calls = &functions[report]["statements"];
+    for i in [0, 2, 4] {
+        assert!(calls[i]["assignment"].is_object());
+    }
+    let first = &calls[1]["procedure"];
+    let second = &calls[3]["procedure"];
+    assert_eq!(first["function"], second["function"]);
+    let callee = &functions[first["function"].as_u64().unwrap() as usize];
+    assert_eq!(callee["outputs"], serde_json::json!([]));
+    assert_eq!(first["arguments"].as_array().unwrap().len(), 2);
+    assert_ne!(first["arguments"][0], second["arguments"][0]);
+    let rebuilt = replay_function_wire(&wire);
+    for forged in [
+        serde_json::json!([]),
+        serde_json::json!([first["arguments"][1], first["arguments"][0]]),
+        second["arguments"].clone(),
+    ] {
+        let mut bad = wire.clone();
+        bad["storage"]["functions"][report]["statements"][1]["procedure"]["arguments"] = forged;
+        assert!(serde_json::from_value::<rumoca_ir_dae::Dae>(bad).is_err());
+    }
+    let err = simulate_dae_with_diagnostics(&rebuilt, &SimOptions::default())
+        .expect_err("a procedure without an execution owner must refuse before evaluation");
+    assert_eq!(err.diagnostic_code(), "EL001", "{err}");
+    let span = err.source_span().unwrap();
+    assert_eq!(span.start.0, source.find("send(stage").unwrap());
+    assert_eq!(&source[span.start.0..span.end.0], "send");
+    assert!(err.to_string().contains("send_packet"), "{err}");
+}
+
+#[test]
+fn a_guarded_sequence_of_procedures_keeps_its_order_without_any_assignments() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("guarded.mat");
+    std::fs::write(&path, "original").unwrap();
+    let source = format!(
+        r#"model Guarded
+  type Kind = enumeration(NoFile, RegularFile, Directory, SpecialFile);
+  impure function inspectPath
+    input String path;
+    output Kind status;
+    external "C" status = ModelicaInternal_stat(path);
+  end inspectPath;
+  impure function release
+    input String path;
+    external "C" ModelicaStreams_closeFile(path);
+  end release;
+  impure function unlink
+    input String path;
+    external "C" ModelicaInternal_removeFile(path);
+  end unlink;
+  impure function cleanup
+    input String path;
+  protected
+    Kind status = inspectPath(path);
+  algorithm
+    if status == Kind.RegularFile then
+      release(path);
+      unlink(path);
+    end if;
+  end cleanup;
+  function report
+    input Real t;
+    output Boolean done;
+  algorithm
+    cleanup("{}");
+    done := true;
+  end report;
+  Real x(start=0, fixed=true);
+equation
+  der(x) = 1;
+algorithm
+  when sample(0, 0.5) then
+    report(x);
+  end when;
+end Guarded;"#,
+        path.to_string_lossy().replace('\\', "/")
+    );
+    let compiled = Compiler::new()
+        .model("Guarded")
+        .compile_str(&source, "Guarded.mo")
+        .expect("a branch may contain only procedures");
+    let wire = serde_json::to_value(&compiled.dae).unwrap();
+    let rebuilt = replay_function_wire(&wire);
+    rebuilt.inspect(assert_guarded_cleanup);
+    let err = simulate_dae_with_diagnostics(&rebuilt, &SimOptions::default())
+        .expect_err("the outer procedure cannot be elided even for a constant result");
+    assert_eq!(err.diagnostic_code(), "EL001", "{err}");
+    assert_eq!(
+        err.source_span().unwrap().start.0,
+        source.find("cleanup(\"").unwrap()
+    );
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "original");
+}
+
+fn assert_guarded_cleanup(view: rumoca_ir_dae::DaeView<'_>) {
+    use rumoca_ir_dae::{FunctionStatementView, IoInterface};
+    let cleanup = (0..view.function_count())
+        .filter_map(|index| view.function(view.function_id(index)?))
+        .find(|f| f.name().as_str().rsplit('.').next() == Some("cleanup"))
+        .unwrap();
+    let [
+        FunctionStatementView::Assignment { .. },
+        FunctionStatementView::Conditional { conditional },
+    ] = cleanup.statements().collect::<Vec<_>>()[..]
+    else {
+        panic!("the procedure remains guarded");
+    };
+    assert_eq!(conditional.fallback().statements().len(), 0);
+    let branch = conditional.branches().next().unwrap();
+    let calls = branch
+        .statements()
+        .map(|statement| {
+            let FunctionStatementView::Procedure {
+                function,
+                provenance,
+                ..
+            } = statement
+            else {
+                panic!("only procedures run in the true branch");
+            };
+            let external = view.function(function).unwrap().external().unwrap();
+            (view.source_text(provenance), external.io_interface())
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        calls,
+        [
+            (Some("release"), Some(IoInterface::CloseFile)),
+            (Some("unlink"), Some(IoInterface::RemoveFile)),
+        ]
+    );
+}
+
 #[test]
 fn only_the_checked_writer_requires_an_ordered_mat_write() {
     let dir = tempfile::tempdir().unwrap();

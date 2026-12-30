@@ -203,7 +203,7 @@ impl<'dae> FunctionFacts<'dae> {
         key: dae::FunctionId<'dae>,
         arithmetic: solve::SolveArithmeticProfile,
         identities: &mut CallRegistration<'dae>,
-    ) -> Result<std::rc::Rc<Self>, solve::SolveProgramConstructionError> {
+    ) -> Result<std::rc::Rc<Self>, CallLoweringError> {
         if let Some(facts) = identities.function_facts.get(&key) {
             return Ok(facts.clone());
         }
