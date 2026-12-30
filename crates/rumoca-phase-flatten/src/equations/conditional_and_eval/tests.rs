@@ -1,6 +1,19 @@
 use super::*;
 use std::sync::Arc;
 
+fn flatten_ordinary(
+    ctx: &Context,
+    equation: &InstanceEquation,
+) -> Result<FlattenedEquations, FlattenError> {
+    flatten_equation_with_def_map(
+        ctx,
+        equation,
+        &QualifiedName::new(),
+        None,
+        EquationSection::Ordinary(&flat::Model::default()),
+    )
+}
+
 fn test_span() -> rumoca_core::Span {
     rumoca_core::Span::from_offsets(
         rumoca_core::SourceId::from_source_name("conditional_and_eval_test.mo"),
@@ -248,8 +261,7 @@ fn whole_matrix_equation_creates_compact_structured_family() {
         span: test_span(),
     };
 
-    let flattened = flatten_equation_with_def_map(&ctx, &equation, &QualifiedName::new(), None)
-        .expect("whole-array equation should flatten");
+    let flattened = flatten_ordinary(&ctx, &equation).expect("whole-array equation should flatten");
 
     assert_eq!(flattened.equations.len(), 1);
     assert_eq!(flattened.equations[0].scalar_count, 6);
@@ -450,8 +462,7 @@ fn test_lookup_parameter_in_scope_reads_a_package_alias_under_its_own_name() {
 fn test_flatten_for_equation_records_iteration_grouping() {
     let ctx = Context::new();
     let inst_eq = simple_index_for_equation(1, 3);
-    let flattened =
-        flatten_equation_with_def_map(&ctx, &inst_eq, &QualifiedName::new(), None).unwrap();
+    let flattened = flatten_ordinary(&ctx, &inst_eq).unwrap();
     assert_eq!(flattened.equations.len(), 3);
     assert_eq!(flattened.structured_equations.len(), 1);
     let for_eq = &flattened.structured_equations[0];
@@ -471,8 +482,7 @@ fn test_flatten_for_equation_records_iteration_grouping() {
 fn test_flatten_empty_for_equation_produces_zero_rows() {
     let ctx = Context::new();
     let inst_eq = simple_index_for_equation(1, 0);
-    let flattened =
-        flatten_equation_with_def_map(&ctx, &inst_eq, &QualifiedName::new(), None).unwrap();
+    let flattened = flatten_ordinary(&ctx, &inst_eq).unwrap();
     assert!(flattened.equations.is_empty());
     assert!(flattened.structured_equations.is_empty());
 }
@@ -499,8 +509,7 @@ fn test_flatten_nested_for_equation_records_cartesian_iterations() {
         span: test_span(),
     };
 
-    let flattened =
-        flatten_equation_with_def_map(&ctx, &inst_eq, &QualifiedName::new(), None).unwrap();
+    let flattened = flatten_ordinary(&ctx, &inst_eq).unwrap();
     assert_eq!(flattened.equations.len(), 4);
     assert_eq!(flattened.structured_equations.len(), 1);
     let for_eq = &flattened.structured_equations[0];
@@ -541,8 +550,7 @@ fn test_flatten_nested_for_equation_lifts_inner_grouping() {
         span: test_span(),
     };
 
-    let flattened =
-        flatten_equation_with_def_map(&ctx, &inst_eq, &QualifiedName::new(), None).unwrap();
+    let flattened = flatten_ordinary(&ctx, &inst_eq).unwrap();
 
     assert_eq!(flattened.equations.len(), 4);
     assert_eq!(flattened.structured_equations.len(), 1);

@@ -79,7 +79,6 @@ pub use self::selection_maps::{
 };
 mod semantic_owners;
 mod smooth_order;
-mod sortability;
 mod source;
 mod temporal;
 mod tensor_maps;
@@ -95,7 +94,7 @@ use std::ops::ControlFlow;
 use self::constraints::holonomic_constraints;
 use self::constraints::{
     DiscardedInitialValue, direct_state_constraints, discarded_stated_initial_value,
-    index_reduction_constraints,
+    index_reduction_candidates,
 };
 use self::initial_pins::{stated_initial_variables, transferred_initial_values};
 use self::observation::{
@@ -657,36 +656,37 @@ fn prepare_for_solve_with_observer<'source>(
     model: &'source dae::Dae,
     observer: &mut impl ReductionObserver,
 ) -> Result<PreparedDae<'source>, StructuralError> {
-    lc_repair::prepare_with_dependence_repair(model, None, observer, &mut || {
-        ControlFlow::Continue(())
-    })
+    lc_repair::prepare_with_dependence_repair(
+        SourceStructuralAnalysis::of(model),
+        observer,
+        &mut || ControlFlow::Continue(()),
+    )
 }
 
 /// [`prepare_for_solve_with_observer`] given the source system's first
 /// analysis when one is already built; it serves the first reduction round
 /// only when no requested state rebuilds the source.
 fn prepare_with_source_round<'source>(
-    model: &'source dae::Dae,
-    source_round: Option<SourceRound>,
+    source: SourceStructuralAnalysis<'source>,
     observer: &mut impl ReductionObserver,
     before_pass_b: &mut dyn FnMut() -> ControlFlow<()>,
 ) -> Result<PreparedDae<'source>, StructuralError> {
-    let (selected, first) = match reconstruction::rebuild_requested_states(model) {
-        Ok(Some(selected)) => {
-            let first = structural_analysis_capturing(&selected, None, None);
-            (selected, first)
-        }
+    let (selected, first) = match reconstruction::rebuild_requested_states(source.model()) {
+        Ok(Some(selected)) => (selected, None),
         Ok(None) => {
-            let first =
-                source_round.unwrap_or_else(|| structural_analysis_capturing(model, None, None));
-            let Some(reduced) = equal_states::reduce(model, &first, observer) else {
-                return reduce_from_first_round(model, first, observer, before_pass_b);
+            let Some((reduced, round)) = equal_states::reduce(&source, observer) else {
+                return reduce_from_first_round(source, observer, before_pass_b);
             };
-            reduced
+            (reduced, Some(round))
         }
         Err(error) => return observed_failure(error, observer),
     };
-    match reduce_from_first_round(&selected, first, observer, before_pass_b)? {
+    drop(source);
+    let selected_source = match first {
+        Some(round) => SourceStructuralAnalysis::from_round(&selected, round),
+        None => SourceStructuralAnalysis::of(&selected),
+    };
+    match reduce_from_first_round(selected_source, observer, before_pass_b)? {
         PreparedDae::Borrowed {
             pins, structural, ..
         } => Ok(PreparedDae::Transformed {
@@ -716,11 +716,12 @@ fn prepare_with_source_round<'source>(
 }
 
 fn reduce_from_first_round<'source>(
-    model: &'source dae::Dae,
-    first: SourceRound,
+    source: SourceStructuralAnalysis<'source>,
     observer: &mut impl ReductionObserver,
     before_pass_b: &mut dyn FnMut() -> ControlFlow<()>,
 ) -> Result<PreparedDae<'source>, StructuralError> {
+    let model = source.model();
+    let (first, collected) = source.into_round();
     let (singular, current_reusable) = match first {
         (Ok(structural), _) => return borrowed_with_observer(model, structural, observer),
         (Err(error @ StructuralError::Singular { .. }), reusable) => (error, reusable),
@@ -734,7 +735,8 @@ fn reduce_from_first_round<'source>(
             return Err(error);
         }
     };
-    pristine_retry::reduce_singular(model, singular, current_reusable, observer, before_pass_b)
+    let source = collected.unwrap_or_else(|| Box::new(ReductionSource::new(model)));
+    pristine_retry::reduce_singular(*source, singular, current_reusable, observer, before_pass_b)
 }
 
 /// Turn the final holonomic round into a prepared system: a reduction becomes a
@@ -1754,8 +1756,7 @@ fn holonomic_candidates(
     perturb_enumeration: &mut impl FnMut(&mut Vec<HolonomicConstraint>),
     screen: Option<&demotion_screen::DemotionScreen<'_>>,
 ) -> Result<Vec<HolonomicConstraint>, StructuralError> {
-    let (mut candidates, incident) = source.inspect(|view, facts| {
-        let candidates = index_reduction_constraints(view, facts);
+    let mut candidates = source.inspect(|view, facts| {
         // The over-determined block is the same for every maximum matching,
         // so the pass's base matching serves when the screen has one.
         let incident =
@@ -1771,15 +1772,12 @@ fn holonomic_candidates(
                 }
                 None => crate::overdetermined_block_variables(view)?,
             };
-        Ok::<_, StructuralError>((candidates, incident))
+        Ok::<_, StructuralError>(index_reduction_candidates(view, facts, |variable| {
+            incident.contains(&variable)
+        }))
     })?;
     perturb_enumeration(&mut candidates);
-    candidates.retain(|candidate| {
-        !differentiated_owners.contains(&candidate.owner_key())
-            && candidate
-                .lifted_algebraic
-                .is_none_or(|variable| incident.contains(&variable))
-    });
+    candidates.retain(|candidate| !differentiated_owners.contains(&candidate.owner_key()));
     candidates.sort_by_key(|candidate| {
         (
             usize::from(candidate.lifted_algebraic.is_some()),
@@ -1834,11 +1832,11 @@ fn holonomic_pass_with_observer(
     // Once a candidate reduces, the pass returns it and drops every held or
     // blocked candidate, so only a sorting one could still change the choice.
     let mut unsortable = Vec::new();
-    let mut screen = None;
     for (index, constraint) in candidates.into_iter().enumerate() {
         if choice.reduced()
-            && let Some(base) = base
-            && holonomic_cannot_sort(source, base, &mut screen, &constraint, residue)
+            && residue_screen
+                .as_ref()
+                .is_some_and(|screen| screen.holonomic_cannot_sort(&constraint, residue))
         {
             unsortable.push(constraint);
             continue;
@@ -1894,33 +1892,4 @@ fn unmatched_residue(error: &StructuralError) -> Option<usize> {
         return None;
     };
     Some((n_equations - n_matched) + (n_unknowns - n_matched))
-}
-
-/// Whether `constraint` provably cannot sort the pass model: first by the
-/// changed-row count bound, then by the graph-only matching of the rows its
-/// replacement leaves unchanged. The screen's matching is built on first use
-/// and shared by the rest of the pass.
-fn holonomic_cannot_sort<'a>(
-    source: &ReductionSource<'_>,
-    base: &'a crate::incidence::ReusableIncidence,
-    screen: &mut Option<sortability::SortabilityScreen<'a>>,
-    constraint: &HolonomicConstraint,
-    residue: usize,
-) -> bool {
-    if source.demotion_rows.holonomic_cannot_sort(
-        constraint.owner_ordinal,
-        constraint.lifted_algebraic,
-        base.rows().len(),
-        residue,
-    ) {
-        return true;
-    }
-    let readers = constraint
-        .lifted_algebraic
-        .map_or(&[][..], |variable| source.demotion_rows.owners(variable));
-    screen
-        .get_or_insert_with(|| {
-            sortability::SortabilityScreen::new(base, source.demotion_rows.unknown_count())
-        })
-        .cannot_sort(readers.iter().copied().chain([constraint.owner_ordinal]))
 }

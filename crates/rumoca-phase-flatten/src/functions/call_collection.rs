@@ -146,7 +146,8 @@ fn collect_from_when_equation(
                 }
             }
         }
-        flat::WhenEquation::FunctionCallOutputs { function, .. } => {
+        flat::WhenEquation::Invoke { function, .. }
+        | flat::WhenEquation::FunctionCallOutputs { function, .. } => {
             // Collect function calls from the multi-output function call expression
             collect_from_expression(function, calls, values);
         }

@@ -73,7 +73,7 @@ impl<'dae> FunctionAssertionCondition<'dae> {
 
 pub(super) fn retain_required_states<'dae>(
     view: dae::DaeView<'dae>,
-    statements: dae::FunctionStatements<'dae>,
+    statements: impl Iterator<Item = dae::FunctionStatementView<'dae>>,
     owners: &mut HashMap<dae::FunctionConditionalId<'dae>, assertions::ConditionalStatements<'dae>>,
 ) -> Result<(), solve::SolveProgramConstructionError> {
     for statement in statements {

@@ -597,14 +597,6 @@ impl SolveMeKernel {
             && option_float_vec_bit_eq(&self.boundary_event_pre_y, &state.boundary_event_pre_y)
             && option_float_vec_bit_eq(&self.boundary_event_pre_p, &state.boundary_event_pre_p)
             && float_slice_bit_eq(&self.solver_y_guess.borrow(), &state.solver_y_guess)
-            && float_slice_bit_eq(
-                &self.delay_params_scratch.borrow(),
-                &state.delay_params_scratch,
-            )
-            && float_slice_bit_eq(
-                &self.delay_solver_y_scratch.borrow(),
-                &state.delay_solver_y_scratch,
-            )
             && derivative_cache_bit_eq(
                 self.derivative_cache.borrow().as_ref(),
                 state.derivative_cache.as_ref(),
@@ -849,8 +841,8 @@ impl SolveMeKernel {
             indicator_deadline_scratch: RefCell::new(scratch.indicator_deadline_scratch),
             indicator_value_scratch: scratch.indicator_value_scratch,
             indicator_domain_scratch: scratch.indicator_domain_scratch,
-            delay_params_scratch: RefCell::new(params.clone()),
-            delay_solver_y_scratch: RefCell::new(initial_y.clone()),
+            delay_params_scratch: delay_scratch(&runtime, params.len()),
+            delay_solver_y_scratch: delay_scratch(&runtime, initial_y.len()),
             runtime,
             scoped_event_history,
             indicator_plan,
@@ -1192,14 +1184,9 @@ impl SolveMeKernel {
             return Ok(f(&self.params));
         }
         let mut params = self.delay_params_scratch.borrow_mut();
-        params.resize(self.params.len(), 0.0);
-        params.copy_from_slice(&self.params);
+        params.clone_from(&self.params);
         let mut solver_y = self.delay_solver_y_scratch.borrow_mut();
-        {
-            let guess = self.solver_y_guess.borrow();
-            solver_y.resize(guess.len(), 0.0);
-            solver_y.copy_from_slice(&guess);
-        }
+        solver_y.clone_from(&self.solver_y_guess.borrow());
         if solver_y.len() < state.len() {
             return Err(contract(format!(
                 "delay evaluation solver vector has {} entries for {} state values",
@@ -1316,7 +1303,7 @@ impl SolveMeKernel {
         if FAIL_INITIALIZATION_ENTRY.with(|fault| fault.replace(false)) {
             return Err(contract("injected Initialization Mode entry failure"));
         }
-        self.runtime.reset_diagnostics();
+        self.runtime.reset_event_reports();
         self.install_initialization_inputs()?;
         self.runtime.initialize_delay_history(
             self.time,
@@ -1332,6 +1319,11 @@ impl SolveMeKernel {
     /// [`MeStage::Initialization`].
     pub(super) fn exit_initialization_mode_inner(&mut self) -> Result<(), MeError> {
         let mut solver_y = self.initialization_solver_y()?;
+        self.runtime.publish_initial_matrices(
+            &solver_y,
+            Rc::make_mut(&mut self.params).as_mut_slice(),
+            self.time,
+        )?;
         #[cfg(feature = "native-wasm")]
         if self.native_transport.is_some() {
             solver_y = self.native_coordinate(self.time, &solver_y, &self.params)?;
@@ -1964,6 +1956,14 @@ struct IndicatorScratch {
     indicator_deadline_scratch: Vec<f64>,
     indicator_domain_scratch: Vec<bool>,
     frozen_indicator_positive: Vec<bool>,
+}
+
+fn delay_scratch(runtime: &SolveRuntime, width: usize) -> RefCell<Vec<f64>> {
+    if runtime.has_delay_channels() {
+        RefCell::new(Vec::with_capacity(width))
+    } else {
+        RefCell::default()
+    }
 }
 
 fn merge_coincident_event_stops(

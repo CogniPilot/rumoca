@@ -13,7 +13,7 @@
 
 mod resources;
 
-use rumoca_core::foreign_read::{MatRead, ReadArgument, ReadElement};
+use rumoca_core::foreign_read::{FULL_PATH_NAME, MatRead, ReadArgument, ReadElement};
 use rumoca_core::resource_roots::ResourceRoots;
 use rumoca_mat as mat;
 
@@ -100,7 +100,7 @@ impl TranslationRead {
     /// The foreign entry point.
     pub const fn entry_point(self) -> &'static str {
         match self {
-            Self::FullPathName => "ModelicaInternal_fullPathName",
+            Self::FullPathName => FULL_PATH_NAME,
             Self::ReadMatrixSizes => MatRead::MatrixSizes.entry_point(),
             Self::ReadRealMatrix => MatRead::RealMatrix.entry_point(),
             Self::StringsCompare => "ModelicaStrings_compare",

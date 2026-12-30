@@ -188,8 +188,8 @@ fn function_statements(function: &FunctionEntry) -> &[FunctionStatementWire] {
         .map_or(&[], |definition| definition.statements.as_slice())
 }
 
-/// Every expression a function body reads outside its definitions: statement
-/// conditions and messages, and each compact loop's continuation predicate.
+/// Collect procedure arguments, statement conditions and messages, and
+/// each compact loop's continuation predicate outside the definitions.
 fn push_function_expression_roots(
     storage: &Storage,
     function: &FunctionEntry,
@@ -214,6 +214,7 @@ fn push_function_statement_expressions(
             FunctionStatementWire::Assignment { .. }
             | FunctionStatementWire::AssignmentGroup { .. }
             | FunctionStatementWire::RequireAssigned { .. } => {}
+            FunctionStatementWire::Procedure { arguments, .. } => pending.extend(arguments),
             FunctionStatementWire::Assertion {
                 condition, message, ..
             } => {

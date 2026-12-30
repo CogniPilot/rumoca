@@ -9,6 +9,10 @@
 //! do inline. Almost everything here is reuse; the only new logic is loading and
 //! concatenating the shard files.
 
+mod shards;
+#[cfg(test)]
+mod tests;
+
 use super::*;
 use rumoca_sim::sim_trace_compare::ModelDeviationMetric;
 use rumoca_test_msl::msl_tools::band_table::{TraceExitKind, TraceExitRecord};
@@ -18,13 +22,14 @@ use rumoca_test_msl::msl_tools::omc_simulation_reference::{
 use rumoca_test_msl::msl_tools::runtime_ratio::{RuntimeSeconds, model_runtime_ratio};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
+use shards::{
+    annotate_omc_timings, list_shard_dirs, load_shard_json_payloads, load_shard_summaries,
+    read_shard_json, shard_index,
+};
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
-
-#[cfg(test)]
-mod tests;
 
 const SHARD_OMC_REFERENCE_FILE: &str = "omc_simulation_reference.json";
 const SHARD_TRACE_COMPARISON_FILE: &str = "sim_trace_comparison.json";
@@ -80,81 +85,6 @@ fn merge_shard_summaries(shards: Vec<MslSummary>) -> Result<MslSummary, String> 
         MslPhaseTimings::default(),
         Instant::now(),
     ))
-}
-
-/// Load every `<dir>/shard-*/msl_results.json` into an [`MslSummary`], ordered by
-/// shard directory name for determinism.
-fn list_shard_dirs(dir: &Path) -> Result<Vec<PathBuf>, String> {
-    let mut shard_dirs: Vec<PathBuf> = fs::read_dir(dir)
-        .map_err(|e| format!("merge-shards: cannot read {}: {e}", dir.display()))?
-        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
-        .filter(|path| {
-            path.is_dir()
-                && path
-                    .file_name()
-                    .and_then(|name| name.to_str())
-                    .is_some_and(|name| name.starts_with("shard-"))
-        })
-        .collect();
-    shard_dirs.sort();
-    if shard_dirs.is_empty() {
-        return Err(format!(
-            "merge-shards: no shard-*/ directories under {}",
-            dir.display()
-        ));
-    }
-    Ok(shard_dirs)
-}
-
-/// Load every `<dir>/shard-*/msl_results.json` into an [`MslSummary`], ordered by
-/// shard directory name for determinism.
-fn load_shard_summaries(dir: &Path) -> Result<Vec<MslSummary>, String> {
-    let shard_dirs = list_shard_dirs(dir)?;
-    let mut summaries = Vec::with_capacity(shard_dirs.len());
-    for shard_dir in shard_dirs {
-        let file = shard_dir.join("msl_results.json");
-        let raw = fs::read_to_string(&file)
-            .map_err(|e| format!("merge-shards: cannot read {}: {e}", file.display()))?;
-        let mut summary: MslSummary = serde_json::from_str(&raw)
-            .map_err(|e| format!("merge-shards: invalid {}: {e}", file.display()))?;
-        let shard = shard_index(&shard_dir)?;
-        for row in &mut summary.model_results {
-            if let Some(recorded) = row.compile_shard
-                && recorded != shard
-            {
-                return Err(format!(
-                    "merge-shards: {} records shard {recorded} in {}",
-                    row.model_name,
-                    file.display()
-                ));
-            }
-            row.compile_shard = Some(shard);
-        }
-        println!(
-            "Loaded {} ({} model results)",
-            shard_dir.display(),
-            summary.model_results.len()
-        );
-        summaries.push(summary);
-    }
-    Ok(summaries)
-}
-
-fn read_shard_json(shard_dir: &Path, file_name: &str) -> Result<Value, String> {
-    let file = shard_dir.join(file_name);
-    let raw = fs::read_to_string(&file)
-        .map_err(|e| format!("merge-shards: cannot read {}: {e}", file.display()))?;
-    serde_json::from_str(&raw).map_err(|e| format!("merge-shards: invalid {}: {e}", file.display()))
-}
-
-fn load_shard_json_payloads(shard_dirs: &[PathBuf], file_name: &str) -> Result<Vec<Value>, String> {
-    let mut payloads = Vec::with_capacity(shard_dirs.len());
-    for shard_dir in shard_dirs {
-        let payload = read_shard_json(shard_dir, file_name)?;
-        println!("Loaded {}", shard_dir.join(file_name).display());
-        payloads.push(payload);
-    }
-    Ok(payloads)
 }
 
 fn value_at<'a>(value: &'a Value, path: &[&str]) -> Option<&'a Value> {
@@ -1231,16 +1161,6 @@ fn merged_remeasurements(shard_dirs: &[PathBuf]) -> Result<Value, String> {
     Ok(Value::Object(merged))
 }
 
-fn shard_index(shard_dir: &Path) -> Result<u32, String> {
-    shard_dir
-        .file_name()
-        .and_then(|name| name.to_str())
-        .and_then(|name| name.strip_prefix("shard-"))
-        .and_then(|index| index.parse::<u32>().ok())
-        .filter(|&index| index != 0)
-        .ok_or_else(|| format!("merge-shards: {} is not shard-<n>", shard_dir.display()))
-}
-
 /// Each shard's rumoca and OMC timing windows and the gap between them
 /// (OMC's start less rumoca's finish; negative when they overlap): rule B's
 /// gauge reads OMC's minutes and judges rumoca's, so the report says how far
@@ -1263,30 +1183,6 @@ fn shard_timing_windows(shards: &[(u32, Option<&Value>, Option<&Value>)]) -> Val
             })
             .collect(),
     )
-}
-
-/// Mark each OMC model of a shard's reference with its `shard` index (the
-/// merged file no longer says which shard a model ran on, and rule B judges a
-/// model by its own shard's speed), and return the shard's calibration
-/// section, marked `fresh` when its timings carry the shard's own run.
-fn annotate_omc_timings(shard_dir: &Path, payload: &mut Value) -> Result<Option<Value>, String> {
-    let shard = shard_index(shard_dir)?;
-    let own_run = payload.get("timing_run").cloned().unwrap_or_default();
-    let calibration = payload
-        .get("calibration_timings")
-        .filter(|section| !section.is_null())
-        .map(|section| {
-            let mut section = section.clone();
-            let fresh = rumoca_msl_quality::speed::timing_run_of(&section) == own_run;
-            section["fresh"] = fresh.into();
-            section
-        });
-    if let Some(models) = payload.get_mut("models").and_then(Value::as_object_mut) {
-        for entry in models.values_mut().filter_map(Value::as_object_mut) {
-            entry.insert("shard".to_string(), shard.into());
-        }
-    }
-    Ok(calibration)
 }
 
 fn merge_shard_parity_artifacts(dir: &Path, results_dir: &Path) -> Result<(), String> {

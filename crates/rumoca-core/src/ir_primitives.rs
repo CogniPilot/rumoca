@@ -1535,7 +1535,7 @@ pub enum TableAxis {
 pub struct ExternalTableData {
     #[serde(with = "wide_id")]
     pub id: u64,
-    pub data: Vec<Vec<f64>>,
+    pub data: crate::table_runtime::TableRows,
     pub columns: Vec<usize>,
     pub smoothness: i64,
     pub extrapolation: i64,

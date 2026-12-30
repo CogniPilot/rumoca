@@ -1,5 +1,4 @@
 //! Private source-fault details published only with the matching native failure status.
-use super::scratch;
 use crate::{CompileError, NativeSourceFault};
 use rumoca_ir_solve::SolveSpannedOperation;
 use std::cell::RefCell;
@@ -160,7 +159,6 @@ pub(super) fn checked_integer_conversion(
         types::I8,
         i64::from(super::status::INTEGER_CONVERSION_FAILURE),
     );
-    scratch::leave(builder);
     builder.ins().return_(&[status]);
     builder.switch_to_block(passed);
     builder.seal_block(passed);
@@ -204,7 +202,6 @@ pub(super) fn checked_index(
     let source = builder.ins().iconst(pointer, operation as usize as i64);
     builder.ins().call(local, &[value, extent, source]);
     let status = builder.ins().iconst(types::I8, 1);
-    scratch::leave(builder);
     builder.ins().return_(&[status]);
     builder.switch_to_block(passed);
     builder.seal_block(passed);
@@ -271,7 +268,6 @@ pub(super) fn checked_finite(
     let status = builder
         .ins()
         .iconst(types::I8, i64::from(super::status::NON_FINITE_FAILURE));
-    scratch::leave(builder);
     builder.ins().return_(&[status]);
     builder.switch_to_block(passed);
     builder.seal_block(passed);

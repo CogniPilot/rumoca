@@ -73,7 +73,8 @@ fn walk<'dae>(
             } => {
                 walk_fold(view, function, fold, statements, current, predecessors);
             }
-            dae::FunctionStatementView::Assertion { .. } => {}
+            dae::FunctionStatementView::Procedure { .. }
+            | dae::FunctionStatementView::Assertion { .. } => {}
         }
     }
 }

@@ -153,16 +153,55 @@ fn projection_scale_expands_to_the_current_coordinate_magnitude() {
     };
     let jacobian = DenseMatrix::filled(1, 1, 1.0e-5);
 
-    let (row_scales, variable_scales) = algebraic_block_scales(
+    let mut scales = scaling::BlockScales::default();
+    let (row_scales, variable_scales) = scales.evaluate(
         &model,
         &[5.0e6],
         (&block, None),
-        &BlockJacobian::dense(jacobian.clone()),
+        &BlockJacobian::dense(jacobian),
         None,
     );
 
     assert_eq!(variable_scales, vec![5.0e6]);
     assert!((row_scales[0] - 50.0).abs() <= 1.0e-12);
+}
+
+#[test]
+fn a_reused_scale_buffer_follows_each_blocks_targets_and_derivations() {
+    let model = NominalScaledProjectionModel {
+        plan: solve::AlgebraicProjectionPlan::default(),
+        coefficient: 1.0,
+        rhs: 0.0,
+        variable_scale: 1.0,
+    };
+    let mut block = solve::AlgebraicProjectionBlock {
+        rows: vec![1, 0],
+        y_indices: vec![0, 1],
+        tearing: None,
+        alternate_charts: Vec::new(),
+    };
+    let mut scales = scaling::BlockScales::default();
+    let mut jacobian = BlockJacobian::zeros(2, 2);
+    jacobian[(0, 0)] = 2.0;
+    let y = &[3.0, 13.0];
+    let (rows, vars) = scales.evaluate(&model, y, (&block, None), &jacobian, None);
+    assert_eq!(rows, [6.0, 3.0]);
+    assert_eq!(vars, [3.0, 13.0]);
+    jacobian.clear();
+    jacobian[(1, 1)] = 2.0;
+    let (rows, _) = scales.evaluate(&model, y, (&block, None), &jacobian, None);
+    assert_eq!(rows, [13.0, 26.0]);
+    block.rows = vec![0];
+    block.y_indices = vec![1];
+    let (rows, vars) = scales.evaluate(
+        &model,
+        &[5.0, 7.0],
+        (&block, None),
+        &BlockJacobian::zeros(1, 1),
+        None,
+    );
+    assert_eq!(rows, [5.0]);
+    assert_eq!(vars, [7.0]);
 }
 
 #[test]

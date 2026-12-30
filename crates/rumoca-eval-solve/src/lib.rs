@@ -21,9 +21,9 @@ use std::{
 use rumoca_ir_solve::{
     BinaryOp, CompareOp, FoldTensorUpdateStore, IntegerPower, IntegerPowerStep, LinearOp,
     MAX_TENSOR_LANES, MatrixProductShape, Reg, ScalarProgramBlock, ScalarProgramRegisterFlow,
-    SolveEventActionKind, SolveEventPartition, SolvePureCallDirectionalSite, SolvePureCallSite,
-    SolvePureCallTable, SolveScalarType, SolveValueKind, SolveValueType, UnaryOp,
-    resolve_indexed_slot,
+    SolveEventActionKind as Action, SolveEventPartition, SolvePureCallDirectionalSite,
+    SolvePureCallSite, SolvePureCallTable, SolveScalarType, SolveValueKind, SolveValueType,
+    UnaryOp, resolve_indexed_slot,
 };
 
 pub mod ad;
@@ -127,7 +127,7 @@ pub use sparsity::{
 pub use tangent_lanes::{
     ColoredTangentEvaluator, DirectionCall, DirectionCommit, DirectionSweep, PreparedLaneCatalog,
     PreparedTangentLaneProgram, TangentPoint, TornTangentEvaluator, TornTangentJacobian,
-    TornTangentProgram, causal_coefficient_is_finite, eval_torn_tangent_schedule,
+    TornTangentMut, TornTangentProgram, causal_coefficient_is_finite, eval_torn_tangent_schedule,
 };
 pub use typed_program::{
     AssertionInvocationEvaluation, AssertionReport, RuntimeTensorValue, TypedAssertionFailure,
@@ -925,11 +925,11 @@ pub fn event_action_request_from_values(
             continue;
         }
         match action.kind {
-            SolveEventActionKind::Assert => {
+            Action::Assert => {
                 let message = eval_event_action_message(action, y, p, t, context)?;
                 return Ok(EventActionRequest::AssertionFailed { message });
             }
-            SolveEventActionKind::Terminate => {
+            Action::Terminate => {
                 return Ok(EventActionRequest::Terminate {
                     message: eval_event_action_message(action, y, p, t, context)?,
                 });
@@ -937,7 +937,7 @@ pub fn event_action_request_from_values(
             // A violated warning or a model message never aborts or
             // terminates the run; its report is owned by the runtime
             // diagnostics (MLS §8.3.7, §12.9).
-            SolveEventActionKind::Warning | SolveEventActionKind::Print => {}
+            Action::Warning | Action::Print | Action::Matrix(_) => {}
         }
     }
     Ok(EventActionRequest::Continue)

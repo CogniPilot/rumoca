@@ -1,7 +1,6 @@
 //! Eager optional torn composites over the immutable scalar source inventory.
 
 use super::*;
-use std::hash::{Hash, Hasher};
 
 #[derive(Clone)]
 struct CachedSweep {
@@ -9,22 +8,17 @@ struct CachedSweep {
     entry: Option<Rc<PreparedTornSweepEntry>>,
 }
 
-/// Exact tearing values disambiguate hash collisions and survive runtime clones.
-/// Every entry belongs to this inventory's immutable implicit source program.
+/// Disjoint blocks have distinct rows. Alternate charts and other plans can
+/// share a row, so only equality of the complete tearing authorizes a hit.
 #[derive(Clone, Default)]
-pub(in super::super) struct TornSweepCache(RefCell<FxHashMap<u64, Vec<CachedSweep>>>);
+pub(in super::super) struct TornSweepCache(RefCell<FxHashMap<Option<usize>, Vec<CachedSweep>>>);
 
-fn key(tearing: &solve::BlockTearing) -> u64 {
-    let mut hash = rustc_hash::FxHasher::default();
-    tearing.tear_y_indices.hash(&mut hash);
-    tearing.residual_rows.hash(&mut hash);
-    tearing.causal_steps.len().hash(&mut hash);
-    for step in &tearing.causal_steps {
-        step.row.hash(&mut hash);
-        step.y_index.hash(&mut hash);
-        std::mem::discriminant(&step.coefficient).hash(&mut hash);
-    }
-    hash.finish()
+fn key(tearing: &solve::BlockTearing) -> Option<usize> {
+    tearing
+        .residual_rows
+        .first()
+        .copied()
+        .or_else(|| tearing.causal_steps.first().map(|step| step.row))
 }
 
 impl TornSweepCache {
@@ -188,9 +182,16 @@ impl ScalarExecutionView<'_> {
                 residual_outputs: composite.residual_outputs.into_boxed_slice(),
             })
         });
+        let execution = match compiled {
+            Some(compiled) => TornSweepExecution::Compiled(compiled),
+            None if self.scalar.implicit_scalar_rhs.is_compiled() => return None,
+            None => TornSweepExecution::Reference {
+                sweep,
+                residuals: RefCell::default(),
+            },
+        };
         Some(PreparedTornSweepEntry {
-            sweep,
-            compiled,
+            execution,
             #[cfg(debug_assertions)]
             reference_y: RefCell::default(),
         })

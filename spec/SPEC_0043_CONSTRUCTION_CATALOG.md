@@ -63,15 +63,63 @@ valid LOC reductions.
 
 | Trigger | Threshold | Acknowledged ceiling | Reduction owner |
 |---|---|---|---|
-| `dae-core-loc` | 11,000 | 23,000 | Retain checked conditional/tensor/loop-region, selected coordinate ownership, initialization parameter identity and MAT interface evidence. The `rumoca-ir-dae::model::external_functions` owner can consolidate native and MAT argument role and value-type lookup while preserving their separate extent checks. Retire downstream recovery during Solve Algorithm Block cutover. |
+| `dae-core-loc` | 11,000 | 23,500 | Retain checked conditional/tensor/loop-region, selected coordinate ownership, initialization parameter identity and I/O interface evidence. The `rumoca-ir-dae::model::external_functions` owner can consolidate native and MAT argument role and value-type lookup while preserving their separate extent checks. Retire downstream recovery during Solve Algorithm Block cutover. |
 | `dae-wire-loc` | 3,250 | 6,750 | Operation-shaped replay; consolidate correlation replay after construction coverage lands |
-| `dae-total-loc` | 14,250 | 29,750 | Both items above. The total follows their sum |
+| `dae-total-loc` | 14,250 | 30,250 | Both items above. The total follows their sum |
 
 **Why:** the triggers were unenforced and all three were exceeded in silence.
 The gate makes exceedance loud without blocking a landing: any measured value is
 legal once its ledger row records it, and only crossing a 250-line step forces
 the row to be rewritten. Measured, checked, and stated as an acceptance contract
 in `crates/rumoca/tests/suite_gates/dae_loc_trigger_test.rs`.
+
+**2026-12-30 event procedure review**
+
+Relative to `456ad0045`, core grew by 84 lines to 23,290 and wire by
+29 to 6,719. The total of 30,009 crosses a rounding step along with
+core. The wire ceiling stays at 6,750.
+
+`events` retains the function and ordered arguments of each procedure
+under its own trigger and guard. Calls with return values keep their
+original expression owner. Both forms share the activation check.
+Messages and warnings share the scalar operand check. The procedure
+signature check in `model::storage` serves event and function bodies,
+which check their respective argument scopes. The view borrows the
+argument list. Wire v68 remaps the identities and replays the checked
+constructor. No new host operation is authorized.
+
+**2026-12-30 procedure statement review**
+
+Against `9a20d3a1e`, core adds 77 lines to reach 23,206 and wire adds
+20 to reach 6,690. All three ceilings still cover the 29,896 lines.
+`expression::call_nodes` checks the parameter interface once for both
+call forms. The statement constructor in `model` also checks that the
+callee is complete and has no results, and that every argument is
+available there. The view preserves its source and lexical position.
+`wire::function_graph` records the callee even when there are no
+arguments. Replay uses the same active body for procedures, scoped
+branches, quotient operations and reads, and shares the statement
+projection for assignments and assertions. No result slot is needed.
+
+**2026-12-30 external return enumeration review**
+
+Relative to `a9cd0fac2`, core adds 51 lines to reach 23,129 and wire adds
+three to reach 6,670. The total of 29,799 crosses one rounding step.
+`external_functions` checks that the named declaration belongs to a
+returned enumeration and `view` exposes it for structural reconstruction.
+`external_functions::io` reuses the direct input and scalar output checks,
+then checks the declared literal order. The wire carries the declaration
+and reuses the constructor to derive the interface. It needs no second
+interface registry or decoder for the proof.
+
+**2026-12-30 external I/O declarations**
+
+Against `9ce62ab8d`, the scanner and file declaration checks add 124 core
+lines, bringing core to 23,078. Wire remains at 6,667, for 29,745 total.
+Construction and replay share the checks for direct inputs and ordered
+scalar outputs, including the distinction between a returned value and an
+output argument. Only the rounded core ceiling changes. Module review
+remains required.
 
 **2026-12-30 discarded call review**
 

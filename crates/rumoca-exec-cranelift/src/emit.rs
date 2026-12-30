@@ -43,6 +43,7 @@ mod register_constants;
 mod register_storage;
 #[cfg(test)]
 mod register_storage_tests;
+mod row_schedule;
 mod scratch;
 #[cfg(test)]
 pub(crate) use scratch::{
@@ -98,9 +99,22 @@ type JacobianRowFn = unsafe extern "C" fn(
 ) -> u8;
 
 #[derive(Clone)]
-enum RowPlan {
-    Simple(SimpleRowPlan),
-    General(GeneralRowPlan),
+struct RowPlan {
+    #[cfg(test)]
+    ops: Box<[LinearOp]>,
+    reg_count: usize,
+    output_count: usize,
+    input_requirements: InputRequirements,
+}
+
+impl RowPlan {
+    fn output_count(&self) -> usize {
+        self.output_count
+    }
+
+    fn register_count(&self) -> usize {
+        self.reg_count
+    }
 }
 
 struct CompiledResidualRow {
@@ -184,84 +198,6 @@ struct RowInputs<'a> {
     seed: Option<&'a [f64]>,
     #[cfg(test)]
     external_tables: &'a [ExternalTableData],
-}
-
-#[derive(Clone)]
-struct SimpleRowPlan {
-    #[cfg(test)]
-    ops: Box<[SimpleOp]>,
-    reg_count: usize,
-    output_srcs: Box<[usize]>,
-    input_requirements: InputRequirements,
-}
-
-#[derive(Clone)]
-struct GeneralRowPlan {
-    #[cfg(test)]
-    ops: Box<[LinearOp]>,
-    reg_count: usize,
-    output_srcs: Box<[usize]>,
-    input_requirements: InputRequirements,
-}
-
-impl RowPlan {
-    /// Number of outputs this program writes (one per StoreOutput).
-    fn output_count(&self) -> usize {
-        match self {
-            RowPlan::Simple(plan) => plan.output_srcs.len(),
-            RowPlan::General(plan) => plan.output_srcs.len(),
-        }
-    }
-
-    fn register_count(&self) -> usize {
-        match self {
-            RowPlan::Simple(plan) => plan.reg_count,
-            RowPlan::General(plan) => plan.reg_count,
-        }
-    }
-}
-
-#[cfg(test)]
-#[derive(Clone, Copy)]
-enum SimpleOp {
-    Const {
-        dst: u32,
-        value: f64,
-    },
-    LoadTime {
-        dst: u32,
-    },
-    LoadY {
-        dst: u32,
-        index: u32,
-    },
-    LoadP {
-        dst: u32,
-        index: u32,
-    },
-    Unary {
-        dst: u32,
-        op: UnaryOp,
-        arg: u32,
-    },
-    Binary {
-        dst: u32,
-        op: BinaryOp,
-        lhs: u32,
-        rhs: u32,
-    },
-    Compare {
-        dst: u32,
-        op: CompareOp,
-        lhs: u32,
-        rhs: u32,
-    },
-    Select {
-        dst: u32,
-        cond: u32,
-        if_true: u32,
-        if_false: u32,
-    },
 }
 
 pub(crate) struct CompiledResidualRows {
@@ -565,7 +501,7 @@ impl CompiledJacobianRows {
                 } => {
                     usage.record("jacobian_batch");
                     let output = &mut out[*output_start..*output_start + *output_count];
-                    // SAFETY: compile_row_batch declared this function with the
+                    // SAFETY: compile_call_batch declared this function with the
                     // JacobianRowFn ABI, prevalidation bounds every y/p/seed
                     // read, and `output` holds exactly these programs' outputs.
                     let status = scratch.invoke(|arena| unsafe {
@@ -817,7 +753,7 @@ fn compile_residual_functions(
     let reservation = calls_reservation(emitter.pure_calls.as_deref());
     if selected_residual::has_shared_conditional_owner(rows) {
         let output_count = plans.iter().map(RowPlan::output_count).sum();
-        let func_id = emitter.compile_row_batch(rows, RowKind::Residual)?;
+        let func_id = emitter.compile_residual_batch(rows, plans)?;
         pending.push((
             ResidualFuncIds::Whole(func_id),
             0,
@@ -832,7 +768,7 @@ fn compile_residual_functions(
         if selectable || residual_program_cost(&rows[row_start]) > RESIDUAL_CHUNK_THRESHOLD {
             let output_count = plans[row_start].output_count();
             pending.push((
-                emitter.compile_residual_program(&rows[row_start], row_start)?,
+                emitter.compile_residual_program(&rows[row_start], &plans[row_start], row_start)?,
                 plans[row_start].register_count(),
                 output_start,
                 output_count,
@@ -858,7 +794,8 @@ fn compile_residual_functions(
             .iter()
             .map(RowPlan::output_count)
             .sum();
-        let func_id = emitter.compile_row_batch(&rows[row_start..row_end], RowKind::Residual)?;
+        let func_id = emitter
+            .compile_residual_batch(&rows[row_start..row_end], &plans[row_start..row_end])?;
         pending.push((
             ResidualFuncIds::Whole(func_id),
             0,
@@ -944,7 +881,7 @@ fn compile_jacobian_rows_attached(
             Some(block) => format!("rumoca_projection_{block}_jacobian_row_{index}"),
             None => format!("rumoca_jacobian_row_{index}"),
         };
-        let func_id = emitter.compile_row(row, RowKind::JacobianV, &name)?;
+        let func_id = emitter.compile_row(row, &plans[index], RowKind::JacobianV, &name)?;
         func_ids.push(func_id);
     }
     let whole_ids = compile_jacobian_whole(&mut emitter, rows, &func_ids)?;
@@ -1082,9 +1019,9 @@ fn finalized_residual_fn(
             "Cranelift returned a null residual function pointer".to_string(),
         ));
     }
-    // SAFETY: compile_row declared this function with the ResidualRowFn ABI:
-    // (y pointer, p pointer, time) -> f64. The JITModule owns the code memory
-    // for at least as long as the CompiledResidualRows containing this pointer.
+    // SAFETY: Both the row emitter and call batch use the ResidualRowFn
+    // signature with a separate output slice, scratch pointer and u8 status.
+    // The compiled owner keeps the module alive for every call.
     Ok(unsafe { std::mem::transmute::<*const u8, ResidualRowFn>(ptr) })
 }
 
@@ -1098,10 +1035,9 @@ fn finalized_jacobian_fn(
             "Cranelift returned a null Jacobian function pointer".to_string(),
         ));
     }
-    // SAFETY: compile_row declared this function with the JacobianRowFn ABI:
-    // (y pointer, p pointer, time, seed pointer) -> f64. The JITModule owns the
-    // code memory for at least as long as the CompiledJacobianRows containing
-    // this pointer.
+    // SAFETY: Both the row emitter and call batch use the JacobianRowFn
+    // signature with a seed, separate output slice, scratch pointer and u8
+    // status. The compiled owner keeps the module alive for every call.
     Ok(unsafe { std::mem::transmute::<*const u8, JacobianRowFn>(ptr) })
 }
 
@@ -1674,99 +1610,17 @@ impl CraneliftEmitter {
     fn compile_row(
         &mut self,
         row: &[LinearOp],
+        plan: &RowPlan,
         kind: RowKind,
         name: &str,
     ) -> Result<FuncId, CompileError> {
-        self.prepare_row_conditionals(std::iter::once(row), kind)?;
-        let pointer_type = self.module.target_config().pointer_type();
-
-        let mut signature = self.module.make_signature();
-        signature.returns.push(AbiParam::new(types::I8));
-        signature.params.push(AbiParam::new(pointer_type)); // y
-        signature.params.push(AbiParam::new(pointer_type)); // p
-        signature.params.push(AbiParam::new(types::F64)); // t
-        if kind.has_seed() {
-            signature.params.push(AbiParam::new(pointer_type)); // v
-        }
-        signature.params.push(AbiParam::new(pointer_type)); // out (written, not returned)
-
-        signature.params.push(AbiParam::new(pointer_type)); // caller-owned scratch
-        let func_id = self
-            .module
-            .declare_function(name, Linkage::Local, &signature)
-            .map_err(to_backend_err)?;
-
-        let mut context = self.module.make_context();
-        context.func.signature = signature;
-        let mut fb_ctx = FunctionBuilderContext::new();
-        {
-            let mut fb = FunctionBuilder::new(&mut context.func, &mut fb_ctx);
-            let entry = fb.create_block();
-            fb.append_block_params_for_function_params(entry);
-            fb.switch_to_block(entry);
-            fb.seal_block(entry);
-
-            let params = fb.block_params(entry).to_vec();
-            let _frame = scratch::enter(&mut fb);
-            let y_ptr = params[0];
-            let p_ptr = params[1];
-            let t_value = params[2];
-            let (v_ptr, out_ptr) = if kind.has_seed() {
-                (Some(params[3]), params[4])
-            } else {
-                (None, params[3])
-            };
-
-            let mut regs: HashMap<u32, cranelift_codegen::ir::Value> = HashMap::new();
-            let mut loaded_y = HashMap::new();
-            let mut loaded_p = HashMap::new();
-            let flags = MemFlags::new();
-            let backing_regs_ptr = create_row_register_tape(&mut fb, pointer_type, row)?;
-            let mut row_lower = RowLowerCtx {
-                fb: &mut fb,
-                module: &mut self.module,
-                math: &mut self.math,
-                regs: &mut regs,
-                y_ptr,
-                p_ptr,
-                t_value,
-                v_ptr,
-                backing_regs_ptr,
-                flags,
-                loaded_y: backing_regs_ptr.is_none().then_some(&mut loaded_y),
-                loaded_p: backing_regs_ptr.is_none().then_some(&mut loaded_p),
-                fold_carried: None,
-                fold_indices: None,
-                fold_index_constants: None,
-                fold_captures: None,
-                fold_captures_ptr: None,
-                conditional_captures: None,
-                conditional_captures_ptr: None,
-                fold_functions: &self.fold_functions,
-                conditional_functions: &self.conditional_functions,
-                pure_call_functions: &self.pure_call_functions,
-                source_operation: std::ptr::null(),
-                pure_call_results: HashMap::new(),
-                nested_fold_results: HashMap::new(),
-                conditional_results: HashMap::new(),
-                fold_carried_versions: Vec::new(),
-                known_constants: HashMap::new(),
-            };
-
-            count_lowered_program_body();
-            row_lower.lower_row_outputs(row, out_ptr)?;
-            status::succeed(&mut fb);
-            scratch::finalize(fb);
-        }
-
-        self.module.queue_function(func_id, &mut context)?;
-        self.module.clear_context(&mut context);
-        Ok(func_id)
+        self.compile_row_function(&[row], std::slice::from_ref(plan), kind, name)
     }
 
     fn compile_residual_program(
         &mut self,
         row: &[LinearOp],
+        plan: &RowPlan,
         row_index: usize,
     ) -> Result<ResidualFuncIds, CompileError> {
         let profile_id = NEXT_RESIDUAL_KERNEL_ID.fetch_add(1, Ordering::Relaxed);
@@ -1774,6 +1628,7 @@ impl CraneliftEmitter {
             return self
                 .compile_row(
                     row,
+                    plan,
                     RowKind::Residual,
                     &format!("rumoca_residual_program_{profile_id}_row_{row_index}"),
                 )
@@ -1802,36 +1657,43 @@ impl CraneliftEmitter {
         Ok(ResidualFuncIds::Chunked(ids))
     }
 
-    /// Several rows as one function writing their outputs in order: the
-    /// residual ABI, or with `RowKind::JacobianV` the Jacobian-row ABI that
-    /// also takes the direction `v` before the outputs.
-    fn compile_row_batch(
+    fn compile_residual_batch(
         &mut self,
         rows: &[Vec<LinearOp>],
-        kind: RowKind,
+        plans: &[RowPlan],
     ) -> Result<FuncId, CompileError> {
-        self.prepare_row_conditionals(rows.iter().map(Vec::as_slice), kind)?;
+        let profile_id = NEXT_RESIDUAL_KERNEL_ID.fetch_add(1, Ordering::Relaxed);
+        let name = format!("rumoca_residual_batch_{profile_id}");
+        self.compile_row_function(rows, plans, RowKind::Residual, &name)
+    }
+
+    /// One or more programs with shared inputs and a separate dense output slice.
+    fn compile_row_function(
+        &mut self,
+        rows: &[impl AsRef<[LinearOp]>],
+        plans: &[RowPlan],
+        kind: RowKind,
+        name: &str,
+    ) -> Result<FuncId, CompileError> {
+        self.prepare_row_conditionals(rows.iter().map(AsRef::as_ref), kind)?;
         let pointer_type = self.module.target_config().pointer_type();
+
         let mut signature = self.module.make_signature();
         signature.returns.push(AbiParam::new(types::I8));
-        signature.params.push(AbiParam::new(pointer_type));
-        signature.params.push(AbiParam::new(pointer_type));
-        signature.params.push(AbiParam::new(types::F64));
+        signature.params.push(AbiParam::new(pointer_type)); // y
+        signature.params.push(AbiParam::new(pointer_type)); // p
+        signature.params.push(AbiParam::new(types::F64)); // t
         if kind.has_seed() {
             signature.params.push(AbiParam::new(pointer_type)); // v
         }
-        signature.params.push(AbiParam::new(pointer_type));
-        let profile_id = NEXT_RESIDUAL_KERNEL_ID.fetch_add(1, Ordering::Relaxed);
+        signature.params.push(AbiParam::new(pointer_type)); // out (written, not returned)
+
         signature.params.push(AbiParam::new(pointer_type)); // caller-owned scratch
-        let name = if kind.has_seed() {
-            format!("rumoca_jacobian_batch_{profile_id}")
-        } else {
-            format!("rumoca_residual_batch_{profile_id}")
-        };
         let func_id = self
             .module
-            .declare_function(&name, Linkage::Local, &signature)
+            .declare_function(name, Linkage::Local, &signature)
             .map_err(to_backend_err)?;
+
         let mut context = self.module.make_context();
         context.func.signature = signature;
         let mut fb_ctx = FunctionBuilderContext::new();
@@ -1854,6 +1716,7 @@ impl CraneliftEmitter {
             let mut conditional_results = HashMap::new();
             let mut output_base = 0usize;
             for row in rows {
+                let row = row.as_ref();
                 let mut regs = HashMap::new();
                 let backing_regs_ptr = create_row_register_tape(&mut fb, pointer_type, row)?;
                 let mut row_lower = RowLowerCtx {
@@ -1887,10 +1750,10 @@ impl CraneliftEmitter {
                     known_constants: HashMap::new(),
                 };
                 count_lowered_program_body();
-                row_lower.lower_row_outputs_from(row, out_ptr, output_base)?;
+                output_base = row_lower.lower_row_outputs_from(row, out_ptr, output_base)?;
                 conditional_results = std::mem::take(&mut row_lower.conditional_results);
-                output_base += ScalarProgramBlock::program_output_count(row);
             }
+            row_schedule::group_stores(fb.func, entry, plans, y_ptr, p_ptr, v_ptr, out_ptr);
             status::succeed(&mut fb);
             scratch::finalize(fb);
         }
@@ -2518,30 +2381,19 @@ impl<'a, 'b> RowLowerCtx<'a, 'b> {
         Ok(())
     }
 
-    /// Lower every op in `row`, writing each `StoreOutput` result to the next
-    /// consecutive `out[k]` slot so a multi-output program fills consecutive
-    /// output slots. (`lower_op` returns `Some(value)` exactly for StoreOutput.)
-    fn lower_row_outputs(
-        &mut self,
-        row: &[LinearOp],
-        out_ptr: cranelift_codegen::ir::Value,
-    ) -> Result<(), CompileError> {
-        self.lower_row_outputs_from(row, out_ptr, 0)
-    }
-
     fn lower_row_outputs_from(
         &mut self,
         row: &[LinearOp],
         out_ptr: cranelift_codegen::ir::Value,
         output_base: usize,
-    ) -> Result<(), CompileError> {
+    ) -> Result<usize, CompileError> {
         let mut out_idx = i32::try_from(output_base)
             .map_err(|_| CompileError::Backend("residual output index exceeds i32".to_string()))?;
         for op in row {
             self.source_operation = op as *const _;
             out_idx = self.lower_recorded_output(op, out_ptr, out_idx)?;
         }
-        Ok(())
+        Ok(out_idx as usize)
     }
 
     fn lower_output_range(
@@ -7578,7 +7430,6 @@ fn tensor_output_count(dimensions: &[u32], lanes: usize) -> Result<usize, Compil
 
 // SPEC_0021: exhaustive classification of the complete LinearOp row vocabulary.
 #[expect(
-    clippy::too_many_lines,
     clippy::excessive_nesting,
     reason = "row planning must classify every LinearOp variant in one dispatch"
 )]
@@ -7651,66 +7502,20 @@ fn plan_row(row: &[LinearOp]) -> Result<RowPlan, CompileError> {
             defined[dst..dst + count].fill(true);
         }
     }
-    // Collect every checked output projection in order and keep compute ops as
-    // the body. Compact ranges remain one Solve op until this final native
-    // row-plan boundary, where target output slots become explicit.
-    let mut output_srcs = Vec::new();
-    let mut body: Vec<LinearOp> = Vec::with_capacity(row.len());
-    for op in row {
-        match op {
-            LinearOp::StoreOutput { src } => output_srcs.push(*src as usize),
-            LinearOp::StoreOutputRange {
-                start,
-                count,
-                stride,
-            } => {
-                if *count == 0 {
-                    return Err(CompileError::Backend(
-                        "compiled row has an empty StoreOutputRange".to_string(),
-                    ));
-                }
-                for ordinal in 0..*count {
-                    output_srcs.push(checked_strided_register(
-                        *start,
-                        ordinal,
-                        *stride,
-                        "output range",
-                    )? as usize);
-                }
-            }
-            _ => body.push(op.clone()),
-        }
-    }
-    if output_srcs.is_empty() {
+    let output_count = ScalarProgramBlock::checked_program_output_count(row)
+        .ok_or_else(|| CompileError::Backend("compiled row output count overflow".into()))?;
+    if output_count == 0 {
         return Err(CompileError::Backend(
             "compiled row is missing an output projection".to_string(),
         ));
     }
-    let output_srcs = output_srcs.into_boxed_slice();
-
-    if body.iter().cloned().all(is_simple_linear_op) {
+    Ok(RowPlan {
         #[cfg(test)]
-        let mut ops = checked_vec_with_capacity(body.len(), "simple runtime ops")?;
-        #[cfg(test)]
-        for op in body.iter().cloned() {
-            ops.push(lower_simple_op(op)?);
-        }
-        return Ok(RowPlan::Simple(SimpleRowPlan {
-            #[cfg(test)]
-            ops: ops.into_boxed_slice(),
-            reg_count,
-            output_srcs,
-            input_requirements,
-        }));
-    }
-
-    Ok(RowPlan::General(GeneralRowPlan {
-        #[cfg(test)]
-        ops: body.into_boxed_slice(),
+        ops: row.into(),
         reg_count,
-        output_srcs,
+        output_count,
         input_requirements,
-    }))
+    })
 }
 
 fn chunkable_op(op: LinearOp) -> bool {
@@ -7728,138 +7533,6 @@ fn chunkable_op(op: LinearOp) -> bool {
             | LinearOp::Select { .. }
             | LinearOp::StoreOutput { .. }
     )
-}
-
-fn is_simple_linear_op(op: LinearOp) -> bool {
-    !matches!(
-        op,
-        LinearOp::LoadSeed { .. }
-            | LinearOp::LoadIndexedP { .. }
-            | LinearOp::LoadIndexedRegister { .. }
-            | LinearOp::LoadIndexedFoldCarried { .. }
-            | LinearOp::LoadIndexedFoldCapture { .. }
-            | LinearOp::LoadIndexedSeed { .. }
-            | LinearOp::LoadFoldCarried { .. }
-            | LinearOp::LoadFoldIndex { .. }
-            | LinearOp::LoadFoldCapture { .. }
-            | LinearOp::LoadFunctionConditionalCapture { .. }
-            | LinearOp::LoadFunctionConditionalCaptureRange { .. }
-            | LinearOp::FunctionFold { .. }
-            | LinearOp::GuardedFunctionFold { .. }
-            | LinearOp::FunctionConditional { .. }
-            | LinearOp::PureCall { .. }
-            | LinearOp::PureCallObservation { .. }
-            | LinearOp::PureCallDirectional { .. }
-            | LinearOp::Move { .. }
-            | LinearOp::LinearSolveComponent { .. }
-            | LinearOp::DotProduct { .. }
-            | LinearOp::MatrixMultiply { .. }
-            | LinearOp::TensorBinary { .. }
-            | LinearOp::TensorIntegerPower { .. }
-            | LinearOp::TensorCross { .. }
-            | LinearOp::TensorTranspose { .. }
-            | LinearOp::TensorConcatenate { .. }
-            | LinearOp::TensorUpdate { .. }
-            | LinearOp::TensorFill { .. }
-            | LinearOp::TensorIdentity { .. }
-            | LinearOp::TensorLoad { .. }
-            | LinearOp::TableBounds { .. }
-            | LinearOp::TableLookup { .. }
-            | LinearOp::TableNextEvent { .. }
-            | LinearOp::RandomInitialState { .. }
-            | LinearOp::RandomResult { .. }
-            | LinearOp::RandomState { .. }
-            | LinearOp::ImpureRandomInit { .. }
-            | LinearOp::ImpureRandom { .. }
-            | LinearOp::ImpureRandomInteger { .. }
-            | LinearOp::StoreOutputFoldTensorUpdate { .. }
-            | LinearOp::StoreOutputFunctionFold { .. }
-            | LinearOp::StoreOutputRange { .. }
-            | LinearOp::StoreOutput { .. }
-    )
-}
-
-#[cfg(test)]
-fn lower_simple_op(op: LinearOp) -> Result<SimpleOp, CompileError> {
-    match op {
-        LinearOp::PureCallObservation { .. } => Err(CompileError::Backend(
-            "assertion observation is outside the simple row contract".to_string(),
-        )),
-        LinearOp::Const { dst, value } => Ok(SimpleOp::Const { dst, value }),
-        LinearOp::LoadTime { dst } => Ok(SimpleOp::LoadTime { dst }),
-        LinearOp::LoadY { dst, index } => Ok(SimpleOp::LoadY {
-            dst,
-            index: lower_runtime_index(index, "LoadY")?,
-        }),
-        LinearOp::LoadP { dst, index } => Ok(SimpleOp::LoadP {
-            dst,
-            index: lower_runtime_index(index, "LoadP")?,
-        }),
-        LinearOp::Unary { dst, op, arg } => Ok(SimpleOp::Unary { dst, op, arg }),
-        LinearOp::Binary { dst, op, lhs, rhs } => Ok(SimpleOp::Binary { dst, op, lhs, rhs }),
-        LinearOp::Compare { dst, op, lhs, rhs } => Ok(SimpleOp::Compare { dst, op, lhs, rhs }),
-        LinearOp::Select {
-            dst,
-            cond,
-            if_true,
-            if_false,
-        } => Ok(SimpleOp::Select {
-            dst,
-            cond,
-            if_true,
-            if_false,
-        }),
-        LinearOp::LoadSeed { .. }
-        | LinearOp::LoadIndexedP { .. }
-        | LinearOp::LoadIndexedRegister { .. }
-        | LinearOp::LoadIndexedFoldCarried { .. }
-        | LinearOp::LoadIndexedFoldCapture { .. }
-        | LinearOp::LoadIndexedSeed { .. }
-        | LinearOp::LoadFoldCarried { .. }
-        | LinearOp::LoadFoldIndex { .. }
-        | LinearOp::LoadFoldCapture { .. }
-        | LinearOp::LoadFunctionConditionalCapture { .. }
-        | LinearOp::LoadFunctionConditionalCaptureRange { .. }
-        | LinearOp::FunctionFold { .. }
-        | LinearOp::GuardedFunctionFold { .. }
-        | LinearOp::FunctionConditional { .. }
-        | LinearOp::PureCall { .. }
-        | LinearOp::PureCallDirectional { .. }
-        | LinearOp::Move { .. }
-        | LinearOp::LinearSolveComponent { .. }
-        | LinearOp::DotProduct { .. }
-        | LinearOp::MatrixMultiply { .. }
-        | LinearOp::TensorBinary { .. }
-        | LinearOp::TensorIntegerPower { .. }
-        | LinearOp::TensorCross { .. }
-        | LinearOp::TensorTranspose { .. }
-        | LinearOp::TensorConcatenate { .. }
-        | LinearOp::TensorUpdate { .. }
-        | LinearOp::TensorFill { .. }
-        | LinearOp::TensorIdentity { .. }
-        | LinearOp::TensorLoad { .. }
-        | LinearOp::TableBounds { .. }
-        | LinearOp::TableLookup { .. }
-        | LinearOp::TableNextEvent { .. }
-        | LinearOp::RandomInitialState { .. }
-        | LinearOp::RandomResult { .. }
-        | LinearOp::RandomState { .. }
-        | LinearOp::ImpureRandomInit { .. }
-        | LinearOp::ImpureRandom { .. }
-        | LinearOp::ImpureRandomInteger { .. }
-        | LinearOp::StoreOutputFoldTensorUpdate { .. }
-        | LinearOp::StoreOutputFunctionFold { .. }
-        | LinearOp::StoreOutputRange { .. }
-        | LinearOp::StoreOutput { .. } => Err(CompileError::Backend(
-            "attempted to lower non-simple runtime op onto the simple row path".to_string(),
-        )),
-    }
-}
-
-#[cfg(test)]
-fn lower_runtime_index(index: usize, kind: &str) -> Result<u32, CompileError> {
-    u32::try_from(index)
-        .map_err(|_| CompileError::Backend(format!("{kind} index exceeds u32 runtime plan")))
 }
 
 fn checked_strided_register(
@@ -8990,6 +8663,9 @@ fn validate_row_sources(defined: &[bool], op: LinearOp) -> Result<(), CompileErr
         | LinearOp::LoadFunctionConditionalCaptureRange { .. }
         | LinearOp::TensorIdentity { .. }
         | LinearOp::TensorLoad { .. } => Ok(()),
+        LinearOp::StoreOutputRange { count: 0, .. } => Err(CompileError::Backend(
+            "compiled row has an empty StoreOutputRange".to_string(),
+        )),
         LinearOp::StoreOutputRange {
             start,
             count,

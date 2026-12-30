@@ -45,12 +45,7 @@ pub(in crate::dae_transform) fn rebuild_state_candidate(
                             source,
                             target,
                             &expressions,
-                            RebuiltOwnerIdentities {
-                                variables,
-                                domains: context.domains,
-                                conditions: context.conditions,
-                                clocks: context.clocks,
-                            },
+                            context.identities(variables),
                             &[],
                             quotients,
                         )?;

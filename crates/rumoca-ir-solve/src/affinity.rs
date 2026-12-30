@@ -54,10 +54,17 @@ impl Degree {
     }
 }
 
-pub(crate) fn projection_affinities(
-    source: &ComputeBlock,
-    plan: &RefreshPlan,
-) -> BTreeMap<usize, bool> {
+/// Repeated visits to one canonical index must agree before it is admitted.
+/// Only proven blocks need storage, regardless of the largest index.
+pub(crate) fn affine_blocks(source: &ComputeBlock, plan: &RefreshPlan) -> crate::IndexIntervals {
+    crate::IndexIntervals::of(
+        projection_affinities(source, plan)
+            .into_iter()
+            .filter_map(|(index, affine)| affine.then_some(index)),
+    )
+}
+
+fn projection_affinities(source: &ComputeBlock, plan: &RefreshPlan) -> BTreeMap<usize, bool> {
     let Some(programs) = scalar_output_programs(source) else {
         return BTreeMap::new();
     };

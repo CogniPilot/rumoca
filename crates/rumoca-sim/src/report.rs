@@ -166,6 +166,7 @@ mod tests {
                 state_coordinate: None,
                 phasor: None,
             }],
+            matrix_outputs: Default::default(),
             work_counts: None,
         };
         let request = SimulationRequestSummary {
@@ -194,6 +195,7 @@ mod tests {
             termination: None,
             diagnostics: Vec::new(),
             variable_meta: Vec::new(),
+            matrix_outputs: Default::default(),
             work_counts: None,
         };
         let dir = std::env::temp_dir().join(format!("rumoca-csv-test-{}", std::process::id()));
@@ -282,6 +284,7 @@ y = ["*states", "*outputs", "energy"]
             termination: None,
             diagnostics: Vec::new(),
             variable_meta: Vec::new(),
+            matrix_outputs: Default::default(),
             work_counts: None,
         };
         let dir = std::env::temp_dir().join(format!("rumoca-csv-trunc-{}", std::process::id()));

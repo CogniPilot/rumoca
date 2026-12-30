@@ -2,7 +2,9 @@ use rumoca_ir_solve as solve;
 use rustc_hash::{FxHashMap, FxHasher};
 use std::hash::Hasher;
 use std::io::{self, Write};
+use std::ops::Range;
 
+use super::RowEvalPoint;
 use crate::RuntimeSolveError;
 use rumoca_eval_solve::EvalSolveError;
 
@@ -38,6 +40,7 @@ pub(super) struct VisibleExpressionGroup {
 #[derive(Clone)]
 pub(super) struct VisibleValuePlan {
     pub(super) entries: Vec<VisibleValuePlanEntry>,
+    direct_runs: Vec<Range<usize>>,
     pub(super) expression_rows: Vec<usize>,
     pub(super) expression_groups: Vec<VisibleExpressionGroup>,
 }
@@ -119,10 +122,92 @@ pub(super) fn visible_value_plan(
         entries.push(VisibleValuePlanEntry::Expression { source_row });
     }
     Some(VisibleValuePlan {
+        direct_runs: direct_runs(&entries),
         entries,
         expression_rows,
         expression_groups,
     })
+}
+
+/// Consecutive output slots can share a copy only when their inputs advance
+/// by one in the same storage. Retain the scalar entries for selected reads
+/// and for the exact source location of any missing input.
+fn direct_runs(entries: &[VisibleValuePlanEntry]) -> Vec<Range<usize>> {
+    use DirectVisibleSource::{Param, SolverY};
+    use VisibleValuePlanEntry::Direct;
+    // With a scalar read between runs, the slice setup cost breaks even
+    // around six doubles. Keep shorter bursts on the scalar path.
+    const MIN_COPY_VALUES: usize = 8;
+    if entries.len() < MIN_COPY_VALUES {
+        return Vec::new();
+    }
+    let adjacent = |left: &VisibleValuePlanEntry, right: &VisibleValuePlanEntry| match (left, right)
+    {
+        (Direct(SolverY { index: a, .. }), Direct(SolverY { index: b, .. }))
+        | (Direct(Param { index: a, .. }), Direct(Param { index: b, .. })) => {
+            a.checked_add(1) == Some(*b)
+        }
+        _ => false,
+    };
+    let mut runs = Vec::new();
+    let mut first = 0;
+    for chunk in entries.chunk_by(adjacent) {
+        let end = first + chunk.len();
+        if chunk.len() >= MIN_COPY_VALUES {
+            runs.push(first..end);
+        }
+        first = end;
+    }
+    runs
+}
+
+impl VisibleValuePlan {
+    #[inline]
+    fn write_scalar_reads(
+        &self,
+        range: Range<usize>,
+        point: RowEvalPoint<'_>,
+        values: &mut [f64],
+    ) -> Result<(), RuntimeSolveError> {
+        let entries = &self.entries[range.clone()];
+        for (slot, entry) in values[range].iter_mut().zip(entries.iter().copied()) {
+            if let VisibleValuePlanEntry::Direct(source) = entry {
+                *slot = direct_visible_value(source, point.y, point.p, point.t)?;
+            }
+        }
+        Ok(())
+    }
+
+    #[inline]
+    pub(super) fn write_direct_values(
+        &self,
+        point: RowEvalPoint<'_>,
+        values: &mut [f64],
+    ) -> Result<(), RuntimeSolveError> {
+        use DirectVisibleSource::{Param, SolverY};
+        use VisibleValuePlanEntry::Direct;
+        let mut first = 0;
+        for run in &self.direct_runs {
+            let tail = match self.entries[run.start] {
+                Direct(SolverY { index, .. }) => point.y.get(index..),
+                Direct(Param { index, .. }) => point.p.get(index..),
+                Direct(DirectVisibleSource::Time) | VisibleValuePlanEntry::Expression { .. } => {
+                    None
+                }
+            };
+            // On short input the scalar path reports the first missing slot,
+            // including any earlier scalar read before this run.
+            let Some(input) = tail.and_then(|s| s.get(..run.len())) else {
+                break;
+            };
+            if first != run.start {
+                self.write_scalar_reads(first..run.start, point, values)?;
+            }
+            values[run.clone()].copy_from_slice(input);
+            first = run.end;
+        }
+        self.write_scalar_reads(first..self.entries.len(), point, values)
+    }
 }
 
 pub(super) fn root_condition_plan(model: &solve::SolveModel) -> Option<RootConditionPlan> {

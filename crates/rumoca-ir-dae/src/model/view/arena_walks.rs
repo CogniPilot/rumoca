@@ -149,6 +149,16 @@ fn event_action_view(entry: &EventActionEntry) -> EventActionView<'_> {
         EventActionKind::Invoke { call } => EventActionOperation::Invoke {
             call: ExprId::from_raw(call),
         },
+        EventActionKind::Procedure {
+            function,
+            ref arguments,
+        } => EventActionOperation::Procedure {
+            function: FunctionId::from_raw(function),
+            arguments: ExpressionOperands {
+                raw: arguments,
+                marker: PhantomData,
+            },
+        },
         EventActionKind::Reinitialize { state, value } => EventActionOperation::Reinitialize {
             state: StateId::from_raw(state),
             value: ExprId::from_raw(value),

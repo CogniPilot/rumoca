@@ -178,7 +178,7 @@ impl SolveRuntime {
             runtime_state: solve_eval::SimulationRuntimeState::new(),
             delay_runtime,
             root_condition_count,
-            warning_log: RefCell::new(warnings::WarningLog::default()),
+            event_reports: RefCell::new(warnings::EventReports::default()),
             clock_activation_cache: RefCell::new(ClockActivationCache::default()),
             pre_bindings,
             event_history_in_place,

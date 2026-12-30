@@ -21,6 +21,7 @@ mod exclusions;
 mod failure_reports;
 mod hardware;
 mod interactive;
+mod mat_report;
 mod model_resolution;
 mod point_inspection;
 mod projection_report;
@@ -548,9 +549,14 @@ pub struct SimCommandArgs {
     #[arg(long)]
     pub rtol: Option<f64>,
 
-    /// Output file path for simulation report (default: `<MODEL>_results.html`)
+    /// Simulation report (.html), trace (.csv) or new model matrix file (.mat).
+    /// Defaults to `<MODEL>_results.html`. MAT export requires a published matrix.
     #[arg(short, long)]
     pub output: Option<String>,
+
+    /// Select a complete output by LABEL for -o FILE.mat in the requested MAT version.
+    #[arg(long, value_name = "LABEL", requires = "output", conflicts_with_all = ["inspect", "serve_stdio", "config"])]
+    pub matrix: Option<String>,
 
     /// Serve one simulation session over stdio instead of running a batch
     /// simulation: read a JSON command per line on stdin (`set_input`,
@@ -1013,6 +1019,7 @@ fn run_configured_simulation(args: SimCommandArgs) -> Result<()> {
             solver_mode,
             solver_label: &solver_label,
             output: args.output.as_deref().or(config.sim.output.as_deref()),
+            matrix: None,
             workspace_root: workspace_root.as_deref(),
         });
     }
@@ -1497,6 +1504,7 @@ fn run_direct_simulation(args: SimCommandArgs) -> Result<()> {
         solver_mode: solver.into(),
         solver_label: solver.as_label(),
         output: args.output.as_deref(),
+        matrix: args.matrix.as_deref(),
         workspace_root: workspace_root.as_deref(),
     };
     hardware::direct(run, args.hardware_profile, args.hardware_lab)
@@ -1838,6 +1846,7 @@ struct SimulationRun<'a> {
     solver_mode: SimSolverMode,
     solver_label: &'a str,
     output: Option<&'a str>,
+    matrix: Option<&'a str>,
     workspace_root: Option<&'a Path>,
 }
 
@@ -1899,6 +1908,12 @@ fn run_simulation(run: SimulationRun<'_>) -> Result<()> {
         .extension()
         .map(|ext| ext.to_string_lossy().to_ascii_lowercase());
     match extension.as_deref() {
+        Some("mat") => {
+            mat_report::write(&sim.matrix_outputs, run.matrix, &out_path)?;
+            println!("{}", out_path.display());
+            return Ok(());
+        }
+        _ if run.matrix.is_some() => bail!("--matrix requires -o FILE.mat"),
         Some("html") | None => {}
         Some("csv") => {
             rumoca_sim::report::write_csv_results(&sim, &out_path)?;
@@ -1908,7 +1923,7 @@ fn run_simulation(run: SimulationRun<'_>) -> Result<()> {
         Some(other) => {
             anyhow::bail!(
                 "unsupported simulation output extension `.{other}` for `{}`: \
-                 use `.html` for the report or `.csv` for raw results",
+                 use `.html` for a report, `.csv` for raw results or `.mat` for a model matrix",
                 out_path.display()
             );
         }

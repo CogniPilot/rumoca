@@ -236,7 +236,8 @@ fn lower_with_layout(
         recursive_calls: None,
         flags: MemFlags::new(),
         observation: None,
-        operation: std::ptr::null(),
+        intervals: program.integer_intervals(),
+        ordinal: 0,
         table: None,
         trial_faults: &[],
         trial_fault_owner: None,
@@ -247,7 +248,7 @@ fn lower_with_layout(
         output_placement: None,
         issued_fold_carry: Vec::new(),
     }
-    .lower(program)?;
+    .lower()?;
     status::succeed(&mut builder);
     scratch::finalize(builder);
     Ok(())

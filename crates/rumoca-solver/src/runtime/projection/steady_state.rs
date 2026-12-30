@@ -9,7 +9,7 @@ mod kernels;
 mod tests;
 
 use super::{ALGEBRAIC_PROJECTION_MAX_ITERS, BlockJacobian};
-use rumoca_ir_solve::{self as solve, LinearOp, ScalarProgramBlock, ScalarSlot, TensorInputKind};
+use rumoca_ir_solve::{self as solve, ScalarProgramBlock, ScalarSlot};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Debug)]
@@ -40,11 +40,6 @@ impl SteadyStateProjection {
                     .iter()
                     .all(|u| matches!(u, ScalarSlot::Y { index, .. } if *index < states))
         })?;
-        let [solve::ComputeNode::ScalarPrograms(rhs)] =
-            problem.continuous.derivative_rhs.nodes.as_slice()
-        else {
-            return None;
-        };
         let pattern = model
             .artifacts
             .initialization
@@ -52,7 +47,12 @@ impl SteadyStateProjection {
             .projection()
             .get(block)?
             .pattern();
-        let column_by_row = steady_columns(equations, initial, rhs)?;
+        let column_by_row = steady_columns(
+            equations,
+            initial,
+            &problem.continuous.derivative_rhs,
+            problem.layout.y_scalars(),
+        )?;
         for (row, &column) in column_by_row.iter().enumerate() {
             if !pattern.contains(row.try_into().ok()?, column.try_into().ok()?) {
                 return None;
@@ -73,86 +73,65 @@ impl SteadyStateProjection {
     }
 }
 
+/// A scalar derivative gather must fill precisely the stored register
+/// range, in order. The common source walk then checks the Y identities,
+/// including the destination permutations of scalar and mapped rows.
+fn ordered_gather(ops: &[solve::LinearOp]) -> Option<()> {
+    let (store, loads) = ops.split_last()?;
+    let (start, count) = match *store {
+        solve::LinearOp::StoreOutput { src } => (src, 1),
+        solve::LinearOp::StoreOutputRange {
+            start,
+            count,
+            stride: 1,
+        } => (start, count),
+        _ => return None,
+    };
+    let mut offset = 0usize;
+    for load in loads {
+        let run = load.storage_run()?;
+        if run.registers? != start.checked_add(offset.try_into().ok()?)? {
+            return None;
+        }
+        offset = offset.checked_add(run.count)?;
+    }
+    (offset == count).then_some(())
+}
+
 fn steady_columns(
     equations: &solve::InitializationProjectionBlock,
     initial: &ScalarProgramBlock,
-    derivatives: &ScalarProgramBlock,
+    derivatives: &solve::ComputeBlock,
+    y_count: usize,
 ) -> Option<Box<[usize]>> {
-    let slots = derivative_slots(derivatives)?;
+    for node in &derivatives.nodes {
+        if let solve::ComputeNode::ScalarPrograms(rows) = node {
+            for program in rows.programs() {
+                ordered_gather(program)?;
+            }
+        }
+    }
+    let slots = derivatives.direct_y_reads(equations.unknowns.len(), y_count)?;
+    // Match the same residual programs certified for homotopy coverage.
+    let rows = solve::ComputeBlock::from_scalar_program_block(initial.clone())
+        .direct_y_reads(initial.stored_output_count(), y_count)?;
     let mut columns = BTreeMap::new();
     for (column, &unknown) in equations.unknowns.iter().enumerate() {
         let ScalarSlot::Y { index, .. } = unknown else {
             return None;
         };
-        if columns.insert(*slots.get(index)?, column).is_some() {
+        if columns
+            .insert(slots.get(index).copied().flatten()?, column)
+            .is_some()
+        {
             return None;
         }
     }
     equations
         .rows
         .iter()
-        .map(|&row| {
-            let (program, offset) = initial.output_position(row)?;
-            let ops = initial.program(program)?;
-            let [
-                LinearOp::LoadY { dst, index },
-                LinearOp::StoreOutput { src },
-            ] = ops
-            else {
-                return None;
-            };
-            if dst != src || offset != 0 {
-                return None;
-            }
-            columns.remove(index)
-        })
+        .map(|&row| columns.remove(rows.get(row)?.as_ref()?))
         .collect()
-}
-
-/// Accept only direct gathers, whether each load reads one slot or a run of
-/// adjacent ones. Check the complete store range in one pass, so a batched
-/// derivative program costs linear work.
-fn derivative_slots(rhs: &ScalarProgramBlock) -> Option<Vec<usize>> {
-    let mut slots = vec![None; rhs.stored_output_count()];
-    for (program, ops) in rhs.programs().iter().enumerate() {
-        let (store, loads) = ops.split_last()?;
-        let (start, count) = match *store {
-            LinearOp::StoreOutput { src } => (src, 1),
-            LinearOp::StoreOutputRange {
-                start,
-                count,
-                stride: 1,
-            } => (start, count),
-            _ => return None,
-        };
-        let gathered = gathered_slots(loads, start)?;
-        if gathered.len() != count {
-            return None;
-        }
-        for (index, ordinal) in gathered
-            .into_iter()
-            .zip(rhs.program_output_ordinals(program)?)
-        {
-            let target = rhs.output_index_at(ordinal)?;
-            *slots.get_mut(target)? = Some(index);
-        }
-    }
-    slots.into_iter().collect()
-}
-
-/// The solver slot behind each register from `start` on, when `loads` do
-/// nothing but fill those registers in order.
-fn gathered_slots(loads: &[LinearOp], start: solve::Reg) -> Option<Vec<usize>> {
-    let mut slots = Vec::with_capacity(loads.len());
-    for load in loads {
-        let run = load.storage_run()?;
-        let expected = start.checked_add(slots.len().try_into().ok()?)?;
-        if run.input != TensorInputKind::Y || run.registers != Some(expected) {
-            return None;
-        }
-        slots.extend(run.first..run.first.checked_add(run.count)?);
-    }
-    Some(slots)
 }
 
 pub(super) struct PseudoTime<'a> {

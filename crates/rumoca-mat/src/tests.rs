@@ -285,3 +285,42 @@ fn level4_writer_checks_name_shape_and_file_header_extents() {
     assert_eq!((result.rows(), result.cols()), (0, 3));
     assert!(result.column_major().is_empty());
 }
+
+#[test]
+fn append_keeps_other_v4_records_and_replaces_the_matching_name() {
+    use crate::{MatBuffer, MatVersion};
+    let mut file = MatBuffer::encode(MatVersion::V4, "a", 1, 1, &[1.0]).unwrap();
+    file.append_v4("b", 1, 2, &[2.0, 3.0]).unwrap();
+    file.append_v4("a", 2, 1, &[9.0, 8.0]).unwrap();
+    let a = read_matrix(file.as_bytes(), "a").unwrap();
+    assert_eq!((a.rows(), a.cols()), (2, 1));
+    assert_eq!(a.column_major(), &[9.0, 8.0]);
+    assert_eq!(
+        read_matrix(file.as_bytes(), "b").unwrap().column_major(),
+        &[2.0, 3.0]
+    );
+    let before = file.clone();
+    assert!(file.append_v4("a", 3, 2, &[1.0]).is_err());
+    assert_eq!(file, before);
+}
+
+#[test]
+fn level_five_bytes_decode_across_stored_block_boundaries() {
+    use crate::{MatBuffer, MatVersion};
+    let data: Vec<_> = (0..18000).map(f64::from).collect();
+    for version in [MatVersion::V6, MatVersion::V7] {
+        let mut file = MatBuffer::encode(version, "area sample", 2, 9000, &data).unwrap();
+        assert_eq!(
+            file.as_bytes()[128],
+            if version == MatVersion::V7 { 15 } else { 14 }
+        );
+        assert!(file.append_v4("extra", 1, 1, &[0.]).is_err());
+        let result = read_matrix(file.as_bytes(), "area sample").unwrap();
+        assert_eq!((result.rows(), result.cols()), (2, 9000));
+        let (columns, tail) = result.column_major().as_chunks::<2>();
+        assert!(tail.is_empty());
+        for (col, values) in columns.iter().enumerate() {
+            assert_eq!(values, &[data[col], data[col + 9000]]);
+        }
+    }
+}

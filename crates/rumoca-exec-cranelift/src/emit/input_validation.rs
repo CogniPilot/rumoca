@@ -12,10 +12,7 @@ pub(super) fn input_requirements_for_plans(rows: &[RowPlan]) -> InputRequirement
 }
 
 pub(super) fn row_input_requirements(row: &RowPlan) -> InputRequirements {
-    match row {
-        RowPlan::Simple(row) => row.input_requirements,
-        RowPlan::General(row) => row.input_requirements,
-    }
+    row.input_requirements
 }
 
 pub(super) fn input_requirements_for_linear_ops(

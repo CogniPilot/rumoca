@@ -478,7 +478,8 @@ pub(super) fn collect_when_equation_class_scopes(
                 }
             }
         }
-        flat::WhenEquation::FunctionCallOutputs { function, .. } => {
+        flat::WhenEquation::Invoke { function, .. }
+        | flat::WhenEquation::FunctionCallOutputs { function, .. } => {
             collect_expression_class_scopes(function, live_vars, def_map, scopes)
         }
     }

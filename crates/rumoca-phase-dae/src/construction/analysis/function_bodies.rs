@@ -92,7 +92,7 @@ fn validate_function_declaration(
             function.span,
         ));
     }
-    if function.external.is_none() && !function.pure {
+    if function.external.is_none() && !function.pure && !function.outputs.is_empty() {
         return Err(ToDaeError::unsupported_flat(
             "function lifecycle",
             format!(
@@ -1040,10 +1040,11 @@ fn plan_function_multi_output_call(
             call.span,
         ));
     }
-    // A statement call that reads no result defines nothing, so no DAE owner
-    // observes it. MLS §12.3 admits such a call for its effect, but this body
-    // has no effect owner either way.
-    if call.outputs.iter().all(Option::is_none) {
+    // A resultless procedure has exactly one ordered statement. Dropping
+    // the results of a value-producing call needs its own execution owner.
+    let procedure =
+        call.outputs.is_empty() && function_shapes::is_procedure(context.flat, call.callee);
+    if !procedure && call.outputs.iter().all(Option::is_none) {
         return Err(ToDaeError::unsupported_flat(
             "function call statement",
             format!(
@@ -1091,7 +1092,7 @@ fn plan_function_multi_output_call(
     // no purity as impure, which is the form rumoca already reports as
     // deprecated (WR001). Such callees are refused by name rather than being
     // silently invoked once per receiver.
-    if !callee.body_is_pure() {
+    if !procedure && !callee.body_is_pure() {
         return Err(ToDaeError::unsupported_flat(
             "function call statement",
             format!(

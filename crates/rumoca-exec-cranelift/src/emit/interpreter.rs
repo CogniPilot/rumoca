@@ -56,95 +56,15 @@ pub(super) fn execute_row(
     out: &mut [f64],
 ) -> Result<(), CompileError> {
     validate_input_requirements(row_input_requirements(row), inputs.y, inputs.p, inputs.seed)?;
-    match row {
-        RowPlan::Simple(row) => {
-            execute_simple_row(row, regs_scratch, inputs.y, inputs.p, inputs.t, out)
-        }
-        RowPlan::General(row) => execute_general_row(row, regs_scratch, inputs, out),
-    }
-}
-
-#[inline(always)]
-fn execute_simple_row(
-    row: &SimpleRowPlan,
-    regs_scratch: &mut Vec<f64>,
-    y: &[f64],
-    p: &[f64],
-    t: f64,
-    out: &mut [f64],
-) -> Result<(), CompileError> {
+    validate_output_len(out, row.output_count)?;
     let regs = runtime_reg_slice(regs_scratch, row.reg_count)?;
-    for op in row.ops.iter().cloned() {
-        match op {
-            SimpleOp::Const { dst, value } => set_reg_value(regs, dst as usize, value),
-            SimpleOp::LoadTime { dst } => set_reg_value(regs, dst as usize, t),
-            SimpleOp::LoadY { dst, index } => {
-                let value = read_input_value("y", y, index as usize)?;
-                set_reg_value(regs, dst as usize, value)
-            }
-            SimpleOp::LoadP { dst, index } => {
-                let value = read_input_value("p", p, index as usize)?;
-                set_reg_value(regs, dst as usize, value)
-            }
-            SimpleOp::Unary { dst, op, arg } => {
-                let x = read_reg_value(regs, arg as usize);
-                set_reg_value(regs, dst as usize, rumoca_eval_solve::eval_unary(op, x));
-            }
-            SimpleOp::Binary { dst, op, lhs, rhs } => {
-                let lhs = read_reg_value(regs, lhs as usize);
-                let rhs = read_reg_value(regs, rhs as usize);
-                set_reg_value(
-                    regs,
-                    dst as usize,
-                    rumoca_eval_solve::eval_binary(op, lhs, rhs),
-                );
-            }
-            SimpleOp::Compare { dst, op, lhs, rhs } => {
-                let lhs = read_reg_value(regs, lhs as usize);
-                let rhs = read_reg_value(regs, rhs as usize);
-                set_reg_value(
-                    regs,
-                    dst as usize,
-                    rumoca_eval_solve::eval_compare(op, lhs, rhs),
-                );
-            }
-            SimpleOp::Select {
-                dst,
-                cond,
-                if_true,
-                if_false,
-            } => {
-                let cond = read_reg_value(regs, cond as usize);
-                let if_true = read_reg_value(regs, if_true as usize);
-                let if_false = read_reg_value(regs, if_false as usize);
-                set_reg_value(
-                    regs,
-                    dst as usize,
-                    if cond != 0.0 { if_true } else { if_false },
-                );
-            }
-        }
+    let values = stored_values(&row.ops, regs, inputs.into())?;
+    if values.len() != row.output_count {
+        return Err(CompileError::Backend(
+            "row interpreter output count mismatch".into(),
+        ));
     }
-    for (slot, &src) in out.iter_mut().zip(row.output_srcs.iter()) {
-        *slot = read_reg_value(regs, src);
-    }
-    Ok(())
-}
-
-#[inline(always)]
-fn execute_general_row(
-    row: &GeneralRowPlan,
-    regs_scratch: &mut Vec<f64>,
-    inputs: RowInputs<'_>,
-    out: &mut [f64],
-) -> Result<(), CompileError> {
-    let regs = runtime_reg_slice(regs_scratch, row.reg_count)?;
-    for op in row.ops.iter().cloned() {
-        execute_general_op(regs, op, inputs.into())?;
-    }
-    for (slot, &src) in out.iter_mut().zip(row.output_srcs.iter()) {
-        *slot = read_reg_value(regs, src);
-    }
+    out[..row.output_count].copy_from_slice(&values);
     Ok(())
 }
 
@@ -1002,6 +922,22 @@ fn eval_function_conditional_region(
     context: GeneralOpContext<'_>,
 ) -> Result<Vec<f64>, CompileError> {
     let mut registers = vec![0.0; register_count];
+    stored_values(
+        program,
+        &mut registers,
+        GeneralOpContext {
+            conditional_captures: Some(captures),
+            ..context
+        },
+    )
+}
+
+/// A later operation can reuse a register already read by a store.
+fn stored_values(
+    program: &[LinearOp],
+    registers: &mut [f64],
+    context: GeneralOpContext<'_>,
+) -> Result<Vec<f64>, CompileError> {
     let mut outputs = Vec::new();
     for operation in program.iter().cloned() {
         match operation {
@@ -1011,29 +947,19 @@ fn eval_function_conditional_region(
                 stride,
             } => {
                 for ordinal in 0..count {
-                    outputs.push(read_reg_value(
-                        &registers,
-                        start as usize + ordinal * stride,
-                    ));
+                    outputs.push(read_reg_value(registers, start as usize + ordinal * stride));
                 }
             }
             LinearOp::StoreOutput { src } => {
-                outputs.push(read_reg_value(&registers, src as usize));
+                outputs.push(read_reg_value(registers, src as usize));
             }
             LinearOp::StoreOutputFoldTensorUpdate { .. }
             | LinearOp::StoreOutputFunctionFold { .. } => {
                 return Err(CompileError::Backend(
-                    "aggregate output escaped function-conditional region lowering".into(),
+                    "aggregate output escaped scalar row lowering".into(),
                 ));
             }
-            operation => execute_general_op(
-                &mut registers,
-                operation,
-                GeneralOpContext {
-                    conditional_captures: Some(captures),
-                    ..context
-                },
-            )?,
+            operation => execute_general_op(registers, operation, context)?,
         }
     }
     Ok(outputs)

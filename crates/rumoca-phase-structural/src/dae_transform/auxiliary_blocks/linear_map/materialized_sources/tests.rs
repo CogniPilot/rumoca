@@ -36,6 +36,22 @@ fn shared_dependencies_preserve_each_candidate_states_independence() {
 }
 
 #[test]
+fn direct_availability_needs_no_witness_but_keeps_the_state_anchor() {
+    let (model, indices) = source_model(3);
+    model.inspect(|view| {
+        let facts = DifferentiationFacts::collect(view);
+        let mut sources = MaterializedSources::new(view, &facts);
+        let &[.., x, z] = indices.as_slice() else {
+            unreachable!()
+        };
+        assert!(sources.can_materialize(x));
+        assert!(sources.model_anchors[x as usize].is_none());
+        assert_eq!(&*sources.value_anchors(x).unwrap(), &[0]);
+        assert!(!sources.can_materialize(z));
+    });
+}
+
+#[test]
 fn shared_function_body_keeps_call_dependencies_and_refusals_distinct() {
     let (model, indices) = source_model(3);
     model.inspect(|view| {
@@ -85,6 +101,7 @@ fn source_model(extent: u32) -> (dae::Dae, Vec<u32>) {
             for argument in [x, y, z] {
                 indices.push(e.at(at).call(identity, 0, [argument])?.index());
             }
+            indices.extend([x.index(), z.index()]);
             Ok(())
         })
     })

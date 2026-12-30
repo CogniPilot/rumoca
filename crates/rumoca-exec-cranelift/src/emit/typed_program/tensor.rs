@@ -1,12 +1,11 @@
 mod matrix;
 mod view;
 
-use super::super::status;
 use super::{CompileError, ProgramLowerer, ValueLocation, scalar_cranelift_type};
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{InstBuilder, Value, types};
 use rumoca_ir_solve as solve;
-use view::{Transfer, slice_axes};
+use view::{Bounds, Transfer, slice_axes};
 
 impl ProgramLowerer<'_, '_> {
     pub(super) fn lower_project_element(
@@ -32,9 +31,11 @@ impl ProgramLowerer<'_, '_> {
     ) -> Result<(), CompileError> {
         let destination = self.register(destination)?.clone();
         let aggregate = self.register(aggregate)?.clone();
-        let (offset, valid) =
-            self.dynamic_row_major_offset(aggregate.value_type.dimensions(), indices, true)?;
-        status::require_index(self.builder, valid);
+        let offset = self.dynamic_row_major_offset(
+            aggregate.value_type.dimensions(),
+            indices,
+            Bounds::Require,
+        )?;
         let value = self.load_scalar(&aggregate, offset)?;
         let zero = self.builder.ins().iconst(types::I64, 0);
         self.store_scalar(&destination, zero, value)
@@ -71,9 +72,17 @@ impl ProgramLowerer<'_, '_> {
         let destination = self.register(destination)?.clone();
         let aggregate = self.register(aggregate)?.clone();
         let fallback = self.register(out_of_range)?.clone();
-        let (offset, valid) =
-            self.dynamic_row_major_offset(aggregate.value_type.dimensions(), indices, false)?;
+        let mut mask = None;
+        let offset = self.dynamic_row_major_offset(
+            aggregate.value_type.dimensions(),
+            indices,
+            Bounds::Select(&mut mask),
+        )?;
         let zero = self.builder.ins().iconst(types::I64, 0);
+        let Some(valid) = mask else {
+            let value = self.load_scalar(&aggregate, offset)?;
+            return self.store_scalar(&destination, zero, value);
+        };
         let safe_offset = self.builder.ins().select(valid, offset, zero);
         let selected = self.load_scalar(&aggregate, safe_offset)?;
         let fallback = self.load_scalar(&fallback, zero)?;
@@ -92,9 +101,11 @@ impl ProgramLowerer<'_, '_> {
         let aggregate = self.register(aggregate)?.clone();
         let value = self.register(value)?.clone();
         self.copy(&aggregate, &destination)?;
-        let (offset, valid) =
-            self.dynamic_row_major_offset(aggregate.value_type.dimensions(), indices, true)?;
-        status::require_index(self.builder, valid);
+        let offset = self.dynamic_row_major_offset(
+            aggregate.value_type.dimensions(),
+            indices,
+            Bounds::Require,
+        )?;
         let zero = self.builder.ins().iconst(types::I64, 0);
         let value = self.load_scalar(&value, zero)?;
         self.store_scalar(&destination, offset, value)

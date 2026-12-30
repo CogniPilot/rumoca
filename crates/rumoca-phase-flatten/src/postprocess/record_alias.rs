@@ -68,7 +68,8 @@ pub(super) fn canonicalize_record_alias_when_equations(
                     canonicalize_record_alias_when_equations(else_branch, ctx, known_variables);
                 }
             }
-            flat::WhenEquation::FunctionCallOutputs { function, .. } => {
+            flat::WhenEquation::Invoke { function, .. }
+            | flat::WhenEquation::FunctionCallOutputs { function, .. } => {
                 canonicalize_record_alias_expr(function, ctx, known_variables);
             }
             flat::WhenEquation::Terminate { message, .. } => {

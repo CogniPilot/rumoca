@@ -370,6 +370,9 @@ impl<'t> ReferenceCollector<'t> {
                     self.collect_when_equations(equations);
                 }
             }
+            flat::WhenEquation::Invoke { function, .. } => {
+                self.visit_expression(function);
+            }
             flat::WhenEquation::FunctionCallOutputs {
                 outputs, function, ..
             } => {

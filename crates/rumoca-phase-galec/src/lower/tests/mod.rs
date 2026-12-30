@@ -671,7 +671,10 @@ fn function_assertion_is_detected_before_expression_inlining() {
     .unwrap();
     model.inspect(|view| {
         let function = view.function(view.function_id(0).unwrap()).unwrap();
-        assert_eq!(first_function_assertion(function.statements()), Some(span));
+        assert_eq!(
+            first_function_assertion(function.statements()).unwrap(),
+            Some(span)
+        );
         let call = (0..view.expression_count())
             .filter_map(|index| view.expression_id(index))
             .find(|id| {
@@ -681,7 +684,7 @@ fn function_assertion_is_detected_before_expression_inlining() {
                 )
             })
             .unwrap();
-        assert!(user_functions::expression_calls_asserting_function(
+        assert!(function_assertions::expression_calls_function_with_actions(
             view, call
         ));
         let variables = HashMap::new();

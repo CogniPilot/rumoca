@@ -11,6 +11,7 @@
 //! nominal suppresses without reevaluation" is therefore satisfied literally: a
 //! suppressed row never runs an FMI getter at all.
 
+use super::finite::FiniteValues;
 use super::integrator::canonical_coordinate;
 use crate::{
     solver::{SimResult, SimTermination, SimVariableMeta},
@@ -353,7 +354,7 @@ impl MeTraceRecorder {
                 expected: self.names.len(),
             });
         }
-        if let Some(index) = values.iter().position(|value| !value.is_finite()) {
+        if let Err(index) = FiniteValues::new(values) {
             return Err(MeTraceViolation::NonFiniteValue { index, time });
         }
         match decision {
@@ -412,8 +413,9 @@ impl MeTraceRecorder {
     /// Copy the staged rows into the columns, column by column.
     fn flush(&mut self) {
         let width = self.columns.len();
+        debug_assert_eq!(self.staged.len(), width * self.staged_rows);
         for (index, column) in self.columns.iter_mut().enumerate() {
-            column.extend(self.staged.iter().skip(index).step_by(width).copied());
+            column.extend(self.staged.chunks_exact(width).map(|row| row[index]));
         }
         self.staged.clear();
         self.staged_rows = 0;
@@ -445,6 +447,7 @@ impl MeTraceRecorder {
         mut self,
         termination: Option<SimTermination>,
         diagnostics: Vec<crate::SimDiagnostic>,
+        matrix_outputs: crate::SimMatrixOutputs,
     ) -> SimResult {
         self.flush();
         SimResult {
@@ -455,6 +458,7 @@ impl MeTraceRecorder {
             variable_meta: self.meta,
             termination,
             diagnostics,
+            matrix_outputs,
             // The simulation layer fills this in from its backend's sink.
             work_counts: None,
         }
@@ -614,7 +618,7 @@ mod tests {
             }
         }
         assert!(copies <= 4, "{copies} rounds of column growth");
-        let result = trace.finish(None, Vec::new());
+        let result = trace.finish(None, Vec::new(), Default::default());
         assert_eq!(result.data[0], result.times);
         assert!(
             result.data[1]
@@ -651,9 +655,43 @@ mod tests {
             expected[0].push(time);
             expected[1].push(2.0 * time);
         }
-        let result = trace.finish(None, Vec::new());
+        let result = trace.finish(None, Vec::new(), Default::default());
         assert_eq!(result.times, expected[0]);
         assert_eq!(result.data, expected);
+    }
+
+    #[test]
+    fn flushing_preserves_selected_bits_and_accepts_an_empty_selection() {
+        use TraceObservationRole::{EventLeft, Settled};
+        let values = [-0.0, f64::NAN, f64::from_bits(1), f64::MAX];
+        for selection in [vec![], vec![3], vec![3, 0, 2]] {
+            let names = selection.iter().map(|index| format!("v{index}")).collect();
+            let mut trace = MeTraceRecorder::new(
+                names,
+                Vec::new(),
+                0,
+                STAGED_ROWS,
+                Some(selection.clone()),
+                4,
+            )
+            .unwrap();
+            for step in 0..=STAGED_ROWS {
+                let time = f64::from(u32::try_from(step).unwrap());
+                assert!(trace.record_slice(EventLeft, time, &[1.0; 4]).unwrap());
+                assert!(trace.record_slice(Settled, time, &values).unwrap());
+            }
+            let result = trace.finish(None, Vec::new(), Default::default());
+            assert_eq!(result.times.len(), STAGED_ROWS + 1);
+            assert_eq!(result.data.len(), selection.len());
+            for (column, index) in result.data.iter().zip(selection) {
+                assert_eq!(column.len(), result.times.len());
+                assert!(
+                    column
+                        .iter()
+                        .all(|v| v.to_bits() == values[index].to_bits())
+                );
+            }
+        }
     }
 
     #[test]
@@ -933,7 +971,7 @@ mod tests {
             [1.0, 2.0],
         )
         .unwrap();
-        let result = trace.finish(None, Vec::new());
+        let result = trace.finish(None, Vec::new(), Default::default());
         assert_eq!(result.times, vec![0.0]);
         assert_eq!(result.data, vec![vec![1.0], vec![2.0]]);
         assert_eq!(result.names, vec!["a".to_string(), "b".to_string()]);

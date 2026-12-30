@@ -187,7 +187,13 @@ fn pure_functions(view: dae::DaeView<'_>) -> Vec<bool> {
     let mut traversal = dae::ExpressionTraversal::new();
     let callees = functions
         .iter()
-        .map(|function| function_callees(view, *function, &mut traversal))
+        .zip(&mut pure)
+        .map(|(function, pure)| {
+            function_callees(view, *function, &mut traversal).unwrap_or_else(|| {
+                *pure = false;
+                Vec::new()
+            })
+        })
         .collect::<Vec<_>>();
     loop {
         let mut changed = false;
@@ -207,18 +213,18 @@ fn pure_functions(view: dae::DaeView<'_>) -> Vec<bool> {
     }
 }
 
-/// Every function a function body calls, by identity index.
+/// Callees by identity index, or no purity proof for an ordered procedure.
 fn function_callees<'dae>(
     view: dae::DaeView<'dae>,
     function: dae::FunctionView<'dae>,
     traversal: &mut dae::ExpressionTraversal<'dae>,
-) -> Vec<u32> {
+) -> Option<Vec<u32>> {
     let mut roots = (0..function.definition_count())
         .filter_map(|index| function.definition_id(index))
         .filter_map(|id| view.function_definition(id))
         .map(|definition| definition.rhs())
         .collect::<Vec<_>>();
-    statement_roots(function.statements(), &mut roots);
+    statement_roots(function.statements(), &mut roots)?;
     if let Some(external) = function.external() {
         roots.extend(external.arguments().filter_map(|argument| match argument {
             dae::ExternalArgumentView::Input(expression) => Some(expression),
@@ -232,7 +238,7 @@ fn function_callees<'dae>(
         }
         true
     });
-    callees
+    Some(callees)
 }
 
 /// The expressions a statement list evaluates besides its definitions: the
@@ -240,16 +246,17 @@ fn function_callees<'dae>(
 fn statement_roots<'dae>(
     statements: dae::FunctionStatements<'dae>,
     roots: &mut Vec<dae::ExprId<'dae>>,
-) {
+) -> Option<()> {
     for statement in statements {
         match statement {
+            dae::FunctionStatementView::Procedure { .. } => return None,
             dae::FunctionStatementView::Conditional { conditional } => {
                 roots.extend(conditional.conditions());
                 for branch in conditional
                     .branches()
                     .chain(std::iter::once(conditional.fallback()))
                 {
-                    statement_roots(branch.statements(), roots);
+                    statement_roots(branch.statements(), roots)?;
                 }
             }
             dae::FunctionStatementView::RequireAssigned { definition, .. }
@@ -262,10 +269,11 @@ fn statement_roots<'dae>(
                 condition, message, ..
             } => roots.extend([condition, message]),
             dae::FunctionStatementView::For { statements, .. } => {
-                statement_roots(statements, roots);
+                statement_roots(statements, roots)?;
             }
         }
     }
+    Some(())
 }
 
 fn coordinate_is_time_invariant(

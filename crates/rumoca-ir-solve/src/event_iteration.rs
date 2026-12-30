@@ -1,6 +1,99 @@
 use super::*;
 
-pub(super) fn validate_partitioned_owner(
+pub(super) fn validate_owner(
+    problem: &SolveProblem,
+    row: usize,
+    run: &EventIterationRun,
+    storage: SolveVariableStorageRun,
+    current_base: usize,
+    claims: &mut EventIterationClaims,
+) -> Result<(), SolveProblemShapeContractError> {
+    match run.owner {
+        EventIterationOwner::Partitioned {
+            first_partition,
+            partition_count,
+        } => {
+            validate_partitioned_owner(
+                problem,
+                row,
+                run,
+                storage,
+                current_base,
+                (first_partition, partition_count),
+                claims,
+            )?;
+        }
+        EventIterationOwner::MatrixReceipt { action_index } => {
+            if problem
+                .events
+                .actions
+                .get(action_index)
+                .and_then(SolveEventAction::matrix_receiver)
+                != Some(run.variable)
+                || !claims.matrix_actions.insert(action_index)
+            {
+                return Err(event_iteration_contract(
+                    row,
+                    "matrix receiver has no matching initial action",
+                ));
+            }
+        }
+        EventIterationOwner::Hold => {
+            if storage.role != SolveVariableStorageRole::DiscreteReal {
+                return Err(event_iteration_contract(
+                    row,
+                    "only ordinary discrete Real runs may hold",
+                ));
+            }
+        }
+        EventIterationOwner::ScalarRows { start_row } => {
+            validate_scalar_event_owner(
+                problem,
+                row,
+                start_row,
+                storage.scalar_count,
+                current_base,
+                &mut claims.scalar_rows,
+            )?;
+        }
+        EventIterationOwner::StructuredUpdate { update_index } => {
+            validate_structured_event_owner(
+                problem,
+                row,
+                update_index,
+                storage,
+                &mut claims.structured_updates,
+            )?;
+        }
+        EventIterationOwner::GuardedAssignment {
+            program_index,
+            target_range_index,
+        } => {
+            validate_guarded_event_owner(
+                problem,
+                row,
+                program_index,
+                target_range_index,
+                storage,
+                &mut claims.guarded_ranges,
+            )?;
+        }
+        EventIterationOwner::EventTransaction {
+            program_index,
+            target_index,
+        } => validate_event_transaction_owner(
+            problem,
+            row,
+            program_index,
+            target_index,
+            storage,
+            &mut claims.transaction_targets,
+        )?,
+    }
+    Ok(())
+}
+
+fn validate_partitioned_owner(
     problem: &SolveProblem,
     row: usize,
     run: &EventIterationRun,
@@ -70,7 +163,7 @@ pub(super) fn validate_partitioned_owner(
             owner: partition.owner,
             ..*run
         };
-        validate_event_iteration_owner(problem, row, &leaf_run, leaf_storage, base, claims)?;
+        validate_owner(problem, row, &leaf_run, leaf_storage, base, claims)?;
     }
     if scalar_end != storage.scalar_count {
         return Err(event_iteration_contract(

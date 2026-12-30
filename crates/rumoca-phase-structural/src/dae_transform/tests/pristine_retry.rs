@@ -35,7 +35,7 @@ fn reduced(
     let mut asked = 0;
     let mut tally = ReductionTally::default();
     let outcome = crate::dae_transform::pristine_retry::reduce_singular(
-        model,
+        ReductionSource::new(model),
         singular,
         reusable,
         &mut tally,

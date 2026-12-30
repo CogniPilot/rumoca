@@ -1,4 +1,4 @@
-//! MLS 3.7 §12.9 terminal prints in `when` statements.
+//! MLS 3.7 §12.9 terminal prints in `when` equations and statements.
 //!
 //! `Modelica.Utilities.Streams.print` is an impure external function whose
 //! foreign body, `ModelicaInternal_print`, writes a line to the terminal when
@@ -86,7 +86,7 @@ end Messages;
 
 #[test]
 fn a_print_to_a_file_is_refused() {
-    let error = compile(
+    let compiled = compile(
         r#"
 model Messages
   Real x(start = 1, fixed = true);
@@ -99,11 +99,56 @@ algorithm
 end Messages;
 "#,
     )
-    .expect_err("a file write has no owner");
+    .expect("the event retains the full file call");
+    let error = simulate_dae_with_diagnostics(&compiled.dae, &SimOptions::default())
+        .expect_err("the runtime has no file write capability");
+    assert_eq!(error.diagnostic_code(), "EL001");
     assert!(
-        error.contains("must retain at least one output"),
-        "refused as a result-less call: {error}"
+        error.to_string().contains("ModelicaInternal_print"),
+        "the unsupported write must identify the checked callee: {error}"
     );
+}
+
+#[test]
+fn equation_calls_keep_their_alias_and_only_print_on_the_active_branch() {
+    let model = r#"
+model Messages
+  import Output = Streams;
+  Real x(start = 0, fixed = true);
+equation
+  der(x) = 1;
+  when sample(0, 0.5) then
+    if x > 0.25 then
+      Output.print("after");
+    else
+      Output.print("before");
+    end if;
+  end when;
+end Messages;"#;
+    assert_eq!(
+        reports(model),
+        at(&[(0.0, "before"), (0.5, "after"), (1.0, "after")])
+    );
+}
+
+#[test]
+fn instances_keep_their_arguments_and_triggers_at_a_shared_call_site() {
+    let model = r#"
+model Notify
+  parameter String label;
+  parameter Real instant;
+equation
+  when time >= instant then
+    Streams.print(string = label);
+  end when;
+end Notify;
+model Messages
+  Notify a(label="A", instant=0.25), b(label="B", instant=0.50);
+  Real x(start=0, fixed=true);
+equation
+  der(x)=1;
+end Messages;"#;
+    assert_eq!(reports(model), at(&[(0.25, "A"), (0.50, "B")]));
 }
 
 #[test]

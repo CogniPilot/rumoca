@@ -66,44 +66,63 @@ pub(super) fn fallback_targets<M: ImplicitProjectionModel + ?Sized>(
     owner: Option<&solve::ProjectionBlocks>,
     block: &solve::AlgebraicProjectionBlock,
 ) -> Vec<Option<usize>> {
+    let mut targets = Vec::new();
+    write_fallback_targets(model, owner, block, &mut targets);
+    targets
+}
+
+fn write_fallback_targets<M: ImplicitProjectionModel + ?Sized>(
+    model: &M,
+    owner: Option<&solve::ProjectionBlocks>,
+    block: &solve::AlgebraicProjectionBlock,
+    targets: &mut Vec<Option<usize>>,
+) {
+    targets.clear();
     if let Some(bound) = owner
         .zip(model.implicit_row_targets())
         .and_then(|(owner, targets)| owner.bound_row_targets(block, targets))
     {
         debug_assert_eq!(bound.len(), block.rows.len());
-        return bound
-            .iter()
-            .map(|slot| slot.and_then(y_index_for_slot))
-            .collect();
+        targets.extend(bound.iter().map(|slot| slot.and_then(y_index_for_slot)));
+    } else {
+        targets.extend(
+            block
+                .rows
+                .iter()
+                .map(|&row| model.implicit_target(row).and_then(y_index_for_slot)),
+        );
     }
-    let mut targets = Vec::with_capacity(block.rows.len());
-    for &row in &block.rows {
-        targets.push(match model.implicit_target(row) {
-            Some(slot) => y_index_for_slot(slot),
-            None => None,
-        });
-    }
-    targets
 }
 
-pub(super) fn algebraic_block_scales<M: ImplicitProjectionModel + ?Sized>(
-    model: &M,
-    y: &[f64],
-    (block, owner): (
-        &solve::AlgebraicProjectionBlock,
-        Option<&solve::ProjectionBlocks>,
-    ),
-    jacobian: &BlockJacobian,
-    structure: Option<&solve::StructuralPattern>,
-) -> (Vec<f64>, Vec<f64>) {
-    let targets = fallback_targets(model, owner, block);
-    let measures = algebraic_block_measures(model, y, (block, &targets), jacobian, structure);
-    (measures.row_scales, measures.variable_scales)
+/// Temporary scales for nonlinear blocks. Only the storage survives a new point.
+#[derive(Default)]
+pub(super) struct BlockScales {
+    targets: Vec<Option<usize>>,
+    measures: BlockMeasures,
+}
+
+impl BlockScales {
+    pub(super) fn evaluate<M: ImplicitProjectionModel + ?Sized>(
+        &mut self,
+        model: &M,
+        y: &[f64],
+        (block, owner): (
+            &solve::AlgebraicProjectionBlock,
+            Option<&solve::ProjectionBlocks>,
+        ),
+        jacobian: &BlockJacobian,
+        structure: Option<&solve::StructuralPattern>,
+    ) -> (&[f64], &[f64]) {
+        write_fallback_targets(model, owner, block, &mut self.targets);
+        self.measures
+            .reset(model, y, (block, &self.targets), jacobian, structure);
+        (&self.measures.row_scales, &self.measures.variable_scales)
+    }
 }
 
 /// A block's scales at one point with what its origin-bounded certificate
 /// reads of the same Jacobian, each row measured once.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub(super) struct BlockMeasures {
     /// Each row's scale: its largest contribution, or its fallback's scale.
     pub(super) row_scales: Vec<f64>,
@@ -119,6 +138,30 @@ pub(super) struct BlockMeasures {
 }
 
 impl BlockMeasures {
+    fn reset<M: ImplicitProjectionModel + ?Sized>(
+        &mut self,
+        model: &M,
+        y: &[f64],
+        (block, targets): (&solve::AlgebraicProjectionBlock, &[Option<usize>]),
+        jacobian: &BlockJacobian,
+        structure: Option<&solve::StructuralPattern>,
+    ) {
+        self.variable_scales.clear();
+        self.variable_scales.extend(
+            block
+                .y_indices
+                .iter()
+                .map(|&index| model_variable_scale(model, index, y[index])),
+        );
+        let rows = jacobian.nrows();
+        self.row_scales.resize(rows, 0.0);
+        self.row_magnitudes.resize(rows, 0.0);
+        self.row_derived.clear();
+        self.row_derived.resize(rows, false);
+        self.fallback_count = rows;
+        self.remeasure(model, y, targets, jacobian, structure, 0..rows);
+    }
+
     pub(super) fn all_derived(&self) -> bool {
         debug_assert_eq!(
             self.fallback_count,
@@ -183,20 +226,8 @@ pub(super) fn algebraic_block_measures<M: ImplicitProjectionModel + ?Sized>(
     jacobian: &BlockJacobian,
     structure: Option<&solve::StructuralPattern>,
 ) -> BlockMeasures {
-    let variable_scales = block
-        .y_indices
-        .iter()
-        .map(|&index| model_variable_scale(model, index, y[index]))
-        .collect::<Vec<_>>();
-    let rows = jacobian.nrows();
-    let mut measures = BlockMeasures {
-        row_scales: vec![0.0; rows],
-        variable_scales,
-        row_magnitudes: vec![0.0; rows],
-        row_derived: vec![false; rows],
-        fallback_count: rows,
-    };
-    measures.remeasure(model, y, targets, jacobian, structure, 0..rows);
+    let mut measures = BlockMeasures::default();
+    measures.reset(model, y, (block, targets), jacobian, structure);
     measures
 }
 
@@ -306,12 +337,29 @@ pub(in crate::runtime) fn jacobian_row_scales(
     fallback_scales: &[f64],
     structure: Option<&solve::StructuralPattern>,
 ) -> Vec<f64> {
-    (0..jacobian.nrows())
-        .map(|row| {
-            let fallback = fallback_scales.get(row).copied().unwrap_or(1.0);
-            jacobian_row_scale(jacobian, row, variable_scales, fallback, structure)
-        })
-        .collect()
+    let mut scales = Vec::new();
+    jacobian_row_scales_into(
+        jacobian,
+        variable_scales,
+        fallback_scales,
+        structure,
+        &mut scales,
+    );
+    scales
+}
+
+pub(super) fn jacobian_row_scales_into(
+    jacobian: &BlockJacobian,
+    variable_scales: &[f64],
+    fallback_scales: &[f64],
+    structure: Option<&solve::StructuralPattern>,
+    scales: &mut Vec<f64>,
+) {
+    scales.clear();
+    scales.extend((0..jacobian.nrows()).map(|row| {
+        let fallback = fallback_scales.get(row).copied().unwrap_or(1.0);
+        jacobian_row_scale(jacobian, row, variable_scales, fallback, structure)
+    }));
 }
 
 pub(super) fn algebraic_plan_row_scales<M: ImplicitProjectionModel>(
@@ -322,20 +370,20 @@ pub(super) fn algebraic_plan_row_scales<M: ImplicitProjectionModel>(
     plan: &solve::AlgebraicProjectionPlan,
 ) -> Result<Vec<f64>, RuntimeSolveError> {
     let mut scales = Vec::new();
+    let mut work = BlockScales::default();
+    let mut retained = None;
     for (block_index, block) in plan.blocks.scalar_blocks().iter().enumerate() {
         let structure = model.algebraic_projection_block_structure(block_index);
-        let jacobian =
-            algebraic_block_jacobian(model, y, p, t, &block.rows, &block.y_indices, structure)?;
-        scales.extend(
-            algebraic_block_scales(
-                model,
-                y,
-                (block, Some(&plan.blocks)),
-                &jacobian,
-                structure.map(solve::ColoredJacobianStructure::pattern),
-            )
-            .0,
+        let (jacobian, _) = algebraic_block_jacobian(model, (y, p, t), block, structure, retained)?;
+        let (rows, _) = work.evaluate(
+            model,
+            y,
+            (block, Some(&plan.blocks)),
+            &jacobian,
+            structure.map(solve::ColoredJacobianStructure::pattern),
         );
+        scales.extend_from_slice(rows);
+        retained = Some(jacobian);
     }
     Ok(scales)
 }
@@ -416,15 +464,74 @@ pub(crate) struct ScaledNewtonSystem<'a> {
     pub(crate) revision: Option<&'a super::affine::Revision>,
 }
 
-pub(crate) fn scaled_newton_delta(system: ScaledNewtonSystem<'_>) -> Option<Vec<f64>> {
-    scaled_newton_delta_impl(system, None, true)
+impl ScaledNewtonSystem<'_> {
+    fn dimensions_agree(self) -> bool {
+        self.jacobian.shape() == (self.residual.len(), self.variable_scales.len())
+            && self.row_scales.len() == self.residual.len()
+    }
+
+    /// The scaled right-hand side and its dense correction share the caller's
+    /// storage. Only a successful solve publishes a correction.
+    pub(crate) fn solve_into(
+        self,
+        cache: Option<&std::cell::RefCell<SparseNewtonCache>>,
+        delta: &mut Vec<f64>,
+    ) -> Option<()> {
+        if !self.dimensions_agree() {
+            return None;
+        }
+        let mut cache = cache.map(std::cell::RefCell::borrow_mut);
+        scaled_newton_rhs(self.residual, self.row_scales, delta)?;
+        if let Some(sparse) = self.try_sparse(delta, cache.as_deref_mut()) {
+            *delta = sparse;
+        } else if !self.solve_square(delta, cache.as_deref_mut()) {
+            // A rejected in-place solve may have overwritten its right-hand
+            // side. Least squares always starts from the original residual.
+            scaled_newton_rhs(self.residual, self.row_scales, delta)?;
+            *delta = scaled_jacobian(self.jacobian, self.row_scales, self.variable_scales)
+                .least_squares(delta, self.tolerance)?;
+        }
+        unscale_newton_delta(delta, self.variable_scales)
+    }
+
+    fn try_sparse(self, rhs: &[f64], cache: Option<&mut SparseNewtonCache>) -> Option<Vec<f64>> {
+        let pattern = self.structure?;
+        if select_linear_solve_kernel(self.jacobian.nrows(), pattern).ok()?
+            != LinearSolveKernel::SparseCandidate
+        {
+            return None;
+        }
+        sparse_scaled_newton_delta(
+            self.jacobian,
+            rhs,
+            self.row_scales,
+            self.variable_scales,
+            pattern,
+            cache,
+        )
+    }
+
+    fn solve_square(self, rhs: &mut [f64], cache: Option<&mut SparseNewtonCache>) -> bool {
+        if !self.jacobian.is_square() {
+            return false;
+        }
+        if let Some(cache) = cache {
+            return cache.solve_dense_scaled(
+                self.jacobian,
+                rhs,
+                (self.row_scales, self.variable_scales),
+            );
+        }
+        scaled_jacobian(self.jacobian, self.row_scales, self.variable_scales)
+            .lu()
+            .solve_mut(rhs)
+    }
 }
 
-pub(crate) fn scaled_newton_delta_with_cache(
-    system: ScaledNewtonSystem<'_>,
-    cache: &mut SparseNewtonCache,
-) -> Option<Vec<f64>> {
-    scaled_newton_delta_impl(system, Some(cache), true)
+pub(crate) fn scaled_newton_delta(system: ScaledNewtonSystem<'_>) -> Option<Vec<f64>> {
+    let mut delta = Vec::new();
+    system.solve_into(None, &mut delta)?;
+    Some(delta)
 }
 
 pub(crate) fn scaled_newton_delta_with_tearing(
@@ -433,22 +540,22 @@ pub(crate) fn scaled_newton_delta_with_tearing(
     layout: &solve::AffineEliminationLayout,
 ) -> Option<Vec<f64>> {
     if system.structure != Some(layout.pattern())
-        || system.jacobian.nrows() != system.residual.len()
-        || system.jacobian.nrows() != system.row_scales.len()
-        || system.jacobian.ncols() != system.variable_scales.len()
+        || !system.dimensions_agree()
         || rumoca_eval_solve::projection_policy::affine_elimination_capacity(layout).is_none()
     {
         return None;
     }
-    let rhs = scaled_newton_rhs(system.residual, system.row_scales)?;
-    let delta = cache.solve_torn_scaled(
+    let mut rhs = Vec::new();
+    scaled_newton_rhs(system.residual, system.row_scales, &mut rhs)?;
+    let mut delta = cache.solve_torn_scaled(
         system.jacobian,
         &rhs,
         (system.row_scales, system.variable_scales),
         layout,
         system.revision,
     )?;
-    unscale_newton_delta(delta, system.variable_scales)
+    unscale_newton_delta(&mut delta, system.variable_scales)?;
+    Some(delta)
 }
 
 /// [`scaled_newton_delta_with_tearing`] through the block's torn system
@@ -468,81 +575,9 @@ pub(crate) fn scaled_newton_delta_issued_torn(
     )
 }
 
-fn scaled_newton_rhs(residual: &[f64], row_scales: &[f64]) -> Option<Vec<f64>> {
-    let mut rhs = vec![0.0; residual.len()];
-    kernels::array_scale_residual(rhs.len(), residual, row_scales, &mut rhs)?;
-    Some(rhs)
-}
-
-fn scaled_newton_delta_impl(
-    system: ScaledNewtonSystem<'_>,
-    mut cache: Option<&mut SparseNewtonCache>,
-    allow_rank_deficient_fallback: bool,
-) -> Option<Vec<f64>> {
-    let ScaledNewtonSystem {
-        jacobian,
-        residual,
-        row_scales,
-        variable_scales,
-        structure,
-        tolerance,
-        revision: _,
-    } = system;
-    if jacobian.nrows() != residual.len()
-        || jacobian.nrows() != row_scales.len()
-        || jacobian.ncols() != variable_scales.len()
-    {
-        return None;
-    }
-    let rhs = scaled_newton_rhs(residual, row_scales)?;
-    let sparse = structure.and_then(|pattern| {
-        matches!(
-            select_linear_solve_kernel(jacobian.nrows(), pattern).ok(),
-            Some(LinearSolveKernel::SparseCandidate)
-        )
-        .then(|| {
-            sparse_scaled_newton_delta(
-                jacobian,
-                &rhs,
-                row_scales,
-                variable_scales,
-                pattern,
-                cache.as_deref_mut(),
-            )
-        })
-        .flatten()
-    });
-    if let Some(scaled_delta) = sparse {
-        return unscale_newton_delta(scaled_delta, variable_scales);
-    }
-    if let Some(cache) = cache {
-        // The block cache keys its dense factorization on the exact Jacobian
-        // and scale bits, so a fixed system (the affine solve and its
-        // refinement) factors once and solves every residual bit-identically.
-        let scaled_delta = cache.solve_dense_scaled(
-            jacobian,
-            &rhs,
-            (row_scales, variable_scales),
-            tolerance,
-            allow_rank_deficient_fallback,
-        )?;
-        return unscale_newton_delta(scaled_delta, variable_scales);
-    }
-    let scaled_jacobian = scaled_jacobian(jacobian, row_scales, variable_scales);
-    let direct = solve_square_newton_system(&scaled_jacobian, &rhs);
-    let scaled_delta = if allow_rank_deficient_fallback {
-        direct.or_else(|| scaled_jacobian.least_squares(&rhs, tolerance))?
-    } else {
-        direct?
-    };
-    unscale_newton_delta(scaled_delta, variable_scales)
-}
-
-fn solve_square_newton_system(matrix: &DenseMatrix, rhs: &[f64]) -> Option<Vec<f64>> {
-    if matrix.nrows() != matrix.ncols() {
-        return None;
-    }
-    matrix.clone().lu().solve(rhs)
+fn scaled_newton_rhs(residual: &[f64], row_scales: &[f64], rhs: &mut Vec<f64>) -> Option<()> {
+    rhs.resize(residual.len(), 0.0);
+    kernels::array_scale_residual(rhs.len(), residual, row_scales, rhs)
 }
 
 pub(super) fn scaled_jacobian(
@@ -550,18 +585,29 @@ pub(super) fn scaled_jacobian(
     row_scales: &[f64],
     variable_scales: &[f64],
 ) -> DenseMatrix {
-    DenseMatrix::from_fn(jacobian.nrows(), jacobian.ncols(), |row, column| {
+    DenseMatrix::from_fn(
+        jacobian.nrows(),
+        jacobian.ncols(),
+        scaled_entries(jacobian, row_scales, variable_scales),
+    )
+}
+
+pub(super) fn scaled_entries<'a>(
+    jacobian: &'a BlockJacobian,
+    row_scales: &'a [f64],
+    variable_scales: &'a [f64],
+) -> impl Fn(usize, usize) -> f64 + 'a {
+    move |row, column| {
         scaled_coefficient(
             jacobian[(row, column)],
             variable_scales[column],
             row_scales[row],
         )
-    })
+    }
 }
 
-fn unscale_newton_delta(mut delta: Vec<f64>, variable_scales: &[f64]) -> Option<Vec<f64>> {
-    kernels::array_unscale(delta.len(), &mut delta, variable_scales)?;
-    Some(delta)
+fn unscale_newton_delta(delta: &mut [f64], variable_scales: &[f64]) -> Option<()> {
+    kernels::array_unscale(delta.len(), delta, variable_scales)
 }
 
 fn sparse_scaled_newton_delta(
@@ -711,7 +757,7 @@ fn declared_variable_scale(declared: f64, current_value: f64) -> f64 {
     kernels::array_coordinate(declared, current_value, 0.0)
 }
 
-/// Whether `residual` converges under the row scales [`algebraic_block_scales`]
+/// Whether `residual` converges under the row scales [`BlockScales::evaluate`]
 /// gives at `y`, decided without forming every row scale.
 ///
 /// A block unknown's scale `max(nominal, |y|)` never falls below its origin

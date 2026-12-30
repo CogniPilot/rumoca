@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use super::{
     AlgebraicProjectionPlan, ContinuousRefreshConstructionError, ContinuousRefreshOwners,
@@ -23,9 +23,8 @@ impl RefreshPlan {
 }
 
 impl ContinuousRefreshOwners {
-    pub(super) fn omit_affine_projection_seeds(&mut self) {
-        // The affinity proof is read while every plan is rewritten.
-        let affinities = self.projection_affinities.clone();
+    pub(super) fn issue_projection_affinities(&mut self, implicit_rhs: &crate::ComputeBlock) {
+        let affinities = crate::affinity::affine_blocks(implicit_rhs, &self.algebraic);
         for plan in self.plans_mut() {
             omit_affine_seeds(plan, &affinities);
         }
@@ -39,6 +38,7 @@ impl ContinuousRefreshOwners {
         {
             omit_affine_seeds(remainder, &affinities);
         }
+        self.projection_affinities = affinities;
     }
 
     pub(crate) fn validate_projection_ownership(
@@ -64,21 +64,18 @@ impl ContinuousRefreshOwners {
     /// scales, and factors can be rebuilt by evaluating the restored block.
     #[must_use]
     pub fn algebraic_projection_block_is_affine(&self, block_index: usize) -> bool {
-        self.projection_affinities
-            .get(&block_index)
-            .copied()
-            .unwrap_or(false)
+        self.projection_affinities.contains(block_index)
     }
 }
 
-fn omit_affine_seeds(plan: &mut RefreshPlan, affinities: &BTreeMap<usize, bool>) {
+fn omit_affine_seeds(plan: &mut RefreshPlan, affinities: &crate::IndexIntervals) {
     for stage in &mut plan.value_stages {
         if let RefreshStage::ProjectionBlock {
             block_index,
             seed_rows,
             ..
         } = stage
-            && affinities.get(block_index) == Some(&true)
+            && affinities.contains(*block_index)
         {
             // The affine solve evaluates at the arithmetic origin. A scalar
             // seed cannot affect its solution and can divide by zero even

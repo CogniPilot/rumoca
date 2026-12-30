@@ -6,6 +6,7 @@ use std::{
     sync::Arc,
 };
 
+use super::CallLoweringError;
 use super::assigned_sources::{FunctionAssertionCondition, FunctionAssertionMessage};
 use rumoca_ir_dae as dae;
 use rumoca_ir_solve as solve;
@@ -57,24 +58,32 @@ impl<'dae> FunctionAssertionInventory<'dae> {
     pub(super) fn discover(
         view: dae::DaeView<'dae>,
         function: dae::FunctionView<'dae>,
-    ) -> Result<Self, solve::SolveProgramConstructionError> {
+    ) -> Result<Self, CallLoweringError> {
+        let mut roots = function.result_values().rhs_iter().collect::<Vec<_>>();
+        collect_statement_roots(function.statements(), &mut roots, &|_, _| false);
+        let mut inventory = Self::for_region(view, function.statements(), roots)?;
+        inventory.scalar_storable |= function.is_external();
+        Ok(inventory)
+    }
+
+    pub(super) fn for_region(
+        view: dae::DaeView<'dae>,
+        statements: impl Iterator<Item = dae::FunctionStatementView<'dae>> + Clone,
+        roots: Vec<dae::ExprId<'dae>>,
+    ) -> Result<Self, CallLoweringError> {
         let mut assertions = Vec::new();
         let mut loops = HashMap::new();
         let mut conditionals = HashMap::new();
         collect_assertion_conditions(
             view,
-            function.statements(),
+            statements.clone(),
             &mut assertions,
             &mut loops,
             &mut conditionals,
         )?;
-        super::assigned_sources::retain_required_states(
-            view,
-            function.statements(),
-            &mut conditionals,
-        )?;
+        super::assigned_sources::retain_required_states(view, statements, &mut conditionals)?;
         let (checked_reads, scalar_storable) =
-            inspect_body_expressions(view, function, &mut assertions);
+            inspect_body_expressions(view, roots, &mut assertions);
         Ok(Self {
             assertions,
             loops: Arc::new(loops),
@@ -90,11 +99,9 @@ impl<'dae> FunctionAssertionInventory<'dae> {
 /// assertions and fails at the read on the executed path.
 fn inspect_body_expressions<'dae>(
     view: dae::DaeView<'dae>,
-    function: dae::FunctionView<'dae>,
+    roots: Vec<dae::ExprId<'dae>>,
     assertions: &mut Vec<FunctionAssertion<'dae>>,
 ) -> (HashMap<dae::ExprId<'dae>, usize>, bool) {
-    let mut roots = function.result_values().rhs_iter().collect::<Vec<_>>();
-    collect_statement_roots(function.statements(), &mut roots, &|_, _| false);
     let mut checked_reads = HashMap::new();
     let mut scalar_storable = true;
     dae::ExpressionTraversal::new().visit_pruned(view, roots, |id, node| {
@@ -131,25 +138,36 @@ fn inspect_body_expressions<'dae>(
         }
         true
     });
-    (checked_reads, scalar_storable || function.is_external())
+    (checked_reads, scalar_storable)
 }
 
 pub(super) fn assertion_conditions<'dae>(
     view: dae::DaeView<'dae>,
     function: dae::FunctionView<'dae>,
-) -> Result<Vec<FunctionAssertion<'dae>>, solve::SolveProgramConstructionError> {
+) -> Result<Vec<FunctionAssertion<'dae>>, CallLoweringError> {
     Ok(FunctionAssertionInventory::discover(view, function)?.assertions)
 }
 
 fn collect_assertion_conditions<'dae>(
     view: dae::DaeView<'dae>,
-    statements: dae::FunctionStatements<'dae>,
+    statements: impl Iterator<Item = dae::FunctionStatementView<'dae>>,
     assertions: &mut Vec<FunctionAssertion<'dae>>,
     loops: &mut HashMap<dae::FunctionFoldId<'dae>, LoopStatements<'dae>>,
     conditionals: &mut HashMap<dae::FunctionConditionalId<'dae>, ConditionalStatements<'dae>>,
-) -> Result<(), solve::SolveProgramConstructionError> {
+) -> Result<(), CallLoweringError> {
     for statement in statements {
         match statement {
+            dae::FunctionStatementView::Procedure {
+                function,
+                provenance,
+                ..
+            } => {
+                return Err(CallLoweringError::unsupported_procedure(
+                    view,
+                    function,
+                    provenance.span(),
+                ));
+            }
             dae::FunctionStatementView::RequireAssigned {
                 conditional,
                 value,
@@ -202,7 +220,7 @@ fn collect_assertion_conditions<'dae>(
                     )
                     .is_some()
                 {
-                    return Err(solve::SolveProgramConstructionError::WireMismatch);
+                    return Err(solve::SolveProgramConstructionError::WireMismatch.into());
                 }
             }
         }
@@ -216,7 +234,7 @@ fn collect_branch_assertions<'dae>(
     assertions: &mut Vec<FunctionAssertion<'dae>>,
     loops: &mut HashMap<dae::FunctionFoldId<'dae>, LoopStatements<'dae>>,
     conditionals: &mut HashMap<dae::FunctionConditionalId<'dae>, ConditionalStatements<'dae>>,
-) -> Result<BranchStatements<'dae>, solve::SolveProgramConstructionError> {
+) -> Result<BranchStatements<'dae>, CallLoweringError> {
     let start = assertions.len();
     collect_assertion_conditions(view, branch.statements(), assertions, loops, conditionals)?;
     Ok(BranchStatements {
@@ -231,7 +249,7 @@ fn collect_conditional_assertions<'dae>(
     assertions: &mut Vec<FunctionAssertion<'dae>>,
     loops: &mut HashMap<dae::FunctionFoldId<'dae>, LoopStatements<'dae>>,
     conditionals: &mut HashMap<dae::FunctionConditionalId<'dae>, ConditionalStatements<'dae>>,
-) -> Result<(), solve::SolveProgramConstructionError> {
+) -> Result<(), CallLoweringError> {
     let start = assertions.len();
     let branches = conditional
         .branches()
@@ -256,7 +274,7 @@ fn collect_conditional_assertions<'dae>(
         )
         .is_some()
     {
-        return Err(solve::SolveProgramConstructionError::WireMismatch);
+        return Err(solve::SolveProgramConstructionError::WireMismatch.into());
     }
     Ok(())
 }
@@ -353,6 +371,13 @@ pub(super) fn nested_calls_outside<'dae>(
             .filter(|value| !refused.contains(value)),
     );
     collect_statement_roots(function.statements(), &mut roots, &|_, _| false);
+    call_owners(view, roots)
+}
+
+pub(super) fn call_owners<'dae>(
+    view: dae::DaeView<'dae>,
+    roots: Vec<dae::ExprId<'dae>>,
+) -> Vec<dae::ExprId<'dae>> {
     let mut calls = Vec::new();
     let mut seen = HashSet::new();
     dae::ExpressionTraversal::new().visit_pruned(view, roots, |_, node| {
@@ -367,7 +392,7 @@ pub(super) fn nested_calls_outside<'dae>(
 }
 
 pub(super) fn statement_roots<'dae>(
-    statements: dae::FunctionStatements<'dae>,
+    statements: impl Iterator<Item = dae::FunctionStatementView<'dae>>,
     has_state: &impl Fn(dae::FunctionConditionalId<'dae>, dae::FunctionValueId<'dae>) -> bool,
 ) -> Vec<dae::ExprId<'dae>> {
     let mut roots = Vec::new();
@@ -376,7 +401,7 @@ pub(super) fn statement_roots<'dae>(
 }
 
 fn collect_statement_roots<'dae>(
-    statements: dae::FunctionStatements<'dae>,
+    statements: impl Iterator<Item = dae::FunctionStatementView<'dae>>,
     roots: &mut Vec<dae::ExprId<'dae>>,
     has_state: &impl Fn(dae::FunctionConditionalId<'dae>, dae::FunctionValueId<'dae>) -> bool,
 ) {
@@ -401,6 +426,9 @@ fn collect_statement_roots<'dae>(
                 {
                     collect_statement_roots(branch.statements(), roots, has_state);
                 }
+            }
+            dae::FunctionStatementView::Procedure { arguments, .. } => {
+                roots.extend(arguments.iter())
             }
             dae::FunctionStatementView::Assignment { definition } => roots.push(definition.rhs()),
             dae::FunctionStatementView::AssignmentGroup { definitions, .. } => {

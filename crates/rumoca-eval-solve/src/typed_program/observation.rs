@@ -69,7 +69,7 @@ pub fn eval_assertion_invocation(
             }
             reports.push(AssertionReport {
                 action_index: projection.action_index(),
-                kind: projection.action().kind,
+                kind: projection.action().kind.clone(),
                 message: formatting::render_message(projection, &mapped)?,
                 span: mapped.provenance,
             });

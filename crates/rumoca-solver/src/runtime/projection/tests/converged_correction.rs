@@ -122,7 +122,8 @@ fn a_converged_correction_settles_without_marking_a_change() {
             0.0,
             block,
             0,
-            AlgebraicBlockProjectionPolicy {
+            AlgebraicBlockContext {
+                work: &mut ResidualBlockWork::default(),
                 tolerance: TOLERANCE,
                 step_limit: StepLimit::None,
                 certify_coordinates: true,

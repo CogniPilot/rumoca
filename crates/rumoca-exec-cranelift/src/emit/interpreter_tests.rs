@@ -11,13 +11,53 @@ fn empty_inputs() -> RowInputs<'static> {
 }
 
 #[test]
+fn scalar_stores_capture_the_register_version_at_each_store() {
+    let plan = plan_row(&[
+        LinearOp::Const {
+            dst: 0,
+            value: -0.0,
+        },
+        LinearOp::StoreOutput { src: 0 },
+        LinearOp::Const { dst: 0, value: 3.0 },
+        LinearOp::StoreOutput { src: 0 },
+    ])
+    .unwrap();
+    let mut out = [0.0; 2];
+    execute_row(&plan, &mut Vec::new(), empty_inputs(), &mut out).unwrap();
+    assert_eq!(out.map(f64::to_bits), [-0.0, 3.0].map(f64::to_bits));
+}
+
+#[test]
+fn range_stores_capture_the_register_version_at_each_store() {
+    let plan = plan_row(&[
+        LinearOp::LoadSeed { dst: 0, index: 0 },
+        LinearOp::Const { dst: 2, value: 3.0 },
+        LinearOp::StoreOutputRange {
+            start: 0,
+            count: 2,
+            stride: 2,
+        },
+        LinearOp::Const { dst: 0, value: 5.0 },
+        LinearOp::StoreOutput { src: 0 },
+    ])
+    .unwrap();
+    let inputs = RowInputs {
+        seed: Some(&[1.0]),
+        ..empty_inputs()
+    };
+    let mut out = [0.0; 3];
+    execute_row(&plan, &mut Vec::new(), inputs, &mut out).unwrap();
+    assert_eq!(out, [1.0, 3.0, 5.0]);
+}
+
+#[test]
 fn interpreter_rejects_discrete_random_ops_instead_of_inventing_a_value() {
-    let row = RowPlan::General(GeneralRowPlan {
+    let row = RowPlan {
         ops: vec![LinearOp::ImpureRandomInit { dst: 0, seed: 0 }].into_boxed_slice(),
         reg_count: 1,
-        output_srcs: vec![0].into_boxed_slice(),
+        output_count: 1,
         input_requirements: InputRequirements::default(),
-    });
+    };
     let mut scratch = Vec::new();
     let mut output = [0.0];
     let error = execute_row(&row, &mut scratch, empty_inputs(), &mut output)
@@ -50,7 +90,7 @@ fn interpreter_rejects_a_malformed_empty_conditional_condition() {
         fallback_register_count: 1,
         fallback: result,
     };
-    let row = RowPlan::General(GeneralRowPlan {
+    let row = RowPlan {
         ops: vec![LinearOp::FunctionConditional {
             dst_start: 0,
             capture_start: 0,
@@ -58,9 +98,9 @@ fn interpreter_rejects_a_malformed_empty_conditional_condition() {
         }]
         .into_boxed_slice(),
         reg_count: 1,
-        output_srcs: vec![0].into_boxed_slice(),
+        output_count: 1,
         input_requirements: InputRequirements::default(),
-    });
+    };
     let mut scratch = Vec::new();
     let mut output = [0.0];
     let error = execute_row(&row, &mut scratch, empty_inputs(), &mut output)

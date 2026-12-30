@@ -210,7 +210,7 @@ fn selected_native_residual_preserves_tables_and_full_sparse_output_placement() 
         compile_selectable_expression_scalar_program_block(&aggregate_and_table(), None).unwrap();
     let tables = [ExternalTableData {
         id: 42,
-        data: vec![vec![0.0, 10.0], vec![2.0, 14.0]],
+        data: vec![vec![0.0, 10.0], vec![2.0, 14.0]].into(),
         columns: vec![2],
         smoothness: 1,
         extrapolation: 1,
@@ -267,7 +267,7 @@ fn selected_native_residual_outputs_at_coordinates_match_one_call_each() {
     let compiled = compile_selectable_expression_scalar_program_block(&block, None).unwrap();
     let tables = [ExternalTableData {
         id: 42,
-        data: vec![vec![0.0, 10.0], vec![2.0, 14.0]],
+        data: vec![vec![0.0, 10.0], vec![2.0, 14.0]].into(),
         columns: vec![2],
         smoothness: 1,
         extrapolation: 1,
@@ -330,7 +330,7 @@ fn bound_sequence_preflights_all_inputs_and_commits_complete_tuples_in_order() {
     assert_eq!(out, [97.0; 5]);
     let tables = [ExternalTableData {
         id: 42,
-        data: vec![vec![0.0, 10.0], vec![2.0, 14.0]],
+        data: vec![vec![0.0, 10.0], vec![2.0, 14.0]].into(),
         columns: vec![2],
         smoothness: 1,
         extrapolation: 1,

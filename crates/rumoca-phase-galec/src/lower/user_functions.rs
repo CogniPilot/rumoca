@@ -458,7 +458,8 @@ fn collect_assigned_local_names<'dae>(
                     collect_assigned_local_names(view, branch.statements(), assigned);
                 }
             }
-            dae::FunctionStatementView::RequireAssigned { .. }
+            dae::FunctionStatementView::Procedure { .. }
+            | dae::FunctionStatementView::RequireAssigned { .. }
             | dae::FunctionStatementView::CarryAssigned { .. }
             | dae::FunctionStatementView::Assertion { .. } => {}
         }
@@ -509,6 +510,11 @@ fn lower_function_statement<'a, 'dae>(
         dae::FunctionStatementView::Conditional { conditional } => {
             lower_owned_function_conditional(view, conditional, lowerer, statements)?;
             lowerer.finish_statement_group();
+        }
+        dae::FunctionStatementView::Procedure { provenance, .. } => {
+            return Err(function_assertions::unsupported_procedure(
+                provenance.span(),
+            ));
         }
         dae::FunctionStatementView::RequireAssigned { provenance, .. }
         | dae::FunctionStatementView::CarryAssigned { provenance, .. } => {
@@ -923,7 +929,7 @@ fn materialize_common_record_conditionals<'a, 'dae>(
         if !node.value_type().is_record()
             || !node.value_type().dimensions().is_empty()
             || !matches!(node.operation(), dae::ExpressionOperation::Conditional(_))
-            || expression_calls_asserting_function(view, expression)
+            || function_assertions::expression_calls_function_with_actions(view, expression)
             || lowerer
                 .materialized_shared_record_fields
                 .contains_key(&(raw, 0))
@@ -933,22 +939,6 @@ fn materialize_common_record_conditionals<'a, 'dae>(
         statements.extend(materialize_shared_record(view, expression, lowerer)?);
     }
     Ok(())
-}
-
-pub(super) fn expression_calls_asserting_function<'dae>(
-    view: dae::DaeView<'dae>,
-    expression: dae::ExprId<'dae>,
-) -> bool {
-    let mut calls_asserting_function = false;
-    dae::for_each_expression(view, expression, |_, node| {
-        let dae::ExpressionOperation::Call { function, .. } = node.operation() else {
-            return;
-        };
-        calls_asserting_function |= view
-            .function(function)
-            .is_some_and(|function| first_function_assertion(function.statements()).is_some());
-    });
-    calls_asserting_function
 }
 
 fn materialize_shared_record<'a, 'dae>(

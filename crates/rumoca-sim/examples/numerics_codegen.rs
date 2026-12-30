@@ -78,8 +78,14 @@ impl Kernel<'_> {
 
 fn session(root: &Path) -> Session {
     let mut compiler = Session::new(Default::default());
+    // BinaryFrames is encapsulated. Its parent also declares file adapters
+    // and an MSL icon, neither of which is needed by the standalone kernels.
+    compiler
+        .add_document("IO/package.mo", "within Rumoca; package IO end IO;")
+        .unwrap();
     for file in [
         "package.mo",
+        "IO/BinaryFrames.mo",
         "LinearAlgebra/package.mo",
         "LinearAlgebra/LU2.mo",
         "LinearAlgebra/StructuralRank.mo",
@@ -128,6 +134,7 @@ fn session(root: &Path) -> Session {
         "DifferentialEquations/Trajectory.mo",
         "Simulation/FMI3.mo",
         "Tests/package.mo",
+        "Tests/MATFrameTests.mo",
         "Tests/ArrayKernelTests.mo",
         "Tests/DormandPrinceTests.mo",
         "Tests/DifferenceGridTests.mo",
@@ -1140,6 +1147,23 @@ fn regenerate(write: bool) {
     update(
         &root.join("crates/rumoca-eval-solve/src/projection_policy/defaults.rs"),
         &parameters::projection(&mut compiler),
+        write,
+    );
+    update_array_module(
+        &root,
+        "crates/rumoca-mat/src/frames.rs",
+        &checked_array_root(&mut compiler, "Rumoca.Tests.MATFrameTests"),
+        &[
+            ("Rumoca.IO.BinaryFrames.level4Prefix", "level4_prefix"),
+            ("Rumoca.IO.BinaryFrames.level5Prefix", "level5_prefix"),
+            ("Rumoca.IO.BinaryFrames.level5Header", "level5_header"),
+            ("Rumoca.IO.BinaryFrames.compressedTag", "compressed_tag"),
+            ("Rumoca.IO.BinaryFrames.storedBlock", "stored_block"),
+            ("Rumoca.IO.BinaryFrames.adler32", "adler32"),
+            ("Rumoca.IO.BinaryFrames.checksum", "checksum"),
+            ("Rumoca.IO.BinaryFrames.zlibHeader", "zlib_header"),
+        ],
+        &[],
         write,
     );
     update_array_modules(&mut compiler, &root, write);

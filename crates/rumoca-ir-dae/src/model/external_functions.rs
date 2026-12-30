@@ -5,10 +5,12 @@
 //! ABI argument list, and its link facts. This module owns the one construction
 //! operation that turns those facts into an aggregate-owned function body, so
 //! `Dae` never stores an external interface it did not check.
+mod io;
 mod mat;
 
 use super::*;
-pub use mat::MatInterface;
+pub use io::IoInterface;
+use rumoca_core::EnumerationDeclaration;
 use rumoca_core::native_body::{NativeArgument, NativeArgumentRole, NativeBody, NativeElement};
 
 /// MLS §12.3 declared purity of a function.
@@ -149,6 +151,7 @@ pub struct ExternalFunctionBody<'dae> {
     arguments: Vec<ExternalArgument<'dae>>,
     /// Output bound by the MLS §12.9 `output = symbol(...)` return form.
     result: Option<FunctionValueId<'dae>>,
+    result_enumeration: Option<Box<EnumerationDeclaration>>,
     linkage: ExternalLinkage,
 }
 
@@ -167,8 +170,15 @@ impl<'dae> ExternalFunctionBody<'dae> {
             symbol,
             arguments: arguments.into_iter().collect(),
             result,
+            result_enumeration: None,
             linkage,
         }
+    }
+
+    /// The canonical MLS §4.9.5 declaration of the returned output, when known.
+    pub fn with_result_enumeration(mut self, declaration: Option<&EnumerationDeclaration>) -> Self {
+        self.result_enumeration = declaration.cloned().map(Box::new);
+        self
     }
 }
 
@@ -189,12 +199,13 @@ pub(crate) struct ExternalBodyEntry {
     pub(crate) symbol: VarName,
     pub(crate) arguments: Vec<ExternalArgumentEntry>,
     pub(crate) result: Option<u32>,
+    pub(crate) result_enumeration: Option<Box<EnumerationDeclaration>>,
     pub(crate) linkage: ExternalLinkage,
     /// The SPEC_0040 DAE-C30 compiler-defined body this interface is proven
     /// to match, derived by construction and never read from the wire.
     pub(crate) native: Option<NativeBodyBinding>,
-    /// The checked MAT interface, derived again at wire replay.
-    pub(crate) mat_interface: Option<MatInterface>,
+    /// The checked I/O interface, derived again at wire replay.
+    pub(crate) io_interface: Option<IoInterface>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -223,6 +234,7 @@ pub(super) fn build_external_body<'dae>(
         symbol,
         arguments,
         result,
+        result_enumeration,
         linkage,
     } = external;
     expect_declared_header(storage, function, provenance)?;
@@ -263,19 +275,38 @@ pub(super) fn build_external_body<'dae>(
             span: provenance.span(),
         });
     }
+    if let Some(declaration) = result_enumeration.as_deref() {
+        let entry = &storage.functions[function.index() as usize];
+        let kind = result.map(|output| {
+            let ty = entry.values[output as usize].value_type;
+            storage.value_types[ty as usize].scalar_type()
+        });
+        if kind != Some(ScalarType::Enumeration) || declaration.name.trim().is_empty() {
+            return Err(DaeConstructionError::InvalidExternalResultEnumeration {
+                span: provenance.span(),
+            });
+        }
+    }
     validate_external_dependencies(storage, function, construction, &entries, provenance)?;
     let header = (purity, language, &symbol, result);
     let native = proven_native_body(storage, function, header, &entries, &linkage);
-    let mat_interface = mat::proven_interface(storage, function, header, &entries);
+    let io_interface = io::proven_interface(
+        storage,
+        function,
+        header,
+        &entries,
+        result_enumeration.as_deref(),
+    );
     Ok(ExternalBodyEntry {
         purity,
         language,
         symbol,
         arguments: entries,
         result,
+        result_enumeration,
         linkage,
         native,
-        mat_interface,
+        io_interface,
     })
 }
 

@@ -122,7 +122,8 @@ fn rewrite_when_equations<R: FallibleStatementRewriter>(
                     rewrite_when_equations(else_branch, rewriter)?;
                 }
             }
-            crate::WhenEquation::FunctionCallOutputs { function, .. } => {
+            crate::WhenEquation::Invoke { function, .. }
+            | crate::WhenEquation::FunctionCallOutputs { function, .. } => {
                 *function = rewriter.rewrite_expression(function)?;
             }
         }

@@ -155,6 +155,9 @@ pub(super) fn derivatives_read_outside_continuous_owners(view: dae::DaeView<'_>)
             dae::EventActionOperation::Assert { message }
             | dae::EventActionOperation::Terminate { message }
             | dae::EventActionOperation::Print { message } => roots.push(message),
+            dae::EventActionOperation::Procedure { arguments, .. } => {
+                roots.extend(arguments.iter())
+            }
             dae::EventActionOperation::Invoke { call } => roots.push(call),
             dae::EventActionOperation::Warning { message, condition } => {
                 roots.extend([message, condition]);

@@ -28,6 +28,7 @@ use crate::numerics::root_scan;
 use rumoca_ir_solve::fmi::{RootBracket, RootLocationPlan, SlidingModes};
 
 use super::{
+    finite::FiniteValues,
     integrator::{MeAcceptedStep, MeContinuousPoint, MeStepProposal},
     session::{MeSessionError, try_copied, try_filled},
 };
@@ -284,7 +285,7 @@ impl MeRootApplication {
             ("left", &left_indicators),
             ("application", &application_indicators),
         ] {
-            if let Some(index) = indicators.iter().position(|value| !value.is_finite()) {
+            if let Err(index) = FiniteValues::new(indicators) {
                 return Err(MeSessionError::Contract {
                     reason: format!("{label} event indicator {index} is not finite"),
                 });
@@ -643,7 +644,7 @@ fn require_indicator_width(expected: usize, indicators: &[f64]) -> Result<(), Me
             ),
         });
     }
-    if let Some(index) = indicators.iter().position(|value| !value.is_finite()) {
+    if let Err(index) = FiniteValues::new(indicators) {
         return Err(MeSessionError::Contract {
             reason: format!("event indicator {index} is not finite"),
         });

@@ -23,6 +23,7 @@ mod solver_guess;
 #[cfg(feature = "native-wasm")]
 pub use native_typed::{MePendingNativeComponent, MePendingNativeState};
 
+use super::finite::FiniteValues;
 use super::integrator::reached_event_time;
 use super::lifecycle::{MeLifecycle, MeLifecycleCommand, MeLifecycleViolation, MeState};
 use super::{
@@ -245,7 +246,7 @@ pub struct SolveMeKernel {
     boundary_event_pre_p: Option<SharedCoordinates>,
 
     solver_y_guess: solver_guess::SolverGuess,
-    committed_seed: RefCell<committed_seed::CommittedSeed>,
+    committed_seed: RefCell<Option<committed_seed::CommittedSeed>>,
     /// Who orders this instance's evaluations (Solve IR `RefreshExecutor`).
     refresh_executor: rumoca_ir_solve::RefreshExecutor,
     /// Indicator working storage sized once from [`FmiIndicatorPlan`], so an
@@ -254,6 +255,8 @@ pub struct SolveMeKernel {
     indicator_deadline_scratch: RefCell<Vec<f64>>,
     indicator_value_scratch: Vec<f64>,
     indicator_domain_scratch: Vec<bool>,
+    // Each delay query replaces both buffers from the live inputs before
+    // reading them. The runtime snapshot owns the committed delay history.
     delay_params_scratch: RefCell<Vec<f64>>,
     delay_solver_y_scratch: RefCell<Vec<f64>>,
     derivative_cache: RefCell<Option<CachedDerivative>>,
@@ -300,10 +303,8 @@ pub(crate) struct MeKernelSnapshot {
     pending_event_pre_p: Option<SharedCoordinates>,
     boundary_event_pre_y: Option<SharedCoordinates>,
     boundary_event_pre_p: Option<SharedCoordinates>,
-    solver_y_guess: Vec<f64>,
-    committed_seed: committed_seed::CommittedSeed,
-    delay_params_scratch: Vec<f64>,
-    delay_solver_y_scratch: Vec<f64>,
+    solver_y_guess: SharedCoordinates,
+    committed_seed: Option<committed_seed::CommittedSeed>,
     derivative_cache: Option<CachedDerivative>,
     root_cache: Option<CachedRootConditions>,
     continuous_linearization_cache: Option<CachedContinuousLinearization>,
@@ -631,19 +632,30 @@ impl SolveMeKernel {
     }
 
     pub(crate) fn set_continuous_states(&mut self, states: &[f64]) -> Result<(), MeError> {
+        let target = self.continuous_state_buffer(states.len())?;
+        target.copy_from_slice(FiniteValues::continuous_states(states)?.as_slice());
+        Ok(())
+    }
+
+    pub(super) fn set_finite_continuous_states(
+        &mut self,
+        states: FiniteValues<'_>,
+    ) -> Result<(), MeError> {
+        let states = states.as_slice();
+        self.continuous_state_buffer(states.len())?
+            .copy_from_slice(states);
+        Ok(())
+    }
+
+    fn continuous_state_buffer(&mut self, width: usize) -> Result<&mut [f64], MeError> {
         self.require_active_lifecycle("set_continuous_states")?;
-        if states.len() != self.state_count {
+        if width != self.state_count {
             return Err(contract(format!(
-                "continuous state buffer has {} entries for {} continuous states",
-                states.len(),
+                "continuous state buffer has {width} entries for {} continuous states",
                 self.state_count
             )));
         }
-        if states.iter().any(|value| !value.is_finite()) {
-            return Err(contract("continuous state values must all be finite"));
-        }
-        self.states.copy_from_slice(states);
-        Ok(())
+        Ok(&mut self.states)
     }
 
     pub(crate) fn get_continuous_states(&self, states: &mut [f64]) -> Result<(), MeError> {
@@ -1060,6 +1072,11 @@ impl SolveMeKernel {
         Ok(())
     }
 
+    /// The named Modelica arrays from this component's settled events.
+    pub(crate) fn matrix_outputs(&self) -> crate::SimMatrixOutputs {
+        self.runtime.matrix_outputs()
+    }
+
     /// The non-aborting diagnostics this component has reported.
     pub(crate) fn diagnostics(&self) -> Vec<crate::SimDiagnostic> {
         self.runtime.diagnostics()
@@ -1346,10 +1363,8 @@ impl SolveMeKernel {
                 pending_event_pre_p: self.pending_event_pre_p.clone(),
                 boundary_event_pre_y: self.boundary_event_pre_y.clone(),
                 boundary_event_pre_p: self.boundary_event_pre_p.clone(),
-                solver_y_guess: snapshot_values(&self.solver_y_guess.borrow())?,
+                solver_y_guess: self.solver_y_guess.snapshot(),
                 committed_seed: self.committed_seed.borrow().clone(),
-                delay_params_scratch: snapshot_values(&self.delay_params_scratch.borrow())?,
-                delay_solver_y_scratch: snapshot_values(&self.delay_solver_y_scratch.borrow())?,
                 derivative_cache: self.derivative_cache.borrow().clone(),
                 root_cache: self.root_cache.borrow().clone(),
                 continuous_linearization_cache: self.snapshot_settled_coordinate(),
@@ -1417,18 +1432,10 @@ impl SolveMeKernel {
             .clone_from(&state.boundary_event_pre_y);
         self.boundary_event_pre_p
             .clone_from(&state.boundary_event_pre_p);
-        self.solver_y_guess
-            .borrow_mut()
-            .clone_from(&state.solver_y_guess);
+        self.solver_y_guess.restore(&state.solver_y_guess);
         self.committed_seed
             .borrow_mut()
             .clone_from(&state.committed_seed);
-        self.delay_params_scratch
-            .borrow_mut()
-            .clone_from(&state.delay_params_scratch);
-        self.delay_solver_y_scratch
-            .borrow_mut()
-            .clone_from(&state.delay_solver_y_scratch);
         self.derivative_cache
             .borrow_mut()
             .clone_from(&state.derivative_cache);

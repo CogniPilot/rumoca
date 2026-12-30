@@ -1,5 +1,3 @@
-use super::*;
-
 mod affine_elimination;
 mod assignment_decomposition;
 mod chart_transfer;
@@ -10,6 +8,7 @@ mod event_transaction;
 mod guarded_assignment;
 mod jacobian_order;
 mod jacobian_outputs;
+pub(super) mod matrix_output;
 mod model_views;
 mod seeded_clock_intermediates;
 mod variable_storage;
@@ -20,6 +19,7 @@ mod jacobian_column_cache_tests;
 #[cfg(test)]
 mod storage_tests;
 
+use super::*;
 pub use affine_elimination::AffineEliminationLayout;
 pub use assignment_decomposition::{CheckedAssignmentDecomposition, ScalarArtifactRefusal};
 pub use chart_transfer::ChartStateTransfer;
@@ -32,6 +32,7 @@ pub use event_transaction::*;
 pub use guarded_assignment::{GuardedAssignmentProgram, GuardedAssignmentTargetRange};
 pub use jacobian_order::{StoredStateJacobianOrderError, StoredStateJacobianOutputOrder};
 pub use jacobian_outputs::*;
+pub use matrix_output::{SolveMatrixOutput, SolveMatrixWrite};
 pub use seeded_clock_intermediates::SeededClockLiteral;
 pub use variable_storage::{
     SolveLayout, SolveVariableDeclaration, SolveVariableDeclarationError, SolveVariableStorageRole,
@@ -1003,6 +1004,10 @@ pub enum EventIterationValueKind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub enum EventIterationOwner {
     Hold,
+    /// An initialization action produces this entire Boolean value.
+    MatrixReceipt {
+        action_index: usize,
+    },
     ScalarRows {
         start_row: usize,
     },
@@ -1259,7 +1264,7 @@ impl DiscreteSolveSystem {
         owner: EventIterationOwner,
     ) -> Result<&[PeriodicClockId], &'static str> {
         match owner {
-            EventIterationOwner::Hold => Ok(&[]),
+            EventIterationOwner::Hold | EventIterationOwner::MatrixReceipt { .. } => Ok(&[]),
             EventIterationOwner::ScalarRows { start_row } => self
                 .clock_owners
                 .get(start_row)
@@ -1565,7 +1570,7 @@ pub enum SolveStringConversionFormat {
     },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 pub enum SolveEventActionKind {
     /// An error-level assertion: a true action condition aborts the run.
     Assert,
@@ -1579,6 +1584,14 @@ pub enum SolveEventActionKind {
     /// reports the message once. It never aborts the run, creates an event,
     /// or influences step control, and owns no root program.
     Print,
+    /// Commit the Modelica matrix and then report the optional success message.
+    Matrix(Box<SolveMatrixOutput>),
+}
+
+impl SolveEventActionKind {
+    pub fn publishes_output(&self) -> bool {
+        matches!(self, Self::Print | Self::Matrix(_))
+    }
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
@@ -1675,7 +1688,7 @@ impl DiscreteRowRole {
     }
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct PeriodicEventSchedule {
     lattice: rumoca_core::ClockLattice,
     anchor: rumoca_core::ClockPhaseAnchor,

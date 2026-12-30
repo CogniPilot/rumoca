@@ -204,7 +204,8 @@ fn when_equation_expressions<'flat>(
                 }
                 when_equation_expressions(else_branch.as_deref().unwrap_or_default(), out);
             }
-            flat::WhenEquation::FunctionCallOutputs { function, .. } => out.push(function),
+            flat::WhenEquation::Invoke { function, .. }
+            | flat::WhenEquation::FunctionCallOutputs { function, .. } => out.push(function),
         }
     }
 }

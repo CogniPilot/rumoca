@@ -329,14 +329,13 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
 
     /// A call with discarded results has the same activation as a call
     /// assigning a discrete coordinate. A periodic tick already owns its edge.
-    pub(in crate::lower) fn schedule_event_call(
+    pub(in crate::lower) fn event_call_compiler(
         &self,
         clock: Option<dae::ClockId<'dae>>,
         branch: super::super::events::GuardedAssignment<'dae>,
-    ) -> Result<(), LowerError> {
+    ) -> ScalarCompiler<'layout, 'dae> {
         let activation = Self::guarded_activation_owner(clock, clock.is_some(), branch);
         self.guarded_region_compiler(clock, &[(activation, true)])
-            .schedule_discarded_call(branch.2)
     }
 
     pub(in crate::lower) fn guarded_assignment_group_program(

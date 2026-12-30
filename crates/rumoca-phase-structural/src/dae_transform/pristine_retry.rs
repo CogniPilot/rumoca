@@ -22,9 +22,9 @@ use std::ops::ControlFlow;
 
 use super::{
     DemotionStep, DiscardedInitialValue, HolonomicRound, Lane, PreparedDae, ReductionEvent,
-    ReductionObserver, demote_direct_state_with_observer, finalize_holonomic_outcome,
-    observed_failure, reduce_holonomic_constraint_with_observer, transformed_with_observer,
-    unmatched_residue,
+    ReductionObserver, ReductionSource, demote_direct_state_from_source,
+    finalize_holonomic_outcome, observed_failure, reduce_holonomic_constraint_with_observer,
+    transformed_with_observer, unmatched_residue,
 };
 use crate::StructuralError;
 use crate::incidence::ReusableIncidence;
@@ -41,12 +41,14 @@ const PASS_B_STACK_BYTES: usize = 64 * 1024 * 1024;
 /// the holonomic lane on its result, then, when that stalls on a demoted model
 /// and `before_pass_b` continues, pass B.
 pub(super) fn reduce_singular<'source>(
-    model: &'source dae::Dae,
+    source: ReductionSource<'source>,
     singular: StructuralError,
     mut current_reusable: Option<ReusableIncidence>,
     observer: &mut impl ReductionObserver,
     before_pass_b: &mut dyn FnMut() -> ControlFlow<()>,
 ) -> Result<PreparedDae<'source>, StructuralError> {
+    let model = source.model();
+    let mut first = Some(source);
     let mut residue =
         unmatched_residue(&singular).expect("singular system reports its unmatched residue");
     let mut demoted: Option<(dae::Dae, StructuralError)> = None;
@@ -62,8 +64,13 @@ pub(super) fn reduce_singular<'source>(
             round: round_number,
             error: current_error,
         });
-        let round = match demote_direct_state_with_observer(
-            current_model,
+        // Only the first round inspects the pristine DAE. Each accepted
+        // demotion replaces it and therefore needs its own facts.
+        let current = first
+            .take()
+            .unwrap_or_else(|| ReductionSource::new(current_model));
+        let round = match demote_direct_state_from_source(
+            &current,
             residue,
             &[],
             true,

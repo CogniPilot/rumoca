@@ -72,7 +72,7 @@ fn native_table_with_pure_call_preserves_valid_interpolation() {
     let reference = PreparedScalarProgramBlock::new(block).unwrap();
     let tables = [rumoca_core::ExternalTableData {
         id: 42,
-        data: vec![vec![0.0, 10.0], vec![4.0, 18.0]],
+        data: vec![vec![0.0, 10.0], vec![4.0, 18.0]].into(),
         columns: vec![2],
         smoothness: 1,
         extrapolation: 1,
@@ -145,7 +145,7 @@ fn native_table_mirror_preserves_values_and_source_fault_category() {
     let reference = PreparedScalarProgramBlock::new(block).unwrap();
     let tables = [rumoca_core::ExternalTableData {
         id: 42,
-        data: vec![vec![0.0, 10.0], vec![4.0, 18.0]],
+        data: vec![vec![0.0, 10.0], vec![4.0, 18.0]].into(),
         columns: vec![2],
         smoothness: 1,
         extrapolation: 1,

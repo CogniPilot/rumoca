@@ -98,7 +98,6 @@ pub(super) fn check(status: u8) -> Result<(), CompileError> {
 
 pub(super) fn succeed(builder: &mut FunctionBuilder<'_>) {
     let success = builder.ins().iconst(types::I8, 0);
-    scratch::leave(builder);
     builder.ins().return_(&[success]);
 }
 
@@ -108,7 +107,6 @@ pub(super) fn propagate(builder: &mut FunctionBuilder<'_>, status: Value) {
     builder.ins().brif(status, failed, &[], continuation, &[]);
     builder.switch_to_block(failed);
     builder.seal_block(failed);
-    scratch::leave(builder);
     builder.ins().return_(&[status]);
     builder.switch_to_block(continuation);
     builder.seal_block(continuation);
@@ -145,7 +143,6 @@ fn require(builder: &mut FunctionBuilder<'_>, valid: Value, failure: i64) {
     builder.switch_to_block(failed);
     builder.seal_block(failed);
     let status = builder.ins().iconst(types::I8, failure);
-    scratch::leave(builder);
     builder.ins().return_(&[status]);
     builder.switch_to_block(continuation);
     builder.seal_block(continuation);
@@ -160,7 +157,6 @@ pub(super) const ASSERTION_STOP: i64 = 9;
 /// Return from an observation form at its first failed Error-level assertion.
 pub(super) fn stop(builder: &mut FunctionBuilder<'_>) {
     let status = builder.ins().iconst(types::I8, ASSERTION_STOP);
-    scratch::leave(builder);
     builder.ins().return_(&[status]);
 }
 

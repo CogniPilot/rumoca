@@ -46,7 +46,8 @@ fn rewrite_equations(rewriter: &mut SelectedReads<'_>, equations: &mut [flat::Wh
                     rewrite_equations(rewriter, nested);
                 }
             }
-            flat::WhenEquation::FunctionCallOutputs { function, .. } => {
+            flat::WhenEquation::Invoke { function, .. }
+            | flat::WhenEquation::FunctionCallOutputs { function, .. } => {
                 *function = rewriter.rewrite_expression(function)
             }
             _ => {}

@@ -37,7 +37,7 @@ fn recursive_component<'dae>(
     function: dae::FunctionId<'dae>,
     arithmetic: solve::SolveArithmeticProfile,
     identities: &mut CallRegistration<'dae>,
-) -> Result<Option<Vec<dae::FunctionId<'dae>>>, solve::SolveProgramConstructionError> {
+) -> Result<Option<Vec<dae::FunctionId<'dae>>>, CallLoweringError> {
     let mut nodes = vec![function];
     let mut index = HashMap::from([(function, 0usize)]);
     let mut edges: Vec<Vec<usize>> = vec![Vec::new()];
@@ -80,7 +80,7 @@ fn body_callees<'dae>(
     function: dae::FunctionId<'dae>,
     arithmetic: solve::SolveArithmeticProfile,
     identities: &mut CallRegistration<'dae>,
-) -> Result<std::rc::Rc<[dae::FunctionId<'dae>]>, solve::SolveProgramConstructionError> {
+) -> Result<std::rc::Rc<[dae::FunctionId<'dae>]>, CallLoweringError> {
     let body = view
         .function(function)
         .ok_or(solve::SolveProgramConstructionError::WireMismatch)?;
@@ -96,7 +96,7 @@ fn body_callees<'dae>(
 pub(super) fn function_calls<'dae>(
     view: dae::DaeView<'dae>,
     function: dae::FunctionId<'dae>,
-) -> Result<Vec<(dae::ExprId<'dae>, dae::FunctionId<'dae>)>, solve::SolveProgramConstructionError> {
+) -> Result<Vec<(dae::ExprId<'dae>, dae::FunctionId<'dae>)>, CallLoweringError> {
     let function = view
         .function(function)
         .ok_or(solve::SolveProgramConstructionError::WireMismatch)?;

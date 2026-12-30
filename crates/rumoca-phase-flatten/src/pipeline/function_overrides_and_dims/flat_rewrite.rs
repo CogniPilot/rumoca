@@ -43,7 +43,8 @@ pub(crate) fn rewrite_function_overrides_in_when_equation_with_ctx(
                 }
             }
         }
-        flat::WhenEquation::FunctionCallOutputs { function, .. } => {
+        flat::WhenEquation::Invoke { function, .. }
+        | flat::WhenEquation::FunctionCallOutputs { function, .. } => {
             rewrite_function_overrides_in_expression_with_ctx(function, ctx)?;
         }
     }
@@ -70,7 +71,9 @@ fn when_chain_scope_path(chain: &rumoca_ir_flat::WhenChain) -> ComponentPath {
                 .flat_map(|(_, equations)| equations.iter())
                 .chain(else_branch.iter().flatten())
                 .find_map(equation_target),
-            flat::WhenEquation::Assert { .. } | flat::WhenEquation::Terminate { .. } => None,
+            flat::WhenEquation::Invoke { .. }
+            | flat::WhenEquation::Assert { .. }
+            | flat::WhenEquation::Terminate { .. } => None,
         }
     }
     chain

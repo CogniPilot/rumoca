@@ -35,7 +35,7 @@ use super::declarations::{rebuild_domains, rebuild_types, reserve_conditions};
 use super::expressions::{ExpressionRebuilder, RebuiltBaseIdentities, RebuiltIdentities};
 use super::functions::rebuild_functions;
 use super::runtime_quotients::{QuotientExpressionContext, RuntimeQuotientReplayPlan};
-use super::semantic_owners::{RebuiltOwnerIdentities, rebuild_semantic_owners};
+use super::semantic_owners::rebuild_semantic_owners;
 use super::source::ReductionSource;
 use super::temporal::{rebuild_clocks, rebuild_delay_coordinates, rebuild_temporal_coordinates};
 use super::variables::{
@@ -96,12 +96,7 @@ pub(super) fn rebuild_derivative_aliases(
                         source,
                         target,
                         &expressions,
-                        RebuiltOwnerIdentities {
-                            variables,
-                            domains: context.domains,
-                            conditions: context.conditions,
-                            clocks: context.clocks,
-                        },
+                        context.identities(variables),
                         &[],
                         quotients,
                     )?;
@@ -156,12 +151,7 @@ pub(super) fn rebuild_with_replaced_rows(
                             source,
                             target,
                             &expressions,
-                            RebuiltOwnerIdentities {
-                                variables,
-                                domains: context.domains,
-                                conditions: context.conditions,
-                                clocks: context.clocks,
-                            },
+                            context.identities(variables),
                             &replacements,
                             quotients,
                         )
@@ -256,12 +246,7 @@ pub(super) fn rebuild_requested_states(
                             source,
                             target,
                             &expressions,
-                            RebuiltOwnerIdentities {
-                                variables,
-                                domains: context.domains,
-                                conditions: context.conditions,
-                                clocks: context.clocks,
-                            },
+                            context.identities(variables),
                             &[],
                             quotients,
                         )
@@ -327,12 +312,7 @@ pub(super) fn rebuild_holonomic_constraint(
                         source,
                         target,
                         &expressions,
-                        RebuiltOwnerIdentities {
-                            variables,
-                            domains: context.domains,
-                            conditions: context.conditions,
-                            clocks: context.clocks,
-                        },
+                        context.identities(variables),
                         &[super::semantic_owners::EquationReplacement {
                             owner_ordinal: constraint.owner_ordinal,
                             body_ordinal: constraint.body_ordinal,
@@ -426,12 +406,7 @@ pub(super) fn rebuild_with_state_demotion_and_manifold(
                         source,
                         target,
                         &expressions,
-                        RebuiltOwnerIdentities {
-                            variables,
-                            domains: context.domains,
-                            conditions: context.conditions,
-                            clocks: context.clocks,
-                        },
+                        context.identities(variables),
                         replacement.as_slice(),
                         quotients,
                     )

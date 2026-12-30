@@ -35,7 +35,7 @@ impl GeometricStepPlan {
         width: usize,
         calls: &crate::SolvePureCallTable,
     ) -> Option<Self> {
-        let source = state_derivative_sources::derive(derivative, width, Some(calls))?;
+        let source = state_derivative_sources::derive(derivative, width, width, Some(calls))?;
         let sources = &source.rows;
         let mut covered = vec![false; width];
         let quaternions = quaternion_groups(&source, &mut covered)?;

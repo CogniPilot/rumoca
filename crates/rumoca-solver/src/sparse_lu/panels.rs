@@ -892,7 +892,7 @@ fn operation_20(
 }
 
 #[allow(unused_parens, unused_mut, unused_variables)]
-#[inline]
+#[inline(always)]
 pub(crate) fn array_band_solve(
     (d0, d1): (usize, usize),
     v0: &[f64],

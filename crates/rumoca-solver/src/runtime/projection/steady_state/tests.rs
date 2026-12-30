@@ -1,4 +1,5 @@
 use super::*;
+use solve::{LinearOp, TensorInputKind};
 
 fn outputs(programs: Vec<Vec<LinearOp>>, positions: Vec<usize>) -> ScalarProgramBlock {
     let span = rumoca_core::Span::from_offsets(
@@ -25,6 +26,14 @@ fn equations() -> solve::InitializationProjectionBlock {
     }
 }
 
+fn match_columns(
+    initial: &ScalarProgramBlock,
+    derivatives: &ScalarProgramBlock,
+) -> Option<Box<[usize]>> {
+    let rhs = solve::ComputeBlock::from_scalar_program_block(derivatives.clone());
+    steady_columns(&equations(), initial, &rhs, 10)
+}
+
 #[test]
 fn match_by_derivative_value_through_both_permutations_and_a_ranged_store() {
     let derivatives = outputs(
@@ -40,7 +49,7 @@ fn match_by_derivative_value_through_both_permutations_and_a_ranged_store() {
         vec![1, 0],
     );
     let initial = outputs(vec![rate(7), rate(9)], vec![1, 0]);
-    let matched = steady_columns(&equations(), &initial, &derivatives).unwrap();
+    let matched = match_columns(&initial, &derivatives).unwrap();
     assert_eq!(&*matched, &[1, 0]);
 }
 
@@ -74,7 +83,8 @@ fn adjacent_derivatives_in_one_load_match_like_single_loads() {
     let matched = |loads: Vec<LinearOp>| {
         let program = loads.into_iter().chain([store.clone()]).collect();
         let derivatives = outputs(vec![program], vec![0, 1, 2]);
-        steady_columns(&equations, &initial, &derivatives)
+        let rhs = solve::ComputeBlock::from_scalar_program_block(derivatives);
+        steady_columns(&equations, &initial, &rhs, 10)
     };
     let columns = matched(vec![single(0, 7), single(1, 8), single(2, 5)]);
     assert_eq!(columns.as_deref(), Some(&[2, 0, 1][..]));
@@ -90,13 +100,68 @@ fn adjacent_derivatives_in_one_load_match_like_single_loads() {
 }
 
 #[test]
+fn compact_gathers_match_scalar_rows_in_both_directions() {
+    let packed = outputs(
+        vec![vec![
+            packed(2, TensorInputKind::Y, 7),
+            LinearOp::StoreOutputRange {
+                start: 2,
+                count: 2,
+                stride: 1,
+            },
+        ]],
+        vec![1, 0],
+    );
+    let scalar = outputs(vec![rate(7), rate(8)], vec![0, 1]);
+    for (initial, derivatives) in [(&scalar, &packed), (&packed, &scalar)] {
+        let matched = match_columns(initial, derivatives).unwrap();
+        assert_eq!(&*matched, &[1, 0]);
+    }
+}
+
+#[test]
 fn ambiguous_and_non_derivative_rows_do_not_issue_a_shift() {
     let derivatives = outputs(vec![rate(7), rate(9)], vec![0, 1]);
     for slots in [[7, 7], [1, 9], [7, 13]] {
         let initial = outputs(slots.map(rate).into(), vec![0, 1]);
-        assert!(steady_columns(&equations(), &initial, &derivatives).is_none());
-        assert!(steady_columns(&equations(), &derivatives, &initial).is_none());
+        assert!(match_columns(&initial, &derivatives).is_none());
+        assert!(match_columns(&derivatives, &initial).is_none());
     }
+}
+
+#[test]
+fn matching_indices_alone_do_not_prove_an_identity() {
+    for replacement in [
+        LinearOp::LoadP { dst: 0, index: 7 },
+        LinearOp::Unary {
+            dst: 0,
+            arg: 0,
+            op: solve::UnaryOp::Neg,
+        },
+        LinearOp::LoadY { dst: 0, index: 10 },
+    ] {
+        let mut first = rate(7);
+        first.insert(1, replacement);
+        let rows = outputs(vec![first, rate(8)], vec![0, 1]);
+        assert!(match_columns(&rows, &rows).is_none());
+    }
+}
+
+#[test]
+fn unrelated_initial_rows_need_no_rate_identity() {
+    let initial = outputs(
+        vec![
+            rate(7),
+            vec![
+                LinearOp::LoadP { dst: 0, index: 7 },
+                LinearOp::StoreOutput { src: 0 },
+            ],
+            rate(8),
+        ],
+        vec![1, 2, 0],
+    );
+    let derivatives = outputs(vec![rate(7), rate(8)], vec![0, 1]);
+    assert_eq!(&*match_columns(&initial, &derivatives).unwrap(), &[1, 0]);
 }
 
 #[test]

@@ -6,7 +6,7 @@ fn time_table() -> (f64, Vec<rumoca_core::ExternalTableData>) {
         table_id as f64,
         vec![rumoca_core::ExternalTableData {
             id: table_id,
-            data: vec![vec![0.0, 10.0], vec![2.0, 14.0]],
+            data: vec![vec![0.0, 10.0], vec![2.0, 14.0]].into(),
             columns: vec![2],
             smoothness: 1,
             extrapolation: 1,
@@ -105,7 +105,7 @@ fn eval_row_hydrates_serialized_external_table_data() {
         external_tables: rumoca_ir_solve::ExternalTables::new(vec![
             rumoca_core::ExternalTableData {
                 id: table_id as u64,
-                data: vec![vec![1.0, 0.0], vec![3.0, 1.0]],
+                data: vec![vec![1.0, 0.0], vec![3.0, 1.0]].into(),
                 columns: vec![2],
                 smoothness: 3,
                 extrapolation: 1,
@@ -208,7 +208,7 @@ fn combi_table_1d_linear_segments_matches_omc_reference_values() {
     // holds the last point (3) beyond the final abscissa.
     let tables = vec![rumoca_core::ExternalTableData {
         id: 1,
-        data: vec![vec![0.0, 0.0], vec![1.0, 2.0], vec![2.0, 3.0]],
+        data: vec![vec![0.0, 0.0], vec![1.0, 2.0], vec![2.0, 3.0]].into(),
         columns: vec![2],
         smoothness: 1,
         extrapolation: 1,
@@ -239,7 +239,7 @@ fn combi_time_table_constant_segments_reports_knot_time_events_and_values() {
     // last knot.
     let tables = vec![rumoca_core::ExternalTableData {
         id: 1,
-        data: vec![vec![0.0, 0.0], vec![1.0, 1.0], vec![2.0, 0.0]],
+        data: vec![vec![0.0, 0.0], vec![1.0, 1.0], vec![2.0, 0.0]].into(),
         columns: vec![2],
         smoothness: 3,
         extrapolation: 1,
@@ -271,7 +271,7 @@ fn eval_row_uses_context_external_tables() {
     let table_id = 515_151.0;
     let local_tables = vec![rumoca_core::ExternalTableData {
         id: table_id as u64,
-        data: vec![vec![1.0, 10.0], vec![3.0, 30.0]],
+        data: vec![vec![1.0, 10.0], vec![3.0, 30.0]].into(),
         columns: vec![2],
         smoothness: 3,
         extrapolation: 1,
@@ -433,7 +433,7 @@ fn eval_row_table_lookup_invalid_table_column_metadata_is_error_not_clamped() {
     let table_id = 616_161.0;
     let tables = vec![rumoca_core::ExternalTableData {
         id: table_id as u64,
-        data: vec![vec![0.0, 10.0], vec![1.0, 20.0]],
+        data: vec![vec![0.0, 10.0], vec![1.0, 20.0]].into(),
         columns: vec![3],
         smoothness: 1,
         extrapolation: 1,

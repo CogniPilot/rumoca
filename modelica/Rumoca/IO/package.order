@@ -4,6 +4,7 @@ FileIO
 Bytes
 Text
 NumPy
+BinaryFrames
 Deflate
 ZIP
 JSON

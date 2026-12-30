@@ -90,7 +90,7 @@ impl ImplicitProjectionModel for ParameterScaledCycle {
     fn implicit_row_static_gradient_parameters(&self, row: usize) -> Option<&[usize]> {
         (row > 0).then_some(CERTIFIED_SLOTS)
     }
-    fn affine_jacobian_cache(&self, _: usize) -> Option<&RefCell<SparseNewtonCache>> {
+    fn algebraic_newton_cache(&self, _: usize) -> Option<&RefCell<SparseNewtonCache>> {
         self.retains.then_some(&self.cycle.cache)
     }
     fn solve_affine_torn_delta(

@@ -100,6 +100,27 @@ impl IncidenceRows {
         }
     }
 
+    /// Reverse the incidence relation, retaining even the empty columns.
+    /// Visiting rows in order makes every transposed run strictly ascending.
+    pub(crate) fn transpose(&self, column_count: usize) -> Self {
+        let mut offsets = vec![0; column_count + 1];
+        for &column in &self.columns {
+            offsets[column + 1] += 1;
+        }
+        for column in 0..column_count {
+            offsets[column + 1] += offsets[column];
+        }
+        let mut next = offsets[..column_count].to_vec();
+        let mut columns = vec![0; self.columns.len()];
+        for (row, entries) in self.iter().enumerate() {
+            for &column in entries {
+                columns[next[column]] = row;
+                next[column] += 1;
+            }
+        }
+        Self { offsets, columns }
+    }
+
     /// Build from the historical `Vec<HashSet<usize>>` representation.
     ///
     /// Retained so the IC-projection and Solve-projection builders, which
@@ -365,6 +386,17 @@ fn shifted_column(column: usize, shift: i64) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn transpose_keeps_empty_rows_and_columns() {
+        let rows = IncidenceRows::from_sorted_rows([vec![1, 3], vec![], vec![0, 1]]);
+        let columns = rows.transpose(5);
+        assert_eq!(
+            columns,
+            IncidenceRows::from_sorted_rows([vec![2], vec![0, 2], vec![], vec![0], vec![],])
+        );
+        assert_eq!(columns.transpose(3), rows);
+    }
 
     #[test]
     fn push_unsorted_sorts_and_dedups_row() {

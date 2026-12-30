@@ -249,13 +249,12 @@ fn materialized_tensor_extents_only_allocate_pointer_sized_stack_handles() {
     assert!(builder.func.layout.entry_block().is_none());
     let _frame = enter(&mut builder);
     assert_eq!(builder.func.layout.entry_block(), Some(entry));
-    assert_ne!(builder.current_block(), Some(entry));
     assert_eq!(parameter(&builder), arena);
     create_slot(&mut builder, 512 * 512 * 8).unwrap();
     create_slot(&mut builder, 8).unwrap();
     assert!(create_slot(&mut builder, 7).is_err());
     super::super::status::succeed(&mut builder);
-    builder.finalize();
+    finalize(builder);
     assert_eq!(context.func.sized_stack_slots.len(), 2);
     assert!(
         context
@@ -331,11 +330,57 @@ fn a_frame_calls_the_host_only_on_its_cold_growth_path() {
 }
 
 #[test]
-fn a_frame_without_slots_is_removed_at_finalize() {
+fn a_function_without_slots_builds_only_its_body() {
     let before = elided_frames_on_this_thread();
-    let func = with_native_function(|_| {});
+    let func = with_native_function(|builder| {
+        assert_eq!(builder.func.dfg.num_insts(), 0);
+        assert_eq!(builder.current_block(), builder.func.layout.entry_block());
+    });
+    assert_eq!(func.layout.blocks().count(), 1);
+    assert_eq!(func.dfg.num_insts(), 2);
     assert!(callbacks(&func).is_empty());
     assert_eq!(elided_frames_on_this_thread(), before + 1);
+}
+
+#[test]
+fn an_exit_before_the_first_slot_restores_the_same_frame_as_success() {
+    let func = with_native_function(|builder| {
+        let failed = builder.ins().iconst(types::I8, 1);
+        super::super::status::propagate(builder, failed);
+        create_slot(builder, 64).unwrap();
+    });
+    let flags = cranelift_codegen::settings::Flags::new(cranelift_codegen::settings::builder());
+    cranelift_codegen::verify_function(&func, &flags).unwrap();
+    let entry = func.layout.entry_block().unwrap();
+    let saved = func
+        .layout
+        .block_insts(entry)
+        .filter(|&inst| func.dfg.insts[inst].opcode() == Opcode::Load)
+        .map(|inst| func.dfg.first_result(inst))
+        .collect::<Vec<_>>();
+    assert_eq!(saved.len(), 2);
+    let mut restored = 0;
+    let mut unacquired = 0;
+    for block in func.layout.blocks() {
+        let exit = func.layout.last_inst(block).unwrap();
+        if func.dfg.insts[exit].opcode() != Opcode::Return {
+            continue;
+        }
+        let stores = func
+            .layout
+            .block_insts(block)
+            .filter(|&inst| func.dfg.insts[inst].opcode() == Opcode::Store)
+            .map(|inst| func.dfg.inst_args(inst)[0])
+            .collect::<Vec<_>>();
+        if stores.is_empty() {
+            unacquired += 1;
+        } else {
+            assert_eq!(stores, saved);
+            restored += 1;
+        }
+    }
+    assert_eq!(restored, 2);
+    assert_eq!(unacquired, 1, "only growth failure acquired no frame");
 }
 
 /// A function's frame layout lives only while the function is built:
@@ -410,6 +455,8 @@ fn a_stale_frame_guard_keeps_the_newer_layout() {
     // scratch parameter, as a re-entered build would.
     let again = builder.create_block();
     builder.append_block_param(again, types::I64);
+    let arena = parameter(&builder);
+    builder.ins().jump(again, &[arena.into()]);
     builder.switch_to_block(again);
     builder.seal_block(again);
     let newer = enter(&mut builder);

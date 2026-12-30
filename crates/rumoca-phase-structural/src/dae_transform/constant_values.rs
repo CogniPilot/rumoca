@@ -87,7 +87,7 @@ pub(super) fn constant_call_plan(view: dae::DaeView<'_>) -> Result<LiteralPlan, 
         push_unconditional_operands(node, &mut pending);
     }
     fold_closed_discrete_calls(view, &mut plan);
-    keep_owners_of_unfolded_projections(view, &mut plan);
+    keep_required_call_owners(view, &mut plan);
     Ok(plan)
 }
 
@@ -125,10 +125,19 @@ fn fold_closed_discrete_calls(view: dae::DaeView<'_>, plan: &mut LiteralPlan) {
     }
 }
 
-/// A projection that stays a call is rebuilt from its call owner, so an owner
-/// that another output's literal replaced stays the call. A projection inside
-/// a folded expression is replaced with it and needs no owner.
-fn keep_owners_of_unfolded_projections(view: dae::DaeView<'_>, plan: &mut LiteralPlan) {
+/// An event invokes its source call even if the discarded result is constant.
+/// Retain it before marking folded subtrees so projections in its arguments
+/// still keep their own call owners.
+fn keep_required_call_owners(view: dae::DaeView<'_>, plan: &mut LiteralPlan) {
+    for action in (0..view.event_action_count())
+        .filter_map(|index| view.event_action(view.event_action_id(index)?))
+    {
+        if let dae::EventActionOperation::Invoke { call } = action.operation() {
+            plan[call.index() as usize] = None;
+        }
+    }
+    // A projection inside a folded expression needs no owner. Every surviving
+    // projection must still have the call that produced it.
     let mut replaced = vec![false; plan.len()];
     for (index, folded) in plan.iter().enumerate() {
         if folded.is_some()

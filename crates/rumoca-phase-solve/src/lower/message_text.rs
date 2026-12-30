@@ -1,6 +1,26 @@
-//! Static parts of assertion messages, resolved through exact call frames.
+//! Text operands of event and assertion messages.
 
+use crate::{CallLoweringError, LowerError};
 use rumoca_ir_dae as dae;
+
+/// A foreign call inside a message has the same capability boundary and
+/// source location as a call in a numeric operand.
+pub(super) fn unsupported<'dae>(
+    view: dae::DaeView<'dae>,
+    expression: dae::ExpressionView<'dae>,
+    reason: &'static str,
+) -> LowerError {
+    let span = expression.provenance().span();
+    if let dae::ExpressionOperation::Call { function, .. } = expression.operation()
+        && let Some(callee) = view.function(function)
+        && let Some(external) = callee.external()
+        && external.native_body().is_none()
+    {
+        return CallLoweringError::unsupported_external(callee.name(), external, span)
+            .into_lower_error(span);
+    }
+    LowerError::unsupported(reason, span)
+}
 
 pub(super) fn declared<'dae>(
     view: dae::DaeView<'dae>,
@@ -49,21 +69,29 @@ fn append<'dae>(
         }
         dae::ExpressionOperation::Coordinate(dae::CoordinateView::FunctionParameter(input)) => {
             let (&call, callers) = frames.split_first()?;
-            let dae::ExpressionOperation::Call {
-                function,
-                arguments,
-                ..
-            } = view.expression(call)?.operation()
-            else {
-                return None;
-            };
-            if input.function() != function {
-                return None;
-            }
-            let argument = arguments.get(input.ordinal() as usize)?;
+            let argument = bound_argument(view, call, input)?;
             append(view, argument, callers, active, text)?;
         }
         _ => return None,
     }
     Some(())
+}
+
+pub(super) fn bound_argument<'dae>(
+    view: dae::DaeView<'dae>,
+    call: dae::ExprId<'dae>,
+    input: dae::FunctionParameterId<'dae>,
+) -> Option<dae::ExprId<'dae>> {
+    let dae::ExpressionOperation::Call {
+        function,
+        arguments,
+        ..
+    } = view.expression(call)?.operation()
+    else {
+        return None;
+    };
+    if input.function() != function {
+        return None;
+    }
+    arguments.get(input.ordinal() as usize)
 }

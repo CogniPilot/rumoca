@@ -73,7 +73,10 @@ impl Column {
         Some(column)
     }
 
-    fn read(table: &ExternalTableData, output_col: usize) -> Result<Self, TableRuntimeError> {
+    pub(super) fn read(
+        table: &ExternalTableData,
+        output_col: usize,
+    ) -> Result<Self, TableRuntimeError> {
         let n = table.data.len();
         let mut xs = Vec::with_capacity(n);
         let mut ys = Vec::with_capacity(n);
@@ -133,7 +136,7 @@ pub(super) fn evaluate(
     position: &TablePosition,
     segment: usize,
 ) -> Result<TableLookupResult, TableRuntimeError> {
-    let column = Column::read(table, output_col)?;
+    let column = table.akima_column(output_col)?;
     if position.outside {
         let tangent = if position.row == 0 {
             column.left()

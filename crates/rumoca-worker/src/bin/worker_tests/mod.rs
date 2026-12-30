@@ -318,6 +318,7 @@ fn a_successful_row_records_the_models_own_terminate() {
             variable_meta: Vec::new(),
             termination,
             diagnostics: Vec::new(),
+            matrix_outputs: Default::default(),
             work_counts: None,
         };
         classify_success(

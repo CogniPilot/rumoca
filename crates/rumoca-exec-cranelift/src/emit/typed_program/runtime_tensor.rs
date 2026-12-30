@@ -21,10 +21,8 @@ impl ProgramLowerer<'_, '_> {
 
     pub(super) fn lower_runtime_tensor(&mut self, operation: &Op) -> Result<(), CompileError> {
         let arena = scratch::parameter(self.builder);
-        let source = self
-            .builder
-            .ins()
-            .iconst(self.pointer_type, self.operation as i64);
+        let source = std::ptr::from_ref(self.operation());
+        let source = self.builder.ins().iconst(self.pointer_type, source as i64);
         let (host, arguments) = match operation {
             Op::Fill {
                 destination,
@@ -126,10 +124,8 @@ impl ProgramLowerer<'_, '_> {
         let input = self.runtime_tensor_cell(tensor)?;
         let result = create_tape(self.builder, self.pointer_type, 1)?;
         let arena = scratch::parameter(self.builder);
-        let source = self
-            .builder
-            .ins()
-            .iconst(self.pointer_type, self.operation as i64);
+        let source = std::ptr::from_ref(self.operation());
+        let source = self.builder.ins().iconst(self.pointer_type, source as i64);
         self.emit_runtime_tensor_primitive(
             read_native as *const () as usize,
             &[arena, source, input, axis, indices, result],
@@ -156,10 +152,8 @@ impl ProgramLowerer<'_, '_> {
         let coordinates = self.packed_tape(&indices, "runtime tensor view indices")?;
         let output = create_tape(self.builder, self.pointer_type, cells)?;
         let arena = scratch::parameter(self.builder);
-        let source = self
-            .builder
-            .ins()
-            .iconst(self.pointer_type, self.operation as i64);
+        let source = std::ptr::from_ref(self.operation());
+        let source = self.builder.ins().iconst(self.pointer_type, source as i64);
         self.emit_runtime_tensor_primitive(
             project_view_native as *const () as usize,
             &[arena, source, input, coordinates, output],

@@ -68,7 +68,8 @@ impl ProgramLowerer<'_, '_> {
             recursive_calls: None,
             flags: self.flags,
             observation: None,
-            operation: std::ptr::null(),
+            intervals: program.integer_intervals(),
+            ordinal: 0,
             input_placement: Some(inputs),
             output_placement: if direct { Some(outputs) } else { None },
             issued_fold_carry: Vec::new(),
@@ -79,7 +80,7 @@ impl ProgramLowerer<'_, '_> {
             inline_depth: self.inline_depth + 1,
             bound_bodies: self.bound_bodies,
         };
-        nested.lower(program)?;
+        nested.lower()?;
         if let Some(output_tape) = output_tape {
             self.unpack_registers(output_tape, destinations)?;
         }

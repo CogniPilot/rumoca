@@ -12,7 +12,8 @@
 //!
 //! A model message (`Modelica.Utilities.Streams.print` to the terminal,
 //! SPEC_0008 `WX002`) is reported through the same log at every settled
-//! event that activates it.
+//! event that activates it. Matrix outputs use the same accepted observations
+//! and retain only the latest value under each simulation-local label.
 
 use std::borrow::Cow;
 
@@ -33,17 +34,18 @@ enum AssertionScope {
     AcceptedStep,
 }
 
-/// The warning sites reported so far and their diagnostics, in order.
+/// Report a warning once per site, messages in order, and the latest matrix per label.
 #[derive(Clone, Default)]
-pub(super) struct WarningLog {
+pub(super) struct EventReports {
     reported: BTreeSet<usize>,
     diagnostics: Vec<SimDiagnostic>,
+    pub(super) matrices: crate::SimMatrixOutputs,
     /// The actions each kind of observation evaluates, formed for the
     /// current `reported` set.
     observed: Vec<((bool, AssertionScope), Rc<ActionSelection>)>,
 }
 
-impl WarningLog {
+impl EventReports {
     /// Record the first violation of warning site `row`. The observed
     /// actions no longer evaluate it, so every kind is formed again.
     fn report(&mut self, row: usize, diagnostic: SimDiagnostic) {
@@ -75,7 +77,7 @@ impl ScalarExecutionView<'_> {
     ) -> Result<(), RuntimeSolveError> {
         let actions = &self.model.problem.events.actions;
         let mut pending = Vec::new();
-        let log = self.warning_log.borrow();
+        let log = self.event_reports.borrow();
         for (row, (action, value)) in actions.iter().zip(values).enumerate() {
             if action.kind != solve::SolveEventActionKind::Warning
                 || *value <= 0.5
@@ -96,7 +98,7 @@ impl ScalarExecutionView<'_> {
             ));
         }
         drop(log);
-        let mut log = self.warning_log.borrow_mut();
+        let mut log = self.event_reports.borrow_mut();
         for (row, diagnostic) in pending {
             log.report(row, diagnostic);
         }
@@ -115,20 +117,29 @@ impl ScalarExecutionView<'_> {
         instant: f64,
     ) -> Result<(), RuntimeSolveError> {
         let actions = &self.model.problem.events.actions;
-        let mut log = self.warning_log.borrow_mut();
-        for (action, value) in actions.iter().zip(values) {
-            if action.kind != solve::SolveEventActionKind::Print || *value <= 0.5 {
+        let mut log = self.event_reports.borrow_mut();
+        for (row, (action, value)) in actions.iter().zip(values).enumerate() {
+            if !action.kind.publishes_output()
+                || action.matrix_receiver().is_some()
+                || *value <= 0.5
+            {
                 continue;
             }
-            let message = self.event_action_message(
-                action,
-                if action.clock_owner.is_some() {
-                    settled
-                } else {
-                    pass
-                },
-                self.row_eval_context(),
-            )?;
+            let point = if action.clock_owner.is_some() {
+                settled
+            } else {
+                pass
+            };
+            if let solve::SolveEventActionKind::Matrix(output) = &action.kind {
+                let matrix = self.evaluate_matrix(row, output, point, instant)?;
+                log.matrices.insert(output.label().to_owned(), matrix);
+            }
+            if action.message.parts.is_empty()
+                && matches!(action.kind, solve::SolveEventActionKind::Matrix(_))
+            {
+                continue;
+            }
+            let message = self.event_action_message(action, point, self.row_eval_context())?;
             log.diagnostics.push(SimDiagnostic {
                 code: MODEL_MESSAGE_CODE,
                 time: instant,
@@ -276,7 +287,7 @@ impl ScalarExecutionView<'_> {
     ) -> Result<Rc<ActionSelection>, RuntimeSolveError> {
         let key = (warnings, errors);
         if let Some((_, observed)) = self
-            .warning_log
+            .event_reports
             .borrow()
             .observed
             .iter()
@@ -285,7 +296,7 @@ impl ScalarExecutionView<'_> {
             return Ok(Rc::clone(observed));
         }
         let rows = {
-            let log = self.warning_log.borrow();
+            let log = self.event_reports.borrow();
             self.model
                 .problem
                 .events
@@ -309,7 +320,7 @@ impl ScalarExecutionView<'_> {
             &self.scalar.event_action_conditions,
             rows,
         )?);
-        self.warning_log
+        self.event_reports
             .borrow_mut()
             .observed
             .push((key, Rc::clone(&observed)));

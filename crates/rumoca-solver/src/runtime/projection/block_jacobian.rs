@@ -145,6 +145,14 @@ impl BlockJacobian {
 
     /// The stored values: column-major for dense storage, in layout order for
     /// compact storage.
+    pub(super) fn stored_values(&self) -> &[f64] {
+        match &self.storage {
+            Storage::Dense(matrix) => matrix.as_slice(),
+            Storage::Compact { values, .. } => values,
+        }
+    }
+
+    /// Mutable view in the same order as [`Self::stored_values`].
     pub(crate) fn storage_mut(&mut self) -> &mut [f64] {
         match &mut self.storage {
             Storage::Dense(matrix) => matrix.as_mut_slice(),

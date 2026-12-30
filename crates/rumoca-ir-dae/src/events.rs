@@ -25,15 +25,33 @@ pub(crate) struct TimeEventEntry {
     pub(crate) provenance: DaeProvenance,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum EventActionKind {
-    Assert { message: u32 },
-    Warning { message: u32, condition: u32 },
-    Terminate { message: u32 },
-    Print { message: u32 },
-    Reinitialize { state: u32, value: u32 },
-    Invoke { call: u32 },
+    Assert {
+        message: u32,
+    },
+    Warning {
+        message: u32,
+        condition: u32,
+    },
+    Terminate {
+        message: u32,
+    },
+    Print {
+        message: u32,
+    },
+    Reinitialize {
+        state: u32,
+        value: u32,
+    },
+    Invoke {
+        call: u32,
+    },
+    Procedure {
+        function: u32,
+        arguments: Box<[u32]>,
+    },
 }
 
 /// The MLS §8.3.7 level of a function assertion.
@@ -121,9 +139,15 @@ pub enum EventActionOperation<'dae> {
         message: ExprId<'dae>,
     },
     /// Execute a function statement for its effects. Its original call
-    /// occurrence owns the arguments, and no variable receives the result.
+    /// occurrence owns the arguments. An initialization writer may also
+    /// bind that occurrence to a Boolean definition in B.1c.
     Invoke {
         call: ExprId<'dae>,
+    },
+    /// The callee declares no results. Its arguments belong to this action.
+    Procedure {
+        function: crate::FunctionId<'dae>,
+        arguments: crate::ExpressionOperands<'dae>,
     },
     Reinitialize {
         state: StateId<'dae>,
@@ -249,16 +273,7 @@ impl<'dae> Events<'_, 'dae> {
         message: ExprId<'dae>,
         provenance: DaeProvenance,
     ) -> Result<EventActionId<'dae>, DaeConstructionError> {
-        self.storage
-            .expect_closed_expression(condition, provenance)?;
-        let ty = self.storage.expr_type(condition, provenance)?;
-        if !ty.is_scalar() || ty.scalar_type() != ScalarType::Boolean {
-            return Err(DaeConstructionError::TypeMismatch {
-                expected: ScalarType::Boolean,
-                found: ty.scalar_type(),
-                span: provenance.span(),
-            });
-        }
+        self.expect_scalar(condition, ScalarType::Boolean, provenance)?;
         self.message_action(
             trigger,
             guard,
@@ -317,18 +332,13 @@ impl<'dae> Events<'_, 'dae> {
         call: ExprId<'dae>,
         provenance: DaeProvenance,
     ) -> Result<EventActionId<'dae>, DaeConstructionError> {
-        check_provenance(self.source_map, provenance)?;
-        self.expect_guard(trigger, provenance)?;
-        self.expect_guard(guard, provenance)?;
+        self.expect_call_activation(trigger, guard, provenance)?;
         self.storage.expect_closed_expression(call, provenance)?;
         let owns_call = matches!(
             self.storage.expressions.nodes.get(call.index() as usize),
             Some(ExprNode::Call { owner, output: 0, derivative: None, .. }) if *owner == call.index()
         );
-        if !owns_call
-            || self.storage.expr_provenance(call, provenance)? != provenance
-            || self.storage.conditions[trigger.index() as usize].node == Some(ConditionNode::Always)
-        {
+        if !owns_call || self.storage.expr_provenance(call, provenance)? != provenance {
             return Err(DaeConstructionError::InvalidEventInvocation {
                 span: provenance.span(),
             });
@@ -341,6 +351,49 @@ impl<'dae> Events<'_, 'dae> {
         )
     }
 
+    pub fn procedure(
+        &mut self,
+        trigger: ConditionId<'dae>,
+        guard: ConditionId<'dae>,
+        function: crate::FunctionId<'dae>,
+        arguments: &[ExprId<'dae>],
+        provenance: DaeProvenance,
+    ) -> Result<EventActionId<'dae>, DaeConstructionError> {
+        self.expect_call_activation(trigger, guard, provenance)?;
+        self.storage
+            .expect_procedure(function, arguments, provenance)?;
+        for &argument in arguments {
+            self.storage
+                .expect_closed_expression(argument, provenance)?;
+        }
+        self.insert_action(
+            trigger,
+            guard,
+            EventActionKind::Procedure {
+                function: function.index(),
+                arguments: arguments.iter().copied().map(ExprId::index).collect(),
+            },
+            provenance,
+        )
+    }
+
+    fn expect_call_activation(
+        &self,
+        trigger: ConditionId<'dae>,
+        guard: ConditionId<'dae>,
+        provenance: DaeProvenance,
+    ) -> Result<(), DaeConstructionError> {
+        if matches!(
+            self.expect_activation(trigger, guard, provenance)?,
+            ConditionNode::Always
+        ) {
+            return Err(DaeConstructionError::InvalidEventInvocation {
+                span: provenance.span(),
+            });
+        }
+        Ok(())
+    }
+
     pub fn reinitialize(
         &mut self,
         trigger: ConditionId<'dae>,
@@ -349,9 +402,7 @@ impl<'dae> Events<'_, 'dae> {
         value: ExprId<'dae>,
         provenance: DaeProvenance,
     ) -> Result<EventActionId<'dae>, DaeConstructionError> {
-        check_provenance(self.source_map, provenance)?;
-        self.expect_guard(trigger, provenance)?;
-        self.expect_guard(guard, provenance)?;
+        self.expect_activation(trigger, guard, provenance)?;
         self.storage.expect_state_update(state, value, provenance)?;
         self.insert_action(
             trigger,
@@ -372,39 +423,53 @@ impl<'dae> Events<'_, 'dae> {
         provenance: DaeProvenance,
         kind: EventActionKind,
     ) -> Result<EventActionId<'dae>, DaeConstructionError> {
-        check_provenance(self.source_map, provenance)?;
-        self.expect_guard(trigger, provenance)?;
-        self.expect_guard(guard, provenance)?;
-        self.storage.expect_closed_expression(message, provenance)?;
-        let ty = self.storage.expr_type(message, provenance)?;
-        if !ty.is_scalar() || ty.scalar_type() != ScalarType::String {
+        self.expect_activation(trigger, guard, provenance)?;
+        self.expect_scalar(message, ScalarType::String, provenance)?;
+        self.insert_action(trigger, guard, kind, provenance)
+    }
+
+    fn expect_scalar(
+        &self,
+        expression: ExprId<'dae>,
+        expected: ScalarType,
+        provenance: DaeProvenance,
+    ) -> Result<(), DaeConstructionError> {
+        self.storage
+            .expect_closed_expression(expression, provenance)?;
+        let ty = self.storage.expr_type(expression, provenance)?;
+        if !ty.is_scalar() || ty.scalar_type() != expected {
             return Err(DaeConstructionError::TypeMismatch {
-                expected: ScalarType::String,
+                expected,
                 found: ty.scalar_type(),
                 span: provenance.span(),
             });
         }
-        self.insert_action(trigger, guard, kind, provenance)
+        Ok(())
     }
 
-    fn expect_guard(
+    fn expect_activation(
         &self,
+        trigger: ConditionId<'dae>,
         guard: ConditionId<'dae>,
         provenance: DaeProvenance,
-    ) -> Result<(), DaeConstructionError> {
-        let condition = self
-            .storage
-            .conditions
-            .get(guard.index() as usize)
-            .ok_or_else(|| unknown("condition", guard.index(), provenance))?;
-        if condition.node.is_none() {
-            return Err(DaeConstructionError::IncompleteDefinition {
-                kind: "event guard condition",
-                index: guard.index(),
-                span: provenance.span(),
-            });
-        }
-        Ok(())
+    ) -> Result<&ConditionNode, DaeConstructionError> {
+        check_provenance(self.source_map, provenance)?;
+        let condition = |id: ConditionId<'dae>| {
+            self.storage
+                .conditions
+                .get(id.index() as usize)
+                .ok_or_else(|| unknown("condition", id.index(), provenance))?
+                .node
+                .as_ref()
+                .ok_or_else(|| DaeConstructionError::IncompleteDefinition {
+                    kind: "event guard condition",
+                    index: id.index(),
+                    span: provenance.span(),
+                })
+        };
+        let trigger = condition(trigger)?;
+        condition(guard)?;
+        Ok(trigger)
     }
 
     fn insert_action(

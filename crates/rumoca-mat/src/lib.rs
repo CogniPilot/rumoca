@@ -9,10 +9,16 @@
 
 use std::io::Read;
 
+mod buffer;
+#[rustfmt::skip]
+mod frames;
 pub mod level4;
 pub mod level4_write;
 #[cfg(test)]
 mod tests;
+
+pub use buffer::{MatBuffer, MatVersion};
+pub use level4_write::MatEncodeError;
 
 /// One rank-2 real numeric MAT variable.
 #[derive(Debug, Clone, PartialEq)]

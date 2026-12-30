@@ -28,6 +28,7 @@ impl CompiledSolveAssignmentSchedule for Schedule {
 struct Residual {
     calls: Rc<Cell<usize>>,
     fail: bool,
+    values: &'static [f64],
 }
 impl CompiledSolveExpression for Residual {
     fn call(
@@ -39,7 +40,7 @@ impl CompiledSolveExpression for Residual {
         out: &mut [f64],
     ) -> Result<(), RuntimeSolveError> {
         self.calls.set(self.calls.get() + 1);
-        out[0] = 777.0;
+        out.copy_from_slice(self.values);
         if self.fail {
             Err("first torn residual fault".into())
         } else {
@@ -71,6 +72,7 @@ fn admitted_torn_schedule_and_residual_faults_restore_only_issued_targets() {
             residual_block: Rc::new(Residual {
                 calls: residual_calls.clone(),
                 fail: true,
+                values: &[777.0],
             }),
             residual_outputs: vec![Some(0)].into_boxed_slice(),
             residual_len: 1,
@@ -88,10 +90,10 @@ fn admitted_torn_schedule_and_residual_faults_restore_only_issued_targets() {
         };
         let mut y = [f64::from_bits(0x7ff8_0000_0000_0999), -0.0_f64];
         let before = y.map(f64::to_bits);
-        let mut raw = vec![Some(f64::from_bits(0x7ff8_0000_0000_0888))];
-        let raw_before = raw[0].unwrap().to_bits();
+        let mut residual = vec![f64::from_bits(0x7ff8_0000_0000_0888)];
+        let before_bits = residual[0].to_bits();
         let error = selected_projection(&runtime, false)
-            .eval_compiled_torn_sweep(&compiled, &tearing, &mut y, &[], 0.0, &mut raw)
+            .eval_compiled_torn_sweep(&compiled, &tearing, &mut y, &[], 0.0, &mut residual)
             .unwrap_err();
         assert!(matches!(
             &error,
@@ -101,7 +103,7 @@ fn admitted_torn_schedule_and_residual_faults_restore_only_issued_targets() {
         assert_eq!(schedule_calls.get(), 1);
         assert_eq!(residual_calls.get(), usize::from(!schedule_failure));
         assert_eq!(y.map(f64::to_bits), before);
-        assert_eq!(raw[0].unwrap().to_bits(), raw_before);
+        assert_eq!(residual[0].to_bits(), before_bits);
     }
 }
 
@@ -118,6 +120,7 @@ fn admitted_torn_singular_target_declines_without_residual_execution() {
         residual_block: Rc::new(Residual {
             calls: calls.clone(),
             fail: false,
+            values: &[777.0],
         }),
         residual_outputs: vec![Some(0)].into_boxed_slice(),
         residual_len: 1,
@@ -133,6 +136,7 @@ fn admitted_torn_singular_target_declines_without_residual_execution() {
         }],
         ..Default::default()
     };
+    let mut residual = vec![42.0];
     let status = selected_projection(&runtime, false)
         .eval_compiled_torn_sweep(
             &compiled,
@@ -140,9 +144,62 @@ fn admitted_torn_singular_target_declines_without_residual_execution() {
             &mut [1.0, 2.0],
             &[],
             0.0,
-            &mut Vec::new(),
+            &mut residual,
         )
         .unwrap();
     assert_eq!(status, TornSweepStatus::Declined);
     assert_eq!(calls.get(), 0);
+    assert_eq!(residual, [42.0]);
+}
+
+#[test]
+fn compiled_torn_residuals_commit_in_row_order_only_on_success() {
+    let runtime = SolveRuntime::new_fixture(&warm_start_test_model()).unwrap();
+    let projection = selected_projection(&runtime, false);
+    let compiled = CompiledTornSweep {
+        schedule: Rc::new(Schedule {
+            calls: Rc::default(),
+            fail: false,
+            value: 321.0,
+        }),
+        residual_block: Rc::new(Residual {
+            calls: Rc::default(),
+            fail: false,
+            values: &[777.0, -0.0, f64::INFINITY],
+        }),
+        residual_outputs: Box::new([Some(1), None, Some(2), Some(0)]),
+        residual_len: 3,
+        source_spans: Box::new([]),
+        affected_y: Box::new([1]),
+        rollback: RefCell::default(),
+    };
+    let mut tearing = solve::BlockTearing {
+        residual_rows: vec![0],
+        ..Default::default()
+    };
+    let mut y = [1.0, 2.0];
+    let mut residual = vec![42.0];
+    let result =
+        projection.eval_compiled_torn_sweep(&compiled, &tearing, &mut y, &[], 0.0, &mut residual);
+    assert!(result.is_err());
+    assert_eq!(residual, [42.0]);
+    assert_eq!(y, [1.0, 2.0]);
+
+    tearing.residual_rows = vec![0, 1, 2, 3];
+    for tail in [123.0, f64::NAN] {
+        residual.push(tail);
+        let result = projection
+            .eval_compiled_torn_sweep(&compiled, &tearing, &mut y, &[], 0.0, &mut residual)
+            .unwrap();
+        assert_eq!(result, TornSweepStatus::Completed);
+        assert_eq!(y, [1.0, 321.0]);
+        assert_eq!(
+            residual
+                .iter()
+                .copied()
+                .map(f64::to_bits)
+                .collect::<Vec<_>>(),
+            [-0.0, f64::NAN, f64::NAN, 777.0].map(f64::to_bits),
+        );
+    }
 }

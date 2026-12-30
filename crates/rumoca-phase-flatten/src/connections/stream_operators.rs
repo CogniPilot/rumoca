@@ -1378,7 +1378,8 @@ fn rewrite_when_equations(
                     rewrite_when_equations(else_branch, rewriter)?;
                 }
             }
-            flat::WhenEquation::FunctionCallOutputs { function, .. } => {
+            flat::WhenEquation::Invoke { function, .. }
+            | flat::WhenEquation::FunctionCallOutputs { function, .. } => {
                 *function = rewriter.rewrite_expression(function)?;
             }
         }

@@ -130,6 +130,7 @@ pub(super) struct ExternalBodyInput<Name = rumoca_core::VarName> {
     pub(super) symbol: Name,
     pub(super) arguments: Vec<ExternalArgumentEntry>,
     pub(super) result: Option<u32>,
+    pub(super) result_enumeration: Option<Box<rumoca_core::EnumerationDeclaration>>,
     pub(super) linkage: ExternalLinkage,
 }
 
@@ -186,6 +187,12 @@ pub(super) enum FunctionStatementInput {
         target: u32,
         /// The state is carried to the returned record, not checked here.
         carried: bool,
+        #[serde(deserialize_with = "deserialize_provenance")]
+        provenance: DaeProvenance,
+    },
+    Procedure {
+        function: u32,
+        arguments: Vec<u32>,
         #[serde(deserialize_with = "deserialize_provenance")]
         provenance: DaeProvenance,
     },
@@ -487,15 +494,33 @@ pub(super) struct TimeEventEntryWire {
     pub(super) provenance: DaeProvenance,
 }
 
-#[derive(Deserialize, Clone, Copy)]
+#[derive(Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub(super) enum EventActionKindWire {
-    Assert { message: u32 },
-    Warning { message: u32, condition: u32 },
-    Terminate { message: u32 },
-    Print { message: u32 },
-    Reinitialize { state: u32, value: u32 },
-    Invoke { call: u32 },
+    Assert {
+        message: u32,
+    },
+    Warning {
+        message: u32,
+        condition: u32,
+    },
+    Terminate {
+        message: u32,
+    },
+    Print {
+        message: u32,
+    },
+    Reinitialize {
+        state: u32,
+        value: u32,
+    },
+    Invoke {
+        call: u32,
+    },
+    Procedure {
+        function: u32,
+        arguments: Box<[u32]>,
+    },
 }
 
 #[derive(Deserialize)]

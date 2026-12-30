@@ -1,5 +1,5 @@
 within Rumoca.IO;
-partial package PartialFileIO "Byte transport with zero-based file offsets and octets in 0 through 255"
+partial package PartialFileIO "Read-only byte access with zero-based file offsets and octets in 0 through 255"
   replaceable partial impure function fileSize "Length of a binary file in octets"
     input String path;
     output Integer length;
@@ -10,10 +10,4 @@ partial package PartialFileIO "Byte transport with zero-based file offsets and o
     input Integer offset(min=0),length(min=0);
     output Integer bytes[length];
   end readRange;
-
-  replaceable partial impure function writeFile "Replace a file with the supplied octets or raise an error"
-    input String path;
-    input Integer bytes[:];
-    output Boolean success;
-  end writeFile;
 end PartialFileIO;

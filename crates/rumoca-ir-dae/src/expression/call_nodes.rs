@@ -1,5 +1,31 @@
 use super::*;
 
+impl Storage {
+    /// The same declared parameter interface governs value projections and
+    /// procedure statements. Only a value call selects a result ordinal.
+    pub(crate) fn checked_call_results<'dae>(
+        &self,
+        function: FunctionId<'dae>,
+        arguments: &[ExprId<'dae>],
+        provenance: DaeProvenance,
+    ) -> Result<&[u32], DaeConstructionError> {
+        let (parameters, results) = self.function_signature(function, provenance)?;
+        if arguments.len() != parameters.len() {
+            return Err(invalid_arity(parameters.len(), arguments.len(), provenance));
+        }
+        for (argument, &expected) in arguments.iter().zip(parameters) {
+            let found = self
+                .expressions
+                .value_types
+                .get(argument.index() as usize)
+                .copied()
+                .ok_or_else(|| unknown("expression", argument.index(), provenance))?;
+            self.expect_value_type_compatible(expected, found, provenance)?;
+        }
+        Ok(results)
+    }
+}
+
 impl<'dae> ExpressionAt<'_, 'dae> {
     pub fn builtin(
         self,
@@ -178,31 +204,10 @@ impl<'dae> ExpressionAt<'_, 'dae> {
         let variability = max_variability(self.storage, &arguments, self.provenance)?;
         let binder_domain =
             merged_binder_domain(self.storage, arguments.iter().copied(), self.provenance)?;
-        let (parameters, results) = self.storage.function_signature(function, self.provenance)?;
-        let parameters = parameters.to_vec();
-        let results = results.to_vec();
-        if arguments.len() != parameters.len() {
-            return Err(invalid_arity(
-                parameters.len(),
-                arguments.len(),
-                self.provenance,
-            ));
-        }
-        for (argument, expected) in arguments.iter().zip(parameters) {
-            let found = self
-                .storage
-                .expressions
-                .value_types
-                .get(argument.index() as usize)
-                .copied()
-                .ok_or_else(|| DaeConstructionError::UnknownId {
-                    kind: "expression",
-                    index: u64::from(argument.index()),
-                    span: self.provenance.span(),
-                })?;
-            self.storage
-                .expect_value_type_compatible(expected, found, self.provenance)?;
-        }
+        let results = self
+            .storage
+            .checked_call_results(function, &arguments, self.provenance)?
+            .to_vec();
         let operands = self
             .storage
             .expressions

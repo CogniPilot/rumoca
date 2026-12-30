@@ -1,6 +1,71 @@
+use rumoca_core::{Expression, OpBinary, Variability};
+use rumoca_ir_ast as ast;
 use rumoca_ir_flat as flat;
 
 use crate::errors::FlattenError;
+
+/// A source constructor that lists every cell of one discrete variable
+/// (MLS §10.4.1) is one aggregate assignment. Its operands can have
+/// unrelated guards and computations, so there is no loop body to map.
+/// Inspect the source before a comprehension can expand into an array.
+pub(super) fn explicit_discrete_constructor(
+    section: super::EquationSection<'_>,
+    source: &ast::Expression,
+    predefined: ast::PredefinedIntrinsicIds,
+    equation: &flat::Equation,
+) -> bool {
+    let super::EquationSection::Ordinary(model) = section else {
+        return false;
+    };
+    if equation.scalar_count <= 1 {
+        return false;
+    }
+    let Expression::Binary {
+        op: OpBinary::Sub,
+        lhs,
+        ..
+    } = &equation.residual
+    else {
+        return false;
+    };
+    let Expression::VarRef {
+        name, subscripts, ..
+    } = lhs.as_ref()
+    else {
+        return false;
+    };
+    subscripts.is_empty()
+        && model.variables.get(name.var_name()).is_some_and(|target| {
+            target.is_discrete_type
+                && name.instance_id().is_none_or(|id| id == target.instance_id)
+                && !matches!(
+                    target.variability,
+                    Variability::Constant(_) | Variability::Parameter(_)
+                )
+                && target.shape_size().ok() == Some(equation.scalar_count)
+        })
+        && explicit_cells(source, predefined) == Some(equation.scalar_count)
+}
+
+fn explicit_cells(
+    source: &ast::Expression,
+    predefined: ast::PredefinedIntrinsicIds,
+) -> Option<usize> {
+    let operands = match source {
+        ast::Expression::Array { elements, .. } => elements,
+        ast::Expression::FunctionCall { comp, args, .. }
+            if predefined.is_array_function(comp.target_def_id()) =>
+        {
+            args
+        }
+        ast::Expression::Parenthesized { inner, .. } => return explicit_cells(inner, predefined),
+        ast::Expression::ArrayComprehension { .. } | ast::Expression::Range { .. } => return None,
+        _ => return Some(1),
+    };
+    operands.iter().try_fold(0_usize, |total, part| {
+        total.checked_add(explicit_cells(part, predefined)?)
+    })
+}
 
 pub(crate) fn structured_array_equation_family(
     equation_index: usize,

@@ -14,6 +14,7 @@ mod runtime_record_fields;
 mod shape_integer;
 mod specialization_key;
 mod specialization_schedule;
+mod statement_calls;
 #[cfg(test)]
 mod tests;
 mod tuple_extents;
@@ -42,6 +43,7 @@ use runtime_record_fields::call_result_shape;
 pub(super) use runtime_record_fields::{FunctionValueShape, whole_value_reference};
 pub(super) use shape_integer::evaluate_shape_integer;
 pub(in crate::construction) use specialization_key::{KeyedArgumentReads, non_evaluable_parameter};
+pub(super) use statement_calls::{event_callee, is_procedure, when_call_parts};
 pub(super) use tuple_extents::TupleExtentCheck;
 use value_relevance::ValueReadInputs;
 pub(super) use value_relevance::{
@@ -1112,15 +1114,6 @@ struct DiscoveryCheckpoint {
     keyed_argument_reads: usize,
 }
 
-/// A statement can discard a value only when its resolved function declares
-/// one. Resultless procedures and predefined operators have separate owners.
-pub(super) fn has_call_result(flat: &flat::Model, callee: &rumoca_core::Reference) -> bool {
-    callee
-        .resolved_function()
-        .and_then(|reference| flat.get_function_instance(reference.instance_id))
-        .is_some_and(|function| !function.outputs.is_empty())
-}
-
 struct ShapeAnalyzer<'flat> {
     flat: &'flat flat::Model,
     analysis: FunctionShapeAnalysis,
@@ -1573,24 +1566,7 @@ impl ShapeAnalyzer<'_> {
                 args,
                 outputs,
                 span,
-            } => {
-                let inputs = args
-                    .iter()
-                    .map(|argument| self.discover_value_shape(argument, values))
-                    .collect::<Result<Vec<_>, _>>()?;
-                // A when action still executes the specialization when the
-                // caller discards its results. Initial assertion replay and
-                // terminal prints have their own owners.
-                if outputs.iter().all(Option::is_none)
-                    && !(in_when && has_call_result(self.flat, comp))
-                {
-                    return Ok(());
-                }
-                let function = comp.var_name().clone();
-                let input_values = self.keyed_input_values(&function, args, values, *span);
-                self.certify_regular_call(comp, function, inputs, input_values, *span)?;
-                Ok(())
-            }
+            } => self.discover_statement_call(comp, args, *span, values, outputs, in_when),
             rumoca_core::Statement::Reinit {
                 variable, value, ..
             } => {
@@ -1689,6 +1665,10 @@ impl ShapeAnalyzer<'_> {
                     self.discover_when_equations(else_branch, values)?;
                 }
                 Ok(())
+            }
+            flat::WhenEquation::Invoke { function, span, .. } => {
+                let (name, args) = when_call_parts(function, *span)?;
+                self.discover_statement_call(name, args, *span, values, &[], true)
             }
             flat::WhenEquation::FunctionCallOutputs { function, .. } => {
                 self.discover_calls(function, values)

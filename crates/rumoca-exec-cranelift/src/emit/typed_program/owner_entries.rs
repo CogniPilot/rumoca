@@ -149,7 +149,6 @@ impl TableCompiler {
                 .ins()
                 .call(local, &[parameters[0], parameters[1], depth, parameters[2]]);
             let status = builder.inst_results(call)[0];
-            scratch::leave(&mut builder);
             builder.ins().return_(&[status]);
             scratch::finalize(builder);
         }

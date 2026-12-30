@@ -1,5 +1,5 @@
 within Rumoca.IO;
-package MAT "Encode dense real matrices in MATLAB v4, v6 and v7 files"
+package MAT "Encode dense real matrices as MATLAB v4, v6 and v7 byte buffers"
   function encodeRealMatrix "Build a single-matrix MAT file without file access"
     input String matrixName "Nonempty printable ASCII name";
     input Real matrix[:,:] "Finite entries";
@@ -25,7 +25,7 @@ package MAT "Encode dense real matrices in MATLAB v4, v6 and v7 files"
   algorithm
     assert(validName(name) and n<=maxSize-21,"Expected a nonempty printable ASCII MAT variable name");
     // MOPT=0 selects little-endian doubles. The name includes a trailing NUL.
-    bytes:=cat(1,words({0,size(matrix,1),size(matrix,2),0,n+1}),name,{0},
+    bytes:=cat(1,BinaryFrames.level4Prefix(name,size(matrix,1),size(matrix,2)),
       columnBytes(matrix,maxSize-21-n));
   end encodeLevel4;
 
@@ -38,9 +38,9 @@ package MAT "Encode dense real matrices in MATLAB v4, v6 and v7 files"
     Integer element[:]=level5Matrix(name,matrix);
   algorithm
     if compressed then
-      bytes:=cat(1,level5Header(),compressedElement(element));
+      bytes:=cat(1,BinaryFrames.level5Header(),compressedElement(element));
     else
-      bytes:=cat(1,level5Header(),element);
+      bytes:=cat(1,BinaryFrames.level5Header(),element);
     end if;
   end encodeLevel5;
 
@@ -85,24 +85,6 @@ package MAT "Encode dense real matrices in MATLAB v4, v6 and v7 files"
     assert(offset==total,"Truncated MAT v4 header");
     assert(total-(last-first)<=maxSize-size(addition,1),"MAT file is too large");
   end planLevel4Update;
-
-  impure function writeRealMatrix "Create a MAT file or append to an existing dense real MAT v4 file"
-    input String fileName;
-    input String matrixName;
-    input Real matrix[:,:];
-    input Boolean append=false;
-    input String format="4" "Version for a new file";
-    output Boolean success;
-  protected
-    Integer bytes[:];
-  algorithm
-    if append then
-      bytes:=appendRealMatrix(Bytes.readFile(fileName),matrixName,matrix);
-    else
-      bytes:=encodeRealMatrix(matrixName,matrix,format);
-    end if;
-    success:=FileIO.writeFile(fileName,bytes);
-  end writeRealMatrix;
 
 protected
   constant Integer maxSize=2147483647 "Largest signed 32-bit byte count";
@@ -153,33 +135,6 @@ protected
     end if;
   end level4Entry;
 
-  function words "Little-endian 32-bit MAT fields"
-    input Integer fields[:];
-    output Integer bytes[4*size(fields,1)];
-  protected
-    Integer code;
-  algorithm
-    for i in 1:size(fields,1) loop
-      code:=fields[i];
-      assert(code>=0 and code<=maxSize,"Invalid MAT field");
-      for j in 1:4 loop
-        bytes[4*(i-1)+j]:=mod(code,256);
-        code:=div(code,256);
-      end for;
-    end for;
-  end words;
-
-  function level5Header "Descriptive text, unused subsystem offset, version and byte order"
-    output Integer bytes[128];
-  protected
-    constant Integer labelBytes[38]={
-      77,65,84,76,65,66,32,53,46,48,32,77,65,84,45,102,105,108,101,44,
-      32,67,114,101,97,116,101,100,32,98,121,32,82,117,109,111,99,97}
-      "MATLAB 5.0 MAT-file, Created by Rumoca";
-  algorithm
-    bytes:=cat(1,labelBytes,fill(32,116-size(labelBytes,1)),fill(0,8),{0,1,73,77});
-  end level5Header;
-
   function level5Matrix "miMATRIX with flags, dimensions, padded name and real data"
     input Integer name[:];
     input Real matrix[:,:];
@@ -190,8 +145,7 @@ protected
     Integer values[:]=columnBytes(matrix,maxSize-128-56-padding-n);
   algorithm
     assert(validName(name),"Expected a nonempty printable ASCII MAT variable name");
-    bytes:=cat(1,words({14,48+n+padding+size(values,1),6,8,6,0,5,8,size(matrix,1),size(matrix,2),1,n}),
-      name,fill(0,padding),words({9,size(values,1)}),values);
+    bytes:=cat(1,BinaryFrames.level5Prefix(name,size(matrix,1),size(matrix,2)),values);
   end level5Matrix;
 
   function compressedElement "miCOMPRESSED elements have no trailing alignment padding"
@@ -201,7 +155,7 @@ protected
     Integer payload[:]=Deflate.zlibStored(element);
   algorithm
     assert(size(payload,1)<=maxSize-136,"MAT v7 file is too large");
-    bytes:=cat(1,words({15,size(payload,1)}),payload);
+    bytes:=cat(1,BinaryFrames.compressedTag(size(payload,1)),payload);
   end compressedElement;
 
   function columnBytes "Place each binary64 element in MATLAB column order"
@@ -257,5 +211,5 @@ protected
     end for;
   end binary64;
   annotation(Documentation(info="<html><p>All versions use little-endian binary64 values in column order. Version 6 writes a level 5 matrix element. Version 7 wraps it in a zlib stream with stored blocks, preserving the data without reducing its size.</p>
-<p>Append reads an existing dense real v4 file through the selected byte transport. It validates the layout, replaces an existing matrix of the same name and preserves all other records before writing the complete buffer. The format argument selects the version for new files only.</p></html>"));
+<p><code>encodeRealMatrix</code> returns an Integer array of octets. <code>appendRealMatrix</code> validates a supplied dense real v4 buffer and returns a new buffer. It replaces a matrix of the same name and preserves all other records. Neither operation accesses a file.</p></html>"));
 end MAT;

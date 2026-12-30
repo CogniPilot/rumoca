@@ -141,6 +141,17 @@ impl TornTangentSchedule {
 }
 
 impl TornTangentPlan {
+    /// Both the row evaluator and the scheduled programs must produce one
+    /// complete reduced column per tear.
+    pub fn square_dimension(&self) -> Result<usize, TornTangentScheduleRefusal> {
+        let tears = self.tear_targets().len();
+        let rows = self.residuals().len();
+        if rows != tears {
+            return Err(TornTangentScheduleRefusal::NotSquare { rows, tears });
+        }
+        Ok(tears)
+    }
+
     /// Issue this one-direction plan over the JVP rows `jvp` it was derived
     /// from, for a solver Y of `y_len` values.
     pub fn issue_schedule(
@@ -152,14 +163,7 @@ impl TornTangentPlan {
             return Err(TornTangentScheduleRefusal::NotDirectional);
         }
         let steps = self.steps().len();
-        let tears = self.tear_targets().len();
-        let reduced = self.residuals().len();
-        if reduced != tears {
-            return Err(TornTangentScheduleRefusal::NotSquare {
-                rows: reduced,
-                tears,
-            });
-        }
+        let tears = self.square_dimension()?;
         let seed = y_len;
         let coefficient = seed + y_len;
         let recovered = coefficient + steps;

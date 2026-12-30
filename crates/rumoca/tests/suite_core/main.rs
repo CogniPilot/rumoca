@@ -105,6 +105,8 @@ mod cli_diagnostic_rendering;
 mod cli_emit;
 mod cli_fmt_lint;
 mod cli_sim_error_location;
+#[cfg(feature = "scheduled-sim")]
+mod cli_sim_mat;
 mod cli_sim_partial_root;
 mod cli_sim_serve_stdio;
 mod cli_sim_stop_time;
@@ -354,6 +356,7 @@ mod jacobian_standard_modelica;
 mod live_yield_at_a_switch;
 mod loop_guard_regions;
 mod loop_guarded_smooth_relations;
+mod matrix_output;
 mod matrix_reduction_dimensions;
 mod mlir_pure_call_rows;
 mod mlir_verification_wiring;

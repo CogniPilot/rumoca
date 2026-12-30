@@ -833,7 +833,8 @@ impl TableCompiler {
                 functions,
                 recursive_calls,
                 flags: MemFlags::new(),
-                operation: std::ptr::null(),
+                intervals: program.integer_intervals(),
+                ordinal: 0,
                 observation: observation.is_some().then(|| ObservationLowering {
                     owner_output: parameters[1],
                     input_slots: input_count,
@@ -855,7 +856,7 @@ impl TableCompiler {
             };
             lowerer.initialize_observation()?;
             lowerer.bind_runtime_tensor_arguments()?;
-            lowerer.lower(program)?;
+            lowerer.lower()?;
             if let Some((results, cache)) = input_results.as_ref().zip(cache) {
                 results.publish(&mut builder, config, cache, parameters[0], parameters[1])?;
             }
@@ -1045,7 +1046,8 @@ struct ProgramLowerer<'a, 'b> {
     flags: MemFlags,
     /// Present when lowering the assertion-observation form of an owner.
     observation: Option<ObservationLowering>,
-    operation: *const solve::SolveSpannedOperation,
+    intervals: solve::SolveIntegerIntervals<'a>,
+    ordinal: usize,
     /// The table whose owners a call may be lowered inline from.
     table: Option<&'a solve::SolvePureCallTable>,
     /// The trial-fault code of each predicate output of the owner being
@@ -1069,8 +1071,13 @@ struct ProgramLowerer<'a, 'b> {
     issued_fold_carry: Vec<(usize, Vec<usize>)>,
 }
 
-impl ProgramLowerer<'_, '_> {
-    fn lower(&mut self, program: &solve::TypedProgram) -> Result<(), CompileError> {
+impl<'a> ProgramLowerer<'a, '_> {
+    fn operation(&self) -> &'a solve::SolveSpannedOperation {
+        &self.intervals.program().operations()[self.ordinal]
+    }
+
+    fn lower(&mut self) -> Result<(), CompileError> {
+        let program = self.intervals.program();
         let source = crate::expansion::program(program, self.table);
         let boolean_calls = if self.table.is_some() && self.inline_depth < 3 {
             program.literal_boolean_call_inputs()
@@ -1078,7 +1085,7 @@ impl ProgramLowerer<'_, '_> {
             std::collections::BTreeMap::new()
         };
         for (ordinal, operation) in program.operations().iter().enumerate() {
-            self.operation = operation as *const _;
+            self.ordinal = ordinal;
             let bindings = boolean_calls.get(&ordinal).map_or(&[][..], Vec::as_slice);
             self.lower_recorded(operation, (source, ordinal), program, bindings)?;
         }
@@ -1448,13 +1455,8 @@ impl ProgramLowerer<'_, '_> {
                 _ => this.builder.ins().f64const(0.0),
             };
             let finite = this.builder.ins().fcmp(FloatCC::Equal, difference, zero);
-            super::native_fault::checked_finite(
-                this.module,
-                this.builder,
-                finite,
-                index,
-                this.operation,
-            )
+            let source = this.operation();
+            super::native_fault::checked_finite(this.module, this.builder, finite, index, source)
         })
     }
 
@@ -1480,18 +1482,27 @@ impl ProgramLowerer<'_, '_> {
         lhs: solve::SolveRegisterId,
         rhs: solve::SolveRegisterId,
     ) -> Result<(), CompileError> {
+        use solve::SolveBinaryOperator as Op;
+        // Only a scalar Integer result proved in its destination domain
+        // has an interval. Never reuse that fact for fused intermediates.
+        let bounded = self.intervals.register(destination).is_some();
         let destination = self.register(destination)?.clone();
         let lhs = self.register(lhs)?.clone();
         let rhs = self.register(rhs)?.clone();
         self.for_each_element(destination.value_type.scalar_count(), |this, index| {
-            let lhs_value = this.load_scalar(&lhs, index)?;
-            let rhs_value = this.load_scalar(&rhs, index)?;
-            let result = this.binary_element(
-                operator,
-                destination.value_type.element_type(),
-                lhs_value,
-                rhs_value,
-            )?;
+            let left = this.load_scalar(&lhs, index)?;
+            let right = this.load_scalar(&rhs, index)?;
+            let result = match operator {
+                Op::Add if bounded => this.builder.ins().iadd(left, right),
+                Op::Subtract if bounded => this.builder.ins().isub(left, right),
+                Op::Multiply if bounded => this.builder.ins().imul(left, right),
+                _ => this.binary_element(
+                    operator,
+                    destination.value_type.element_type(),
+                    left,
+                    right,
+                )?,
+            };
             this.store_scalar(&destination, index, result)
         })
     }
@@ -1810,7 +1821,7 @@ impl ProgramLowerer<'_, '_> {
     }
 }
 
-fn is_binary64(scalar: solve::SolveScalarType) -> bool {
+pub(crate) fn is_binary64(scalar: solve::SolveScalarType) -> bool {
     matches!(
         scalar,
         solve::SolveScalarType::Real {

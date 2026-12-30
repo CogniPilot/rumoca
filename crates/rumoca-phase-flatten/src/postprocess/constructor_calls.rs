@@ -165,7 +165,8 @@ impl ConstructorMarker<'_> {
                     else_branch,
                     ..
                 } => self.mark_conditional_when_equation(branches, else_branch),
-                flat::WhenEquation::FunctionCallOutputs { function, .. } => {
+                flat::WhenEquation::Invoke { function, .. }
+                | flat::WhenEquation::FunctionCallOutputs { function, .. } => {
                     self.mark_expr(function);
                 }
                 flat::WhenEquation::Terminate { message, .. } => self.mark_expr(message),

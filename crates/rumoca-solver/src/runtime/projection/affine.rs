@@ -23,7 +23,7 @@ pub(super) fn project_affine_block<M: ImplicitProjectionModel>(
     // The solve runs in `y` itself, which it changes only in the block
     // unknowns; they are restored when the block does not settle.
     let structure = model.algebraic_projection_block_structure(block_index);
-    let cache = structure.and_then(|_| model.affine_jacobian_cache(block_index));
+    let cache = structure.and_then(|_| model.algebraic_newton_cache(block_index));
     // No borrow of the cache crosses a call into the model.
     let mut work = cache
         .and_then(|cache| cache.borrow_mut().take_affine_workspace())
@@ -390,7 +390,7 @@ impl AffineLinearization {
         } = point;
         let storage = held.as_mut().and_then(|held| held.spare.take());
         let (jacobian, by_rows) =
-            affine_block_jacobian(model, candidate, (p, t), block, structure, storage)?;
+            algebraic_block_jacobian(model, (candidate, p, t), block, structure, storage)?;
         let pattern = structure.map(solve::ColoredJacobianStructure::pattern);
         // A reuse refills its uncertified rows from reverse gradients, which
         // stands for the formation only when the formation also filled them
@@ -534,33 +534,6 @@ impl AffineLinearization {
     }
 }
 
-/// The block Jacobian at `candidate`, refilled into `storage`, the compact
-/// matrix the previous solve of this block retained, when it is stored in the
-/// block's structural pattern, so a projection allocates nothing proportional
-/// to the block; and whether every row was filled from its reverse gradient.
-fn affine_block_jacobian<M: ImplicitProjectionModel>(
-    model: &M,
-    candidate: &[f64],
-    (p, t): (&[f64], f64),
-    block: &solve::AlgebraicProjectionBlock,
-    structure: Option<&solve::ColoredJacobianStructure>,
-    storage: Option<BlockJacobian>,
-) -> Result<(BlockJacobian, bool), RuntimeSolveError> {
-    let storage = super::initial::projection_storage(
-        block.rows.len(),
-        block.y_indices.len(),
-        structure,
-        storage,
-    );
-    super::initial::algebraic_block_jacobian_by_rows_in(
-        model,
-        (candidate, p, t),
-        (&block.rows, &block.y_indices),
-        structure,
-        storage,
-    )
-}
-
 struct AffineBlockSystem<'a, M> {
     model: &'a M,
     parameters: &'a [f64],
@@ -662,18 +635,18 @@ impl<M: ImplicitProjectionModel> AffineBlockSystem<'_, M> {
             self.used_torn.set(true);
             return true;
         }
-        let Some(full) = self
+        if self
             .model
-            .solve_algebraic_newton_delta(self.block_index, system)
-            .filter(|v| finite(v))
-        else {
+            .solve_algebraic_newton_delta(self.block_index, system, delta)
+            .is_none()
+            || !finite(delta)
+        {
             super::note_block_fallback(
                 self.model.projection_site(self.block_index),
                 ProjectionFallback::JacobianDeclined,
             );
             return false;
-        };
-        *delta = full;
+        }
         true
     }
 

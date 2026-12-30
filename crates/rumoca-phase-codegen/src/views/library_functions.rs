@@ -210,6 +210,7 @@ struct Procedure {
     index: usize,
     export: Option<String>,
     workspace: Option<String>,
+    inline: rumoca_core::InlineAnnotation,
     /// Only Real and Boolean scalar operations, including every reachable helper.
     /// This excludes checked indexing, integer operations and storage allocation.
     scalar_only: bool,
@@ -255,6 +256,7 @@ impl<'a, 'm> Scope<'a, 'm> {
             index: 0,
             export: None,
             workspace: None,
+            inline: function.inline,
             scalar_only: scope.scalar_only
                 && scope
                     .slots

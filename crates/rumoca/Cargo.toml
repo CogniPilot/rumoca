@@ -203,6 +203,8 @@ name = "suite_galec_fmu"
 path = "tests/suite_galec_fmu/main.rs"
 
 [dev-dependencies]
+# Decode retained output buffers in the simulation tests without the CLI.
+rumoca-mat = { workspace = true }
 # In-process engine for the native step example.
 wasmi = { version = "0.46", default-features = false, features = ["std"] }
 # Function-to-owner map of the emitted module.

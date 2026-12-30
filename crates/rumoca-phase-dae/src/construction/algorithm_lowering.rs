@@ -688,8 +688,8 @@ fn lower_algorithm_call_statement<'dae>(
     context: AlgorithmStatementContext<'_, '_, 'dae>,
     call: AlgorithmFunctionCall<'_>,
 ) -> Result<Vec<(VarName, dae::ExprId<'dae>)>, dae::DaeConstructionError> {
-    if matches!(call.plan, ModelEventFunctionCallPlan::TerminalPrint) {
-        lower_algorithm_print(construction, owner, context, &call)?;
+    if let ModelEventFunctionCallPlan::Message(action) = call.plan {
+        lower_algorithm_message(construction, owner, context, &call, *action)?;
         return Ok(Vec::new());
     }
     lower_algorithm_function_call(
@@ -1448,17 +1448,18 @@ fn lower_algorithm_when_block<'dae>(
     Ok(())
 }
 
-/// Lower one terminal print (MLS 3.7 §12.9) to the event action that reports
-/// its message each time its `when` activation is active. An impure call is
-/// legal only inside a `when` statement of a model algorithm (MLS §12.3).
-fn lower_algorithm_print<'dae>(
+/// A terminal print is an impure function call (MLS §12.3). A termination
+/// statement (MLS §11.2.8) uses the same message and activation machinery.
+fn lower_algorithm_message<'dae>(
     construction: &mut dae::DaeConstruction<'dae>,
     owner: AlgorithmOwner<'dae>,
     context: AlgorithmStatementContext<'_, '_, 'dae>,
     call: &AlgorithmFunctionCall<'_>,
+    action: analysis::AlgorithmMessage,
 ) -> Result<(), dae::DaeConstructionError> {
+    use analysis::AlgorithmMessage;
     let activation = owner.activation();
-    if activation.always {
+    if activation.always && matches!(action, AlgorithmMessage::TerminalPrint) {
         return Err(dae::DaeConstructionError::IllegalImpureCallContext {
             name: call.component.var_name().clone(),
             span: call.span,
@@ -1475,13 +1476,19 @@ fn lower_algorithm_print<'dae>(
     // statement under the activation's fixed pre values (MLS §11.1.2).
     let message = algorithm::lower_algorithm_expression(construction, context, message)?;
     let provenance = dae::DaeProvenance::source(call.span)?;
-    construction.events(|events| {
-        events.print(
+    construction.events(|events| match action {
+        AlgorithmMessage::TerminalPrint => events.print(
             activation.trigger,
             activation.condition,
             message,
             provenance,
-        )
+        ),
+        AlgorithmMessage::Terminate => events.terminate(
+            activation.trigger,
+            activation.condition,
+            message,
+            provenance,
+        ),
     })?;
     Ok(())
 }

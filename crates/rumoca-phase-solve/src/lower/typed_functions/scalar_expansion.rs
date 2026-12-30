@@ -52,9 +52,9 @@ pub(crate) fn holds_assertion_or_loop<'dae>(
 
 fn statements_hold_assertion_or_loop(statements: dae::FunctionStatements<'_>) -> bool {
     statements.into_iter().any(|statement| match statement {
-        dae::FunctionStatementView::Assertion { .. } | dae::FunctionStatementView::For { .. } => {
-            true
-        }
+        dae::FunctionStatementView::Procedure { .. }
+        | dae::FunctionStatementView::Assertion { .. }
+        | dae::FunctionStatementView::For { .. } => true,
         dae::FunctionStatementView::Conditional { conditional } => conditional
             .branches()
             .chain(std::iter::once(conditional.fallback()))
@@ -98,11 +98,11 @@ fn every_body<'dae>(
         if !accepts(body) {
             return Ok(false);
         }
-        pending.extend(
-            function_calls(view, next)?
-                .into_iter()
-                .map(|(_, callee)| callee),
-        );
+        match function_calls(view, next) {
+            Ok(calls) => pending.extend(calls.into_iter().map(|(_, callee)| callee)),
+            Err(super::CallLoweringError::Construction(error)) => return Err(error),
+            Err(_) => return Ok(false),
+        }
     }
     Ok(true)
 }
@@ -118,7 +118,8 @@ fn carries_owner_only_construct<'dae>(
         dae::FunctionStatementView::Assignment { .. }
         | dae::FunctionStatementView::AssignmentGroup { .. }
         | dae::FunctionStatementView::Assertion { .. } => false,
-        dae::FunctionStatementView::RequireAssigned { .. }
+        dae::FunctionStatementView::Procedure { .. }
+        | dae::FunctionStatementView::RequireAssigned { .. }
         | dae::FunctionStatementView::CarryAssigned { .. } => true,
         dae::FunctionStatementView::Conditional { conditional } => {
             in_loop || !is_pure_conditional(view, conditional)

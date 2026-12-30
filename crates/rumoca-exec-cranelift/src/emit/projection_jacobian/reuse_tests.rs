@@ -454,7 +454,7 @@ fn projection_table_fault_reaches_native_batch_and_preserves_outputs() {
     let prepared = compiled.prepare_projection(&application(&source)).unwrap();
     let tables = [ExternalTableData {
         id: 42,
-        data: vec![vec![0.0, 10.0], vec![2.0, 14.0]],
+        data: vec![vec![0.0, 10.0], vec![2.0, 14.0]].into(),
         columns: vec![2],
         smoothness: 1,
         extrapolation: 1,

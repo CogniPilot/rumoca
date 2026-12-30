@@ -144,6 +144,12 @@ impl<'dae, 'facts> MaterializedSources<'dae, 'facts> {
         &mut self,
         expression: u32,
     ) -> bool {
+        if let Some(id) = self.view.expression_id(expression as usize)
+            && let Some(node) = self.view.expression(id)
+            && MaterializedAnchors::direct_value(&node.operation(), |_| {})
+        {
+            return true;
+        }
         self.value_anchors(expression).is_some()
     }
 }

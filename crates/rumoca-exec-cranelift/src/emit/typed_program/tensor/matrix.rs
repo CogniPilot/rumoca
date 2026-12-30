@@ -1,6 +1,6 @@
 //! Final native emission for the checked aggregate matrix product.
 
-use super::super::ValueLocation;
+use super::super::{ValueLocation, is_binary64};
 use super::{CompileError, ProgramLowerer, scalar_cranelift_type, zero_scalar};
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{InstBuilder, Value, types};
@@ -392,16 +392,6 @@ impl ProgramLowerer<'_, '_> {
         };
         (lhs, rhs)
     }
-}
-
-fn is_binary64(scalar: solve::SolveScalarType) -> bool {
-    matches!(
-        scalar,
-        solve::SolveScalarType::Real {
-            format: solve::SolveRealFormat::Binary64,
-            ..
-        }
-    )
 }
 
 fn matrix_extents(lhs: &[u32], rhs: &[u32]) -> Result<(usize, usize, usize), CompileError> {

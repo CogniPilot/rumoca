@@ -87,6 +87,7 @@ impl WhenBranch {
 /// - Reinit statements: `reinit(x, expr)`
 /// - Assert statements: `assert(condition, message[, level])`
 /// - Terminate statements: `terminate(message)`
+/// - Calls with or without output variables
 /// - Conditional branches: `if cond then ... elseif ... else ... end if`
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum WhenEquation {
@@ -146,6 +147,13 @@ pub enum WhenEquation {
         /// Output variables being assigned (in order)
         outputs: Vec<VarName>,
         /// The function being called
+        function: Expression,
+        span: Span,
+        origin: String,
+    },
+    /// An empty call equation (MLS §12.4.7). Each occurrence owns its
+    /// activation, even if two occurrences have the same arguments.
+    Invoke {
         function: Expression,
         span: Span,
         origin: String,
@@ -247,7 +255,7 @@ impl WhenEquation {
             Self::Assert { span, .. } => *span,
             Self::Terminate { span, .. } => *span,
             Self::Conditional { span, .. } => *span,
-            Self::FunctionCallOutputs { span, .. } => *span,
+            Self::Invoke { span, .. } | Self::FunctionCallOutputs { span, .. } => *span,
         }
     }
 
@@ -259,7 +267,7 @@ impl WhenEquation {
             Self::Assert { origin, .. } => origin,
             Self::Terminate { origin, .. } => origin,
             Self::Conditional { origin, .. } => origin,
-            Self::FunctionCallOutputs { origin, .. } => origin,
+            Self::Invoke { origin, .. } | Self::FunctionCallOutputs { origin, .. } => origin,
         }
     }
 }

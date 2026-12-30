@@ -317,18 +317,26 @@ fn lower_function_call_statement(
             span,
         });
     }
+    let args = if outputs.is_empty()
+        && context
+            .predefined_intrinsics
+            .is_termination(comp.target_def_id())
+    {
+        let message = crate::equations::decode_terminate_arguments(args, span)?;
+        vec![expression_from_ast_with_context(message, context)?]
+    } else {
+        // MLS §12.4.1 binds named arguments in the caller's frame just as
+        // for expression calls. Preserve the markers until that binding.
+        args.iter()
+            .map(|arg| convert_call_arg_with_context(arg, context))
+            .collect::<LowerResult<Vec<_>>>()?
+    };
     Ok(rumoca_core::Statement::FunctionCall {
         // MLS §12.4.3: the statement form names its callee exactly as the
         // expression form `f(x)` does, including the qualified name recorded
         // for a callee reached through an import or an inherited member.
         comp: reference_from_ast_component_ref(comp, context)?,
-        // MLS §12.4.1 binds a named argument by the input it names; the
-        // statement form `(o1, o2) := f(x = e)` binds exactly like the
-        // expression form, so both carry the same named-argument markers.
-        args: args
-            .iter()
-            .map(|arg| convert_call_arg_with_context(arg, context))
-            .collect::<LowerResult<Vec<_>>>()?,
+        args,
         outputs: outputs
             .iter()
             .map(|output| output_component_reference_from_ast(output, context))

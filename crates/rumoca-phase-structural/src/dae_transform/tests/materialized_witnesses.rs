@@ -289,6 +289,44 @@ fn shared_zero_tests_follow_a_product_chain_once_and_resume_from_the_changed_lin
 }
 
 #[test]
+fn loop_closure_does_not_prove_first_order_algebraic_lifts() {
+    let (model, _) = product_chain(10);
+    let source = SourceStructuralAnalysis::of(&model);
+    assert!(source.is_singular());
+    let _ = source.reduction();
+    let before = constraints::witness_proofs();
+    assert!(!source.holds_redundant_loop_closure());
+    assert_eq!(constraints::witness_proofs(), before);
+}
+
+#[test]
+fn reduction_skips_lift_proofs_outside_the_overdetermined_block() {
+    let (model, _) = product_chain(10);
+    let source = ReductionSource::new(&model);
+    let before = constraints::witness_proofs();
+    let candidates = holonomic_candidates(&source, &BTreeSet::new(), &mut |_| {}, None).unwrap();
+    assert!(candidates.is_empty());
+    assert_eq!(constraints::witness_proofs(), before);
+}
+
+#[test]
+fn eligible_lifts_keep_their_full_dependency_chains() {
+    let (model, _) = product_chain(10);
+    let source = ReductionSource::new(&model);
+    source.inspect(|view, facts| {
+        let all = constraints::index_reduction_constraints(view, facts);
+        let last = all.last().unwrap();
+        let selected = last.lifted_algebraic.unwrap();
+        let candidates = constraints::index_reduction_candidates(view, facts, |v| v == selected);
+        let [only] = candidates.as_slice() else {
+            panic!("the last lift must still see every preceding definition");
+        };
+        assert!(only.owner_key() == last.owner_key());
+        assert_eq!(only.proof.anchored_states, last.proof.anchored_states);
+    });
+}
+
+#[test]
 fn index_reduction_shares_value_proofs_across_lifted_definitions() {
     const LENGTH: usize = 10;
     let (model, _) = product_chain(LENGTH);

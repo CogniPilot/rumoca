@@ -65,6 +65,11 @@ pub(super) fn collapse_equations(
                 equation.span,
             ));
         };
+        // Resolving a reference without changing the extent must not turn
+        // a whole assignment into a new family of repeated expressions.
+        if owner.is_none() && count == equation.scalar_count {
+            continue;
+        }
         equation.scalar_count = count;
         let family = crate::equations::array_family::structured_array_equation_family(
             row,

@@ -235,16 +235,7 @@ impl SolveStopSchedule {
                 .iter()
                 .zip(&other.events)
                 .all(|(left, right)| left.bit_eq(right))
-            && self.periodic_schedules.len() == other.periodic_schedules.len()
-            && self
-                .periodic_schedules
-                .iter()
-                .zip(&other.periodic_schedules)
-                .all(|(left, right)| {
-                    left.period_seconds().to_bits() == right.period_seconds().to_bits()
-                        && left.phase_seconds().to_bits() == right.phase_seconds().to_bits()
-                        && left.anchor() == right.anchor()
-                })
+            && self.periodic_schedules == other.periodic_schedules
     }
 }
 

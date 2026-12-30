@@ -142,7 +142,8 @@ fn individually_promising_demotions_must_also_gain_both_matches_together() {
             assert_eq!(screen.residue_bound(view, facts, candidate), Some(2));
         }
     });
-    assert!(equal_states::reduce(&model, &first, &mut ()).is_none());
+    let analysis = SourceStructuralAnalysis::from_round(&model, first);
+    assert!(equal_states::reduce(&analysis, &mut ()).is_none());
     let (_, report) = inspect_prepare_for_solve(&model);
     assert!(
         !report

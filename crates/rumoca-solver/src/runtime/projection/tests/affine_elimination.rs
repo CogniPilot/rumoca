@@ -199,9 +199,10 @@ impl ImplicitProjectionModel for CyclicAffine {
         &self,
         _: usize,
         system: ScaledNewtonSystem<'_>,
-    ) -> Option<Vec<f64>> {
+        out: &mut Vec<f64>,
+    ) -> Option<()> {
         self.full_solves.set(self.full_solves.get() + 1);
-        scaled_newton_delta(system)
+        system.solve_into(None, out)
     }
 
     fn solve_affine_torn_delta(

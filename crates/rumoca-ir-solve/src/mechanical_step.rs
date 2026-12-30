@@ -154,7 +154,7 @@ fn require_identity_kinematics(
     count: usize,
 ) -> Result<(), MechanicalStepError> {
     if matches!(node, ComputeNode::Map { .. }) {
-        return crate::cartesian_pairs::identity_map_reads(node, count)
+        return crate::cartesian_pairs::identity_map_reads(node, count, count)
             .map(|_| ())
             .ok_or_else(|| refused("Map has work not covered by the direct update"));
     }

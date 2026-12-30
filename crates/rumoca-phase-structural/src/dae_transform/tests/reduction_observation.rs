@@ -488,7 +488,7 @@ fn the_overdetermined_part_follows_alternating_paths_and_refuses_a_non_maximum_m
     let rows = rows.finish();
     let maximum = [Some(0), None, Some(1)];
     assert_eq!(
-        demotion_screen::overdetermined_part(2, &rows, &maximum),
+        demotion_screen::overdetermined_part(&rows, &maximum, &[Some(0), Some(2)]),
         Some(demotion_screen::OverdeterminedPart {
             rows: vec![true, true, false],
             columns: vec![true, false],
@@ -497,7 +497,7 @@ fn the_overdetermined_part_follows_alternating_paths_and_refuses_a_non_maximum_m
     );
     let not_maximum = [Some(0), None, None];
     assert_eq!(
-        demotion_screen::overdetermined_part(2, &rows, &not_maximum),
+        demotion_screen::overdetermined_part(&rows, &not_maximum, &[Some(0), None]),
         None,
         "r2 reaches the unmatched c1: an augmenting path",
     );

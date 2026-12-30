@@ -527,7 +527,8 @@ fn substitute_known_constants_when_equation(
                 }
             }
         }
-        flat::WhenEquation::FunctionCallOutputs { function, .. } => {
+        flat::WhenEquation::Invoke { function, .. }
+        | flat::WhenEquation::FunctionCallOutputs { function, .. } => {
             *function =
                 substitute_known_constants_expr(function.clone(), ctx, live_vars, locals, "")?;
         }

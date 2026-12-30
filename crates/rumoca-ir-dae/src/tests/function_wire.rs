@@ -401,6 +401,164 @@ fn function_operations_are_canonical_and_replay_in_owner_order() {
 }
 
 #[test]
+fn nullary_procedure_requires_a_completed_resultless_callee_even_on_replay() {
+    let source = TestSource::new(
+        "function value output Real y; algorithm y := 1; end value;
+         impure function tick algorithm end tick;
+         impure function notify algorithm tick(); end notify;
+         when true then tick(); end when;",
+    );
+    let value_at = source.source("function value", 0);
+    let output_at = source.source("output Real y", 0);
+    let assignment_at = source.source("y := 1", 0);
+    let one_at = source.source("1", 0);
+    let tick_at = source.source("function tick", 0);
+    let notify_at = source.source("function notify", 0);
+    let call = source.source("tick()", 0);
+    let activation = source.source("true", 0);
+    let action = source.source("tick()", 1);
+    let dae = Dae::construct(source.map, |dae| {
+        let real =
+            dae.types(|types| types.derived(ValueType::scalar(ScalarType::Real), value_at))?;
+        let (value, ()) = dae.function(
+            FunctionSignature::new(VarName::new("value"), [], [real], value_at),
+            |dae, reservation| {
+                let output =
+                    dae.functions(|f| f.output(&reservation, VarName::new("y"), 0, output_at))?;
+                let mut body = dae.functions(|f| f.begin(reservation, value_at))?;
+                let one = dae.expressions(|e| e.at(one_at).literal(DaeLiteral::Real(1.0)))?;
+                dae.functions(|f| f.assign(&mut body, output, one, assignment_at))?;
+                dae.functions(|f| f.define(body, value_at))
+            },
+        )?;
+        let (tick, ()) = dae.function(
+            FunctionSignature::new(VarName::new("tick"), [], [], tick_at),
+            |dae, reservation| {
+                let body = dae.functions(|f| f.begin(reservation, tick_at))?;
+                dae.functions(|f| f.define(body, tick_at))
+            },
+        )?;
+        dae.function(
+            FunctionSignature::new(VarName::new("notify"), [], [], notify_at),
+            |dae, reservation| {
+                let current = reservation.function();
+                let body = dae.functions(|f| f.begin(reservation, notify_at))?;
+                dae.functions(|f| {
+                    assert_eq!(
+                        f.procedure(&body, value, &[], call),
+                        Err(DaeConstructionError::InvalidArity {
+                            expected: 0,
+                            found: 1,
+                            span: call.span(),
+                        }),
+                    );
+                    assert!(matches!(
+                        f.procedure(&body, current, &[], call),
+                        Err(DaeConstructionError::InvalidFunctionDependency { .. })
+                    ));
+                    f.procedure(&body, tick, &[], call)?;
+                    f.define(body, notify_at)
+                })
+            },
+        )?;
+        let enabled = dae.expressions(|e| e.at(activation).literal(DaeLiteral::Boolean(true)))?;
+        let trigger = dae.conditions(|c| {
+            let id = c.reserve(activation)?;
+            c.define(id, ConditionInput::Discrete(enabled), activation)?;
+            Ok(id)
+        })?;
+        dae.events(|e| e.procedure(trigger, trigger, tick, &[], action))?;
+        Ok(())
+    })
+    .unwrap();
+    let binary = bincode::serialize(&dae).unwrap();
+    let rebuilt: Dae = bincode::deserialize(&binary).unwrap();
+    assert_eq!(bincode::serialize(&rebuilt).unwrap(), binary);
+    let mut wire = serde_json::to_value(&rebuilt).unwrap();
+    let body = &wire["storage"]["functions"][2]["statements"];
+    assert_eq!(body.as_array().unwrap().len(), 1);
+    assert_eq!(body[0]["procedure"]["function"], 1);
+    let mut value_action = wire.clone();
+    value_action["storage"]["event_actions"][0]["kind"]["procedure"]["function"] = 0.into();
+    assert!(serde_json::from_value::<Dae>(value_action).is_err());
+    for invalid in [0, 2, u32::MAX] {
+        wire["storage"]["functions"][2]["statements"][0]["procedure"]["function"] = invalid.into();
+        assert!(serde_json::from_value::<Dae>(wire.clone()).is_err());
+    }
+}
+
+#[test]
+fn a_procedure_event_checks_the_signature_and_activation_on_replay() {
+    let source = TestSource::new(
+        "impure function mark input Real x; algorithm end mark;
+         when true then mark(1.0); end when;",
+    );
+    let declaration = source.source("function mark", 0);
+    let input = source.source("input Real x", 0);
+    let trigger_at = source.source("true", 0);
+    let call = source.source("mark(1.0)", 0);
+    let value_at = source.source("1.0", 0);
+    let dae = Dae::construct(source.map, |dae| {
+        let real = dae.types(|types| types.derived(ValueType::scalar(ScalarType::Real), input))?;
+        let (mark, ()) = dae.function(
+            FunctionSignature::new(VarName::new("mark"), [real], [], declaration),
+            |dae, reservation| {
+                dae.functions(|f| f.parameter(&reservation, VarName::new("x"), 0, input))?;
+                let body = dae.functions(|f| f.begin(reservation, declaration))?;
+                dae.functions(|f| f.define(body, declaration))
+            },
+        )?;
+        let (enabled, number) = dae.expressions(|e| {
+            Ok((
+                e.at(trigger_at).literal(DaeLiteral::Boolean(true))?,
+                e.at(value_at).literal(DaeLiteral::Real(1.0))?,
+            ))
+        })?;
+        let (trigger, always) = dae.conditions(|c| {
+            let trigger = c.reserve(trigger_at)?;
+            let always = c.reserve(call)?;
+            c.define(trigger, ConditionInput::Discrete(enabled), trigger_at)?;
+            c.define(always, ConditionInput::Always, call)?;
+            Ok((trigger, always))
+        })?;
+        dae.events(|events| {
+            assert!(matches!(
+                events.procedure(always, trigger, mark, &[number], call),
+                Err(DaeConstructionError::InvalidEventInvocation { .. })
+            ));
+            assert!(matches!(
+                events.procedure(trigger, trigger, mark, &[enabled], call),
+                Err(DaeConstructionError::ShapeMismatch { .. })
+            ));
+            events.procedure(trigger, trigger, mark, &[number], call)?;
+            Ok(())
+        })
+    })
+    .unwrap();
+    let encoded = bincode::serialize(&dae).unwrap();
+    let decoded: Dae = bincode::deserialize(&encoded).unwrap();
+    assert_eq!(bincode::serialize(&decoded).unwrap(), encoded);
+    let wire = serde_json::to_value(&decoded).unwrap();
+    let action = &wire["storage"]["event_actions"][0];
+    assert_eq!(
+        action["kind"]["procedure"]["arguments"],
+        serde_json::json!([1])
+    );
+    for (path, invalid) in [
+        ("/trigger", serde_json::json!(1)),
+        ("/kind/procedure/arguments", serde_json::json!([0])),
+        ("/kind/procedure/arguments", serde_json::json!([])),
+        ("/kind/procedure/function", serde_json::json!(1)),
+    ] {
+        let mut altered = wire.clone();
+        *altered["storage"]["event_actions"][0]
+            .pointer_mut(path)
+            .unwrap() = invalid;
+        assert!(serde_json::from_value::<Dae>(altered).is_err(), "{path}");
+    }
+}
+
+#[test]
 fn wire_replay_rejects_future_and_stale_function_reads() {
     let future = function_read_fixture(false);
     let mut future_wire: serde_json::Value = serde_json::to_value(&future).unwrap();

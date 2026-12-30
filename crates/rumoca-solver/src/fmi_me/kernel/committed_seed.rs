@@ -15,13 +15,12 @@
 
 use super::*;
 
-/// The seed and the accepted point waiting to become the next seed.
-#[derive(Clone, Debug, Default)]
+/// Only importer-driven continuous mode owns a committed seed. The
+/// integrator's warm start is already part of the component snapshot.
+#[derive(Clone, Debug)]
 pub(super) struct CommittedSeed {
-    active: bool,
     commit: Vec<f64>,
-    pending: Option<SeedPoint>,
-    resolved: Option<ResolvedPoint>,
+    point: AcceptedPoint,
 }
 
 #[derive(Clone, Debug)]
@@ -31,9 +30,13 @@ struct SeedPoint {
 }
 
 #[derive(Clone, Debug)]
-struct ResolvedPoint {
-    point: SeedPoint,
-    derivative: Vec<f64>,
+enum AcceptedPoint {
+    EventExit,
+    Pending(SeedPoint),
+    Resolved {
+        point: SeedPoint,
+        derivative: Vec<f64>,
+    },
 }
 
 impl SeedPoint {
@@ -46,7 +49,7 @@ impl SolveMeKernel {
     /// Event exit: the settled coordinate becomes the continuous-time seed.
     pub(super) fn commit_seed(&mut self) {
         // The Solve IR rule decides where continuous refreshes start.
-        let seeded = match self
+        *self.committed_seed.get_mut() = match self
             .runtime
             .model()
             .problem
@@ -54,23 +57,21 @@ impl SolveMeKernel {
             .refresh_owners
             .seed_rule(self.refresh_executor)
         {
-            rumoca_ir_solve::RefreshSeedRule::CommittedAcceptedPoint => true,
-            rumoca_ir_solve::RefreshSeedRule::IntegratorWarmStart => false,
+            rumoca_ir_solve::RefreshSeedRule::CommittedAcceptedPoint => Some(CommittedSeed {
+                commit: self.solver_y_guess.borrow().clone(),
+                point: AcceptedPoint::EventExit,
+            }),
+            rumoca_ir_solve::RefreshSeedRule::IntegratorWarmStart => None,
         };
-        let seed = self.committed_seed.get_mut();
-        seed.active = seeded;
-        seed.commit.clone_from(&self.solver_y_guess.borrow());
-        seed.pending = None;
-        seed.resolved = None;
     }
 
     pub(super) fn seed_active(&self) -> bool {
-        self.committed_seed.borrow().active
+        self.committed_seed.borrow().is_some()
     }
 
     /// Event Mode keeps its own iteration's warm start.
     pub(super) fn suspend_seed(&mut self) {
-        self.committed_seed.get_mut().active = false;
+        *self.committed_seed.get_mut() = None;
     }
 
     /// A completed integrator step marks the accepted point whose derivative
@@ -78,39 +79,37 @@ impl SolveMeKernel {
     /// are not answers under the next one.
     pub(super) fn mark_seed(&mut self) {
         let time = self.continuous_eval_time();
-        let seed = self.committed_seed.get_mut();
-        if !seed.active {
+        let Some(seed) = self.committed_seed.get_mut() else {
             return;
-        }
-        seed.pending = Some(SeedPoint {
+        };
+        seed.point = AcceptedPoint::Pending(SeedPoint {
             time,
             states: self.states.clone(),
         });
-        seed.resolved = None;
         self.clear_runtime_caches();
     }
 
     /// Run the pending accepted-point refresh from the current seed.
     pub(super) fn resolve_seed(&self) -> Result<(), MeError> {
-        let pending = {
+        let (pending, mut guess) = {
             let seed = self.committed_seed.borrow();
-            if !seed.active {
+            let Some(CommittedSeed {
+                commit,
+                point: AcceptedPoint::Pending(point),
+            }) = seed.as_ref()
+            else {
                 return Ok(());
-            }
-            match &seed.pending {
-                Some(point) => point.clone(),
-                None => return Ok(()),
-            }
+            };
+            (point.clone(), commit.clone())
         };
-        let mut guess = self.committed_seed.borrow().commit.clone();
         let derivative = self.derivative_refresh(&mut guess, pending.time, &pending.states)?;
         self.clear_runtime_caches();
-        let mut seed = self.committed_seed.borrow_mut();
-        seed.commit = guess;
-        seed.pending = None;
-        seed.resolved = Some(ResolvedPoint {
-            point: pending,
-            derivative,
+        *self.committed_seed.borrow_mut() = Some(CommittedSeed {
+            commit: guess,
+            point: AcceptedPoint::Resolved {
+                point: pending,
+                derivative,
+            },
         });
         Ok(())
     }
@@ -121,15 +120,16 @@ impl SolveMeKernel {
     pub(super) fn load_seed(&self, time: f64) -> Result<Option<Vec<f64>>, MeError> {
         self.resolve_seed()?;
         let seed = self.committed_seed.borrow();
-        if !seed.active {
+        let Some(seed) = seed.as_ref() else {
             return Ok(None);
-        }
+        };
         self.solver_y_guess.borrow_mut().clone_from(&seed.commit);
-        Ok(seed
-            .resolved
-            .as_ref()
-            .filter(|resolved| resolved.point.matches(time, &self.states))
-            .map(|resolved| resolved.derivative.clone()))
+        Ok(match &seed.point {
+            AcceptedPoint::Resolved { point, derivative } if point.matches(time, &self.states) => {
+                Some(derivative.clone())
+            }
+            _ => None,
+        })
     }
 }
 

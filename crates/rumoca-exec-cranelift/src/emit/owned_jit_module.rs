@@ -4,7 +4,7 @@ use cranelift_codegen::ir;
 use cranelift_jit::JITModule;
 use cranelift_module::{FuncId, Module};
 
-use super::register_allocation::QueuedFunctions;
+use super::register_allocation::{FunctionKind, QueuedFunctions};
 use super::{CompileError, define_queued_functions};
 
 /// Sole owner of one Cranelift executable-memory arena.
@@ -23,6 +23,11 @@ pub(super) struct OwnedJitModule {
 }
 
 impl OwnedJitModule {
+    #[cfg(test)]
+    pub(super) fn queued_body(&self, id: FuncId) -> &ir::Function {
+        self.queued.body(id)
+    }
+
     pub(super) fn new(module: JITModule) -> Self {
         Self {
             module: Some(module),
@@ -38,8 +43,17 @@ impl OwnedJitModule {
         function: FuncId,
         context: &mut cranelift_codegen::Context,
     ) -> Result<(), CompileError> {
+        self.queue(function, context, FunctionKind::Kernel)
+    }
+
+    pub(super) fn queue(
+        &mut self,
+        function: FuncId,
+        context: &mut cranelift_codegen::Context,
+        kind: FunctionKind,
+    ) -> Result<(), CompileError> {
         let fresh = self.make_context();
-        if self.queued.push(function, context, fresh) {
+        if self.queued.push(function, context, fresh, kind) {
             define_queued_functions(self)?;
         }
         Ok(())

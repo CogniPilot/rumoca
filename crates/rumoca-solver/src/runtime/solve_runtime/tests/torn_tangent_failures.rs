@@ -348,6 +348,34 @@ fn tearing(model: &solve::SolveModel) -> &solve::BlockTearing {
         .unwrap()
 }
 
+fn column(
+    runtime: &SolveRuntime,
+    model: &solve::SolveModel,
+    y: &[f64],
+    residual: &mut [f64],
+    recovered: Option<&mut [f64]>,
+) -> Result<(), RuntimeSolveError> {
+    let answer = runtime.scalar_execution().unwrap().torn_tangent_jacobian(
+        0,
+        tearing(model),
+        (y, &[], 0.0),
+        solve_eval::TornTangentMut {
+            residual,
+            recovered,
+        },
+    )?;
+    assert!(matches!(answer, KernelAnswer::TornJacobian));
+    Ok(())
+}
+
+fn identity_column(runtime: &SolveRuntime, model: &solve::SolveModel, y: &[f64]) {
+    let mut residual = [f64::NAN];
+    let mut recovered = [f64::NAN];
+    column(runtime, model, y, &mut residual, Some(&mut recovered)).unwrap();
+    assert_eq!(residual, [1.0]);
+    assert_eq!(recovered, [0.0]);
+}
+
 #[test]
 fn torn_native_source_fault_preserves_error_without_reference_retry_or_input_mutation() {
     check_native_fault(Failure::Source);
@@ -366,12 +394,7 @@ fn check_native_fault(failure: Failure) {
     assert_eq!(backend.native_calls.get(), 0);
     assert_eq!(backend.source.calls.get(), 0);
     let y = [1.0, 2.0];
-    let p = [];
-    let result =
-        runtime
-            .scalar_execution()
-            .unwrap()
-            .torn_tangent_jacobian(0, tearing(&model), &y, &p, 0.0);
+    let result = column(&runtime, &model, &y, &mut [f64::NAN], Some(&mut [f64::NAN]));
     assert_eq!(y, [1.0, 2.0]);
     let correct_fault = match (failure, &result) {
         (
@@ -398,15 +421,7 @@ fn check_native_fault(failure: Failure) {
         "admitted native errors cannot execute retained source"
     );
     backend.fail.set(Failure::None);
-    let recovered = runtime
-        .scalar_execution()
-        .unwrap()
-        .torn_tangent_jacobian(0, tearing(&model), &y, &p, 0.0)
-        .unwrap()
-        .unwrap()
-        .unwrap();
-    assert_eq!(recovered.residual, [1.0]);
-    assert_eq!(recovered.recovered, [0.0]);
+    identity_column(&runtime, &model, &y);
     assert_eq!(
         backend.source.calls.get(),
         0,
@@ -418,15 +433,7 @@ fn check_native_fault(failure: Failure) {
 fn torn_explicit_reference_control_evaluates_the_same_source() {
     let model = model();
     let runtime = SolveRuntime::new_fixture(&model).unwrap();
-    let jacobian = runtime
-        .scalar_execution()
-        .unwrap()
-        .torn_tangent_jacobian(0, tearing(&model), &[1.0, 2.0], &[], 0.0)
-        .unwrap()
-        .unwrap()
-        .unwrap();
-    assert_eq!(jacobian.residual, [1.0]);
-    assert_eq!(jacobian.recovered, [0.0]);
+    identity_column(&runtime, &model, &[1.0, 2.0]);
     // Establish that the source-execution witness used by the failure tests
     // really observes this exact original call relation when it is executed.
     let probe = SourceProbe::default();
@@ -509,15 +516,7 @@ fn a_lone_tear_jacobian_is_read_from_one_issued_schedule_call() {
     });
     let runtime = SolveRuntime::new_fixture_with_backend(&model, backend.clone()).unwrap();
     for (point, y) in [[1.0, 2.0], [-3.0, 0.5]].iter().enumerate() {
-        let jacobian = runtime
-            .scalar_execution()
-            .unwrap()
-            .torn_tangent_jacobian(0, tearing(&model), y, &[], 0.0)
-            .unwrap()
-            .unwrap()
-            .unwrap();
-        assert_eq!(jacobian.residual, [1.0]);
-        assert_eq!(jacobian.recovered, [0.0]);
+        identity_column(&runtime, &model, y);
         assert_eq!(backend.schedule_calls.get(), point + 1);
     }
     assert_eq!(backend.native_calls.get(), 0);
@@ -640,16 +639,26 @@ fn a_reused_tear_jacobian_evaluator_matches_a_fresh_one_at_every_point() {
         let runtime = SolveRuntime::new_fixture_with_backend(&model, backend.clone()).unwrap();
         (runtime, backend)
     };
-    let jacobian = |runtime: &SolveRuntime, y: &[f64; 3]| {
-        runtime
-            .scalar_execution()
-            .unwrap()
-            .torn_tangent_jacobian(0, tearing(&model), y, &[], 0.0)
-            .unwrap()
-            .unwrap()
-            .unwrap()
-    };
     let (reused, backend) = runtime_over();
+    let mut residual = [f64::NAN];
+    let mut recovered = [f64::NAN];
+    for (rows, steps) in [(0, 1), (2, 1), (1, 0), (1, 2)] {
+        let mut outputs = [1.0; 2];
+        let mut steps_out = [2.0; 2];
+        assert!(
+            column(
+                &reused,
+                &model,
+                &[0.0; 3],
+                &mut outputs[..rows],
+                Some(&mut steps_out[..steps])
+            )
+            .is_err()
+        );
+        assert_eq!(outputs, [1.0; 2]);
+        assert_eq!(steps_out, [2.0; 2]);
+    }
+    assert_eq!(backend.schedule_calls.get(), 0);
     let points = [
         [1.0, 2.0, 3.0],
         [-3.0, 0.5, 2.0],
@@ -658,15 +667,28 @@ fn a_reused_tear_jacobian_evaluator_matches_a_fresh_one_at_every_point() {
     ];
     let mut seen = Vec::new();
     for (index, y) in points.iter().enumerate() {
-        let again = jacobian(&reused, y);
-        let fresh = jacobian(&runtime_over().0, y);
+        let mut expected = [f64::NAN];
+        let mut sensitivities = [f64::NAN];
+        column(
+            &runtime_over().0,
+            &model,
+            y,
+            &mut expected,
+            Some(&mut sensitivities),
+        )
+        .unwrap();
+        column(&reused, &model, y, &mut residual, Some(&mut recovered)).unwrap();
         assert_eq!(
-            (&again.residual, &again.recovered),
-            (&fresh.residual, &fresh.recovered),
+            residual.map(f64::to_bits),
+            expected.map(f64::to_bits),
             "point {y:?}"
         );
-        assert_eq!(backend.schedule_calls.get(), index + 1);
-        seen.push(again.residual);
+        assert_eq!(recovered.map(f64::to_bits), sensitivities.map(f64::to_bits));
+        residual.fill(f64::NAN);
+        column(&reused, &model, y, &mut residual, None).unwrap();
+        assert_eq!(residual.map(f64::to_bits), expected.map(f64::to_bits));
+        assert_eq!(backend.schedule_calls.get(), 2 * (index + 1));
+        seen.push(residual);
     }
     assert_ne!(
         seen[0], seen[1],

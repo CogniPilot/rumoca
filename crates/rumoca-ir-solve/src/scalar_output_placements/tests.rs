@@ -119,6 +119,88 @@ fn mixed_output_placements_preserve_explicit_order_duplicate_first_owner_and_sto
 }
 
 #[test]
+fn overlapping_and_segmented_ranges_keep_the_earliest_store_through_replay() {
+    use crate::ScalarOutputSegment as Segment;
+    let placements = vec![
+        ScalarProgramOutputPlacement::Segments(vec![
+            Segment::Range(8..11),
+            Segment::Explicit(vec![2, 15, 8]),
+            Segment::Range(13..15),
+        ]),
+        ScalarProgramOutputPlacement::Range(5..16),
+        ScalarProgramOutputPlacement::Range(0..18),
+        ScalarProgramOutputPlacement::Explicit(vec![usize::MAX - 1, 15, 18]),
+    ];
+    let programs = vec![program(8), program(11), program(18), program(3)];
+    let block =
+        ScalarProgramBlock::with_program_output_placements(programs, vec![span(); 4], placements)
+            .unwrap();
+    let mut expected = std::collections::BTreeMap::new();
+    for (owner, indices) in [
+        vec![8, 9, 10, 2, 15, 8, 13, 14],
+        (5..16).collect(),
+        (0..18).collect(),
+        vec![usize::MAX - 1, 15, 18],
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        for (position, slot) in indices.into_iter().enumerate() {
+            expected.entry(slot).or_insert((owner, position));
+        }
+    }
+    let wire = serde_json::to_vec(&block).unwrap();
+    let replay: ScalarProgramBlock = serde_json::from_slice(&wire).unwrap();
+    for source in [&block, &replay] {
+        for slot in (0..21).chain([usize::MAX - 2, usize::MAX - 1, usize::MAX]) {
+            assert_eq!(source.output_position(slot), expected.get(&slot).copied());
+        }
+        assert_unmaterialized(source);
+        assert_eq!(serde_json::to_vec(source).unwrap(), wire);
+    }
+}
+
+#[test]
+fn indexed_placements_cover_partial_overlaps_without_expanding_tensor_ranges() {
+    use super::first_owners::FirstOwners;
+    use ScalarProgramOutputPlacement::Range;
+    let width = usize::MAX / 8;
+    let index = FirstOwners::new(&[
+        Range(width..2 * width),
+        Range(0..3 * width),
+        Range(2 * width..4 * width),
+    ]);
+    assert_eq!(index.ordinal(0), Some(width));
+    assert_eq!(index.ordinal(width - 1), Some(2 * width - 1));
+    assert_eq!(index.ordinal(width), Some(0));
+    assert_eq!(index.ordinal(2 * width - 1), Some(width - 1));
+    assert_eq!(index.ordinal(2 * width), Some(3 * width));
+    assert_eq!(index.ordinal(3 * width), Some(5 * width));
+    assert_eq!(index.ordinal(4 * width), None);
+}
+
+#[test]
+fn range_index_matches_first_occurrence_for_small_interval_families() {
+    use super::first_owners::FirstOwners;
+    use ScalarProgramOutputPlacement::Range;
+    let spans = || (0..=5).flat_map(|start| (start..=5).map(move |end| start..end));
+    for a in spans() {
+        for b in spans() {
+            for c in spans() {
+                let first =
+                    FirstOwners::new(&[Range(a.clone()), Range(b.clone()), Range(c.clone())]);
+                let outputs = a.clone().chain(b.clone()).chain(c);
+                let slots = [0, 1, 2, 3, 4, 5];
+                assert_eq!(
+                    slots.map(|slot| first.ordinal(slot)),
+                    slots.map(|slot| outputs.clone().position(|value| value == slot))
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn fused_program_placements_keep_each_native_store_source_range() {
     let mut ops = program(4);
     ops.push(LinearOp::StoreOutputRange {

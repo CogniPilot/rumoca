@@ -140,16 +140,6 @@ fn input_error(message: &str) -> CompileError {
     CompileError::Input(message.into())
 }
 
-fn binary64(value: &solve::SolveValueType) -> bool {
-    matches!(
-        value.element_type(),
-        solve::SolveScalarType::Real {
-            format: solve::SolveRealFormat::Binary64,
-            ..
-        }
-    )
-}
-
 fn admit(owner: &solve::SolvePureCallOwner) -> Result<(), CompileError> {
     admit_checked(owner)?;
     if !owner.body().region_fault_class().is_prunable() {
@@ -161,11 +151,14 @@ fn admit(owner: &solve::SolvePureCallOwner) -> Result<(), CompileError> {
 }
 
 fn admit_checked(owner: &solve::SolvePureCallOwner) -> Result<(), CompileError> {
-    if !owner.inputs().iter().all(binary64)
+    if !owner
+        .inputs()
+        .iter()
+        .all(|value| is_binary64(value.element_type()))
         || !owner
             .outputs()
             .iter()
-            .all(|value| binary64(value.value_type()))
+            .all(|value| is_binary64(value.value_type().element_type()))
     {
         return Err(input_error(
             "direct f64 entry requires a Binary64 Real interface",
@@ -317,7 +310,8 @@ impl TableCompiler {
             functions: &self.functions,
             recursive_calls: None,
             flags: MemFlags::new(),
-            operation: std::ptr::null(),
+            intervals: owner.body().integer_intervals(),
+            ordinal: 0,
             observation: None,
             table: Some(table),
             trial_faults: &trial_faults,
@@ -329,7 +323,7 @@ impl TableCompiler {
             output_placement: None,
             issued_fold_carry: Vec::new(),
         };
-        lowerer.lower(owner.body())?;
+        lowerer.lower()?;
         status::succeed(&mut builder);
         scratch::finalize(builder);
         self.module.queue_function(function, &mut context)?;

@@ -23,7 +23,7 @@ fn row_inputs<'a>(
 }
 
 #[test]
-fn plan_row_uses_simple_runtime_plan_for_plain_residual_rows() {
+fn plan_row_preserves_input_and_register_bounds_for_residuals() {
     let row = vec![
         LinearOp::LoadY { dst: 0, index: 0 },
         LinearOp::LoadP { dst: 1, index: 0 },
@@ -36,19 +36,51 @@ fn plan_row_uses_simple_runtime_plan_for_plain_residual_rows() {
         LinearOp::StoreOutput { src: 2 },
     ];
 
-    let plan = plan_row(&row).expect("simple plan");
-    assert!(matches!(plan, RowPlan::Simple(_)));
+    let plan = plan_row(&row).unwrap();
+    assert_eq!(plan.register_count(), 3);
+    assert_eq!(plan.output_count(), 1);
+    assert_eq!(
+        row_input_requirements(&plan),
+        InputRequirements {
+            y_len: 1,
+            p_len: 1,
+            seed_len: 0,
+        }
+    );
 }
 
 #[test]
-fn plan_row_keeps_seed_rows_on_general_runtime_plan() {
+fn plan_row_retains_the_seed_requirement() {
     let row = vec![
         LinearOp::LoadSeed { dst: 0, index: 0 },
         LinearOp::StoreOutput { src: 0 },
     ];
 
-    let plan = plan_row(&row).expect("general plan");
-    assert!(matches!(plan, RowPlan::General(_)));
+    let plan = plan_row(&row).unwrap();
+    assert_eq!(plan.output_count(), 1);
+    assert_eq!(row_input_requirements(&plan).seed_len, 1);
+}
+
+#[test]
+fn row_plan_checks_every_range_source_and_rejects_empty_outputs() {
+    let mut row = vec![LinearOp::LoadTime { dst: 0 }];
+    assert!(plan_row(&row).is_err());
+    row.push(LinearOp::StoreOutput { src: 0 });
+    for count in [0, 2] {
+        row.push(LinearOp::StoreOutputRange {
+            start: 0,
+            count,
+            stride: 1,
+        });
+        assert!(plan_row(&row).is_err(), "range of length {count}");
+        row.pop();
+    }
+    row.push(LinearOp::StoreOutputRange {
+        start: 0,
+        count: 2,
+        stride: 0,
+    });
+    assert_eq!(plan_row(&row).unwrap().output_count(), 3);
 }
 
 #[test]
@@ -109,12 +141,12 @@ fn compiled_rows_use_ieee_division_semantics() {
 
 #[test]
 fn runtime_register_scratch_allocation_failure_is_error() {
-    let plan = RowPlan::Simple(SimpleRowPlan {
+    let plan = RowPlan {
         ops: Box::new([]),
         reg_count: usize::MAX,
-        output_srcs: Box::new([0]),
+        output_count: 1,
         input_requirements: InputRequirements::default(),
-    });
+    };
     let mut scratch = Vec::new();
     let mut out = [0.0];
 
@@ -343,7 +375,7 @@ fn compiled_table_row_invokes_jit_with_active_external_tables() {
     let table_id = 7.0;
     let tables = [ExternalTableData {
         id: table_id as u64,
-        data: vec![vec![0.0, 10.0], vec![2.0, 14.0]],
+        data: vec![vec![0.0, 10.0], vec![2.0, 14.0]].into(),
         columns: vec![2],
         smoothness: 1,
         extrapolation: 1,
@@ -415,7 +447,7 @@ fn general_runtime_table_lookup_invalid_column_is_error_not_clamped() {
     let table_id = 7.0;
     let tables = [ExternalTableData {
         id: table_id as u64,
-        data: vec![vec![0.0, 10.0], vec![2.0, 14.0]],
+        data: vec![vec![0.0, 10.0], vec![2.0, 14.0]].into(),
         columns: vec![2],
         smoothness: 1,
         extrapolation: 1,
@@ -706,7 +738,7 @@ fn cranelift_panics_are_typed_backend_errors_at_the_adapter_boundary() {
 fn assignment_table_fault_is_decoded_inside_its_invocation_scope() {
     let tables = [ExternalTableData {
         id: 42,
-        data: vec![vec![0.0, 10.0], vec![2.0, 14.0]],
+        data: vec![vec![0.0, 10.0], vec![2.0, 14.0]].into(),
         columns: vec![2],
         smoothness: 1,
         extrapolation: 1,
@@ -834,7 +866,7 @@ fn native_tensor_table_dual_load_preserves_values_seeds_and_preflight() {
     use rumoca_ir_solve::TensorInputKind;
     let tables = [ExternalTableData {
         id: 42,
-        data: vec![vec![0.0, 10.0], vec![2.0, 14.0]],
+        data: vec![vec![0.0, 10.0], vec![2.0, 14.0]].into(),
         columns: vec![2],
         smoothness: 1,
         extrapolation: 1,

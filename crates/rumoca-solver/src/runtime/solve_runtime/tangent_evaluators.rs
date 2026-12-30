@@ -114,7 +114,8 @@ impl CompiledTornTangent {
         &self,
         (y, p, t): (&[f64], &[f64], f64),
         tables: &[rumoca_core::ExternalTableData],
-    ) -> Result<Option<rumoca_eval_solve::TornTangentJacobian>, RuntimeSolveError> {
+        output: solve_eval::TornTangentMut<'_>,
+    ) -> Result<Option<()>, RuntimeSolveError> {
         let layout = self.issued.slots();
         if y.len() != layout.y {
             return Err(RuntimeSolveError::solve_ir(
@@ -131,18 +132,17 @@ impl CompiledTornTangent {
             }
             None => slots[..layout.y].copy_from_slice(y),
         }
-        rumoca_eval_solve::eval_torn_tangent_schedule(
-            &self.issued,
-            &mut slots,
-            &mut |program, slots| match (program, &self.coefficients) {
-                (rumoca_eval_solve::TornTangentProgram::Coefficients, Some(schedule)) => {
-                    schedule.call(slots, p, t, tables)
-                }
-                (rumoca_eval_solve::TornTangentProgram::Coefficients, None) => Ok(()),
-                (rumoca_eval_solve::TornTangentProgram::Column, _) => {
-                    self.column.call(slots, p, t, tables)
-                }
-            },
-        )
+        output.eval_schedule(&self.issued, &mut slots, &mut |program, slots| match (
+            program,
+            &self.coefficients,
+        ) {
+            (rumoca_eval_solve::TornTangentProgram::Coefficients, Some(schedule)) => {
+                schedule.call(slots, p, t, tables)
+            }
+            (rumoca_eval_solve::TornTangentProgram::Coefficients, None) => Ok(()),
+            (rumoca_eval_solve::TornTangentProgram::Column, _) => {
+                self.column.call(slots, p, t, tables)
+            }
+        })
     }
 }

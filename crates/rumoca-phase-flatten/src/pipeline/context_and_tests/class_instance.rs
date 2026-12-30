@@ -105,8 +105,13 @@ fn process_class_instance_body(
             class_index,
             &override_functions,
         );
-        let mut flattened =
-            equations::flatten_equation_with_def_map(ctx, &inst_eq, prefix, def_map)?;
+        let mut flattened = equations::flatten_equation_with_def_map(
+            ctx,
+            &inst_eq,
+            prefix,
+            def_map,
+            equations::EquationSection::Ordinary(flat),
+        )?;
         flattened.route_branch_terminates(false);
         attach_equation_reference_scopes(&mut flattened, class_data.instance_id)?;
         rewrite_function_overrides_in_flattened(&mut flattened, &rewrite_ctx)?;
@@ -161,8 +166,13 @@ fn process_class_instance_body(
             ));
         }
 
-        let mut flattened =
-            equations::flatten_equation_with_def_map(ctx, &inst_eq, prefix, def_map)?;
+        let mut flattened = equations::flatten_equation_with_def_map(
+            ctx,
+            &inst_eq,
+            prefix,
+            def_map,
+            equations::EquationSection::Initial,
+        )?;
         if !flattened.when_chains.is_empty() {
             return Err(FlattenError::unsupported_equation(
                 "when-equations are not allowed in initial equations (MLS §8.6)",

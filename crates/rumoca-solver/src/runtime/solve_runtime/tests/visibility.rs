@@ -104,6 +104,66 @@ fn visible_values_fast_path_reads_direct_sources() {
 }
 
 #[test]
+fn visible_runs_preserve_scalar_order_and_the_first_missing_source() {
+    // The parameter indices continue the state indices across a storage
+    // boundary. Neither a gap, a repetition nor an expression joins runs.
+    let mut rows: Vec<_> = (1..=10).map(direct_y_visible_value_row).collect();
+    rows.extend((11..=18).map(direct_param_visible_value_row));
+    rows.extend([
+        direct_time_visible_value_row(),
+        direct_y_visible_value_row(0),
+        direct_y_visible_value_row(0),
+        direct_y_visible_value_row(1),
+        positive_sum_residual_row(),
+        direct_y_visible_value_row(2),
+        direct_param_visible_value_row(1),
+        direct_param_visible_value_row(2),
+    ]);
+    let source = rumoca_core::SourceId::from_source_name("runs.mo");
+    let spans: Vec<_> = (1..=rows.len())
+        .map(|start| rumoca_core::Span::from_offsets(source, start, start + 1))
+        .collect();
+    let names: Vec<_> = (0..rows.len()).map(|i| format!("v{i}")).collect();
+    let model = crate::fixture_layout::with_visible_expressions(
+        solve::SolveModel::default(),
+        names.clone(),
+        solve::ScalarProgramBlock::with_program_spans(rows, spans).unwrap(),
+        Vec::new(),
+    );
+    let runtime = SolveRuntime::new_fixture(&model).unwrap();
+    let mut y: [f64; 20] = std::array::from_fn(|i| i as f64 + 3.0);
+    y[1] = -0.0;
+    y[2] = f64::from_bits(1);
+    let p: [f64; 19] = std::array::from_fn(|i| i as f64 + 100.0);
+    let (part, extent) = selected_visible_bits(&runtime, &y[..3], &["v1", "v0", "v1"]).unwrap();
+    assert_eq!(part, [Some(1), Some((-0.0f64).to_bits()), Some(1)]);
+    assert_eq!(extent, names.len());
+    let error = runtime.visible_values(&y[..3], &p[..4], 12.0).unwrap_err();
+    assert!(error.to_string().contains("missing y[3]"), "{error}");
+    assert_eq!(
+        error.source_span(),
+        Some(rumoca_core::Span::from_offsets(source, 3, 4))
+    );
+    for n in 0..=y.len() {
+        for m in 0..=p.len() {
+            let actual = runtime.visible_values(&y[..n], &p[..m], 12.0);
+            let scalar = runtime.visible_values_for_names(&y[..n], &p[..m], 12.0, &names);
+            match (actual, scalar) {
+                (Ok(full), Ok(each)) => assert_eq!(
+                    full.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+                    each.values().map(|v| v.to_bits()).collect::<Vec<_>>()
+                ),
+                (Err(full), Err(each)) => {
+                    assert_eq!(full.source_span(), each.source_span());
+                    assert!(full.source_span().is_some());
+                }
+                _ => panic!("disagreeing visible reads for {n} solver and {m} parameter slots"),
+            }
+        }
+    }
+}
+
+#[test]
 fn visible_values_mixed_plan_keeps_expression_rows() {
     let model = crate::fixture_layout::with_visible_expressions(
         solve::SolveModel {

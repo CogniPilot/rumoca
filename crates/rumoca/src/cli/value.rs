@@ -134,6 +134,9 @@ pub fn simulate_to_value(args: &SimCommandArgs, source: &str) -> Result<Value> {
     if args.config.is_some() {
         bail!("sim --config scenario runs are not available as structured data");
     }
+    if args.matrix.is_some() {
+        bail!("sim --matrix requires a batch CLI export");
+    }
     if let Some(kind) = args.inspect {
         bail!(
             "sim --inspect {:?} is not available as structured data; \

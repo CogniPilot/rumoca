@@ -102,7 +102,7 @@ impl CompiledEventObservation {
             .map_err(CompileError::MessageFormatting)?;
             reports.push(AssertionReport {
                 action_index: action.action_index(),
-                kind: action.action().kind,
+                kind: action.action().kind.clone(),
                 message,
                 span: record.span,
             });

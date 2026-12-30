@@ -1054,6 +1054,9 @@ fn collect_when_clock_incidence(
                     collect_when_clock_incidence(flat, equations, roles, incidence);
                 }
             }
+            flat::WhenEquation::Invoke { function, .. } => {
+                collect_expression_clock_incidence(function, flat, roles, incidence);
+            }
             flat::WhenEquation::FunctionCallOutputs {
                 outputs,
                 function,
@@ -1315,7 +1318,8 @@ fn validate_when_value_sample_operands(
                     validate_when_value_sample_operands(equations, flat, plans, owner)?;
                 }
             }
-            flat::WhenEquation::FunctionCallOutputs { function, .. } => {
+            flat::WhenEquation::Invoke { function, .. }
+            | flat::WhenEquation::FunctionCallOutputs { function, .. } => {
                 validate_value_sample_operands(function, flat, plans, owner)?;
             }
         }

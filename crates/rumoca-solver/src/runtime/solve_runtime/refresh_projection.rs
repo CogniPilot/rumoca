@@ -23,13 +23,19 @@ use rumoca_eval_solve::{PreparedTornSweep, TornSweepStatus};
 use super::*;
 use crate::runtime::fallbacks::{self, ProjectionFallback, ProjectionSite};
 
-/// One torn block's prepared batched sweep and, when the execution backend
-/// accepts the composite, its compiled form.
+/// One torn block's prepared batched sweep, bound to its execution owner.
 pub(super) struct PreparedTornSweepEntry {
-    sweep: PreparedTornSweep,
-    compiled: Option<CompiledTornSweep>,
+    execution: TornSweepExecution,
     #[cfg(debug_assertions)]
     reference_y: RefCell<Vec<f64>>,
+}
+
+enum TornSweepExecution {
+    Compiled(CompiledTornSweep),
+    Reference {
+        sweep: PreparedTornSweep,
+        residuals: RefCell<Vec<Option<f64>>>,
+    },
 }
 
 /// Compiled composite of one torn sweep: the causal chain as one assignment
@@ -371,22 +377,15 @@ impl ImplicitProjectionModel for RefreshProjectionModel<'_> {
                 .map_or(KernelAnswer::Declined, KernelAnswer::ColoredEntries),
             KernelRequest::TornJacobian {
                 block,
-                point: (y, p, t),
-            } if self.jacobian_v.is_solver_y_only() => self
-                .block_indices
-                .get(block.index)
-                .map(|&index| {
-                    self.runtime
-                        .torn_tangent_jacobian(index, block.tearing, y, p, t)
-                })
-                .transpose()?
-                .flatten()
-                .map_or(KernelAnswer::Declined, |jacobian| {
-                    jacobian.map_or(
-                        KernelAnswer::TornJacobianSingular,
-                        KernelAnswer::TornJacobian,
-                    )
-                }),
+                point,
+                output,
+            } if self.jacobian_v.is_solver_y_only() => {
+                let Some(&index) = self.block_indices.get(block.index) else {
+                    return Ok(KernelAnswer::Declined);
+                };
+                self.runtime
+                    .torn_tangent_jacobian(index, block.tearing, point, output)?
+            }
             KernelRequest::TornJacobian { .. } => KernelAnswer::Declined,
         })
     }
@@ -751,7 +750,7 @@ impl ImplicitProjectionModel for RefreshProjectionModel<'_> {
         delta
     }
 
-    fn affine_jacobian_cache(
+    fn algebraic_newton_cache(
         &self,
         block_index: usize,
     ) -> Option<&std::cell::RefCell<crate::runtime::projection::SparseNewtonCache>> {
@@ -811,21 +810,13 @@ impl ImplicitProjectionModel for RefreshProjectionModel<'_> {
         &self,
         block_index: usize,
         system: ScaledNewtonSystem<'_>,
-    ) -> Option<Vec<f64>> {
+        delta: &mut Vec<f64>,
+    ) -> Option<()> {
         let block_index = self.block_indices.get(block_index).copied()?;
-        self.runtime
-            .scalar
-            .algebraic_newton_caches
-            .get(block_index)
-            .map_or_else(
-                || crate::runtime::projection::scaled_newton_delta(system),
-                |cache| {
-                    crate::runtime::projection::scaled_newton_delta_with_cache(
-                        system,
-                        &mut cache.borrow_mut(),
-                    )
-                },
-            )
+        system.solve_into(
+            self.runtime.scalar.algebraic_newton_caches.get(block_index),
+            delta,
+        )
     }
 
     fn eval_implicit_target_value(
@@ -936,13 +927,9 @@ impl ImplicitProjectionModel for RefreshProjectionModel<'_> {
             })
     }
 
-    /// Batched torn sweep: the compiled composite (one assignment-schedule
-    /// call plus one residual-block call) when the backend accepts it, and
-    /// otherwise one prepared-block call per sweep, instead of one model call
-    /// per causal step and residual row. Every form is built from the same
-    /// certified isolators and program outputs the per-row path resolves on
-    /// every call, so all paths produce bit-identical values and decline
-    /// decisions; the debug agreement check below enforces that.
+    /// A compiled runtime uses its prepared composite or its native per-row
+    /// programs. The reference runtime can batch the same certified isolators
+    /// and outputs through the interpreter. Check both against per-row execution.
     fn torn_block_sweep(
         &self,
         tearing: &solve::BlockTearing,
@@ -954,47 +941,47 @@ impl ImplicitProjectionModel for RefreshProjectionModel<'_> {
         let Some(entry) = self.runtime.prepared_torn_sweep(tearing) else {
             return per_row_torn_block_sweep(self, tearing, y, p, t, residual_out);
         };
-        if self.runtime.scalar.implicit_scalar_rhs.is_compiled() && entry.compiled.is_none() {
-            return per_row_torn_block_sweep(self, tearing, y, p, t, residual_out);
-        }
         #[cfg(debug_assertions)]
         let mut reference_y = {
             let mut state = entry.reference_y.take();
             copy_runtime_values_into(&mut state, y, "torn reference state")?;
             state
         };
-        let mut raw = Vec::with_capacity(tearing.residual_rows.len());
-        let compiled_status = entry
-            .compiled
-            .as_ref()
-            .map(|compiled| self.eval_compiled_torn_sweep(compiled, tearing, y, p, t, &mut raw))
-            .transpose()?;
-        let status = match compiled_status {
-            Some(status) => status,
-            None => self
-                .runtime
-                .scalar
-                .implicit_scalar_rhs
-                .reference()
-                .ok_or_else(|| {
-                    RuntimeSolveError::solve_ir("reference execution capability is unavailable")
-                })?
-                .eval_torn_sweep_unchecked_with_context(
-                    &entry.sweep,
+        let status = match &entry.execution {
+            TornSweepExecution::Compiled(compiled) => {
+                self.eval_compiled_torn_sweep(compiled, tearing, y, p, t, residual_out)?
+            }
+            TornSweepExecution::Reference { sweep, residuals } => {
+                let mut raw = residuals.borrow_mut();
+                raw.clear();
+                support::reserve_runtime_vec_capacity(
+                    &mut raw,
+                    tearing.residual_rows.len(),
+                    "reference torn residuals",
+                )?;
+                let reference = self
+                    .runtime
+                    .scalar
+                    .implicit_scalar_rhs
+                    .reference()
+                    .ok_or_else(|| {
+                        RuntimeSolveError::solve_ir("reference execution capability is unavailable")
+                    })?;
+                let status = reference.eval_torn_sweep_unchecked_with_context(
+                    sweep,
                     y,
                     p,
                     t,
                     self.runtime.row_eval_context(),
                     &mut raw,
-                )?,
+                )?;
+                if status == TornSweepStatus::Completed {
+                    self.commit_torn_residuals(t, y, tearing, raw.iter().copied(), residual_out)?;
+                }
+                status
+            }
         };
         let completed = status == TornSweepStatus::Completed;
-        if completed {
-            residual_out.clear();
-            for (&row, value) in tearing.residual_rows.iter().zip(&raw) {
-                residual_out.push(self.torn_residual_value(t, y, row, *value));
-            }
-        }
         #[cfg(debug_assertions)]
         {
             self.debug_assert_torn_sweep_agrees(
@@ -1180,7 +1167,7 @@ impl RefreshProjectionModel<'_> {
         y: &mut [f64],
         p: &[f64],
         t: f64,
-        raw: &mut Vec<Option<f64>>,
+        residual_out: &mut Vec<f64>,
     ) -> Result<TornSweepStatus, RuntimeSolveError> {
         let mut incoming = compiled.rollback.borrow_mut();
         resize_runtime_values(
@@ -1192,7 +1179,7 @@ impl RefreshProjectionModel<'_> {
         for (&index, value) in compiled.affected_y.iter().zip(incoming.iter_mut()) {
             *value = y[index];
         }
-        let result = self.call_compiled_torn_sweep(compiled, tearing, y, p, t, raw);
+        let result = self.call_compiled_torn_sweep(compiled, tearing, y, p, t, residual_out);
         if result.is_err() {
             for (&index, &value) in compiled.affected_y.iter().zip(incoming.iter()) {
                 y[index] = value;
@@ -1208,7 +1195,7 @@ impl RefreshProjectionModel<'_> {
         y: &mut [f64],
         p: &[f64],
         t: f64,
-        raw: &mut Vec<Option<f64>>,
+        residual_out: &mut Vec<f64>,
     ) -> Result<TornSweepStatus, RuntimeSolveError> {
         let tables = self.runtime.model.external_tables.as_slice();
         compiled.schedule.call(y, p, t, tables).map_err(|error| {
@@ -1232,19 +1219,38 @@ impl RefreshProjectionModel<'_> {
             .map_err(|error| {
                 admitted_compiled_error("torn residual", &compiled.source_spans, error)
             })?;
-        support::reserve_runtime_vec_capacity(
-            raw,
-            compiled.residual_outputs.len().saturating_sub(raw.len()),
-            "compiled torn residual commit",
-        )?;
-        raw.clear();
-        raw.extend(
-            compiled
-                .residual_outputs
-                .iter()
-                .map(|position| position.and_then(|index| out.get(index).copied())),
-        );
+        let values = compiled
+            .residual_outputs
+            .iter()
+            .map(|position| position.and_then(|index| out.get(index).copied()));
+        self.commit_torn_residuals(t, y, tearing, values, residual_out)?;
         Ok(TornSweepStatus::Completed)
+    }
+
+    /// Publish only after the whole sweep succeeds. A compiled sweep can
+    /// read directly from its output buffer in the issued residual order.
+    fn commit_torn_residuals(
+        &self,
+        t: f64,
+        y: &[f64],
+        tearing: &solve::BlockTearing,
+        values: impl ExactSizeIterator<Item = Option<f64>>,
+        residual_out: &mut Vec<f64>,
+    ) -> Result<(), RuntimeSolveError> {
+        let rows = &tearing.residual_rows;
+        if values.len() != rows.len() {
+            return Err(RuntimeSolveError::solve_ir("torn residual count mismatch"));
+        }
+        support::reserve_runtime_vec_capacity(
+            residual_out,
+            rows.len().saturating_sub(residual_out.len()),
+            "torn residual commit",
+        )?;
+        residual_out.clear();
+        for (&row, value) in rows.iter().zip(values) {
+            residual_out.push(self.torn_residual_value(t, y, row, value));
+        }
+        Ok(())
     }
 
     /// One residual row's sweep value under the per-row policy: report the

@@ -482,6 +482,10 @@ pub(super) fn lower_function_tuple_receivers<'dae>(
         call.args,
         provenance,
     )?;
+    if call.outputs.is_empty() {
+        operands.procedure(construction, body, provenance)?;
+        return Ok(Vec::new());
+    }
     let selected = call
         .outputs
         .iter()

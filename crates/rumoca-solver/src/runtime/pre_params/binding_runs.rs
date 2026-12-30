@@ -7,9 +7,9 @@ mod tests;
 
 use super::*;
 
-/// Ordinary `pre()` bindings grouped into runs of consecutive bindings with
-/// contiguous destination and contiguous same-kind source. A scheduled
-/// `previous()` binding is a run of its own, checked against its clock.
+/// Consecutive history bindings with contiguous destinations, contiguous
+/// same-kind sources and one exact schedule. Each `previous()` run checks
+/// its owning clock once, regardless of the number of lanes.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct PreBindingPlan {
     runs: Vec<PreBindingRun>,
@@ -35,11 +35,7 @@ impl PreBindingRun {
         }
     }
 
-    /// Whether `binding` continues this run.
-    fn extends_with(&self, binding: &solve::PreParamBinding) -> bool {
-        if self.scheduled || binding.clock_schedule.is_some() {
-            return false;
-        }
+    fn is_contiguous_with(&self, binding: &solve::PreParamBinding) -> bool {
         let same_kind = matches!(
             (&self.source, &binding.source),
             (
@@ -74,7 +70,8 @@ impl PreBindingPlan {
         let mut runs: Vec<PreBindingRun> = Vec::new();
         for (index, binding) in bindings.iter().enumerate() {
             if let Some(last) = runs.last_mut()
-                && last.extends_with(binding)
+                && last.is_contiguous_with(binding)
+                && bindings[last.first].clock_schedule == binding.clock_schedule
             {
                 last.len += 1;
                 continue;

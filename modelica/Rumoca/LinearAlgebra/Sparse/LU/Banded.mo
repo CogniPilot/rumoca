@@ -216,5 +216,6 @@ package Banded "Partial pivoting in compact storage for narrow CSC patterns"
         x[row] := T.eliminate(x[row],value,band[center-i,k]);
       end for;
     end for;
+    annotation(Inline=true);
   end solve;
 end Banded;

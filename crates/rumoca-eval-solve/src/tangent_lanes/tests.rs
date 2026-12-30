@@ -1,8 +1,115 @@
 use rumoca_ir_solve::{
-    BinaryOp, LinearOp, ScalarProgramBlock, TangentLaneProgram, TensorInputKind,
+    BinaryOp, BlockTearing, CausalStep, LinearOp, ScalarProgramBlock, TangentLaneProgram,
+    TensorInputKind, TornTangentPlan, TornTangentScheduleRefusal,
 };
 
-use crate::{PreparedScalarProgramBlock, PreparedTangentLaneProgram, RowEvalContext};
+use crate::{
+    EvalSolveError, PreparedScalarProgramBlock, PreparedTangentLaneProgram, RowEvalContext,
+    TangentPoint, TornTangentEvaluator, TornTangentMut,
+};
+
+fn seed_row(index: usize) -> Vec<LinearOp> {
+    vec![
+        LinearOp::LoadSeed { dst: 0, index },
+        LinearOp::StoreOutput { src: 0 },
+    ]
+}
+
+fn tangent_rows(rows: Vec<Vec<LinearOp>>) -> ScalarProgramBlock {
+    let source = rumoca_core::SourceId::from_source_name("torn_rows.mo");
+    let spans = vec![rumoca_core::Span::from_offsets(source, 0, 1); rows.len()];
+    ScalarProgramBlock::with_program_spans(rows, spans).unwrap()
+}
+
+#[test]
+fn a_reduced_jacobian_requires_one_residual_per_tear_before_evaluation() {
+    let jvp = tangent_rows(vec![seed_row(0)]);
+    let block = BlockTearing {
+        tear_y_indices: vec![0, 1],
+        residual_rows: vec![0],
+        causal_steps: Vec::new(),
+    };
+    let expected = TornTangentScheduleRefusal::NotSquare { rows: 1, tears: 2 };
+    for derive in [TornTangentPlan::derive, TornTangentPlan::derive_directional] {
+        let plan = derive(&block, &jvp).unwrap();
+        assert!(matches!(TornTangentEvaluator::new(plan, &jvp),
+            Err(EvalSolveError::InvalidRow { message, .. }) if message == expected.to_string()));
+    }
+}
+
+/// Recover z from p*z - x, then differentiate (z, y) in (x, y).
+#[test]
+fn only_complete_columns_are_consumed_across_singular_and_residual_only_evaluations() {
+    let step = vec![
+        LinearOp::LoadP { dst: 0, index: 0 },
+        LinearOp::LoadSeed { dst: 1, index: 2 },
+        LinearOp::Binary {
+            dst: 2,
+            op: BinaryOp::Mul,
+            lhs: 0,
+            rhs: 1,
+        },
+        LinearOp::LoadSeed { dst: 3, index: 0 },
+        LinearOp::Binary {
+            dst: 4,
+            op: BinaryOp::Sub,
+            lhs: 2,
+            rhs: 3,
+        },
+        LinearOp::StoreOutput { src: 4 },
+    ];
+    let jvp = tangent_rows(vec![step, seed_row(2), seed_row(1)]);
+    let block = BlockTearing {
+        tear_y_indices: vec![0, 1],
+        residual_rows: vec![1, 2],
+        causal_steps: vec![CausalStep {
+            row: 0,
+            y_index: 2,
+            ..Default::default()
+        }],
+    };
+    for derive in [TornTangentPlan::derive, TornTangentPlan::derive_directional] {
+        let plan = derive(&block, &jvp).unwrap();
+        let evaluator = TornTangentEvaluator::new(plan, &jvp).unwrap();
+        let mut residual = [f64::NAN; 4];
+        let mut recovered = [f64::NAN; 2];
+        for (p, certify, expected) in [
+            (2.0, true, Some(0.5)),
+            (f64::NAN, true, None),
+            (-4.0, false, Some(-0.25)),
+            (8.0, true, Some(0.125)),
+        ] {
+            let point = TangentPoint {
+                y: &[0.0; 3],
+                p: &[p],
+                t: 0.0,
+                context: RowEvalContext::default(),
+            };
+            residual.fill(f64::NAN);
+            recovered.fill(f64::NAN);
+            let output = TornTangentMut {
+                residual: &mut residual,
+                recovered: certify.then_some(&mut recovered[..]),
+            };
+            let complete = evaluator
+                .eval_into::<EvalSolveError>(
+                    point,
+                    output,
+                    &mut |_, _, _| Ok(false),
+                    &mut |_, _, _| Ok(false),
+                )
+                .unwrap();
+            assert_eq!(complete.is_some(), expected.is_some());
+            let Some(slope) = expected else { continue };
+            assert_eq!(residual, [slope, 0.0, 0.0, 1.0]);
+            if certify {
+                assert_eq!(recovered, [slope, 0.0]);
+            } else {
+                assert!(recovered.iter().all(|x| x.is_nan()));
+            }
+        }
+    }
+}
 
 /// JVP of `(cross(a, b) .* a) * b` and `cross(a, b)` for `a = y[0..3]`,
 /// `b = y[3..6]`: dual loads, a dual cross product, a dual elementwise

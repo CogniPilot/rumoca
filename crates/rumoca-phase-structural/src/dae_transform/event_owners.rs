@@ -7,8 +7,9 @@
 use rumoca_ir_dae as dae;
 
 use super::declarations::RebuiltDomain;
+use super::expressions::RebuiltIdentities;
 use super::runtime_quotients::RuntimeQuotientReplayPlan;
-use super::variables::{ReservedVariable, TargetVariable};
+use super::variables::TargetVariable;
 
 /// A condition can stand for a guarded comparison in another copy of
 /// the same model arm only if it observes that exact relation. A compound
@@ -203,8 +204,7 @@ pub(super) fn rebuild_events<'target>(
     source: dae::DaeView<'_>,
     target: &mut dae::DaeConstruction<'target>,
     expressions: &[dae::ExprId<'target>],
-    variables: &[ReservedVariable<'target>],
-    conditions: &[dae::ConditionId<'target>],
+    identities: RebuiltIdentities<'_, 'target>,
 ) -> Result<(), dae::DaeConstructionError> {
     for index in 0..source.time_event_count() {
         let id = source
@@ -222,7 +222,7 @@ pub(super) fn rebuild_events<'target>(
         })?;
     }
     for index in 0..source.event_action_count() {
-        rebuild_event_action(source, target, expressions, variables, conditions, index)?;
+        rebuild_event_action(source, target, expressions, identities, index)?;
     }
     Ok(())
 }
@@ -231,8 +231,7 @@ fn rebuild_event_action<'target>(
     source: dae::DaeView<'_>,
     target: &mut dae::DaeConstruction<'target>,
     expressions: &[dae::ExprId<'target>],
-    variables: &[ReservedVariable<'target>],
-    conditions: &[dae::ConditionId<'target>],
+    identities: RebuiltIdentities<'_, 'target>,
     index: usize,
 ) -> Result<(), dae::DaeConstructionError> {
     let id = source
@@ -241,8 +240,8 @@ fn rebuild_event_action<'target>(
     let action = source
         .event_action(id)
         .expect("finalized event-action identity resolves");
-    let trigger = conditions[action.trigger().index() as usize];
-    let guard = conditions[action.guard().index() as usize];
+    let trigger = identities.base.conditions[action.trigger().index() as usize];
+    let guard = identities.base.conditions[action.guard().index() as usize];
     target.events(|events| match action.operation() {
         dae::EventActionOperation::Assert { message } => events.assert(
             trigger,
@@ -275,8 +274,21 @@ fn rebuild_event_action<'target>(
             expressions[call.index() as usize],
             action.provenance(),
         ),
+        dae::EventActionOperation::Procedure {
+            function,
+            arguments,
+        } => {
+            let function = identities.functions[function.index() as usize].id;
+            let arguments = arguments
+                .iter()
+                .map(|argument| expressions[argument.index() as usize])
+                .collect::<Vec<_>>();
+            events.procedure(trigger, guard, function, &arguments, action.provenance())
+        }
         dae::EventActionOperation::Reinitialize { state, value } => {
-            let TargetVariable::State(state) = variables[state.index() as usize].identity else {
+            let TargetVariable::State(state) =
+                identities.base.variables[state.index() as usize].identity
+            else {
                 return Err(dae::DaeConstructionError::IncompleteDefinition {
                     kind: "state mapping for event reinitialization",
                     index: state.index(),

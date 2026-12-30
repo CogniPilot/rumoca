@@ -1527,7 +1527,8 @@ fn project_algebraic_block_rejects_rectangular_inventory() {
         0.0,
         &block,
         0,
-        AlgebraicBlockProjectionPolicy {
+        AlgebraicBlockContext {
+            work: &mut ResidualBlockWork::default(),
             tolerance: 1.0e-12,
             step_limit: StepLimit::None,
             certify_coordinates: false,
@@ -1561,7 +1562,8 @@ fn project_algebraic_block_rejects_row_outside_residual_vector() {
         0.0,
         &block,
         0,
-        AlgebraicBlockProjectionPolicy {
+        AlgebraicBlockContext {
+            work: &mut ResidualBlockWork::default(),
             tolerance: 1.0e-12,
             step_limit: StepLimit::None,
             certify_coordinates: false,

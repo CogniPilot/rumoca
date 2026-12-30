@@ -4,7 +4,7 @@
 
 use rumoca_ir_solve::TornTangentSchedule;
 
-use super::{TornTangentJacobian, causal_coefficient_is_finite};
+use super::{TornTangentJacobian, TornTangentMut, causal_coefficient_is_finite};
 use crate::EvalSolveError;
 
 /// Which program of a [`TornTangentSchedule`] a call runs.
@@ -31,23 +31,44 @@ where
     E: From<EvalSolveError>,
     F: FnMut(TornTangentProgram, &mut [f64]) -> Result<(), E>,
 {
-    let layout = schedule.slots();
-    if slots.len() != layout.total {
-        return Err(schedule_defect("slots differ from the issued layout"));
+    TornTangentJacobian::collect(schedule.tear_targets().len(), schedule.steps(), |output| {
+        output.eval_schedule(schedule, slots, call)
+    })
+}
+
+impl TornTangentMut<'_> {
+    /// [`eval_torn_tangent_schedule`] with caller-owned column storage.
+    /// Only `Ok(Some(()))` certifies that every requested column was written.
+    pub fn eval_schedule<E, F>(
+        self,
+        schedule: &TornTangentSchedule,
+        slots: &mut [f64],
+        call: &mut F,
+    ) -> Result<Option<()>, E>
+    where
+        E: From<EvalSolveError>,
+        F: FnMut(TornTangentProgram, &mut [f64]) -> Result<(), E>,
+    {
+        let layout = schedule.slots();
+        if slots.len() != layout.total {
+            return Err(schedule_defect("slots differ from the issued layout"));
+        }
+        self.check_shape(schedule.tear_targets().len(), schedule.steps())?;
+        let result = eval_programs(schedule, slots, self, call);
+        // A completed evaluation resets its own seeds.
+        if !matches!(result, Ok(Some(_))) {
+            slots[layout.seed..layout.coefficient].fill(0.0);
+        }
+        result
     }
-    let result = eval_programs(schedule, slots, call);
-    // A completed evaluation resets its own seeds.
-    if !matches!(result, Ok(Some(_))) {
-        slots[layout.seed..layout.coefficient].fill(0.0);
-    }
-    result
 }
 
 fn eval_programs<E, F>(
     schedule: &TornTangentSchedule,
     slots: &mut [f64],
+    mut output: TornTangentMut<'_>,
     call: &mut F,
-) -> Result<Option<TornTangentJacobian>, E>
+) -> Result<Option<()>, E>
 where
     E: From<EvalSolveError>,
     F: FnMut(TornTangentProgram, &mut [f64]) -> Result<(), E>,
@@ -63,9 +84,7 @@ where
         }
     }
     let tears = schedule.tear_targets().len();
-    let mut recovered = Vec::with_capacity(steps * tears);
-    let mut residual = Vec::with_capacity(tears * tears);
-    for &tear in schedule.tear_targets() {
+    for (column, &tear) in schedule.tear_targets().iter().enumerate() {
         slots[layout.seed + tear] = 1.0;
         let called = call(TornTangentProgram::Column, slots);
         if apart {
@@ -74,13 +93,14 @@ where
             return Ok(None);
         }
         slots[layout.seed + tear] = 0.0;
-        recovered.extend_from_slice(&slots[layout.recovered..layout.recovered + steps]);
-        residual.extend_from_slice(&slots[layout.residual..layout.residual + tears]);
+        if let Some(recovered) = &mut output.recovered {
+            recovered[column * steps..][..steps]
+                .copy_from_slice(&slots[layout.recovered..layout.recovered + steps]);
+        }
+        output.residual[column * tears..][..tears]
+            .copy_from_slice(&slots[layout.residual..layout.residual + tears]);
     }
-    Ok(Some(TornTangentJacobian {
-        residual,
-        recovered,
-    }))
+    Ok(Some(()))
 }
 
 /// Whether the program that commits the coefficients, which returned `called`,

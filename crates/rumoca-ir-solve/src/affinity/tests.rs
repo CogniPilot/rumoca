@@ -359,11 +359,21 @@ fn affine_profiles_follow_output_indices_and_refuse_conflicting_block_ids() {
         projection_affinities(&source, &plan),
         BTreeMap::from([(10, true), (11, false)])
     );
+    assert_eq!(
+        affine_blocks(&source, &plan),
+        crate::IndexIntervals::singleton(10)
+    );
     plan.simultaneous_block_indices = vec![10, 10];
     assert_eq!(
         projection_affinities(&source, &plan),
         BTreeMap::from([(10, false)])
     );
+    assert!(affine_blocks(&source, &plan).is_empty());
+    plan.simultaneous_block_indices = vec![usize::MAX, 0];
+    let accepted = affine_blocks(&source, &plan);
+    assert!(accepted.contains(usize::MAX));
+    assert!(!accepted.contains(0));
+    assert!(!accepted.contains(1));
 }
 
 #[test]

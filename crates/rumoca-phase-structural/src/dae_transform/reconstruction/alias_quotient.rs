@@ -8,9 +8,8 @@ use super::super::variables::{
     ReservedVariable, TargetVariable, ValueAlias, value_alias_coordinate,
 };
 use super::{
-    DifferentiationFacts, PreparedRebuild, RebuildRequest, RebuiltOwnerIdentities,
-    construct_replay, construction_failure, define_variables, prepare_rebuild,
-    rebuild_semantic_owners,
+    DifferentiationFacts, PreparedRebuild, RebuildRequest, construct_replay, construction_failure,
+    define_variables, prepare_rebuild, rebuild_semantic_owners,
 };
 use crate::StructuralError;
 
@@ -54,12 +53,7 @@ pub(in super::super) fn rebuild_alias_quotient(
                             source,
                             target,
                             &expressions,
-                            RebuiltOwnerIdentities {
-                                variables,
-                                domains: context.domains,
-                                conditions: context.conditions,
-                                clocks: context.clocks,
-                            },
+                            context.identities(variables),
                             &definitions,
                             quotients,
                         )

@@ -2,6 +2,7 @@
 //! it returns the error with `y` as the path found it.
 
 use super::*;
+use std::cell::RefCell;
 
 /// Rows `y[i] - 5` whose evaluation fails once `y[0]` reaches the trial value
 /// 5; row 0 is not finite at 1 when `nan_at_start` is set, which sends the
@@ -10,6 +11,9 @@ struct TrialFault {
     plan: solve::AlgebraicProjectionPlan,
     isolates: bool,
     nan_at_start: bool,
+    row_buffers: RefCell<Vec<*const f64>>,
+    cache: RefCell<SparseNewtonCache>,
+    retry_torn: bool,
 }
 
 impl TrialFault {
@@ -25,6 +29,9 @@ impl TrialFault {
             },
             isolates,
             nan_at_start,
+            row_buffers: RefCell::default(),
+            cache: RefCell::default(),
+            retry_torn: false,
         }
     }
 
@@ -51,6 +58,53 @@ fn block(n: usize, tearing: Option<solve::BlockTearing>) -> solve::AlgebraicProj
 }
 
 impl ImplicitProjectionModel for TrialFault {
+    fn algebraic_newton_cache(&self, _: usize) -> Option<&RefCell<SparseNewtonCache>> {
+        self.retry_torn.then_some(&self.cache)
+    }
+
+    fn torn_block_sweep(
+        &self,
+        tearing: &solve::BlockTearing,
+        y: &mut [f64],
+        p: &[f64],
+        t: f64,
+        out: &mut Vec<f64>,
+    ) -> Result<bool, RuntimeSolveError> {
+        if self.retry_torn {
+            assert!(out.is_empty(), "a rejected trial left residuals behind");
+            let mut buffers = self.row_buffers.borrow_mut();
+            // Distinguish reuse from the allocator recycling a freed address.
+            if buffers.len() < 2 {
+                out.reserve(8);
+            } else {
+                assert!(out.capacity() >= 8, "trial discarded its reserved storage");
+            }
+            buffers.push(out.as_ptr());
+            match buffers.len() % 5 {
+                2 => {
+                    out.push(99.0);
+                    return Ok(false);
+                }
+                3 => {
+                    out.push(f64::NAN);
+                    return Ok(true);
+                }
+                _ => {}
+            }
+        }
+        tearing::per_row_torn_block_sweep(self, tearing, y, p, t, out)
+    }
+
+    fn eval_implicit_residual_rows(
+        &self,
+        _rows: &[usize],
+        _point: (&[f64], &[f64], f64),
+        out: &mut [f64],
+    ) -> Result<bool, RuntimeSolveError> {
+        self.row_buffers.borrow_mut().push(out.as_ptr());
+        Ok(false)
+    }
+
     fn eval_residual(
         &self,
         y: &[f64],
@@ -117,7 +171,8 @@ fn project(model: &TrialFault, incoming: &[f64]) -> (RuntimeSolveError, Vec<f64>
         0.0,
         block,
         0,
-        AlgebraicBlockProjectionPolicy {
+        AlgebraicBlockContext {
+            work: &mut ResidualBlockWork::default(),
             tolerance: 1.0e-12,
             step_limit: StepLimit::None,
             certify_coordinates: false,
@@ -159,7 +214,11 @@ fn a_failed_seed_trial_restores_its_coordinate() {
 /// The dense Newton step lands on the failing point.
 #[test]
 fn a_failed_dense_step_restores_its_coordinate() {
-    assert_restored(&TrialFault::new(2, None, false, false), &[1.0, 0.0]);
+    let model = TrialFault::new(2, None, false, false);
+    assert_restored(&model, &[1.0, 0.0]);
+    let buffers = model.row_buffers.borrow();
+    assert_eq!(buffers.len(), 2);
+    assert_eq!(buffers[0], buffers[1], "trial reuses the block residual");
 }
 
 #[test]
@@ -230,6 +289,29 @@ fn a_failed_torn_step_restores_its_coordinate() {
         causal_steps: Vec::new(),
     };
     assert_restored(&TrialFault::new(1, Some(tearing), false, false), &[1.0]);
+}
+
+#[test]
+fn torn_retries_keep_the_accepted_residual_separate_until_the_next_step() {
+    let tearing = solve::BlockTearing {
+        tear_y_indices: vec![0],
+        residual_rows: vec![0],
+        ..Default::default()
+    };
+    let mut model = TrialFault::new(1, Some(tearing), false, false);
+    model.retry_torn = true;
+    assert_restored(&model, &[1.0]);
+    assert_restored(&model, &[-0.0]);
+    // Two rejected trials and an accepted quarter step use one buffer.
+    // The next full step reaches the failing row using the old base buffer.
+    let buffers = model.row_buffers.borrow();
+    assert_eq!(buffers.len(), 10);
+    assert_ne!(buffers[0], buffers[1]);
+    assert_eq!(buffers[1], buffers[2]);
+    assert_eq!(buffers[2], buffers[3]);
+    assert_eq!(buffers[0], buffers[4]);
+    assert_eq!(buffers[3], buffers[5]);
+    assert_eq!(buffers[4], buffers[6]);
 }
 
 /// A row that stays NaN whatever the block's unknowns are, as `a - sqrt(x)`

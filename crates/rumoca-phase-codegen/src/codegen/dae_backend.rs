@@ -401,6 +401,16 @@ fn project_function_statement(statement: dae::FunctionStatementView<'_>) -> Valu
                 }))
                 .collect::<Vec<_>>(),
         }),
+        dae::FunctionStatementView::Procedure {
+            function,
+            arguments,
+            provenance,
+        } => json!({
+            "kind": "procedure",
+            "function": function.index(),
+            "arguments": expression_ids(arguments),
+            "provenance": provenance,
+        }),
         dae::FunctionStatementView::Assertion {
             condition,
             message,
@@ -1124,6 +1134,14 @@ fn project_event_action(operation: dae::EventActionOperation<'_>) -> Value {
         dae::EventActionOperation::Print { message } => json!({
             "kind": "print",
             "message": message.index(),
+        }),
+        dae::EventActionOperation::Procedure {
+            function,
+            arguments,
+        } => json!({
+            "kind": "procedure",
+            "function": function.index(),
+            "arguments": expression_ids(arguments),
         }),
         dae::EventActionOperation::Invoke { call } => json!({
             "kind": "invoke",

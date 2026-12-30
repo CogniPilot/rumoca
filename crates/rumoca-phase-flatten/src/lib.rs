@@ -560,6 +560,7 @@ fn flatten_ref_with_connector_quantity_policy_and_warnings(
         pipeline::component_type_alias_packages(overlay, tree, &class_index, &ctx)?;
     let mut flat = flat::Model::new();
     flat.predefined_string_declaration = ctx.predefined_string_declaration;
+    flat.predefined_terminate_declaration = ctx.predefined_intrinsics.termination();
     flat.predefined_types = ctx.translation.predefined_types();
     let component_override_map =
         build_component_override_map(overlay, tree, &class_index, model_name)?;

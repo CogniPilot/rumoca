@@ -201,7 +201,7 @@ fn build_one_table(
     call.reject_file_table()?;
     Ok(ExternalTableData {
         id,
-        data: call.matrix()?,
+        data: call.matrix()?.into(),
         columns: call.columns()?,
         smoothness: call.enum_code("smoothness", SMOOTHNESS)?,
         extrapolation: call.enum_code("extrapolation", EXTRAPOLATION)?,

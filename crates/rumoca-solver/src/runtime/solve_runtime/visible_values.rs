@@ -71,17 +71,10 @@ impl ScalarExecutionView<'_> {
         t: f64,
         values: &mut [f64],
     ) -> Result<(), RuntimeSolveError> {
-        for (slot, entry) in values.iter_mut().zip(plan.entries.iter().copied()) {
-            if let VisibleValuePlanEntry::Direct(source) = entry {
-                *slot = direct_visible_value(source, y, params, t)?;
-            }
-        }
+        let point = RowEvalPoint { y, p: params, t };
+        plan.write_direct_values(point, values)?;
         if !plan.expression_rows.is_empty() {
-            self.eval_visible_expression_rows(
-                &plan.expression_rows,
-                RowEvalPoint { y, p: params, t },
-                values,
-            )?;
+            self.eval_visible_expression_rows(&plan.expression_rows, point, values)?;
             copy_grouped_expression_values(plan, values)?;
         }
         Ok(())

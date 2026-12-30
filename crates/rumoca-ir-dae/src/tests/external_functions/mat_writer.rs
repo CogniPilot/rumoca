@@ -80,11 +80,11 @@ fn descriptor() -> ValueType {
 fn checked_writer_survives_replay_with_literal_or_parameter_sizes() {
     for (data, folded) in [(fixed(), true), (fixed(), false), (descriptor(), false)] {
         let dae = writer(data, ValueType::scalar(ScalarType::Boolean), folded);
-        let expected = Some(MatInterface::WriteRealMatrix);
-        assert_eq!(mat_interface(&dae), expected);
+        let expected = Some(IoInterface::WriteRealMatrix);
+        assert_eq!(io_interface(&dae), expected);
         let bytes = bincode::serialize(&dae).unwrap();
         let replayed: Dae = bincode::deserialize(&bytes).unwrap();
-        assert_eq!(mat_interface(&replayed), expected);
+        assert_eq!(io_interface(&replayed), expected);
         assert_eq!(bincode::serialize(&replayed).unwrap(), bytes);
     }
 }
@@ -98,13 +98,13 @@ fn writer_needs_a_real_matrix_exact_extents_and_a_boolean_result() {
         ValueType::array(ScalarType::Integer, [2, 3]),
         descriptor(),
     ] {
-        assert_eq!(mat_interface(&writer(data, flag.clone(), true)), None);
+        assert_eq!(io_interface(&writer(data, flag.clone(), true)), None);
     }
     for result in [
         ValueType::scalar(ScalarType::Integer),
         ValueType::array(ScalarType::Boolean, [1]),
     ] {
-        assert_eq!(mat_interface(&writer(fixed(), result, true)), None);
+        assert_eq!(io_interface(&writer(fixed(), result, true)), None);
     }
 }
 
@@ -114,7 +114,7 @@ fn replay_derives_writer_identity_from_the_ordered_interface() {
         let dae = writer(data, ValueType::scalar(ScalarType::Boolean), folded);
         let wire = serde_json::to_value(&dae).unwrap();
         let mut forged = wire.clone();
-        forged["storage"]["functions"][0]["external"]["mat_interface"] = json!("write_real_matrix");
+        forged["storage"]["functions"][0]["external"]["io_interface"] = json!("write_real_matrix");
         assert!(serde_json::from_value::<Dae>(forged).is_err());
         for change in 0..8 {
             let mut edited = wire.clone();
@@ -140,7 +140,7 @@ fn replay_derives_writer_identity_from_the_ordered_interface() {
                 FunctionPurity::Impure
             };
             assert_eq!(
-                mat_interface_with_purity(&replayed, purity),
+                io_interface_with_purity(&replayed, purity),
                 None,
                 "mutation {change}"
             );

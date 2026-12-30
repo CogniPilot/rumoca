@@ -7,6 +7,12 @@
 //! output offset and on the caller's scratch arena: the program bodies are
 //! emitted once, so a whole-call entry costs one call per program to build.
 
+#[cfg(test)]
+mod tests;
+
+use cranelift_codegen::ir::Value;
+
+use super::register_allocation::FunctionKind;
 use super::{
     AbiParam, CompileError, CraneliftEmitter, FuncId, FunctionBuilder, FunctionBuilderContext,
     InstBuilder, LinearOp, Linkage, Module, NEXT_RESIDUAL_KERNEL_ID, Ordering, PendingResidual,
@@ -118,6 +124,21 @@ pub(super) fn compile_residual_call_batches(
     Ok(whole)
 }
 
+fn batch_output_pointer(
+    fb: &mut FunctionBuilder<'_>,
+    base: Value,
+    first_output: usize,
+) -> Result<Value, CompileError> {
+    if first_output == 0 {
+        return Ok(base);
+    }
+    let bytes = first_output
+        .checked_mul(std::mem::size_of::<f64>())
+        .and_then(|offset| i64::try_from(offset).ok())
+        .ok_or_else(|| CompileError::Backend("batch output offset overflows".into()))?;
+    Ok(fb.ins().iadd_imm(base, bytes))
+}
+
 impl CraneliftEmitter {
     /// A batch that calls its programs' own functions in order, each at its output
     /// offset and on the caller's scratch arena, instead of emitting their bodies
@@ -155,27 +176,32 @@ impl CraneliftEmitter {
             fb.append_block_params_for_function_params(entry);
             fb.switch_to_block(entry);
             fb.seal_block(entry);
-            let params = fb.block_params(entry).to_vec();
+            let mut arguments = fb.block_params(entry).to_vec();
             let _frame = scratch::enter(&mut fb);
             let out_index = if kind.has_seed() { 4 } else { 3 };
+            let out = arguments[out_index];
             let mut output_base = 0usize;
             for (row, function) in rows.iter().zip(functions) {
                 let callee = declare_far_call_in_func(&mut self.module, *function, fb.func);
-                let offset = i64::try_from(output_base * std::mem::size_of::<f64>())
-                    .map_err(|_| CompileError::Backend("batch output offset overflows".into()))?;
-                let out = fb.ins().iadd_imm(params[out_index], offset);
-                let mut arguments = params.clone();
-                arguments[out_index] = out;
+                arguments[out_index] = batch_output_pointer(&mut fb, out, output_base)?;
                 let call = fb.ins().call(callee, &arguments);
                 let status = fb.inst_results(call)[0];
                 status::propagate(&mut fb, status);
-                output_base += ScalarProgramBlock::program_output_count(row);
+                output_base = output_base
+                    .checked_add(ScalarProgramBlock::program_output_count(row))
+                    .ok_or_else(|| CompileError::Backend("batch output count overflows".into()))?;
             }
             status::succeed(&mut fb);
             scratch::finalize(fb);
         }
         // The batch allocates nothing itself; each callee that does enters its own frame.
-        self.module.queue_function(func_id, &mut context)?;
+        self.module.queue(
+            func_id,
+            &mut context,
+            FunctionKind::CallBatch {
+                calls: functions.len(),
+            },
+        )?;
         self.module.clear_context(&mut context);
         Ok(func_id)
     }

@@ -26,7 +26,7 @@ use super::exact_linear::{
 };
 use super::{
     InitialValuePin, PreparedDae, PreparedStructuralAnalysis, ReducedSelectionMaps,
-    ReductionObserver, SourceRound, prepare_with_source_round, reconstruction,
+    ReductionObserver, SourceStructuralAnalysis, prepare_with_source_round, reconstruction,
 };
 use crate::{BltBlock, StructuralError, UnknownId};
 use rumoca_ir_dae as dae;
@@ -41,12 +41,12 @@ pub(super) type Owners<'dae> = Vec<Option<(dae::ExprId<'dae>, dae::DaeProvenance
 /// source model with that dependence handed over as a constraint (see
 /// this module).
 pub(super) fn prepare_with_dependence_repair<'source>(
-    model: &'source dae::Dae,
-    source_round: Option<SourceRound>,
+    source: SourceStructuralAnalysis<'source>,
     observer: &mut impl ReductionObserver,
     before_pass_b: &mut dyn FnMut() -> ControlFlow<()>,
 ) -> Result<PreparedDae<'source>, StructuralError> {
-    let prepared = prepare_with_source_round(model, source_round, observer, before_pass_b)?;
+    let model = source.model();
+    let prepared = prepare_with_source_round(source, observer, before_pass_b)?;
     let Some(mut repaired) = repaired_source(model, &prepared)? else {
         return Ok(prepared);
     };
@@ -54,7 +54,11 @@ pub(super) fn prepare_with_dependence_repair<'source>(
     // number bounds how many can apply.
     let mut remaining = repairable_owner_count(model);
     loop {
-        let prepared = prepare_with_source_round(&repaired, None, observer, before_pass_b)?;
+        let prepared = prepare_with_source_round(
+            SourceStructuralAnalysis::of(&repaired),
+            observer,
+            before_pass_b,
+        )?;
         let next = repaired_source(&repaired, &prepared)?;
         if let Some(further) = next.filter(|_| remaining > 1) {
             remaining -= 1;

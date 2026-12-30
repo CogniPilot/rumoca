@@ -486,7 +486,8 @@ fn table_fixtures() -> Vec<Value> {
                         vec![1.0, 2.0, 5.0],
                         vec![2.0, 1.0, 3.0],
                         vec![3.0, 4.0, 8.0],
-                    ],
+                    ]
+                    .into(),
                     columns: vec![3],
                     smoothness,
                     extrapolation,

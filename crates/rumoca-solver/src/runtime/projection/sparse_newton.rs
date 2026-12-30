@@ -28,6 +28,7 @@ pub(crate) struct SparseNewtonCache {
     /// Only the owning block may reuse the origin workspace and its
     /// Jacobian, which is zero outside that block's structural pattern.
     affine_workspace: Option<Box<super::affine::AffineWorkspace>>,
+    pub(super) torn_workspace: Option<Box<super::tearing::TornWorkspace>>,
 }
 
 impl SparseNewtonCache {
@@ -88,18 +89,10 @@ impl SparseNewtonCache {
     pub(super) fn solve_dense_scaled(
         &mut self,
         source: &super::BlockJacobian,
-        rhs: &[f64],
+        rhs: &mut [f64],
         scales: (&[f64], &[f64]),
-        tolerance: f64,
-        allow_rank_deficient_fallback: bool,
-    ) -> Option<Vec<f64>> {
-        self.dense.solve(
-            source,
-            rhs,
-            scales,
-            tolerance,
-            allow_rank_deficient_fallback,
-        )
+    ) -> bool {
+        self.dense.solve(source, rhs, scales)
     }
 
     pub(super) fn solve_torn_scaled(

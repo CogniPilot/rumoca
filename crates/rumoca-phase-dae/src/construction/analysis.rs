@@ -162,8 +162,8 @@ use initial_algorithms::{
 };
 use loop_compaction::compact_function_loops;
 pub(super) use model_algorithm_calls::{
-    ModelEventFunctionCallPlan, ModelEventFunctionOutputPlan, WhenFunctionCallKey,
-    when_function_call_key, when_function_call_plan,
+    AlgorithmMessage, ModelEventFunctionCallPlan, ModelEventFunctionOutputPlan,
+    WhenFunctionCallKey, when_function_call_key, when_function_call_plan,
 };
 use model_algorithm_calls::{analyze_event_function_calls, analyze_when_function_calls};
 use model_algorithm_statements::validate_model_algorithm;
@@ -395,7 +395,8 @@ pub(super) enum FunctionStatementPlan {
         selected: Option<usize>,
         statements: Vec<FunctionStatementPlan>,
     },
-    /// MLS §11.2.1.1 assignment from a call with multiple results.
+    /// MLS §11.2.1.1 assignment from a call with multiple results, or
+    /// one ordered procedure with no receiving slots and no results.
     ///
     /// One entry per *receiving slot* written at the call site, in source
     /// order, so entry `i` names the target of result ordinal `i`. `None` is an

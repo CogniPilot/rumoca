@@ -389,7 +389,10 @@ fn remap_when_equations(
                     remap_expression(level, ctx)?;
                 }
             }
-            flat::WhenEquation::Terminate { message, .. } => {
+            flat::WhenEquation::Invoke {
+                function: message, ..
+            }
+            | flat::WhenEquation::Terminate { message, .. } => {
                 remap_expression(message, ctx)?;
             }
             flat::WhenEquation::Conditional {

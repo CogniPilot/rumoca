@@ -1,6 +1,8 @@
 //! Construct one owner graph before exposing any projection: acyclic except
 //! for SOLVE-C62 recursive owner groups.
 
+mod matrix;
+
 use super::*;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -203,7 +205,7 @@ impl<'dae> FunctionFacts<'dae> {
         key: dae::FunctionId<'dae>,
         arithmetic: solve::SolveArithmeticProfile,
         identities: &mut CallRegistration<'dae>,
-    ) -> Result<std::rc::Rc<Self>, solve::SolveProgramConstructionError> {
+    ) -> Result<std::rc::Rc<Self>, CallLoweringError> {
         if let Some(facts) = identities.function_facts.get(&key) {
             return Ok(facts.clone());
         }
@@ -392,17 +394,17 @@ impl<'dae> OwnerBody<'_, 'dae> {
         }
     }
 
-    pub(super) fn lower<'program>(
+    fn enter<'builder, 'program>(
         &self,
         view: dae::DaeView<'dae>,
-        builder: &mut solve::TypedProgramBuilder<'program>,
+        builder: &'builder mut solve::TypedProgramBuilder<'program>,
         (inputs, input_states): (
             &[solve::ProgramSlot<'program>],
             &[solve::ProgramAssignedState<'program>],
         ),
-        outputs: &[solve::ProgramSlot<'program>],
         provenance: rumoca_core::Span,
-    ) -> Result<(), solve::SolveProgramConstructionError> {
+    ) -> Result<ExpressionLowerer<'builder, 'program, 'dae>, solve::SolveProgramConstructionError>
+    {
         let function = self.function;
         let interface = self.interface;
         let mut parameters = HashMap::new();
@@ -445,7 +447,7 @@ impl<'dae> OwnerBody<'_, 'dae> {
             );
         }
         let assertion_slots = std::sync::Arc::<[AssertionSlot]>::from(self.layout.slots.clone());
-        let mut lowerer = ExpressionLowerer {
+        Ok(ExpressionLowerer {
             parameters,
             callees: self.callees.clone(),
             predicate_ranges: self.layout.predicate_ranges.clone(),
@@ -470,7 +472,22 @@ impl<'dae> OwnerBody<'_, 'dae> {
                 .collect(),
             selected_calls: self.selected_calls.clone(),
             ..ExpressionLowerer::for_model_coordinates(view, builder, HashMap::new())
-        };
+        })
+    }
+
+    pub(super) fn lower<'program>(
+        &self,
+        view: dae::DaeView<'dae>,
+        builder: &mut solve::TypedProgramBuilder<'program>,
+        (inputs, input_states): (
+            &[solve::ProgramSlot<'program>],
+            &[solve::ProgramAssignedState<'program>],
+        ),
+        outputs: &[solve::ProgramSlot<'program>],
+        provenance: rumoca_core::Span,
+    ) -> Result<(), solve::SolveProgramConstructionError> {
+        let function = self.function;
+        let mut lowerer = self.enter(view, builder, (inputs, input_states), provenance)?;
         lowerer.statements(function.statements())?;
         self.store_value_results(&mut lowerer, outputs)?;
         for slot in 0..lowerer.predicate_values.len() {
@@ -589,6 +606,7 @@ impl<'dae> OwnerBody<'_, 'dae> {
 }
 
 /// Assertion outputs of one owner after its result leaves.
+#[derive(Default)]
 pub(super) struct AssertionLayout<'dae> {
     slots: Vec<AssertionSlot>,
     predicate_ranges: std::sync::Arc<HashMap<dae::ExprId<'dae>, Range<usize>>>,

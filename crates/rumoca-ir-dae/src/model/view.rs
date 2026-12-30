@@ -91,7 +91,7 @@ macro_rules! view_getters {
 
 macro_rules! raw_id_slice_view {
     ($view:ident => $id:ident) => {
-        #[derive(Clone, Copy)]
+        #[derive(Debug, Clone, Copy)]
         pub struct $view<'dae> {
             raw: &'dae [u32],
             marker: PhantomData<&'dae mut &'dae ()>,
@@ -928,6 +928,8 @@ impl<'dae> ExternalFunctionView<'dae> {
         const fn language -> ExternalLanguage = |view| view.entry.language;
         fn symbol -> &'dae VarName = |view| &view.entry.symbol;
         fn linkage -> &'dae ExternalLinkage = |view| &view.entry.linkage;
+        fn result_enumeration -> Option<&'dae rumoca_core::EnumerationDeclaration> =
+            |view| view.entry.result_enumeration.as_deref();
         fn argument_count -> usize = |view| view.entry.arguments.len();
     }
 
@@ -940,9 +942,9 @@ impl<'dae> ExternalFunctionView<'dae> {
             .map(|binding| NativeBodyView { binding })
     }
 
-    /// Declaration evidence only. Execution requires an ordered file operation.
-    pub const fn mat_interface(self) -> Option<MatInterface> {
-        self.entry.mat_interface
+    /// The declaration matches an I/O interface. Execution requires a separate capability.
+    pub const fn io_interface(self) -> Option<IoInterface> {
+        self.entry.io_interface
     }
 
     /// Output bound by the MLS §12.9 `output = symbol(...)` return form.

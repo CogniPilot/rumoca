@@ -84,10 +84,25 @@ fn catalog_rows_are_identified_by_language_and_entry_point() {
             .count();
         assert_eq!(outputs + usize::from(read.returns().is_some()), 1);
     }
-    assert_eq!(
-        TranslationRead::from_external("C", "ModelicaIO_writeRealMatrix"),
-        None
-    );
+}
+
+#[test]
+fn file_mutations_are_never_translation_reads() {
+    for symbol in [
+        "ModelicaIO_writeRealMatrix",
+        "ModelicaInternal_print",
+        "ModelicaInternal_mkdir",
+        "ModelicaInternal_rmdir",
+        "ModelicaInternal_removeFile",
+        "ModelicaInternal_rename",
+        "ModelicaInternal_copyFile",
+    ] {
+        assert_eq!(
+            TranslationRead::from_external("C", symbol),
+            None,
+            "{symbol}"
+        );
+    }
 }
 
 #[test]

@@ -134,7 +134,8 @@ fn validate_when_equations(
             }
             // `analyze_when_function_calls` proves the receivers; the call
             // itself is read like any other when-body value.
-            flat::WhenEquation::FunctionCallOutputs { function, .. } => {
+            flat::WhenEquation::Invoke { function, .. }
+            | flat::WhenEquation::FunctionCallOutputs { function, .. } => {
                 validate_clocked_temporal_expressions(scope.flat, function, scope.roles, clocked)?;
                 validate_read(function, scope, clocked)?;
             }
@@ -247,6 +248,7 @@ fn non_real_targets(
             | flat::WhenEquation::AssignElement { .. }
             | flat::WhenEquation::Reinit { .. }
             | flat::WhenEquation::Assert { .. }
+            | flat::WhenEquation::Invoke { .. }
             | flat::WhenEquation::Terminate { .. } => {}
         }
     }

@@ -4,9 +4,8 @@
 use rumoca_ir_dae as dae;
 
 use super::{
-    DifferentiationFacts, PreparedRebuild, RebuildRequest, RebuiltOwnerIdentities,
-    construct_replay, construction_failure, define_variables, prepare_rebuild,
-    rebuild_semantic_owners,
+    DifferentiationFacts, PreparedRebuild, RebuildRequest, construct_replay, construction_failure,
+    define_variables, prepare_rebuild, rebuild_semantic_owners,
 };
 use crate::StructuralError;
 
@@ -50,12 +49,7 @@ pub(in super::super) fn rebuild_inlined_calls(
                             source,
                             target,
                             &expressions,
-                            RebuiltOwnerIdentities {
-                                variables,
-                                domains: context.domains,
-                                conditions: context.conditions,
-                                clocks: context.clocks,
-                            },
+                            context.identities(variables),
                             &[],
                             quotients,
                         )

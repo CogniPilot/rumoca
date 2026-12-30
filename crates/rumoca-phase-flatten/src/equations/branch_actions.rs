@@ -1,12 +1,6 @@
-//! Checks standing directly in a branch of an if-equation whose condition is
-//! not known at translation (MLS §8.3.4): an `assert(..)` (§8.3.7) and a
-//! function called as an equation for its effect (§8.3, evaluated so the
-//! assertions in it run). A branch's equations become conditional
-//! residuals, which a check is none of, so both were left out without a word
-//! and the run went on past a failed check. They are lifted out of the
-//! branch, and each assertion they lower to holds only while its branch is
-//! taken: `not taken or condition`, where `taken` is the branch's own
-//! condition and none before it.
+//! Actions in if-equation branches (MLS §§8.3.4, 8.3.7–8). A branch holds
+//! while its condition holds and every preceding condition is false. Use
+//! that predicate both for the termination event and for guarded checks.
 
 use std::sync::Arc;
 
@@ -16,20 +10,28 @@ use super::assert_equations::{is_assert_function_call, is_evaluated_call_equatio
 use super::{FlattenedEquations, expand_if_equation, flatten_equations_list};
 use crate::{Context, FlattenError, qualify_expression_imports_with_def_map_ctx};
 
-/// The checks of each branch, with the condition the branch is taken under.
-pub(super) type BranchChecks = Vec<(ast::Expression, Vec<ast::Equation>)>;
-
-type CheckSplit = (
+type ActionSplit = (
     Vec<ast::EquationBlock>,
     Option<Vec<ast::Equation>>,
-    BranchChecks,
+    Vec<(ast::Expression, Vec<ast::Equation>)>,
 );
 
-fn is_check(equation: &ast::Equation) -> bool {
+pub(super) fn split_branch_terminates(
+    ctx: &Context,
+    cond_blocks: &[ast::EquationBlock],
+    else_block: &Option<Vec<ast::Equation>>,
+) -> Option<ActionSplit> {
+    split_actions(cond_blocks, else_block, |equation| {
+        matches!(equation, ast::Equation::FunctionCall { comp, .. }
+            if ctx.predefined_intrinsics.is_termination(comp.target_def_id()))
+    })
+}
+
+fn is_check(ctx: &Context, equation: &ast::Equation) -> bool {
     match equation {
         ast::Equation::Assert { .. } => true,
         ast::Equation::FunctionCall { comp, .. } => {
-            is_assert_function_call(comp) || is_evaluated_call_equation(comp)
+            is_assert_function_call(comp) || is_evaluated_call_equation(ctx, comp)
         }
         _ => false,
     }
@@ -52,31 +54,31 @@ fn and(lhs: ast::Expression, rhs: ast::Expression) -> ast::Expression {
     }
 }
 
-/// The checks that stand directly in an if-equation's branches, grouped by
-/// the condition their branch is taken under, and the if-equation without
-/// them. None: no branch has one.
-pub(super) fn split_branch_checks(
+/// Group direct actions by their branch guard and keep the remaining
+/// equations under the original conditions.
+fn split_actions(
     cond_blocks: &[ast::EquationBlock],
     else_block: &Option<Vec<ast::Equation>>,
-) -> Option<CheckSplit> {
-    let has_check = |equations: &[ast::Equation]| equations.iter().any(is_check);
-    if !cond_blocks.iter().any(|block| has_check(&block.eqs))
-        && !else_block.as_deref().is_some_and(has_check)
+    select: impl Fn(&ast::Equation) -> bool + Copy,
+) -> Option<ActionSplit> {
+    let has_action = |equations: &[ast::Equation]| equations.iter().any(select);
+    if !cond_blocks.iter().any(|block| has_action(&block.eqs))
+        && !else_block.as_deref().is_some_and(has_action)
     {
         return None;
     }
-    let mut checks = Vec::new();
+    let mut actions = Vec::new();
     // "No branch before this one holds."
     let mut none_before: Option<ast::Expression> = None;
     let mut rest_blocks = Vec::with_capacity(cond_blocks.len());
     for block in cond_blocks {
-        let (lifted, rest): (Vec<_>, Vec<_>) = block.eqs.iter().cloned().partition(is_check);
+        let (lifted, rest): (Vec<_>, Vec<_>) = block.eqs.iter().cloned().partition(select);
         let taken = match &none_before {
             None => block.cond.clone(),
             Some(before) => and(before.clone(), block.cond.clone()),
         };
         if !lifted.is_empty() {
-            checks.push((taken, lifted));
+            actions.push((taken, lifted));
         }
         none_before = Some(match none_before {
             None => not(&block.cond),
@@ -88,15 +90,15 @@ pub(super) fn split_branch_checks(
         });
     }
     let rest_else = else_block.as_ref().map(|equations| {
-        let (lifted, rest): (Vec<_>, Vec<_>) = equations.iter().cloned().partition(is_check);
+        let (lifted, rest): (Vec<_>, Vec<_>) = equations.iter().cloned().partition(select);
         if let Some(taken) = &none_before
             && !lifted.is_empty()
         {
-            checks.push((taken.clone(), lifted));
+            actions.push((taken.clone(), lifted));
         }
         rest
     });
-    Some((rest_blocks, rest_else, checks))
+    Some((rest_blocks, rest_else, actions))
 }
 
 /// The if-equation with the checks in its branches lifted out and each of
@@ -111,7 +113,8 @@ pub(super) fn lift_branch_checks(
     origin: &rumoca_ir_flat::EquationOrigin,
     def_map: Option<&crate::ResolveDefMap>,
 ) -> Result<Option<FlattenedEquations>, FlattenError> {
-    let Some((rest_blocks, rest_else, checks)) = split_branch_checks(cond_blocks, else_block)
+    let Some((rest_blocks, rest_else, checks)) =
+        split_actions(cond_blocks, else_block, |eq| is_check(ctx, eq))
     else {
         return Ok(None);
     };

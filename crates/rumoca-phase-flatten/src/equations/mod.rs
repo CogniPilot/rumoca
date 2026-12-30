@@ -34,8 +34,7 @@ use crate::{Context, qualify_expression_imports_with_def_map_ctx};
 pub(crate) mod affine;
 pub(crate) mod array_family;
 mod assert_equations;
-mod branch_asserts;
-mod branch_terminates;
+mod branch_actions;
 mod cheapen;
 mod conditional_and_eval;
 mod der_divergent_branches;
@@ -43,7 +42,7 @@ mod if_equation_alignment;
 mod if_equation_multi_output;
 mod parameter_selections;
 mod template_eligibility;
-use branch_terminates::split_branch_terminates;
+use branch_actions::split_branch_terminates;
 use cheapen::{CheapenPlan, build_cheapen_plan, cheapen_equation_bodies, placeholder_interiors};
 use der_divergent_branches::{branches_differ_in_der_targets, try_select_parameter_branch};
 pub(crate) use parameter_selections::parameter_branch_selection;
@@ -381,12 +380,20 @@ fn flatten_when(
     Ok(flattened)
 }
 
+/// Ordinary equations can define whole discrete variables. Initial
+/// equations constrain the initialization problem (MLS §8.6).
+pub(crate) enum EquationSection<'a> {
+    Ordinary(&'a flat::Model),
+    Initial,
+}
+
 /// Flatten an equation with optional def-map canonicalization for function references.
 pub(crate) fn flatten_equation_with_def_map(
     ctx: &Context,
     inst_eq: &ast::InstanceEquation,
     prefix: &ast::QualifiedName,
     def_map: Option<&crate::ResolveDefMap>,
+    section: EquationSection<'_>,
 ) -> Result<FlattenedEquations, FlattenError> {
     let span = inst_eq.span;
     let origin = rumoca_ir_flat::EquationOrigin::ComponentEquation {
@@ -428,6 +435,7 @@ pub(crate) fn flatten_equation_with_def_map(
 
             // MLS §10.4.1: Preserve array-comprehension equations by expanding
             // structural ranges before AST->Flat conversion.
+            let source_rhs = rhs;
             let lhs = expand_array_comprehensions_in_expression(ctx, lhs, prefix, span)?;
             let rhs = expand_array_comprehensions_in_expression(ctx, rhs, prefix, span)?;
             let lhs = simplify_zero_sized_reductions(ctx, &lhs, prefix);
@@ -446,8 +454,16 @@ pub(crate) fn flatten_equation_with_def_map(
             } else {
                 flat::Equation::new_array(residual, span, origin, scalar_count)
             };
-            let structured_equations =
-                simple_equation_families(ctx, &lhs, &rhs, prefix, &equation)?;
+            let structured_equations = if array_family::explicit_discrete_constructor(
+                section,
+                source_rhs,
+                ctx.predefined_intrinsics,
+                &equation,
+            ) {
+                Vec::new()
+            } else {
+                simple_equation_families(ctx, &lhs, &rhs, prefix, &equation)?
+            };
             Ok(FlattenedEquations {
                 equations: vec![equation],
                 structured_equations,
@@ -513,7 +529,7 @@ fn flatten_function_call_equation(
             args,
         );
     }
-    if is_evaluated_call_equation(comp) {
+    if is_evaluated_call_equation(ctx, comp) {
         return flatten_evaluated_call(
             AssertEquationLowering::new(ctx, prefix, span, def_map, origin.clone()),
             comp,
@@ -1454,21 +1470,28 @@ fn expand_if_equation(
     // without a word and the run went on. It is an event of its own, a
     // when-equation on the branch's condition; the rest is the if-equation
     // it was.
-    if let Some((rest_blocks, rest_else, whens)) = split_branch_terminates(cond_blocks, else_block)
+    if let Some((rest_blocks, rest_else, whens)) =
+        split_branch_terminates(ctx, cond_blocks, else_block)
     {
         let mut flattened =
             expand_if_equation(ctx, &rest_blocks, &rest_else, prefix, span, origin, def_map)?;
-        for blocks in whens {
-            flattened
-                .branch_terminates
-                .push(crate::when_equations::flatten_when_blocks(
-                    ctx,
-                    &blocks,
-                    prefix,
-                    span,
-                    def_map,
-                    &mut flattened.parameter_branch_selections,
-                )?);
+        for (cond, eqs) in whens {
+            for equation in eqs {
+                let block = ast::EquationBlock {
+                    cond: cond.clone(),
+                    eqs: vec![equation],
+                };
+                flattened
+                    .branch_terminates
+                    .push(crate::when_equations::flatten_when_blocks(
+                        ctx,
+                        &[block],
+                        prefix,
+                        span,
+                        def_map,
+                        &mut flattened.parameter_branch_selections,
+                    )?);
+            }
         }
         return Ok(flattened);
     }
@@ -1482,8 +1505,8 @@ fn expand_if_equation(
     }
 
     // MLS §8.3.4/§8.3.7: an assertion, or a function called for its effect,
-    // in a branch checks only while its branch is taken (branch_asserts).
-    if let Some(flattened) = branch_asserts::lift_branch_checks(
+    // in a branch checks only while its branch is taken.
+    if let Some(flattened) = branch_actions::lift_branch_checks(
         ctx,
         cond_blocks,
         else_block,

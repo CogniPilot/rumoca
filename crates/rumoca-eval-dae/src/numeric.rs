@@ -878,6 +878,13 @@ where
                         provenance.span(),
                     )?;
                 }
+                dae::FunctionStatementView::Procedure { provenance, .. } => {
+                    return Err(failure(
+                        NumericEvaluationErrorKind::UnsupportedOperation,
+                        "numeric evaluation cannot execute an ordered procedure",
+                        provenance.span(),
+                    ));
+                }
                 // A warning-level assertion never aborts an evaluation and has
                 // no influence on any value (MLS §8.3.7).
                 dae::FunctionStatementView::Assertion {

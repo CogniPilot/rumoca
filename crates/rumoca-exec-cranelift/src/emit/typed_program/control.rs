@@ -827,6 +827,13 @@ impl ProgramLowerer<'_, '_> {
         (input, output): (Value, Value),
         (input_placement, output_placement): (Option<Vec<PlacedSlot>>, Option<Vec<PlacedSlot>>),
     ) -> Result<(), CompileError> {
+        // Placed folds may emit the predicate before the transition. Take
+        // the facts paired with this exact body, independent of print order.
+        let intervals = self
+            .intervals
+            .regions(self.ordinal)
+            .and_then(|mut entries| entries.find(|e| std::ptr::eq(e.program(), region.body())))
+            .ok_or_else(|| CompileError::Backend("missing entered region facts".into()))?;
         let observed = self.observes_region(region.body());
         if observed {
             let region_address = self
@@ -858,7 +865,8 @@ impl ProgramLowerer<'_, '_> {
             recursive_calls: self.recursive_calls,
             flags: self.flags,
             observation: self.observation.as_ref().map(ObservationLowering::nested),
-            operation: std::ptr::null(),
+            intervals,
+            ordinal: 0,
             input_placement,
             output_placement,
             issued_fold_carry: Vec::new(),
@@ -869,7 +877,7 @@ impl ProgramLowerer<'_, '_> {
             inline_depth: self.inline_depth,
             bound_bodies: self.bound_bodies,
         };
-        nested.lower(region.body())?;
+        nested.lower()?;
         if observed {
             self.carrier_event(
                 super::super::observation_carrier::REGION_EXIT,
