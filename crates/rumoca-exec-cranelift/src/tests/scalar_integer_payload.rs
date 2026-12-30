@@ -129,26 +129,76 @@ fn scalar_integer_payload_native_row_refuses_inexact_inputs_and_outputs() {
 }
 
 #[test]
-fn large_real_payload_ranges_keep_mixed_integer_offsets_and_refusals() {
-    let count = 270_347;
+fn wide_integer_results_keep_bounded_code_and_refuse_inexact_cells() {
+    let short = integer_result_instructions(160);
+    let long = integer_result_instructions(320);
+    assert_eq!(short, long, "a wider result must not unroll the ABI checks");
+}
+
+fn integer_result_instructions(count: u32) -> u64 {
     let profile =
         SolveArithmeticProfile::construct(SolveRealFormat::Binary64, SolveIntegerDomain::FULL);
-    let integer = SolveValueType::scalar(SolveScalarType::integer(profile));
-    let real = SolveValueType::tensor(SolveScalarType::real(profile), vec![count as u32]).unwrap();
+    let integer = SolveScalarType::integer(profile);
     let span = fixture_span();
     let table = SolvePureCallTable::construct(profile, |table| {
         table.add_owner(
             SolvePureCallIdentity::issued(NonZeroU64::new(1).unwrap()),
-            vec![integer.clone(), real.clone()],
+            vec![SolveValueType::scalar(integer)],
             vec![
-                SolvePureCallOutput::result(real),
+                SolvePureCallOutput::result(SolveValueType::tensor(integer, vec![count]).unwrap()),
+                SolvePureCallOutput::result(SolveValueType::scalar(integer)),
+            ],
+            span,
+            |program, inputs, outputs| {
+                let input = program.load(inputs[0], span)?;
+                let vector = program.fill(input, vec![count], span)?;
+                program.store(outputs[0], vector, span)?;
+                let base =
+                    program.constant(SolveValue::integer(profile, 1 << 53).unwrap(), span)?;
+                let tail = program.binary(SolveBinaryOperator::Add, base, input, span)?;
+                program.store(outputs[1], tail, span)
+            },
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    let calls = compile_pure_call_table(&table).unwrap();
+    let source = rows(table.owners()[0].call_site(), count + 1);
+    let (compiled, report) = crate::record_expansion_report(|| {
+        compile_expression_scalar_program_block_with_pure_calls(&source, &calls).unwrap()
+    });
+    let mut out = vec![-1.0; count as usize + 1];
+    let error = compiled.call(&[], &[1.0], 0.0, &mut out).unwrap_err();
+    assert!(error.to_string().contains("scalar ABI"), "{error}");
+    assert!(out.iter().all(|&cell| cell == -1.0), "partial publication");
+    compiled.call(&[], &[2.0], 0.0, &mut out).unwrap();
+    assert_eq!(out.pop(), Some(9_007_199_254_740_994.0));
+    assert!(out.iter().all(|&cell| cell == 2.0));
+    assert!(report.complete && !report.entries.is_empty());
+    report.entries.iter().map(|entry| entry.instructions).sum()
+}
+
+fn mixed_payload_rows(
+    profile: SolveArithmeticProfile,
+    scalar: SolveScalarType,
+    count: usize,
+) -> crate::CompiledExpressionRows {
+    let integer = SolveValueType::scalar(SolveScalarType::integer(profile));
+    let vector = SolveValueType::tensor(scalar, vec![count as u32]).unwrap();
+    let span = fixture_span();
+    let table = SolvePureCallTable::construct(profile, |table| {
+        table.add_owner(
+            SolvePureCallIdentity::issued(NonZeroU64::new(1).unwrap()),
+            vec![integer.clone(), vector.clone()],
+            vec![
+                SolvePureCallOutput::result(vector),
                 SolvePureCallOutput::result(integer),
             ],
             span,
             |program, inputs, outputs| {
                 let integer = program.load(inputs[0], span)?;
-                let real = program.load(inputs[1], span)?;
-                program.store(outputs[0], real, span)?;
+                let values = program.load(inputs[1], span)?;
+                program.store(outputs[0], values, span)?;
                 program.store(outputs[1], integer, span)
             },
         )?;
@@ -181,8 +231,15 @@ fn large_real_payload_ranges_keep_mixed_integer_offsets_and_refusals() {
     )
     .unwrap();
     let calls = compile_pure_call_table(&table).unwrap();
-    let compiled =
-        compile_expression_scalar_program_block_with_pure_calls(&source, &calls).unwrap();
+    compile_expression_scalar_program_block_with_pure_calls(&source, &calls).unwrap()
+}
+
+#[test]
+fn large_real_payload_ranges_keep_mixed_integer_offsets_and_refusals() {
+    let count = 270_347;
+    let profile =
+        SolveArithmeticProfile::construct(SolveRealFormat::Binary64, SolveIntegerDomain::FULL);
+    let compiled = mixed_payload_rows(profile, SolveScalarType::real(profile), count);
     for value in [-0.0_f64, 1.25] {
         let mut parameters = vec![value; count + 1];
         parameters[0] = 7.0;
@@ -199,6 +256,50 @@ fn large_real_payload_ranges_keep_mixed_integer_offsets_and_refusals() {
             .call(&[], &parameters, 0.0, &mut output)
             .unwrap_err();
         assert!(error.to_string().contains("scalar ABI"));
+    }
+}
+
+#[test]
+fn wide_typed_inputs_validate_the_last_integer_before_publication() {
+    let profile = SolveArithmeticProfile::construct(
+        SolveRealFormat::Binary64,
+        SolveIntegerDomain::construct(-7, 7).unwrap(),
+    );
+    let compiled = mixed_payload_rows(profile, SolveScalarType::integer(profile), 192);
+    let mut inputs = [3.0; 193];
+    inputs[0] = 2.0;
+    let mut output = [-1.0; 193];
+    for invalid in [-8.0, 8.0, 1.5, f64::NAN] {
+        inputs[192] = invalid;
+        let error = compiled.call(&[], &inputs, 0.0, &mut output).unwrap_err();
+        assert!(error.to_string().contains("scalar ABI"), "{error}");
+        assert_eq!(output, [-1.0; 193]);
+    }
+    inputs[192] = -7.0;
+    compiled.call(&[], &inputs, 0.0, &mut output).unwrap();
+    assert_eq!(&output[..192], &inputs[1..]);
+    assert_eq!(output[192], inputs[0]);
+}
+
+#[test]
+fn wide_boolean_and_binary32_calls_preserve_cell_width_and_order() {
+    let profile =
+        SolveArithmeticProfile::construct(SolveRealFormat::Binary32, SolveIntegerDomain::FULL);
+    let mut inputs = vec![7.0];
+    inputs.extend([-0.0, 1.0, 0.0, -1.0 / 3.0].repeat(48));
+    for scalar in [SolveScalarType::Boolean, SolveScalarType::real(profile)] {
+        let compiled = mixed_payload_rows(profile, scalar, inputs.len() - 1);
+        let mut output = vec![f64::NAN; inputs.len()];
+        compiled.call(&[], &inputs, 0.0, &mut output).unwrap();
+        assert_eq!(output.pop(), Some(inputs[0]));
+        for (actual, &input) in output.iter().zip(&inputs[1..]) {
+            let expected = if scalar == SolveScalarType::Boolean {
+                f64::from(input != 0.0)
+            } else {
+                f64::from(input as f32)
+            };
+            assert_eq!(actual.to_bits(), expected.to_bits());
+        }
     }
 }
 

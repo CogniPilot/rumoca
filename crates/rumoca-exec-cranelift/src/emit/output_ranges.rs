@@ -1,10 +1,37 @@
 //! Preserve output ranges over the native register tape.
 
 use super::*;
+use rumoca_ir_solve::SolveScalarType;
 
 pub(super) enum TypedRangeDirection {
     Input,
     Output,
+}
+
+enum CellTransfer {
+    Copy,
+    Encode(SolveScalarType),
+    Decode(SolveScalarType),
+}
+
+impl CellTransfer {
+    fn load(
+        self,
+        fb: &mut FunctionBuilder<'_>,
+        flags: MemFlags,
+        address: cranelift_codegen::ir::Value,
+    ) -> cranelift_codegen::ir::Value {
+        let ty = match self {
+            Self::Decode(scalar) => typed_cell_type(scalar),
+            _ => types::F64,
+        };
+        let value = fb.ins().load(ty, flags, address, 0);
+        match self {
+            Self::Copy => value,
+            Self::Encode(scalar) => encode_typed_cell(fb, scalar, value),
+            Self::Decode(scalar) => decode_typed_cell(fb, scalar, value),
+        }
+    }
 }
 
 impl RowLowerCtx<'_, '_> {
@@ -16,7 +43,7 @@ impl RowLowerCtx<'_, '_> {
     ) -> Result<(), CompileError> {
         let mut input_cell = 0usize;
         for (start, value_type) in input_starts.iter().zip(inputs) {
-            if self.copy_taped_real_cells(
+            if self.copy_taped_call_cells(
                 *start,
                 value_type,
                 (input_slot, input_cell),
@@ -41,7 +68,7 @@ impl RowLowerCtx<'_, '_> {
         Ok(())
     }
 
-    pub(super) fn copy_taped_real_cells(
+    pub(super) fn copy_taped_call_cells(
         &mut self,
         register: u32,
         value_type: &rumoca_ir_solve::SolveValueType,
@@ -51,18 +78,9 @@ impl RowLowerCtx<'_, '_> {
         let Some(tape) = self.backing_regs_ptr else {
             return Ok(false);
         };
-        if !matches!(
-            value_type.element_type(),
-            rumoca_ir_solve::SolveScalarType::Real {
-                format: rumoca_ir_solve::SolveRealFormat::Binary64,
-                ..
-            }
-        ) {
-            return Ok(false);
-        }
         let count = value_type.scalar_count() as usize;
-        if count == 0 {
-            return Ok(true);
+        if count <= 1 {
+            return Ok(false);
         }
         let last = checked_reg_offset(register, count - 1, "typed range transfer")?;
         register_byte_offset(last)?;
@@ -74,10 +92,12 @@ impl RowLowerCtx<'_, '_> {
             slot,
             stack_element_byte_offset(first_cell, "typed range transfer")?,
         );
-        match direction {
-            TypedRangeDirection::Input => self.copy_pointer_range(registers, cells, count)?,
-            TypedRangeDirection::Output => self.copy_pointer_range(cells, registers, count)?,
-        }
+        let scalar = value_type.element_type();
+        let (source, destination, transfer) = match direction {
+            TypedRangeDirection::Input => (registers, cells, CellTransfer::Encode(scalar)),
+            TypedRangeDirection::Output => (cells, registers, CellTransfer::Decode(scalar)),
+        };
+        self.transfer_pointer_range(source, destination, count, 1, transfer)?;
         Ok(true)
     }
 
@@ -131,7 +151,7 @@ impl RowLowerCtx<'_, '_> {
         let source = self.fb.ins().iadd_imm(tape, i64::from(source_offset));
         let stride = i64::try_from(if count == 1 { 1 } else { stride })
             .map_err(|_| CompileError::Backend("output stride exceeds i64".into()))?;
-        self.copy_strided_pointer_range(source, destination, count, stride)
+        self.transfer_pointer_range(source, destination, count, stride, CellTransfer::Copy)
     }
 
     pub(super) fn copy_pointer_range(
@@ -140,15 +160,16 @@ impl RowLowerCtx<'_, '_> {
         destination: cranelift_codegen::ir::Value,
         count: usize,
     ) -> Result<(), CompileError> {
-        self.copy_strided_pointer_range(source, destination, count, 1)
+        self.transfer_pointer_range(source, destination, count, 1, CellTransfer::Copy)
     }
 
-    fn copy_strided_pointer_range(
+    fn transfer_pointer_range(
         &mut self,
         source: cranelift_codegen::ir::Value,
         destination: cranelift_codegen::ir::Value,
         count: usize,
         stride: i64,
+        transfer: CellTransfer,
     ) -> Result<(), CompileError> {
         crate::expansion::moved(
             count as u64,
@@ -185,10 +206,7 @@ impl RowLowerCtx<'_, '_> {
             self.fb.ins().imul_imm(byte_offset, stride)
         };
         let source_address = self.fb.ins().iadd(source, source_offset);
-        let value = self
-            .fb
-            .ins()
-            .load(types::F64, self.flags, source_address, 0);
+        let value = transfer.load(self.fb, self.flags, source_address);
         let destination_address = self.fb.ins().iadd(destination, byte_offset);
         self.fb
             .ins()

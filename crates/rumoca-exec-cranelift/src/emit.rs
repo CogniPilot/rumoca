@@ -3258,7 +3258,7 @@ impl<'a, 'b> RowLowerCtx<'a, 'b> {
         (output_slot, first_cell): (StackSlot, usize),
         dst: u32,
     ) -> Result<(), CompileError> {
-        if self.copy_taped_real_cells(
+        if self.copy_taped_call_cells(
             dst,
             output.value_type(),
             (output_slot, first_cell),
