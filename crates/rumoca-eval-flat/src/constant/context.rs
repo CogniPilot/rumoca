@@ -240,22 +240,22 @@ impl EvalContext {
 
     /// Apply the shared scope order to an inventory without copying its entries.
     pub(crate) fn lookup<T>(&self, name: &str, get: impl Fn(&str) -> Option<T>) -> Option<T> {
-        let name_path = ComponentPath::from_flat_path(name);
-        if (name_path.len() == 1 || self.relative_names)
-            && let Some(scope) = self.lookup_scope.as_ref()
-            && let Some(value) = lookup_scoped_with(&get, name, &scope.to_flat_string())
-        {
+        let Some(scope) = &self.lookup_scope else {
+            return get(name);
+        };
+        let path = ComponentPath::from_flat_path(name);
+        let direct_first = path.len() != 1 && !self.relative_names;
+        if direct_first && let Some(value) = get(name) {
             return Some(value);
         }
-        if let Some(value) = get(name) {
-            return Some(value);
-        }
-        if let Some(scope) = self.lookup_scope.as_ref()
-            && let Some(value) = lookup_scoped_with(&get, name, &scope.to_flat_string())
-        {
-            return Some(value);
-        }
-        None
+        // The parent walk includes the root. Keep the original spelling
+        // as a final candidate only if constructing the path normalized it.
+        scoped_component_path_candidates(&path, scope)
+            .iter()
+            .map(String::as_str)
+            .filter(|candidate| !direct_first || *candidate != name)
+            .chain((!direct_first && path.as_str() != name).then_some(name))
+            .find_map(get)
     }
 }
 
@@ -267,18 +267,11 @@ fn lookup_scoped<'a, T, S>(
 where
     S: BuildHasher,
 {
-    lookup_scoped_with(&|candidate| map.get(candidate), name, scope)
-}
-
-fn lookup_scoped_with<T>(get: &impl Fn(&str) -> Option<T>, name: &str, scope: &str) -> Option<T> {
     let name_path = ComponentPath::from_flat_path(name);
     let scope_path = ComponentPath::from_flat_path(scope);
-    for candidate in scoped_component_path_candidates(&name_path, &scope_path) {
-        if let Some(value) = get(&candidate) {
-            return Some(value);
-        }
-    }
-    None
+    scoped_component_path_candidates(&name_path, &scope_path)
+        .iter()
+        .find_map(|candidate| map.get(candidate))
 }
 
 impl EvalLookup for EvalContext {
