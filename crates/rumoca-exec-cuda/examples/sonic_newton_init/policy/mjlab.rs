@@ -5,7 +5,10 @@
 //! diagnostic mode supplies each pose. The integrated run supplies only
 //! the reset state. Timed samples defer checks until the update completes.
 
-use super::{Addresses, BLOCK, Drive, Graph, Signals, offset, seed::Start, witness::Witness};
+use super::{
+    Addresses, BLOCK, Drive, Graph, Signals, offset, physics_log::PhysicsLog, seed::Start,
+    witness::Witness,
+};
 use crate::{
     Arg::{Address, Unsigned},
     CUdeviceptr, CudaGraph, CudaGraphStage, DOFS, Result, Source, WORD,
@@ -28,6 +31,7 @@ struct Task<'a> {
     addresses: Addresses,
     reference: Start,
     comparison: Option<Witness>,
+    physics_log: Option<PhysicsLog>,
     physics: Option<&'a CudaGraph<'a>>,
     signals: Signals,
     initial_parameters: Vec<f64>,
@@ -187,9 +191,15 @@ impl Environment for Task<'_> {
         if step != self.next || step + 1 >= self.observations.len() {
             return Err("unexpected MJLab controller decision".into());
         }
-        for drive in &self.drive[step * DECIMATION..(step + 1) * DECIMATION] {
-            drive.enqueue(false)?;
+        for tick in step * DECIMATION..(step + 1) * DECIMATION {
+            self.drive[tick].enqueue(false)?;
+            if let Some(log) = &mut self.physics_log {
+                log.before(self.driver, &self.addresses, self.update, tick)?;
+            }
             enqueue([graph])?;
+            if let Some(log) = &mut self.physics_log {
+                log.after(self.driver, &self.addresses)?;
+            }
         }
         self.next += 1;
         self.observations[self.next].enqueue(false)
@@ -307,6 +317,7 @@ pub(crate) fn verify_update(
         addresses: a,
         reference,
         comparison: None,
+        physics_log: PhysicsLog::new(options, source.atomic_scatter)?,
         physics: (!recorded).then_some(physics),
         signals,
         initial_parameters,

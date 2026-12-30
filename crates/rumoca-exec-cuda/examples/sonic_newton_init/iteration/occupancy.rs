@@ -92,7 +92,17 @@ pub(crate) enum Ownership {
 }
 
 impl Ownership {
-    pub(super) fn width(self, worlds: u32, limit: u32, threads: u32, blocks: u64) -> Option<u32> {
+    pub(super) fn width(
+        self,
+        worlds: u32,
+        captured: u32,
+        row_budget: u32,
+        threads: u32,
+        blocks: u64,
+    ) -> Option<u32> {
+        // Warp sizes the live workers from njmax. A trace can reserve more
+        // storage, or cap a stage below njmax with a smaller captured tile.
+        let limit = captured.min(row_budget);
         let warps = blocks.checked_mul(u64::from(threads / 32))?;
         match self {
             Self::InitialGroup | Self::DeltaGroup => strided_width(worlds, limit, 1, warps, 6),
@@ -128,11 +138,22 @@ mod tests {
             (8192, 300, 64),
             (8192, 17, 17),
         ] {
-            assert_eq!(Sparse.width(worlds, rows, 256, 492), Some(expected));
+            assert_eq!(Sparse.width(worlds, 448, rows, 256, 492), Some(expected));
         }
-        assert_eq!(Contact.width(8192, 300, 256, 492), Some(32));
-        assert_eq!(Sparse.width(0, 300, 256, 492), None);
-        assert_eq!(Sparse.width(256, 0, 256, 492), None);
+        assert_eq!(Contact.width(8192, 448, 300, 256, 492), Some(32));
+        assert_eq!(Sparse.width(0, 448, 300, 256, 492), None);
+        assert_eq!(Sparse.width(256, 448, 0, 256, 492), None);
+    }
+
+    #[test]
+    fn one_world_uses_live_rows_for_both_hessians_and_the_transpose() {
+        for (owner, threads, grid) in [(InitialGroup, 128, 75), (DeltaGroup, 256, 38)] {
+            let slots = owner.width(1, 448, 300, threads, 512).unwrap();
+            assert_eq!(slots, 300);
+            assert_eq!(slots.div_ceil(threads / 32), grid);
+        }
+        assert_eq!(Row.width(1, 448, 300, 448, 164), Some(288));
+        assert_eq!(Row.width(1, 224, 300, 224, 164), Some(224));
     }
 
     #[test]
@@ -140,12 +161,12 @@ mod tests {
         // 512 blocks of 128 threads fill 2,048 warps on this example device.
         for (worlds, slots, rows) in [(4, 448, 448), (512, 24, 128), (8192, 1, 32)] {
             for group in [InitialGroup, DeltaGroup] {
-                assert_eq!(group.width(worlds, 448, 128, 512), Some(slots));
+                assert_eq!(group.width(worlds, 448, 448, 128, 512), Some(slots));
             }
-            assert_eq!(Row.width(worlds, 448, 128, 512), Some(rows));
+            assert_eq!(Row.width(worlds, 448, 448, 128, 512), Some(rows));
         }
-        assert_eq!(InitialGroup.width(512, 7, 128, 512), Some(7));
-        assert_eq!(Row.width(512, 96, 128, 512), Some(96));
+        assert_eq!(InitialGroup.width(512, 7, 300, 128, 512), Some(7));
+        assert_eq!(Row.width(512, 96, 300, 128, 512), Some(96));
     }
 
     #[test]

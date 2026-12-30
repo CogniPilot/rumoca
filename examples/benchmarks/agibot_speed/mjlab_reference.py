@@ -51,11 +51,21 @@ def verify_reference(source, libraries):
         raise RuntimeError(f"Expected MuJoCo and MuJoCo Warp {release} with Warp 1.20.1")
 
 
+ORDER_CONTROLS = {
+    "contacts-and-rows": DeterminismType.CONTACTS | DeterminismType.CONSTRAINT,
+    "atomics": DeterminismType.ATOMICS,
+    "atomics-and-contacts": DeterminismType.ATOMICS | DeterminismType.CONTACTS,
+    "atomics-and-rows": DeterminismType.ATOMICS | DeterminismType.CONSTRAINT,
+}
+
+
 class CaptureSimulation(Simulation):
     """Verify the Warp kernel mode at the point MJLab captures its CUDA graphs."""
 
-    def __init__(self, *args, deterministic, **kwargs):
+    def __init__(self, *args, deterministic, order_control=None, **kwargs):
         self.expected = DeterminismType.ALL if deterministic else DeterminismType.NONE
+        if order_control:
+            self.expected = ORDER_CONTROLS[order_control]
         self.captured_mode = None
         super().__init__(*args, **kwargs)
         if self.captured_mode != self.expected or self.wp_model.opt.deterministic != self.expected:
@@ -63,8 +73,8 @@ class CaptureSimulation(Simulation):
 
     def create_graph(self):
         options = self.wp_model.opt
-        if self.expected == DeterminismType.ALL:
-            options.deterministic = int(DeterminismType.ALL)
+        if self.expected != DeterminismType.NONE:
+            options.deterministic = int(self.expected)
         self.captured_mode = options.deterministic
         if self.captured_mode != self.expected:
             raise RuntimeError(f"Expected Warp determinism {self.expected}, got {self.captured_mode}")
@@ -175,7 +185,8 @@ def measure(args, worlds):
         if args.capture_policy is not None or args.capture_sampling is not None or args.preallocate_adam:
             if agent.num_steps_per_env != 24:
                 raise RuntimeError("Expected a 24-decision MJLab rollout")
-            sim = CaptureSimulation(worlds, task.sim, model, device="cuda:0", deterministic=args.deterministic)
+            sim = CaptureSimulation(args.physics_batch or worlds, task.sim, model, device="cuda:0",
+                                    deterministic=args.deterministic, order_control=args.order_control)
         else:
             sim = Simulation(worlds, task.sim, model, device="cuda:0")
         if not sim.use_cuda_graph or sim.step_graph is None or sim.reset_graph is None:
@@ -187,7 +198,14 @@ def measure(args, worlds):
         signals = PolicySignals(args.signals, worlds, pose, motors,
                                 model.jnt_qposadr[joints], model.jnt_dofadr[joints])
         try:
-            environment = MjlabSonic089(sim, signals, round(task.episode_length_s / seconds))
+            physics = sim
+            if args.physics_batch:
+                from physics_batches import PhysicsBatches
+
+                print(f"Untimed deterministic check, {worlds} worlds in physics batches of {args.physics_batch}",
+                      flush=True)
+                physics = PhysicsBatches(sim, worlds)
+            environment = MjlabSonic089(physics, signals, round(task.episode_length_s / seconds))
             if args.capture_policy is not None:
                 from policy_capture import PolicyCapture
 
@@ -200,7 +218,7 @@ def measure(args, worlds):
 
                 deterministic = sim.captured_mode == DeterminismType.ALL
                 with SamplingCapture(args.capture_sampling, worlds, args.updates, deterministic) as capture:
-                    if deterministic:
+                    if deterministic or args.capture_physics:
                         capture.watch_physics(environment)
                     train(environment, agent.num_steps_per_env, args.updates, agent.seed, config, capture=capture)
                 if args.seed is not None:
@@ -230,7 +248,16 @@ def measure(args, worlds):
         directory = args.capture_policy or args.capture_sampling
         if directory is not None:
             (directory / "njmax.bin").write_bytes(int(sim.wp_data.njmax).to_bytes(4, "little"))
-            (directory / "naconmax.bin").write_bytes(int(sim.wp_data.naconmax).to_bytes(4, "little"))
+            groups = worlds // sim.wp_data.nworld
+            (directory / "naconmax.bin").write_bytes((groups * int(sim.wp_data.naconmax)).to_bytes(4, "little"))
+            if args.physics_batch:
+                (directory / "physics_batch.bin").write_bytes(args.physics_batch.to_bytes(4, "little"))
+            if args.order_control:
+                # Keep the actual captured mask on both the learner and the physics frames.
+                mask = int(sim.captured_mode).to_bytes(1, "little")
+                for index in range(1, args.updates + 1):
+                    (directory / f"update-{index:03d}/physics/warp_control.bin").write_bytes(mask)
+                (directory / "warp_control.bin").write_bytes(mask)
             return
     return dict(worlds=worlds, steps_per_env=args.rollout_steps or agent.num_steps_per_env,
                 measurement="rollout" if args.rollout_steps else "rollout and PPO", decision_seconds=seconds,
@@ -261,8 +288,20 @@ def main():
     capture = parser.add_mutually_exclusive_group()
     capture.add_argument("--capture-policy", type=Path)
     capture.add_argument("--capture-sampling", type=Path)
+    parser.add_argument("--capture-physics", action="store_true")
+    parser.add_argument("--order-control", choices=ORDER_CONTROLS)
     parser.add_argument("--deterministic", action="store_true")
+    parser.add_argument("--physics-batch", type=int)
     args = parser.parse_args()
+    if args.capture_physics and (args.capture_sampling is None or args.deterministic):
+        parser.error("--capture-physics requires default-mode --capture-sampling")
+    if args.order_control and not args.capture_physics:
+        parser.error("--order-control requires an untimed --capture-physics trace")
+    if args.physics_batch is not None:
+        if args.capture_sampling is None or not args.deterministic:
+            parser.error("--physics-batch requires --capture-sampling and --deterministic")
+        if not 0 < args.physics_batch < args.worlds[0] or args.worlds[0] % args.physics_batch:
+            parser.error("--physics-batch must be a positive proper divisor of the world count")
     if args.seed is not None and (not 0 <= args.seed < 2**32 or args.deterministic):
         parser.error("--seed requires an unsigned 32-bit seed and default Warp reductions")
     if args.preallocate_adam and (args.profile or args.capture_policy or args.capture_sampling

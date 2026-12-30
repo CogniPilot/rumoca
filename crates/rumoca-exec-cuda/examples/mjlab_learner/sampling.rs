@@ -310,6 +310,15 @@ enum Comparison {
 }
 
 impl Comparison {
+    fn physics_groups(&self, worlds: u32, marker: &[u8]) -> Result<u32> {
+        let width = u32::from_le_bytes(marker.try_into()?);
+        if *self != Self::Physics || width == 0 || width >= worlds || !worlds.is_multiple_of(width)
+        {
+            return Err("invalid physics batch in MJLab deterministic capture".into());
+        }
+        Ok(worlds / width)
+    }
+
     fn select(mode: &[u8], initial: bool, observations: bool) -> Result<Self> {
         match (mode, initial, observations) {
             ([1], false, false) => Ok(Self::Physics),
@@ -333,6 +342,9 @@ struct Witness {
 
 impl Witness {
     fn load(dir: &Path, plan: &Plan, updates: u32) -> Result<Self> {
+        if dir.join("warp_control.bin").try_exists()? {
+            return Err("partial Warp ordering controls are only for offline comparison".into());
+        }
         let rows = plan.rows as usize * updates as usize;
         let worlds = plan.rows / DRAWS;
         let initial_seed = match fs::read(dir.join("seed.bin")) {
@@ -360,6 +372,14 @@ impl Witness {
             dir.join("initial").try_exists()?,
             dir.join("update-001/observations.bin").try_exists()?,
         )?;
+        let batch = dir.join("physics_batch.bin");
+        if batch.try_exists()? {
+            let groups = mode.physics_groups(worlds, &fs::read(batch)?)?;
+            println!(
+                "Untimed MJLab reference used {groups} physics groups of {} worlds per tick and one {worlds}-world learner",
+                worlds / groups
+            );
+        }
         if initial_seed.is_some() && mode != Comparison::Learner {
             return Err(
                 "a seeded MJLab rollout needs its full initial policy and learner inputs".into(),
@@ -416,6 +436,19 @@ impl Witness {
 #[cfg(test)]
 mod tests {
     use super::{Comparison, Result};
+
+    #[test]
+    fn physics_groups_require_a_complete_ordered_partition() -> Result<()> {
+        let check = |mode: Comparison, width: u32| mode.physics_groups(8192, &width.to_le_bytes());
+        assert_eq!(check(Comparison::Physics, 256)?, 32);
+        for width in [0, 300, 8192, 16384] {
+            assert!(check(Comparison::Physics, width).is_err());
+        }
+        assert!(check(Comparison::Learner, 256).is_err());
+        assert!(check(Comparison::Sampling, 256).is_err());
+        assert!(Comparison::Physics.physics_groups(8192, &[1]).is_err());
+        Ok(())
+    }
 
     #[test]
     fn incomplete_learner_captures_never_fall_back_to_sampling() -> Result<()> {

@@ -193,7 +193,6 @@ impl Update<'_, '_> {
     fn record_live(&self, root: &Path, count: u32, losses: [f64; 3]) -> Result<()> {
         self.check_steps(count)?;
         let dir = root.join(format!("update-{count:03}"));
-        fs::create_dir(&dir)?;
         self.rollout.record_live(root, &dir)?;
         for (name, model) in [("actor", &self.actor), ("critic", &self.critic)] {
             let path = dir.join(name);
@@ -338,6 +337,10 @@ impl Timing {
             };
             if let Some(dir) = &expected {
                 update.bridge.check_rollout(dir)?;
+            }
+            if warmup && let Some(root) = &self.record_live {
+                // A live physics trace can write tick frames before the PPO update.
+                fs::create_dir(root.join(format!("update-{:03}", i + 1)))?;
             }
             sampler.fill(&update.rollout, i)?;
             update.execute(Some(&mut metrics))?;

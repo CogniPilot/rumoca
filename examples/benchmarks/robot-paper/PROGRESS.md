@@ -9,6 +9,7 @@ number of worlds, seed, number of updates, and evaluation protocol.
 
 | Task | Reference | Check before claiming a faster trained policy |
 |---|---|---|
+| AgiBot SONIC 089 PPO | MJLab with MuJoCo Warp 4.1.0 and RSL-RL 5.5.2 | Compare live physics and both learner updates, then inspect full-width launches and repeat the default-mode rollouts. |
 | MicroDuck PPO, 14 motors | Pollen Velocity2 walking teacher, MuJoCo Warp 3.8.1 and RSL-RL 5.0.1 | Validate the learner, all rough-terrain dynamics and the trajectory distribution. Evaluate walking at the same update and wall-time budgets. |
 | MicroDuck ∇PO | NablaEngine and NablaPO on the shared velocity tracking task | Test both policies on the same independent resets. Report falls, forward speed and tracking errors. |
 | Unitree G1 ∇PO | NablaEngine and NablaPO, box carry | Score pickup and carry over all 656 decisions for 256 evaluation worlds. |
@@ -67,7 +68,7 @@ for both runs. Component timings exclude scene setup, compilation and
 policy evaluation. The clean ten-stage plant build on this machine took
 9.28 s of cumulative Modelica-to-CUDA time (longest stage 4.70 s).
 The complete build including NVCC took about 77 s with two build jobs.
-The learner's 4.73 s of Modelica compilation was measured separately.
+The learner's separate 4.73 s build included CUDA assembly.
 With cooperative height-field traversal and packed convex faces, the
 ten-stage compiler total was 7.68 s. A separate cold build with the
 local cache enabled took 61.19 s including NVCC. The next build with
@@ -97,6 +98,35 @@ preserved the 20-tick contact and constraint checks. In two passes
 over the 4,096-world, 18,432-contact fixture, their median collision
 times were about 6%, 16% and 17% higher than the default. Keep the
 default optimization level in the timed deployment.
+
+### MicroDuck compilation
+
+The [ten-stage build](../../../infra/benchmarks/microduck/README.md#measure-compilation-of-the-ten-physics-stages)
+used three jobs on six logical CPUs of the shared Ryzen 9 5950X, with
+box–mesh and height-field queued first. The compiler now shares the two
+template references to the same Solve artifacts and defers scalar rows,
+plans and variable metadata until a template reads them. The comparison
+uses the renderer at `023626ff776b` and the revised renderer in the same
+`msl-fast` configuration. The six runs alternated in ABBAAB order.
+
+| Source generation, empty caches | Wall times (s) | Median (s) |
+|---|---|---:|
+| Original renderer | 7.984, 7.248, 7.707 | 7.707 |
+| Revised renderer | 2.871, 2.886, 3.180 | 2.886 |
+
+The 2.67× ratio applies to Modelica-to-CUDA compilation. All ten generated
+physics sources and all 18 learner CUDA sources and headers matched byte
+for byte. Five learner manifests matched after normalizing the output path.
+The contact and constraint checks passed on 20 ticks. The full-chain
+comparison still exceeds tolerance in the Newton solve.
+
+With the revised renderer, a cold physics build including NVCC 12.9.86
+for `sm_86` took 77.54 s. Box–mesh spent 2.52 s generating CUDA and
+75.00 s in the CUDA build. All ten cached binaries matched that build.
+With both physics caches warm, rebuilding the Pollen PPO learner from
+scratch after restoring physics took 5.871, 5.869 and 6.114 s in total.
+These measurements exclude Rust tool builds, loading the environment,
+and training.
 
 ### Velocity2 training and held-out evaluation
 
@@ -281,6 +311,54 @@ The 501-update policy still missed the 0.25 m/s command and had higher
 straight-line velocity error than the baseline. A comparison over a
 single seed and sparse checkpoint times cannot establish a general
 time to convergence.
+
+## AgiBot SONIC 089 PPO
+
+The [deterministic check](../robot-rl.md#verify-a-large-policy-batch-in-smaller-physics-groups)
+uses the velocity task with 24 decisions per update and four 5 ms
+physics ticks per decision. Rumoca integrated each batch at full width
+for two consecutive updates on the RTX 3090. The saved physics states,
+stage outputs, solver diagnostics, actions, rewards, termination flags,
+PPO loss metrics, weights, normalizers and Adam state matched exactly.
+
+| Worlds | Worlds per Warp physics graph | World ticks | Worlds with Newton limit flags after updates 1 and 2 |
+|---:|---:|---:|---:|
+| 1 | 1 | 192 | 0, 0 |
+| 32 | 32 and 8 | 6,144 | 0, 0 |
+| 512 | 512 and 256 | 98,304 | 15, 22 |
+| 8,192 | 256 | 1,572,864 | 238, 302 |
+
+At 32 and 512 worlds, grouped and ungrouped Warp produced identical
+bytes in all 175 common files. The 8,192-world deterministic Warp graph
+exceeded the reduction workspace limit. Its grouped check used 32 local
+contact pools and one full-width learner. All runs had zero terminations.
+These checks cover the sampled states and exclude performance and
+long-horizon learning claims.
+
+Separate [Nsight traces](../robot-rl.md#check-the-generated-cuda-deployment)
+used full-width Warp defaults and Rumoca FP32 atomics. Rumoca now limits
+worker counts by the live row budget as well as the captured capacity.
+At one world this changed the initial and incremental Hessian grids
+from 112 and 56 blocks to 75 and 38, and the transpose from 448 to
+288 threads. All 16 tracked stages matched grid dimensions, block
+dimensions and dynamic shared memory at both widths. The serial
+ordering checks passed on all 192 ticks per run.
+
+| Worlds | Newton iterations, Rumoca / Warp | Ticks with different counts | First difference | Physics kernels, Rumoca / Warp |
+|---:|---:|---:|---:|---:|
+| 1 | 1,004 / 1,003 | 1 | 56 | 30,316 / 29,359 |
+| 8,192 | 1,909 / 1,910 | 5 | 36 | 45,701 / 41,150 |
+
+The full graphs differ. Rumoca issued 15 device copies per physics
+tick and Warp issued one. At 8,192 worlds two 128 MiB copies accounted
+for 160 ms of the 217 ms of summed native copy time. The convex pair
+contact kernel accounted for 28.1% of the summed native physics kernel
+time, followed by connect constraints at 9.9% and the cooperative
+Newton solve at 9.4%. Overlapping kernels and copies make these sums
+unsuitable for estimating end-to-end gains. Compare repeated default-mode
+trajectories before timing changes. Keep the earlier
+[throughput study](../robot-comparisons.md#paired-review-results-on-the-rtx-3090)
+separate from these untimed checks.
 
 ## ∇PO
 

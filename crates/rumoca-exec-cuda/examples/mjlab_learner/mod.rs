@@ -395,6 +395,14 @@ pub(crate) struct Comparison<'a> {
     pub(crate) stream_seed: Option<u32>,
 }
 
+pub(crate) fn recording_path(base: &Path, atomic: bool) -> PathBuf {
+    base.join(if atomic {
+        "nondeterministic"
+    } else {
+        "deterministic"
+    })
+}
+
 pub(crate) fn run(
     driver: &CudaDriver,
     paths: &[PathBuf],
@@ -490,13 +498,7 @@ pub(crate) fn run(
         samples,
         atomic,
         worlds,
-        record_live: record_live.map(|base| {
-            base.join(if atomic {
-                "nondeterministic"
-            } else {
-                "deterministic"
-            })
-        }),
+        record_live: record_live.map(|base| recording_path(base, atomic)),
         sampling: updates
             .map(|n| {
                 sampling::Sampler::new(driver, build, n, worlds, witness, seed_only, stream_seed)

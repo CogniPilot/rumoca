@@ -6,6 +6,7 @@
 
 mod agibot;
 mod microduck;
+mod physics;
 pub(super) mod replays;
 
 pub(super) use agibot::record_initial_policy;
@@ -27,6 +28,9 @@ pub(crate) struct Args {
     /// Also report each decision and the final bootstrap observation.
     #[arg(long)]
     by_step: bool,
+    /// Compare recorded AgiBot states, forces and solver diagnostics at every physics tick.
+    #[arg(long, conflicts_with = "microduck")]
+    by_tick: bool,
     /// Use the six-decision BAM walking capture from microduck-cuda --walking-record-live.
     #[arg(long)]
     microduck: bool,
@@ -214,6 +218,9 @@ fn collect(args: &Args) -> Result<String> {
         microduck::collect(pair, &mut report)?;
     } else {
         agibot::collect(pair, &mut report)?;
+        if args.by_tick {
+            physics::collect(pair, &mut report)?;
+        }
     }
     Ok(report.output)
 }

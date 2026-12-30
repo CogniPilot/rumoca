@@ -93,6 +93,7 @@ pub(in crate::benchmark_cmd) fn append(
             first: paths[a].clone(),
             second: paths[b].clone(),
             by_step: false,
+            by_tick: false,
             microduck: duck,
         };
         let rows = collect(&args).with_context(|| format!("{task} {pair}"))?;
@@ -117,6 +118,33 @@ mod tests {
         assert!(check_walking_inputs("abcd  policy_weights.bin\n", &manifest).is_ok());
         assert!(check_walking_inputs("abcd  policy_noise.bin\n", &manifest).is_err());
         assert!(check_walking_inputs("abce  policy_weights.bin\n", &manifest).is_err());
+    }
+
+    #[test]
+    fn partial_warp_order_is_a_diagnostic_only() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        let receipt = Receipt::Agibot([String::new(), String::new()]);
+        fs::write(root.join("worlds.bin"), 1_u32.to_le_bytes())?;
+        fs::write(root.join("updates.bin"), 2_u32.to_le_bytes())?;
+        fs::write(root.join("deterministic.bin"), [0])?;
+        for (mask, mode) in [
+            (3, "warp-contacts-and-rows"),
+            (4, "warp-atomics"),
+            (5, "warp-atomics-and-contacts"),
+            (6, "warp-atomics-and-rows"),
+        ] {
+            fs::write(root.join("warp_control.bin"), [mask])?;
+            assert_eq!(agibot::mode(root)?, mode);
+            let error = receipt.check(root, 99, 1, true).unwrap_err();
+            assert!(error.to_string().contains("wrong replay mode"));
+        }
+        fs::write(root.join("warp_control.bin"), [7])?;
+        assert!(agibot::mode(root).is_err());
+        fs::write(root.join("warp_control.bin"), [4])?;
+        fs::write(root.join("deterministic.bin"), [1])?;
+        assert!(agibot::mode(root).is_err());
+        Ok(())
     }
 
     #[test]
