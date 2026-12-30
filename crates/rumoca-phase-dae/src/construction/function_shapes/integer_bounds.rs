@@ -39,13 +39,15 @@ impl ShapeEnvironment {
         &self,
         expression: &Expression,
     ) -> IntegerInterval {
-        if let Some(ProvenValue::Integer(value)) = eval_expr(expression, &self.shape_aware_values())
-            .ok()
-            .as_ref()
-            .and_then(ProvenValue::from_settled)
-        {
+        if let Some(ProvenValue::Integer(value)) = self.settled_value(expression) {
             return IntegerInterval::exact(value);
         }
+        self.unsettled_integer_interval(expression)
+    }
+
+    /// The caller has already tried to settle this node. Its operands
+    /// can still be exact or carry independent bounds.
+    pub(super) fn unsettled_integer_interval(&self, expression: &Expression) -> IntegerInterval {
         match expression {
             Expression::Literal {
                 value: Literal::Integer(value),

@@ -517,7 +517,29 @@ impl ShapeEnvironment {
         self.bind_integer_bounds(name, merged.0, merged.1);
     }
 
-    /// The proven translation-time value of an expression, if it has one.
+    /// An exact scalar for a guard or extent. A bounded run-time value,
+    /// even a singleton interval, cannot settle an extent (MLS §12.2).
+    fn settled_value(&self, expression: &Expression) -> Option<ProvenValue> {
+        let values = self.shape_aware_values();
+        // Borrow a plain reference through the same lexical lookup as
+        // eval_expr. A missing binding is routine in an affine proof.
+        if let Expression::VarRef {
+            name, subscripts, ..
+        } = expression
+            && subscripts.is_empty()
+        {
+            return values
+                .get_reference_value(name)
+                .as_deref()
+                .and_then(ProvenValue::from_settled);
+        }
+        eval_expr(expression, &values)
+            .ok()
+            .as_ref()
+            .and_then(ProvenValue::from_settled)
+    }
+
+    /// The proven translation-time value or Integer interval of an expression.
     ///
     /// Absence is a valid semantic outcome — MLS §4.5 lets a parameter be
     /// established by the initialization problem instead — so the caller
@@ -532,14 +554,10 @@ impl ShapeEnvironment {
     /// this view; they keep `size` symbolic so a loop bound stays a compact
     /// domain.
     pub(super) fn proven_value(&self, expression: &Expression) -> Option<ProvenValue> {
-        if let Some(value) = eval_expr(expression, &self.shape_aware_values())
-            .ok()
-            .as_ref()
-            .and_then(ProvenValue::from_settled)
-        {
+        if let Some(value) = self.settled_value(expression) {
             return Some(value);
         }
-        let interval = self.proven_integer_interval(expression);
+        let interval = self.unsettled_integer_interval(expression);
         (!interval.is_unbounded()).then_some(ProvenValue::IntegerRange(interval))
     }
 
