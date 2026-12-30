@@ -26,13 +26,12 @@ pub(in super::super) fn omc_parity_cache_dir() -> PathBuf {
 
 pub(in super::super) fn load_msl_quality_baseline(path: &Path) -> io::Result<MslQualityBaseline> {
     let raw = fs::read(path)?;
-    // Strict historical runtime-evidence validation is activated separately,
-    // with an eligible baseline. Preserve the existing typed reader here.
-    let snapshot = serde_json::from_slice(&raw)?;
-    let targets = rumoca_msl_quality::standalone::snapshot_targets(&snapshot)?;
-    let mut baseline: MslQualityBaseline = serde_json::from_value(snapshot)
+    // Decode metrics from the original bytes so duplicate fields are rejected.
+    // The roster also needs the compiler census outside the historical metric schema.
+    let mut baseline: MslQualityBaseline = serde_json::from_slice(&raw)
         .map_err(|error| io::Error::other(format!("invalid MSL quality baseline JSON: {error}")))?;
-    if let Some(targets) = targets {
+    let snapshot = serde_json::from_slice(&raw)?;
+    if let Some(targets) = rumoca_msl_quality::standalone::snapshot_targets(&snapshot)? {
         baseline.sim_target_models = targets.model_names.len();
         baseline.sim_success_rate = sim_success_rate(baseline.sim_ok, baseline.sim_target_models)
             .ok_or_else(|| io::Error::other("empty standalone roster"))?;
