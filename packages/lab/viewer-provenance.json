@@ -84,7 +84,7 @@
   "sitl/rdd2.parm": "telemetry rates under the names the pinned ArduPilot registers (MAV1_*, not SR0_*)",
   "vehicle-catalog.mjs": "bind browser presentations to Modelica fleet capabilities including the AgiBot preview",
   "visuals.js": "bind the generated Modelica marine lighting and effects",
-  "wreck-field-bytes.mjs": "join a file published in parts, checking each",
+  "wreck-field-bytes.mjs": "join a file published in parts, checking each, and load a file through the record that names it",
   "wreck-game-current.mjs": "load the locator in the parts its record names",
   "wreck-mesh.html": "named Rumoca Lab",
   "wreck-volume.html": "named Rumoca Lab",

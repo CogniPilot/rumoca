@@ -5,7 +5,7 @@ import {join, resolve, sep} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {checkoutCommit, librarySourceDigest, requireBuiltFrom} from './runtime-provenance.mjs';
 import {citiesSourcePack, withBuiltinLibrary} from '../../infra/modelica_models/assemble-library.mjs';
-import {splitLocators} from './split-files.mjs';
+import {splitLocators, splitRecorded} from './split-files.mjs';
 import {sessionFiles} from './session-files.mjs';
 import {addSpeech} from './speech-pack.mjs';
 import {addSessions} from './session-pack.mjs';
@@ -21,7 +21,9 @@ import {modelMetadata} from '../../infra/modelica_models/model-metadata.mjs';
 // differ. Every path is relative to /sim/.
 
 const packageDir = fileURLToPath(new URL('.', import.meta.url));
-export const astronomyFiles = Object.freeze(['starmap.png', 'hipparcos.bin', 'de440s.bsp', 'README.md']);
+// The sky's files. `kernelRecord` names the planetary kernel.
+const kernelRecord = 'de440s.json';
+export const astronomyFiles = Object.freeze(['starmap.png', 'hipparcos.bin', kernelRecord, 'de440s.bsp', 'README.md']);
 export const pinnedOcean = 'abbde1a61cb44de3579c8c23f4d504054557f307';
 export const oceanRepository = 'https://github.com/CogniPilot/ocean_web.git';
 
@@ -270,13 +272,21 @@ export async function addSceneResources(add, prebuilt) {
   }
 }
 
-async function addPlayer(add, {bevyHud, planetShaders, speech, sessions, sessionPlayer, scene}) {
-  add('moving-company.json', {source: 'sim', text: async () => JSON.stringify(await movingCompany())});
-  add('favicon.svg', {source: 'sim', file: simIcon});
+// The sky's files in `entries`, the site's files by path. The planetary kernel
+// is larger than a host of the site allows one file to be, so it is published
+// in parts that its record lists (split-files.mjs).
+export async function addAstronomy(entries, add) {
   const astronomy = join(packageDir, '../../modelica/packs/RumPakStd/Resources/Astronomy');
   for (const name of astronomyFiles) {
     add('assets/astronomy/' + name, {source:'sim', file:join(astronomy, name)});
   }
+  await splitRecorded(entries, 'assets/astronomy/' + kernelRecord);
+}
+
+async function addPlayer(entries, add, {bevyHud, planetShaders, speech, sessions, sessionPlayer, scene}) {
+  add('moving-company.json', {source: 'sim', text: async () => JSON.stringify(await movingCompany())});
+  add('favicon.svg', {source: 'sim', file: simIcon});
+  await addAstronomy(entries, add);
   await addSceneResources(add, scene);
   if (bevyHud) {
     for (const name of ['bevy_scene.js', 'bevy_scene_bg.wasm', 'bevy_hud.js', 'bevy_hud_bg.wasm']) {
@@ -325,7 +335,7 @@ async function catalogSite({speech, sessions, sessionPlayer, planetShaders, acto
   const add = (path, entry) => entries.set(path, entry);
   const viewer = join(packageDir, 'viewer');
   for (const path of await sessionFiles(viewer)) add(path, {source:'sim',file:join(viewer,path)});
-  await addPlayer(add, {bevyHud, planetShaders, speech, sessions, sessionPlayer, scene});
+  await addPlayer(entries, add, {bevyHud, planetShaders, speech, sessions, sessionPlayer, scene});
   const staged = await addPacks(entries, add, actorStudio, packs);
   const pages = ['index.html',...Object.values(hosts).map(host=>host.page.slice(2)).filter(path=>!path.includes('/'))];
   for (const path of pages) {
@@ -369,7 +379,7 @@ export async function describeSite({ocean, generated, runtime, microduck, actorS
   // This package's viewer, its own files and those it took from Ocean Web
   // (viewer-provenance.json), replaces the checkout's file of the same path.
   for (const path of await filesUnder(shell)) add(path, {source: 'sim', file: join(shell, path)});
-  await addPlayer(add, {bevyHud, planetShaders, speech, sessions, sessionPlayer, scene});
+  await addPlayer(entries, add, {bevyHud, planetShaders, speech, sessions, sessionPlayer, scene});
   add('index.html', {source: 'sim', text: () => starterPage({actorStudio, speech, sessions})});
   const simulationPage = async world => {
     let page = world === 'ocean' ? await oceanPage(shell) : await cityPage(shell, world);

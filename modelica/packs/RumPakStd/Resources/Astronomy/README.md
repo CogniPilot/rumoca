@@ -45,4 +45,6 @@ missing proper motions use zero. The original measurements remain unchanged.
 
 NAIF permits redistribution of its unmodified kernels. `de440s.bsp` is distributed byte-for-byte with the original metadata. The Modelica reader uses the published DAF/SPK format. [NAIF redistribution rules](https://naif.jpl.nasa.gov/naif/rules.html), [Acton (1996)](https://doi.org/10.1016/0032-0633%2895%2900107-7)
 
+`de440s.json` names the kernel for the web viewer. A web host that limits the size of one file serves the kernel as consecutive parts (`de440s.bsp.part1`, `de440s.bsp.part2`, …), and the `de440s.json` it serves lists them in order with the SHA-256 of each. Joined in that order, the parts are the kernel byte-for-byte, and the viewer reads it only after joining them.
+
 Update a kernel by replacing the resource and recording its SHA-256, time coverage, and target and centre IDs in the Modelica record. A replay can retain the exact kernel version it used. `Rumoca.IO.SPK` reads DAF metadata and type 2 position records. `Rumoca.Astronomy.spkType2State` evaluates a record in Modelica, and `Type2StateQuery` exposes the same evaluation for compiled native queries. The viewer pipeline still needs UTC-to-TDB conversions and apparent positions.
