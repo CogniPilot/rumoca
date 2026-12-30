@@ -86,9 +86,13 @@ pub(in crate::dae_transform) fn has_redundant_loop_closure(
     })
 }
 
-pub(in crate::dae_transform) fn index_reduction_constraints(
+/// An ordinary proof belongs to its residual. A lift belongs to a specific
+/// algebraic, so the pass can check its eligibility before following any of
+/// the equations that would materialize its value.
+pub(in crate::dae_transform) fn index_reduction_candidates(
     view: dae::DaeView<'_>,
     facts: &DifferentiationFacts,
+    admit_lift: impl Fn(u32) -> bool,
 ) -> Vec<HolonomicConstraint> {
     let mut batch = HolonomicProofBatch::new(facts, view.expression_count());
     let mut candidates = Vec::new();
@@ -97,6 +101,7 @@ pub(in crate::dae_transform) fn index_reduction_constraints(
             candidates.push(row.constraint(proof, None));
         }
         if let Some((algebraic, definition)) = causal_definition(view, facts, row.residual)
+            && admit_lift(algebraic.index())
             && let Some(proof) = prove_algebraic_lift_differentiation(
                 view,
                 &mut batch,

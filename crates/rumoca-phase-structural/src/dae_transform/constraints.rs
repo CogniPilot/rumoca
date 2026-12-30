@@ -32,7 +32,7 @@ mod value_identity;
 use direct_derivative::DirectDerivatives;
 use holonomic_walk::HolonomicProofWalk;
 use lifted_values::{AdditiveValueSearch, LiftedDefinition};
-pub(super) use rows::{has_redundant_loop_closure, index_reduction_constraints};
+pub(super) use rows::{has_redundant_loop_closure, index_reduction_candidates};
 use state_derivative::has_state_only_first_derivative;
 
 use materialization::can_materialize_holonomic_value;
@@ -973,6 +973,14 @@ fn state_anchor<'dae>(
         }
         _ => None,
     }
+}
+
+#[cfg(test)]
+pub(super) fn index_reduction_constraints(
+    view: dae::DaeView<'_>,
+    facts: &DifferentiationFacts,
+) -> Vec<HolonomicConstraint> {
+    index_reduction_candidates(view, facts, |_| true)
 }
 
 #[cfg(test)]

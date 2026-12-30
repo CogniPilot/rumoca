@@ -95,7 +95,7 @@ use std::ops::ControlFlow;
 use self::constraints::holonomic_constraints;
 use self::constraints::{
     DiscardedInitialValue, direct_state_constraints, discarded_stated_initial_value,
-    index_reduction_constraints,
+    index_reduction_candidates,
 };
 use self::initial_pins::{stated_initial_variables, transferred_initial_values};
 use self::observation::{
@@ -1757,8 +1757,7 @@ fn holonomic_candidates(
     perturb_enumeration: &mut impl FnMut(&mut Vec<HolonomicConstraint>),
     screen: Option<&demotion_screen::DemotionScreen<'_>>,
 ) -> Result<Vec<HolonomicConstraint>, StructuralError> {
-    let (mut candidates, incident) = source.inspect(|view, facts| {
-        let candidates = index_reduction_constraints(view, facts);
+    let mut candidates = source.inspect(|view, facts| {
         // The over-determined block is the same for every maximum matching,
         // so the pass's base matching serves when the screen has one.
         let incident =
@@ -1774,15 +1773,12 @@ fn holonomic_candidates(
                 }
                 None => crate::overdetermined_block_variables(view)?,
             };
-        Ok::<_, StructuralError>((candidates, incident))
+        Ok::<_, StructuralError>(index_reduction_candidates(view, facts, |variable| {
+            incident.contains(&variable)
+        }))
     })?;
     perturb_enumeration(&mut candidates);
-    candidates.retain(|candidate| {
-        !differentiated_owners.contains(&candidate.owner_key())
-            && candidate
-                .lifted_algebraic
-                .is_none_or(|variable| incident.contains(&variable))
-    });
+    candidates.retain(|candidate| !differentiated_owners.contains(&candidate.owner_key()));
     candidates.sort_by_key(|candidate| {
         (
             usize::from(candidate.lifted_algebraic.is_some()),
