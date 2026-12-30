@@ -4,9 +4,10 @@
 //! small, but its cost per function dominates code generation when a model
 //! has many small kernels. The single-pass allocator is several times faster
 //! and gives every spilled value its own slot, so its frame grows with the
-//! function's value count. A function of at most [`SINGLE_PASS_VALUE_LIMIT`]
-//! SSA values therefore compiles single-pass, where that growth is bounded,
-//! and every larger function keeps the backtracking allocator. Every frame
+//! function's value count. Ordinary kernels of at most [`SINGLE_PASS_VALUE_LIMIT`]
+//! SSA values therefore compile single-pass, where that growth is bounded.
+//! Large forwarding batches keep shared arguments live across many calls and
+//! benefit from the backtracking allocator even with few SSA values. Every frame
 //! larger than the guard page is also probed (see
 //! [`super::host_runtime::host_jit_builder`]), so no frame can step past the
 //! guard page whichever allocator formed it. The allocator changes only
@@ -18,14 +19,24 @@
 //! every computed value are those of compiling them one at a time.
 
 use std::cell::RefCell;
+use std::sync::OnceLock;
 
 use cranelift_codegen::isa::{OwnedTargetIsa, TargetIsa};
 use cranelift_codegen::settings::{self, Configurable};
 use cranelift_module::{FuncId, Module, ModuleReloc};
 use rayon::prelude::*;
 
-/// Functions with at most this many SSA values use the single-pass allocator.
+/// Kernels with at most this many SSA values use the single-pass allocator.
 pub(super) const SINGLE_PASS_VALUE_LIMIT: usize = 2048;
+
+/// Below this many calls the extra allocator setup can cost more than
+/// optimizing the wrapper. The callee bodies always use the kernel policy.
+pub(super) const DIRECT_LOWERING_MIN_CALLS: usize = 128;
+
+pub(super) enum FunctionKind {
+    Kernel,
+    CallBatch { calls: usize },
+}
 
 thread_local! {
     /// The single-pass counterpart of a module target, with that target's
@@ -34,7 +45,7 @@ thread_local! {
         const { RefCell::new(None) };
 }
 
-/// Whether a function of `values` SSA values compiles with the single-pass allocator.
+/// Whether a kernel of `values` SSA values compiles with the single-pass allocator.
 pub(super) const fn uses_single_pass(values: usize) -> bool {
     values <= SINGLE_PASS_VALUE_LIMIT
 }
@@ -228,7 +239,7 @@ pub(super) struct QueuedFunctions(Vec<QueuedFunction>);
 struct QueuedFunction {
     function: FuncId,
     context: cranelift_codegen::Context,
-    single_pass: bool,
+    kind: FunctionKind,
 }
 
 /// Queued functions compiled in one parallel round: enough to occupy every
@@ -243,13 +254,13 @@ impl QueuedFunctions {
         function: FuncId,
         context: &mut cranelift_codegen::Context,
         fresh: cranelift_codegen::Context,
+        kind: FunctionKind,
     ) -> bool {
-        let single_pass = uses_single_pass(context.func.dfg.num_values());
         let context = std::mem::replace(context, fresh);
         self.0.push(QueuedFunction {
             function,
             context,
-            single_pass,
+            kind,
         });
         self.0.len() >= QUEUE_ROUND
     }
@@ -263,14 +274,23 @@ impl QueuedFunctions {
         }
         let single_pass = single_pass_for(module.isa())?;
         let backtracking = module.isa();
+        let direct = OnceLock::new();
         let scope = crate::compiler_cache::current();
         let compiled = queued
             .into_par_iter()
             .map(|mut queued| {
-                let target = if queued.single_pass {
-                    &*single_pass
-                } else {
-                    backtracking
+                let target = match queued.kind {
+                    // The wrapper only passes arguments, adds constant output
+                    // offsets and exits on failure. There is no numerical work
+                    // to optimize across calls. Keep its arguments in registers.
+                    FunctionKind::CallBatch { calls } if calls >= DIRECT_LOWERING_MIN_CALLS => {
+                        direct
+                            .get_or_init(|| derived_target(backtracking, "opt_level", "none"))
+                            .as_deref()
+                            .map_err(Clone::clone)?
+                    }
+                    _ if uses_single_pass(queued.context.func.dfg.num_values()) => &*single_pass,
+                    _ => backtracking,
                 };
                 compile_bytes(scope.as_ref(), target, queued.function, &mut queued.context)
             })
