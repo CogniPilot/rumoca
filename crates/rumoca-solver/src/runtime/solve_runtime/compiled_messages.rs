@@ -8,6 +8,7 @@ type PartPrograms = BTreeMap<EventMessageProgramKind, Rc<dyn CompiledSolveExpres
 #[derive(Clone)]
 pub(super) struct CompiledMessagePrograms {
     execute: Rc<EventMessageProgramExecution>,
+    matrices: BTreeMap<usize, Rc<dyn CompiledSolveExpression>>,
 }
 
 impl CompiledMessagePrograms {
@@ -23,9 +24,34 @@ impl CompiledMessagePrograms {
             .enumerate()
             .map(|(index, action)| prepare_action(index, action, backend))
             .collect::<Result<Vec<_>, _>>()?;
+        let mut matrices = BTreeMap::new();
+        for (row, action) in owner.problem.events.actions.iter().enumerate() {
+            if let solve::SolveEventActionKind::Matrix(output) = &action.kind {
+                let code = backend
+                    .compile_expression(output.program())
+                    .map_err(|error| EvalSolveError::CompiledExecution {
+                        message: format!(
+                            "event matrix program {row} could not be lowered: {error}"
+                        ),
+                        span: Some(action.span),
+                    })?;
+                matrices.insert(row, code);
+            }
+        }
         Ok(Self {
+            matrices,
             execute: Rc::new(move |input| evaluate(&owner, &programs, input)),
         })
+    }
+
+    pub(super) fn matrix(
+        &self,
+        row: usize,
+    ) -> Result<&dyn CompiledSolveExpression, RuntimeSolveError> {
+        self.matrices
+            .get(&row)
+            .map(Rc::as_ref)
+            .ok_or_else(|| RuntimeSolveError::solve_ir("no prepared program for the matrix output"))
     }
 
     pub(super) fn execution(&self) -> &EventMessageProgramExecution {

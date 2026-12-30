@@ -354,6 +354,7 @@ mod jacobian_standard_modelica;
 mod live_yield_at_a_switch;
 mod loop_guard_regions;
 mod loop_guarded_smooth_relations;
+mod matrix_output;
 mod matrix_reduction_dimensions;
 mod mlir_pure_call_rows;
 mod mlir_verification_wiring;

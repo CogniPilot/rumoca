@@ -447,6 +447,7 @@ impl MeTraceRecorder {
         mut self,
         termination: Option<SimTermination>,
         diagnostics: Vec<crate::SimDiagnostic>,
+        matrix_outputs: crate::SimMatrixOutputs,
     ) -> SimResult {
         self.flush();
         SimResult {
@@ -457,6 +458,7 @@ impl MeTraceRecorder {
             variable_meta: self.meta,
             termination,
             diagnostics,
+            matrix_outputs,
             // The simulation layer fills this in from its backend's sink.
             work_counts: None,
         }
@@ -616,7 +618,7 @@ mod tests {
             }
         }
         assert!(copies <= 4, "{copies} rounds of column growth");
-        let result = trace.finish(None, Vec::new());
+        let result = trace.finish(None, Vec::new(), Default::default());
         assert_eq!(result.data[0], result.times);
         assert!(
             result.data[1]
@@ -653,7 +655,7 @@ mod tests {
             expected[0].push(time);
             expected[1].push(2.0 * time);
         }
-        let result = trace.finish(None, Vec::new());
+        let result = trace.finish(None, Vec::new(), Default::default());
         assert_eq!(result.times, expected[0]);
         assert_eq!(result.data, expected);
     }
@@ -678,7 +680,7 @@ mod tests {
                 assert!(trace.record_slice(EventLeft, time, &[1.0; 4]).unwrap());
                 assert!(trace.record_slice(Settled, time, &values).unwrap());
             }
-            let result = trace.finish(None, Vec::new());
+            let result = trace.finish(None, Vec::new(), Default::default());
             assert_eq!(result.times.len(), STAGED_ROWS + 1);
             assert_eq!(result.data.len(), selection.len());
             for (column, index) in result.data.iter().zip(selection) {
@@ -969,7 +971,7 @@ mod tests {
             [1.0, 2.0],
         )
         .unwrap();
-        let result = trace.finish(None, Vec::new());
+        let result = trace.finish(None, Vec::new(), Default::default());
         assert_eq!(result.times, vec![0.0]);
         assert_eq!(result.data, vec![vec![1.0], vec![2.0]]);
         assert_eq!(result.names, vec!["a".to_string(), "b".to_string()]);

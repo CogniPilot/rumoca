@@ -529,7 +529,7 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
     #[allow(clippy::excessive_nesting)]
     fn statements(
         &mut self,
-        statements: dae::FunctionStatements<'dae>,
+        statements: impl Iterator<Item = dae::FunctionStatementView<'dae>>,
     ) -> Result<(), solve::SolveProgramConstructionError> {
         // MLS 3.7 §8.3.7: a failed error-level assertion aborts the call, so a
         // later out-of-range subscript must not be reported in its place. Only

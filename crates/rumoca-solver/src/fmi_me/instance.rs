@@ -254,6 +254,14 @@ impl MeKernelCell {
         result
     }
 
+    pub(super) fn matrix_outputs(&self) -> crate::SimMatrixOutputs {
+        match &*self.resource.borrow() {
+            MeKernelResource::Active(kernel) => kernel.matrix_outputs(),
+            #[cfg(feature = "native-wasm")]
+            MeKernelResource::Prepared(_) | MeKernelResource::Vacated => Default::default(),
+        }
+    }
+
     pub(super) fn diagnostics(&self) -> Vec<crate::SimDiagnostic> {
         match &*self.resource.borrow() {
             MeKernelResource::Active(kernel) => kernel.diagnostics(),

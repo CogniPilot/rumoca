@@ -1155,6 +1155,7 @@ fn the_simulation_end_line_names_a_models_own_terminate() {
         variable_meta: Vec::new(),
         termination: None,
         diagnostics: Vec::new(),
+        matrix_outputs: Default::default(),
         work_counts: None,
     };
     assert_eq!(

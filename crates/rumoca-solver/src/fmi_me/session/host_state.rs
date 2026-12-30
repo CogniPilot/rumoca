@@ -519,7 +519,8 @@ impl MeHostState {
     pub(super) fn finish_trace(self) -> SimResult {
         let termination = self.termination.clone();
         let diagnostics = self.kernel.diagnostics();
-        self.trace.finish(termination, diagnostics)
+        self.trace
+            .finish(termination, diagnostics, self.kernel.matrix_outputs())
     }
 
     // -- component compositions --------------------------------------------

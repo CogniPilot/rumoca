@@ -69,21 +69,29 @@ fn append<'dae>(
         }
         dae::ExpressionOperation::Coordinate(dae::CoordinateView::FunctionParameter(input)) => {
             let (&call, callers) = frames.split_first()?;
-            let dae::ExpressionOperation::Call {
-                function,
-                arguments,
-                ..
-            } = view.expression(call)?.operation()
-            else {
-                return None;
-            };
-            if input.function() != function {
-                return None;
-            }
-            let argument = arguments.get(input.ordinal() as usize)?;
+            let argument = bound_argument(view, call, input)?;
             append(view, argument, callers, active, text)?;
         }
         _ => return None,
     }
     Some(())
+}
+
+pub(super) fn bound_argument<'dae>(
+    view: dae::DaeView<'dae>,
+    call: dae::ExprId<'dae>,
+    input: dae::FunctionParameterId<'dae>,
+) -> Option<dae::ExprId<'dae>> {
+    let dae::ExpressionOperation::Call {
+        function,
+        arguments,
+        ..
+    } = view.expression(call)?.operation()
+    else {
+        return None;
+    };
+    if input.function() != function {
+        return None;
+    }
+    arguments.get(input.ordinal() as usize)
 }

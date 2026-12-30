@@ -1474,15 +1474,16 @@ fn lower_event_actions<'dae>(
     action_conditions: &mut ScalarRows,
 ) -> Result<(), LowerError> {
     let mut updates = Vec::new();
+    let context = MessageActionContext {
+        view,
+        layout,
+        clocks,
+    };
     for (_, action) in view.event_actions() {
         match action.operation() {
             dae::EventActionOperation::Assert { message } => {
                 push_message_action(
-                    MessageActionContext {
-                        view,
-                        layout,
-                        clocks,
-                    },
+                    context,
                     action,
                     message,
                     solve::SolveEventActionKind::Assert,
@@ -1493,11 +1494,7 @@ fn lower_event_actions<'dae>(
             }
             dae::EventActionOperation::Warning { message, condition } => {
                 push_message_action(
-                    MessageActionContext {
-                        view,
-                        layout,
-                        clocks,
-                    },
+                    context,
                     action,
                     message,
                     solve::SolveEventActionKind::Warning,
@@ -1508,11 +1505,7 @@ fn lower_event_actions<'dae>(
             }
             dae::EventActionOperation::Terminate { message } => {
                 push_message_action(
-                    MessageActionContext {
-                        view,
-                        layout,
-                        clocks,
-                    },
+                    context,
                     action,
                     message,
                     solve::SolveEventActionKind::Terminate,
@@ -1523,11 +1516,7 @@ fn lower_event_actions<'dae>(
             }
             dae::EventActionOperation::Print { message } => {
                 push_message_action(
-                    MessageActionContext {
-                        view,
-                        layout,
-                        clocks,
-                    },
+                    context,
                     action,
                     message,
                     solve::SolveEventActionKind::Print,
@@ -1544,12 +1533,7 @@ fn lower_event_actions<'dae>(
                 );
             }
             dae::EventActionOperation::Invoke { call } => {
-                let clock = condition_clock_owner(view, action.guard());
-                let memory =
-                    condition_memory(layout, action.trigger(), action.provenance().span())?;
-                layout
-                    .discrete_scalar_compiler(view, None)
-                    .schedule_event_call(clock, (action.trigger(), action.guard(), call, memory))?;
+                messages::push_invocation(context, action, call, actions, action_conditions)?;
             }
             dae::EventActionOperation::Reinitialize { state, value } => {
                 updates.push(EventUpdate {

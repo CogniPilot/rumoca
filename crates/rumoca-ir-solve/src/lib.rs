@@ -2743,6 +2743,7 @@ fn validate_event_partition_shape(
     {
         validate_indices("events.actions.clock_owner", &[owner.index()], clock_count)?;
     }
+    model::matrix_output::validate_outputs(events)?;
     validate_terminal_event_shape(problem)?;
     validate_delay_partition_shape(problem)
 }

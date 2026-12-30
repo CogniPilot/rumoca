@@ -135,9 +135,9 @@ pub use runtime::trajectory_objective::{
 #[cfg(not(kani))]
 pub use solver::{
     DEFAULT_CHECKPOINT_BUDGET_BYTES, MODEL_MESSAGE_CODE, SimBackend, SimDiagnostic,
-    SimExecutionEngine, SimExecutionPolicy, SimExecutionReceipt, SimNativeDecline,
-    SimNativeRefusal, SimOptions, SimPacingMode, SimProgramAdoption, SimResult, SimSolverMode,
-    SimTermination, SimVariableMeta, WARNING_ASSERTION_CODE,
+    SimExecutionEngine, SimExecutionPolicy, SimExecutionReceipt, SimMatrixOutput, SimMatrixOutputs,
+    SimNativeDecline, SimNativeRefusal, SimOptions, SimPacingMode, SimProgramAdoption, SimResult,
+    SimSolverMode, SimTermination, SimVariableMeta, WARNING_ASSERTION_CODE,
 };
 
 #[cfg(test)]

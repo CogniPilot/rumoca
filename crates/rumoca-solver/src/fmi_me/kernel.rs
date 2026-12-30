@@ -1072,6 +1072,11 @@ impl SolveMeKernel {
         Ok(())
     }
 
+    /// The named Modelica arrays from this component's settled events.
+    pub(crate) fn matrix_outputs(&self) -> crate::SimMatrixOutputs {
+        self.runtime.matrix_outputs()
+    }
+
     /// The non-aborting diagnostics this component has reported.
     pub(crate) fn diagnostics(&self) -> Vec<crate::SimDiagnostic> {
         self.runtime.diagnostics()

@@ -21,10 +21,7 @@ impl SolveProblem {
             || !system.manifold_residual.is_empty()
             || !system.reduced_chart_set.is_empty()
             || self.events.actions.iter().any(|action| {
-                matches!(
-                    action.kind,
-                    SolveEventActionKind::Warning | SolveEventActionKind::Print
-                )
+                action.kind == SolveEventActionKind::Warning || action.kind.publishes_output()
             })
             || self
                 .direct_refresh_effects(system.refresh_owners.algebraic(), structural)

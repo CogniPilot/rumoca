@@ -106,6 +106,10 @@ pub enum SolveProblemShapeContractError {
         detail: &'static str,
         span: Option<Span>,
     },
+    MatrixOutput {
+        detail: &'static str,
+        span: Span,
+    },
     EventTransactionProgram {
         program_index: usize,
         detail: &'static str,
@@ -281,7 +285,8 @@ impl SolveProblemShapeContractError {
             | Self::DerivativeStateStorage { .. }
             | Self::SolverStorage { .. } => None,
             Self::ScalarProgramMissingProvenance { .. } => None,
-            Self::ZeroTensorDimension { span, .. }
+            Self::MatrixOutput { span, .. }
+            | Self::ZeroTensorDimension { span, .. }
             | Self::StructuredIndexDomain { span, .. }
             | Self::TensorOutputMapDimension { span, .. }
             | Self::TensorOutputMapNegativeIndex { span, .. }
@@ -464,6 +469,7 @@ fn fmt_discrete_program_shape_contract_error(
             f,
             "guarded assignment program {program_index} is invalid: {detail}"
         ),
+        Error::MatrixOutput { detail, .. } => write!(f, "invalid event matrix output: {detail}"),
         Error::EventTransactionProgram {
             program_index,
             detail,

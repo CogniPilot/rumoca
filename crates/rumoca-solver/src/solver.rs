@@ -389,6 +389,19 @@ pub const WARNING_ASSERTION_CODE: &str = "WX001";
 /// §12.9, `Modelica.Utilities.Streams.print`).
 pub const MODEL_MESSAGE_CODE: &str = "WX002";
 
+/// The final value of a named Modelica matrix at an accepted event.
+/// Keys are simulation-local labels. No path resolution is involved.
+pub type SimMatrixOutputs = std::collections::BTreeMap<String, SimMatrixOutput>;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct SimMatrixOutput {
+    pub name: String,
+    pub time: f64,
+    pub shape: [u32; 2],
+    /// Row-major elements, in the order of the Modelica array.
+    pub values: std::sync::Arc<[f64]>,
+}
+
 #[derive(Debug, Clone)]
 pub struct SimResult {
     pub times: Vec<f64>,
@@ -399,6 +412,8 @@ pub struct SimResult {
     pub termination: Option<SimTermination>,
     /// Non-aborting diagnostics in order of first occurrence.
     pub diagnostics: Vec<SimDiagnostic>,
+    /// Outputs are retained once per label, outside the sampled trace.
+    pub matrix_outputs: SimMatrixOutputs,
     /// The numerical method's work over the run, when its backend keeps statistics
     /// (for measurement only; see [`crate::fmi_me::work_counts`]).
     pub work_counts: Option<crate::fmi_me::MeWorkCounts>,

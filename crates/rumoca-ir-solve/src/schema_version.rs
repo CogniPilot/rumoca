@@ -51,4 +51,5 @@
 /// 110 carries the generated state sources of every executable chart.
 /// 111 records the activation of each transaction target, including the
 /// initial and terminal parameter lanes of a sampled algorithm.
-pub const SOLVE_SCHEMA_VERSION: u16 = 111;
+/// 112 records a settled matrix output and its checked value program.
+pub const SOLVE_SCHEMA_VERSION: u16 = 112;

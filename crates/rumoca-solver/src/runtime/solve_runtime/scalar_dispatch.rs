@@ -854,16 +854,20 @@ impl SolveRuntime {
         !self.model.problem.events.dynamic_time_event_rhs.is_empty()
     }
 
-    pub fn reset_diagnostics(&self) {
-        *self.warning_log.borrow_mut() = warnings::WarningLog::default();
+    pub fn reset_event_reports(&self) {
+        *self.event_reports.borrow_mut() = warnings::EventReports::default();
+    }
+
+    pub fn matrix_outputs(&self) -> crate::SimMatrixOutputs {
+        self.event_reports.borrow().matrices.clone()
     }
 
     pub fn diagnostics(&self) -> Vec<crate::SimDiagnostic> {
-        self.warning_log.borrow().diagnostics()
+        self.event_reports.borrow().diagnostics()
     }
 
     pub fn diagnostics_since(&self, first: usize) -> (Vec<crate::SimDiagnostic>, usize) {
-        self.warning_log.borrow().diagnostics_since(first)
+        self.event_reports.borrow().diagnostics_since(first)
     }
 
     pub fn set_initial_event_flag(&self, p: &mut [f64], value: bool) {

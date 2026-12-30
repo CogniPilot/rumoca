@@ -1303,7 +1303,7 @@ impl SolveMeKernel {
         if FAIL_INITIALIZATION_ENTRY.with(|fault| fault.replace(false)) {
             return Err(contract("injected Initialization Mode entry failure"));
         }
-        self.runtime.reset_diagnostics();
+        self.runtime.reset_event_reports();
         self.install_initialization_inputs()?;
         self.runtime.initialize_delay_history(
             self.time,

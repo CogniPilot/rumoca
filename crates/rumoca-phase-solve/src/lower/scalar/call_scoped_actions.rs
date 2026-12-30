@@ -19,7 +19,7 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
     /// Check the entire call graph before discarding the value. A registered
     /// pure body can only report assertions. Its arguments can raise their
     /// own assertions even when the callee never reads the corresponding input.
-    pub(super) fn schedule_discarded_call(
+    pub(in crate::lower) fn schedule_discarded_call(
         &mut self,
         call: dae::ExprId<'dae>,
     ) -> Result<(), LowerError> {
@@ -49,6 +49,53 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
         let invocation = TypedCallInvocation::Call { call, function };
         self.pack_assertion_invocation_inputs(invocation, span)?;
         self.schedule_typed_pure_call_assertions(invocation, &registered, span)
+    }
+
+    pub(in crate::lower) fn event_matrix_program(
+        &mut self,
+        call: dae::ExprId<'dae>,
+        function: dae::FunctionView<'dae>,
+        statements: &[dae::FunctionStatementView<'dae>],
+        matrix: dae::ExprId<'dae>,
+        span: Span,
+    ) -> Result<solve::ScalarProgramBlock, LowerError> {
+        let dae::ExpressionOperation::Call { arguments, .. } = self.node(call).operation() else {
+            return Err(LowerError::contract(
+                "matrix invocation lost its call",
+                span,
+            ));
+        };
+        self.layout
+            .pure_calls
+            .borrow_mut()
+            .check_omitted_inputs(self.view, arguments, span)?;
+        let invocation = TypedCallInvocation::Call {
+            call,
+            function: function.id(),
+        };
+        let input_starts = self.pack_assertion_invocation_inputs(invocation, span)?;
+        let site = self
+            .layout
+            .pure_calls
+            .borrow_mut()
+            .register_matrix(self.view, function, statements, matrix, span)
+            .map_err(|error| error.into_lower_error(span))?;
+        let count = site.output_scalar_count().ok_or_else(|| {
+            LowerError::unsupported("matrix exceeds the scalar output range", span)
+        })?;
+        let start = self.register_range(count, span)?;
+        self.emit(solve::LinearOp::PureCall {
+            dst_start: start,
+            input_starts: input_starts.into_boxed_slice(),
+            site,
+        })?;
+        self.emit(solve::LinearOp::StoreOutputRange {
+            start,
+            count,
+            stride: 1,
+        })?;
+        solve::ScalarProgramBlock::with_program_spans(vec![self.finish_operations()?], vec![span])
+            .map_err(|error| LowerError::contract(error.to_string(), span))
     }
 
     pub(super) fn schedule_typed_pure_call_assertions(

@@ -52,6 +52,7 @@ fn compiled_spectrum_uses_modelica_without_exposing_the_numerics_package() {
     .unwrap();
     let column = |name: &str| &result.data[result.names.iter().position(|n| n == name).unwrap()];
     assert!(!result.times.is_empty());
+    assert!(result.matrix_outputs.is_empty());
     for (row, &t) in result.times.iter().enumerate() {
         assert_eq!(column("info")[row], 0.0);
         assert!((column("a[2]")[row] - 2.0 * (1.0 + t) / 3.0).abs() < 1e-12);
@@ -147,6 +148,7 @@ end Analyzer;
 }
 
 fn assert_impulse(result: &rumoca_sim::SimResult) {
+    assert!(result.matrix_outputs.is_empty());
     let last = |name: &str| {
         let col = result.names.iter().position(|n| n == name).unwrap();
         *result.data[col].last().unwrap()
@@ -176,6 +178,7 @@ fn odd_length_preserves_the_status_output() {
     .unwrap();
     let column = result.names.iter().position(|name| name == "info").unwrap();
     assert!(!result.times.is_empty());
+    assert!(result.matrix_outputs.is_empty());
     assert!(result.data[column].iter().all(|value| *value == 1.0));
 }
 
@@ -208,5 +211,95 @@ fn strict_fft_binding_checks_the_complete_interface() {
             before.is_empty(),
             "{before} -> {after}"
         );
+    }
+}
+
+#[test]
+fn sampled_and_terminal_spectra_return_matrices_from_the_final_buffer() {
+    let mut session = Session::default();
+    session.add_document("Signal.mo", SOURCE).unwrap();
+    session
+        .add_document("Results.mo", include_str!("fixtures/matrix_output.mo"))
+        .unwrap();
+    session
+        .add_document(
+            "Capture.mo",
+            r#"
+model Capture
+  parameter String destination="spectrum.mat";
+  Real samples[6](each start=0,each fixed=true);
+  Integer info(start=-1,fixed=true), count(start=0,fixed=true);
+  Integer status(start=-1,fixed=true);
+  Real levels[4](each start=-1,each fixed=true);
+  Real magnitude[4](each start=-1,each fixed=true);
+  Real phase[4](each start=-1,each fixed=true);
+algorithm
+  when sample(0, 0.125) then
+    count := pre(count) + 1;
+    if count <= 6 then
+      samples[count] := if count == 6 then 4.0 else 0.0;
+    end if;
+    if count == 6 then
+      (status, levels) := Signal.spectrum(samples);
+      assert(status == 0, "Sampled transform failed");
+      Results.logAt("levels.mat", time, levels);
+    end if;
+  end when;
+  when terminal() then
+    if count >= 6 then
+      (info, magnitude, phase) := Signal.spectrum(samples);
+      assert(info == 0, "Terminal transform failed");
+      Results.logAt(destination, 5*0.125, magnitude, phase);
+    end if;
+  end when;
+end Capture;
+"#,
+        )
+        .unwrap();
+    let compiled = session.compile_model("Capture").unwrap();
+    for execution_policy in [
+        rumoca_sim::SimExecutionPolicy::Interpreter,
+        rumoca_sim::SimExecutionPolicy::NativeRequired,
+    ] {
+        let mut options = SimOptions {
+            t_end: 0.625,
+            dt: Some(0.125),
+            execution_policy,
+            ..Default::default()
+        };
+        let sim = simulate_dae(&compiled.dae, &options).unwrap();
+        assert_eq!(sim.diagnostics.len(), 2);
+        assert!(sim.diagnostics[0].message.ends_with("memory:///levels.mat"));
+        assert!(
+            sim.diagnostics[1]
+                .message
+                .ends_with("memory:///spectrum.mat")
+        );
+        let levels = &sim.matrix_outputs["levels.mat"];
+        let matrix = &sim.matrix_outputs["spectrum.mat"];
+        assert_eq!(levels.time, 0.625);
+        assert_eq!(matrix.time, levels.time);
+        assert_eq!(levels.shape, [12, 2]);
+        assert_eq!(matrix.shape, [12, 3]);
+        let (pairs, tail) = levels.values.as_chunks::<2>();
+        assert!(tail.is_empty());
+        let (triples, tail) = matrix.values.as_chunks::<3>();
+        assert!(tail.is_empty());
+        assert_eq!(pairs.len(), 12);
+        assert_eq!(pairs.len(), triples.len());
+        for (a, b) in pairs.iter().zip(triples) {
+            assert_eq!(a, &b[..2]);
+        }
+        let row = &matrix.values[12..15];
+        assert!((row[0] - 0.625 / 3.).abs() < 1e-12, "{matrix:?}");
+        assert!((row[1] - 1.).abs() < 1e-12, "{matrix:?}");
+        assert!(
+            (row[2] - std::f64::consts::FRAC_PI_3).abs() < 1e-12,
+            "{matrix:?}"
+        );
+        options.t_end = 0.5;
+        let inactive = simulate_dae(&compiled.dae, &options).unwrap();
+        assert!(inactive.matrix_outputs.is_empty());
+        assert!(inactive.diagnostics.is_empty());
     }
 }

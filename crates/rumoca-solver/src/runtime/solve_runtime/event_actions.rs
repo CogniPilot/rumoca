@@ -20,7 +20,7 @@ impl EventObservation {
 }
 
 fn pass_message(action: &solve::SolveEventAction) -> bool {
-    action.kind == solve::SolveEventActionKind::Print && action.clock_owner.is_none()
+    action.kind.publishes_output() && action.clock_owner.is_none()
 }
 
 #[derive(Clone)]
@@ -60,6 +60,9 @@ fn message_inputs(
         let action = &actions[row];
         let (guard, _) = conditions.row_output_position(row)?;
         programs.push((conditions.block().program(guard)?, action.span));
+        if let solve::SolveEventActionKind::Matrix(output) = &action.kind {
+            programs.push((output.program().program(0)?, action.span));
+        }
         programs.extend(
             action
                 .message
@@ -370,7 +373,9 @@ impl ScalarExecutionView<'_> {
                     };
                     break;
                 }
-                solve::SolveEventActionKind::Warning | solve::SolveEventActionKind::Print => {}
+                solve::SolveEventActionKind::Warning
+                | solve::SolveEventActionKind::Print
+                | solve::SolveEventActionKind::Matrix(_) => {}
             }
         }
         if !matches!(

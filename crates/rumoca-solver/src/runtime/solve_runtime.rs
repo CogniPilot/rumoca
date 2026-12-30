@@ -303,8 +303,8 @@ pub struct SolveRuntime {
     runtime_state: solve_eval::SimulationRuntimeState,
     delay_runtime: DelayRuntime,
     root_condition_count: usize,
-    /// Warning-level assertion sites reported so far (MLS §8.3.7).
-    warning_log: RefCell<warnings::WarningLog>,
+    /// Per-execution diagnostics and settled Modelica outputs.
+    event_reports: RefCell<warnings::EventReports>,
     clock_activation_cache: RefCell<ClockActivationCache>,
     /// The model's `pre()` bindings as copy runs, built once at construction.
     pre_bindings: PreBindingPlan,

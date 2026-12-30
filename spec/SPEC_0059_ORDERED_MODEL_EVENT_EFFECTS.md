@@ -11,7 +11,7 @@ Retain a checked sequence of resource reads, in-memory outputs and assertions ac
 
 ### Amendments for maintainer vote
 
-This extends [SPEC_0056](SPEC_0056_ORDERED_INITIALIZATION_EFFECTS.md) beyond an explicit `initial algorithm`. Both proposals require approval before enabling the new operations.
+This extends [SPEC_0056](SPEC_0056_ORDERED_INITIALIZATION_EFFECTS.md) beyond an explicit `initial algorithm`. [SPEC_0040 SOLVE-C63](SPEC_0040_IR_STAGE_CONTRACT_CATALOG.md) covers the implemented subset for explicit matrix replacement in a model event with a discarded result. The simulation returns a Modelica array. The host can separately request a MAT v4 encoding. The broader effects below remain proposed.
 
 | Rule | Owner / where | Brief justification |
 | --- | --- | --- |
