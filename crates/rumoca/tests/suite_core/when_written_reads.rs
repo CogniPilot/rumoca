@@ -466,6 +466,32 @@ end Probe;
 }
 
 #[test]
+fn a_guarded_pulse_updates_only_on_enabled_ticks() {
+    for trigger in ["tick and time >= 0.25", "{tick and time >= 0.25}"] {
+        let result = simulate_section(&format!(
+            r#"
+model Probe
+  Boolean tick = sample(0.125, 0.125);
+  Integer count(start=0, fixed=true);
+algorithm
+  when {trigger} then
+    count := pre(count) + 1;
+  end when;
+end Probe;
+"#
+        ));
+        for (time, expected) in [(0.125, 0.0), (0.25, 1.0), (0.375, 2.0), (0.5, 3.0)] {
+            let row = result.times.iter().rposition(|&t| t == time).unwrap();
+            assert_eq!(
+                column(&result, "count")[row],
+                expected,
+                "{trigger} at {time}"
+            );
+        }
+    }
+}
+
+#[test]
 fn a_sampled_array_write_uses_the_tick_just_assigned() {
     let result = simulate_section(
         r#"

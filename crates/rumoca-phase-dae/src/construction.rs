@@ -87,8 +87,8 @@ use analysis::{
 use clock_operator_hosts::clock_operator_hosts;
 use clocks::{LoweredClocks, lower_clocked_value_owners, lower_clocks};
 use conditions::{
-    chain_owner_clock, combine_conditions, condition_owner_clock, lower_condition,
-    negate_condition, unowned_tick_activation,
+    algorithm_when_clock, chain_owner_clock, combine_conditions, condition_owner_clock,
+    lower_condition, negate_condition, unowned_tick_activation,
 };
 use discrete_values::{DiscreteValueOwnerHandle, DiscreteValueStaging};
 use enumeration_conversion::{
@@ -398,7 +398,6 @@ fn build_checked<'dae>(
             history_operators: &analysis.history_operators,
             coordinate_instances: coordinates.by_instance(),
             expression_events: &analysis.expression_events,
-            sample_alias_schedules: &analysis.sample_alias_schedules,
             clocked_coordinate_owners: &analysis.clocked_coordinate_owners,
             clocks: &clocks,
         },
@@ -482,7 +481,6 @@ fn model_function_registry<'scope, 'dae>(
         history_operators: &analysis.history_operators,
         coordinate_instances,
         expression_events: &analysis.expression_events,
-        sample_alias_schedules: &analysis.sample_alias_schedules,
         clocked_coordinate_owners: &analysis.clocked_coordinate_owners,
         clocks,
         call_results: std::cell::RefCell::default(),

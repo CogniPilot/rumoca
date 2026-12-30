@@ -19,7 +19,28 @@ pub(super) fn lower_condition<'dae>(
     Ok((condition, owner_clock))
 }
 
-/// Recover the exact periodic owner already certified for an event condition.
+/// A periodic algorithm transaction runs on every tick. A guarded pulse
+/// such as `sample(...) and enabled` instead needs the ordinary rising edge
+/// of the full condition (MLS §11.2.7). Both target claims and statements
+/// must use the same activation.
+pub(super) fn algorithm_when_clock<'dae>(
+    functions: &FunctionRegistry<'_, 'dae>,
+    blocks: &[rumoca_core::StatementBlock],
+) -> Result<Option<dae::ClockId<'dae>>, dae::DaeConstructionError> {
+    let clocks = blocks
+        .iter()
+        .map(|block| {
+            let span = block
+                .cond
+                .span()
+                .expect("analysis proves condition provenance");
+            sample_condition_clock(functions, &block.cond, dae::DaeProvenance::source(span)?)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(chain_owner_clock(clocks))
+}
+
+/// Recover the periodic owner of an algorithm `if` condition.
 ///
 /// Clocked algorithm targets are claimed before any algorithm body is lowered,
 /// so construction cannot depend on whether a producer or consumer appeared
@@ -35,38 +56,23 @@ pub(super) fn condition_owner_clock<'dae>(
         .expect("analysis proves condition provenance");
     let provenance = dae::DaeProvenance::source(span)?;
     match expression {
-        Expression::BuiltinCall {
-            function: BuiltinFunction::Sample,
-            args,
-            ..
-        } => lower_sample_condition(functions, args, provenance).map(|(_, _, clock)| clock),
-        Expression::VarRef {
-            name, subscripts, ..
-        } if subscripts.is_empty()
-            && functions
-                .sample_alias_schedules
-                .contains_key(name.var_name()) =>
-        {
-            lower_sample_alias_condition(functions, name.var_name(), provenance)
-                .map(|(_, _, clock)| clock)
-        }
-        Expression::Unary {
-            op: OpUnary::Not, ..
-        } => Ok(None),
         Expression::Binary { op, lhs, rhs, .. } if matches!(op, OpBinary::And | OpBinary::Or) => {
             let lhs = condition_owner_clock(functions, lhs)?;
             let rhs = condition_owner_clock(functions, rhs)?;
             merge_condition_clock(lhs, rhs, matches!(op, OpBinary::Or), provenance)
         }
         Expression::Array { elements, .. } => {
-            let mut owner = None;
-            for element in elements {
+            let Some((first, rest)) = elements.split_first() else {
+                return Ok(None);
+            };
+            let mut owner = condition_owner_clock(functions, first)?;
+            for element in rest {
                 let next = condition_owner_clock(functions, element)?;
                 owner = merge_condition_clock(owner, next, true, provenance)?;
             }
             Ok(owner)
         }
-        _ => Ok(None),
+        _ => sample_condition_clock(functions, expression, provenance),
     }
 }
 
@@ -92,10 +98,18 @@ fn lower_condition_tree<'dae>(
             .expect("analysis proves condition provenance"),
     )?;
     let functions = symbols.functions;
+    // Multiple names of one pulse still issue just one transaction.
+    if let Some(clock) = sample_condition_clock(functions, expression, provenance)? {
+        return define_condition_node(
+            construction,
+            provenance,
+            (dae::ConditionInput::Clock(clock), Vec::new(), Some(clock)),
+        );
+    }
     let operand = |construction: &mut dae::DaeConstruction<'dae>| {
         lower_expression_scoped(construction, symbols, &HashMap::new(), expression, None)
     };
-    let (input, relations, owner_clock) = match expression {
+    let node = match expression {
         Expression::BuiltinCall {
             function: BuiltinFunction::Initial,
             ..
@@ -119,20 +133,6 @@ fn lower_condition_tree<'dae>(
         }
         Expression::Array { elements, .. } => {
             return lower_vector_condition(construction, symbols, elements, provenance.span());
-        }
-        Expression::BuiltinCall {
-            function: BuiltinFunction::Sample,
-            args,
-            ..
-        } => lower_sample_condition(functions, args, provenance)?,
-        Expression::VarRef {
-            name, subscripts, ..
-        } if subscripts.is_empty()
-            && functions
-                .sample_alias_schedules
-                .contains_key(name.var_name()) =>
-        {
-            lower_sample_alias_condition(functions, name.var_name(), provenance)?
         }
         Expression::Binary {
             op:
@@ -166,19 +166,43 @@ fn lower_condition_tree<'dae>(
             (dae::ConditionInput::Discrete(expression), Vec::new(), None)
         }
     };
+    define_condition_node(construction, provenance, node)
+}
+
+fn define_condition_node<'dae>(
+    construction: &mut dae::DaeConstruction<'dae>,
+    provenance: dae::DaeProvenance,
+    (input, relations, owner_clock): LoweredConditionNode<'dae>,
+) -> Result<LoweredCondition<'dae>, dae::DaeConstructionError> {
     let condition = construction.conditions(|conditions| conditions.reserve(provenance))?;
     construction.conditions(|conditions| conditions.define(condition, input, provenance))?;
     Ok((condition, relations, owner_clock))
 }
 
-fn lower_sample_alias_condition<'dae>(
+fn sample_condition_clock<'dae>(
     functions: &FunctionRegistry<'_, 'dae>,
-    name: &VarName,
+    expression: &Expression,
     provenance: dae::DaeProvenance,
-) -> Result<LoweredConditionNode<'dae>, dae::DaeConstructionError> {
-    let schedule = functions.sample_alias_schedules[name];
-    let clock = functions.clocks.sample_id(schedule, provenance.span())?;
-    Ok((dae::ConditionInput::Clock(clock), Vec::new(), Some(clock)))
+) -> Result<Option<dae::ClockId<'dae>>, dae::DaeConstructionError> {
+    if let Some(schedule) = functions.expression_events.sample_trigger(expression) {
+        return functions
+            .clocks
+            .sample_id(schedule, provenance.span())
+            .map(Some);
+    }
+    // A direct sample always requires an occurrence certificate.
+    if matches!(
+        expression,
+        Expression::BuiltinCall {
+            function: BuiltinFunction::Sample,
+            ..
+        }
+    ) {
+        return Err(dae::DaeConstructionError::InvalidExpressionForm {
+            span: provenance.span(),
+        });
+    }
+    Ok(None)
 }
 
 /// The zero crossings a relational activation leaf owns.
@@ -208,29 +232,6 @@ fn activation_relation_roots<'dae>(
         return Vec::new();
     }
     vec![relation]
-}
-
-fn lower_sample_condition<'dae>(
-    functions: &FunctionRegistry<'_, 'dae>,
-    arguments: &[Expression],
-    provenance: dae::DaeProvenance,
-) -> Result<LoweredConditionNode<'dae>, dae::DaeConstructionError> {
-    // Flattening replicates one source span across every component instance.
-    // The evaluated operands are therefore part of a sample occurrence's
-    // identity: two instances may share the source span while owning different
-    // periods or phases. Analysis proved this exact occurrence and lowering
-    // must consume that proof instead of selecting the first lattice by span.
-    let operands: Vec<&Expression> = arguments.iter().collect();
-    let Some(ExpressionEventPlan::SampleClock(schedule)) = functions
-        .expression_events
-        .plan(provenance.span(), &operands)
-    else {
-        return Err(dae::DaeConstructionError::InvalidExpressionForm {
-            span: provenance.span(),
-        });
-    };
-    let clock = functions.clocks.sample_id(schedule, provenance.span())?;
-    Ok((dae::ConditionInput::Clock(clock), Vec::new(), Some(clock)))
 }
 
 fn lower_binary_condition<'dae>(

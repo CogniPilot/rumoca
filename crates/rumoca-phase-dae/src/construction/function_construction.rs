@@ -19,7 +19,6 @@ pub(super) struct FunctionRegistry<'shape, 'dae> {
     /// registry lowers. Function bodies never occupy those spans, so the same
     /// registry serves both without leaking model events into functions.
     pub(super) expression_events: &'shape ExpressionEventPlans,
-    pub(super) sample_alias_schedules: &'shape HashMap<VarName, PeriodicClockSchedule>,
     pub(super) clocked_coordinate_owners: &'shape HashMap<InstanceId, ClockPlan>,
     pub(super) clocks: &'shape LoweredClocks<'dae>,
     /// Each shared call of the model, lowered once per owner clock and
@@ -175,7 +174,6 @@ pub(super) struct FunctionRegistryInput<'shape, 'dae> {
     pub(super) history_operators: &'shape HistoryOperatorPlans,
     pub(super) coordinate_instances: &'shape HashMap<rumoca_core::InstanceId, Coordinate<'dae>>,
     pub(super) expression_events: &'shape ExpressionEventPlans,
-    pub(super) sample_alias_schedules: &'shape HashMap<VarName, PeriodicClockSchedule>,
     pub(super) clocked_coordinate_owners: &'shape HashMap<InstanceId, ClockPlan>,
     pub(super) clocks: &'shape LoweredClocks<'dae>,
 }
@@ -197,7 +195,6 @@ impl<'shape, 'dae> FunctionRegistry<'shape, 'dae> {
             history_operators: input.history_operators,
             coordinate_instances: input.coordinate_instances,
             expression_events: input.expression_events,
-            sample_alias_schedules: input.sample_alias_schedules,
             clocked_coordinate_owners: input.clocked_coordinate_owners,
             clocks: input.clocks,
             call_results: std::cell::RefCell::default(),

@@ -231,11 +231,6 @@ pub(super) struct Analysis {
     pub(super) initial_parameter_equations:
         Vec<initial_parameter_equations::InitialParameterEquation>,
     pub(super) expression_events: ExpressionEventPlans,
-    /// Exact scalar Boolean aliases of MLS §3.7.5 `sample(start, interval)`.
-    ///
-    /// Conditions consume this proof so a source `when sample_alias` retains
-    /// the typed periodic clock instead of buffering a held B.1c coordinate.
-    pub(super) sample_alias_schedules: HashMap<VarName, PeriodicClockSchedule>,
     pub(super) clock_plans: HashMap<InstanceId, ClockPlan>,
     /// MLS §16.3 event clocks, keyed by the clock coordinate their constructor
     /// defines.
@@ -881,6 +876,16 @@ fn analyze_with_bindings(
         initial_multi_output_equations: &multi_output_equations.initialization,
         record_equations: &record_equations,
     })?;
+    let discrete_connection_ranks = discrete_connection_ranks(flat, &roles);
+    let aggregate_discrete_connections =
+        aggregate_discrete_connections(flat, &roles, &discrete_connection_ranks)?;
+    let expression_events = analyze_expression_event_ownership(
+        flat,
+        &roles,
+        &constants,
+        &discrete_connection_ranks,
+        &aggregate_discrete_connections,
+    )?;
     let model_algorithm_plans = analyze_event_algorithms(
         flat,
         &roles,
@@ -888,6 +893,7 @@ fn analyze_with_bindings(
         &states,
         &constants,
         &function_shapes,
+        &expression_events,
     )?;
     let when_function_calls = analyze_when_function_calls(flat, &roles, &function_shapes)?;
     when_elements::validate_model_owners(flat, &when_function_calls)?;
@@ -895,9 +901,6 @@ fn analyze_with_bindings(
         when_elements::validate_chain(flat, chain, &when_function_calls)?;
     }
     discrete_real_ownership::validate_declared_discrete_real(flat)?;
-    let discrete_connection_ranks = discrete_connection_ranks(flat, &roles);
-    let aggregate_discrete_connections =
-        aggregate_discrete_connections(flat, &roles, &discrete_connection_ranks)?;
     let (discrete_value_topology, current_equations) = analyze_discrete_value_topology(
         flat,
         &templates,
@@ -928,13 +931,6 @@ fn analyze_with_bindings(
         connection_ranks: &discrete_connection_ranks,
         aggregate_connections: &aggregate_discrete_connections,
     })?;
-    let (expression_events, sample_alias_schedules) = analyze_expression_event_ownership(
-        flat,
-        &roles,
-        &constants,
-        &discrete_connection_ranks,
-        &aggregate_discrete_connections,
-    )?;
     let (folded, structural_selections) =
         folded_guards::folded_guard_parameters(flat, &function_shapes, &declared_evaluable);
     evaluable.extend(folded);
@@ -954,7 +950,6 @@ fn analyze_with_bindings(
         initial_discrete_equation_rows: initial.discrete_equation_rows,
         initial_parameter_equations: initial.parameter_equations,
         expression_events,
-        sample_alias_schedules,
         clock_plans: clocks.plans,
         event_clocks: clocks.event_clocks,
         clock_equation_rows: clocks.equation_rows,
@@ -1216,13 +1211,7 @@ fn analyze_expression_event_ownership(
     constants: &EvalContext,
     connection_ranks: &DiscreteConnectionRanks,
     aggregate_connections: &AggregateDiscreteConnections,
-) -> Result<
-    (
-        ExpressionEventPlans,
-        HashMap<VarName, PeriodicClockSchedule>,
-    ),
-    ToDaeError,
-> {
+) -> Result<ExpressionEventPlans, ToDaeError> {
     let events = analyze_expression_events(flat, roles, constants)?;
     let aliases = analyze_sample_aliases(
         flat,
@@ -1231,7 +1220,7 @@ fn analyze_expression_event_ownership(
         connection_ranks,
         aggregate_connections,
     )?;
-    Ok((events, aliases))
+    Ok(events.with_sample_aliases(aliases))
 }
 
 struct InitialOwners {
@@ -1278,6 +1267,7 @@ fn analyze_event_algorithms(
     states: &HashSet<VarName>,
     constants: &EvalContext,
     function_shapes: &FunctionShapeAnalysis,
+    events: &ExpressionEventPlans,
 ) -> Result<Vec<ModelAlgorithmPlan>, ToDaeError> {
     validate_when_chains(
         flat,
@@ -1294,6 +1284,7 @@ fn analyze_event_algorithms(
         states,
         constants,
         function_shapes,
+        events,
     )
 }
 
@@ -1349,6 +1340,7 @@ fn analyze_model_algorithms(
     states: &HashSet<VarName>,
     constants: &EvalContext,
     function_shapes: &FunctionShapeAnalysis,
+    events: &ExpressionEventPlans,
 ) -> Result<Vec<ModelAlgorithmPlan>, ToDaeError> {
     let mut analyze_section = |algorithm: &flat::Algorithm| {
         validate_model_algorithm(
@@ -1358,6 +1350,7 @@ fn analyze_model_algorithms(
             states,
             function_shapes.model_values(),
             constants,
+            events,
         )?;
         analyze_model_algorithm(flat, algorithm, roles, function_shapes)
     };

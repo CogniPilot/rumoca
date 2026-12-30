@@ -381,12 +381,7 @@ fn preclaim_algorithm_clock_targets<'dae>(
     for statement in statements {
         match statement {
             rumoca_core::Statement::When { blocks, .. } => {
-                let clock = chain_owner_clock(
-                    blocks
-                        .iter()
-                        .map(|block| condition_owner_clock(environment.functions, &block.cond))
-                        .collect::<Result<Vec<_>, _>>()?,
-                );
+                let clock = algorithm_when_clock(environment.functions, blocks)?;
                 for block in blocks {
                     preclaim_algorithm_clock_targets(
                         construction,
@@ -439,7 +434,11 @@ fn lower_algorithm_statements<'dae>(
             rumoca_core::Statement::When { blocks, .. } => {
                 let mut later = HashSet::new();
                 collect_algorithm_writes(&statements[index + 1..], &mut later);
-                Some(analysis::WhenWrites::new(blocks, later))
+                Some(analysis::WhenWrites::new(
+                    blocks,
+                    later,
+                    environment.functions.expression_events,
+                ))
             }
             _ => None,
         };
@@ -1168,12 +1167,7 @@ fn lower_algorithm_when<'dae>(
     blocks: &[rumoca_core::StatementBlock],
     span: Span,
 ) -> Result<(), dae::DaeConstructionError> {
-    let owner_clock = chain_owner_clock(
-        blocks
-            .iter()
-            .map(|block| condition_owner_clock(environment.functions, &block.cond))
-            .collect::<Result<Vec<_>, _>>()?,
-    );
+    let owner_clock = algorithm_when_clock(environment.functions, blocks)?;
     let mut guarded_blocks = Vec::with_capacity(blocks.len());
     for block in blocks {
         let (mut condition, block_clock) = lower_condition(
