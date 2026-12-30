@@ -1,4 +1,6 @@
 //! Bevy adapter for the Modelica Earth material used by both web GPU paths.
+mod reflection;
+
 use bevy::{
     asset::{RenderAssetUsages, uuid_handle},
     image::{ImageAddressMode, ImageSampler, ImageSamplerDescriptor},
@@ -15,7 +17,10 @@ use bevy::{
 
 #[allow(dead_code, non_snake_case)]
 mod beam {
-    include!(concat!(env!("OUT_DIR"), "/crates/rumoca-lab-bevy/src/beam_sample.rs"));
+    include!(concat!(
+        env!("OUT_DIR"),
+        "/crates/rumoca-lab-bevy/src/beam_sample.rs"
+    ));
 }
 
 const SHADER: Handle<Shader> = uuid_handle!("0124da63-b338-43b4-87f0-7ba966673bf4");
@@ -50,11 +55,14 @@ pub(crate) struct EarthMaterial {
     pub(crate) catalog: Handle<Image>,
     #[texture(6, sample_type = "u_int")]
     pub(crate) lamps: Handle<Image>,
+    #[uniform(7)]
+    reflection_pass: u32,
 }
 
 impl EarthMaterial {
     pub(crate) fn empty(images: &mut Assets<Image>) -> Self {
         Self {
+            reflection_pass: 0,
             frame: [Vec4::ZERO; FRAME_ROWS],
             field: images.add(image([2, 2, 2], TextureFormat::R8Unorm, vec![0; 8])),
             atlas: images.add(image([1, 1, 1], TextureFormat::Rgba8Unorm, vec![0; 4])),
@@ -319,6 +327,9 @@ fn project_beams(view: Res<EarthView>, mut beams: Query<BeamSlot>) {
     }
 }
 
+#[derive(Component)]
+pub(crate) struct Sky;
+
 fn prepare(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -326,8 +337,17 @@ fn prepare(
     mut images: ResMut<Assets<Image>>,
 ) {
     let material = EarthMaterial::empty(&mut images);
+    let cube = meshes.add(Cuboid::from_size(Vec3::splat(64.)));
+    reflection::mount(
+        &mut commands,
+        &mut images,
+        &mut materials,
+        &material,
+        cube.clone(),
+    );
     commands.spawn((
-        Mesh3d(meshes.add(Cuboid::from_size(Vec3::splat(64.)))),
+        Sky,
+        Mesh3d(cube),
         MeshMaterial3d(materials.add(material)),
         NotShadowCaster,
         NotShadowReceiver,
@@ -339,11 +359,14 @@ fn update(
     mut scene: ResMut<EarthView>,
     mut materials: ResMut<Assets<EarthMaterial>>,
     mut images: ResMut<Assets<Image>>,
-    sky: Single<(
-        &MeshMaterial3d<EarthMaterial>,
-        &mut Transform,
-        &mut Visibility,
-    )>,
+    sky: Single<
+        (
+            &MeshMaterial3d<EarthMaterial>,
+            &mut Transform,
+            &mut Visibility,
+        ),
+        With<Sky>,
+    >,
 ) {
     if !scene.is_changed() {
         return;
@@ -376,6 +399,7 @@ fn update(
 }
 
 pub fn register_earth(app: &mut App) {
+    reflection::register(app);
     #[cfg(feature = "desktop")]
     app.add_systems(Update, crate::mipmaps::loaded);
     let shader = include_str!(concat!(

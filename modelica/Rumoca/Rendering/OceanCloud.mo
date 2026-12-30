@@ -104,21 +104,22 @@ package OceanCloud "Ocean star field and hemispherical cloud transport"
     output Real x, y, z, height, shadeX, shadeY, shadeZ, shadeHeight;
   protected
     Real path;
+    FairProbe shade(x=x,y=y,z=z,height=height,sunE=sunE,sunN=sunN,sunU=sunU,index=0);
   equation
     path = lower+(index+offset)*spacing;
     height = min(1,max(0,(path*(2*mu+path)-base)/(top-base)));
     x = east*path - 0.001*driftE;
     y = north*path - 0.001*driftN;
     z = 4.15 + 0.36*height;
-    shadeX = x+0.055*sunE;
-    shadeY = y+0.055*sunN;
-    shadeZ = z+0.055*sunU;
-    shadeHeight = height+0.131*sunU;
+    shadeX = shade.px;
+    shadeY = shade.py;
+    shadeZ = shade.pz;
+    shadeHeight = shade.h;
   end CloudSample;
 
   model CloudOctaves "Tilted vapour cells at three spatial scales"
     input Real x, y, z, height;
-    output Real aX, aY, aZ, bX, bY, bZ, cX, cY, cZ, first, second, third;
+    output Real aX, aY, aZ, bX, bY, bZ, cX, cY, cZ;
   equation
     aX = 1.52*x+0.35*height;
     aY = 1.52*y-0.24*height;
@@ -129,9 +130,6 @@ package OceanCloud "Ocean star field and hemispherical cloud transport"
     cX = 4.14*aZ-9.4;
     cY = 4.14*aX-9.4;
     cZ = 4.14*aY-9.4;
-    first=8.9;
-    second=18.4;
-    third=37.2;
   end CloudOctaves;
 
   model CloudDensity "Moisture threshold and extinction support"
@@ -182,8 +180,8 @@ package OceanCloud "Ocean star field and hemispherical cloud transport"
   end CloudResolve;
 
   model IceLayer "Advection of elongated ice crystals above cumulus"
-    input Real east,north,up,travelE,travelN,detail;
-    output Real x,y,warpX,warpY,steps,clearRay;
+    input Real east,north,up,travelE,travelN;
+    output Real x,y,warpX,warpY;
   protected
     Real e,n;
   equation
@@ -193,8 +191,6 @@ package OceanCloud "Ocean star field and hemispherical cloud transport"
     y=0.58*e+0.81*n;
     warpX=x*2.3;
     warpY=y*2.3;
-    steps=noEvent(if detail<1.5 then 6 else if detail<2.5 then 14 else 32);
-    clearRay=noEvent(if up<0.018 then 1 else 0);
   end IceLayer;
 
   model IceSample "Detail coordinates of the upper cloud layer"
@@ -211,10 +207,15 @@ package OceanCloud "Ocean star field and hemispherical cloud transport"
   end IceSample;
 
   model IceScatter "Light from the high cloud veil"
-    input Real coarse,fine,up,forward,r,g,b,vaporR,vaporG,vaporB;
+    input Real east,north,up,travelE,travelN,forward,r,g,b,vaporR,vaporG,vaporB;
     output Real red,green,blue;
   protected
-    SurfaceDetail.Ramp veil(value=0.62*coarse+0.38*fine,lower=0.48,upper=0.78);
+    IceLayer layer(east=east,north=north,up=up,travelE=travelE,travelN=travelN);
+    SurfaceDetail.TextureNoise warp(x=layer.warpX,y=layer.warpY);
+    IceSample site(x=layer.x,y=layer.y,noise=warp.amplitude);
+    SurfaceDetail.TextureCloud coarse(x=site.u,y=site.v);
+    SurfaceDetail.TextureCloud fine(x=site.s,y=site.t);
+    SurfaceDetail.Ramp veil(value=0.62*coarse.amplitude+0.38*fine.amplitude,lower=0.48,upper=0.78);
     SurfaceDetail.Ramp horizon(value=up,lower=0.025,upper=0.28);
     Real alpha,scatter;
   equation
@@ -226,14 +227,27 @@ package OceanCloud "Ocean star field and hemispherical cloud transport"
   end IceScatter;
 
   model CloudEdge "Extra texture sampling only near an exposed cloud boundary"
-    input Real coarse,medium,fine,height;
-    output Real excess,refine;
+    input Real coarse,medium,fine,height,bands;
+    output Real excess,refine,neutral;
   protected
     SurfaceDetail.Ramp base(value=height,lower=0,upper=0.16);
   equation
     excess=0.54*coarse+0.28*medium+0.18*fine-(0.627+0.21*height*height+0.13*(1-base.fraction));
-    refine=noEvent(if abs(excess)<0.16 then 1 else 0);
+    refine=noEvent(if abs(excess)<0.16 then bands else 0);
+    neutral=0.5;
   end CloudEdge;
+
+  model DropletSite "Fine texture coordinates relative to the broad vapour cells"
+    input Real x,y,z,index;
+    output Real px,py,pz;
+  protected
+    Real scale;
+  equation
+    scale=noEvent(if index<1 then 8.9 elseif index<2 then 18.4 else 37.2);
+    px=scale*x;
+    py=scale*y;
+    pz=scale*z;
+  end DropletSite;
 
   model CloudDetail "Small droplets visible at the selected resolution"
     input Real excess,first,second,third;
@@ -246,18 +260,18 @@ package OceanCloud "Ocean star field and hemispherical cloud transport"
     occupied=noEvent(if density<0.002 then 0 else 1);
   end CloudDetail;
 
-  model FairProbe "Extra sunlight samples in medium and high detail"
-    input Real x,y,z,height,sunE,sunN,sunU;
-    output Real nearX,nearY,nearZ,nearHeight,farX,farY,farZ,farHeight;
+  model FairProbe "Successive samples of cloud cover toward the sun"
+    input Real x,y,z,height,sunE,sunN,sunU,index;
+    output Real px,py,pz,h;
+  protected
+    Real distance,rise;
   equation
-    nearX=x+0.142*sunE;
-    nearY=y+0.142*sunN;
-    nearZ=z+0.142*sunU;
-    nearHeight=height+0.338*sunU;
-    farX=x+0.264*sunE;
-    farY=y+0.264*sunN;
-    farZ=z+0.264*sunU;
-    farHeight=height+0.629*sunU;
+    distance=noEvent(if index<1 then 0.055 elseif index<2 then 0.142 else 0.264);
+    rise=noEvent(if index<1 then 0.131 elseif index<2 then 0.338 else 0.629);
+    px=x+distance*sunE;
+    py=y+distance*sunN;
+    pz=z+distance*sunU;
+    h=height+rise*sunU;
   end FairProbe;
 
   model FairScatter "Front-to-back light transport through fair weather cumulus"

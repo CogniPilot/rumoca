@@ -32,6 +32,10 @@ package Volume "Ray integration for body-fixed flows and surface impacts"
     centerNorth=noEvent(floor(north*(rows/48000)))*(48/rows);
   end CloudPass;
 
+  model Materials "Contiguous material IDs available for constant folding"
+    constant Integer count=5 "Exhaust, shock condensation, impact, wing vapor and burner";
+  end Materials;
+
   model FlowMode "Choose one material and its texture and depth requirements per ray"
     input Real kind "0 exhaust, 1 shock, 2 impact, 3 wing vapor, 4 nozzle";
     input Real slab "Negative for a single pass, otherwise the requested nozzle slice";
@@ -105,6 +109,44 @@ package Volume "Ray integration for body-fixed flows and surface impacts"
     opaque=0.995;
   end SegmentPlan;
 
+  model RayPlan "Visible part of a ray, specified in emitter and world coordinates"
+    input Real eyeX,eyeY,eyeZ,deltaX,deltaY,deltaZ "Origin and displacement in emitter coordinates";
+    input Real viewDepth,hitDepth,clipped "Depth of displacement and opaque hit in the same units";
+    input Real kind,slab,ground;
+    input Real eyeUp,deltaUp,sunCosine;
+    output Real rayX,rayY,rayZ,first,width,count,depth,opaque,sightRadius;
+    output Real lobe,height,needsEddy;
+  protected
+    Real distance,inverseDistance,depthScale;
+    FlowMode mode(kind=kind,slab=slab);
+    Interval span(eyeX=eyeX,eyeY=eyeY,eyeZ=eyeZ,dirX=rayX,dirY=rayY,dirZ=rayZ,
+      solid=noEvent(if clipped>0 then hitDepth*distance/max(1e-12,viewDepth) else 1e10),kind=kind,ground=ground);
+    SegmentPlan plan(entry=span.entryPoint,width=span.width,instance=mode.instance,
+      clipToSolid=clipped,viewScale=depthScale);
+    EarthOptics.VolumeRay light(mu=sunCosine,eyeUp=eyeUp,rayUp=deltaUp,
+      entry=span.entryPoint,exitDistance=span.exitPoint,scale=distance);
+  equation
+    distance=sqrt(max(1e-24,deltaX^2+deltaY^2+deltaZ^2));
+    inverseDistance=1/distance;
+    depthScale=viewDepth*inverseDistance;
+    rayX=deltaX*inverseDistance;
+    rayY=deltaY*inverseDistance;
+    rayZ=deltaZ*inverseDistance;
+    first=plan.first;
+    width=span.width;
+    count=plan.count;
+    depth=plan.depth;
+    opaque=plan.opaque;
+    sightRadius=span.sightRadius;
+    lobe=light.lobe;
+    height=light.height;
+    needsEddy=mode.needsEddy;
+    annotation(Documentation(info="<html><p>Both displacements represent the same point on the ray.
+    A proxy mesh supplies its exit point and camera depth. A world ray supplies one metre
+    of travel and its image in emitter coordinates. The first opaque hit limits both
+    the sample spacing and the altitude used to illuminate condensation.</p></html>"));
+  end RayPlan;
+
   model StraightInk "Convert accumulated radiance for a straight-alpha material"
     input Real lightR,lightG,lightB,weight;
     output Real red,green,blue,opacity;
@@ -140,6 +182,38 @@ package Volume "Ray integration for body-fixed flows and surface impacts"
     w=if noEvent(kind>1.5 and kind<2.5) then 21*z+2*billow else 19*z;
   end Eddy;
 
+  model BillowTap "Position and periodic density address at one interval midpoint"
+    input Real first,width,index,eyeX,eyeY,eyeZ,rayX,rayY,rayZ,ground,age,kind;
+    output Real x,y,z,aboveFloor,axial,radial,u,v,w;
+  protected
+    EarthOptics.FlowTap tap(entry=first,width=width,index=index,eyeX=eyeX,eyeY=eyeY,eyeZ=eyeZ,
+      rayX=rayX,rayY=rayY,rayZ=rayZ,floorY=ground);
+    Field field(x=x,y=y,z=z,age=age,kind=kind);
+    EarthAtmosphere.NoiseSite site(x=field.u,y=field.v,z=field.w,octave=0);
+  equation
+    x=tap.sampleX;
+    y=tap.sampleY;
+    z=tap.sampleZ;
+    aboveFloor=tap.aboveFloor;
+    axial=tap.axial;
+    radial=tap.radial;
+    u=site.u;
+    v=site.v;
+    w=site.w;
+  end BillowTap;
+
+  model EddyTap "Periodic detail address modulated by the preceding density sample"
+    input Real x,y,z,age,kind,billow;
+    output Real u,v,w;
+  protected
+    Eddy eddy(x=x,y=y,z=z,age=age,kind=kind,billow=billow);
+    EarthAtmosphere.NoiseSite site(x=eddy.u,y=eddy.v,z=eddy.w,octave=0);
+  equation
+    u=site.u;
+    v=site.v;
+    w=site.w;
+  end EddyTap;
+
   model LocalSample "Shared shape, lighting and turbulence inputs to the material laws"
     input Real x,y,z,kind,billow,eddy,sunY,sunZ;
     output Real axial,radial,lightSide,turbulence,roundRadius,plumeRadius,rise;
@@ -162,4 +236,32 @@ package Volume "Ray integration for body-fixed flows and surface impacts"
     lightG=weight*green;
     lightB=weight*blue;
   end Accumulate;
+
+  model Transfer "Radiance and opacity deposited by one cell of a vehicle volume"
+    input Real x,y,z,aboveFloor,observerAxial,observerRadial,sightRadius;
+    input Real kind,strength,age,water,billow,eddy,sunY,sunZ;
+    input Real height,solarSine,lobe,storm,moonlight,opacity,width;
+    output Real red,green,blue,weight;
+  protected
+    FlowMode mode(kind=kind,slab=-1);
+    LocalSample q(x=x,y=y,z=z,kind=kind,billow=billow,eddy=eddy,sunY=sunY,sunZ=sunZ);
+    BurnerSample duct(axial=q.axial,radial=q.radial,billow=billow,eddy=eddy,strength=strength);
+    ExhaustSample jet(axial=q.axial,radial=q.radial,turbulence=q.turbulence,strength=strength,
+      observerAxial=observerAxial,observerRadial=observerRadial,sightRadius=sightRadius);
+    ImpactSample splash(distance=q.roundRadius,stretched=q.plumeRadius,up=q.rise,height=aboveFloor,
+      billow=billow,curl=eddy,age=age,water=water,strength=strength);
+    CondensationSample cloud(axial=q.axial,up=y,side=z,turbulence=q.turbulence,strength=strength,
+      wake=mode.wing,height_km=height,solarSine=solarSine,forwardLobe=lobe,storm=storm,
+      lightSide=q.lightSide,moonlight=moonlight);
+    Accumulate cell(opacity=opacity,width=width,
+      red=noEvent(if mode.burner>0 then duct.red elseif mode.exhaust>0 then jet.red elseif mode.impact>0 then splash.red else cloud.red),
+      green=noEvent(if mode.burner>0 then duct.green elseif mode.exhaust>0 then jet.green elseif mode.impact>0 then splash.green else cloud.green),
+      blue=noEvent(if mode.burner>0 then duct.blue elseif mode.exhaust>0 then jet.blue elseif mode.impact>0 then splash.blue else cloud.blue),
+      extinction=noEvent(if mode.burner>0 then duct.extinction elseif mode.exhaust>0 then jet.extinction elseif mode.impact>0 then splash.extinction else cloud.extinction));
+  equation
+    red=cell.lightR;
+    green=cell.lightG;
+    blue=cell.lightB;
+    weight=cell.weight;
+  end Transfer;
 end Volume;

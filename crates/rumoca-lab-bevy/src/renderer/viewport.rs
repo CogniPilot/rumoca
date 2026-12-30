@@ -435,7 +435,7 @@ fn largest_binding(cache: &Cache) -> usize {
 }
 
 fn update(
-    earth: Single<&MeshMaterial3d<EarthMaterial>>,
+    earth: Single<&MeshMaterial3d<EarthMaterial>, With<crate::earth::Sky>>,
     skies: Res<Assets<EarthMaterial>>,
     level: Res<super::WaterLevel>,
     mut mode: ResMut<RenderMode>,
@@ -458,16 +458,14 @@ fn update(
     if *mode == RenderMode::Bevy && !cache.traced {
         return;
     }
-    let sun = lights
-        .iter()
-        .next()
-        .map(|light| light.back().as_vec3())
-        .unwrap_or(Vec3::Y);
     let tracing = *mode == RenderMode::Ray;
     let (key, blank) = *screen;
     let Some(sky) = skies.get(&earth.0) else {
         return;
     };
+    let sun = super::placed_sun(&sky.frame)
+        .or_else(|| lights.iter().next().map(|light| light.back().as_vec3()))
+        .unwrap_or(Vec3::Y);
     let mut repack = false;
     let faces = cache.meshes.faces.len();
     let textures = cache.textures.len();

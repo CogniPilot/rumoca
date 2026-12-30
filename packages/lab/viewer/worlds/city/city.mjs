@@ -12,8 +12,7 @@ import * as T from '../../vendor/three.module.mjs';
 import {loadModel} from '../../library-model.mjs';
 import {openRuntime} from './runtime.mjs';
 import {openFlight} from './flight-session.mjs';
-import {pilotInputs} from '../../gui-f16-deck.mjs';
-import {flightControls, mountFlightMode, mountWheelBrakes} from './flight-controls.mjs';
+import {flightControls, flightReadouts, mountFlightMode, mountVehicleKeys, mountWheelBrakes} from './flight-controls.mjs';
 import {mountFlightEffects} from './flight-effects.mjs';
 import {mountFlightLights} from './flight-lights.mjs';
 import {mountFlightDamage} from './flight-damage.mjs';
@@ -272,7 +271,7 @@ async function run() {
   ]);
   mountWorldCredits(worldMetadata.credits);
   const layout = renderedLayout(index.variables, renderPrefix(index.variables));
-  const scalars = scalarOutputs(index.variables);
+  const scalars = flight ? flightReadouts(index.variables) : scalarOutputs(index.variables);
   const held = new Set(), analog = new Map();
   const pressed = (...codes) => codes.some(code => held.has(code)) ? 1 : analog.get(codes[0]) ?? 0;
   const driver = !flight && driverControls(metadata.driver, pressed);
@@ -282,7 +281,10 @@ async function run() {
   reportStartup('Connecting instruments',.9);
   const scalarAt = Object.fromEntries(scalars.map((name, offset) => [name, layout.names.length + offset]));
   let values = session.read_bound(read);
-  const readScalar = name => values[scalarAt[name]];
+  const observed = name => values[scalarAt[name]];
+  const pilot = flight && flightControls(index.variables, pressed, hud.mountKeys, observed('launchThrottle'),
+    {parked:observed('launchThrottle') === 0,read:observed,clock:session.time});
+  const readScalar = pilot ? pilot.read : observed;
   const visuals = [createVisual];
   const primaryVisual = createVisual?.();
   const drawn = renderedScene(scene, layout, {visuals: [() => primaryVisual], shadows: renderer.captureRenderer.shadowMap.enabled});
@@ -354,33 +356,9 @@ async function run() {
     frame,
   });
 
-  const pilot = flight && flightControls(index.variables, pressed, hud.mountKeys,
-    readScalar('launchThrottle'), {parked: readScalar('launchThrottle') === 0});
-  if (pilot && address.searchParams.get('approach') === 'clouds') pilot.toggle(pilotInputs.gear.key);
   const flightMode = pilot && mountFlightMode($('vehicleControls'), pilot, draw);
   const releaseBrake = pilot && mountWheelBrakes($('vehicleControls'), pilot, hud.signal);
-  const trimming = new Set();
-  const editing = event => event.target.closest?.('dialog, input, select, textarea, [contenteditable]');
-  const clearKeys = () => { held.clear(); trimming.clear(); };
-  addEventListener('keydown', event => {
-    if (event.defaultPrevented || editing(event)) return;
-    if (pilot && event.shiftKey && !event.ctrlKey && !event.metaKey && pilot.trim?.adjust(event.code)) {
-      event.preventDefault();
-      held.delete(event.code);
-      trimming.add(event.code);
-      return;
-    }
-    if (trimming.has(event.code)) return;
-    if (!event.repeat) {
-      if (pilot) pilot.toggle(event.code);
-      else activeDriver().toggle(event.code);
-    }
-    held.add(event.code);
-    if (/^(Arrow|Space)/.test(event.code)) event.preventDefault();
-  }, {signal: hud.signal});
-  addEventListener('keyup', event => { held.delete(event.code); trimming.delete(event.code); }, {signal: hud.signal});
-  addEventListener('focusin', event => { if (editing(event)) clearKeys(); }, {signal: hud.signal});
-  addEventListener('blur', clearKeys, {signal: hud.signal});
+  const clearKeys = mountVehicleKeys(window,pilot,activeDriver,held,hud.signal);
   let peerShown;
   const lightMode = flight ? () => 'off' : mountLightsMenu($('vehicleControls'));
   const placedObstacles = flight ? undefined : bindPlacedObstacles(session,index);
@@ -393,7 +371,7 @@ async function run() {
     },
     placementCapacity: placedObstacles?.capacity,
   });
-  const activeDriver = () => spawned.driver ?? driver;
+  function activeDriver() { return spawned.driver ?? driver; }
   function focusPrimary() {
     spawned.deselect();
     if (driver) {
@@ -422,12 +400,10 @@ async function run() {
       if (crashAge >= respawnDelay) session.respawn();
     } else if (crashed) {
       crashAge = 0;
-      held.clear();
-      trimming.clear();
+      clearKeys();
       releaseBrake?.();
       pilot.reset();
       if (pads) pads.reset();
-      if (address.searchParams.get('approach') === 'clouds') pilot.toggle(pilotInputs.gear.key);
       if (tower) tower.reset();
       if (drawDamage) drawDamage.restore();
     }
@@ -499,14 +475,14 @@ async function run() {
     const readout = $('readout');
     Object.assign(readout.dataset, {
       time: session.time().toFixed(2), east: r[0].toFixed(3), north: r[1].toFixed(3), up: r[2].toFixed(3), yaw: yaw.toFixed(4),
-      ...Object.fromEntries(scalars.map(name => [name, number(values[scalarAt[name]])])),
+      ...Object.fromEntries(scalars.map(name => [name, number(readScalar(name))])),
       ...Object.fromEntries(signals.map(({output,label})=>[label,trafficAspects[values[scalarAt[output]]-1]??''])),
       players: String(room?.count ?? 1), peerEast: peerShown?.[0].toFixed(3) ?? '', peerNorth: peerShown?.[1].toFixed(3) ?? '',
     });
     const reading = name => driver.format(name,readScalar(name)) ?? name + ' ' + number(readScalar(name));
     const line = pilot ? flightReadout(readScalar) : shown.map(reading).join(' · ');
     if (pads) pads.update();
-    if (flightMode) flightMode(readScalar('autopilotEngaged') > 0);
+    if (flightMode) flightMode(readScalar);
     if (updateTowerCaption) updateTowerCaption();
     readout.textContent = line + (pilot ? '\n' + pilot.status(readScalar('flapExtension'),readScalar('speedBrakeAngle'),readScalar('mainWheelLoad'),readScalar('leadingEdgeAngle'))
       : activeDriver().activeLabel ? ' · ' + activeDriver().activeLabel : '') + (room ? '\n' + room.status : '');

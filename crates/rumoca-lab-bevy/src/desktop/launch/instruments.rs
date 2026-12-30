@@ -232,11 +232,12 @@ pub(super) fn refresh(
             }
             Display::Duration(i) => {
                 let lane = meter.lanes[i];
-                color.0 = if lane.late() {
-                    Color::srgb_u8(255, 220, 118)
+                let palette = super::skin::palette(&s);
+                color.0 = super::skin::rgb(if lane.late() {
+                    palette.highlight
                 } else {
-                    MINT
-                };
+                    palette.accent
+                });
                 lane.timing()
             }
             Display::Breakdown(i) => meter.lanes[i].breakdown(),

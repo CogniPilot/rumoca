@@ -10,7 +10,9 @@ import bevy_pbr::render::{
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> medium: vec4f;
 
-@group(constants::MATERIAL_BIND_GROUP) @binding(101) var<storage, read> lamps: array<vec4f, 13>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(101) var<storage, read> lamps: array<vec4f, 14>;
+
+{{ gpu.LocalSurface }}
 
 fn lamp_sample(point: vec3f, normal: vec3f, sun_up: f32) -> vec3f {
     var lux = vec3f(0.0);
@@ -32,42 +34,40 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
     var out: FragmentOutput;
     var color = base;
     if ((info.material.flags & STANDARD_MATERIAL_FLAGS_UNLIT_BIT) == 0u) {
-        var facing = 0.0;
-        var sun_up = 1.0;
+        let weather = lamps[0];
+        let placed = weather.w > 0.5;
+        var visibility = weather.w;
         var source = vec3f(0., 1., 0.);
         if (bindings::lights.n_directional_lights > 0u) {
             let sun = bindings::lights.directional_lights[0];
             source = sun.direction_to_light;
-            facing = dot(info.N, source);
-            sun_up = sun.direction_to_light.y;
+            visibility = 1.0;
             if ((sun.flags & DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) != 0u) {
                 let view_z = (bindings::view.view_from_world * info.world_position).z;
-                facing *= fetch_directional_shadow(0u, info.world_position, info.world_normal, view_z, info.frag_coord.xy);
+                visibility = fetch_directional_shadow(0u, info.world_position, info.world_normal, view_z, info.frag_coord.xy);
             }
         }
+        if placed { source = lamps[13].xyz; }
+        let wave_time = select(bindings::globals.time,lamps[13].w,placed);
+        let air_overlay = select(0.,weather.z,medium.z>0.5);
         let point = info.world_position.xyz;
-        let offset = bindings::view.world_position - point;
-        let height = select(1.0, point.y - medium.x, medium.y > 0.0);
-        let eye = select(1.0, bindings::view.world_position.y - medium.x, medium.y > 0.0);
-        let path = earthWaterPath(eye, height, length(offset), sun_up);
-        let rgb = base.rgb * path.z;
-        var lit = earthSurface(rgb.r, rgb.g, rgb.b, info.N.y, facing, 0.0, 0.0,
-            height, path.x, path.y, path.z, 0.0, point.x, -point.z, bindings::globals.time,
-            0.0, 1.0, 0.0, 0.0, 0.0, 0.0);
-        var opacity = base.a;
+        let eye = bindings::view.world_position;
         let rough = info.material.perceptual_roughness;
         let metal = info.material.metallic;
-        if earthReflection(metal, rough, 1.0 - base.a).x > 0.0 {
-            let finish = surface_finish(rgb, lit.rgb, base.a, metal, rough,
-                -normalize(offset), info.N, front, facing, source, vec3f(0., 1., 0.));
-            lit = finish;
-            opacity = finish.a;
+        let surface = earthLocalSurface(point.x,point.y,point.z,eye.x,eye.y,eye.z,medium.x,medium.y,
+            info.N.x,info.N.y,info.N.z,source.x,source.y,source.z,visibility,
+            base.r,base.g,base.b,base.a,metal,rough,0.,wave_time,0.,
+            air_overlay,weather.y,0.,1.,0.,0.,0.,0.);
+        var lit = vec4f(surface.red,surface.green,surface.blue,base.a);
+        if surface.reflective > 0.0 {
+            lit = surface_finish(vec3f(surface.baseR,surface.baseG,surface.baseB),lit.rgb,base.a,metal,rough,
+                vec3f(surface.viewX,surface.viewY,surface.viewZ),info.N,front,surface.facing,source,vec3f(0.,1.,0.));
         }
         let glow = info.material.emissive.rgb;
-        let lamp = lamp_sample(point, info.N, sun_up);
+        let lamp = lamp_sample(point, info.N, surface.sunUp);
         let pixel = earthSurfaceEmission(lit.r, lit.g, lit.b, base.r, base.g, base.b,
-            glow.r, glow.g, glow.b, lamp.r, lamp.g, lamp.b, path.x, path.z, select(0.0, path.w, medium.y > 0.0));
-        color = vec4f(pixel.rgb, opacity);
+            glow.r, glow.g, glow.b, lamp.r, lamp.g, lamp.b, surface.path, surface.fill, surface.haze);
+        color = vec4f(pixel.rgb, lit.a);
     }
     out.color = main_pass_post_lighting_processing(info, color);
     return out;

@@ -165,11 +165,13 @@ package HarborField "Harbor illumination, sediment transport, and fauna presenta
   end ShoreFlux;
 
   model Seagrass "Swell phase at a rooted blade, bending quadratically toward the tip"
-    input Real x,y,z,rootX,rootY,scaleZ,seconds;
+    input Real x,y,z,originX,originY,offsetX,offsetY,scaleZ,seconds;
     output Real east,north;
   protected
-    Real bend,wave;
+    Real bend,wave,rootX,rootY;
   equation
+    rootX=originX+offsetX;
+    rootY=originY+offsetY;
     bend=z*z*scaleZ;
     wave=sin(0.81*seconds+rootX*0.28+rootY*0.17-0.9*z);
     east=x+bend*0.15*wave;
@@ -327,16 +329,25 @@ package HarborField "Harbor illumination, sediment transport, and fauna presenta
     alpha=noEvent(if a<0.016 then 0 else a);
   end CurtainColor;
 
+  model TerrainPoint "Place a survey tile in the harbor frame"
+    input Real x,y,z,offsetX,offsetY,offsetZ;
+    output Real east,north,up;
+  equation
+    east=x+offsetX;
+    north=y+offsetY;
+    up=z+offsetZ;
+  end TerrainPoint;
+
   model BedZone "Transition from the deep basin to the wet shore"
     input Real z,sea,strength;
-    output Real shore,roughness,lit,shallow;
+    output Real shore,roughness,deepLit,shoreLit;
   protected
     Ramp coast(value=z,lower=-13.7,upper=-7);
   equation
     shore=coast.fraction;
     roughness=0.86;
-    lit=noEvent(if strength>0 then 1 else 0);
-    shallow=noEvent(if z<sea and z>sea-12 then 1 else 0);
+    deepLit=noEvent(if strength>0 and shore<1 then 1 else 0);
+    shoreLit=noEvent(if strength>0 and shore>0 and z<sea and z>sea-12 then 1 else 0);
   end BedZone;
 
   model Sediment "Wall projection, sand accumulated in the abyss and ripple hollows"

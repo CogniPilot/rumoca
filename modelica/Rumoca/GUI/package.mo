@@ -189,9 +189,11 @@ package GUI "Shared host actions for simulation viewers"
     parameter String alternate="" "Second binding for the positive key";
     parameter String negativeAlternate="";
     parameter String latch="" "Optional toggle that holds this command";
+    parameter String latchLabel="" "Name of the separate latching control";
     parameter String padLatch="" "Additional gamepad latch binding";
     parameter String requiresInput="" "Reset when this input is off";
     parameter String inhibitedBy="" "Reset when this input is on";
+    parameter String confirmedBy="" "Positive readout when a requested mode has engaged";
     parameter String displayUnit="1" "deg for angular input in radians";
     parameter Real gain=1 "Axis magnitude, ramp rate or trim increment";
     parameter Real limit=1 "Upper magnitude for cumulative controls";
@@ -609,7 +611,8 @@ package GUI "Shared host actions for simulation viewers"
   record SessionLegend "Body-frame telemetry and standard gamepad bindings"
     parameter Integer periodMs(min=1)=100;
     parameter Integer precision(min=0)=1;
-    parameter String enableText="Enable",disableText="Disable";
+    parameter String controlNotices[6]={"","Enable","Disable","Armed","Active","—"};
+    parameter String resetTrim="Reset trim";
     parameter Integer controlPrecision(min=0,max=12)=2;
     parameter String onLabel="On", offLabel="Off", unavailable="—";
     parameter String sessionTabs="Simulation", teamChannel="COM2", localSpeaker="(you)";
@@ -690,16 +693,16 @@ package GUI "Shared host actions for simulation viewers"
     parameter ServiceRule audioAccess(enables="audio", providers={"effects","voice","atc","teamSpeech","wingSpeech"});
     parameter ServiceRule waveAccess(enables="waves", providers={"water","openWater"}, requireAll=true);
     parameter Widget controls(id="controls",
-      iconPath="M3 7h8m5 0h5M3 17h3m5 0h10M16 7a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0M11 17a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0",
+      iconPath="M3 7h8m5 0h5M3 17h3m5 0h10M16 7a2.5 2.5 0 1 1-5 0a2.5 2.5 0 1 1 5 0M11 17a2.5 2.5 0 1 1-5 0a2.5 2.5 0 1 1 5 0",
       label="Controls", role="tab", row=1, key="KeyH");
     parameter Widget players(id="players",
-      iconPath="M2 20v-1a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v1M12.5 7.5a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0M16 4.5a3.5 3.5 0 0 1 0 6M18 14a5 5 0 0 1 4 5v1",
+      iconPath="M2 20v-1a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v1M12.5 7.5a3.5 3.5 0 1 1-7 0a3.5 3.5 0 0 1 7 0M16 4.5a3.5 3.5 0 0 1 0 6M18 14a5 5 0 0 1 4 5v1",
       label="Players", role="tab", row=2, requiresService="players");
     parameter Widget instruments(id="instruments",
       iconPath="M3.8 18A10 10 0 1 1 20.2 18ZM12 14l5-5M5 13h1.5M7 8l1 1M12 6v1.5M19 13h-1.5",
       label="Instruments", role="tab", row=3);
     parameter Widget settings(id="settings",
-      iconPath="M10 2h4l.7 2.6 2 .9L19 4.3l2.2 3.5-1.9 2v4.4l1.9 2-2.2 3.5-2.3-1.2-2 .9L14 22h-4l-.7-2.6-2-.9L5 19.7l-2.2-3.5 1.9-2V9.8l-1.9-2L5 4.3l2.3 1.2 2-.9ZM16 12a4 4 0 1 1-8 0 4 4 0 1 1 8 0",
+      iconPath="M10 2h4l.7 2.6 2 .9L19 4.3l2.2 3.5-1.9 2v4.4l1.9 2-2.2 3.5-2.3-1.2-2 .9L14 22h-4l-.7-2.6-2-.9L5 19.7l-2.2-3.5 1.9-2V9.8l-1.9-2L5 4.3l2.3 1.2 2-.9ZM16 12a4 4 0 1 1-8 0a4 4 0 1 1 8 0",
       label="Settings", role="tab", row=4);
     parameter Widget menu(id="menu", gamepadHint="View",
       iconPath="M4 6h16M4 12h16M4 18h16",
@@ -1291,6 +1294,7 @@ package GUI "Shared host actions for simulation viewers"
   model Launcher "Simulation entry points in reading order"
     parameter PlacementText placement;
     parameter Wardrobe wardrobe;
+    parameter String characterTag="Character" "Catalog role for walking camera framing";
     parameter CatalogRule publicItems(catalogTag="Game", required=false);
     parameter CatalogRule playerChoices(catalogTag="Controllable", forKind="Entities",
       required=true, packageOnly=true);

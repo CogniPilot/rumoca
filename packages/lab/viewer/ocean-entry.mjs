@@ -7210,8 +7210,8 @@ async function run(saved=readReset(),carried){
               const {swell,swellCenter,boat:displayed}=ocean.U;
               const {x,y,z,w}=swell.value, center=swellCenter.value;
               const hull=displayed.value;
-              environment.surface=world.waterFrame([x,y-center.x*z-center.y*w,z,w],wind,
-                [hull.x,hull.y,hull.z]);
+              environment.surface=world.waterFrame([hull.x,hull.y,hull.z],
+                [x,y-center.x*z-center.y*w,z,w],wind);
             }
             if(modelicaOcean)Object.assign(environment,{
               eyeHeight,waveTime:opticalTime,waves:ocean.readIncidentWaveFrame(),bed:island.userData.bed,

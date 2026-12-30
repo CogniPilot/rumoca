@@ -1,6 +1,8 @@
 import bevy_pbr::render::{mesh_view_bindings::view, view_transformations::position_world_to_ndc};
 
 {{ gpu.Ray }}
+{{ gpu.LocalRay }}
+{{ gpu.LocalSurface }}
 {{ earth }}
 {{ sky }}
 {{ triangle }}
@@ -47,19 +49,6 @@ struct Hit {
 @group(constants::MATERIAL_BIND_GROUP) @binding(6) var colors: texture_2d_array<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(7) var color_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(15) var<uniform> medium: vec4f;
-
-fn shade_modelica(base: vec3f, n: vec3f, facing: f32, emission: f32, point: vec3f) -> vec3f {
-    let height = point.y - medium.x;
-    let eye = view.world_position.y - medium.x;
-    var path = vec4f(0.0, 0.0, 1.0, 0.0);
-    if medium.y > 0.0 && min(height, eye) < 0.0 {
-        path = earthWaterPath(eye, height, distance(view.world_position, point), sun.y);
-    }
-    let rgb = base * path.z;
-    return earthSurface(rgb.r, rgb.g, rgb.b, n.y, facing, emission, 0.0,
-        height, path.x, path.y, path.z, 0.0, point.x, -point.z, earth_frame.precipitation.w,
-        0.0, 1.0, 0.0, 0.0, 0.0, 0.0).rgb;
-}
 
 @vertex
 fn vertex(@location(0) point: vec3<f32>) -> @builtin(position) vec4<f32> {
@@ -188,37 +177,37 @@ fn normal_at(hit: Hit, item: Instance) -> vec3<f32> {
     if (dot(normal, normal) < 1e-10) {
         normal = cross(b.point_u.xyz-a.point_u.xyz, c.point_u.xyz-a.point_u.xyz);
     }
-    return normalize((vec4<f32>(normal, 0.0) * item.local_from_world).xyz);
+    return (vec4<f32>(normal, 0.0) * item.local_from_world).xyz;
 }
 
-fn shade_hit(r: Ray, hit: Hit, sky: vec3<f32>) -> vec4<f32> {
+fn shade_hit(hit: Hit, contact: earthRayContactResult, sky: vec3f, camera: earthRayCameraResult) -> vec4f {
     let item = instances[hit.object_id];
-    let point = r.origin + hit.distance * r.direction;
-    let n = normal_at(hit, item);
-    let normal = select(n, -n, dot(n, r.direction) > 0.0);
-    var facing = dot(normal, sun.xyz);
-    if (facing > 0.0) {
-        let bias = max(0.001, hit.distance * 0.00002);
-        let shadow = trace(ray(point + normal * bias, sun.xyz), 600.0, true);
-        if (shadow.distance < 600.0) { facing = 0.0; }
+    let point = vec3f(contact.x,contact.y,contact.z);
+    let normal = vec3f(contact.normalX,contact.normalY,contact.normalZ);
+    var visibility = 1.0;
+    if contact.shadowLimit > 0.0 {
+        let origin = vec3f(contact.shadowX,contact.shadowY,contact.shadowZ);
+        let shadow = trace(ray(origin, sun.xyz), contact.shadowLimit, true);
+        if shadow.distance < contact.shadowLimit { visibility = 0.0; }
     }
     let base = base_color(item, hit);
-    var color = shade_modelica(base.rgb, normal, facing, item.parameters.w, point);
-    var alpha = 1.0;
+    let eye = view.world_position;
+    let placed = earth_frame.sunlight.w;
+    let optical_range = select(0.,earth_frame.weather.x,placed>0.5);
+    let surface = earthLocalSurface(point.x,point.y,point.z,eye.x,eye.y,eye.z,medium.x,medium.y,
+        normal.x,normal.y,normal.z,sun.x,sun.y,sun.z,visibility,
+        base.r,base.g,base.b,base.a,0.,-1.,item.parameters.w,earth_frame.precipitation.w,placed,
+        0.,optical_range,0.,1.,0.,0.,0.,0.);
+    var reflected = vec3f(0.);
     if (item.parameters.z < 0.0) {
-        let reflected = atmosphere(reflect(r.direction, normal));
-        let glass = earthWindowLight(dot(-r.direction, normal), color.r, color.g, color.b,
-            base.a, reflected.r, reflected.g, reflected.b);
-        color = glass.rgb;
-        alpha = glass.a;
+        reflected = atmosphere(vec3f(contact.reflectX,contact.reflectY,contact.reflectZ));
     }
-    if earth_frame.sunlight.w > 0.5 {
-        let lamp = earth_lamps(point,normal);
-        let lit = earthSurfaceLight(color.r,color.g,color.b,item.parameters.w,
-            earth_frame.sunlight.z,earth_frame.weather.w,lamp.r,lamp.g,lamp.b);
-        return vec4f(lit.rgb,alpha);
-    }
-    return vec4<f32>(mix(color, sky, smoothstep(2000.0, 22000.0, hit.distance)), alpha);
+    var lamp = vec3f(0.);
+    if placed > 0.5 { lamp = earth_lamps(point,normal); }
+    return earthRayLight(surface.red,surface.green,surface.blue,base.a,item.parameters.z,contact.cosine,
+        reflected.r,reflected.g,reflected.b,placed,item.parameters.w,earth_frame.sunlight.z,
+        earth_frame.weather.w,lamp.r,lamp.g,lamp.b,hit.distance,camera.farM,sky.r,sky.g,sky.b,
+        surface.haze,surface.fill,earth_frame.extra.w,camera.opaque);
 }
 
 struct ViewPixel {
@@ -228,50 +217,60 @@ struct ViewPixel {
 
 @fragment
 fn fragment(@builtin(position) pixel: vec4<f32>) -> ViewPixel {
-    let xy = pixel.xy - view.viewport.xy;
-    let clip = earthScreenPoint(xy.x, xy.y, view.viewport.z, view.viewport.w).xy;
-    let p = view.view_from_clip * vec4<f32>(clip, 1.0, 1.0);
-    let direction = normalize((view.world_from_view * vec4<f32>(p.xyz / p.w, 0.0)).xyz);
+    let port = view.viewport;
+    let frame = earthViewportPixel(pixel.x,pixel.y,port.x,port.y,port.z,port.w,
+        earth_frame.viewport.x,earth_frame.viewport.y);
+    let p = view.view_from_clip * vec4<f32>(frame.clipX,frame.clipY,1.0,1.0);
+    let world = view.world_from_view * vec4<f32>(p.xyz / p.w, 0.0);
+    let camera = earthRayCamera(world.x,world.y,world.z);
+    let direction = vec3f(camera.rayX,camera.rayY,camera.rayZ);
     let dx=dpdx(direction);
     let dy=dpdy(direction);
     let sky = atmosphere(direction);
     if (sun.w < 0.5) { return ViewPixel(vec4f(sky, 1.0), pixel.z); }
     var r = ray(view.world_position, direction);
+    var travel = 0.0;
     var color = vec3<f32>(0.0);
     var transmission = 1.0;
     var solid=vec3f(0.0);
     var range_m=-1.0;
     var depth=pixel.z;
     let earth=earth_frame.sunlight.w>0.5;
-    for (var layer = 0u; layer < 8u; layer++) {
-        let hit = trace(r, 22000.0, false);
-        if (hit.distance >= 22000.0) { break; }
-        let surface = shade_hit(r, hit, sky);
-        if surface.a>=0.996 {
+    for (var layer = 0u; layer < u32(camera.layers); layer++) {
+        let hit = trace(r, camera.farM, false);
+        if (hit.distance >= camera.farM) { break; }
+        let n = normal_at(hit,instances[hit.object_id]);
+        let contact = earthRayContact(r.origin.x,r.origin.y,r.origin.z,direction.x,direction.y,direction.z,
+            hit.distance,travel,n.x,n.y,n.z,sun.x,sun.y,sun.z);
+        let surface = shade_hit(hit,contact,sky,camera);
+        if surface.a>=camera.opaque {
             // Later water and spray draws use this same Bevy camera and depth buffer.
-            depth=position_world_to_ndc(r.origin+hit.distance*r.direction).z;
+            depth=position_world_to_ndc(vec3f(contact.x,contact.y,contact.z)).z;
             if earth {
                 solid=surface.rgb;
-                range_m=distance(r.origin,view.world_position)+hit.distance;
+                range_m=contact.rangeM;
                 break;
             }
         }
         let next = earthRayLayer(color.r,color.g,color.b,transmission,surface.r,surface.g,surface.b,surface.a);
         color = next.rgb;
         transmission = next.a;
-        if (transmission < 0.01) { break; }
-        r.origin += direction * (hit.distance + max(0.0005, hit.distance * 1e-6));
+        if (transmission < camera.minThrough) { break; }
+        let step = earthRayAdvance(r.origin.x,r.origin.y,r.origin.z,direction.x,direction.y,direction.z,
+            hit.distance,travel);
+        r.origin = step.xyz;
+        travel = step.w;
     }
+    var air=vec4f(0.0);
     if earth {
-        var air=vec4f(0.0);
         if earth_frame.extra.w>0.5 {
             if range_m<0.0 { air=earthWaterHorizon(earth_frame.sunlight.z); }
         } else {
-            let position=xy*earth_frame.viewport.xy/view.viewport.zw;
-            air=earth_view(direction,dx,dy,range_m,position);
+            air=earth_view(direction,dx,dy,range_m,vec2f(frame.px,frame.py));
         }
-        let scene=earthRayScene(color.r,color.g,color.b,transmission,air.r,air.g,air.b,air.a,solid.r,solid.g,solid.b);
-        return ViewPixel(scene,depth);
+    } else {
+        solid=sky;
     }
-    return ViewPixel(vec4f(color + transmission * sky, 1.0),depth);
+    let scene=earthRayScene(color.r,color.g,color.b,transmission,air.r,air.g,air.b,air.a,solid.r,solid.g,solid.b);
+    return ViewPixel(scene,depth);
 }

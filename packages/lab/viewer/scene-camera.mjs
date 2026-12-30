@@ -137,7 +137,9 @@ export function mountSceneCamera(canvas, camera, {world, signal, redraw, planet,
     if (scope && acceptsSceneKey(event) && event.code === guiActions.cycleCamera.key && !event.repeat) cycle(event.shiftKey ? -1 : 1);
   }, {signal});
 
-  return {panel, select, look, angles, impact, get viewId(){return scope?.selected;}, cycle, reset, resetWorld() { select(world.label); }, draw() {
+  return {panel, select, look, angles, impact, get viewId(){return scope?.selected;},
+    get onboard(){return !!scope?.views.get(scope.selected)?.onboard;},
+    cycle, reset, resetWorld() { select(world.label); }, draw() {
     if (!scope) return;
     const {rig, selected, views} = scope;
     const view = views.get(selected);

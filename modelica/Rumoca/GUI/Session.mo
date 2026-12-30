@@ -30,14 +30,52 @@ package Session "Projections shared by the desktop and browser session controls"
     showGrid = grid*(1-water);
   end SceneSurface;
 
+  model SwitchStart "Seed a switch or parked hold from its launch readout when available"
+    input Real initialLevel,known,reading;
+    output Real command;
+  equation
+    command=noEvent(if known<=0 then initialLevel elseif reading>.5 then 1 else 0);
+  end SwitchStart;
+
+  model CommandCheck "Test the requested transition against one observed command limit"
+    input Real requested,switchingOn,reading,maximum;
+    output Real rejected;
+  equation
+    rejected=noEvent(if reading>maximum and abs(requested-switchingOn)<.5 then 1 else 0);
+  end CommandCheck;
+
+  model CommandWarning "Keep a rejected command audible and retrigger on each subsequent rejection"
+    input Real priorSequence,priorRemaining(unit="s"),elapsed(unit="s"),activate;
+    output Real sequence,remaining(unit="s"),trigger;
+  equation
+    sequence=priorSequence+activate;
+    remaining=noEvent(if activate>0 then 2 else max(0,priorRemaining-elapsed));
+    trigger=noEvent(if remaining>0 then sequence+1 else 0) "One is reserved for the aircraft's own alert";
+  end CommandWarning;
+
+  model ControlPress "One press of a toggle, request counter or latchable momentary control"
+    input Real level "Previous command, or the latch state for a momentary control";
+    input Real counting, momentary, parked, latchTap;
+    output Real value;
+  equation
+    value = noEvent(if latchTap > 0 then 1 - level
+      elseif momentary > 0 then (if parked > 0 then 0 else level)
+      elseif counting > 0 then level + 1 else 1 - level);
+  end ControlPress;
+
   model ControlGate "The same adjustment state drives command interlocks, keyboard shortcuts and touch controls"
     input Real level,hasRequirement,requiredLevel,inhibitorLevel;
-    output Real enableRequired,disableInhibitor,command,pressed;
+    input Real hasFeedback,feedbackKnown,feedback;
+    output Real blocker "Zero for an available control, one for its requirement, two for its inhibitor";
+    output Real command,pressed;
+    output Real notice "Zero-based index in SessionLegend.controlNotices";
   equation
-    enableRequired=noEvent(if hasRequirement>0 and abs(requiredLevel)<=0 then 1 else 0);
-    disableInhibitor=noEvent(if enableRequired<.5 and abs(inhibitorLevel)>0 then 1 else 0);
-    command=noEvent(if enableRequired+disableInhibitor>0 then 0 else level);
+    blocker=noEvent(if hasRequirement>0 and abs(requiredLevel)<=0 then 1
+      elseif abs(inhibitorLevel)>0 then 2 else 0);
+    command=noEvent(if blocker>0 then 0 else level);
     pressed=noEvent(if command>0.5 then 1 else 0);
+    notice=noEvent(if blocker>0 then blocker elseif pressed<=0 or hasFeedback<=0 then 0
+      elseif feedbackKnown<=0 then 5 elseif feedback>0 then 4 else 3);
   end ControlGate;
 
   model ChoiceChange "Resolve a selector at restore or edit time. Indices start at one, zero means absent"

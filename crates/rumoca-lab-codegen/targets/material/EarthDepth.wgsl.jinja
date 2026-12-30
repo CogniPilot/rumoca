@@ -15,10 +15,12 @@ struct EarthLens {
 
 @fragment fn earth_pixel(@builtin(position) pixel: vec4f{% if msaa %}, @builtin(sample_index) sample: u32{% endif %}) -> @location(0) vec4f {
     let screen = earthScreenPoint(pixel.x, pixel.y, earth_frame.viewport.x, earth_frame.viewport.y).xy;
-    let camera_ray = normalize((lens.projection_inverse * vec4f(screen,1.0,1.0)).xyz);
-    let dir = normalize((lens.camera * vec4f(camera_ray,0.0)).xyz);
+    let point = lens.projection_inverse * vec4f(screen,1.0,1.0);
+    let camera_ray = earthPrimaryRay(point.x,point.y,point.z,0.0,0.0,0.0);
+    let world_ray = lens.camera * vec4f(camera_ray.xyz,0.0);
+    let dir = earthPrimaryRay(world_ray.x,world_ray.y,world_ray.z,0.0,0.0,0.0).xyz;
     let depth = textureLoad(scene_depth,vec2i(pixel.xy),{% if msaa %}i32(sample){% else %}0{% endif %});
-    let limit = earthDepthRange(depth,lens.distance.x,lens.distance.y,-camera_ray.z).x;
+    let limit = earthDepthRange(depth,lens.distance.x,lens.distance.y,camera_ray.w).x;
     let layer = earth_view(dir, dpdx(dir), dpdy(dir), limit, pixel.xy);
     return earthLayerColor(layer.r,layer.g,layer.b,layer.a,1.0);
 }

@@ -1,5 +1,29 @@
 use super::*;
 
+#[test]
+fn reflection_key_tracks_light_and_weather_at_the_capture_resolution() {
+    let key = |east, low, middle, storm| {
+        reflection_key([east, 0.125, -0.125], [low, middle, 0.25, storm], 12000.)
+    };
+    let capture = key(-0.25, 0.4, 0.5, 0.1);
+    assert_eq!(capture, [-25., 13., -13., 40., 0.5, 0.25, 10., 12000.]);
+    assert_eq!(capture, key(-0.254, 0.404, 0.5, 0.104));
+    assert_ne!(capture, key(-0.256, 0.4, 0.5, 0.1));
+    assert_ne!(capture, key(-0.25, 0.4, 0.501, 0.1));
+}
+
+#[test]
+fn reflection_capture_expires_on_weather_changes_rewind_and_storm_flashes() {
+    assert_eq!(reflection_capture(0., None, 0., true), [0., 256., 96.]);
+    let reuse = |now, storm, same| reflection_capture(now, Some(0.), storm, same)[0] > 0.;
+    assert!(reuse(0.349, 0., true));
+    assert!(!reuse(0.35, 0., true));
+    assert!(reuse(0.074, 0.8, true));
+    assert!(!reuse(0.075, 0.8, true));
+    assert!(!reuse(-0.01, 0., true));
+    assert!(!reuse(0., 0., false));
+}
+
 fn sample() -> Weather {
     Weather::at_site(
         1798333200.,

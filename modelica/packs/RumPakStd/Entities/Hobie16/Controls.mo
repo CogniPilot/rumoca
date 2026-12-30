@@ -1,8 +1,6 @@
 within RumPakStd.Entities.Hobie16;
 model Controls "Hobie 16 helm, deck controls and movable crew"
   extends RumPakStd.GUI.Sailing(sailPage(detail="Downhaul, outhaul and sail aerodynamics"));
-  parameter Rumoca.GUI.DisplacementWake wake(sourceField="system.bowSources",
-    headingField="system.heading",forwardField="system.surge",lateralField="system.sway");
   parameter Rumoca.GUI.Control luff(id="downhaul",label="Downhaul",gesture="ramp",bank="Sail trim",key="KeyR",negativeKey="KeyF",neutral=.5,gain=.4);
   parameter Rumoca.GUI.Control outhaul(id="outhaul",label="Mainsail outhaul",gesture="ramp",bank="Sail trim",key="KeyT",negativeKey="KeyG",neutral=.65,gain=.4);
   parameter Rumoca.GUI.Readout downhaulLoad(outputName="system.downhaulTension",label="Downhaul load",bank="Sail trim",displayUnit="N");

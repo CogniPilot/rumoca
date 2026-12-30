@@ -3,6 +3,7 @@ import {cloudQuality,cloudVolume,cloudLayer} from './earth-clouds.mjs';
 import {illumination,loadWeatherModel,skyChoice} from './weather-model.mjs';
 import {mountAstronomy} from './earth-astronomy.mjs';
 import {sceneKit as T,useThree} from './frames.mjs';
+import {reflectionKey} from './generated/scene-projections.mjs';
 
 import {clearWeather,windSettings} from './weather-timeline.mjs';
 import {mountWeatherSettings} from './weather-settings.mjs';
@@ -38,8 +39,8 @@ function threeSky(T,[dome,lens,depth],scene,renderer,uniforms,{signal,reflect,re
     camera.updateWorldMatrix(true,false);
     banks(camera,quality,storm,low);
     if(sky.water){
-      const key=[range,storm.toFixed(2),low.toFixed(2),middle,high,...sun.toArray().map(v=>v.toFixed(2))].join(':');
-      sky.water.update(renderer,time,key,camera);
+      const key=reflectionKey(sun.x,sun.y,sun.z,low,middle,high,storm,range);
+      sky.water.update(renderer,time,Object.values(key).join(':'),camera);
     }
     flare(renderer,camera,sun);
   };

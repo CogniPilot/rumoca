@@ -47,6 +47,7 @@ pub(super) struct OpusStream {
     scale: f32,
     skip: usize,
     position: usize,
+    page_offset: usize,
     ended: bool,
 }
 
@@ -76,6 +77,7 @@ impl OpusStream {
             scale: 10f32.powf(gain_db / 20.),
             skip,
             position: 0,
+            page_offset: 0,
             ended: false,
         })
     }
@@ -113,13 +115,22 @@ impl OpusStream {
         self.ended = packet.last_in_stream();
         let end = if self.ended {
             let last: usize = packet.absgp_page().try_into()?;
-            last.checked_sub(self.position)
+            last.checked_sub(self.page_offset)
+                .and_then(|n| n.checked_sub(self.position))
                 .filter(|n| *n <= count && *n >= begin)
                 .ok_or("Invalid final Opus granule")?
         } else {
             count
         };
         self.position += count;
+        // A page timestamp can jump ahead of the decoded PCM. Anchor the final
+        // trim to the preceding page while counting pre-skip in decoded samples.
+        if packet.last_in_page() && !self.ended {
+            let last: usize = packet.absgp_page().try_into()?;
+            self.page_offset = last
+                .checked_sub(self.position)
+                .ok_or("Invalid Opus page granule")?;
+        }
         let frame = &mut self.frame[begin * self.channels..end * self.channels];
         for sample in frame.iter_mut() {
             *sample *= self.scale;
@@ -167,6 +178,26 @@ fn wave(path: &Path) -> Result<(u32, Vec<f32>)> {
         samples.truncate(samples.len() / channels);
     }
     Ok((format.sample_rate, samples))
+}
+
+#[test]
+fn tower_calls_trim_the_last_packet_after_page_timestamp_gaps() {
+    let directory = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../modelica/packs/RumPakStd/Worlds/PurdueAirport/Resources/Audio");
+    // Decoded mono samples at 48 kHz, checked against FFmpeg.
+    for (name, length) in [
+        ("tower-approach.opus", 611_040),
+        ("tower-approach-sarah.opus", 620_640),
+        ("tower-go-around.opus", 425_040),
+        ("tower-go-around-sarah.opus", 432_240),
+        ("tower-landing.opus", 529_440),
+        ("tower-landing-sarah.opus", 531_840),
+        ("tower-takeoff.opus", 583_440),
+        ("tower-takeoff-sarah.opus", 589_440),
+    ] {
+        let clip = Clip::load(&directory.join(name)).unwrap();
+        assert_eq!(clip.samples.len(), length, "{name}");
+    }
 }
 
 #[test]

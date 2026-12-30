@@ -16,6 +16,11 @@ package Flight "Flight instrument primitives in logical display coordinates"
     parameter Integer tapRadius(min=1) "Maximum pointer travel in logical pixels for a tap";
   end KeyBank;
 
+  record PilotLabels "Compact legends on the pilot's touch controls and flight status strip"
+    parameter String powerStick, controlStick, engine, park, flaps, brake;
+    parameter String trim, holdBrake, braking, unloaded, leadingEdge;
+  end PilotLabels;
+
   record CockpitLighting "Reading lamp, console flood and cassette status light"
     parameter String lampColor, floodColor "sRGB hex";
     parameter Real lampIntensity(min=0, unit="cd"), floodIntensity(min=0, unit="cd");

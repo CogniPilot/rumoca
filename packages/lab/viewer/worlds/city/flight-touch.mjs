@@ -1,4 +1,6 @@
-import {FlightPad,pilotInputs as input} from '../../gui-f16-deck.mjs';
+import actions from '../../gui-actions.mjs';
+import {FlightPad,pilotInputs as input,pilotLabels,pilotReadouts} from '../../gui-f16-deck.mjs';
+import {mountWheelBrakes} from './flight-controls.mjs';
 
 function stick(label, codes, analog, signal) {
   const pad = document.createElement('div');
@@ -39,8 +41,8 @@ export function flightTouch(pilot, analog, camera, hud) {
   const {signal} = hud;
   const root = document.createElement('section');
   root.className = 'flight-touch';
-  const power = stick('Throttle / yaw',[input.yaw.key,input.yaw.negativeKey,input.throttle.key,input.throttle.negativeKey],analog,signal);
-  const control = stick('Pitch / roll',[input.roll.key,input.roll.negativeKey,input.pitch.key,input.pitch.negativeKey],analog,signal);
+  const power = stick(pilotLabels.powerStick,[input.yaw.key,input.yaw.negativeKey,input.throttle.key,input.throttle.negativeKey],analog,signal);
+  const control = stick(pilotLabels.controlStick,[input.roll.key,input.roll.negativeKey,input.pitch.key,input.pitch.negativeKey],analog,signal);
   const buttons = document.createElement('div');
   function button(label, onClick) {
     const element = document.createElement('button');
@@ -50,35 +52,23 @@ export function flightTouch(pilot, analog, camera, hud) {
     buttons.append(element);
     return element;
   }
-  const engine = button('Engine',()=>pilot.toggle(input.engine.key));
-  const park = button('Park',()=>pilot.toggle(input.brakes.latch));
-  const gear = button('Gear',()=>pilot.toggle(input.gear.key));
-  const flaps = button('Alt flaps',()=>pilot.toggle(input.alternateFlaps.key));
-  button('View',()=>camera.cycle(1));
-  button('Pause',()=>document.getElementById('play').click());
-  const brake = button('Brake',()=>{});
-  function hold(held) {
-    pilot.holdBrake(held);
-    brake.setAttribute('aria-pressed',String(held));
-  }
-  brake.addEventListener('pointerdown',event=>{
-    brake.setPointerCapture(event.pointerId);
-    hold(true);
-  },{signal});
-  for(const name of ['pointerup','lostpointercapture','pointercancel']){
-    brake.addEventListener(name,()=>hold(false),{signal});
-  }
-  window.addEventListener('blur',()=>hold(false),{signal});
+  const engine = pilot.hasEngine && button(pilotLabels.engine,()=>pilot.toggle(input.engine.key));
+  const park = pilot.hasBrake && button(pilotLabels.park,()=>pilot.toggle(input.brakes.latch));
+  const gear = button(pilotReadouts.landingGearExtension.label,()=>pilot.toggle(input.gear.key));
+  const flaps = button(pilotLabels.flaps,()=>pilot.toggle(input.alternateFlaps.key));
+  button(actions.cycleCamera.shortcut,()=>camera.cycle(1));
+  button(actions.pause.shortcut,()=>document.getElementById('play').click());
+  const releaseBrake = mountWheelBrakes(buttons,pilot,signal,true);
   root.append(power.pad,buttons,control.pad);
   document.body.append(root);
-  const reset = () => { power.clear(); control.clear(); hold(false); };
+  const reset = () => { power.clear(); control.clear(); releaseBrake?.(); };
   const observer = new MutationObserver(reset);
   observer.observe(document.getElementById('vehiclePanel'),{attributes:true,attributeFilter:['hidden']});
   signal.addEventListener('abort',()=>{observer.disconnect();root.remove();},{once:true});
   return {reset, update() {
     for (const [key,active] of [[engine,!pilot.engineOff],[park,pilot.parked],
       [gear,pilot.gearDown],[flaps,pilot.alternateFlaps]]) {
-      key.setAttribute('aria-pressed',String(active));
+      if (key) key.setAttribute('aria-pressed',String(active));
     }
     if (hud.paused) reset();
   }};

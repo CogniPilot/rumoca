@@ -46,6 +46,17 @@ impl WaterLevel {
     }
 }
 
+fn placed_sun(frame: &[Vec4; crate::earth::FRAME_ROWS]) -> Option<Vec3> {
+    let sun = frame[1];
+    (sun.w > 0.5).then(|| {
+        if frame[5].x > 0.5 {
+            Vec3::new(sun.x, sun.z, -sun.y)
+        } else {
+            sun.truncate()
+        }
+    })
+}
+
 #[derive(Component)]
 pub struct SimulationCamera;
 

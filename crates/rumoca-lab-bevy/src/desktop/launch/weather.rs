@@ -48,31 +48,54 @@ impl Site {
     }
 }
 
+#[derive(Default)]
 pub(super) struct Observer {
     travel: CloudTravel,
     beams: super::beams::Beams,
     lamps: super::ground_lights::GroundLights,
-    epoch: f64,
+    clock: ForecastClock,
     catalog_day: Option<i64>,
     loaded: bool,
     ephemeris: Option<Ephemeris>,
 }
 
-impl Default for Observer {
-    fn default() -> Self {
-        Self {
-            travel: CloudTravel::default(),
-            beams: super::beams::Beams::default(),
-            lamps: super::ground_lights::GroundLights::default(),
-            epoch: SystemTime::now()
-                .duration_since(SystemTime::UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_secs_f64(),
-            loaded: false,
-            catalog_day: None,
-            ephemeris: None,
+#[derive(Default)]
+struct ForecastClock {
+    launch: Option<(usize, usize, usize, usize)>,
+    reset: u32,
+    previous: f64,
+    epoch: f64,
+}
+
+impl ForecastClock {
+    fn sample(
+        &mut self,
+        picker: &Picker,
+        seconds: f64,
+        now: impl FnOnce() -> f64,
+    ) -> Option<[f64; 2]> {
+        let launch = (picker.world, picker.entity, picker.point, picker.fidelity);
+        // A reset request can precede the first committed frame of the new run.
+        let restart = self.launch != Some(launch)
+            || seconds < self.previous
+            || (seconds == 0. && self.reset != picker.overlay.reset);
+        let utc = if restart { now() } else { self.epoch };
+        let [epoch, sample] = Weather::forecast_clock(utc, seconds)?;
+        if restart {
+            self.launch = Some(launch);
+            self.reset = picker.overlay.reset;
+            self.epoch = epoch;
         }
+        self.previous = seconds;
+        Some([self.epoch, sample])
     }
+}
+
+fn system_utc() -> f64 {
+    SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs_f64()
 }
 
 fn read(root: &Path, name: &str) -> Option<Vec<u8>> {
@@ -212,6 +235,7 @@ pub(super) fn update(
         .filter(|_| s.screen == Screen::Running)
     else {
         observer.travel = CloudTravel::default();
+        observer.clock = ForecastClock::default();
         if view.frame[1].w != 0. {
             view.frame[1].w = 0.;
         }
@@ -226,9 +250,12 @@ pub(super) fn update(
         .expect("Modelica sea state default");
     runtime.environment.update(site.east, site.north, sea_state);
     let t = runtime.time;
+    let Some([epoch, sample]) = observer.clock.sample(&s, t, system_utc) else {
+        return;
+    };
     let Some(mut weather) = Weather::at_site(
-        observer.epoch,
-        t,
+        epoch,
+        sample,
         [site.latitude, site.longitude],
         [site.east, site.north],
         site.cover,
@@ -312,6 +339,37 @@ pub(super) fn update(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn forecast_anchors_at_launch_and_tracks_only_committed_time_until_restart() {
+        let mut picker = Picker::default();
+        let mut clock = ForecastClock::default();
+        let utc = |clock: &mut ForecastClock, picker: &Picker, time, now| {
+            let [epoch, sample] = clock.sample(picker, time, || now).unwrap();
+            Weather::at_site(epoch, sample, [42., -67.], [0.; 2], 0.45, 24_000.)
+                .unwrap()
+                .utc
+        };
+        let start = 1_704_067_200.;
+        assert_eq!(utc(&mut clock, &picker, 125., start), start);
+        picker.paused = true;
+        assert_eq!(utc(&mut clock, &picker, 125., start + 60.), start);
+        picker.paused = false;
+        assert_eq!(utc(&mut clock, &picker, 127., start + 62.), start + 2.);
+
+        picker.overlay.reset += 1;
+        assert_eq!(utc(&mut clock, &picker, 127., start + 80.), start + 2.);
+        assert_eq!(utc(&mut clock, &picker, 0., start + 81.), start + 81.);
+        picker.overlay.reset += 1;
+        assert_eq!(utc(&mut clock, &picker, 0., start + 90.), start + 90.);
+        picker.point += 1;
+        assert_eq!(utc(&mut clock, &picker, 0., start + 95.), start + 95.);
+        assert_eq!(utc(&mut clock, &picker, 1., start + 99.), start + 96.);
+        picker.entity += 1;
+        assert_eq!(utc(&mut clock, &picker, 1., start + 104.), start + 104.);
+        picker.world += 1;
+        assert_eq!(utc(&mut clock, &picker, 1., start + 109.), start + 109.);
+    }
 
     #[test]
     fn incident_wave_overrides_the_datum_at_the_y_up_camera() {

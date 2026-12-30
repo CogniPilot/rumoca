@@ -1,6 +1,26 @@
 // SPDX-License-Identifier: Apache-2.0
 within Rumoca.Rendering;
 package TrainingView "Environment and motion cues for fleets of independent training lanes"
+  model SwellLayout "Use the full lane in a fleet view and a fixed inspection radius on focus"
+    input Real halfWidth,focused;
+    output Real divisions,side,radius;
+  equation
+    divisions=12;
+    side=divisions+1;
+    radius=noEvent(if focused>0 then 12 else halfWidth);
+  end SwellLayout;
+
+  model SwellNode "One normalized lattice corner and the strength of the edge it belongs to"
+    input Real divisions,index,line;
+    output Real u,v,major;
+  protected
+    HullView.Grid point(columns=divisions+1,rows=divisions+1,index=index,diagonals=0);
+  equation
+    u=2*point.column/divisions-1;
+    v=2*point.row/divisions-1;
+    major=noEvent(if line-3*floor(line/3)<1 then 1 else 0);
+  end SwellNode;
+
   model FleetSurface "World-fixed wavelets used to judge speed and heading"
     input Real x,y,pixelX,pixelY,r,g,b;
     output Real red,green,blue;

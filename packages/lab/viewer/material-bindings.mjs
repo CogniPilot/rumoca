@@ -127,20 +127,29 @@ export function viewMaterials(T, scene, level, signal) {
         uniforms.lampCount.value=0;
       },{once:true});
     },
-    setSurface(data) {
+    setSurface(data,time=0) {
+      const size = data?.length ?? 0;
+      if (!size && !packed) return;
       const gridEnd = heights.length+6;
       const wakeEnd = gridEnd+3+14*6;
-      const hasRelease = data.length === wakeEnd+48+48*4;
-      if (!hasRelease && data.length !== gridEnd && data.length !== wakeEnd) throw Error('Invalid wave grid');
-      packed = data;
-      uniforms.tide.value.set(data[0],data[1]);
-      uniforms.swell.value.set(data[2],data[3],data[4],data[5]);
-      heights.set(data.subarray(6,gridEnd));
-      wake = data.subarray(gridEnd,wakeEnd);
+      const hasRelease = size === wakeEnd+48+48*4;
+      if (size && !hasRelease && size !== gridEnd && size !== wakeEnd) throw Error('Invalid wave grid');
+      packed = size ? data : undefined;
+      if (packed) {
+        uniforms.tide.value.set(data[0],data[1]);
+        uniforms.swell.value.set(data[2],data[3],data[4],data[5]);
+        heights.set(data.subarray(6,gridEnd));
+      } else {
+        uniforms.tide.value.set(level ?? 0,0);
+        uniforms.swell.value.set(0,0,0,0);
+        heights.fill(0);
+      }
+      uniforms.viewTime.value = time;
+      uniforms.waterLevel.value = uniforms.tide.value.x;
+      wake = packed?.subarray(gridEnd,wakeEnd);
       incident.version++;
       release = hasRelease ? data.subarray(wakeEnd) : undefined;
       effects?.release(release);
-      uniforms.waterLevel.value = data[0];
     },
     setWeather(earth,map=earth?.astronomy?.skyMap?.value) {
       uniforms.hasSky.value = Boolean(map);
@@ -154,7 +163,7 @@ export function viewMaterials(T, scene, level, signal) {
       effects?.glare(webglActive);
       uniforms.lampCount.value=lamps.count;
       if (effects) effects.horizon.visible = hasWater && camera.position.y < uniforms.waterLevel.value;
-      uniforms.viewTime.value = time;
+      if (!packed) uniforms.viewTime.value = time;
     }
   };
 }

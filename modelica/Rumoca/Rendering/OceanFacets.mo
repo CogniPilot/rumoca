@@ -62,6 +62,19 @@ package OceanFacets "Small wind-driven facet slopes independent of the displaced
     across=wa*ay+wb*by+wc*cy;
   end FacetBlend;
 
+  model FacetNoise "One continuous slope field for whitecap transport and microfacets"
+    input Real x,y;
+    output Real along,across;
+  protected
+    FacetLattice cell(x=x,y=y);
+    FacetSeed a(x=cell.ax,y=cell.ay),b(x=cell.bx,y=cell.by),c(x=cell.cx,y=cell.cy);
+    FacetBlend blend(ax=a.along,ay=a.across,bx=b.along,by=b.across,cx=c.along,cy=c.across,
+      wa=cell.wa,wb=cell.wb,wc=cell.wc);
+  equation
+    along=blend.along;
+    across=blend.across;
+  end FacetNoise;
+
   model RippleAdvection "Translate along the reference wind without shearing the local gust field"
     input Real x,y,referenceWind,clock_s;
     output Real along,across,warpX,warpY;
@@ -75,43 +88,47 @@ package OceanFacets "Small wind-driven facet slopes independent of the displaced
   model RippleWarp "Estimate the pixel footprint before perturbing the first octave"
     input Real along,across,warpX,warpY,dxX,dxY,dyX,dyY;
     output Real x,y,pixel,scale;
+  protected
+    FacetNoise warp(x=warpX,y=warpY);
   equation
-    x=along+.085*warpX;
-    y=across+.085*warpY;
+    x=along+.085*warp.along;
+    y=across+.085*warp.across;
     pixel=sqrt(max(dxX*dxX+dxY*dxY,dyX*dyX+dyY*dyY));
     scale=4.2;
   end RippleWarp;
 
   model RippleOctave "Filter unresolved wavelengths and rotate the following spatial band"
-    input Real x,y,scale,weight,pixel;
-    output Real u,v,gain,nextX,nextY,nextScale,nextWeight;
+    input Real x,y,scale,weight,pixel,priorX,priorY;
+    output Real along,across,nextX,nextY,nextScale,nextWeight;
   protected
+    FacetNoise slope(x=x*scale,y=y*scale);
     SurfaceDetail.Ramp cutoff(value=scale*pixel,lower=.24,upper=.95);
+    Real gain;
   equation
-    u=x*scale;
-    v=y*scale;
     gain=weight*(1-cutoff.fraction);
+    along=priorX+gain*slope.along;
+    across=priorY+gain*slope.across;
     nextX=.8*x-.6*y;
     nextY=.6*x+.8*y;
     nextScale=2.13*scale;
     nextWeight=.68*weight;
   end RippleOctave;
 
-  model RippleSample "Accumulate the visible part of one spatial band"
-    input Real priorX,priorY,x,y,gain;
-    output Real along,across;
-  equation
-    along=priorX+gain*x;
-    across=priorY+gain*y;
-  end RippleSample;
-
-  model RippleSlope "Anisotropic roughness driven by the measured local wind speed"
-    input Real x,y,speed;
-    output Real along,across;
+  model WindFacets "Four wind-aligned ripple bands filtered at the projected pixel footprint"
+    input Real along,across,warpX,warpY,dxX,dxY,dyX,dyY,speed;
+    output Real slopeX,slopeY;
   protected
+    RippleWarp start(along=along,across=across,warpX=warpX,warpY=warpY,dxX=dxX,dxY=dxY,dyX=dyX,dyY=dyY);
+    RippleOctave a(x=start.x,y=start.y,scale=start.scale,weight=1,pixel=start.pixel,priorX=0,priorY=0);
+    RippleOctave b(x=a.nextX,y=a.nextY,scale=a.nextScale,weight=a.nextWeight,
+      pixel=start.pixel,priorX=a.along,priorY=a.across);
+    RippleOctave c(x=b.nextX,y=b.nextY,scale=b.nextScale,weight=b.nextWeight,
+      pixel=start.pixel,priorX=b.along,priorY=b.across);
+    RippleOctave d(x=c.nextX,y=c.nextY,scale=c.nextScale,weight=c.nextWeight,
+      pixel=start.pixel,priorX=c.along,priorY=c.across);
     SurfaceDetail.Ramp gust(value=speed,lower=.4,upper=8);
   equation
-    along=.076*x*gust.fraction;
-    across=.047*y*gust.fraction;
-  end RippleSlope;
+    slopeX=.076*d.along*gust.fraction;
+    slopeY=.047*d.across*gust.fraction;
+  end WindFacets;
 end OceanFacets;

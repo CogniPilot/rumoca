@@ -13,6 +13,40 @@ package OceanDome "Shared radiance atlas for the sky, reflections and Snell's wi
     annotation(Documentation(info="<html><p>The initial sky atlas is refreshed on a lighting change or a rewind. During a storm the shorter interval keeps the light reflected in the water in step with the flashes in the sky.</p></html>"));
   end AtlasRefresh;
 
+  model ReflectionCapture "Placed Earth reflections use half the atlas resolution on each axis"
+    input Real now_s,previous_s,storm,unchanged;
+    output Real reuse,width,height;
+  protected
+    AtlasRefresh atlas(now_s=now_s,previous_s=previous_s,storm=storm,unchanged=unchanged);
+  equation
+    reuse=atlas.reuse;
+    width=atlas.width/2;
+    height=atlas.height/2;
+  end ReflectionCapture;
+
+  model Hundredth "Nearest hundredth, with ties rounded away from zero"
+    input Real value;
+    output Real index;
+  equation
+    index=noEvent(if value<0 then -floor(-100*value+0.5) else floor(100*value+0.5));
+  end Hundredth;
+
+  model ReflectionKey "Lighting and weather inputs that invalidate a placed Earth reflection"
+    input Real sunE,sunN,sunU,low,middle,high,storm,rangeM;
+    output Real east,north,up,lowCover,middleCover,highCover,strength,visibility;
+  protected
+    Hundredth e(value=sunE),n(value=sunN),u(value=sunU),cover(value=low),rain(value=storm);
+  equation
+    east=e.index;
+    north=n.index;
+    up=u.index;
+    lowCover=cover.index;
+    middleCover=middle;
+    highCover=high;
+    strength=rain.index;
+    visibility=rangeM;
+  end ReflectionKey;
+
   model DomeAddress "The map extends nine hundredths of a radian below the horizon"
     input Real east,north,up;
     output Real u,v;
@@ -74,6 +108,7 @@ package OceanDome "Shared radiance atlas for the sky, reflections and Snell's wi
     input Real u,v,sunE,sunN,sunU,moonE,moonN,moonU,travelE,travelN,storm,detail;
     output Real east,north,up,red,green,blue,through,vaporR,vaporG,vaporB,cumulus,steps;
     output Real sunCosine,moonCosine,moonlight,day,dusk,ambient;
+    output Real bands,ice,mu,base,top,lower,spacing,offset,forward,visibility;
   protected
     DomeDirection ray(u=u,v=v);
     Real moonNorm;
@@ -84,6 +119,8 @@ package OceanDome "Shared radiance atlas for the sky, reflections and Snell's wi
     DomeCloud cloud(up=up,sunUp=sunU,moonUp=moonU,phase=moonlight,cosine=moonCosine,
       day=sky.day,storm=storm,pattern=pattern.amplitude,grain=grain.amplitude,
       r=sky.red,g=sky.green,b=sky.blue,detail=detail);
+    OceanCloud.CloudInterval beam(east=east,north=north,up=up,sunE=sunE,sunN=sunN,sunU=sunU,
+      steps=steps,noise=0.5);
     Real cover;
   equation
     east=ray.east;
@@ -99,8 +136,19 @@ package OceanDome "Shared radiance atlas for the sky, reflections and Snell's wi
     vaporR=cloud.vaporR;
     vaporG=cloud.vaporG;
     vaporB=cloud.vaporB;
-    cumulus=noEvent(if cloud.mode==1 then 1 else 0);
-    steps=noEvent(if cloud.mode==2 then 12 else 0);
+    cumulus=noEvent(if cloud.mode>0.5 and cloud.mode<1.5 then 1 else 0);
+    steps=noEvent(if cloud.mode>1.5 then 12 elseif cumulus<0.5 or up<0.018 then 0
+      elseif detail<1.5 then 6 elseif detail<2.5 then 14 else 32);
+    bands=noEvent(if cumulus<0.5 or steps<1 then 0 elseif detail>2.5 then 3 elseif detail>1.5 then 2 else 1);
+    ice=noEvent(if bands>1 then 1 else 0);
+    mu=beam.mu;
+    base=beam.base;
+    top=beam.top;
+    lower=beam.lower;
+    spacing=beam.spacing;
+    offset=beam.offset;
+    forward=beam.forward;
+    visibility=beam.visibility;
     cover=(1-cumulus)*cloud.cover;
     through=1-cover;
     red=through*cloud.clearR+cover*vaporR;

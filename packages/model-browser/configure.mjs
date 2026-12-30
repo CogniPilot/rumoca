@@ -203,8 +203,8 @@ export function buildConfiguration(sim, catalog, address) {
       tip.hidden=target.parentElement.hidden=!access.showTuning;
       status.textContent=empty?gui.clearEntity.activeLabel:gui[state].label;
       if (!empty && state==='preview' && choice.missing?.length) status.textContent+=' · '+choice.missing.join(', ');
-      submit.textContent=empty?gui.configure.activeLabel:access.preview?gui.viewPreview.label:
-        access.createCharacter?controls.start.activeLabel:controls.start.label;
+      submit.textContent=empty?gui.configure.activeLabel:access.createCharacter?controls.start.activeLabel:
+        access.preview?gui.viewPreview.label:controls.start.label;
       source(choice.sessions?.get(spawn.value));
       advanced.hidden=!access.showAdvanced;
       if (access.showAdvanced) advanced.href=sim.setupAddress('configure',world,key,spawn.value,renderer.value);

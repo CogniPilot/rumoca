@@ -90,11 +90,52 @@ mod sample {
 }
 
 #[allow(dead_code, non_snake_case)]
+mod forecast_clock {
+    include!(concat!(
+        env!("OUT_DIR"),
+        "/crates/rumoca-lab/src/earth/generated/forecast_clock.rs"
+    ));
+}
+
+#[allow(dead_code, non_snake_case)]
 mod forecast_source {
     include!(concat!(
         env!("OUT_DIR"),
         "/crates/rumoca-lab/src/earth/generated/forecast_source.rs"
     ));
+}
+
+crate::projection::scene_projection!(reflection, "reflection_capture");
+crate::projection::scene_projection!(reflection_inputs, "reflection_key");
+
+/// Cache key for an ENU sun direction, low/middle/high cloud cover, storm strength and visibility.
+pub fn reflection_key(sun: [f32; 3], layers: [f32; 4], range: f32) -> [f64; 8] {
+    let [e, n, u] = sun.map(f64::from);
+    let [low, middle, high, storm] = layers.map(f64::from);
+    reflection_inputs::sample(
+        &[e, n, u, low, middle, high, storm, range.into()],
+        [
+            "east",
+            "north",
+            "up",
+            "lowCover",
+            "middleCover",
+            "highCover",
+            "strength",
+            "visibility",
+        ],
+    )
+    .expect("OceanDome.ReflectionKey")
+}
+
+/// Reuse flag, width and height of the placed Earth sky reflection.
+pub fn reflection_capture(now: f64, last: Option<f64>, storm: f64, unchanged: bool) -> [f64; 3] {
+    let valid = last.is_some() && unchanged;
+    reflection::sample(
+        &[now, last.unwrap_or(now), storm, valid.into()],
+        ["reuse", "width", "height"],
+    )
+    .expect("OceanDome.ReflectionCapture")
 }
 
 /// SI, with positive north/east degrees and water equivalent rates in mm/h.
@@ -146,6 +187,17 @@ struct LocalSky {
 }
 
 impl Weather {
+    /// UTC epoch for a launch at this solver time and the forecast's sample boundary.
+    pub fn forecast_clock(utc: f64, seconds: f64) -> Option<[f64; 2]> {
+        use forecast_clock as model;
+        let mut p = model::DEFAULT_P;
+        p[model::p_slot("utc")?] = utc;
+        p[model::p_slot("seconds")?] = seconds;
+        let mut y = [0.; model::Y_LEN];
+        model::refresh_algebraics(0., &mut y, &p).ok()?;
+        Some([y[model::y_slot("epoch")?], y[model::y_slot("sampleTime")?]])
+    }
+
     /// Site defaults at a committed simulation instant, before condition overrides.
     pub fn at_site(
         epoch: f64,

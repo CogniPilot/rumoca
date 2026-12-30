@@ -71,7 +71,11 @@ impl Panel {
             if !control.latch.0.is_empty() {
                 rows.push(Shortcut {
                     id: String::new(),
-                    label: format!("Lock {}", control.label.to_lowercase()),
+                    label: if control.latch_label.is_empty() {
+                        control.label.to_owned()
+                    } else {
+                        control.latch_label.to_owned()
+                    },
                     buttons: vec![Chord::new(&control.latch, false, &control.pad_latch)],
                 });
             }
@@ -84,7 +88,7 @@ impl Panel {
         {
             rows.push(Shortcut {
                 id: String::new(),
-                label: "Reset trim".into(),
+                label: crate::actions::LEGEND.reset_trim.into(),
                 buttons: vec![Chord::new(&home, true, &Key("PadRightStick"))],
             });
         }
@@ -163,6 +167,8 @@ mod tests {
         assert_eq!(alternate("Shift+Up"), "D-pad ↓ + RS ↑");
         assert_eq!(alternate("Shift+Home"), "Press RS");
         assert_eq!(alternate("B"), "B");
+        assert!(panel.help().contains("B   Parking brake"));
+        assert!(panel.help().contains("Shift+Home   Reset trim"));
         assert_eq!(alternate("Space"), "A");
         assert!(panel.help().contains("Space   Wheel brakes + speed brakes"));
         assert_eq!(panel.help().matches("Space").count(), 1);

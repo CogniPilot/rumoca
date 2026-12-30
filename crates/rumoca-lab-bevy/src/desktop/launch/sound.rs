@@ -118,11 +118,7 @@ pub(super) fn listen(
     } else {
         output.present(&runtime.instruments, 0., 0., 0.);
     }
-    let duck = output.speaking()
-        || radio
-            .tracks()
-            .chain(tower.tracks())
-            .any(|track| track.audible());
+    let duck = output.priority_playing();
     match picker
         .overlay
         .music_update(&mut output.music, audible, duck)

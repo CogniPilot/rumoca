@@ -19,6 +19,7 @@ pub(crate) fn discoverable(kind: &str, tags: &[String], library_only: bool) -> b
 }
 
 pub(crate) mod placement {
+    pub(crate) const CHARACTER_TAG: &str = {{ flat.variables["characterTag"].binding.Literal.value.String | pprint }};
     {%- for id in ["none","entity","suggested","allEntities","otherEntities","world","spawn","preview","disconnected","missing"] %}
     pub(crate) const {{ id | upper }}: &str = {{ flat.variables["placement." ~ id].binding.Literal.value.String | pprint }};
     {%- endfor %}

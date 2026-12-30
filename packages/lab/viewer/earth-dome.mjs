@@ -1,11 +1,13 @@
 import {threeMaterials} from './surface-appearance.mjs';
 import {mountAstronomy} from './earth-astronomy.mjs';
 import {cloudField} from './earth-clouds.mjs';
+import {reflectionCapture} from './generated/scene-projections.mjs';
 
 // A low resolution reflection samples the same moving volume from the
 // eye, including the height of the camera when flying above the cloud deck.
 function reflection(T,uniforms) {
-  const map=new T.WebGLRenderTarget(256,96,{type:T.HalfFloatType,depthBuffer:false});
+  const {width,height}=reflectionCapture(0,0,0,0);
+  const map=new T.WebGLRenderTarget(width,height,{type:T.HalfFloatType,depthBuffer:false});
   map.texture.wrapS=T.RepeatWrapping;
   uniforms.skyMap={value:map.texture};
   const pass=new T.Scene(), lens=new T.OrthographicCamera(-1,1,1,-1,0,1);
@@ -16,17 +18,18 @@ function reflection(T,uniforms) {
     vertexShader:threeMaterials.SkyReflectionVertexStage,fragmentShader:threeMaterials.SkyReflectionFragmentStage,
   }));
   pass.add(quad);
-  let last=-Infinity,oldKey;
+  let last,oldKey;
   return {
     update(renderer,time,key,camera) {
-      if(key===oldKey && time>=last && time-last<.35)return;
-      last=time;
-      oldKey=key;
+      const unchanged=last!==undefined && key===oldKey;
+      if(reflectionCapture(time,last??time,uniforms.rain.value,Number(unchanged)).reuse)return;
       eye.set(camera.position.x,-camera.position.z,Math.max(0,camera.position.y)).multiplyScalar(.001);
       const target=renderer.getRenderTarget();
       renderer.setRenderTarget(map);
       try {renderer.render(pass,lens);}
       finally {renderer.setRenderTarget(target);}
+      last=time;
+      oldKey=key;
     },
     dispose() {
       map.dispose();

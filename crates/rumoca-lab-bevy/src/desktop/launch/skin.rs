@@ -52,6 +52,14 @@ type Paint<'a> = (
     Option<&'a mut ui::Tint>,
 );
 
+pub(super) fn palette(picker: &Picker) -> &'static Palette {
+    let theme = picker.overlay.preferences.value(Id::Theme);
+    PALETTES
+        .iter()
+        .find(|p| p.value == theme)
+        .unwrap_or(&PALETTES[0])
+}
+
 pub(super) fn apply(
     picker: Res<Picker>,
     mut clear: ResMut<ClearColor>,
@@ -62,11 +70,7 @@ pub(super) fn apply(
     if panels.is_empty() {
         return;
     }
-    let theme = picker.overlay.preferences.value(Id::Theme);
-    let palette = PALETTES
-        .iter()
-        .find(|p| p.value == theme)
-        .unwrap_or(&PALETTES[0]);
+    let palette = palette(&picker);
     if picker.screen != Screen::Running {
         clear.0 = rgb(palette.canvas);
     }

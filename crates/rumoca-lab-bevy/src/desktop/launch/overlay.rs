@@ -396,19 +396,68 @@ pub(super) fn card(width: f32) -> (Node, BackgroundColor, BorderColor) {
             flex_direction: FlexDirection::Column,
             padding: UiRect::all(px(LAYOUT.panel_inset)),
             row_gap: px(6),
-            border: UiRect {
-                left: px(3),
-                ..UiRect::all(px(1))
-            },
-            border_radius: BorderRadius::all(px(7)),
+            border: UiRect::all(px(1)),
+            border_radius: BorderRadius::all(px(12)),
             ..default()
         },
         BackgroundColor(CARD.with_alpha(0.95)),
-        BorderColor {
-            left: ui::HIGHLIGHT,
-            ..BorderColor::all(EDGE)
-        },
+        BorderColor::all(EDGE),
     )
+}
+
+type TabImages<'a> = (&'a mut ui::icons::TabIcons, &'a mut Assets<Image>);
+
+fn tab(tabs: &mut ChildSpawnerCommands, picker: &Picker, id: Id, images: &mut TabImages) {
+    let brand = id == Id::DockToggle;
+    let active = !brand && picker.active(id);
+    let palette = super::skin::palette(picker);
+    let ink = super::skin::rgb(if active {
+        palette.on_accent
+    } else {
+        palette.muted
+    });
+    let icon = images.0.image(id, images.1, ink);
+    let mut node = Node {
+        height: px(LAYOUT.tab_height),
+        flex_direction: FlexDirection::Column,
+        align_items: AlignItems::Center,
+        justify_content: JustifyContent::Center,
+        border_radius: BorderRadius::all(px(8)),
+        row_gap: px(3),
+        ..default()
+    };
+    if brand {
+        node.width = px(LAYOUT.tab_height);
+        node.flex_shrink = 0.;
+    } else {
+        node.flex_grow = 1.;
+    }
+    let bg = if active { MINT } else { Color::NONE };
+    ui::clickable(tabs, Action::Hud(id), bg, node)
+        .insert(Name::new(id.caption(picker.active(id))))
+        .with_children(|button| {
+            let show_label = !brand || icon.is_none();
+            if let Some(image) = icon {
+                let extent = px(if brand { 34. } else { 20. });
+                button.spawn((
+                    image,
+                    Pickable::IGNORE,
+                    Node {
+                        width: extent,
+                        height: extent,
+                        ..default()
+                    },
+                ));
+            }
+            if show_label {
+                let fg = if active { ui::BASE } else { ui::MUTED };
+                button.spawn((
+                    ui::label(id.widget().label, 12., fg),
+                    Pickable::IGNORE,
+                    TextLayout::default().with_no_wrap(),
+                ));
+            }
+        });
 }
 
 pub(super) fn render(
@@ -418,6 +467,7 @@ pub(super) fn render(
     runtime: &super::live::Runtime,
     viewport: ui::Viewport,
     server: &AssetServer,
+    mut images: TabImages,
 ) {
     if s.overlay.hidden {
         return;
@@ -466,27 +516,17 @@ pub(super) fn render(
         }
         let (mut base, bg, border) = card(LAYOUT.dock_width);
         base.flex_direction = FlexDirection::Row;
-        base.padding = UiRect::all(px(5));
+        let inset = (LAYOUT.dock_height - LAYOUT.tab_height) * 0.5 - 1.;
+        base.padding = UiRect::all(px(inset.max(0.)));
         base.column_gap = px(LAYOUT.tab_gap);
         if s.overlay.dock_closed {
-            base.width = Val::Auto;
+            base.width = px(LAYOUT.dock_height);
+            base.border_radius = BorderRadius::MAX;
             base.align_self = AlignSelf::Start;
         }
         dock.spawn((base, bg, border)).with_children(|tabs| {
-            let closed = s.overlay.dock_closed;
-            button(
-                tabs,
-                if closed {
-                    Id::DockToggle.widget().label
-                } else {
-                    "‹"
-                },
-                Action::Hud(Id::DockToggle),
-                FIELD,
-                TEXT,
-                LAYOUT.tab_height,
-            );
-            if closed {
+            tab(tabs, s, Id::DockToggle, &mut images);
+            if s.overlay.dock_closed {
                 return;
             }
             for id in Id::Root
@@ -494,15 +534,7 @@ pub(super) fn render(
                 .into_iter()
                 .filter(|id| s.supports(c, *id, controls))
             {
-                let tint = if s.active(id) { SELECT } else { CARD };
-                button(
-                    tabs,
-                    id.widget().label,
-                    Action::Hud(id),
-                    tint,
-                    TEXT,
-                    LAYOUT.tab_height,
-                );
+                tab(tabs, s, id, &mut images);
             }
         });
     });

@@ -1,6 +1,8 @@
 //! Single-threaded, DOM-independent adapter for the Earth observer.
 #[path = "../../crates/rumoca-lab/src/earth/mod.rs"]
 mod earth;
+#[path = "../../crates/rumoca-lab/src/projection.rs"]
+mod projection;
 use std::cell::RefCell;
 
 thread_local! {

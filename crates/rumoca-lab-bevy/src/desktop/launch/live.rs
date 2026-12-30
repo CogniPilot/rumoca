@@ -20,6 +20,8 @@ use std::f32::consts::FRAC_PI_2;
 #[derive(Default, Resource)]
 pub struct Runtime {
     pub(super) team: Option<Snapshot>,
+    pub(super) team_changed: bool,
+    next_links: LinkPoses,
     stores: Triggers,
     pub(super) session: Option<Session>,
     profile: bool,
@@ -126,8 +128,8 @@ impl Runtime {
     fn present(
         &mut self,
         frame: Frame,
-        pose: &mut Transform,
-        links: &mut LinkPoses,
+        mut pose: Mut<'_, Transform>,
+        links: Mut<'_, LinkPoses>,
         look: &mut Look,
     ) -> Result<(), String> {
         if let Some(names) = frame.input_names {
@@ -150,15 +152,19 @@ impl Runtime {
         self.panel.feedback(&mut self.instruments);
         self.motion.sample(&self.panel, sample.readouts, frame.time);
         let root = *sample.pose;
-        *pose = asset_pose(&root, self.link_yaw)?;
-        links.0.clear();
+        pose.set_if_neq(asset_pose(&root, self.link_yaw)?);
+        self.next_links.0.clear();
         for row in sample.links {
             let mut part = body_pose(row)?;
             part.rotation *= self.link_rotation;
-            links.0.push(relative_pose(pose, part));
+            self.next_links.0.push(relative_pose(&pose, part));
         }
-        self.frame = Some((root, sample.links.to_vec()));
-        let back = -forward(pose, self.link_yaw);
+        self.next_links.commit(links);
+        let (recorded, rows) = self.frame.get_or_insert_with(|| (root, Vec::new()));
+        *recorded = root;
+        rows.clear();
+        rows.extend_from_slice(sample.links);
+        let back = -forward(&pose, self.link_yaw);
         let yaw = back.x.atan2(back.z);
         if let Some(last) = self.heading.replace(yaw) {
             let delta = yaw - last;
@@ -169,6 +175,7 @@ impl Runtime {
             self.elapsed = 0.;
         }
         self.team = frame.team;
+        self.team_changed = true;
         self.message = self.team.as_ref().map_or_else(
             || self.panel.message(sample.readouts, frame.time).0,
             Snapshot::status,
@@ -205,14 +212,15 @@ impl Runtime {
 
     fn update(
         &mut self,
-        pose: &mut Transform,
-        links: &mut LinkPoses,
+        pose: Mut<'_, Transform>,
+        links: Mut<'_, LinkPoses>,
         look: &mut Look,
         keys: &impl rumoca_lab::Buttons,
         elapsed: f64,
         speed: f64,
     ) -> Result<(), String> {
         self.elapsed += elapsed;
+        self.team_changed = false;
         if let Some(frame) = self.session.as_ref().and_then(Session::poll) {
             self.present(frame?, pose, links, look)?;
         }
@@ -291,7 +299,7 @@ pub fn drive(
     if matches!(source, Binding::Missing(_)) {
         return;
     };
-    let Ok((mut pose, mut links)) = subjects.single_mut() else {
+    let Ok((pose, links)) = subjects.single_mut() else {
         return;
     };
     if state.point != Some((s.point, s.fidelity)) {
@@ -328,8 +336,8 @@ pub fn drive(
         super::pad::Inputs(Keyboard(&keys), &pad)
     };
     if let Err(e) = state.update(
-        &mut pose,
-        &mut links,
+        pose,
+        links,
         &mut look,
         &buttons,
         time.delta_secs_f64(),
@@ -391,6 +399,16 @@ pub fn relative_pose(parent: &Transform, child: Transform) -> Transform {
 
 #[derive(Component, Default)]
 pub struct LinkPoses(pub Vec<Transform>);
+
+impl LinkPoses {
+    // Keep both buffers reusable and preserve Bevy's change tick on identical samples.
+    pub(super) fn commit(&mut self, mut target: Mut<'_, Self>) {
+        if self.0 != target.0 {
+            std::mem::swap(self, &mut *target);
+        }
+    }
+}
+
 #[derive(Component)]
 pub struct ArticulatedLink {
     owner: Entity,
@@ -479,22 +497,24 @@ pub fn bind_links(
 pub fn move_links(
     s: Res<Picker>,
     runtime: Res<Runtime>,
-    owners: Query<(&LinkPoses, Has<Subject>)>,
-    mut nodes: Query<(&ArticulatedLink, &mut Transform, &mut Visibility)>,
+    owners: Query<(Ref<LinkPoses>, Has<Subject>)>,
+    mut nodes: Query<(Ref<ArticulatedLink>, &mut Transform, &mut Visibility)>,
 ) {
     for (link, mut t, mut visibility) in &mut nodes {
         let Ok((poses, local)) = owners.get(link.owner) else {
             continue;
         };
         if matches!(link.part, Part::Link) {
-            if let Some(pose) = link.local_pose(poses, t.scale) {
-                *t = pose;
+            if (poses.is_changed() || link.is_changed() || t.is_changed())
+                && let Some(pose) = link.local_pose(&poses, t.scale)
+            {
+                t.set_if_neq(pose);
             }
             continue;
         }
         let swept = local && !s.paused && runtime.motion.swept(link.slot);
         let visible = matches!(link.part, Part::Swept) == swept;
-        if visible {
+        if visible && t.scale != Vec3::ONE {
             t.scale = Vec3::ONE;
         }
         visibility.set_if_neq(if visible {
@@ -508,6 +528,66 @@ pub fn move_links(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn idle_links_stay_clean_while_late_and_animated_parts_update() {
+        let mut world = World::new();
+        world.init_resource::<Picker>();
+        world.init_resource::<Runtime>();
+        let mut schedule = Schedule::default();
+        schedule.add_systems(move_links);
+        let pose = Transform::from_xyz(3., 1., -2.);
+        let owner = world.spawn(LinkPoses(vec![pose])).id();
+        let add = |world: &mut World, part| {
+            let link = ArticulatedLink {
+                owner,
+                slot: 0,
+                part,
+                parent: None,
+                parent_from_anchor: GlobalTransform::IDENTITY,
+            };
+            let initial = Transform::from_scale(Vec3::new(1., 1., 0.5));
+            world.spawn((link, initial, Visibility::Inherited)).id()
+        };
+        let first = add(&mut world, Part::Link);
+        let sharp = add(&mut world, Part::Sharp);
+        schedule.run(&mut world);
+        assert_eq!(world.get::<Transform>(sharp).unwrap().scale, Vec3::ONE);
+        world.clear_trackers();
+        let mut next = LinkPoses(vec![pose]);
+        next.commit(world.get_mut::<LinkPoses>(owner).unwrap());
+        let late = add(&mut world, Part::Link);
+        schedule.run(&mut world);
+        assert!(
+            !world
+                .entity(owner)
+                .get_ref::<LinkPoses>()
+                .unwrap()
+                .is_changed()
+        );
+        for node in [first, sharp] {
+            assert!(
+                !world
+                    .entity(node)
+                    .get_ref::<Transform>()
+                    .unwrap()
+                    .is_changed()
+            );
+        }
+        assert_eq!(
+            world.get::<Transform>(late).unwrap().translation,
+            pose.translation
+        );
+        let turn = Quat::from_rotation_z(0.5);
+        next.0[0].rotation = turn;
+        next.commit(world.get_mut::<LinkPoses>(owner).unwrap());
+        schedule.run(&mut world);
+        for node in [first, late] {
+            let current = world.get::<Transform>(node).unwrap();
+            assert!(current.rotation.abs_diff_eq(turn, 1e-5));
+            assert_eq!(current.scale, Vec3::new(1., 1., 0.5));
+        }
+    }
 
     #[test]
     fn nozzle_motion_follows_the_focused_panel_without_rotating_the_body() {

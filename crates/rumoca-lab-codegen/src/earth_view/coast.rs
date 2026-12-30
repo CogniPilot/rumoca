@@ -9,12 +9,7 @@ use rumoca_compile::Session;
 use std::{collections::BTreeMap, fmt::Write};
 
 const CYCLE: &[&str] = &[
-    "Amplitude",
-    "BoreDuration",
-    "BoreTravel",
-    "CoastalPacket",
-    "BreakerSize",
-    "LipOrigin",
+    "Profile",
     "TransectUV",
     "ShoreBounds",
     "Transect",
@@ -23,8 +18,6 @@ const CYCLE: &[&str] = &[
     "WindRise",
 ];
 const WASH: &[&str] = &[
-    "SheetDirection",
-    "SheetMotion",
     "SheetVertex",
     "SheetGrain",
     "SheetCoverage",
@@ -37,8 +30,6 @@ const WASH: &[&str] = &[
     "RockPixel",
 ];
 const CREST: &[&str] = &[
-    "BreakAxis",
-    "BreakFrame",
     "BreakSection",
     "BreakLaunch",
     "BreakPoint",
@@ -79,31 +70,10 @@ pub(super) fn generate(
             let (plan, inputs, fields) = material(session, &class, path)?;
             let code = materials::emit(&plan, &format!("coast{name}"), &inputs, &fields, false)
                 .with_context(|| class)?;
-            kernels.insert(name, code);
+            kernels.insert(name, (inputs, fields, code));
         }
     }
-    let cycle = rumoca_adapter_threejs::COAST_CYCLE;
-    let wash = rumoca_adapter_threejs::COAST_WASH;
-    let crest = rumoca_adapter_threejs::COAST_CREST;
-    let mut bindings = BTreeMap::new();
-    for (stage, source) in [
-        ("cycle", cycle),
-        ("rise", cycle),
-        ("washVertex", wash),
-        ("washFragment", wash),
-        ("rockVertex", wash),
-        ("rockFragment", wash),
-        ("fold", crest),
-        ("spray", crest),
-        ("breaker", crest),
-        ("spill", crest),
-    ] {
-        let shader = stages
-            .render_str(source, minijinja::context!(stage, kernels))
-            .with_context(|| format!("coast binding {stage}"))?;
-        anyhow::ensure!(!shader.trim().is_empty(), "missing coast binding {stage}");
-        bindings.insert(stage, shader);
-    }
+    let bindings = rumoca_adapter_threejs::coastal_stages(stages, kernels)?;
     writeln!(
         out,
         "export const CoastalStages = {};",

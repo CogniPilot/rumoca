@@ -26,6 +26,14 @@ const VIEW: &[(&str, &str)] = &[
     ("Rumoca.Rendering.SceneFrame.Direction", "scene/direction"),
     ("Rumoca.Rendering.DuelCamera", "scene/duel_camera"),
     ("Rumoca.Rendering.ViewDepth", "scene/view_depth"),
+    (
+        "Rumoca.Rendering.OceanDome.ReflectionCapture",
+        "scene/reflection_capture",
+    ),
+    (
+        "Rumoca.Rendering.OceanDome.ReflectionKey",
+        "scene/reflection_key",
+    ),
     ("Rumoca.Rendering.RasterLamp", "scene/raster_lamp"),
     ("Rumoca.Rendering.RasterLighting", "scene/raster_lighting"),
     ("Rumoca.Rendering.JetView", "scene/jet_view"),
@@ -38,7 +46,6 @@ const VIEW: &[(&str, &str)] = &[
     ("Rumoca.GUI.Session.ControlFace", "actions/control_face"),
     ("Rumoca.GUI.Session.EffectsLevel", "actions/effects_level"),
     ("Rumoca.GUI.Session.SceneSurface", "actions/scene_surface"),
-    ("Rumoca.GUI.Session.ControlGate", "actions/control_gate"),
     ("Rumoca.GUI.Session.ReadoutScale", "actions/readout_scale"),
     ("Rumoca.GUI.Session.AxisCommand", "actions/axis_command"),
     ("Rumoca.GUI.Session.ChoiceChange", "actions/choice_change"),
@@ -57,6 +64,10 @@ const VIEW: &[(&str, &str)] = &[
     ),
     ("Rumoca.GUI.Session.CloudTravel", "earth/cloud_travel"),
     ("Rumoca.GUI.Session.SkyStyle", "earth/sky_style"),
+    (
+        "Rumoca.Weather.Timeline.ForecastClock",
+        "earth/forecast_clock",
+    ),
     (
         "Rumoca.Weather.Timeline.ForecastSource",
         "earth/forecast_source",
@@ -385,12 +396,16 @@ fn instruments(session: &mut Session, outputs: &Outputs) -> Result<()> {
     let placement = crate::gui::PLACEMENT
         .iter()
         .map(|&name| (format!("Rumoca.GUI.Placement.{name}"), name, "f64"));
+    let commands = crate::gui::COMMANDS
+        .iter()
+        .map(|&name| (format!("Rumoca.GUI.Session.{name}"), name, "f64"));
     for (model, name, real) in display_instruments()
         .chain(audio)
         .chain(timing)
         .chain(combat)
         .chain(fleet)
         .chain(placement)
+        .chain(commands)
     {
         let compilation = checked(session, &model)?;
         let (inputs, fields) = scalar_channels(&compilation, &model)?;

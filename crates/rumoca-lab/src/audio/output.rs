@@ -2,7 +2,7 @@ use super::{
     ClipPath, Emitter, Mode,
     clip::{Clip, Result},
     cues,
-    mixer::{Settings, Signal, Voice},
+    mixer::{Bus, Mixer, Settings, Signal, Voice},
     playback,
 };
 use crate::{Panel, Readout};
@@ -78,11 +78,18 @@ impl Track {
             path,
             settings: Settings {
                 mode: if looping { Mode::Loop } else { Mode::Once },
+                bus: Bus::Effects,
                 attack: 0.,
                 bandpass: 0.,
                 cabin_cutoff: 0.,
             },
         }
+    }
+
+    /// Priority sounds bypass the effects attenuator. Spoken lines also wait for the speaker.
+    pub fn priority(mut self, speech: bool) -> Self {
+        self.settings.bus = Bus::priority(speech, self.settings.mode);
+        self
     }
 
     /// Keep the current cursor, or restart a one-shot at the next buffer boundary.
@@ -113,6 +120,7 @@ impl Track {
 /// A session owns one output. Dropping it disconnects the stream, even between simulation ticks.
 pub struct Output {
     channels: Vec<Channel>,
+    priority: Vec<Arc<Signal>>,
     voice_enabled: bool,
     pub music: playback::Playback,
 }
@@ -156,6 +164,11 @@ impl Output {
         if bindings.is_empty() && !station {
             return None;
         }
+        let priority = bindings
+            .iter()
+            .filter(|(source, _, _)| source.bus != Bus::Effects)
+            .map(|(_, signal, _)| signal.clone())
+            .collect();
         let (music, worker, bus) = playback::channel();
         let task = thread::Builder::new()
             .name("rumoca-audio".into())
@@ -169,6 +182,7 @@ impl Output {
         }
         Some(Self {
             channels,
+            priority,
             voice_enabled: true,
             music,
         })
@@ -180,6 +194,11 @@ impl Output {
                 .channels
                 .iter()
                 .any(|c| c.source.voice && c.control.audible())
+    }
+
+    /// Music follows the active priority bus, excluding speech still waiting to play.
+    pub fn priority_playing(&self) -> bool {
+        self.priority.iter().any(|signal| signal.audible())
     }
 
     pub fn set_voice(&mut self, enabled: bool) {
@@ -243,17 +262,18 @@ fn open(
 fn stream<T: SizedSample + FromSample<f32>>(
     device: &Device,
     config: &StreamConfig,
-    mut voices: Vec<Voice>,
+    voices: Vec<Voice>,
     mut music: playback::Bus,
 ) -> Result<Stream> {
     let channels = usize::from(config.channels);
     let rate = config.sample_rate;
+    let mut mixer = Mixer::new(voices, rate);
     let failed = music.disconnect_handler();
     let output = device.build_output_stream(
         config,
         move |samples: &mut [T], _| {
             music.begin();
-            render(samples, channels, &mut voices, Some(&mut music));
+            render(samples, channels, &mut mixer, Some(&mut music));
             music.finish(rate);
         },
         move |e| {
@@ -269,20 +289,16 @@ fn stream<T: SizedSample + FromSample<f32>>(
 fn render<T: SizedSample + FromSample<f32>>(
     samples: &mut [T],
     channels: usize,
-    voices: &mut [Voice],
+    mixer: &mut Mixer,
     mut music: Option<&mut playback::Bus>,
 ) {
-    for voice in &mut *voices {
-        voice.begin();
-    }
+    mixer.begin();
     for frame in samples.chunks_exact_mut(channels) {
         let mut stereo = [0.; 2];
         if let Some(bus) = &mut music {
             bus.mix(&mut stereo);
         }
-        for voice in &mut *voices {
-            voice.mix(&mut stereo);
-        }
+        mixer.mix(&mut stereo);
         let [l, r] = stereo.map(|v| v.clamp(-1., 1.));
         if let [left, right, rest @ ..] = frame {
             *left = T::from_sample(l);
@@ -319,16 +335,15 @@ mod tests {
         (channel, clip, vec![-1.; panel.readouts.len()])
     }
 
-    fn mixer(channel: &Channel, clip: Clip) -> Vec<Voice> {
-        vec![Voice::new(
-            clip,
-            channel.source.into(),
-            channel.control.clone(),
-            48_000,
-        )]
+    fn voice(channel: &Channel, clip: Clip) -> Voice {
+        Voice::new(clip, channel.source.into(), channel.control.clone(), 48_000)
     }
 
-    fn energy(voices: &mut [Voice], frames: usize) -> [f32; 2] {
+    fn mixer(channel: &Channel, clip: Clip) -> Mixer {
+        Mixer::new(vec![voice(channel, clip)], 48_000)
+    }
+
+    fn energy(voices: &mut Mixer, frames: usize) -> [f32; 2] {
         let mut buf = vec![0f32; 2 * frames];
         render(&mut buf, 2, voices, None);
         assert!(buf.iter().all(|v| v.is_finite() && v.abs() <= 1.));
@@ -343,7 +358,10 @@ mod tests {
         let mut data = vec![0.5_f32; (rate * 2) as usize];
         data[..rate as usize].fill(-0.5);
         clip.samples = data.into();
-        let mut voices = vec![Voice::new(clip, track.settings, track.signal.clone(), rate)];
+        let mut voices = Mixer::new(
+            vec![Voice::new(clip, track.settings, track.signal.clone(), rate)],
+            rate,
+        );
         assert_eq!(energy(&mut voices, 1200), [0.; 2]);
         for (start, sign) in [(1., 1.), (0., -1.)] {
             track.play_region(start, 0.25, 1.);
@@ -384,6 +402,102 @@ mod tests {
         assert_eq!(play(5., -1., 1.), 0.);
         assert_eq!(play(-1., -1., 1.), 0.);
         assert!(play(5., -1., 1.) > 1.);
+    }
+
+    #[test]
+    fn simultaneous_f16_calls_share_a_speaker() {
+        let (mut altitude, first, mut values) = load("F16", "alert-altitude.opus");
+        let (mut terrain, second, _) = load("F16", "alert-terrain.opus");
+        let length = first.samples.len();
+        let mut voices = Mixer::new(
+            vec![voice(&altitude, first), voice(&terrain, second)],
+            48_000,
+        );
+        for level in [0., 1.] {
+            values[altitude.drive] = level;
+            values[terrain.drive] = level;
+            altitude.update(&values, 0., 0., 1.);
+            terrain.update(&values, 0., 0., 1.);
+            energy(&mut voices, 480);
+        }
+        assert!(altitude.control.audible());
+        assert!(!terrain.control.audible());
+        assert!(terrain.control.pending());
+        assert!(energy(&mut voices, length - 480)[0] > 1.);
+        assert!(!altitude.control.pending());
+        assert!(!altitude.control.audible());
+        let gap = (cues::priority(false)[0] * 48_000.).round() as usize;
+        assert_eq!(energy(&mut voices, gap), [0.; 2]);
+        energy(&mut voices, 480);
+        assert!(terrain.control.audible());
+        assert!(energy(&mut voices, 96_000)[0] > 1.);
+        assert!(!terrain.control.pending());
+    }
+
+    #[test]
+    fn muted_calls_leave_the_speaker_and_do_not_resume_after_retuning() {
+        let (mut altitude, alert, mut values) = load("F16", "alert-altitude.opus");
+        let radio = Track::new(PathBuf::new(), false).priority(true);
+        let transmission = Voice::new(alert.clone(), radio.settings, radio.signal.clone(), 48_000);
+        let mut mixer = Mixer::new(vec![voice(&altitude, alert), transmission], 48_000);
+        let warning = altitude.control.clone();
+        let mut update = |reading, volume| {
+            values[altitude.drive] = reading;
+            altitude.update(&values, 0., 0., volume);
+        };
+        update(0., 1.);
+        radio.play_region(0., 1., 1.);
+        energy(&mut mixer, 480);
+        assert!(radio.audible());
+        update(1., 1.);
+        energy(&mut mixer, 480);
+        assert!(warning.pending() && !warning.audible());
+        update(1., 0.);
+        radio.present(0., 0., false);
+        assert_eq!(energy(&mut mixer, 480), [0.; 2]);
+        assert!(!radio.audible() && !radio.pending());
+        assert!(!warning.pending());
+        update(1., 1.);
+        radio.present(1., 0., false);
+        assert_eq!(energy(&mut mixer, 96_000), [0.; 2]);
+        radio.play_region(0., 1., 1.);
+        assert!(energy(&mut mixer, 48_000)[0] > 1.);
+        assert!(!radio.pending());
+    }
+
+    #[test]
+    fn a_priority_tone_and_speech_can_overlap_and_duck_only_the_effects() {
+        let engine = Track::new(PathBuf::new(), true);
+        let tone = Track::new(PathBuf::new(), true).priority(false);
+        let radio = Track::new(PathBuf::new(), false).priority(true);
+        let voice = |track: &Track, value| {
+            let clip = Clip {
+                samples: vec![value; 48_000].into(),
+                rate: 48_000,
+            };
+            Voice::new(clip, track.settings, track.signal.clone(), 48_000)
+        };
+        let mut mixer = Mixer::new(
+            vec![voice(&engine, 0.5), voice(&tone, 0.5), voice(&radio, 0.)],
+            48_000,
+        );
+        engine.present(1., -1., false);
+        energy(&mut mixer, 12_000);
+        let [full, _] = energy(&mut mixer, 480);
+        radio.play_region(0., 1., 1.);
+        energy(&mut mixer, 24_000);
+        let [reduced, _] = energy(&mut mixer, 480);
+        let duck = cues::priority(true)[1];
+        assert!(((reduced / full).sqrt() - duck).abs() < 0.001);
+        tone.present(1., 1., false);
+        energy(&mut mixer, 12_000);
+        assert!(tone.audible() && radio.audible());
+        let [_, loud] = energy(&mut mixer, 480);
+        assert!((loud / full - 1.).abs() < 0.001);
+        tone.present(0., 1., false);
+        energy(&mut mixer, 144_000);
+        let [restored, _] = energy(&mut mixer, 480);
+        assert!((restored / full - 1.).abs() < 0.002);
     }
 
     #[test]

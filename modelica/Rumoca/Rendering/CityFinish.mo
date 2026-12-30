@@ -5,6 +5,7 @@ package CityFinish "Street trees, glazed rooms and sky for the coastal and pedes
     output Real red,green,blue;
   protected
     Real h,u,v,clearWeight,cloudWeight;
+    ViewSample.PrimaryRay ray(x=x,y=y,z=z,eyeX=0,eyeY=0,eyeZ=0);
     ValueNoise bank(x=u,y=v,phaseX=127.1,phaseY=311.7,gain=43758.55);
     ValueNoise cell(x=2.3*u,y=2.3*v,phaseX=127.1,phaseY=311.7,gain=43758.55);
     ValueNoise wisp(x=4.2*u,y=4.2*v,phaseX=127.1,phaseY=311.7,gain=43758.55);
@@ -12,9 +13,9 @@ package CityFinish "Street trees, glazed rooms and sky for the coastal and pedes
       lower=.57,upper=.74);
     SurfaceDetail.Ramp altitude(value=h,lower=.06,upper=.30);
   equation
-    h=max(0,y);
-    u=x/(.23+h)*2.7;
-    v=z/(.23+h)*2.7;
+    h=max(0,ray.rayY);
+    u=ray.rayX/(.23+h)*2.7;
+    v=ray.rayZ/(.23+h)*2.7;
     clearWeight=h^.44;
     cloudWeight=.49*cloud.fraction*altitude.fraction;
     red=(.50*(1-clearWeight)+.09*clearWeight)*(1-cloudWeight)+.70*cloudWeight;
@@ -23,27 +24,41 @@ package CityFinish "Street trees, glazed rooms and sky for the coastal and pedes
   end CitySky;
 
   model CityTree "Wind projected into the tree frame, anchored at the foot of the trunk"
-    input Real seconds,bottom,height,leaf,x,y,originX,originZ;
+    input Real seconds,bottom,height,leaf,x,y,z,originX,originZ;
     input Real axisXX,axisXZ,axisZX,axisZZ;
-    output Real dx,dz;
+    output Real pointX,pointZ;
   protected
     Real h,phase,gust,flutter,windX,windZ;
+    ViewSample.PrimaryRay localX(x=axisXX,y=0,z=axisXZ,eyeX=0,eyeY=0,eyeZ=0);
+    ViewSample.PrimaryRay localZ(x=axisZX,y=0,z=axisZZ,eyeX=0,eyeY=0,eyeZ=0);
   equation
     h=min(1,max(0,(y-bottom)/max(1e-7,height)));
     phase=(.92*originX+.39*originZ)*.27;
     gust=.17+.13*sin(seconds*1.63-phase)+.075*sin(seconds*2.83+phase*.6);
     flutter=leaf*.038*sin(seconds*7.2+y*4+x*5+phase);
-    windX=.92*axisXX+.39*axisXZ;
-    windZ=.92*axisZX+.39*axisZZ;
-    dx=h*h*(gust*windX-flutter*windZ);
-    dz=h*h*(gust*windZ+flutter*windX);
+    windX=.92*localX.rayX+.39*localX.rayZ;
+    windZ=.92*localZ.rayX+.39*localZ.rayZ;
+    pointX=x+h*h*(gust*windX-flutter*windZ);
+    pointZ=z+h*h*(gust*windZ+flutter*windX);
   end CityTree;
 
-  model CityPane "Tangent basis and inverse texture Jacobian for a window"
-    input Real ux,vx,uy,vy,dxX,dxY,dxZ,dyX,dyY,dyZ;
-    output Real rightX,rightY,rightZ,upX,upY,upZ,width,height,orientation,area;
+  model CityPane "Room texture coordinates, world corner and viewing angle of one window sample"
+    input Real u,v,ux,vx,uy,vy;
+    input Real viewX,viewY,viewZ,dxX,dxY,dxZ,dyX,dyY,dyZ;
+    input Real worldX,worldY,worldZ,wxX,wxY,wxZ,wyX,wyY,wyZ;
+    output Real texU,texV,originX,originY,originZ,incidence,lookY;
   protected
-    Real det;
+    Real det,orientation,area,rightX,rightY,rightZ,upX,upY,upZ,width,height;
+    Real rx,ry,rz,tx,ty,tz,nx,ny,nz,normalLength;
+    ViewSample.PrimaryRay look(x=viewX,y=viewY,z=viewZ,eyeX=0,eyeY=0,eyeZ=0);
+    CityRoom room(u=u,v=v,along=look.rayX*rx+lookY*ry+look.rayZ*rz,
+      across=look.rayX*tx+lookY*ty+look.rayZ*tz,incidence=incidence,width=width,height=height);
+    CityCorner x(ux=ux,vx=vx,uy=uy,vy=vy,u=room.entryU,v=room.entryV,
+      orientation=orientation,area=area,position=worldX,dx=wxX,dy=wyX);
+    CityCorner y(ux=ux,vx=vx,uy=uy,vy=vy,u=room.entryU,v=room.entryV,
+      orientation=orientation,area=area,position=worldY,dx=wxY,dy=wyY);
+    CityCorner z(ux=ux,vx=vx,uy=uy,vy=vy,u=room.entryU,v=room.entryV,
+      orientation=orientation,area=area,position=worldZ,dx=wxZ,dy=wyZ);
   equation
     det=ux*vy-vx*uy;
     orientation=noEvent(if det>0 then 1 elseif det<0 then -1 else 0);
@@ -56,6 +71,23 @@ package CityFinish "Street trees, glazed rooms and sky for the coastal and pedes
     upZ=orientation*(dyZ*ux-dxZ*uy);
     width=max(sqrt(rightX*rightX+rightY*rightY+rightZ*rightZ),1e-7);
     height=max(sqrt(upX*upX+upY*upY+upZ*upZ),1e-7);
+    rx=rightX/width;
+    ry=rightY/width;
+    rz=rightZ/width;
+    tx=upX/height;
+    ty=upY/height;
+    tz=upZ/height;
+    nx=ry*tz-rz*ty;
+    ny=rz*tx-rx*tz;
+    nz=rx*ty-ry*tx;
+    normalLength=max(sqrt(nx*nx+ny*ny+nz*nz),1e-7);
+    lookY=look.rayY;
+    incidence=look.rayX*(nx/normalLength)+lookY*(ny/normalLength)+look.rayZ*(nz/normalLength);
+    texU=room.texU;
+    texV=room.texV;
+    originX=x.origin;
+    originY=y.origin;
+    originZ=z.origin;
   end CityPane;
 
   model CityRoom "Reproject the first hit on the virtual walls, floor, ceiling or back"
@@ -76,11 +108,11 @@ package CityFinish "Street trees, glazed rooms and sky for the coastal and pedes
     texV=.5+((entryV+depth*slopeV)-.5)/(1+.85*depth);
   end CityRoom;
 
-  model CityCorner "Displacement from the world-space window corner"
-    input Real ux,vx,uy,vy,u,v,orientation,area,dx,dy;
-    output Real offset;
+  model CityCorner "One coordinate of the world-space window corner"
+    input Real ux,vx,uy,vy,u,v,orientation,area,position,dx,dy;
+    output Real origin;
   equation
-    offset=orientation*((dx*vy-dy*vx)*u+(dy*ux-dx*uy)*v)/area;
+    origin=position-orientation*((dx*vy-dy*vx)*u+(dy*ux-dx*uy)*v)/area;
   end CityCorner;
 
   model CityGlass "Stable illumination per room and grazing reflection of the sky"

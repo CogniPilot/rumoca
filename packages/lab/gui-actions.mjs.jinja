@@ -34,13 +34,24 @@ export const legend = Object.freeze({
   periodMs: {{ flat.variables["legend.periodMs"].binding.Literal.value.Integer }},
   controlPrecision: {{ flat.variables["legend.controlPrecision"].binding.Literal.value.Integer }},
   neutral: {{ flat.variables["legend.neutral"].binding.Literal.value.String | tojson }},
-  {%- for field in ["enableText","disableText","unavailable","sessionTabs","teamChannel","localSpeaker","duelCamera","controllerHint","orbitHint","restartHint","padName","controller"] %}
+  {%- for field in ["resetTrim","unavailable","sessionTabs","teamChannel","localSpeaker","duelCamera","controllerHint","orbitHint","restartHint","padName","controller"] %}
   {{ field }}: {{ flat.variables["legend." ~ field].binding.Literal.value.String | tojson }},
   {%- endfor %}
-  {%- for field in ["buttons","cameras"] %}
+  {%- for field in ["buttons","cameras","controlNotices"] %}
   {{ field }}: [{% for t in flat.variables["legend." ~ field].binding.Array.elements %}{{ t.Literal.value.String | tojson }}, {% endfor %}],
   {%- endfor %}
 });
+
+export function controlState(a, level, labels, feedback) {
+  const known = Number.isFinite(feedback);
+  const gate = ControlGate({level:level(a.id),hasRequirement:Number(!!a.requires),
+    requiredLevel:level(a.requires) ?? 0,inhibitorLevel:level(a.inhibits) ?? 0,
+    hasFeedback:Number(a.feedback != null && a.feedback !== ''),feedbackKnown:Number(known),
+    feedback:known ? feedback : 0});
+  const owner = ['',a.requires,a.inhibits][gate.blocker];
+  const text = legend.controlNotices[gate.notice];
+  return {...gate, reason:owner ? text + ' ' + (labels.get(owner) ?? owner) : text};
+}
 
 export function serviceAvailable(service, connected) {
   switch (service) {

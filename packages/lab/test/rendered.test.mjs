@@ -199,6 +199,17 @@ test('a meshId the world computes is read each step; a parameter one comes from 
   assert.equal(renderedLayout(variables).offsets.meshId, -1, 'a parameter meshId is not read');
 });
 
+test('the root Render System stays primary alongside carried and nested entities',()=>{
+  const carried = [{name:'carried.pose',dimensions:[6,7]}, {name:'carried.id',dimensions:[6]}];
+  for (const fields of [[...carried,...variables],[...variables,...carried]]) {
+    const layout = renderedLayout(fields,renderPrefix(fields));
+    assert.equal(layout.prefix,'render');
+    assert.equal(layout.count,2);
+    assert.equal(layout.maxLinks,4);
+    assert.equal(renderedLayout(fields,'carried').count,6);
+  }
+});
+
 test('the one Render System is found by its shape, wherever the world puts it', () => {
   assert.equal(renderPrefix(variables.filter(variable => !variable.name.startsWith('system.'))), 'render');
   assert.equal(renderPrefix([{name: 'world.render.pose', dimensions: [3, 7]}, {name: 'world.render.id', dimensions: [3]},

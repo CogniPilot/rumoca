@@ -8,7 +8,7 @@ import {glbForward} from './linked-visual.mjs';
 import {loadModel} from './library-model.mjs';
 import {addSpawnedModel} from './model-spawn.mjs';
 import {earthSite,modelAssetUrl,worlds} from './worlds.mjs';
-import {cameraAccess,cameraMenu,formationFor,placementSelection,worldId} from './catalog-placements.mjs';
+import {cameraAccess,cameraMenu,formationFor,isCharacter,placementSelection,worldId} from './catalog-placements.mjs';
 
 const sim=new URL('./',import.meta.url);
 
@@ -138,7 +138,7 @@ export async function addCatalogEntity(scene, entity, world, point, signal, duel
       orbit:{...orbit.orbit,distance:mount.duelRange,minDistance:mount.duelMinimum}}
   });
   const wardrobe = p.wardrobeScene == null ? undefined : body.children[0];
-  return {entity, body, wardrobe, views, mount, entityMeshes: meshCount(body)};
+  return {entity, body, character:isCharacter(entity), wardrobe, views, mount, entityMeshes: meshCount(body)};
 }
 
 export async function catalogPlacement(scene, params, signal) {

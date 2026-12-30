@@ -1,6 +1,7 @@
 import {createProfiledWorker} from './worker-profile.mjs';
 import vehicleSpecs from './generated/fleet.json' with {type:'json'};
 import {bowFoamGrid} from './generated/scene-projections.mjs';
+import {enuEulerQuaternion,worldRenderPose,yawOf} from './render-system.mjs';
 import {sailingStart,startGate,windBearing,windSpeed,wreckApproach} from './harbor-sites.mjs';
 // Views share one committed worker snapshot, so every mesh uses the same clock.
 import {boatFields,optionalSailOutputs} from './board/sail-battens.mjs';
@@ -46,7 +47,7 @@ export async function openWorld(mode='world',seaState=.45,omitWake=0,stepTicks=1
  const vehicle=vehicleSpecs.find(item=>item.world==='ocean'&&item.runtime===mode),capabilities=vehicle?.capabilities;
  const hasBoat=mode==='world'||vehicle?.category==='sailboat';
  const hasSub=mode==='world'||vehicle?.category==='submarine',hasFlight=mode==='world'||vehicle?.category==='aircraft';
- const powered=Boolean(capabilities?.engine),hasCabin=Boolean(capabilities?.sternLift),wake=capabilities?.wake;
+ const {engine:powered=false,sternLift:hasCabin=false,wake}=capabilities??{},singleBow=wake==='single'||wake==='planing';
  const workerUrl=new URL('./'+(options.raceCourse?'race-':'')+mode+'/ocean-world-worker.mjs',import.meta.url);
  workerUrl.search=new URL(import.meta.url).search;
  const worldName=mode==='habitat'?'Ocean habitat':mode==='world'?'Ocean world':vehicle?.label??mode;
@@ -126,7 +127,7 @@ export async function openWorld(mode='world',seaState=.45,omitWake=0,stepTicks=1
  const controlsToBind=[...new Set([...Object.keys(initial),...inputs])];
  const frame=await send({type:'open',outputs,inputs:controlsToBind,initial,parameters,omitWake,stepTicks,surveyMap:hasSub,sampledFields:true,surveyView:hasBoat?{...surveyView,physics:true}:surveyView,
    islandSolids:hasFlight?await options.islandSolids:undefined,
-   breakingBows:mode==='world'||mode==='sailing'||Boolean(wake),singleBow:wake==='single'||wake==='planing',bowLength:bowFoamGrid(Number(hasCabin)).extent,warmSolver:options.warmSolver,
+   breakingBows:mode==='world'||mode==='sailing'||Boolean(wake),singleBow,bowLength:bowFoamGrid(Number(hasCabin)).extent,warmSolver:options.warmSolver,
    reportProgress:Boolean(options.onProgress),
    optionalInputs:['courseBuoyCount','courseLayout','courseLength','courseRoute','courseFinish','useFleetCourse','fleetBuoys','fleetCommittee',...(hasSub?['peerCruisers','peerLiftStates','subFlood','subBallastTrim']:[]),...(hasCabin?['peerSubs','driveMode','autoTabs','tabCommand']:[]),...(hasBoat&&mode!=='sloop'?['jibHalyardInput','vmgPenaltySide','collisionRank',...rigInputs]:[]),...(hasBoat?['sailVortexLattice','mainsheetCommand','jibSheetCommand','learnedSailing']:[]),...(capabilities?.anchor?['lowerAnchor']:[]),...(capabilities?.bilge?['bilgePump']:[]),...(hasCabin?['startEncounter','encounterTargets','wiperSwitch','droneLandingLoad','sternLiftGoal','sternLiftOccupied']:[]),...(hasFlight?['rotorWakeTraffic','droneTraffic','vesselDecks','autoLand','landingCue','landingRange','stationUp','droneStationHold']:[]),'animalJoints','animalTraffic','swimmerWater','animals','seaClockOffset','windAnchor','peerWake','idleCamera','imagingSonar','omitWake','subMode','subAttitudePilot','subHoist','subHoistUp','subHoistQuaternion','subHoistAngularVelocity'],
    optionalOutputs:[...(hasBoat?[...group('boat','origin rigMoment activeVortexWakeRows activeSailAerodynamics foilLift jibWorkingSide sceneContact rigPeerContact rigSceneContact'),...rigOutputs]:[]),...(hasSub?group('sub','contactMoment wetTorque velocity yawRate'):[]),...(hasCabin?group('propulsion','propellerCenter rudderCenter propellerForce rudderForce shaftReaction'):[]),...(hasCabin?['sternLiftState','sternLiftPose','sternLiftBottomPose','sternLiftWrench','sternHoistCable','sternHoistSeated']:[]),'shortWaves',hasCabin?'bowProfile':'boat.bowProfile','swellOmega','wind.gustEast','wind.gustNorth','waves.sourceStrips','bowSources','bowSpeed','bowFrame','sternFoamTrail',...inertiaOutputs,
@@ -158,8 +159,12 @@ export async function openWorld(mode='world',seaState=.45,omitWake=0,stepTicks=1
  if(offsets.has('omitWake'))set('omitWake',omitWake);
  if(offsets.has('vmgPenaltySide'))set('vmgPenaltySide',1);
  Object.entries(initial).forEach(([name,v])=>set(name,v));
+ let tileTime;
  function unpack(fields,values){
-   for(const v of fields)state.set(v.name,v.shape.length?values.subarray(v.offset,v.offset+v.count):values[v.offset]);
+   for(const v of fields){
+     state.set(v.name,v.shape.length?values.subarray(v.offset,v.offset+v.count):values[v.offset]);
+     if(v.name==='boatWater.tile')tileTime=time;
+   }
  }
  const wakeGroup=layout.sampled.findIndex(fields=>fields.some(v=>v.name==='waves.height'));
  let wakeRevision=0;
@@ -173,15 +178,23 @@ export async function openWorld(mode='world',seaState=.45,omitWake=0,stepTicks=1
    f.sampled?.forEach((values,i)=>{if(values && (i!==wakeGroup || acceptWake))unpack(layout.sampled[i],values);});
  }
  receive(frame,wakeRevision);
- function waterFrame(swell=state.get('swell'), wind=[state.get('wind.localEast'),state.get('wind.localNorth')], hull){
-   const tile=state.get('boatWater.tile'), bow=state.get('bowFrame');
+ function vesselFrame(){
+   let pose=worldRenderPose(state);
+   if(!pose){
+     const [e,n,u,roll,pitch,yaw]=state.get('boatPose');
+     pose={r:[e,n,u],q:enuEulerQuaternion(roll,pitch,yaw)};
+   }
+   const [east,north]=pose.r,heading=yawOf(pose.q);
+   return {...pose,heading,surface:waterFrame([east,north,heading])};
+ }
+ function waterFrame([east,north,heading],swell=state.get('swell'),wind=[state.get('wind.localEast'),state.get('wind.localNorth')]){
+   const tile=state.get('boatWater.tile');
    const velocity=state.get('bowSpeed'), sections=state.get('bowSources');
-   const [east,north,heading]=hull??(bow?[bow[0],bow[1],Math.atan2(bow[3],bow[2])]:[0,0,0]);
-   const fields=[state.get('boatWater.gridStamp')??time,state.get('boatWater.tide'),...swell];
-   if((hull||bow)&&velocity&&sections)fields.push(heading,...velocity,...sections);
+   const fields=[state.get('boatWater.gridStamp')??tileTime,state.get('boatWater.tide'),...swell];
+   if(velocity&&sections)fields.push(heading,...velocity,...sections);
    const stamp=time;
    return {time:stamp,wind:{x:wind[0],y:wind[1]},
-     observe:sampler=>sampler.observe(stamp,east,north,fields,tile)};
+     observe:sampler=>sampler.observe(stamp,east,north,fields,tile,singleBow)};
  }
  // Keep the worker supplied while the main thread draws. Both requests run
  // serially on the same FMU. Step counts here are centiseconds, even when
@@ -267,12 +280,12 @@ export async function openWorld(mode='world',seaState=.45,omitWake=0,stepTicks=1
    if(offsets.has('omitWake'))set('omitWake',Number(!enabled));
    if(surveyView.wakeSurface!==enabled)wakeRevision++;
    surveyView.wakeSurface=enabled;
-   if(!enabled)for(const name of ['waves.height','bowHeight','bowFoam','bowSpray','sternFoamTrail'])state.delete(name);
+   if(!enabled)for(const name of ['waves.height','bowHeight','bowFoam','bowSpray','bowSpeed','bowSources','bowFrame','sternFoamTrail'])state.delete(name);
  },hasSubBallastTrim:offsets.has('subBallastTrim'),hasSubFlood:offsets.has('subFlood')&&state.has('subFloodState'),hasPeerCruisers:offsets.has('peerCruisers'),hasPeerLiftStates:offsets.has('peerLiftStates'),hasPeerSubs:offsets.has('peerSubs'),hasWiper:offsets.has('wiperSwitch'),hasAnchor:offsets.has('lowerAnchor'),hasLandingLoad:offsets.has('droneLandingLoad'),hasSternLift:offsets.has('sternLiftGoal')&&offsets.has('sternLiftOccupied')&&state.has('sternLiftState'),hasVesselDecks:offsets.has('vesselDecks'),hasEncounter:offsets.has('startEncounter')&&offsets.has('encounterTargets')&&state.has('encounterShark'),hasSubHoist:offsets.has('subHoist'),hasSubHoistUp:offsets.has('subHoistUp'),hasHoistHandoff:offsets.has('subHoistQuaternion')&&offsets.has('subHoistAngularVelocity'),hasSubMode:offsets.has('subMode')&&offsets.has('subAttitudePilot'),hasAnimalTraffic:offsets.has('animalTraffic'),hasAnimalJoints:offsets.has('animalJoints'),hasSwimmerWater:offsets.has('swimmerWater'),hasAnimals:offsets.has('animals'),hasSeaClock:offsets.has('seaClockOffset'),hasWindAnchor:offsets.has('windAnchor'),hasPeerWake:offsets.has('peerWake'),hasRotorWake:offsets.has('rotorWakeTraffic'),hasDroneContact:offsets.has('droneTraffic'),setSurveyView(acquireSurvey,showSonar,map,dvl=false){
    surveyView.dvl=showSonar||dvl;surveyView.camera=showSonar;surveyView.map=map;
    const separateSonar=offsets.has('imagingSonar');
    if(separateSonar)set('imagingSonar',Number(showSonar));
    if(offsets.has('idleCamera'))set('idleCamera',acquireSurvey||(!separateSonar&&showSonar)?-1:1);
  },clearQueued:()=>{queued=0;},set,hasControl:name=>offsets.has(name),flight:hasFlight?flight:null,boat:hasBoat?view('boat',(n,v)=>set(n==='sailVortexLattice'||rigInputs.includes(n)?n:boatInputs[n],v)):null,race:view('race'),wind:view('wind'),
-   waterFrame,get:name=>state.get(name),has:name=>state.has(name),get time(){return time;}};
+   vesselFrame,waterFrame,get:name=>state.get(name),has:name=>state.has(name),get time(){return time;}};
 }

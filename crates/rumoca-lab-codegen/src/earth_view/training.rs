@@ -6,7 +6,6 @@ use crate::{
 };
 use anyhow::{Context, Result};
 use rumoca_compile::Session;
-use std::fmt::Write;
 
 pub(super) fn generate(
     session: &mut Session,
@@ -25,65 +24,22 @@ pub(super) fn generate(
     ] {
         let class = format!("Rumoca.Rendering.TrainingView.{name}");
         let (plan, inputs, fields) = material(session, &class, path)?;
-        let code = materials::emit(&plan, &format!("ev{name}"), &inputs, &fields, false)?;
-        stages.add_global(name, code);
+        let symbol = format!("ev{name}");
+        let code = materials::emit(&plan, &symbol, &inputs, &fields, false)?;
+        rumoca_adapter_threejs::bind_preview(stages, &symbol, &inputs, &fields, code)?;
     }
-    for name in ["SwellVector", "DecisionReturn"] {
-        scalar(session, path, name, out)?;
-    }
-    let adapter = rumoca_adapter_threejs::TRAINING;
-    for stage in [
-        "FleetPosition",
-        "FleetColor",
-        "PosePalette",
-        "TrainingWaveVertexStage",
-        "TrainingWaveFragmentStage",
-        "TrainingGridVertexStage",
-        "TrainingGridFragmentStage",
+    for (model, binding) in [
+        ("SwellVector", "swellVector"),
+        ("SwellLayout", "swellLayout"),
+        ("SwellNode", "swellNode"),
+        ("DecisionReturn", "decisionReturn"),
     ] {
-        let shader = stages.render_str(adapter, minijinja::context!(stage))?;
-        writeln!(out, "const {stage} = {};", serde_json::to_string(&shader)?)?;
+        let class = format!("Rumoca.Rendering.TrainingView.{model}");
+        crate::water_ops::control(session, path, out, &class, binding, true)?;
     }
-    out.push_str(&stages.render_str(adapter, minijinja::context!(stage => "bind"))?);
+    rumoca_adapter_threejs::training_preview(stages, out)?;
     out.push_str(include_str!(
         "../../targets/material/diver-dispatch.wgsl.jinja"
     ));
-    Ok(())
-}
-
-fn scalar(session: &mut Session, path: &str, name: &str, out: &mut String) -> Result<()> {
-    let class = format!("Rumoca.Rendering.TrainingView.{name}");
-    let (plan, inputs, fields) = material(session, &class, path)?;
-    let steps = plan["steps"]
-        .as_array()
-        .context("missing training equations")?;
-    let inputs = materials::slots(&plan, &inputs)?;
-    let mut result = materials::slots(&plan, &fields)?;
-    let parameters = inputs.join(",");
-    if name == "SwellVector" {
-        writeln!(
-            out,
-            "export function packSwellVector({parameters}, data, offset) {{"
-        )?;
-    } else {
-        writeln!(out, "export function decisionReturn({parameters}) {{")?;
-    }
-    materials::program(
-        out,
-        steps,
-        inputs,
-        name,
-        materials::Language::Javascript,
-        &mut result,
-    )?;
-    if name == "SwellVector" {
-        writeln!(
-            out,
-            "  data[offset]={}; data[offset+1]={};\n}}",
-            result[0], result[1]
-        )?;
-    } else {
-        writeln!(out, "  return {};\n}}", result[0])?;
-    }
     Ok(())
 }

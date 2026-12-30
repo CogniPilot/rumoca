@@ -1,6 +1,7 @@
 //! Portable, compiled controls and readouts for grouped instrument panels.
 use super::{Control, Gesture, Panel};
 use crate::actions::LEGEND;
+use crate::deck::instruments::{ControlGate, ControlPress, SwitchStart};
 use serde::Serialize;
 #[cfg(all(feature = "scene", target_arch = "wasm32"))]
 use wasm_bindgen::prelude::*;
@@ -52,24 +53,44 @@ pub(super) fn reading(value: f64, factor: f64) -> f64 {
     y[model::y_slot("reading").unwrap()]
 }
 
-#[allow(dead_code, non_snake_case, unused_variables)]
-mod control_gate {
-    include!(concat!(
-        env!("OUT_DIR"),
-        "/crates/rumoca-lab/src/actions/generated/control_gate.rs"
-    ));
-}
+impl Control {
+    pub(super) fn switch_start(&self, reading: f64) -> f64 {
+        SwitchStart::Input {
+            initialLevel: if self.parked { 1. } else { self.neutral },
+            known: reading.is_finite().into(),
+            reading,
+        }
+        .project()
+        .command
+    }
 
-pub(super) struct ControlGate {
-    pub command: f64,
-    pressed: bool,
-    enable: bool,
-    disable: bool,
+    pub(super) fn press(&self, latch_tap: bool) -> f64 {
+        let momentary = matches!(self.gesture, Gesture::Hold);
+        ControlPress::Input {
+            level: if momentary {
+                self.latched.into()
+            } else {
+                self.value
+            },
+            counting: matches!(self.gesture, Gesture::Count).into(),
+            momentary: momentary.into(),
+            parked: self.parked.into(),
+            latchTap: latch_tap.into(),
+        }
+        .project()
+        .value
+    }
 }
 
 impl Panel {
-    pub(super) fn gate(&self, level: f64, required: &str, inhibitor: &str) -> ControlGate {
-        use control_gate as model;
+    pub(super) fn gate(
+        &self,
+        level: f64,
+        required: &str,
+        inhibitor: &str,
+        feedback: Option<usize>,
+        readings: &[f64],
+    ) -> ControlGate::Output {
         let read = |id: &str| {
             if id.is_empty() {
                 return 0.;
@@ -79,42 +100,50 @@ impl Panel {
                 .find(|c| c.id == id)
                 .map_or(0., |c| c.value)
         };
-        let mut p = model::DEFAULT_P;
-        for (port, value) in [
-            ("level", level),
-            ("hasRequirement", f64::from(!required.is_empty())),
-            ("requiredLevel", read(required)),
-            ("inhibitorLevel", read(inhibitor)),
-        ] {
-            p[model::p_slot(port).unwrap()] = value;
+        let sample = feedback
+            .and_then(|i| readings.get(i))
+            .copied()
+            .filter(|n| n.is_finite());
+        ControlGate::Input {
+            level,
+            hasRequirement: (!required.is_empty()).into(),
+            requiredLevel: read(required),
+            inhibitorLevel: read(inhibitor),
+            hasFeedback: feedback.is_some().into(),
+            feedbackKnown: sample.is_some().into(),
+            feedback: sample.unwrap_or_default(),
         }
-        let mut y = [0.; model::Y_LEN];
-        model::refresh_algebraics(0., &mut y, &p).expect("Session.ControlGate bindings");
-        let output = |name| y[model::y_slot(name).unwrap()];
-        ControlGate {
-            command: output("command"),
-            pressed: output("pressed") > 0.,
-            enable: output("enableRequired") > 0.,
-            disable: output("disableInhibitor") > 0.,
-        }
+        .project()
     }
 
-    /// Explain an interlock using the same control labels as the dashboard.
-    pub fn adjustment_state(&self, control: &Adjustment, level: f64) -> (bool, Option<String>) {
-        let gate = self.gate(level, control.requires, control.inhibits);
-        let (action, id) = if gate.enable {
-            (LEGEND.enable_text, control.requires)
-        } else if gate.disable {
-            (LEGEND.disable_text, control.inhibits)
-        } else {
-            return (gate.pressed, None);
-        };
+    /// Pair a request with its confirmation from the same committed frame.
+    pub fn adjustment_state(
+        &self,
+        control: &Adjustment,
+        level: f64,
+        readings: &[f64],
+    ) -> (bool, Option<String>) {
+        let gate = self.gate(
+            level,
+            control.requires,
+            control.inhibits,
+            control.feedback,
+            readings,
+        );
+        let action = LEGEND.control_notices[gate.notice as usize];
+        let id = ["", control.requires, control.inhibits][gate.blocker as usize];
+        if id.is_empty() {
+            return (
+                gate.pressed > 0.,
+                (!action.is_empty()).then(|| action.to_owned()),
+            );
+        }
         let label = self
             .controls
             .iter()
             .find(|c| c.id == id)
             .map_or(id, |c| c.label);
-        (gate.pressed, Some(format!("{action} {label}")))
+        (gate.pressed > 0., Some(format!("{action} {label}")))
     }
 }
 
@@ -195,10 +224,14 @@ pub struct Adjustment {
     pub endpoints: [&'static str; 2],
     pub requires: &'static str,
     pub inhibits: &'static str,
+    pub feedback: Option<usize>,
 }
 
 impl Adjustment {
     pub fn ordered_endpoints(&self) -> [&'static str; 2] {
+        if !matches!(self.gesture, "axis" | "lever") {
+            return ["", ""];
+        }
         let face = crate::actions::ControlFace::new(
             self.gesture == "axis",
             self.gesture == "lever",
@@ -279,7 +312,7 @@ pub struct Instruments {
 }
 
 impl Control {
-    fn descriptor(&self) -> Adjustment {
+    fn descriptor(&self, readouts: &[crate::Readout]) -> Adjustment {
         let (gesture, min, max) = match self.gesture {
             Gesture::Axis => ("axis", self.neutral - self.gain, self.neutral + self.gain),
             Gesture::Lever => ("lever", -self.limit, self.limit),
@@ -302,6 +335,9 @@ impl Control {
             endpoints: self.endpoints,
             requires: self.requires_input,
             inhibits: self.inhibited_by,
+            feedback: readouts
+                .iter()
+                .position(|r| r.output_name == self.confirmed_by),
         }
     }
 }
@@ -324,7 +360,7 @@ impl Panel {
             .controls
             .iter()
             .filter(|c| !c.bank.is_empty())
-            .map(Control::descriptor)
+            .map(|c| c.descriptor(self.readouts))
             .collect();
         Instruments {
             pages: self.pages,
@@ -385,7 +421,7 @@ impl Panel {
         else {
             return Err(format!("Unknown control {id}"));
         };
-        let bounds = c.descriptor();
+        let bounds = c.descriptor(self.readouts);
         if !value.is_finite() || !(bounds.min..=bounds.max).contains(&value) {
             return Err(format!("Outside the range of {id}"));
         }
@@ -457,6 +493,87 @@ mod tests {
             key == self.0
         }
     }
+
+    #[test]
+    fn walking_panel_accepts_fractional_axes_and_releases_held_commands() {
+        for entity in ["UnitreeG1", "AgibotA3Ultra"] {
+            let mut panel = Panel::for_entity(entity).unwrap();
+            let controls = panel.instruments().adjustments;
+            let slot = |id: &str| controls.iter().position(|c| c.id == id).unwrap();
+            let stride = &controls[slot("stride")];
+            let turn = &controls[slot("turn")];
+            assert_eq!(stride.ordered_endpoints(), ["Back", "Forward"]);
+            assert_eq!(turn.ordered_endpoints(), ["Left", "Right"]);
+            assert_eq!(controls[slot("brisk")].gesture, "button");
+            assert!(controls.iter().all(|c| c.bank == "Walking"));
+            assert_eq!(
+                controls.iter().any(|c| c.id == "crouch"),
+                entity == "UnitreeG1"
+            );
+            assert!(panel.set_level("stride", 1.01).is_err());
+            panel.set_level("stride", 0.25).unwrap();
+            panel.set_level("turn", -0.5).unwrap();
+            panel.update(&Tap("ShiftLeft"), 0.02);
+            let levels = panel.display_values();
+            for (id, value) in [("stride", 0.25), ("turn", -0.5), ("brisk", 1.)] {
+                assert_eq!(levels[slot(id)], value);
+                assert!(panel.inputs().contains(&(id.to_string(), value)));
+            }
+            panel.set_level("stride", stride.neutral).unwrap();
+            panel.update(&Tap("KeyS"), 0.02);
+            assert_eq!(panel.display_values()[slot("stride")], -1.);
+            assert_eq!(panel.display_values()[slot("turn")], -0.5);
+            panel.release_axes();
+            panel.update(&Tap("NoKey"), 0.02);
+            assert!(panel.display_values().iter().all(|value| *value == 0.));
+        }
+    }
+
+    #[test]
+    fn flight_shortcuts_leave_the_heading_switch_and_its_confirmation_independent() {
+        use crate::deck::{Deck, Page, SHORTCUTS};
+        let mut deck = Deck::default();
+        let mut panel = Panel::for_entity("F16").unwrap();
+        let shortcut = |shift| {
+            SHORTCUTS
+                .iter()
+                .find(|&&(code, shifted, _)| code == "KeyI" && shifted == shift)
+                .unwrap()
+                .2
+        };
+        assert_eq!(deck.activate(shortcut(true)), None);
+        assert!(deck.lamp && deck.screens[1].showing(Page::Map));
+        assert_eq!(deck.activate(shortcut(false)), None);
+        assert!(deck.lamp && deck.screens[1].showing(Page::Guidance));
+        for &(code, _, _) in SHORTCUTS {
+            assert!(!panel.keys().any(|key| key == code));
+        }
+        let heading = deck.activate(83).unwrap();
+        assert_eq!(heading, "KeyJ");
+        panel.update(&Tap(heading), 0.02);
+        let controls = panel.instruments().adjustments;
+        let slot = controls
+            .iter()
+            .position(|a| a.id == "headingHoldCommand")
+            .unwrap();
+        let level = panel.display_values()[slot];
+        assert_eq!(level, 1.);
+        let adjustment = &controls[slot];
+        let mut readings = vec![0.; panel.readouts.len()];
+        let feedback = adjustment.feedback.unwrap();
+        assert_eq!(panel.readouts[feedback].output_name, "headingHoldActive");
+        for (sample, status) in [(0., "Armed"), (1., "Active"), (f64::NAN, "—")] {
+            readings[feedback] = sample;
+            assert_eq!(
+                panel.adjustment_state(adjustment, level, &readings),
+                (true, Some(status.to_string()))
+            );
+        }
+        panel.update(&Tap(heading), 0.02);
+        assert_eq!(panel.display_values()[slot], 0.);
+        assert!(deck.lamp);
+    }
+
     #[test]
     fn flight_panel_and_input_sampler_share_the_engine_and_hold_interlocks() {
         let mut panel = Panel::for_entity("F16").unwrap();
@@ -474,29 +591,46 @@ mod tests {
         let throttle = field("throttle");
         assert_eq!(throttle.bank, "Flight");
         assert_eq!(
-            panel.adjustment_state(throttle, 0.).1.as_deref(),
+            panel.adjustment_state(throttle, 0., &[]).1.as_deref(),
             Some("Disable Engine cutoff")
         );
         panel.set_level(throttle.id, 0.75).unwrap();
         panel.update(&Tap("NoKey"), 0.);
         assert_eq!(value(&panel, "throttle"), 0.);
         panel.update(&Tap("KeyE"), 0.);
-        assert_eq!(panel.adjustment_state(throttle, 0.), (false, None));
+        assert_eq!(panel.adjustment_state(throttle, 0., &[]), (false, None));
         panel.set_level(throttle.id, 0.75).unwrap();
         panel.update(&Tap("KeyK"), 0.);
         assert_eq!(value(&panel, "throttle"), 0.75);
         assert_eq!(value(&panel, "autopilotCommand"), 1.);
         let hold = field("headingHoldCommand");
         assert_eq!(
-            panel.adjustment_state(hold, 1.).1.as_deref(),
+            panel.adjustment_state(hold, 1., &[]).1.as_deref(),
             Some("Disable Heading and altitude hold")
         );
         panel.update(&Tap("KeyX"), 0.);
         assert_eq!(value(&panel, "autopilotCommand"), 0.);
         assert_eq!(
-            panel.adjustment_state(hold, 1.).1.as_deref(),
+            panel.adjustment_state(hold, 1., &[]).1.as_deref(),
             Some("Enable Stability augmentation")
         );
+    }
+
+    #[test]
+    fn powerboat_helm_and_light_place_port_on_the_left() {
+        for entity in ["SeaRaySundancer320", "BostonWhaler190"] {
+            let mut panel = Panel::for_entity(entity).unwrap();
+            let controls = panel.instruments().adjustments;
+            let shortcuts = panel.shortcuts();
+            for (id, key, label) in [("helmLever", "KeyA", "A"), ("sweep", "KeyQ", "Q")] {
+                let slot = controls.iter().position(|a| a.id == id).unwrap();
+                assert_eq!(controls[slot].ordered_endpoints(), ["Port", "Starboard"]);
+                let row = shortcuts.iter().find(|r| r.id == id).unwrap();
+                assert_eq!(row.buttons[0].label, label);
+                panel.update(&Tap(key), 0.02);
+                assert_eq!(panel.display_values()[slot], 1.);
+            }
+        }
     }
 
     #[test]
@@ -505,11 +639,11 @@ mod tests {
         let controls = panel.instruments().adjustments;
         let port = controls.iter().find(|a| a.id == "portTab").unwrap();
         assert_eq!(
-            panel.adjustment_state(port, 1.).1.as_deref(),
+            panel.adjustment_state(port, 1., &[]).1.as_deref(),
             Some("Disable Automatic trim")
         );
         panel.update(&Tap("Digit3"), 0.);
-        assert_eq!(panel.adjustment_state(port, 0.), (false, None));
+        assert_eq!(panel.adjustment_state(port, 0., &[]), (false, None));
     }
     #[test]
     fn course_gauges_follow_the_scenario_and_keep_clock_carries() {

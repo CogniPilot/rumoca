@@ -53,7 +53,7 @@ export async function openEmptyWorld(canvas, reset) {
   const services = (names=[], audio=[]) => SceneServices({
     catalog:+!!placement, hasEntity:+!!placement?.entity, grid:+!!placement?.grid,
     coreOnly:+document.body.hasAttribute('data-core-only'), sessions:+document.body.hasAttribute('data-sessions'),
-    editor:+document.body.hasAttribute('data-actor-studio'), wardrobe:+!!placement?.wardrobe,
+    editor:+document.body.hasAttribute('data-actor-studio'), character:+!!placement?.character, wardrobe:+!!placement?.wardrobe,
     cockpit:+!!placement?.entity?.cameras?.some(view=>view.id==='cockpit'),
     audio:+!!audio?.length, tower:+names.includes('towerTransmission'), instruments:+names.includes('hudHeading')
   });
@@ -193,7 +193,7 @@ export async function openEmptyWorld(canvas, reset) {
     if (environment?.animate(now,canvas.dataset.session,Number(canvas.dataset.time ?? now*.001))) redraw();
     const inset = hud?.cameraInset;
     const frameSize = sceneViewport(width, height, ratio, inset?.left ?? 0, inset?.bottom ?? 0,
-      Number(!!inset), Number(cameraPane.viewId === 'onboard' || cameraPane.viewId === 'cockpit'));
+      Number(!!inset), Number(cameraPane.onboard));
     if (canvas.width !== frameSize.columns || canvas.height !== frameSize.rows) {
       if(renderer.setSize) {
         renderer.setPixelRatio(ratio);

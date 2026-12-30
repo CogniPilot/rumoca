@@ -7,6 +7,38 @@ package SurfaceDetail "Continuous material detail across adjacent scenery tiles"
     reflective = if noEvent(metalness > 0.54 or (transparent > 0 and roughness < 0.23)) then 1 else 0;
   end Reflection;
 
+  model ReflectionRay "Reflect a unit eye-to-point ray in the local surface frame"
+    input Real viewX,viewY,viewZ,nx,ny,nz,front,sunX,sunY,sunZ,upX,upY,upZ;
+    output Real rx,ry,rz,viewCos,solarCosine,lunarCosine,elevation,solarHeight;
+  protected
+    Real incidence;
+  equation
+    incidence=nx*viewX+ny*viewY+nz*viewZ;
+    rx=viewX-2*incidence*nx;
+    ry=viewY-2*incidence*ny;
+    rz=viewZ-2*incidence*nz;
+    elevation=rx*upX+ry*upY+rz*upZ;
+    solarCosine=rx*sunX+ry*sunY+rz*sunZ;
+    solarHeight=sunX*upX+sunY*upY+sunZ*upZ;
+    viewCos=noEvent(if front>0 then abs(incidence) else -abs(incidence));
+    lunarCosine=-solarCosine;
+  end ReflectionRay;
+
+  model AirframeFootprint "Project the shadow mask and locate its four penumbra samples"
+    input Real clipX,clipY;
+    output Real u,v,right,left,above,below,visible;
+  protected
+    constant Real radius=0.00084;
+  equation
+    u=clipX*0.5+0.5;
+    v=clipY*0.5+0.5;
+    visible=noEvent(if abs(clipX)<1 and abs(clipY)<1 then 1 else 0);
+    right=u+radius;
+    left=u-radius;
+    above=v+radius;
+    below=v-radius;
+  end AirframeFootprint;
+
   model SurfacePath "Combine water and atmospheric extinction on one view ray"
     input Real observer_m,eyeHeight,pointHeight,range_m,sunUp,visibility_m;
     output Real path,depth,fill,haze;
@@ -18,7 +50,7 @@ package SurfaceDetail "Continuous material detail across adjacent scenery tiles"
     path=water.path;
     depth=water.depth;
     fill=water.fill;
-    haze=max(water.haze,sky.weatherHaze);
+    haze=noEvent(if visibility_m>0 then max(water.haze,sky.weatherHaze) else water.haze);
   end SurfacePath;
 
   model SurfaceEmission "Accumulate directed lamp light and emissive texture radiance"

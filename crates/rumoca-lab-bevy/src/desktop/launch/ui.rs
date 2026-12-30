@@ -1,3 +1,5 @@
+pub(super) mod icons;
+
 use super::{Action, Catalog, Panel, Picker, Screen, lobby, menu::placement};
 use bevy::{picking::hover::Hovered, prelude::*};
 use rumoca_lab::actions::{LAYOUT, TIMELINE};
@@ -42,6 +44,23 @@ pub(super) fn row() -> Node {
         ..default()
     }
 }
+pub(super) fn clickable<'a>(
+    parent: &'a mut ChildSpawnerCommands,
+    action: Action,
+    bg: Color,
+    node: Node,
+) -> EntityCommands<'a> {
+    let mut entity = parent.spawn((Hovered::default(), Tint(bg), BackgroundColor(bg), node));
+    entity.observe(
+        move |ev: On<PointerClick>, mut state: ResMut<Picker>, catalog: Res<Catalog>| {
+            if ev.button == PointerButton::Primary {
+                state.apply(action, &catalog);
+            }
+        },
+    );
+    entity
+}
+
 pub(super) fn button(
     parent: &mut ChildSpawnerCommands,
     name: &str,
@@ -50,35 +69,27 @@ pub(super) fn button(
     fg: Color,
     height: f32,
 ) {
-    parent
-        .spawn((
-            Hovered::default(),
-            Tint(bg),
-            Node {
-                height: px(height),
-                flex_grow: 1.,
-                flex_basis: px(0),
-                justify_content: JustifyContent::Center,
-                align_items: AlignItems::Center,
-                border: UiRect::all(px(1)),
-                border_radius: BorderRadius::all(px(8)),
-                ..default()
-            },
-            BackgroundColor(bg),
-            BorderColor::all(if bg == MINT || bg == SELECT {
-                MINT
-            } else {
-                EDGE
-            }),
-        ))
-        .observe(
-            move |ev: On<PointerClick>, mut state: ResMut<Picker>, catalog: Res<Catalog>| {
-                if ev.button == PointerButton::Primary {
-                    state.apply(action, &catalog);
-                }
-            },
-        )
-        .with_child(label(name, if height > 39. { 16. } else { 14. }, fg));
+    clickable(
+        parent,
+        action,
+        bg,
+        Node {
+            height: px(height),
+            flex_grow: 1.,
+            flex_basis: px(0),
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Center,
+            border: UiRect::all(px(1)),
+            border_radius: BorderRadius::all(px(8)),
+            ..default()
+        },
+    )
+    .insert(BorderColor::all(if bg == MINT || bg == SELECT {
+        MINT
+    } else {
+        EDGE
+    }))
+    .with_child(label(name, if height > 39. { 16. } else { 14. }, fg));
 }
 pub(super) fn full(
     p: &mut ChildSpawnerCommands,
@@ -329,6 +340,8 @@ pub fn refresh(
     c: Res<Catalog>,
     browser: Res<lobby::Browser>,
     server: Res<AssetServer>,
+    mut icons: Local<icons::TabIcons>,
+    mut images: ResMut<Assets<Image>>,
     runtime: Res<super::live::Runtime>,
     mut previous: Local<Option<(bool, Viewport)>>,
     mut scale: ResMut<UiScale>,
@@ -403,7 +416,15 @@ pub fn refresh(
         ))
         .with_children(|root| {
             if run {
-                super::overlay::render(root, &s, &c, &runtime, viewport, &server);
+                super::overlay::render(
+                    root,
+                    &s,
+                    &c,
+                    &runtime,
+                    viewport,
+                    &server,
+                    (&mut icons, &mut images),
+                );
                 s.trial_overlay(root, &c);
                 return;
             }

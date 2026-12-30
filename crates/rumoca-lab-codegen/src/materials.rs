@@ -39,19 +39,25 @@ const SEA_ABI: &[&str] = &[
 ];
 
 const VIEW_ABI: &[&str] = &[
+    "Rumoca.Rendering.ViewSample.PrimaryRay",
+    "Rumoca.Rendering.ViewSample.ViewportPixel",
+    "Rumoca.Rendering.ViewSample.ProjectedDepth",
     "Rumoca.Rendering.ViewSample.ScreenPoint",
     "Rumoca.Rendering.ViewSample.DepthRange",
     "Rumoca.Rendering.ViewSample.LayerColor",
     "Rumoca.Rendering.ViewSample.LinearColor",
-    "Rumoca.Rendering.ViewSample.WindowLight",
-    "Rumoca.Rendering.ViewSample.SurfaceLight",
+    "Rumoca.Rendering.ViewSample.RayCamera",
+    "Rumoca.Rendering.ViewSample.RayContact",
+    "Rumoca.Rendering.ViewSample.RayAdvance",
+    "Rumoca.Rendering.ViewSample.RayLight",
     "Rumoca.Rendering.ViewSample.RayLayer",
     "Rumoca.Rendering.ViewSample.RayScene",
-    "Rumoca.Rendering.SurfaceDetail.Reflection",
 ];
 
 const ABI: &[&str] = &[
-    "Rumoca.Rendering.SurfaceDetail.SurfacePath",
+    "Rumoca.Rendering.RasterMaterial.LocalSurface",
+    "Rumoca.Rendering.SurfaceDetail.ReflectionRay",
+    "Rumoca.Rendering.SurfaceDetail.AirframeFootprint",
     "Rumoca.Rendering.SurfaceDetail.SurfaceEmission",
     "Rumoca.Rendering.SurfaceDetail.TextureNoise",
     "Rumoca.Rendering.SurfaceDetail.TextureCloud",
@@ -83,34 +89,16 @@ const ABI: &[&str] = &[
     "Rumoca.Rendering.WaterFacets",
     "Rumoca.Rendering.WaterRay",
     "Rumoca.Rendering.WaterPixel",
-    "Rumoca.Rendering.PlanetRay",
-    "Rumoca.Atmosphere.Earth.PlanetAir",
-    "Rumoca.Rendering.PlanetPixel",
     "Rumoca.Rendering.RasterMaterial.RasterBeam",
     "Rumoca.Rendering.RasterMaterial.PrintRegion",
     "Rumoca.Rendering.EarthSky",
-    "Rumoca.Rendering.CloudSegment",
-    "Rumoca.Rendering.CloudProbe",
     "Rumoca.Rendering.CloudTransmission",
-    "Rumoca.Rendering.CloudShaft",
     "Rumoca.Rendering.CloudErosion",
-    "Rumoca.Rendering.Volume.Interval",
-    "Rumoca.Rendering.Volume.Field",
-    "Rumoca.Rendering.Volume.Eddy",
-    "Rumoca.Rendering.Volume.LocalSample",
-    "Rumoca.Rendering.Volume.Accumulate",
-    "Rumoca.Rendering.BurnerSample",
     "Rumoca.Rendering.FlightMaterial.HeatRegion",
     "Rumoca.Rendering.SolarLens.Flare",
-    "Rumoca.Rendering.ExhaustSample",
-    "Rumoca.Rendering.CondensationSample",
-    "Rumoca.Rendering.ImpactSample",
     "Rumoca.Rendering.ParticleVertex",
     "Rumoca.Rendering.ParticleCoverage",
-    "Rumoca.Rendering.CloudCoordinate",
     "Rumoca.Rendering.CloudInterval",
-    "Rumoca.Rendering.CloudSpectrum",
-    "Rumoca.Rendering.CloudDensity",
     "Rumoca.Rendering.AirfieldLamp.AirfieldVertex",
     "Rumoca.Rendering.AirfieldLamp.AirfieldFragment",
     "Rumoca.Rendering.WaterView.WaterHorizon",
@@ -274,6 +262,43 @@ pub(crate) fn program(
             .clone();
     }
     Ok(())
+}
+
+/// Call the same checked program with a constant selector for each common
+/// case. Inlining can then discard unused material laws before the GPU
+/// evaluates both arms of a select. Other values keep their original semantics.
+pub(crate) fn specialize(
+    plan: &Value,
+    name: &str,
+    inputs: &str,
+    outputs: &str,
+    wgsl: bool,
+    selector: &str,
+    cases: std::ops::Range<i64>,
+) -> Result<String> {
+    let fields: Vec<_> = outputs.split_whitespace().collect();
+    ensure!(fields.len() <= 4, "{name} must return a color vector");
+    let branch = format!("{name}Kernel");
+    let mut source = emit(plan, &branch, inputs, outputs, wgsl)?;
+    let index = inputs
+        .split_whitespace()
+        .position(|input| input == selector)
+        .with_context(|| format!("{name} has no input {selector}"))?;
+    let mut args = slots(plan, inputs)?;
+    source.push('\n');
+    signature(&mut source, name, &fields, &args, wgsl)?;
+    let original = args[index].clone();
+    for key in cases {
+        args[index] = format!("{key}.0");
+        let call = args.join(", ");
+        writeln!(
+            source,
+            "  if ({original} == {key}.0) {{ return {branch}({call}); }}"
+        )?;
+    }
+    args[index] = original;
+    write!(source, "  return {branch}({});\n}}", args.join(", "))?;
+    Ok(source)
 }
 
 pub(crate) fn emit(
@@ -524,9 +549,14 @@ fn shader_group(class: &str) -> Option<&'static str> {
         "Rumoca.Rendering.RayCaustics" => Some("RayCaustics"),
         "Rumoca.Rendering.RayMaterial" => Some("RayMaterial"),
         "Rumoca.Rendering.RasterMaterial" if model == "RasterBeam" => None,
+        "Rumoca.Rendering.RasterMaterial" if model == "LocalSurface" => Some("LocalSurface"),
         "Rumoca.Rendering.RasterMaterial" if model == "PrintRegion" => Some("PrintRegion"),
         "Rumoca.Rendering.RasterMaterial" => Some("RasterMaterial"),
-        "Rumoca.Rendering.ViewSample" if matches!(model, "RayLayer" | "RayScene") => Some("Ray"),
+        "Rumoca.Rendering.ViewSample" => match model {
+            "RayLayer" | "RayScene" => Some("Ray"),
+            "RayCamera" | "RayContact" | "RayAdvance" | "RayLight" => Some("LocalRay"),
+            _ => None,
+        },
         "Rumoca.Rendering" if model == "ReflectedSurface" => Some("ReflectedSurface"),
         _ => None,
     }
@@ -607,7 +637,6 @@ pub(crate) fn render(
         include_str!("../targets/material/WaterBindings.jinja"),
     )?;
     let mut gpu = BTreeMap::<_, String>::new();
-    let mut ocean = BTreeMap::new();
     for (class, web) in material_classes() {
         let model = rumoca_core::top_level_last_segment(class);
         let (plan, inputs, outputs_list) = crate::models::material(session, class, path)?;
@@ -624,15 +653,6 @@ pub(crate) fn render(
             None => &mut wgsl,
         };
         writeln!(target, "{}", emit(&plan, &name, &inputs, fields, true)?)?;
-        if outputs.includes(Host::Web)
-            && class.starts_with("Rumoca.Rendering.OceanCloud.")
-            && matches!(
-                model,
-                "CloudInterval" | "CloudSample" | "CloudOctaves" | "VaporLookup"
-            )
-        {
-            ocean.insert(model, emit(&plan, &name, &inputs, fields, false)?);
-        }
         if !web || !outputs.includes(Host::Web) {
             continue;
         }
@@ -646,7 +666,6 @@ pub(crate) fn render(
             function,
         )?;
     }
-    stages.add_global("ocean", ocean);
     stages.add_global("gpu", gpu);
     wgsl.push_str(&binding(&stages, outputs, "SurfaceBindings.wgsl")?);
     outputs.write(&format!("{SHADERS_DIR}/earth.wgsl"), &wgsl)?;
@@ -691,6 +710,32 @@ pub(crate) fn render(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn specializations_preserve_port_order_and_fall_back_for_other_values() -> Result<()> {
+        let plan = json!({
+            "bindings":{"kind":"p0","strength":"p7","red":"y1"},
+            "steps":[{"y1":"p0 * p7"}]
+        });
+        for wgsl in [false, true] {
+            let source = specialize(
+                &plan,
+                "sampleCell",
+                "strength kind",
+                "red",
+                wgsl,
+                "kind",
+                0..2,
+            )?;
+            assert!(source.contains("if (p0 == 1.0) { return sampleCellKernel(p7, 1.0); }"));
+            assert!(source.ends_with("return sampleCellKernel(p7, p0);\n}"));
+            assert_eq!(source.matches("p0 * p7").count(), 1);
+            assert!(
+                specialize(&plan, "cell", "strength kind", "red", wgsl, "class", 0..2).is_err()
+            );
+        }
+        Ok(())
+    }
 
     #[test]
     fn nested_ports_reuse_values_without_changing_evaluation_order() -> Result<()> {

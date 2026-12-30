@@ -38,13 +38,12 @@ pub mod paths;
 pub mod placement {
     pub use crate::deck::instruments::{
         CameraAccess::Input as CameraAccess, CameraMenu::Input as CameraMenu,
-        LaunchChoice::Input as LaunchChoice, SCENARIO, SPAWN, TagRule::Input as TagRule,
-        VariantChoice::Input as VariantChoice,
+        LaunchChoice::Input as LaunchChoice, LaunchTarget::Input as LaunchTarget, SCENARIO, SPAWN,
+        TagRule::Input as TagRule, VariantChoice::Input as VariantChoice,
     };
 }
 pub use outputs::{OutputQuery, Outputs, Sample};
 pub mod instruments;
-#[cfg(any(feature = "scene", not(target_arch = "wasm32")))]
 mod projection;
 pub mod scenery;
 mod shortcuts;
@@ -112,11 +111,13 @@ struct Control {
     alternate: Key,
     negative_alternate: Key,
     latch: Key,
+    latch_label: &'static str,
     pad_latch: Key,
     positive_left: bool,
     endpoints: [&'static str; 2],
     requires_input: &'static str,
     inhibited_by: &'static str,
+    confirmed_by: &'static str,
     display_unit: &'static str,
     gain: f64,
     limit: f64,
@@ -148,16 +149,15 @@ impl Control {
         };
         let direction = (direction + axis).clamp(-1., 1.);
         let tap = self.key.tapped(keys) || self.alternate.tapped(keys);
-        if self.latch.tapped(keys) || self.pad_latch.tapped(keys) {
-            self.latched = !self.latched;
-        } else if self.parked && matches!(self.gesture, Gesture::Hold) && tap {
-            // A press takes over a parked hold until the button is released.
-            self.latched = false;
-        }
         self.value = match self.gesture {
-            Gesture::Toggle if tap => 1. - self.value,
-            Gesture::Count if tap => self.value + 1.,
-            Gesture::Hold => f64::from(self.latched || positive),
+            Gesture::Toggle | Gesture::Count if tap => self.press(false),
+            Gesture::Hold => {
+                let latch_tap = self.latch.tapped(keys) || self.pad_latch.tapped(keys);
+                if tap || latch_tap {
+                    self.latched = self.press(latch_tap) > 0.;
+                }
+                f64::from(self.latched || positive)
+            }
             Gesture::Ramp => (self.value + direction * self.gain * dt).clamp(0., self.limit),
             Gesture::Lever => {
                 (self.value + direction * self.gain * dt).clamp(-self.limit, self.limit)
@@ -286,6 +286,17 @@ impl Panel {
             {
                 return Err(format!("Unknown dependency {reference} in {}", c.id));
             }
+            if !c.confirmed_by.is_empty()
+                && !self
+                    .readouts
+                    .iter()
+                    .any(|r| r.output_name == c.confirmed_by)
+            {
+                return Err(format!(
+                    "Unknown confirmation {} in {}",
+                    c.confirmed_by, c.id
+                ));
+            }
             if matches!(c.gesture, Gesture::Select)
                 && (c.options.is_empty()
                     || c.neutral.fract() != 0.
@@ -346,8 +357,10 @@ impl Panel {
             };
             let value = initial[index];
             match control.gesture {
-                Gesture::Toggle if !control.parked => control.neutral = f64::from(value > 0.5),
-                Gesture::Toggle | Gesture::Hold => control.parked = value > 0.5,
+                Gesture::Toggle if !control.parked => control.neutral = control.switch_start(value),
+                Gesture::Toggle | Gesture::Hold => {
+                    control.parked = control.switch_start(value) > 0.
+                }
                 Gesture::Ramp => control.neutral = value.clamp(0., control.limit),
                 _ => return Err("Unsupported initial control gesture"),
             }
@@ -422,7 +435,9 @@ impl Panel {
             if c.value == 0. || (c.requires_input.is_empty() && c.inhibited_by.is_empty()) {
                 continue;
             }
-            let command = self.gate(c.value, c.requires_input, c.inhibited_by).command;
+            let command = self
+                .gate(c.value, c.requires_input, c.inhibited_by, None, &[])
+                .command;
             if command != c.value {
                 self.controls[i].value = command;
                 changed = true;
@@ -649,6 +664,37 @@ mod tests {
         let mut panel = Panel::for_entity("F16").unwrap();
         panel.reset();
         panel
+    }
+
+    #[test]
+    fn flight_switches_replay_the_browser_cockpit_commands() {
+        type Signals = std::collections::BTreeMap<String, f64>;
+        #[derive(serde::Deserialize)]
+        struct Event(String, Signals, #[serde(default)] Signals);
+        let mut panel = profile();
+        let events: Vec<Event> = serde_json::from_str(include_str!(
+            "../../../packages/lab/test/flight-commands.json"
+        ))
+        .unwrap();
+        let readouts = panel.readouts;
+        let slot = |name: &str| readouts.iter().position(|r| r.output_name == name).unwrap();
+        for Event(key, expected, sample) in events {
+            let mut readings = vec![0.; readouts.len()];
+            for (name, value) in sample {
+                readings[slot(&name)] = value;
+            }
+            panel.feedback(&mut readings);
+            panel.update(&QuickTap(&[&key]), 0.02);
+            panel.feedback(&mut readings);
+            let commands = panel.inputs().into_iter().collect::<Signals>();
+            for (name, value) in expected {
+                let actual = commands
+                    .get(&name)
+                    .copied()
+                    .unwrap_or_else(|| readings[slot(&name)]);
+                assert_eq!(actual, value, "{key} expected {name}");
+            }
+        }
     }
 
     #[test]

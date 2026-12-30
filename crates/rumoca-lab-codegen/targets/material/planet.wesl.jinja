@@ -43,17 +43,13 @@ struct PlanetCamera {
 @group(1) @binding(2) var earth_sampler: sampler;
 @group(1) @binding(3) var clouds: texture_2d<f32>;
 {% endif %}
-{{ materials }}
 {{ kernels }}
 
-fn point_at(ray: evViewRayResult, distance: f32) -> vec3f {
-    return evPosition(camera.eye.x,camera.eye.y,camera.eye.z,ray.rayX,ray.rayY,ray.rayZ,distance).xyz;
+fn probe_at(ray: evColumnResult, a: f32, b: f32, i: f32, count: f32, focus: f32) -> evProbeResult {
+    return evProbe(camera.eye.x,camera.eye.y,camera.eye.z,ray.rayX,ray.rayY,ray.rayZ,ray.eyeAlong,a,b,i,count,focus,
+        camera.shell.x,camera.sun.w,camera.cloud.x,camera.cloud.y,camera.sun.x,camera.sun.y,camera.sun.z);
 }
 
-fn locate(p: vec3f) -> evLocationResult {
-    return evLocation(p.x,p.y,p.z,camera.shell.x,camera.sun.w,camera.cloud.x,camera.cloud.y,
-        camera.sun.x,camera.sun.y,camera.sun.z);
-}
 {% if volume %}
 fn vapor_noise(x: f32, y: f32, z: f32) -> f32 {
     let size = vec3f(textureDimensions(vapor));
@@ -62,18 +58,20 @@ fn vapor_noise(x: f32, y: f32, z: f32) -> f32 {
 }
 {% endif %}
 
-fn air_at(point: vec3f, p: evLocationResult, ray: evViewRayResult, length_m: f32, cloud: bool) -> earthPlanetAirResult {
-    var cover = 0.0;
-    var detail = 0.0;
-    var moisture = 0.0;
+fn sample_cell(p: evProbeResult, ray: evColumnResult, cloud: bool, light: vec3f, through: vec3f) -> evColumnStepResult {
+    var cover = 0.;
+    var scale = camera.cloud.w;
+    var detail = 0.;
+    var moisture = 0.;
     if cloud {
 {% if volume %}
         let size = vec2f(textureDimensions(clouds));
         let site = evCloudProfile(p.u,p.v,size.x,size.y,camera.origin.w,p.fraction,
-            point.x,point.y,point.z,camera.eye.x,camera.eye.y,camera.eye.z,
+            p.x,p.y,p.z,camera.eye.x,camera.eye.y,camera.eye.z,
             camera.origin.x,camera.origin.y,camera.origin.z,camera.east.x,camera.east.y,camera.east.z,
             camera.north.x,camera.north.y,camera.north.z,camera.sun.w,camera.weather.z,camera.weather.x,camera.weather.y);
-        cover = textureSampleLevel(clouds,earth_sampler,vec2f(site.mapU,site.mapV),0.).r * site.coverageScale;
+        cover = textureSampleLevel(clouds,earth_sampler,vec2f(site.mapU,site.mapV),0.).r;
+        scale = site.coverageScale;
         detail = site.weight;
         if detail > 0.0 {
             moisture = evMoisture(vapor_noise(site.coarseX,site.coarseY,site.coarseZ),
@@ -81,57 +79,45 @@ fn air_at(point: vec3f, p: evLocationResult, ray: evViewRayResult, length_m: f32
                 site.midWeight,site.fineWeight,camera.east.w).x;
         }
 {% else %}
-        cover = textureSampleLevel(clouds,earth_sampler,vec2f(p.u,p.v),0.0).r * camera.cloud.w;
+        cover = textureSampleLevel(clouds,earth_sampler,vec2f(p.u,p.v),0.).r;
 {% endif %}
     }
-    return earthPlanetAir(p.heightM,length_m,camera.sun.w,p.incidence,ray.scatter,
-        p.fraction,moisture,camera.cloud.z,cover,detail,p.depthM);
-}
-
-struct Column { light: vec3f, through: vec3f }
-fn integrate(ray: evViewRayResult, a: f32, b: f32, count: f32, concentrate: f32, cloud: bool, incoming: Column) -> Column {
-    if b <= a { return incoming; }
-    var column = incoming;
-    for (var i = 0u; i < u32(count); i++) {
-        let tap = evInterval(a,b,f32(i),camera.sun.w,count,ray.eyeAlong,concentrate);
-        let point = point_at(ray,tap.x);
-        let cell = air_at(point,locate(point),ray,tap.y,cloud);
-        let t = evTransport(column.light.r,column.light.g,column.light.b,
-            column.through.r,column.through.g,column.through.b,
-            cell.lightRed,cell.lightGreen,cell.lightBlue,cell.throughRed,cell.throughGreen,cell.throughBlue);
-        column = Column(vec3f(t.red,t.green,t.blue),vec3f(t.throughRed,t.throughGreen,t.throughBlue));
-{% if volume %}
-        if t.opaque > 0.0 { break; }
-{% endif %}
-    }
-    return column;
+    return evColumnStep(p.heightM,p.lengthM,camera.sun.w,p.incidence,ray.scatter,p.fraction,
+        moisture,camera.cloud.z,cover,scale,detail,p.depthM,light.r,light.g,light.b,through.r,through.g,through.b);
 }
 
 @fragment
 fn fragment(in: {{ "Pixel" if volume else "UiVertexOutput" }}) -> @location(0) vec4f {
-    let ray = evViewRay(in.uv.x,in.uv.y,{{ "1.0" if volume else "-1.0" }},camera.eye.x,camera.eye.y,camera.eye.z,
+    let ray = evColumn(in.uv.x,in.uv.y,{{ "1.0" if volume else "-1.0" }},camera.eye.x,camera.eye.y,camera.eye.z,
         camera.direction.x,camera.direction.y,camera.direction.z,camera.right.x,camera.right.y,camera.right.z,
-        camera.up.x,camera.up.y,camera.up.z,camera.sun.x,camera.sun.y,camera.sun.z);
-    let shape = evShellRay(camera.eye.x,camera.eye.y,camera.eye.z,ray.rayX,ray.rayY,ray.rayZ,camera.shell.x);
-    let hit = earthPlanetRay(shape.x,shape.y,shape.z,camera.eye.w,camera.shell.y,camera.shell.z,camera.shell.w);
-    var albedo = vec3f(0.0);
-    var direct = 0.0;
-    if hit.groundDistance >= 0.0 {
-        let point = point_at(ray,hit.groundDistance);
-        let p = locate(point);
-        albedo = textureSampleLevel(ground,earth_sampler,vec2f(p.u,p.v),0.0).rgb;
-        direct = air_at(point,p,ray,0.0,false).groundLight;
+        camera.up.x,camera.up.y,camera.up.z,camera.sun.x,camera.sun.y,camera.sun.z,camera.shell.x,camera.eye.w,
+        camera.shell.y,camera.shell.z,camera.shell.w,camera.cloud.w,{{ "camera.weather.z" if volume else "0." }},camera.sun.w);
+    var albedo = vec3f(0.);
+    var direct = 0.;
+    var light = vec3f(0.);
+    var through = vec3f(1.);
+    if ray.groundDistance >= 0. {
+        let p = probe_at(ray,ray.groundDistance,ray.groundDistance,0.,1.,0.);
+        albedo = textureSampleLevel(ground,earth_sampler,vec2f(p.u,p.v),0.).rgb;
+        direct = sample_cell(p,ray,false,light,through).groundLight;
     }
-    let plan = evShellPlan(hit.cloudStart,hit.cloudEnd,camera.cloud.w,{{ "camera.weather.z" if volume else "0." }},camera.sun.w);
-    var col = Column(vec3f(0.0),vec3f(1.0));
-    if plan.x > 0.0 {
-        col = integrate(ray,hit.atmosphereStart,hit.cloudStart,plan.y,plan.w,false,col);
-        col = integrate(ray,hit.cloudStart,hit.cloudEnd,plan.z,0.,true,col);
-        col = integrate(ray,hit.cloudEnd,hit.atmosphereEnd,plan.y,plan.w,false,col);
-    } else {
-        col = integrate(ray,hit.atmosphereStart,hit.atmosphereEnd,plan.y,plan.w,false,col);
+{# Specialize the three possible intervals so clear cells compile without cloud reads. #}
+{% for j in [0,1,2] %}
+    if ray.bands > {{ j }}.0 {
+        let band = evBand({{ j }}.0,ray.startDistance,ray.finishDistance,ray.cloudStart,ray.cloudEnd,
+            ray.bands,ray.clearCells,ray.cloudCells,ray.concentrate);
+        for (var i = 0u; i < u32(band.cells); i++) {
+            let p = probe_at(ray,band.lower,band.upper,f32(i),band.cells,band.focus);
+            let t = sample_cell(p,ray,band.cloud>0.,light,through);
+            light = vec3f(t.red,t.green,t.blue);
+            through = vec3f(t.throughRed,t.throughGreen,t.throughBlue);
+{% if volume %}
+            if t.opaque > 0. { break; }
+{% endif %}
+        }
     }
-    let rgb = earthPlanetPixel(albedo.r,albedo.g,albedo.b,direct,col.through.r,col.through.g,col.through.b,
-        col.light.r,col.light.g,col.light.b,{{ "shape.w" if volume else "1.0" }});
+{% endfor %}
+    let rgb = evPlanetPixel(albedo.r,albedo.g,albedo.b,direct,through.r,through.g,through.b,
+        light.r,light.g,light.b,{{ "ray.displayExponent" if volume else "1.0" }});
     return vec4f(rgb.rgb,camera.direction.w);
 }

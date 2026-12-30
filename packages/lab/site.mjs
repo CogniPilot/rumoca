@@ -346,7 +346,7 @@ async function catalogSite({speech, sessions, sessionPlayer, planetShaders, acto
     add(path, {source:'sim',text:()=>starterPage({actorStudio, speech, sessions, catalog:true})});
   }
   add(stagedPacks, {source:'sim',text:()=>JSON.stringify(staged.sort())});
-  add('launcher.json', {source:'sim',text:()=>JSON.stringify({catalog:true,sessions:true})});
+  add('launcher.json', {source:'sim',text:()=>JSON.stringify({catalog:true,sessions:true,actorStudio:!!actorStudio})});
   return finishSite(entries, false);
 }
 
@@ -438,7 +438,7 @@ export async function describeSite({ocean, generated, runtime, microduck, actorS
   await libraryRuntime(microduck, libraryMicroduckRollers);
   const staged = await addPacks(entries, add, actorStudio, packs);
   add('launcher.json', {source:'sim', text:()=>JSON.stringify({
-    sessions:!!sessions, emptyDrive:entries.has('runtime/empty/manifest.json'),
+    sessions:!!sessions, actorStudio:!!actorStudio, emptyDrive:entries.has('runtime/empty/manifest.json'),
     purdue:entries.has('runtime/purdue-airport/manifest.json'), indianapolis:hasCities,
   })});
   add(stagedPacks, {source: 'sim', text: () => JSON.stringify(staged.sort())});

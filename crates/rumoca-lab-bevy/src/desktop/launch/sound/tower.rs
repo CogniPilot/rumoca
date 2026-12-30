@@ -92,7 +92,7 @@ impl Tower {
         if self.clips.is_empty() {
             self.clips = BANK
                 .clips()
-                .map(|file| Track::new(world.audio_directory.join(file), false))
+                .map(|file| Track::new(world.audio_directory.join(file), false).priority(true))
                 .collect();
         }
         let receiving = runtime.team.as_ref().is_none_or(|team| {

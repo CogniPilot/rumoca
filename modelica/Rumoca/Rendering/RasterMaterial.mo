@@ -161,27 +161,38 @@ package RasterMaterial "Visible surfaces, illumination and weather at raster sam
     cosine=facing*(1+weight*(0.25*(a+b+c+d)-1));
   end SunExposure;
 
+  model Incidence "Sun angles in the local vertical frame of the surface"
+    input Real upX,upY,upZ,sunX,sunY,sunZ,nx,ny,nz;
+    output Real lightX,lightY,lightZ,sunUp,facing,normalUp;
+  protected
+    ViewSample.PrimaryRay source(x=sunX,y=sunY,z=sunZ,eyeX=0,eyeY=0,eyeZ=0);
+  equation
+    lightX=source.rayX;
+    lightY=source.rayY;
+    lightZ=source.rayZ;
+    sunUp=sunX*upX+sunY*upY+sunZ*upZ;
+    facing=nx*lightX+ny*lightY+nz*lightZ;
+    normalUp=nx*upX+ny*upY+nz*upZ;
+  end Incidence;
+
   model ViewSegment "Viewing direction, waterline clipping and sunlight along a view path"
     input Real x,y,z,eyeX,eyeY,eyeZ,eyeDepth,height,tide,water,clipping;
     input Real upX,upY,upZ,sunX,sunY,sunZ,nx,ny,nz,moon,opacity,cutoff,emission,receiver,texel;
     output Real visible,unlit,shore,depth,path,fill,normalUp,facing,useShadow,shaft;
     output Real lightX,lightY,lightZ,viewX,viewY,viewZ,sunUp;
   protected
-    Real dx,dy,dz,rangeM,solarLength,vertical,submerged,fraction;
-    SurfaceDetail.Ramp dusk(value=sunZ,lower=-0.10,upper=0.08);
+    Real vertical,submerged,fraction;
+    ViewSample.PrimaryRay ray(x=x,y=y,z=z,eyeX=eyeX,eyeY=eyeY,eyeZ=eyeZ);
+    Incidence sun(upX=upX,upY=upY,upZ=upZ,sunX=sunX,sunY=sunY,sunZ=sunZ,nx=nx,ny=ny,nz=nz);
+    SurfaceDetail.Ramp dusk(value=sun.sunUp,lower=-0.10,upper=0.08);
   equation
-    dx=x-eyeX;
-    dy=y-eyeY;
-    dz=z-eyeZ;
-    rangeM=max(1e-15,sqrt(dx*dx+dy*dy+dz*dz));
-    viewX=dx/rangeM;
-    viewY=dy/rangeM;
-    viewZ=dz/rangeM;
-    solarLength=max(1e-15,sqrt(sunX*sunX+sunY*sunY+sunZ*sunZ));
-    lightX=sunX/solarLength;
-    lightY=sunY/solarLength;
-    lightZ=sunZ/solarLength;
-    sunUp=sunX*upX+sunY*upY+sunZ*upZ;
+    viewX=ray.rayX;
+    viewY=ray.rayY;
+    viewZ=ray.rayZ;
+    lightX=sun.lightX;
+    lightY=sun.lightY;
+    lightZ=sun.lightZ;
+    sunUp=sun.sunUp;
     shore=height-tide;
     visible=noEvent(if opacity<cutoff or shore*clipping<0 then 0 else 1);
     unlit=noEvent(if emission<0 then 1 else 0);
@@ -189,13 +200,64 @@ package RasterMaterial "Visible surfaces, illumination and weather at raster sam
     vertical=abs(height-(eyeX*upX+eyeY*upY+eyeZ*upZ));
     submerged=noEvent(if eyeDepth>0 then eyeDepth else depth);
     fraction=noEvent(if min(depth,eyeDepth)>0 then 1 else min(1,max(0,submerged/max(0.0001,vertical))));
-    path=rangeM*fraction;
+    path=ray.rangeM*fraction;
     fill=(0.15+0.85*dusk.fraction)*(1-0.7*(1-moon)*(1-dusk.fraction))*exp(-0.045*eyeDepth);
     shaft=noEvent(if min(eyeDepth,path)>0 then 1 else 0);
-    facing=nx*lightX+ny*lightY+nz*lightZ;
-    normalUp=nx*upX+ny*upY+nz*upZ;
+    facing=sun.facing;
+    normalUp=sun.normalUp;
     useShadow=noEvent(if min(receiver,min(texel,facing))>0 then 1 else 0);
   end ViewSegment;
+
+  model DryFinish "Negative roughness denotes a material with no reflective finish"
+    input Real rough,path;
+    output Real enabled;
+  equation
+    enabled=noEvent(if rough>=0 and path<=0 then 1 else 0);
+  end DryFinish;
+
+  model LocalSurface "Scene-linear surface in a local east, up, south frame"
+    input Real x,y,z,eyeX,eyeY,eyeZ,tide,water,nx,ny,nz,sunX,sunY,sunZ,visibility;
+    input Real r,g,b,opacity,metal,rough,emission,waveTime;
+    input Real separateLighting "A later pass supplies direct and lunar light in air";
+    input Real airOverlay "The depth-aware atmosphere pass covers this surface";
+    input Real opticalRange "Meteorological visibility in metres, or zero without a weather sample";
+    input Real fabricOpacity,fabricHeight,printRed,printGreen,printBlue,printCoverage;
+    output Real red,green,blue,baseR,baseG,baseB,viewX,viewY,viewZ,facing,sunUp;
+    output Real path,fill,haze,reflective;
+  protected
+    Real height,gain;
+    ViewSample.PrimaryRay ray(x=x,y=y,z=z,eyeX=eyeX,eyeY=eyeY,eyeZ=eyeZ);
+    Incidence sun(upX=0,upY=1,upZ=0,sunX=sunX,sunY=sunY,sunZ=sunZ,nx=nx,ny=ny,nz=nz);
+    SurfaceDetail.SurfacePath medium(observer_m=eyeY,visibility_m=opticalRange,
+      eyeHeight=noEvent(if water>0 then eyeY-tide else 1),pointHeight=height,
+      range_m=ray.rangeM,sunUp=sun.sunUp);
+    SurfaceDetail.Reflection coat(metalness=metal,roughness=rough,transparent=1-opacity);
+    DryFinish finish(rough=rough,path=medium.path);
+    Surface material(red=baseR,green=baseG,blue=baseB,normalUp=sun.normalUp,facing=facing,
+      emission=emission,sandWeight=0,shoreElevation=height,waterPath=path,objectDepth=medium.depth,
+      waterLight=fill,lampLight=0,east=x,north=-z,waveTime=waveTime,fabricOpacity=fabricOpacity,
+      fabricHeight=fabricHeight,printRed=printRed,printGreen=printGreen,printBlue=printBlue,
+      printCoverage=printCoverage);
+  equation
+    height=noEvent(if water>0 then y-tide else 1);
+    viewX=ray.rayX;
+    viewY=ray.rayY;
+    viewZ=ray.rayZ;
+    sunUp=sun.sunUp;
+    facing=visibility*sun.facing;
+    path=medium.path;
+    fill=medium.fill;
+    gain=noEvent(if path>0 then fill else if separateLighting>0 then 1
+      else fill+min(1,max(0,emission))*(1-fill));
+    haze=noEvent(if airOverlay>0 or (water<=0 and opticalRange<=0) then 0 else medium.haze);
+    reflective=coat.reflective*finish.enabled;
+    baseR=r*gain;
+    baseG=g*gain;
+    baseB=b*gain;
+    red=material.linearRed;
+    green=material.linearGreen;
+    blue=material.linearBlue;
+  end LocalSurface;
 
   model LampRay "Common direction, distance and incidence for one light falling on a surface"
     input Real x,y,z,originX,originY,originZ,axisX,axisY,axisZ,nx,ny,nz;
@@ -279,11 +341,13 @@ package RasterMaterial "Visible surfaces, illumination and weather at raster sam
   model RasterExposure "Apply colored light, add shafts and choose the dry surface finish"
     input Real r,g,b,gainR,gainG,gainB,shaftR,shaftG,shaftB,rough,path,glowR,glowG,glowB;
     output Real red,green,blue,mode;
+  protected
+    DryFinish finish(rough=rough,path=path);
   equation
     red=r*gainR+shaftR;
     green=g*gainG+shaftG;
     blue=b*gainB+shaftB;
-    mode=noEvent(if rough>=0 and path<=0 then 2 else if max(glowR,max(glowG,glowB))>0 then 1 else 0);
+    mode=noEvent(if finish.enabled>0 then 2 else if max(glowR,max(glowG,glowB))>0 then 1 else 0);
   end RasterExposure;
 
   model RasterLinear "Recover linear illumination before reflecting the sky or adding radiance"

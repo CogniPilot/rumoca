@@ -55,19 +55,22 @@ package WaterView "Ocean mesh placement and shading shared by the native and web
   model WaterReflection "Reflected light direction from the superposed swell, wake and filtered wind waves"
     input Real east,north,clock_s,windE,windN,range_m,deDx,dnDx,deDy,dnDy;
     input Real slopeE,slopeN,wakeE,wakeN,viewE,viewN,viewU,sunE,sunN,sunU;
-    output Real rayE,rayN,rayU,fresnel,cosine,sunUp;
+    output Real rayE,rayN,rayU,fresnel,cosine,sunUp,u,v;
   protected
     Real inverseRay,inverseSun;
     WaterFacets facets(east=east,north=north,clock_s=clock_s,windEast=windE,windNorth=windN,
       range_m=range_m,deDx=deDx,dnDx=dnDx,deDy=deDy,dnDy=dnDy);
     WaterRay ray(eastSlope=slopeE+wakeE+facets.eastSlope,northSlope=slopeN+wakeN+facets.northSlope,
       eyeEast=viewE,eyeNorth=viewN,eyeUp=viewU);
+    OceanDome.DomeAddress address(east=rayE,north=rayN,up=rayU);
   equation
     inverseRay=1/max(.00001,sqrt(ray.east*ray.east+ray.north*ray.north+ray.up*ray.up));
     inverseSun=1/max(.00001,sqrt(sunE*sunE+sunN*sunN+sunU*sunU));
     rayE=ray.east*inverseRay;
     rayN=ray.north*inverseRay;
     rayU=ray.up*inverseRay;
+    u=address.u;
+    v=address.v;
     fresnel=ray.fresnel;
     cosine=(rayE*sunE+rayN*sunN+rayU*sunU)*inverseSun;
     sunUp=sunU*inverseSun;

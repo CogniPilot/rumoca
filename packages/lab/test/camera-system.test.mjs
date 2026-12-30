@@ -16,6 +16,8 @@ import {emptyWorldCameraViews} from '../viewer/scene-camera.mjs';
 import {orbitFallback} from '../viewer/gui-actions.mjs';
 import {bindCameraViews, cameraChoice, cycleCameraOption} from '../viewer/presentation-system.mjs';
 import {addCatalogEntity, addCatalogWorld} from '../viewer/catalog-view.mjs';
+import defender from '../../../modelica/packs/RumPakStd/Entities/Defender110/model.json' with {type:'json'};
+import airport from '../../../modelica/packs/RumPakStd/Worlds/PurdueAirport/model.json' with {type:'json'};
 
 test('catalog mounts distinguish explicit zero angles from missing values', async () => {
   const views = async opts => (await addCatalogEntity(new T.Scene(), null, {},
@@ -45,6 +47,14 @@ test('standalone scene caps physics debt and applies the camera inset only to ou
   const view = onBoard => sceneViewport(801, 600, 1.5, 120, 80, 1, onBoard);
   assert.deepEqual(view(0), {columns:1201, rows:900, aspect:801/600, shift:1, x:-60, y:40});
   assert.equal(view(1).shift, 0);
+});
+
+test('the Defender driver keeps a centered lens while Purdue observers clear the drawer', async () => {
+  const {views}=await addCatalogEntity(new T.Scene(),{...defender,resources:[]},airport,airport.spawnPoints[0]);
+  const bound=bindCameraViews(views,{root:new T.Group(),world:new T.Group()});
+  const shift=id=>sceneViewport(801,600,1.5,120,80,1,+!!bound.get(id).onboard).shift;
+  assert.equal(shift('driver'),0);
+  for(const id of ['follow','overview','tower','balcony'])assert.equal(shift(id),1);
 });
 
 test('catalog water, elevation offsets and compass headings use the same spawn datum', async () => {

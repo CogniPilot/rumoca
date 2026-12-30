@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {fleetWriter, fleetClock, fleetCommand, fleetDeadline} from '../viewer/match-step.mjs';
+import {carriedSlots, fleetWriter, fleetClock, fleetCommand, fleetDeadline} from '../viewer/match-step.mjs';
 import {BreakupEmitter,FleetBatches,FleetComponent,FleetDeparture,FleetNotice,FleetPublication,FleetRate,FleetMount,FleetObservation,FleetPiece,FlightExercise,FlightReport,ImpactSelection,MotorWake,WakeLayout} from '../viewer/generated/flight.mjs';
 
 test('fleet record carries the same kinematics, buttons and mounts as the host', () => {
   const slots={hudHeading:1,hudBank:2,hudPitch:3,heightAboveAirport:4,crashTime:0};
   const write=fleetWriter([{manual:true,slots},{manual:false,slots}], s=>s==='cannon'||s==='flare');
-  const carried=Float64Array.from({length:48},(_,i)=>i+1);
+  const carried=Float64Array.from({length:carriedSlots*8},(_,i)=>i+1);
   const frame={poses:new Float64Array([5,6,7,1]),instruments:[-1,90,.1,-90,345],carried};
   const data=write([frame,{...frame,carried:undefined}]);
   assert.deepEqual([...data.slice(0,13)],[5,6,7,Math.PI/2,-Math.PI/2,.1,345,0,1,0,1,1,0]);
@@ -14,6 +14,7 @@ test('fleet record carries the same kinematics, buttons and mounts as the host',
   assert.equal(data.length,122);
   assert.ok(data.slice(68).every(x=>!x));
   assert.throws(()=>write([{...frame,carried:carried.slice(1)}]),/Incomplete/);
+  assert.throws(()=>write([{...frame,carried:carried.slice(0,8)}]),/Incomplete/);
 });
 
 test('speed changes group ticks without moving the reduced control sample', () => {

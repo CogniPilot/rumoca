@@ -65,7 +65,7 @@ package WindSpill "Spilling whitecaps tracked by the active red channel of the w
 
   model WindArc "Convert a short arc of the crest to the atlas's local metric"
     input Real u,v,windX,windY,nearWidth,curvature;
-    output Real ax,ay,bx,by;
+    output Real ax,ay,bx,by,lod;
   protected
     Real dx,dy;
   equation
@@ -75,6 +75,7 @@ package WindSpill "Spilling whitecaps tracked by the active red channel of the w
     ay=v-dy;
     bx=u+dx;
     by=v+dy;
+    lod=1;
   end WindArc;
 
   model WindTap "Average along the crest to avoid isolated high texels"
@@ -127,8 +128,10 @@ package WindSpill "Spilling whitecaps tracked by the active red channel of the w
   model WindLaunch "Shoulders lose height before width. Spray leaves the downwind side"
     input Real x,y,windX,windY,along,age,u,frame,baseWeight,source,poseX,poseY;
     input Real wind,clock_s,seed,drops;
-    output Real east,north,rise,weight,breadth,normalScale,crestX,crestY,jet,visible;
+    output Real east,north,rise,weight,breadth,normalScale,launchX,launchY,visible;
   protected
+    Real jet;
+    CoastCycle.LipOrigin origin(x=east,y=north,crestX=x+.09*windX,crestY=y+.09*windY,lip=jet,frame=frame);
     Real sizeM,ripple,breakup,pitch,flight,speed,dropWeight,dx;
     SurfaceDetail.Ramp breeze(value=wind,lower=4,upper=13);
     SurfaceDetail.Ramp available(value=source,lower=.05,upper=.22);
@@ -157,8 +160,8 @@ package WindSpill "Spilling whitecaps tracked by the active red channel of the w
     weight=noEvent(if drops>0 then baseWeight*dropWeight else baseWeight);
     visible=noEvent(if drops>0 and weight<.02 then 0 else 1);
     jet=beginLip.fraction*(1-endLip.fraction)*burst.fraction;
-    crestX=x+.09*windX;
-    crestY=y+.09*windY;
+    launchX=origin.launchX;
+    launchY=origin.launchY;
   end WindLaunch;
 
   model WindPoint "Return normals, coverage and foam coordinates on the sampled section"
@@ -178,9 +181,10 @@ package WindSpill "Spilling whitecaps tracked by the active red channel of the w
   end WindPoint;
 
   model WindDrop "Small high flecks above the dense aerated lip"
-    input Real seed,clipW;
-    output Real diameter;
+    input Real seed,clipW,weight,occluded;
+    output Real coverage,diameter;
   equation
+    coverage=(1-occluded)*weight;
     diameter=min(14,max(1,(69-58*seed)/max(.4,clipW)));
   end WindDrop;
 end WindSpill;

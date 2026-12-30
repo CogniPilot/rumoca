@@ -7,7 +7,7 @@ import {generateViews} from '../build-weather-runtime.mjs';
 import {availablePlacements,bookmarkTarget,launchForm,matchAddress,preferredPoint,startAddress,status,worldRank} from '../viewer/launch-catalog.mjs';
 import {cameraAccess, cameraMenu,placementSelection,suggested} from '../viewer/catalog-placements.mjs';
 import {adapterFor,missingServices,systemStatus} from '../viewer/scenario.mjs';
-import {discoverable,displayTags} from '../viewer/gui-launcher.mjs';
+import {discoverable,displayTags,SceneServices} from '../viewer/gui-launcher.mjs';
 import {installedScenario} from '../../model-browser/configure.mjs';
 import fleet from '../viewer/generated/fleet.json' with {type:'json'};
 import hosts from '../viewer/world-hosts.json' with {type:'json'};
@@ -20,6 +20,7 @@ const water={id:'offshore',label:'Open water',positionENU:[30,-15,0]};
 const world={name:'Open Ocean',model,id:'Worlds.Ocean.World',key:'Ocean',kind:'Worlds',
   spawnPoints:[shoreline,water],systems:{[variant]:[]}};
 const boat={tags:['Sailboat','Controllable'],name:'Hobie 16',id:'Entities.Hobie16.Plant',key:'Hobie16',kind:'Entities',variants:[{model:variant}]};
+const actor=modelMetadata(fileURLToPath(new URL('../../../modelica/packs/RumPakStd/Entities/Actor/',import.meta.url)));
 const live={world:model,entity:boat.key,spawn:'offshore',positionEnu:water.positionENU,heading:Math.PI/2,
   links:[],hasControls:true,scene:'model PlacementScene\nend PlacementScene;\n'};
 
@@ -167,8 +168,36 @@ test('unverified adapters stay unavailable and the first least-missing adapter w
   assert.deepEqual(missingServices({systems},item),[]);
 });
 
+test('the character role selects walking camera framing independently of wardrobe assets',()=>{
+  assert.equal(cameraAccess({...actor,preview:{}}).walking,1);
+  assert.equal(cameraAccess({...boat,preview:{wardrobeScene:0}}).walking,0);
+  assert.equal(cameraAccess(undefined).walking,1);
+});
+
+test('the label, launch address and scene agree on editing a character in an installed studio',()=>{
+  const walker={...actor,id:'Entities.Walker.Walker',key:'Walker',kind:'Entities'};
+  const from=new URL('https://example.org/library/');
+  for(const [item,studio,edit] of [[walker,true,1],[walker,false,0],
+    [{...walker,preview:{}},true,0],[{...walker,key:'Actor',tags:boat.tags},true,0]]){
+    const index={placements:[{...live,entity:item.key}]};
+    const area=availablePlacements([item,world],{catalog:true,actorStudio:studio},index).find(w=>w.entry===world);
+    const key=[...area.choices].find(([,choice])=>choice.entity===item)[0];
+    for(const point of [shoreline,water]){
+      const form=launchForm(area,key,point.id,false);
+      assert.equal(form.canBuild,+(point===water));
+      assert.equal(form.createCharacter,edit);
+      const url=startAddress(area,key,point.id,'three',from);
+      assert.equal(url.searchParams.get('edit'),edit?'actor':null);
+    }
+    const scene=SceneServices({catalog:1,hasEntity:1,coreOnly:0,grid:0,sessions:1,editor:+studio,
+      character:cameraAccess(item).walking,wardrobe:+(item.preview.wardrobeScene!=null),
+      cockpit:0,audio:0,tower:0,instruments:0});
+    assert.equal(scene.showEditor,edit);
+  }
+});
+
 test('catalog cameras retain every seat and world observer around optional formation views',()=>{
-  const standard={follow:'follow',onboard:'onboard',overview:'overview',shared:'pair'};
+  const standard={follow:'follow',onboard:{id:'onboard'},overview:'overview',shared:'pair'};
   const area={cameras:[{anchor:'root'},{anchor:'world',id:'tower'},{anchor:'world',id:'balcony'}]};
   const seat={mode:'firstPerson',anchor:'root',frame:'root'};
   const aircraft={cameras:[{...seat,id:'pilot'},{...seat,id:'instructor'}]};
@@ -182,7 +211,6 @@ test('the launch form, camera and match depend on installed components', () => {
   const [area]=catalog();
   assert.equal(launchForm(area,'hobie',water.id,true).showTuning,1);
   assert.equal(launchForm(area,'hobie',shoreline.id,true).canBuild,0);
-  assert.equal(cameraAccess(undefined).walking,1);
   assert.equal(cameraAccess(boat,{mode:'firstPerson',frame:'root',anchor:'root'}).seat,1);
   assert.equal(cameraAccess(boat,{mode:'firstPerson',frame:'link',anchor:'root'}).seat,0);
   assert.equal(cameraAccess(boat,{anchor:'world'}).observer,1);

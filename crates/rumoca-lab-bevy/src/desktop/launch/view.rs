@@ -793,7 +793,7 @@ mod tests {
         }
         let sample = |sampler: &mut Sampler, time, fields: &[f64]| {
             sampler
-                .read_fields(time, [time, 0., 0.], fields, &[0.; CELLS])
+                .read_fields(time, [time, 0., 0.], fields, &[0.; CELLS], false)
                 .unwrap()
         };
         let mut app = App::new();

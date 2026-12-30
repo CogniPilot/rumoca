@@ -174,6 +174,28 @@ impl Item {
         &self.visualization.cables
     }
 
+    fn character(&self) -> bool {
+        self.tags
+            .iter()
+            .any(|tag| tag == super::menu::placement::CHARACTER_TAG)
+    }
+
+    pub(super) fn opens_editor(&self) -> bool {
+        rumoca_lab::placement::LaunchTarget {
+            catalogOnly: 1.,
+            hasEntity: (self.id != "none").into(),
+            direct: 0.,
+            character: self.character().into(),
+            wardrobe: self.preview.wardrobe_scene.is_some().into(),
+            studio: 1.,
+            formation: 0.,
+            seatPrepared: 0.,
+        }
+        .project()
+        .editor
+            > 0.
+    }
+
     pub(super) fn camera_access(
         &self,
         camera: Option<&Camera>,
@@ -181,7 +203,7 @@ impl Item {
         let view = camera.map(|c| &c.view);
         rumoca_lab::placement::CameraAccess {
             hasEntity: (self.id != "none").into(),
-            character: self.preview.wardrobe_scene.is_some().into(),
+            character: self.character().into(),
             firstPerson: view
                 .is_some_and(|v| matches!(v.mode, rumoca_adapter_bevy::CameraMode::FirstPerson))
                 .into(),
@@ -563,6 +585,29 @@ fn launcher_lists_public_worlds_and_only_selectable_entity_packages() {
     }
     assert!(discoverable("Entities", &player, false));
     assert!(!discoverable("Entities", &player, true));
+}
+
+#[test]
+fn walking_camera_uses_the_character_role_independently_of_wardrobe_assets() {
+    let mut actor: Item = serde_json::from_str(include_str!(
+        "../../../../../modelica/packs/RumPakStd/Entities/Actor/model.json"
+    ))
+    .unwrap();
+    actor.id = "Walker".into();
+    assert!(actor.opens_editor());
+    actor.preview.wardrobe_scene = None;
+    assert!(!actor.opens_editor());
+    assert_eq!(actor.camera_access(None).project().walking, 1.);
+    actor.id = "Actor".into();
+    actor.tags = vec!["Controllable".into()];
+    actor.preview.wardrobe_scene = Some(0);
+    assert!(!actor.opens_editor());
+    assert_eq!(actor.camera_access(None).project().walking, 0.);
+    let free = Item {
+        id: "none".into(),
+        ..Item::default()
+    };
+    assert_eq!(free.camera_access(None).project().walking, 1.);
 }
 
 #[test]

@@ -169,7 +169,8 @@ impl Sampler {
         }
         let stamp = fields.first().copied().flatten().unwrap_or(f64::NAN);
         let head = finite(fields.into_iter(), self.fields.len())?;
-        self.history_frame(time, origin, stamp, head, |cells| {
+        let single_bow = self.source.is_some_and(|source| source.single_bow);
+        self.history_frame(time, origin, stamp, head, single_bow, |cells| {
             if cells.is_empty() {
                 *cells = (1..=SIDE)
                     .flat_map(|i| (1..=SIDE).map(move |j| format!("world.boatWater.tile[{i},{j}]")))
@@ -181,19 +182,21 @@ impl Sampler {
     }
 
     /// Workers that already bind the field names publish the same observation
-    /// as contiguous scalars (stamp, tide, swell and optional displacement).
+    /// as contiguous scalars (stamp, tide, swell and optional displacement)
+    /// and supply the wake layout from the fleet declaration.
     pub fn read_fields(
         &mut self,
         time: f64,
         origin: [f64; 3],
         fields: &[f64],
         tile: &[f64],
+        single_bow: bool,
     ) -> Result<Surface, String> {
         if fields.len() != 6 && fields.len() != 6 + WAKE_FLOATS {
             return Err("Incomplete surface observation".into());
         }
         let head = finite(fields.iter().copied().map(Some), fields.len())?;
-        self.history_frame(time, origin, fields[0], head, |_| {
+        self.history_frame(time, origin, fields[0], head, single_bow, |_| {
             finite(tile.iter().copied().map(Some), CELLS)
         })
     }
@@ -204,6 +207,7 @@ impl Sampler {
         origin: [f64; 3],
         stamp: f64,
         mut head: Vec<f32>,
+        single_bow: bool,
         fetch_tile: impl FnOnce(&mut Vec<String>) -> Result<Vec<f32>, String>,
     ) -> Result<Surface, String> {
         if self.grid.as_ref().is_none_or(|grid| grid.time != stamp) {
@@ -221,7 +225,6 @@ impl Sampler {
             });
         }
         let wake = head.split_off(6);
-        let single_bow = self.source.is_some_and(|source| source.single_bow);
         let release = self.history.sample(time, origin, &wake, single_bow)?;
         Ok(Surface {
             tide: head[1],
@@ -308,16 +311,25 @@ mod tests {
 
     #[test]
     fn worker_fields_preserve_grid_interpolation_and_release_history() {
-        let mut named = Sampler::new(Some(Source {
-            field: "sections",
-            heading: "yaw",
-            forward: "u",
-            lateral: "v",
-            single_bow: false,
-        }));
+        for (entity, single_bow) in [
+            ("Hobie16", false),
+            ("PilothouseSloop", true),
+            ("BostonWhaler190", true),
+            ("SeaRaySundancer320", true),
+        ] {
+            compare_worker_releases(entity, single_bow);
+        }
+    }
+
+    fn compare_worker_releases(entity: &str, single_bow: bool) {
+        let panel = crate::Panel::for_entity(entity).unwrap();
+        let mut named = Sampler::new(panel.outputs(true, 0).wake);
         let mut worker = Sampler::default();
         let mut fields = [0.; 6 + WAKE_FLOATS];
-        fields[1..9].copy_from_slice(&[0.1, 0.2, 0.3, 0.4, 0.5, 1., 4., 0.2]);
+        fields[1..9].copy_from_slice(&[0.1, 0.2, 0.3, 0.4, 0.5, 1., 6., 0.2]);
+        for (stations, offset) in fields[9..].chunks_exact_mut(42).zip([0.65, -0.65]) {
+            stations[36..].copy_from_slice(&[4., offset, 0.12, 0.04, 4.5, 0.49]);
+        }
         for (time, stamp) in [(0., 0.), (0.2, 0.2), (0.3, 0.2), (0.4, 0.4)] {
             let origin = [time * 4., -2., 0.];
             fields[0] = stamp;
@@ -331,9 +343,16 @@ mod tests {
                 .unwrap()
                 .unwrap();
             let fresh: &[f64] = if time == stamp { &tile } else { &[] };
-            let viewport = worker.read_fields(time, origin, &fields, fresh).unwrap();
-            assert!(viewport.release.is_some());
-            assert_eq!(viewport.packed(), simulation.packed());
+            let viewport = worker
+                .read_fields(time, origin, &fields, fresh, single_bow)
+                .unwrap();
+            let wake = viewport.release.as_ref().unwrap();
+            assert_eq!(wake.bow[0][1], if single_bow { 0. } else { 0.65 });
+            assert_eq!(
+                wake.jets.iter().filter(|jet| jet[5] > 0.).count(),
+                if single_bow { 2 } else { 4 }
+            );
+            assert_eq!(viewport.packed(), simulation.packed(), "{entity} at {time}");
         }
     }
 

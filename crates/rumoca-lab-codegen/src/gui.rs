@@ -274,6 +274,14 @@ fn instrument_panels(
 }
 
 // Native and web controls bind these models by the same declared port names.
+pub(crate) const COMMANDS: &[&str] = &[
+    "SwitchStart",
+    "ControlPress",
+    "ControlGate",
+    "CommandCheck",
+    "CommandWarning",
+];
+
 pub(crate) const TIMING: &[&str] = &[
     "TimingWindow",
     "TimingCursor",
@@ -291,6 +299,7 @@ pub(crate) const PLACEMENT: &[&str] = &[
     "TagRule",
     "VariantChoice",
     "LaunchChoice",
+    "LaunchTarget",
     "CameraAccess",
     "CameraMenu",
 ];
@@ -567,6 +576,10 @@ fn flight_controls(
         "export const pilotReadouts = Object.freeze({});\n",
         panel["readouts"]
     ));
+    out.push_str(&format!(
+        "export const pilotLimits = Object.freeze({});\n",
+        panel["limits"]
+    ));
     load(session, &root.join("modelica/Rumoca/GUI/Instruments.mo"))?;
     let models = [
         "PanelAddress",
@@ -597,7 +610,6 @@ fn launcher_controls(root: &Path, session: &mut Session, source: &mut String) ->
         .copied()
         .chain([
             "LaunchForm",
-            "LaunchTarget",
             "HostAccess",
             "HostSupply",
             "HostChoice",
@@ -677,7 +689,6 @@ fn render(root: &Path, session: &mut Session, panel: &Projection) -> Result<Stri
             "ControlFace",
             "EffectsLevel",
             "SceneSurface",
-            "ControlGate",
             "AxisCommand",
             "StickDemand",
             "ReadoutScale",
@@ -699,6 +710,7 @@ fn render(root: &Path, session: &mut Session, panel: &Projection) -> Result<Stri
         ];
         let models = controls
             .into_iter()
+            .chain(COMMANDS.iter().copied())
             .map(|name| ("Rumoca.GUI.Session", name))
             .chain(OCEAN_CONTROLS.iter().map(|&name| ("RumPakStd.GUI", name)))
             .chain([

@@ -289,8 +289,8 @@ package Instruments "Continuous flight display projections in logical pixels"
   end FlightReadout;
 
   model FlightSurface "Whole degrees of surface travel on the cockpit status strip"
-    input Real extension, leadingEdge, airBrake, throttle, flapFactor, leverFactor;
-    output Real trailing, leading, brakeAngle, showBrake, power;
+    input Real extension, leadingEdge, airBrake, throttle, flapFactor, leverFactor, mainLoad;
+    output Real trailing, leading, brakeAngle, showBrake, power, wheelsLoaded;
   protected
     constant Real degrees=180/3.141592653589793;
   equation
@@ -298,6 +298,7 @@ package Instruments "Continuous flight display projections in logical pixels"
     leading = noEvent(floor(leadingEdge*degrees + 0.5));
     brakeAngle = noEvent(floor(airBrake*degrees + 0.5));
     showBrake = noEvent(if airBrake > 0.01 then 1 else 0);
+    wheelsLoaded = noEvent(if mainLoad > 0 then 1 else 0);
     power = noEvent(floor(throttle*leverFactor + 0.5));
   end FlightSurface;
 

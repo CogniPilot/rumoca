@@ -82,9 +82,27 @@ impl Biquad {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Bus {
+    Effects,
+    Priority,
+    Speech,
+}
+
+impl Bus {
+    pub fn priority(speech: bool, mode: super::Mode) -> Self {
+        if speech && mode != super::Mode::Loop {
+            Self::Speech
+        } else {
+            Self::Priority
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct Settings {
     pub mode: super::Mode,
+    pub bus: Bus,
     pub bandpass: f64,
     pub cabin_cutoff: f64,
     pub attack: f64,
@@ -94,6 +112,11 @@ impl From<Emitter> for Settings {
     fn from(s: Emitter) -> Self {
         Self {
             mode: s.mode,
+            bus: if s.voice {
+                Bus::priority(true, s.mode)
+            } else {
+                Bus::Effects
+            },
             bandpass: s.bandpass,
             cabin_cutoff: s.cabin_cutoff,
             attack: s.attack,
@@ -103,6 +126,7 @@ impl From<Emitter> for Settings {
 
 pub(super) struct Voice {
     clip: Clip,
+    bus: Bus,
     once: bool,
     event: u32,
     signal: Arc<Signal>,
@@ -131,6 +155,7 @@ impl Voice {
         };
         let [quality, master_time] = super::cues::envelope();
         Self {
+            bus: source.bus,
             filter: Biquad::new(source.bandpass as f32, rate as f32, false, quality),
             cabin_filter: Biquad::new(source.cabin_cutoff as f32, rate as f32, true, quality),
             cabin: 0.,
@@ -153,7 +178,7 @@ impl Voice {
     }
 
     // Only read controls at a buffer boundary. The callback never locks or allocates.
-    pub fn begin(&mut self) {
+    fn begin(&mut self) -> bool {
         let event = self.signal.event.load(Ordering::Acquire);
         let read = |value: &AtomicU32| f32::from_bits(value.load(Ordering::Relaxed));
         let volume = read(&self.signal.gain);
@@ -162,7 +187,8 @@ impl Voice {
         self.targets = [volume * left, volume * right];
         self.target_step = self.ratio * read(&self.signal.speed);
         self.cabin_target = read(&self.signal.cabin);
-        if self.event != event {
+        let restart = self.event != event;
+        if restart {
             if self.once {
                 let rate = self.clip.rate as f64;
                 self.cursor = (f64::from(read(&self.signal.offset)) * rate).round();
@@ -176,15 +202,22 @@ impl Voice {
             }
             self.event = event;
         }
+        if self.bus == Bus::Speech && volume <= 0. {
+            self.cursor = self.end;
+            self.levels = [0.; 2];
+        }
         if self.once && self.cursor >= self.end && self.event != 0 && self.signal.pending() {
             self.signal.finished.store(self.event, Ordering::Release);
         }
-        self.signal
-            .audible
-            .store(volume > 0. && self.cursor < self.end, Ordering::Release);
+        if self.bus != Bus::Speech {
+            self.signal
+                .audible
+                .store(volume > 0. && self.cursor < self.end, Ordering::Release);
+        }
         if self.step == 0. {
             self.step = self.target_step;
         }
+        restart
     }
 
     fn sample(&mut self) -> f32 {
@@ -210,7 +243,7 @@ impl Voice {
         value * self.envelope
     }
 
-    pub fn mix(&mut self, stereo: &mut [f32; 2]) {
+    fn mix(&mut self, stereo: &mut [f32; 2]) {
         if self.cursor >= self.end {
             return;
         }
@@ -224,6 +257,98 @@ impl Voice {
         for (i, channel) in stereo.iter_mut().enumerate() {
             self.levels[i] += self.slew * (self.targets[i] - self.levels[i]);
             *channel += x * self.levels[i];
+        }
+    }
+}
+
+/// One speaker for the entire session. Waiting recordings keep their original
+/// cursor and are cancelled if their observation or radio channel goes quiet.
+pub(super) struct Mixer {
+    effects: Vec<Voice>,
+    priority: Vec<Voice>,
+    speech: Vec<Voice>,
+    speaker: Option<usize>,
+    remaining: u32,
+    gap: u32,
+    gain: f32,
+    duck: [(f32, f32); 2],
+    priority_playing: bool,
+}
+
+impl Mixer {
+    pub fn new(voices: Vec<Voice>, rate: u32) -> Self {
+        let (effects, other): (Vec<_>, Vec<_>) =
+            voices.into_iter().partition(|v| v.bus == Bus::Effects);
+        let (priority, speech) = other.into_iter().partition(|v| v.bus == Bus::Priority);
+        let curves = [false, true].map(super::cues::priority);
+        Self {
+            effects,
+            priority,
+            speech,
+            speaker: None,
+            remaining: 0,
+            gap: (curves[0][0] * rate as f32).round() as u32,
+            gain: curves[0][1],
+            duck: curves.map(|[_, gain, time]| (gain, 1. - (-1. / (time * rate as f32)).exp())),
+            priority_playing: false,
+        }
+    }
+
+    pub fn begin(&mut self) {
+        for voice in self.effects.iter_mut().chain(&mut self.priority) {
+            voice.begin();
+        }
+        self.priority_playing = self.priority.iter().any(|v| v.signal.audible());
+        for (index, voice) in self.speech.iter_mut().enumerate() {
+            let restart = voice.begin();
+            if self.speaker == Some(index) && (restart || voice.cursor >= voice.end) {
+                voice.signal.audible.store(false, Ordering::Release);
+                self.speaker = None;
+                self.remaining = self.gap;
+            }
+        }
+        if self.speaker.is_none() && self.remaining == 0 {
+            self.select();
+        }
+    }
+
+    fn select(&mut self) {
+        self.speaker = self.speech.iter().position(|v| v.cursor < v.end);
+        if let Some(index) = self.speaker {
+            let voice = &mut self.speech[index];
+            voice.levels = [0.; 2];
+            voice.signal.audible.store(true, Ordering::Release);
+        }
+    }
+
+    pub fn mix(&mut self, stereo: &mut [f32; 2]) {
+        let mut background = [0.; 2];
+        for voice in &mut self.effects {
+            voice.mix(&mut background);
+        }
+        let ducked = self.priority_playing || self.speaker.is_some();
+        let (target, step) = self.duck[usize::from(ducked)];
+        self.gain += step * (target - self.gain);
+        for (sample, effect) in stereo.iter_mut().zip(background) {
+            *sample += self.gain * effect;
+        }
+        for voice in &mut self.priority {
+            voice.mix(stereo);
+        }
+        if let Some(index) = self.speaker {
+            let voice = &mut self.speech[index];
+            voice.mix(stereo);
+            if voice.cursor >= voice.end {
+                voice.signal.audible.store(false, Ordering::Release);
+                voice.signal.finished.store(voice.event, Ordering::Release);
+                self.speaker = None;
+                self.remaining = self.gap;
+            }
+        } else if self.remaining > 0 {
+            self.remaining -= 1;
+            if self.remaining == 0 {
+                self.select();
+            }
         }
     }
 }

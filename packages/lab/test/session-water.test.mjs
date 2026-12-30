@@ -1,15 +1,138 @@
 import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
 import {test} from 'node:test';
+import {runInNewContext} from 'node:vm';
 import * as T from '../viewer/vendor/three.module.mjs';
 import {packIncidentGrid, packWaterRelease, placedWaterView} from '../viewer/modelica-wave-field.mjs';
 import {earthFrame} from '../viewer/modelica-earth.mjs';
 import {bindPaths} from '../viewer/scene-paths.mjs';
 import {viewMaterials} from '../viewer/material-bindings.mjs';
 import {airfieldLights} from '../viewer/airfield-lights.mjs';
+import {marineSnow,waterParticleLighting} from '../viewer/marine-snow.mjs';
 import {CloudInterval, CloudIntegrateFragmentStage, OceanMapFragmentStage, RiverFragmentStage}
   from '../viewer/generated/earth-materials.mjs';
 import {createOceanCloudMap,writeOceanCloudInputs} from '../viewer/modelica-sky.mjs';
 import {WaterReflectionBudget,waterReflectionTiers} from '../viewer/water-reflection-budget.mjs';
+
+test('particle lighting supplies world-space lamp and aim points and clears missing beams',()=>{
+  const rig=new T.Group(),lamp=new T.SpotLight(0xffffff,1,12,.4);
+  rig.position.set(7,-3,5);
+  lamp.position.set(1,2,3);
+  lamp.target.position.set(2,5,8);
+  rig.add(lamp,lamp.target);
+  const lighting=waterParticleLighting(T),u=lighting.uniforms;
+  lighting.update([null,lamp],.25);
+  assert.deepEqual(u.rightPosition.value.toArray(),[8,-1,8]);
+  assert.deepEqual(u.rightAim.value.toArray(),[9,2,13]);
+  assert.deepEqual(u.rightBeam.value.toArray(),[.4,12]);
+  assert.equal(u.leftBeam.value.y,0);
+  lighting.update([lamp],.1);
+  assert.equal(u.rightBeam.value.y,0);
+  assert.equal(u.leftBeam.value.y,12);
+  assert.equal(u.ambientLight.value,.1);
+});
+
+test('sediment follows the mean current, wraps in the eye volume and reuses probe buffers',()=>{
+  const scene=new T.Scene(),eye=new T.Vector3(0,0,-.025);
+  const snow=marineSnow(T,scene,true,waterParticleLighting(T));
+  const cloud=scene.getObjectByName('Suspended sediment');
+  const positions=cloud.geometry.attributes.position.array;
+  assert.equal(positions.length,1250*3);
+  const samples=[];
+  const probe={
+    set(name,values){
+      if(name==='points')assert.equal(values.length,125*3);
+    },
+    get(name,out){
+      assert.equal(name,'velocity');
+      samples.push(out);
+      for(let i=0;i<out.length;i+=3)out[i]=2;
+    },
+  };
+  const draw=time=>snow.update(time,eye,0,2,probe,[0,0,0,0],[0,0,0]);
+  draw(0);
+  assert.equal(cloud.visible,false);
+  assert.equal(samples.length,0);
+  eye.z=-1;
+  draw(0);
+  assert.equal(cloud.visible,true);
+  assert.equal(samples.length,10);
+  positions[0]=6.49;
+  draw(.2);
+  assert.ok(Math.abs(positions[0]+6.21)<1e-6);
+  assert.equal(samples.length,10);
+  for(let i=0;i<=10;i++){
+    draw(.22+i*.25);
+    assert.equal(samples.length,11+i);
+    assert.equal(samples.at(-1),samples[i%10]);
+  }
+  draw(0);
+  assert.equal(samples.length,31);
+  eye.x=33;
+  draw(.05);
+  assert.equal(samples.length,41);
+  assert.ok(positions.every((x,i)=>Math.abs(x-eye.getComponent(i%3))<=6.5));
+  eye.z=1;
+  draw(.06);
+  eye.z=-1;
+  draw(.07);
+  assert.equal(samples.length,51);
+  assert.equal(cloud.geometry.attributes.position.array,positions);
+  snow.dispose();
+  assert.equal(scene.children.length,0);
+});
+
+test('desktop sediment uses the ambient flow until current measurements are valid',()=>{
+  const scene=new T.Scene(),eye=new T.Vector3(0,0,-1);
+  const snow=marineSnow(T,scene,false,waterParticleLighting(T));
+  const position=scene.getObjectByName('Suspended sediment').geometry.attributes.position;
+  assert.equal(position.count,2500);
+  position.setXYZ(0,0,0,-1);
+  const probe={sample(){assert.fail('invalid current inputs reached the probe');}};
+  for(const time of [0,.125])snow.update(time,eye,0,1,probe,[0,NaN,0,0],[.5,-1]);
+  assert.deepEqual(new T.Vector3().fromBufferAttribute(position,0).toArray(),[.0625,-.125,-1]);
+  snow.dispose();
+});
+
+test('propeller bubbles emit downstream, follow current, fade and reject dry outlets',async()=>{
+  const script=await readFile(new URL('../viewer/propulsion.js',import.meta.url),'utf8');
+  const wake=runInNewContext(script+'\nbubbleWake',{Math:Object.assign(Object.create(Math),{random:()=>.5})});
+  const scene=new T.Scene(),sub=new T.Group(),rotor=new T.Group();
+  sub.add(rotor);
+  sub.userData.rotors=[{center:new T.Vector3(),axis:new T.Vector3(0,0,1),rotor,handed:-1}];
+  const step=wake(T,scene,sub,()=>{},waterParticleLighting(T));
+  const {position,strength}=scene.getObjectByName('Propeller bubbles').geometry.attributes;
+  const alive=()=>strength.array.filter(x=>x>0).length;
+  let probes=0;
+  const draw=(dt,rpm,cavitation=0)=>step(dt,[rpm],[cavitation],[.5,-.25,.1],500,()=>{probes++;return 0;});
+  sub.position.z=-3;
+  draw(.05,1000);
+  assert.equal(alive(),0);
+  draw(.05,1000);
+  assert.equal(alive(),1);
+  assert.equal(probes,0);
+  const first=new T.Vector3().fromBufferAttribute(position,0);
+  assert.ok(first.distanceTo(new T.Vector3(-.03,0,-3.0275))<1e-6);
+  draw(.2,0);
+  assert.ok(new T.Vector3().fromBufferAttribute(position,0).distanceTo(new T.Vector3(.07,-.05,-3.1015))<1e-6);
+  assert.ok(Math.abs(strength.getX(0)-.65)<1e-6);
+  draw(1,0);
+  assert.equal(alive(),0);
+  sub.position.z=.1;
+  draw(.1,1000,1);
+  assert.equal(alive(),0);
+  sub.position.z=-.01;
+  draw(.1,-1000);
+  assert.equal(alive(),0);
+  draw(.1,1000);
+  assert.equal(probes,3);
+  assert.equal(alive(),5);
+  assert.equal(position.count,800);
+  sub.position.z=-3;
+  draw(10,1000,1);
+  assert.equal(alive(),position.count);
+  assert.equal(probes,3);
+});
 
 test('reflection tiers honor the capture preset when a fleet enters or leaves',()=>{
   assert.deepEqual(waterReflectionTiers,[
@@ -150,9 +273,9 @@ test('renderer-independent water survives enabling Three after the first committ
   data[6]=2.5;
   data[1117+7]=.5;
   data[1117+24]=32;
-  materials.setSurface(data);
+  materials.setSurface(data,7.25);
   materials.setWeather({weather:{east:3,north:4},sun:new T.Vector3(1,0,0)});
-  materials.draw(null,7.25,false);
+  materials.draw(null,321,false);
   const frame = materials.waterFrame;
   assert.equal(frame.time,7.25);
   assert.equal(frame.incident.version,1);
@@ -424,6 +547,41 @@ test('a moving adjuster keeps its upper clevis on the cable under parent rotatio
   scope.abort();
   assert.ok(strap.quaternion.equals(rest));
   assert.equal(strap.position.length(),0);
+});
+
+test('an empty player frame retires the sampled sea and every release channel', () => {
+  const scope = new AbortController(), scene = new T.Scene();
+  const materials = viewMaterials(T,scene,.25,scope.signal);
+  const spray = scene.getObjectByName('Bow spray');
+  const packed = new Float32Array(1030+87+240).fill(.5);
+  packed[1] = 2;
+  materials.setSurface(packed,4);
+  const block = packWaterRelease({surface:materials.waterFrame});
+  assert.equal(block[7],4);
+  assert.equal(spray.visible,true);
+  materials.setSurface(new Float32Array());
+  materials.draw(new T.PerspectiveCamera(),90);
+  const frame = materials.waterFrame;
+  assert.equal(frame.time,90);
+  assert.equal(frame.spacing,0);
+  assert.equal(frame.tide,.25);
+  assert.equal(frame.packed,undefined);
+  assert.equal(frame.release,undefined);
+  assert.equal(frame.wake,undefined);
+  assert.equal(frame.incident.version,2);
+  assert.ok(frame.incident.image.data.every(x=>x===0));
+  assert.deepEqual(frame.swell.toArray(),[0,0,0,0]);
+  assert.ok(packWaterRelease({surface:frame},block).every(x=>x===0));
+  assert.equal(spray.visible,false);
+  const {tracks,jets} = spray.material.uniforms;
+  assert.ok(tracks.value.every(x=>x===0) && jets.value.every(x=>x===0));
+  materials.setSurface();
+  assert.equal(frame.incident.version,2);
+  materials.setSurface(packed,0);
+  materials.draw(new T.PerspectiveCamera(),91);
+  assert.equal(materials.waterFrame.time,0);
+  assert.equal(spray.visible,true);
+  scope.abort();
 });
 
 test('only displacement sources reach inspection and releases clear with a change of vessel', () => {

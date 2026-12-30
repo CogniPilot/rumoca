@@ -1,5 +1,5 @@
 //! Project harbor surveys, navigation, contact and island finishes.
-use crate::{materials, models::material, water_ops::survey};
+use crate::{harbor, water_ops::survey};
 use anyhow::{Context, Result, ensure};
 use rumoca_compile::Session;
 use std::fmt::Write;
@@ -68,7 +68,6 @@ const KERNELS: &[(&str, &[&str])] = &[
         &[
             "Colony",
             "Calix",
-            "Polyp",
             "Leaf",
             "FlamePosition",
             "FlameColor",
@@ -80,7 +79,7 @@ const KERNELS: &[(&str, &[&str])] = &[
     ),
     (
         "PierView",
-        &["PierDeck", "PierPiles", "PierCrest", "Fender"],
+        &["PierDeck", "PierHeight", "FenderSite", "Fender"],
     ),
 ];
 
@@ -93,15 +92,11 @@ pub(crate) fn render(
     for &(package, kernels) in KERNELS {
         for &name in kernels {
             let class = format!("Rumoca.Rendering.{package}.Reef{name}");
-            let (plan, inputs, fields) = material(session, &class, path)?;
-            let code = materials::emit(&plan, &format!("reef{name}"), &inputs, &fields, false)?;
-            env.add_global(format!("Reef{name}"), code);
+            harbor::projection(session, path, env, &class, &format!("reef{name}"))?;
         }
     }
-    let template = rumoca_adapter_threejs::ISLAND;
-    let source = env.render_str(template, minijinja::context!())?;
-    writeln!(glsl, "{source}")?;
-    Ok(())
+    harbor::bind(session, path, env)?;
+    rumoca_adapter_threejs::harbor_materials(env, glsl)
 }
 
 pub(crate) fn pier_layout(session: &mut Session, projections: &mut String) -> Result<()> {

@@ -52,23 +52,32 @@ package Placement "Select a world, an entity and a starting point from installed
   end LaunchChoice;
 
   model LaunchForm "Actions for the selected placement"
-    input Real hasEntity, active, passive, wardrobe, catalogOnly, optimize;
+    input Real hasEntity, active, passive, editor, catalogOnly, optimize;
     output Real canBuild, showTuning, showAdvanced, createCharacter, preview;
   equation
     preview = 1-max(active,passive);
     canBuild = hasEntity*(1-preview);
     showTuning = canBuild*optimize;
     showAdvanced = 1-catalogOnly;
-    createCharacter = canBuild*wardrobe;
+    createCharacter = hasEntity*editor;
   end LaunchForm;
 
+  model CharacterEditor "A character needs fitted clothing and the installed studio to edit its appearance"
+    input Real hasEntity, character, wardrobe, studio;
+    output Real available;
+  equation
+    available = hasEntity*character*wardrobe*studio;
+  end CharacterEditor;
+
   model LaunchTarget "Prepared sessions take precedence over a dedicated world host"
-    input Real catalogOnly, hasEntity, direct, wardrobe, formation, seatPrepared;
-    output Real host, editor, match;
+    input Real catalogOnly, hasEntity, direct, character, wardrobe, studio, formation, seatPrepared;
+    output Real host, editor, canMatch;
+  protected
+    CharacterEditor appearance(hasEntity=hasEntity,character=character,wardrobe=wardrobe,studio=studio);
   equation
     host = (1-catalogOnly)*hasEntity*direct;
-    editor = (1-host)*wardrobe;
-    match = formation*seatPrepared;
+    editor = (1-host)*appearance.available;
+    canMatch = formation*seatPrepared;
   end LaunchTarget;
 
   model HostSupply "A catalog can describe an unstaged runtime. Preserve the free camera without a vehicle"
@@ -159,15 +168,17 @@ package Placement "Select a world, an entity and a starting point from installed
   end CameraMenu;
 
   model SceneServices "Expose only components present in the chosen scene"
-    input Real catalog, hasEntity, coreOnly, grid, sessions, editor, wardrobe;
+    input Real catalog, hasEntity, coreOnly, grid, sessions, editor, character, wardrobe;
     input Real cockpit, audio, tower, instruments;
     output Real showGrid, offerSpawn, showEditor, runSession, openExplorer;
     output Real panelLights, receiver, panel;
+  protected
+    CharacterEditor appearance(hasEntity=hasEntity,character=character,wardrobe=wardrobe,studio=editor);
   equation
     openExplorer = 1-catalog;
     showGrid = max(openExplorer,grid);
     offerSpawn = openExplorer*(1-coreOnly);
-    showEditor = hasEntity*editor*wardrobe;
+    showEditor = appearance.available;
     runSession = hasEntity*sessions;
     panelLights = hasEntity*cockpit;
     receiver = audio*tower;

@@ -192,7 +192,7 @@ impl Widget {
             ),
             (Role::Primary, Binding::Start) => button(
                 r,
-                if entity.id == "Actor" {
+                if entity.opens_editor() {
                     self.active
                 } else {
                     name

@@ -1,5 +1,38 @@
 within Rumoca.Rendering;
 package SubmergedLamp "Single scattering along finite viewing rays in turbid water"
+  model Layout "Resource limits shared by capture, shadow atlas and ray integration"
+    constant Integer slots=5 "Independent light and hull slots per draw";
+    constant Integer tileSize=128 "Shadow texels per side of one square projector";
+    constant Integer maxShafts=14 "Maximum samples toward the water surface";
+    constant Integer maxSteps=16 "Maximum samples inside a lamp frustum";
+  end Layout;
+
+  model Capture "Bound the active resources and choose sampling for this camera"
+    input Real lights,hulls,shafts,sun,detail,thumbnail,offscreen,frame,width,height,msaa;
+    output Real lamps,glows,sunSteps,steps,samples,bypass;
+  protected
+    Layout limits;
+    LampSunVisible daylight(steps=shafts,sun=sun);
+  equation
+    lamps=min(limits.slots,max(0,lights));
+    glows=min(limits.slots,max(0,hulls));
+    sunSteps=noEvent(if thumbnail>.5 then 0 else daylight.active*min(limits.maxShafts,shafts));
+    steps=min(limits.maxSteps,noEvent(if detail<1.5 then 6 elseif detail<2.5 then 10 else limits.maxSteps));
+    samples=noEvent(if thumbnail<.5 and offscreen<.5 and detail>2.5 and width*height<=2304000 then msaa else 0);
+    bypass=noEvent(if offscreen>.5 and frame<0 and sunSteps+lamps+glows<=0 then 1 else 0);
+  end Capture;
+
+  model Projector "Match the shadow camera to the optical cone and its penumbra"
+    input Real halfAngle,penumbra,intensity,gain;
+    output Real slope,outerCosine,innerCosine,fieldDegrees,power;
+  equation
+    outerCosine=cos(halfAngle);
+    slope=sin(halfAngle)/outerCosine;
+    innerCosine=cos(halfAngle*(1-penumbra));
+    fieldDegrees=halfAngle*360/3.141592653589793;
+    power=.0045*intensity*gain;
+  end Projector;
+
   model LampRange "Contribution of each light to a point on the surface"
     input Real x,y,originX,originY,beam,glow,under;
     output Real light,fixture;
@@ -90,12 +123,13 @@ package SubmergedLamp "Single scattering along finite viewing rays in turbid wat
 
   model LampSunPath "Jitter the integration interval and stop at the first surface"
     input Real distance_m,rayUp,sea,eyeUp,steps,pixelX,pixelY;
-    output Real ds,jitter;
+    output Real ds,jitter,count;
   protected
     Real span,seed,phase;
   equation
     span=min(20,distance_m);
     ds=(if noEvent(rayUp>.001) then min(span,max(0,sea-eyeUp)/max(.001,rayUp)) else span)/max(1,steps);
+    count=noEvent(if ds>0 then steps else 0);
     seed=.06711*pixelX+.00584*pixelY;
     phase=52.9829*(seed-noEvent(floor(seed)));
     jitter=.5+.48*(phase-noEvent(floor(phase))-.5);
@@ -144,6 +178,28 @@ package SubmergedLamp "Single scattering along finite viewing rays in turbid wat
     east=x-rayE*scale;
     north=y-rayN*scale;
   end LampRefract;
+
+  model LampSunProbe "Trace one view sample back to the surface and the wreck shadow map"
+    input Real x,y,z,dx,dy,dz,ds,jitter,index,sea,rayE,rayN,rayUp;
+    input Real xx,yx,zx,xy,yy,zy,xz,yz,zz,x0,y0,z0;
+    output Real east,north,depth,distance_m,u,v,receiver,inside;
+  protected
+    LampSunSample samplePoint(originX=x,originY=y,originZ=z,dx=dx,dy=dy,dz=dz,ds=ds,jitter=jitter,index=index);
+    LampRefract entry(x=samplePoint.x,y=samplePoint.y,z=samplePoint.z,sea=sea,rayE=rayE,rayN=rayN,rayUp=rayUp);
+    HarborField.BedShadow shadow(
+      x=xx*samplePoint.x+xy*samplePoint.y+xz*samplePoint.z+x0,
+      y=yx*samplePoint.x+yy*samplePoint.y+yz*samplePoint.z+y0,
+      z=zx*samplePoint.x+zy*samplePoint.y+zz*samplePoint.z+z0);
+  equation
+    east=entry.east;
+    north=entry.north;
+    depth=entry.depth;
+    distance_m=samplePoint.distance_m;
+    u=shadow.u;
+    v=shadow.v;
+    receiver=shadow.depth;
+    inside=shadow.inside;
+  end LampSunProbe;
 
   model LampShaft "Surface illumination attenuated by water along both paths"
     input Real distance_m,depth,flux,receiver,blocker;
@@ -272,12 +328,33 @@ package SubmergedLamp "Single scattering along finite viewing rays in turbid wat
     input Real x,y,z,w,slot;
     output Real u,v,depth;
   protected
-    constant Real margin=.5/128;
+    Layout limits;
+    Real margin;
   equation
-    u=(slot+min(1-margin,max(margin,x/w*.5+.5)))/5;
+    margin=.5/limits.tileSize;
+    u=(slot+min(1-margin,max(margin,x/w*.5+.5)))/limits.slots;
     v=min(1-margin,max(margin,y/w*.5+.5));
     depth=z/w*.5+.5;
   end LampAtlas;
+
+  model LampProbe "One angular sample and its address in a symmetric projector's depth atlas"
+    input Real x,y,z,dx,dy,dz,closest,width,lo,hi,index,steps,slot;
+    input Real scaleX,scaleY,scaleZ,translateZ;
+    output Real px,py,pz,distance_m,weight,u,v,receiver;
+  protected
+    LampAbscissa node(closest=closest,width=width,lo=lo,hi=hi,index=index,steps=steps);
+    LampPoint point(originX=x,originY=y,originZ=z,dx=dx,dy=dy,dz=dz,distance_m=node.distance_m);
+    LampAtlas atlas(x=scaleX*px,y=scaleY*py,z=scaleZ*pz+translateZ,w=max(1e-9,-pz),slot=slot);
+  equation
+    px=point.x;
+    py=point.y;
+    pz=point.z;
+    distance_m=node.distance_m;
+    weight=node.weight;
+    u=atlas.u;
+    v=atlas.v;
+    receiver=atlas.depth;
+  end LampProbe;
 
   model LampScatter "Spectral extinction and forward scattering by suspended particles"
     input Real x,y,z,dx,dy,dz,cosOuter,cosInner,range_m,power,receiver,blocker,path,weight,r,g,b;

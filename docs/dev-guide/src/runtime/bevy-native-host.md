@@ -2,6 +2,10 @@
 
 Use `cargo lab-bevy` to open Rumoca Lab with Bevy. If you already have a Bevy application, depend directly on `rumoca-adapter-bevy`. The [LunCo integration plan](lunco-integration.md) illustrates the worker and scheduling boundary. The FMU importer, launcher, scene assets and window live in `rumoca-lab-bevy`.
 
+Start in borderless fullscreen with `cargo lab-bevy --fullscreen`. Press **F11**
+in the launcher or during a session to switch between fullscreen and windowed mode.
+In a session, choose **Settings → Interface** to change the theme and text size.
+
 Modelica defines the equations, entity identities, and model presentation data.
 Bevy schedules the native host's systems and renders the state it receives.
 The browser viewer uses the same model-owned camera, audio, and action metadata

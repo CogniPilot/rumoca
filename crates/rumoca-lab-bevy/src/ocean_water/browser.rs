@@ -26,9 +26,10 @@ impl WaterSampler {
         north: f64,
         fields: &[f64],
         tile: &[f64],
+        single_bow: bool,
     ) -> Result<WaterSample, JsError> {
         self.0
-            .read_fields(time, [east, north, 0.], fields, tile)
+            .read_fields(time, [east, north, 0.], fields, tile, single_bow)
             .map(WaterSample)
             .map_err(|message| JsError::new(&message))
     }
@@ -94,12 +95,14 @@ impl WaterView<'_, '_> {
             }
             *visibility = Visibility::Visible;
             transform.translation = center;
-            let layer = if matches!(kind, Water::Spray) {
+            let mut layer = if matches!(kind, Water::Spray) {
                 next.clone().as_spray()
             } else {
                 next.clone()
             };
-            if self.water_materials.get(&handle.0) != Some(&layer)
+            let current = self.water_materials.get(&handle.0);
+            layer.bind_sky(current.and_then(|material| material.sky.clone()));
+            if current != Some(&layer)
                 && let Some(mut water) = self.water_materials.get_mut(&handle.0)
             {
                 *water = layer;

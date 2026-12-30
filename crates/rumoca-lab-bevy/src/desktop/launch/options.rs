@@ -44,6 +44,9 @@ pub struct Options {
     /// Choose bevy, raster or ray
     #[arg(long, default_value = "bevy")]
     renderer: RenderMode,
+    /// Start in borderless fullscreen. Press F11 to toggle while running.
+    #[arg(long)]
+    pub fullscreen: bool,
     /// Disable engine and impact camera shake and keep the spectator camera steady
     #[arg(long)]
     reduced_motion: bool,
@@ -145,6 +148,15 @@ impl Options {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fullscreen_is_opt_in_and_f11_is_reserved_for_the_window() {
+        let name = "rumoca-lab-bevy";
+        assert!(!Options::parse_from([name]).fullscreen);
+        assert!(Options::parse_from([name, "--fullscreen"]).fullscreen);
+        assert!(rumoca_lab::actions::Id::key_binding("F11").is_none());
+    }
+
     #[test]
     fn settings_and_placement_are_order_independent() {
         let flags = Options::try_parse_from([

@@ -145,6 +145,7 @@ export async function openSession(placement,canvas,signal,redraw,hud,connectInst
   const selected = selectPhysics(entries,requested);
   function switchModel(entry) {
     current?.abort();
+    surface?.setSurface();
     current = new AbortController();
     const lifetime = current.signal;
     const id = entry.fidelity?.id ?? 'full';
@@ -338,7 +339,7 @@ async function runSession({index,entry,placement,canvas,signal,redraw,hud,connec
     try {
       if (!match) bind.pose(data.poses);
       updateMatch?.commit(data);
-      if (data.water?.length) surface?.setSurface(data.water);
+      surface?.setSurface(data.water,data.time);
       swept = data.swept ?? [];
       if (data.detail != null) hud.detail(data.detail);
       if (data.info) {
@@ -383,7 +384,7 @@ async function runSession({index,entry,placement,canvas,signal,redraw,hud,connec
         placement.chart.values = data.instruments;
         if (data.gauges) placement.chart.message = data.gauges[placement.chart.gauge];
       }
-      updateControls?.(data.levels,data.gauges);
+      updateControls?.(data.levels,data.gauges,data.instruments);
       if (queuePose) frames.offer(data, updateMatch.prepare);
       else drawSample(data);
       canvas.dataset.time = data.time;

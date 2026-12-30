@@ -149,15 +149,28 @@ fn binary_stl(bytes: &[u8]) -> Result<Mesh> {
 
 // Installed packs take precedence over the desktop build's scenes and charts.
 pub fn scene_bytes(path: &Path) -> io::Result<Cow<'static, [u8]>> {
+    scene_from(&[path])
+}
+
+pub fn scene_from(paths: &[&Path]) -> io::Result<Cow<'static, [u8]>> {
     const SCENES: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/pack-scenes.rs"));
-    match fs::read(path) {
-        Ok(bytes) => Ok(Cow::Owned(bytes)),
-        Err(err) if err.kind() == io::ErrorKind::NotFound => SCENES
-            .iter()
-            .find_map(|(name, bytes)| path.ends_with(name).then_some(Cow::Borrowed(*bytes)))
-            .ok_or(err),
-        Err(err) => Err(err),
+    for path in paths {
+        match fs::read(path) {
+            Ok(bytes) => return Ok(Cow::Owned(bytes)),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
+            Err(err) => return Err(err),
+        }
     }
+    paths
+        .iter()
+        .find_map(|path| SCENES.iter().find(|(name, _)| path.ends_with(name)))
+        .map(|(_, bytes)| Cow::Borrowed(*bytes))
+        .ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::NotFound,
+                format!("Missing scene in {paths:?}"),
+            )
+        })
 }
 
 // Bevy decodes WebP images through the core texture source field. The sim's

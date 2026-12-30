@@ -122,9 +122,15 @@ MATFrameTests
 MATEncodingTests
 MATTests
 CourseTests
+BasinViewTests
+CoastTests
+SubmergedLampTests
+SurveyInstrumentTests
+CityFinishTests
 EarthPlanetTests
 FrameSensorTests
 SurfaceGridTests
+SurfaceMaterialTests
 VolumeTests
 WaterGridTests
 MeshContactTests
@@ -138,3 +144,5 @@ MeshingTests
 PolyhedralFlowTests
 MeshingCacheTests
 StiffIntegratorTests
+HarborMaterialTests
+MovingFinishTests

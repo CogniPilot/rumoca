@@ -61,6 +61,9 @@ pub struct OceanWaterMaterial {
     jets: [Vec4; 8],
     #[uniform(0)]
     tracks: [Vec4; 48],
+    #[texture(1)]
+    #[sampler(2)]
+    pub(crate) sky: Option<Handle<Image>>,
 }
 
 const WATER_SHADER: Handle<Shader> = uuid_handle!("e61ca815-6d78-4ef8-b8cc-c1898908f93e");
@@ -111,8 +114,14 @@ impl OceanWaterMaterial {
         self.sun = sun.extend(day);
     }
 
+    pub(crate) fn bind_sky(&mut self, sky: Option<Handle<Image>>) {
+        self.tide.z = f32::from(sky.is_some());
+        self.sky = sky;
+    }
+
     fn frame(sun: Vec3, day: f32, wind_enu: Vec2, z_up: bool, seconds: f32) -> Self {
         Self {
+            sky: None,
             sun: sun.extend(day),
             tide: Vec4::ZERO,
             swell: Vec4::ZERO,

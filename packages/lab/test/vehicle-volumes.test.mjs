@@ -3,6 +3,8 @@ import {test} from 'node:test';
 import {mountCassette,panelMeshes} from '../viewer/worlds/city/flight-panel.mjs';
 import * as Three from '../viewer/vendor/three.module.mjs';
 import {cloudVolume, cloudField} from '../viewer/earth-clouds.mjs';
+import {skyDome} from '../viewer/earth-dome.mjs';
+import {reflectionKey} from '../viewer/generated/scene-projections.mjs';
 import {Group, PerspectiveCamera, Scene} from '../viewer/vendor/three.module.mjs';
 import {mountFleetEffects,mountFlightEffects} from '../viewer/worlds/city/flight-effects.mjs';
 import {deckLights} from '../viewer/worlds/city/flight-lights.mjs';
@@ -95,6 +97,35 @@ test('land and water impacts use the presentation clock and clip at the same sur
   life.abort();
 });
 
+test('placed Earth reflections refresh with simulation time, storm strength and lighting',t=>{
+  const lifetime=new AbortController(),uniforms={rain:{value:.1}},camera=new PerspectiveCamera();
+  t.after(()=>lifetime.abort());
+  const {water}=skyDome(Three,new Scene(),uniforms,lifetime.signal,true);
+  const {width,height}=uniforms.skyMap.value.image;
+  assert.deepEqual([width,height],[256,96]);
+  let captures=0;
+  const renderer={getRenderTarget:()=>null,setRenderTarget(){},render(){captures++;}};
+  const draw=(time,key)=>water.update(renderer,time,key.join(':'),camera);
+  const key=(east,low,middle,storm)=>Object.values(reflectionKey(east,.125,-.125,low,middle,.25,storm,12000));
+  const sun=key(-.25,.4,.5,.1);
+  assert.deepEqual(sun,[-25,13,-13,40,.5,.25,10,12000]);
+  assert.deepEqual(sun,key(-.254,.404,.5,.104));
+  assert.notDeepEqual(sun,key(-.25,.4,.501,.1));
+  draw(0,sun);
+  draw(.349,sun);
+  assert.equal(captures,1);
+  draw(.35,sun);
+  const changed=key(-.256,.4,.5,.8);
+  uniforms.rain.value=.8;
+  draw(.35,changed);
+  draw(0,changed);
+  assert.equal(captures,4);
+  draw(.074,changed);
+  assert.equal(captures,4);
+  draw(.075,changed);
+  assert.equal(captures,5);
+});
+
 test('moisture matches the desktop texture',()=>{
   const {data}=cloudVolume();
   assert.deepEqual([...data.slice(0,6)],[78,143,6,204,33,190]);
@@ -118,8 +149,9 @@ test('flight volumes share the sky field and release only a standalone field',()
     assert.deepEqual(texture.image.data,cloudVolume().data);
     for(const material of materials){
       assert.equal(material.uniforms.vaporField.value,texture);
-      assert.match(material.fragmentShader,/earthInterval\(/);
-      assert.match(material.fragmentShader,/earthAccumulate\(/);
+      assert.match(material.fragmentShader,/evRayPlan\(/);
+      assert.match(material.fragmentShader,/evTransfer\(/);
+      assert.equal('layerHeight' in material.uniforms,false);
     }
     let releases=0;
     texture.addEventListener('dispose',()=>releases++);

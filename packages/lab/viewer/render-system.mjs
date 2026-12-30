@@ -1,6 +1,7 @@
 import {sceneAttitude, sceneHeading, scenePacketRows, scenePoseRange, sceneReadLayout, sceneRenderSlot} from './generated/scene-projections.mjs';
 
 const {poseSize: ROW} = scenePacketRows(0);
+const primary = 'render';
 
 // Flatten a declared FMI array in row-major order only when binding the port.
 export function scalarBindings({name, dimensions}) {
@@ -20,7 +21,7 @@ export function scalarBindings({name, dimensions}) {
  * entity's id, mesh and scale. Refuses, by name, a world whose render
  * variables don't have the contract's shape.
  */
-export function renderedLayout(variables, prefix = 'render') {
+export function renderedLayout(variables, prefix = primary) {
   const byName = new Map(variables.map(variable => [variable.name, variable]));
   const find = suffix => byName.get(prefix + '.' + suffix);
   const pose = find('pose');
@@ -69,15 +70,15 @@ export function renderedLayout(variables, prefix = 'render') {
 }
 
 /**
- * The prefix of the one Render System in a runtime index: the path P with a
- * `P.pose` of [n,7] and a `P.id`. Refuses a world with none, or with more
- * than one, by name.
+ * The world's root render stream can coexist with secondary streams such as
+ * carried equipment. Without that role, accept a single unambiguous stream.
  */
 export function renderPrefix(variables) {
   const names = new Set(variables.map(variable => variable.name));
   const found = variables.filter(variable => variable.name.endsWith('.pose') && variable.dimensions?.length === 2
     && variable.dimensions[1] === ROW && names.has(variable.name.slice(0, -'.pose'.length) + '.id'))
     .map(variable => variable.name.slice(0, -'.pose'.length));
+  if (found.includes(primary)) return primary;
   if (found.length !== 1) {
     throw new Error(found.length ? 'This world has more than one Render System: ' + found.join(', ') + '.' : 'This world has no Render System.');
   }

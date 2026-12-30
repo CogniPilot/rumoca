@@ -1,4 +1,5 @@
 import {sceneKit as T} from '../../frames.mjs';
+import {acceptsSceneKey} from '../../presentation-system.mjs';
 import {ExhaustHeat,PanelPointer} from '../../generated/flight.mjs';
 import {deckShortcuts,keyBank,PanelGesture,radio as teamRadio} from '../../gui-f16-deck.mjs';
 import {mountCockpitDisplays} from './flight-displays.mjs';
@@ -7,6 +8,16 @@ import {mountJetHeat} from './flight-heat.mjs';
 import {deckLights, mountFlightLights} from './flight-lights.mjs';
 
 import {aircraftPanel,mountCassette} from './flight-panel.mjs';
+
+export function mountDeckKeys(target, active, activate, reset, signal) {
+  target.addEventListener('keydown',event=>{
+    if (event.defaultPrevented || event.repeat || !acceptsSceneKey(event)) return;
+    if (reset && event.code==='Home' && !event.shiftKey) { event.preventDefault(); reset(); }
+    if (!active()) return;
+    const key = deckShortcuts.find(k=>k.code===event.code && k.shift===event.shiftKey);
+    if (key) { event.preventDefault(); activate(key.button); }
+  },{signal});
+}
 
 export function mountFlightDeck({body,radio,scene,camera,canvas,pilot,displays,signal,reset,redraw,tune,cockpitLights}) {
   const {lamp, flood} = cockpitLights ?? deckLights(scene, signal);
@@ -110,14 +121,7 @@ export function mountFlightDeck({body,radio,scene,camera,canvas,pilot,displays,s
     }
     down=null;
   },{signal});
-  addEventListener('keydown',event=>{
-    if(event.defaultPrevented || event.repeat ||event.ctrlKey||event.metaKey||event.altKey||
-       event.target.closest?.('input,select,textarea,dialog,[contenteditable]'))return;
-    if(reset && event.code==='Home' && !event.shiftKey){event.preventDefault();reset();}
-    if(!active)return;
-    const key=deckShortcuts.find(k=>k.code===event.code && k.shift===event.shiftKey);
-    if(key){event.preventDefault();activate(key.button);}
-  },{signal});
+  mountDeckKeys(window,()=>active,activate,reset,signal);
   return (webgl=true)=>{
     const state=displays.draw(camera,api,hover,pressed,webgl && !T.native,changed);
     active=Boolean(state);

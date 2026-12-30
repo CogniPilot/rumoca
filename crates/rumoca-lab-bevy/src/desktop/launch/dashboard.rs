@@ -23,7 +23,7 @@ impl Value {
                 let Some(&value) = levels.get(*i) else {
                     return String::new();
                 };
-                let (pressed, notice) = panel.adjustment_state(a, value);
+                let (pressed, notice) = panel.adjustment_state(a, value, readings);
                 if let Some(notice) = notice {
                     return notice;
                 }

@@ -6,7 +6,7 @@ import {readyStep,startup} from './gui-launcher.mjs';
 import {bindings,flightTraining} from './gui-f16-deck.mjs';
 import {matchPresentation} from './match-presentation.mjs';
 import {FleetDeparture,FleetNotice,FleetPublication,FleetRate} from './generated/flight.mjs';
-import {fleetClock,fleetCommand,fleetDeadline,fleetFlow,fleetWriter} from './match-step.mjs';
+import {carriedSlots,fleetClock,fleetCommand,fleetDeadline,fleetFlow,fleetWriter} from './match-step.mjs';
 const present=matchPresentation();
 let pack, batch, schedule, timing;
 let dispatched;
@@ -206,7 +206,8 @@ async function open(data){
   version=await import(new URL('rumoca_lab.js',base).href);
   await version.default({module_or_path:compiled});
   simulation=newMatch();
-  const carried=simulation.stores().length;
+  // Flight.carried is a separate Render system from the cannon emitters.
+  const carried=roster.armed?carriedSlots:0;
   count=roster.length;
   loading();
   for(const [i,seat] of roster.entries()){

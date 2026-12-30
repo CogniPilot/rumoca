@@ -14,6 +14,15 @@ pub(super) fn envelope() -> [f32; 2] {
         .map(|x| x as f32)
 }
 
+pub(super) fn priority(ducked: bool) -> [f32; 3] {
+    cue_envelope::sample(
+        [("slot", 0.), ("ducked", f64::from(ducked))],
+        ["speechGap", "duckGain", "duckTime"],
+    )
+    .expect("CueEnvelope speaker timing")
+    .map(|x| x as f32)
+}
+
 #[derive(Default)]
 pub(super) struct History {
     trigger: Option<f64>,
@@ -199,6 +208,8 @@ mod tests {
     #[test]
     fn cabin_and_pressure_are_applied_to_the_interpolated_drive() {
         assert_eq!(envelope(), [0.65, 0.012]);
+        assert_eq!(priority(false), [0.22, 1., 0.22]);
+        assert_eq!(priority(true), [0.22, 0.2, 0.035]);
         let source = Emitter {
             clip: "audio/test.wav",
             output: "drive",

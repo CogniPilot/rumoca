@@ -4,7 +4,7 @@ import {
   style,MapScope,MapBounds,MapFrame,MapMotion,MapScreen,MapSize,MapWorld,
 } from './gui-charts.mjs';
 import widgets, {
-  ChoiceAccess, ChoiceChange, ControlFace, ControlGate, DrawerTransition, InspectionMode, SwitchDisplay, legend,
+  ChoiceAccess, ChoiceChange, ControlFace, controlState, DrawerTransition, InspectionMode, SwitchDisplay, legend,
 } from './gui-actions.mjs';
 
 export const section = name => Object.entries(widgets)
@@ -248,7 +248,7 @@ function linkControl(row, a, setLevel, signal) {
   const notice = document.createElement('small');
   notice.className = 'control-owner';
   notice.hidden = true;
-  if (a.requires || a.inhibits) row.append(notice);
+  if (a.requires || a.inhibits || a.feedback != null) row.append(notice);
   if (input?.type === 'range') {
     const ends = a.endpoints ?? [];
     if (face.leftEnd) input.dir = 'rtl';
@@ -275,30 +275,26 @@ function linkControl(row, a, setLevel, signal) {
   return {a, input, buttons, notice, value};
 }
 
-function updateBinding(binding, state, labels) {
+function updateBinding(binding, state, labels, readings) {
   const {a, input, buttons, notice, value} = binding;
   const level = state.get(a.id);
-  const gate = ControlGate({level,hasRequirement:Number(!!a.requires),
-    requiredLevel:state.get(a.requires) ?? 0,inhibitorLevel:state.get(a.inhibits) ?? 0});
-  const blocked = gate.enableRequired ? a.requires : gate.disableInhibitor ? a.inhibits : '';
+  const gate = controlState(a,id => state.get(id),labels,readings?.[a.feedback]);
+  const blocked = !!gate.blocker;
   if (input) {
-    if (input.disabled !== !!blocked) input.disabled = !!blocked;
+    if (input.disabled !== blocked) input.disabled = blocked;
     if (!input.matches(':active') && Number(input.value) !== level) input.value = String(level);
   }
   for (const node of buttons) {
-    if (node.disabled !== !!blocked) node.disabled = !!blocked;
+    if (node.disabled !== blocked) node.disabled = blocked;
   }
-  if (notice.hidden === !!blocked) notice.hidden = !blocked;
-  if (blocked) {
-    const reason = (gate.enableRequired ? legend.enableText : legend.disableText) + ' ' + labels.get(blocked);
-    if (notice.textContent !== reason) notice.textContent = reason;
-  }
+  if (notice.hidden === !!gate.reason) notice.hidden = !gate.reason;
+  if (notice.textContent !== gate.reason) notice.textContent = gate.reason;
   if (a.gesture === 'toggle' && buttons.length) {
     const pressed = String(!!gate.pressed);
     if (buttons[0].getAttribute('aria-pressed') !== pressed) buttons[0].setAttribute('aria-pressed', pressed);
   }
   if (value) {
-    const text = Number.isFinite(level) ? level.toFixed(legend.controlPrecision) + (a.unit === '1' ? '' : ' ' + a.unit) : legend.unavailable;
+    const text = Number.isFinite(level) ? level.toFixed(legend.controlPrecision) + (a.unit && a.unit !== '1' ? ' ' + a.unit : '') : legend.unavailable;
     if (value.value !== text) value.value = text;
   }
 }
@@ -336,10 +332,10 @@ export function instrumentPanel(list, dashboard, setLevel, release, signal, moun
     bank(gauge.bank).readings.append(cell);
     indicators.push(value);
   }
-  return (values, gauges) => {
+  return (values, gauges, readings) => {
     if (values) {
       dashboard.adjustments.forEach(({id},i) => state.set(id, values[i]));
-      for (const binding of bindings) updateBinding(binding, state, labels);
+      for (const binding of bindings) updateBinding(binding, state, labels, readings);
     }
     if (!gauges) return;
     indicators.forEach((node,i) => {
@@ -359,6 +355,12 @@ function adjustment(a, face, row, emit, signal) {
     row.firstChild.after(input);
     return input;
   }
+  if (face.slider || a.gesture === 'button') {
+    const value = document.createElement('output');
+    value.setAttribute('aria-label', label);
+    value.setAttribute('aria-live','off');
+    row.append(value);
+  }
   if (!face.slider) return;
   const input = document.createElement('input');
   input.type = 'range';
@@ -369,15 +371,15 @@ function adjustment(a, face, row, emit, signal) {
   input.setAttribute('aria-label', label);
   input.addEventListener('input', () => emit(input.valueAsNumber), {signal});
   if (face.spring) {
-    const reset = () => { input.value = a.neutral; emit(a.neutral); };
+    const reset = event => {
+      if (event.type === 'keyup' && input.matches(':active')) return;
+      input.value = a.neutral;
+      emit(a.neutral);
+    };
     for (const event of ['pointerup','pointercancel','lostpointercapture','keyup','blur']) {
       input.addEventListener(event, reset, {signal});
     }
   }
   row.firstChild.after(input);
-  const value = document.createElement('output');
-  value.setAttribute('aria-label', label);
-  value.setAttribute('aria-live','off');
-  row.append(value);
   return input;
 }

@@ -9,10 +9,11 @@ pub const LOADING: &str = {{ flat.variables["startup.phases"].binding.Array.elem
 pub const LOADING_RIG: &str = {{ flat.variables["startup.rig"].binding.Literal.value.String | pprint }};
 
 pub const LEGEND: SessionLegend = SessionLegend {
-    {%- for field, rust in [["enableText","enable_text"],["disableText","disable_text"],["onLabel","on_label"],["offLabel","off_label"],["unavailable","unavailable"],["orbitHint","orbit_hint"],["controllerHint","controller_hint"],["moveHint","move_hint"],["walkHint","walk_hint"],["waitHint","wait_hint"],["restartHint","restart_hint"],["duelCamera","duel_camera"]] %}
+    {%- for field, rust in [["resetTrim","reset_trim"],["onLabel","on_label"],["offLabel","off_label"],["unavailable","unavailable"],["orbitHint","orbit_hint"],["controllerHint","controller_hint"],["moveHint","move_hint"],["walkHint","walk_hint"],["waitHint","wait_hint"],["restartHint","restart_hint"],["duelCamera","duel_camera"]] %}
     {{ rust }}: {{ flat.variables["legend." ~ field].binding.Literal.value.String | pprint }},
     {%- endfor %}
     control_precision: {{ flat.variables["legend.controlPrecision"].binding.Literal.value.Integer }},
+    control_notices: [{% for t in flat.variables["legend.controlNotices"].binding.Array.elements %}{{ t.Literal.value.String | pprint }}, {% endfor %}],
     period_ms: {{ flat.variables["legend.periodMs"].binding.Literal.value.Integer }},
     precision: {{ flat.variables["legend.precision"].binding.Literal.value.Integer }},
     heading: {{ flat.variables["legend.heading"].binding.Literal.value.String | pprint }},
@@ -135,7 +136,7 @@ pub(super) const WIDGETS: &[Widget] = &[
         role: Role::{{ variant(flat.variables[prefix ~ "role"].binding.Literal.value.String) }},
         section: Id::{{ variant(parent or 'root') }},
         row: {{ flat.variables[prefix ~ "row"].binding.Literal.value.Integer }},
-        {%- for field, rust in [["label","label"], ["key","key"], ["activeLabel","active_label"], ["href","href"], ["gamepadHint","gamepad_hint"], ["requiresService","requires_service"], ["choiceSource","choice_source"], ["initialValue","initial_value"], ["unavailableValue","unavailable_value"], ["shortcut","shortcut"]] %}
+        {%- for field, rust in [["label","label"], ["iconPath","icon_path"], ["key","key"], ["activeLabel","active_label"], ["href","href"], ["gamepadHint","gamepad_hint"], ["requiresService","requires_service"], ["choiceSource","choice_source"], ["initialValue","initial_value"], ["unavailableValue","unavailable_value"], ["shortcut","shortcut"]] %}
         {{ rust }}: {{ flat.variables[prefix ~ field].binding.Literal.value.String | pprint }},
         {%- endfor %}
         {%- for field, rust in [["mirrors","mirrors"], ["drawerKey","drawer_key"], ["enabledBy","enabled_by"]] %}

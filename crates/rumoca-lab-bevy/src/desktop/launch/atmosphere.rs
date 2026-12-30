@@ -88,7 +88,7 @@ pub(super) fn update(
     mut sun: Query<(&mut DirectionalLight, &mut Transform)>,
     mut water: ResMut<Assets<OceanWaterMaterial>>,
     mut shadows: ResMut<bevy::light::DirectionalLightShadowMap>,
-    mut msaa: Query<&mut Msaa, With<Camera3d>>,
+    mut msaa: Query<&mut Msaa, With<super::SimulationCamera>>,
 ) {
     let settings = &s.overlay.preferences;
     let Some(choice) = sky_choice(settings.value(Id::Sky)) else {

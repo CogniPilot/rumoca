@@ -22,7 +22,7 @@ web-pbr = ["bevy/bevy_log", "bevy/bevy_pbr", "bevy/bevy_winit", "bevy/webgpu", "
 web-scene = ["web-pbr", "dep:rumoca-lab"]
 web-ocean = ["hud", "web-pbr", "bevy/bevy_gltf", "bevy/png", "bevy/reflect_auto_register"]
 multiplayer = ["dep:tryst", "dep:tokio", "dep:http"]
-desktop = ["dep:bytemuck", "rumoca-lab-codegen/charts", "rumoca-lab-codegen/recordings", "dep:rumoca-sim", "rumoca-lab/solve-graph", "dep:num_cpus", "dep:sysctl", "dep:gilrs", "rumoca-lab/audio", "rumoca-lab/display-store", "dep:rumoca-core", "dep:dirs", "dep:toml", "dep:sha2", "dep:clap", "native-fmi", "multiplayer", "camera", "bevy/bevy_pbr", "hud", "bevy/bevy_gltf", "bevy/bevy_log", "bevy/bevy_winit", "bevy/mesh_picking", "bevy/png", "bevy/reflect_auto_register", "bevy/webp", "bevy/jpeg", "bevy/multi_threaded", "bevy/x11"]
+desktop = ["dep:bytemuck", "dep:zeno", "rumoca-lab-codegen/charts", "rumoca-lab-codegen/recordings", "dep:rumoca-sim", "rumoca-lab/solve-graph", "dep:num_cpus", "dep:sysctl", "dep:gilrs", "rumoca-lab/audio", "rumoca-lab/display-store", "dep:rumoca-core", "dep:dirs", "dep:toml", "dep:sha2", "dep:clap", "native-fmi", "multiplayer", "camera", "bevy/bevy_pbr", "hud", "bevy/bevy_gltf", "bevy/bevy_log", "bevy/bevy_winit", "bevy/mesh_picking", "bevy/png", "bevy/reflect_auto_register", "bevy/webp", "bevy/jpeg", "bevy/multi_threaded", "bevy/x11"]
 
 [[bin]]
 name = "rumoca-lab-bevy"
@@ -66,6 +66,7 @@ tokio = { optional = true, version = "1.53", features = ["rt", "sync", "time", "
 fmi = { optional = true, version = "=0.8.0", default-features = false, features = ["fmi3"] }
 roxmltree = { optional = true, version = "0.21" }
 tempfile = { optional = true, version = "3" }
+zeno = { optional = true, version = "0.3.3" }
 zip = { optional = true, version = "8", default-features = false, features = ["deflate"] }
 
 [[example]]

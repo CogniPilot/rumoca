@@ -42,7 +42,12 @@ mod volumes;
 mod walking;
 mod weather;
 
-use bevy::{asset::AssetPlugin, prelude::*, render::view::Tonemapping};
+use bevy::{
+    asset::AssetPlugin,
+    prelude::*,
+    render::view::Tonemapping,
+    window::{MonitorSelection, WindowMode},
+};
 use catalog::Catalog;
 use clap::Parser;
 use rumoca_lab_bevy::{
@@ -220,11 +225,7 @@ impl Picker {
                 }
             }
             Action::Start => {
-                self.screen = if catalog.entities[self.entity]
-                    .preview
-                    .wardrobe_scene
-                    .is_some()
-                    && self.screen == Menu
+                self.screen = if self.screen == Menu && catalog.entities[self.entity].opens_editor()
                 {
                     Editor
                 } else {
@@ -288,6 +289,23 @@ impl Picker {
         }
     }
 }
+fn window_mode(fullscreen: bool, monitor: MonitorSelection) -> WindowMode {
+    if fullscreen {
+        WindowMode::BorderlessFullscreen(monitor)
+    } else {
+        WindowMode::Windowed
+    }
+}
+
+fn fullscreen(mut window: Single<&mut Window, With<bevy::window::PrimaryWindow>>) {
+    if window.focused {
+        window.mode = window_mode(
+            window.mode == WindowMode::Windowed,
+            MonitorSelection::Current,
+        );
+    }
+}
+
 fn keyboard(keys: Res<ButtonInput<KeyCode>>, mut picker: ResMut<Picker>, catalog: Res<Catalog>) {
     use bevy::reflect::enums::Enum;
     use rumoca_lab::actions::Id;
@@ -432,6 +450,7 @@ fn open(args: &[String], city: Option<(&std::path::Path, rig::Setup)>) -> Result
                     primary_window: Some(Window {
                         title: "Rumoca Lab".into(),
                         resolution: resolution.into(),
+                        mode: window_mode(options.fullscreen, MonitorSelection::Primary),
                         present_mode: if options.benchmark.uncapped {
                             bevy::window::PresentMode::AutoNoVsync
                         } else {
@@ -506,6 +525,12 @@ fn open(args: &[String], city: Option<(&std::path::Path, rig::Setup)>) -> Result
                         shadow_maps_enabled: true,
                         ..default()
                     },
+                    bevy::light::CascadeShadowConfigBuilder {
+                        num_cascades: 1,
+                        maximum_distance: 128.,
+                        ..default()
+                    }
+                    .build(),
                     Transform::from_xyz(5., 8., 4.).looking_at(Vec3::ZERO, Vec3::Y),
                 ));
             },
@@ -513,6 +538,9 @@ fn open(args: &[String], city: Option<(&std::path::Path, rig::Setup)>) -> Result
         .add_systems(
             Update,
             (
+                fullscreen.run_if(bevy::input::common_conditions::input_just_pressed(
+                    KeyCode::F11,
+                )),
                 keyboard.run_if(not(resource_exists::<check::Check>)),
                 select_renderer,
                 lobby::discover,

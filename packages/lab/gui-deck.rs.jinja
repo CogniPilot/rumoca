@@ -299,7 +299,11 @@ pub(super) fn button(position: usize) -> Option<Button> {
     {%- for name, var in flat.variables | items if name[-9:] == ".position" %}
     {%- set id = name[:-8] %}
     {%- set kind = flat.variables[id ~ "action"].binding.Literal.value.String %}
-        {{ var.binding.Literal.value.Integer }} => Button { indicator: {{ flag(id,"indicator") }}, label: {{ text(id,"label") }}, caption: {{ text(id,"caption") }}, alternate: {{ text(id,"activeCaption") }}, action: Action::{{ kind }}
+    {%- set code = flat.variables[id ~ "keyCode"].binding.Literal.value.String %}
+    {%- set key = code[3:] if code[:3] == "Key" else code %}
+    {%- set modifier = "Shift + " if flat.variables[id ~ "withShift"].binding.Literal.value.Boolean else "" %}
+    {%- set suffix = (" · " ~ modifier ~ key) if code else "" %}
+        {{ var.binding.Literal.value.Integer }} => Button { indicator: {{ flag(id,"indicator") }}, label: {{ (flat.variables[id ~ "label"].binding.Literal.value.String ~ suffix) | pprint }}, caption: {{ text(id,"caption") }}, alternate: {{ text(id,"activeCaption") }}, action: Action::{{ kind }}
         {%- if kind in ["Entry","Encoder"] %}(Entry::{{ get(id,"target") }})
         {%- elif kind in ["Primary","Pair","TogglePage","RightToggle"] %}(Page::{{ get(id,"target") }}, Page::{{ get(id,"alternate") }})
         {%- elif kind in ["Show","ZoomOut","ZoomIn","TrackUp","RightNext"] %}(Page::{{ get(id,"target") }})
