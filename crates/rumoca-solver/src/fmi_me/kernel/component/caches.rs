@@ -278,6 +278,28 @@ impl SolveMeKernel {
             })
     }
 
+    pub(in crate::fmi_me::kernel) fn cached_algebraic_solver_y(
+        &self,
+        time: f64,
+        state: &[f64],
+        parameters: &[f64],
+    ) -> Option<std::cell::Ref<'_, [f64]>> {
+        // An algebraic settle owns a copy and never borrows the solver guess.
+        std::cell::Ref::filter_map(self.continuous_linearization_cache.borrow(), |cache| {
+            let cached = cache.as_ref()?;
+            match &cached.values {
+                SettledValues::Owned(values)
+                    if cached.kind == SettledCoordinateKind::Algebraic
+                        && cached.matches(time, state, parameters) =>
+                {
+                    Some(values.as_slice())
+                }
+                _ => None,
+            }
+        })
+        .ok()
+    }
+
     pub(super) fn copy_cached_algebraic_solver_y(
         &self,
         time: f64,
@@ -285,23 +307,13 @@ impl SolveMeKernel {
         parameters: &[f64],
         out: &mut [f64],
     ) -> bool {
-        let cache = self.continuous_linearization_cache.borrow();
-        // An algebraic settle is always a copy, so this never borrows the
-        // guess `out` may be.
-        let Some(SettledValues::Owned(values)) = cache
-            .as_ref()
-            .filter(|cached| {
-                cached.kind == SettledCoordinateKind::Algebraic
-                    && cached.matches(time, state, parameters)
-            })
-            .map(|cached| &cached.values)
-        else {
+        let Some(values) = self.cached_algebraic_solver_y(time, state, parameters) else {
             return false;
         };
         if values.len() != out.len() {
             return false;
         }
-        out.copy_from_slice(values);
+        out.copy_from_slice(&values);
         true
     }
 

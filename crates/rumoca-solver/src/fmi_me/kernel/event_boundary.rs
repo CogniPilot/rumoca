@@ -2,7 +2,7 @@
 
 use super::{
     MeError, SharedCoordinates, SolveMeKernel, StateTimeCoincidence, advance_states_to_event_probe,
-    event_right_limit_state_derivatives, event_update_application_time,
+    event_right_limit_state_derivatives, event_update_application_time, state_values_match,
 };
 use crate::{
     runtime::{
@@ -161,21 +161,34 @@ impl SolveMeKernel {
         self.apply_discrete_event_updates(application_time, observation, row_filter, None)
     }
 
+    pub(super) fn event_probe_derivatives(&self) -> Result<Vec<f64>, MeError> {
+        let retained = self.solver_y_guess.borrow();
+        if let Some(settled) = self.cached_algebraic_solver_y(self.time, &self.states, &self.params)
+            && state_values_match(&settled, &retained)
+            && let Some(derivatives) = self
+                .runtime
+                .scalar_execution()?
+                .derivatives_after_algebraic_settle(self.time, &settled, &self.params)?
+        {
+            return Ok(derivatives);
+        }
+        Ok(event_right_limit_state_derivatives(
+            &self.runtime,
+            &retained,
+            self.time,
+            &self.states,
+            &self.params,
+            self.numerics_settle(),
+        )?)
+    }
+
     fn apply_event_right_limit(&mut self, instant: f64, right_time: f64) -> Result<(), MeError> {
         // The probe reads one side of the event: the committed post-event
         // states and parameters, a coherent coordinate.
         let event_time = self.time;
         let probe_derivatives =
             if self.advance_state_to_event_right_limit || self.state_time_coincidence.is_some() {
-                let settle = self.numerics_settle();
-                Some(event_right_limit_state_derivatives(
-                    &self.runtime,
-                    &self.solver_y_guess.borrow(),
-                    event_time,
-                    &self.states,
-                    &self.params,
-                    settle,
-                )?)
+                Some(self.event_probe_derivatives()?)
             } else {
                 None
             };

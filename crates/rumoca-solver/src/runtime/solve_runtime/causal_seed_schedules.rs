@@ -47,19 +47,11 @@ impl CausalSeedSchedules {
         let continuous = &model.problem.continuous;
         let owners = &continuous.refresh_owners;
         let plan = owners.derivative();
-        let blocks = model.artifacts.continuous.structural.algebraic_projection();
-        // The existing source-bound certificate covers primal and full Y+P
-        // directional operations, including discarded effects and nested regions.
-        if !plan.simultaneous_block_indices.iter().all(|&index| {
-            blocks
-                .get(index)
-                .is_some_and(|block| block.linearization_is_repeatable())
-        }) {
+        let structural = &model.artifacts.continuous.structural;
+        if !plan.projection_linearizations_are_repeatable(structural) {
             return Ok(Self::default());
         }
-        let Some((sequences, mixed_steps)) =
-            mixed::select(owners, plan, &model.artifacts.continuous.structural)
-        else {
+        let Some((sequences, mixed_steps)) = mixed::select(owners, plan, structural) else {
             return Ok(Self::default());
         };
         let mut schedules = FxHashMap::default();

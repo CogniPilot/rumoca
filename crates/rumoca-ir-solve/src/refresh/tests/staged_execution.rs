@@ -77,6 +77,85 @@ fn certified_schedule_replays_every_value_stage_in_order() {
 }
 
 #[test]
+fn derivative_projection_reuse_requires_every_issued_block_and_assignment() {
+    use crate::{
+        ContinuousStructuralArtifacts, PatternDerivation, PatternProvenance, StructuralPattern,
+    };
+    use rumoca_core::{SourceId, Span};
+
+    let source = two_output_source(true);
+    let crate::ComputeNode::ScalarPrograms(rows) = &source.nodes[0] else {
+        unreachable!()
+    };
+    let plan = mixed_projection_exact_plan(true);
+    let provenance = PatternProvenance::derived(
+        PatternDerivation::DependencyPropagation,
+        Span::from_offsets(SourceId::from_source_name("refresh_group_test.mo"), 0, 1),
+    )
+    .unwrap();
+    let single = StructuralPattern::from_row_dependencies(1, 1, &[vec![0]], provenance).unwrap();
+    let bare = ContinuousStructuralArtifacts::derived(
+        None,
+        vec![single.clone(), single],
+        vec![false, false],
+        None,
+        Vec::new(),
+        None,
+    );
+    let structural =
+        bare.clone()
+            .with_algebraic_output_evaluations(&plan.simultaneous_plan, rows, rows, rows);
+    let issue = |algebraic| {
+        ContinuousRefreshOwners::checked_for_source(
+            &source,
+            algebraic,
+            plan.clone(),
+            RefreshPlan::default(),
+            RefreshPlan::default(),
+            RefreshPlan::default(),
+            Vec::new(),
+        )
+        .unwrap()
+    };
+    let owners = issue(plan.clone());
+    assert!(owners.algebraic_covers_derivative_projection(&structural));
+    assert!(!owners.algebraic_covers_derivative_projection(&bare));
+    // A warm-start sweep still lists both targets after either final stage
+    // disappears. It cannot establish either value on its own.
+    for index in [1, 2] {
+        let mut missing = owners.clone();
+        missing.algebraic.value_stages.remove(index);
+        assert!(!missing.algebraic_covers_derivative_projection(&structural));
+    }
+    // Here both coordinates do settle, but a seed and a different block
+    // together still do not establish the exact assignment's identity.
+    let mut other = plan.clone();
+    other.value_stages[2] = RefreshStage::ProjectionBlock {
+        block_index: 1,
+        plan: AlgebraicProjectionPlan {
+            blocks: vec![plan.simultaneous_plan.blocks.scalar_blocks()[1].clone()].into(),
+        },
+        seed_sequence: Default::default(),
+        seed_rows: RefreshRowSelection::default(),
+    };
+    let different = issue(other);
+    assert!(
+        different
+            .staged_refresh_steps(different.algebraic(), RefreshStageSchedule::Certified)
+            .is_ok()
+    );
+    assert!(!different.algebraic_covers_derivative_projection(&structural));
+    let mut unrelated = owners;
+    let RefreshStage::ProjectionBlock { block_index, .. } =
+        &mut unrelated.derivative.value_stages[1]
+    else {
+        unreachable!()
+    };
+    *block_index = 1;
+    assert!(!unrelated.algebraic_covers_derivative_projection(&structural));
+}
+
+#[test]
 fn uncertified_schedule_warm_starts_the_complete_projection() {
     let owners = mixed_owners();
     let steps = owners

@@ -166,6 +166,30 @@ fn instantiate(model: &solve::SolveModel) -> SolveMeKernel {
 }
 
 #[test]
+fn event_probe_reuses_only_the_committed_algebraic_branch() {
+    use crate::runtime::fallbacks::{projection_fallbacks, reset_projection_fallbacks};
+
+    let mut kernel = instantiate(&crate::fmi_me::tests::nonlinear_right_limit_seed_model());
+    kernel
+        .commit_event_runtime_state(0.0, 0.0, vec![4.0, -2.0], &mut Vec::new())
+        .unwrap();
+    let probe = |kernel: &SolveMeKernel, projected: bool, expected: f64| {
+        reset_projection_fallbacks();
+        let derivative = kernel.event_probe_derivatives().unwrap();
+        assert_eq!(derivative, [expected]);
+        assert_eq!(!projection_fallbacks().sites.is_empty(), projected);
+    };
+    probe(&kernel, false, -2.0);
+    kernel.time = -0.0;
+    probe(&kernel, true, -2.0);
+    kernel.time = 0.0;
+    kernel.solver_y_guess.borrow_mut()[1] = 2.0;
+    probe(&kernel, true, 2.0);
+    kernel.cache_continuous_linearization(0.0, &kernel.states, &kernel.params);
+    probe(&kernel, true, 2.0);
+}
+
+#[test]
 fn scheduled_boundary_preserves_the_continuous_derivative_coordinate() {
     use solve::LinearOp::{Binary, Const, LoadTime, StoreOutput};
     let mut model = steep_algebraic_time_event_model();
@@ -584,6 +608,12 @@ fn settled_views_and_root_values_require_identical_time_states_and_parameters() 
     assert!((complete[1] - ALGEBRAIC_SLOPE * time).abs() < 1e-6);
     kernel.cache_algebraic_coordinate(time, &states, &parameters, &complete);
     kernel.solver_y_guess.borrow_mut()[1] = -123.0;
+    assert_eq!(
+        &*kernel
+            .cached_algebraic_solver_y(time, &states, &parameters)
+            .unwrap(),
+        &complete
+    );
     let view = kernel
         .cached_continuous_solver_y(time, &states, &parameters)
         .unwrap();
@@ -601,6 +631,11 @@ fn settled_views_and_root_values_require_identical_time_states_and_parameters() 
                 .is_none()
         );
         assert!(!kernel.copy_cached_root_conditions_into(at, state, params, &mut [0.0]));
+        assert!(
+            kernel
+                .cached_algebraic_solver_y(at, state, params)
+                .is_none()
+        );
     }
     assert!(kernel.copy_cached_root_conditions_into(time, &states, &parameters, &mut [0.0]));
 }

@@ -5,6 +5,23 @@ use super::{
     RefreshPlan, RefreshRowSelection, RefreshStage, refresh_error,
 };
 
+impl RefreshPlan {
+    /// Every selected block has a source-bound repeatability certificate for
+    /// its primal and its state and parameter directional programs.
+    #[must_use]
+    pub fn projection_linearizations_are_repeatable(
+        &self,
+        structural: &crate::ContinuousStructuralArtifacts,
+    ) -> bool {
+        let blocks = structural.algebraic_projection();
+        self.simultaneous_block_indices.iter().all(|&index| {
+            blocks
+                .get(index)
+                .is_some_and(|block| block.linearization_is_repeatable())
+        })
+    }
+}
+
 impl ContinuousRefreshOwners {
     pub(super) fn omit_affine_projection_seeds(&mut self) {
         // The affinity proof is read while every plan is rewritten.

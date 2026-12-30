@@ -365,19 +365,24 @@ impl SolveRuntime {
                 coverage.steered_initialization_equations(),
             )
         });
-        // A settled initial Jacobian can execute the binding and algebraic
-        // programs as well as the initial rows themselves.
-        let initial_scales_repeatable = [
-            &initial_scalar_residual,
-            &initial_scalar_jacobian,
-            model.problem.initialization.update_rhs(),
+        let implicit_repeatable = [
             &implicit_scalar_programs,
             &implicit_projection_scalar_jacobian,
             &implicit_full_jacobian_v,
         ]
         .into_iter()
-        .chain(model.artifacts.initialization.update_jacobian_v.as_ref())
         .all(solve::ScalarProgramBlock::success_can_be_reused);
+        // A settled initial Jacobian can execute the binding and algebraic
+        // programs as well as the initial rows themselves.
+        let initial_scales_repeatable = implicit_repeatable
+            && [
+                &initial_scalar_residual,
+                &initial_scalar_jacobian,
+                model.problem.initialization.update_rhs(),
+            ]
+            .into_iter()
+            .chain(model.artifacts.initialization.update_jacobian_v.as_ref())
+            .all(solve::ScalarProgramBlock::success_can_be_reused);
         let initial_residual_jacobian_v = EvaluationDirectional::prepare(
             "initial_residual_jacobian_v",
             initial_scalar_jacobian,
@@ -389,6 +394,11 @@ impl SolveRuntime {
             &model.problem.events.delays,
             execution_backend.as_deref(),
         )?;
+        let derivative_projection_covered_by_algebraic = implicit_repeatable
+            && compiled_derivative_operation.is_none()
+            && delay_runtime.is_empty()
+            && model.problem.continuous.reduced_chart_set.is_empty()
+            && refresh_owners.algebraic_covers_derivative_projection(&continuous_structural);
         let root_condition_count =
             total_root_condition_count(model, delay_runtime.event_root_count())?;
         let clock_partition_structured_rows = discrete_rows::clock_partition_structured_rows(
@@ -618,6 +628,7 @@ impl SolveRuntime {
             implicit_jacobian_v,
             continuous_structural,
             initialization_structural,
+            derivative_projection_covered_by_algebraic,
             initial_scales_repeatable,
             initial_coordinate_constraints,
             steady_state_projection,
