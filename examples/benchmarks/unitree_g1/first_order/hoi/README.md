@@ -611,11 +611,13 @@ the reference evaluator on all six saved averaged actors.
 | NablaPO on NablaEngine, async allocator | 2,560 | 995.318 | 98,767 | 255 | 256 |
 | Compact state, per-root factors and ordered contact folds | 2,560 | 666.863 | 147,412 | 256 | 255 |
 | Split reverse, preloaded panels and normalized fit replay | 2,560 | 544.000 | 180,706 | 256 | 255 |
+| Grouped contact candidates and bounded reciprocal square roots | 2,560 | 501.567 | 195,994 | 256 | 255 |
 | Compact state and per-root factors | 4,096 | 952.869 | 165,066 | 255 | 252 |
 | Compact replay frame and checked actor input slice | 4,096 | 891.373 | 176,454 | 255 | 252 |
 | Joined reverse pairs | 4,736 | 937.827 | 193,919 | 254 | 254 |
 | Separate reverse stages | 4,736 | 847.100 | 214,688 | 254 | 254 |
 | Grouped contact candidates and bounded reciprocal square roots | 4,800 | 771.761 | 238,830 | 256 | 253 |
+| Mapped replay archive | 5,632 | 901.635 | 239,863 | 253 | 254 |
 
 The narrower pass keeps only the latent columns required by the decoder
 during fitting. The regression still consumes the entire primal input for
@@ -787,6 +789,62 @@ sooner than the higher-throughput 4,800-learner run. Both the throughput
 and learning comparisons are single-seed observations. The final averaged
 actor SHA-256 was
 `0afe03bc2fabd051526e91fa8b1a796d36950dbe44e38378b9b4eeb722fcb3a0`.
+
+### Match learner count or maximize aggregate throughput
+
+With the same physics and fit modules, seed 0 and **2,560 learners** on
+both engines, the Rumoca learner took 499.682 s (196,733 transitions/s).
+Including logging and exports it took 501.567 s for 98,304,000 transitions,
+**1.98×** the throughput of the 995.318 s NablaPO run. The first saved
+policy above 90% success took 333.712 s versus 832.902 s. All 600 rows
+excluding the timing columns and all nine weight files matched the
+previous 544.000 s Rumoca run byte for byte. The upstream evaluator again
+scored 0, 0, 88, 254, 256 and 255 successes out of 256. The final averaged
+actor SHA-256 was
+`51150f474a8e72d58e942b183e02d2c66c5d39a447cae0815a2e6b477dc4eb9e`.
+
+At `e255487d0`, we also let the scheduler consider keeping the replay
+archive in mapped host memory. This requires explicit consent for both
+the search and the run. Choose probe counts and budgets for your machine.
+Here the GPU budget includes a 256 MiB reserve for other GPU clients.
+The host limit covers the mapped archive alone.
+
+```bash
+mkdir "$out/placement"
+probe_carry() {
+  train_carry "$out/placement/$1" "$2" --probe-updates 9 --record-execution \
+    --checkpoint-span 0 --cache-products --checked-input-slice "${@:3}"
+}
+for n in 4096 4736 4800; do probe_carry "device$n" "$n"; done
+for n in 4096 4736 4800 5120 5376 5504 5632; do
+  probe_carry "mapped$n" "$n" --mapped-replay
+done
+free_mib=$(nvidia-smi -i 0 --query-gpu=memory.free --format=csv,noheader,nounits)
+cargo xtask compute schedule --input "$out/placement" --measured-only --worlds auto \
+  --memory-mib "$free_mib" --reserve-mib 256 --mapped-replay --host-memory-mib 4096 \
+  --output "$out/placement.toml"
+cargo xtask verify cuda-g1-train "$out/by-throughput" --execution-plan "$out/placement.toml" \
+  --physics "$out/adjoint/carry.cubin" --task "$out/clip" --fit "$out/regression/fit.cubin" \
+  --targets "$out/projection/targets.cubin" --cublas "$CUBLAS" --updates 600 --seed 0 \
+  --batch 16384 --mapped-replay
+```
+
+The eight warmed updates at the selected 5,632 learners predicted
+245,618 transitions/s. The probe used 23,433,576,448 GPU bytes and
+3,955,150,848 mapped host bytes. At a 3,200 MiB host limit or with
+mapping disabled the scheduler selected 4,800 learners on device.
+
+At 5,632 learners the 600 updates processed 216,268,800 transitions in
+899.329 s (240,478/s), or 901.635 s including exports (239,863/s).
+The aggregate rate was **2.43×** the best measured reference. Its 0.43%
+difference from the 4,800-learner result is small enough to warrant
+repeated trials. The two widths also train on different numbers of
+examples. The evaluator scored 0, 0, 234, 234, 253 and 254 successes out
+of 256. The first checkpoint above 90% at this width took 447.934 s.
+All 256 stayed upright at update 600, with a full-clip return of 0.95855,
+27.7 mm mean box error and 17.1 degrees mean peak orientation error.
+The final averaged actor SHA-256 was
+`05cf0d1fe7f7c5c8644f9c7484417403721d50a50317debaa0b5165ec6470fca`.
 
 ### Reuse and validate the generated modules
 
