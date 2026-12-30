@@ -154,17 +154,15 @@ fn check_preparation(composite: bool) {
         .as_ref()
         .unwrap();
     for runtime in [&runtime, &runtime.clone()] {
+        let view = runtime.scalar_execution().unwrap();
+        let mut different_proof = tearing.clone();
+        different_proof.causal_steps[0].coefficient = solve::CausalCoefficient::Literal;
         let unissued = solve::BlockTearing {
             residual_rows: vec![usize::MAX],
             ..Default::default()
         };
-        assert!(
-            runtime
-                .scalar_execution()
-                .unwrap()
-                .prepared_torn_sweep(&unissued)
-                .is_none()
-        );
+        assert!(view.prepared_torn_sweep(&unissued).is_none());
+        assert!(view.prepared_torn_sweep(&different_proof).is_none());
         let projection = super::native_projection_jvp::selected_projection(runtime, false);
         let mut y = [1.0, 2.0];
         assert!(
@@ -182,5 +180,41 @@ fn check_preparation(composite: bool) {
     assert!(
         backend.calls.get() >= 2,
         "the prepared native base must execute"
+    );
+}
+
+#[test]
+fn cached_tearings_sharing_a_row_keep_distinct_results() {
+    let runtime = SolveRuntime::new_fixture(&warm_start_test_model()).unwrap();
+    let view = runtime.scalar_execution().unwrap();
+    let residual = solve::BlockTearing {
+        tear_y_indices: vec![1],
+        residual_rows: vec![1],
+        ..Default::default()
+    };
+    let mut invalid = residual.clone();
+    invalid.causal_steps.push(solve::CausalStep {
+        row: usize::MAX,
+        y_index: 0,
+        coefficient: solve::CausalCoefficient::Unit,
+    });
+    assert!(view.prepared_torn_sweep(&invalid).is_none());
+    let first = view.prepared_torn_sweep(&residual).unwrap();
+    let mut alternate = residual.clone();
+    alternate.tear_y_indices[0] = 0;
+    let second = view.prepared_torn_sweep(&alternate).unwrap();
+    assert!(!Rc::ptr_eq(&first, &second));
+    assert!(view.prepared_torn_sweep(&invalid).is_none());
+    assert!(Rc::ptr_eq(
+        &first,
+        &view.prepared_torn_sweep(&residual).unwrap()
+    ));
+    assert!(Rc::ptr_eq(
+        &second,
+        &view.prepared_torn_sweep(&alternate).unwrap()
+    ));
+    assert!(
+        view.prepared_torn_sweep(&solve::BlockTearing::default())
+            .is_some()
     );
 }
