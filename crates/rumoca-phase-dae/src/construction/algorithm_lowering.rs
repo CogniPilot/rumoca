@@ -1475,19 +1475,9 @@ fn lower_algorithm_print<'dae>(
             span: call.span,
         });
     };
-    // Only a sampled update has retained tick-entry history. Its message
-    // uses the same reaching definitions as any other call at this statement.
-    let message = if context.sampled_entry.is_some() {
-        algorithm::lower_algorithm_expression(construction, context, message)?
-    } else {
-        lower_expression(
-            construction,
-            context.coordinates,
-            context.functions,
-            message,
-            None,
-        )?
-    };
+    // Like the guard, the message reads the definitions reaching this
+    // statement under the activation's fixed pre values (MLS §11.1.2).
+    let message = algorithm::lower_algorithm_expression(construction, context, message)?;
     let provenance = dae::DaeProvenance::source(call.span)?;
     construction.events(|events| {
         events.print(

@@ -110,9 +110,9 @@ impl ScalarExecutionView<'_> {
     pub(super) fn report_model_messages(
         &self,
         values: &[f64],
-        y: &[f64],
-        p: &[f64],
-        t: f64,
+        settled: RowEvalPoint<'_>,
+        pass: RowEvalPoint<'_>,
+        instant: f64,
     ) -> Result<(), RuntimeSolveError> {
         let actions = &self.model.problem.events.actions;
         let mut log = self.warning_log.borrow_mut();
@@ -122,12 +122,16 @@ impl ScalarExecutionView<'_> {
             }
             let message = self.event_action_message(
                 action,
-                RowEvalPoint { y, p, t },
+                if action.clock_owner.is_some() {
+                    settled
+                } else {
+                    pass
+                },
                 self.row_eval_context(),
             )?;
             log.diagnostics.push(SimDiagnostic {
                 code: MODEL_MESSAGE_CODE,
-                time: t,
+                time: instant,
                 message,
                 span: action.span,
                 origin: action.origin.clone(),

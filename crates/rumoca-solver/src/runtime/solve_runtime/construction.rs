@@ -566,6 +566,11 @@ impl SolveRuntime {
             model.problem.initialization.update_targets(),
             &model.problem.solve_layout.relation_memory_parameter_indices,
         );
+        let event_action_conditions = prepare(
+            |primary| &primary.event_action_conditions,
+            model.problem.events.action_conditions.clone(),
+        )?;
+        let pass_messages = event_actions::pass_messages(model, &event_action_conditions)?;
         let mut scalar = ScalarExecutionInventory {
             model_jacobian,
             compiled_derivative_operation,
@@ -638,10 +643,8 @@ impl SolveRuntime {
                 |primary| &primary.root_condition_rows,
                 model.problem.events.root_conditions.clone(),
             )?,
-            event_action_conditions: prepare(
-                |primary| &primary.event_action_conditions,
-                model.problem.events.action_conditions.clone(),
-            )?,
+            event_action_conditions,
+            pass_messages,
             active_actions: RefCell::default(),
             parameter_assertion_receipts: Rc::new(RefCell::new(
                 solve::ParameterAssertionReceipts::new(model),

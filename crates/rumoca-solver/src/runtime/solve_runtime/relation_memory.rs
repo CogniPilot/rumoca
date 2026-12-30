@@ -383,6 +383,19 @@ impl ScalarExecutionView<'_> {
     pub fn apply_projected_event_update<P>(
         &self,
         input: ProjectedEventUpdateInput<'_>,
+        project_algebraics: P,
+    ) -> Result<EventActionOutcome, RuntimeSolveError>
+    where
+        P: FnMut(&mut [f64], &mut [f64]) -> Result<bool, RuntimeSolveError>,
+    {
+        let observation = EventObservation::At(input.t);
+        self.apply_event_at(input, observation, project_algebraics)
+    }
+
+    pub(crate) fn apply_event_at<P>(
+        &self,
+        input: ProjectedEventUpdateInput<'_>,
+        observation: EventObservation,
         mut project_algebraics: P,
     ) -> Result<EventActionOutcome, RuntimeSolveError>
     where
@@ -418,6 +431,7 @@ impl ScalarExecutionView<'_> {
         // and its actions act on its values; the event iteration that
         // follows acts on the edges since that instant.
         let mut action_pre_p = std::borrow::Cow::Borrowed(event_pre_p);
+        let mut messages = EventMessages::new(observation);
         let mut history = std::collections::VecDeque::with_capacity(window + 1);
         for event_iteration in 0..self.event_schedule().fixed_point_cap() {
             // The schedule issues the steps of the first pass and of every
@@ -451,14 +465,19 @@ impl ScalarExecutionView<'_> {
                 root_relation_overrides,
                 event_iteration,
             };
+            messages.retain_pass(self, RowEvalPoint { y, p, t }, &action_pre_p, row_filter)?;
             changed |= self.advance_condition_memory(&snapshot, y, p, t)?;
             if !changed && event_iteration_plan_settled(&self.model, y, p)? {
-                return self.converge_event(y, p, &action_pre_p, t, row_filter);
+                return self.converge_event(y, p, &action_pre_p, t, row_filter, &mut messages);
             }
             if initial_event
                 && event_iteration == 0
-                && let Some(outcome) =
-                    self.close_initialization_instant(y, p, t, row_filter, &mut action_pre_p)?
+                && let Some(outcome) = self.close_initialization_instant(
+                    RowEvalPoint { y, p, t },
+                    row_filter,
+                    &mut action_pre_p,
+                    &mut messages,
+                )?
             {
                 return Ok(outcome);
             }
@@ -479,7 +498,7 @@ impl ScalarExecutionView<'_> {
                 &mut project_algebraics,
             )?;
             if !resumed {
-                return self.converge_event(y, p, &action_pre_p, t, row_filter);
+                return self.converge_event(y, p, &action_pre_p, t, row_filter, &mut messages);
             }
             history.clear();
         }
@@ -1391,18 +1410,17 @@ impl ScalarExecutionView<'_> {
     /// when an action ends the event.
     fn close_initialization_instant(
         &self,
-        y: &[f64],
-        p: &[f64],
-        t: f64,
+        point: RowEvalPoint<'_>,
         row_filter: EventUpdateRowFilter,
         action_pre_p: &mut std::borrow::Cow<'_, [f64]>,
+        messages: &mut EventMessages,
     ) -> Result<Option<EventActionOutcome>, RuntimeSolveError> {
-        let outcome = self.eval_event_actions(y, p, action_pre_p, t, row_filter)?;
+        let outcome = self.settled_actions(point, action_pre_p, row_filter, messages)?;
         if outcome != EventActionOutcome::Continue {
             return Ok(Some(outcome));
         }
         *action_pre_p =
-            std::borrow::Cow::Owned(copy_runtime_values(p, "initialization action edges")?);
+            std::borrow::Cow::Owned(copy_runtime_values(point.p, "initialization action edges")?);
         Ok(None)
     }
 
@@ -1416,8 +1434,10 @@ impl ScalarExecutionView<'_> {
         action_pre_p: &[f64],
         t: f64,
         row_filter: EventUpdateRowFilter,
+        messages: &mut EventMessages,
     ) -> Result<EventActionOutcome, RuntimeSolveError> {
-        let outcome = self.eval_event_actions(y, p, action_pre_p, t, row_filter)?;
+        let outcome =
+            self.settled_actions(RowEvalPoint { y, p, t }, action_pre_p, row_filter, messages)?;
         self.release_condition_pulses(y, p, t)?;
         Ok(outcome)
     }
@@ -1438,174 +1458,6 @@ impl ScalarExecutionView<'_> {
             crate::runtime::solve_ops::write_observation_clock_activation_params(&self.model, p);
         }
         clocks_tick
-    }
-
-    /// Every event action's condition at one point, before any action runs or
-    /// reports: the values, the parameter view they were read with, and the
-    /// event observations that view used.
-    fn event_action_values<'v>(
-        &'v self,
-        y: &[f64],
-        p: &'v [f64],
-        event_pre_p: &[f64],
-        t: f64,
-        row_filter: EventUpdateRowFilter,
-        selected: &dyn Fn(usize) -> bool,
-    ) -> Result<EventActionValues<'v>, RuntimeSolveError> {
-        let events = &self.model.problem.events;
-        // A clock ticks in the passes that run its rows: a pass settling only
-        // unowned rows (the initialization instant before a phase-zero tick,
-        // a coincident root's right limit) or a held right limit reads every
-        // clock lane, owner and `when` leaf alike, as not ticking.
-        let clocks_tick = row_filter.accepts(crate::EventPreMode::EventEntry, true);
-        let action_p = event_action_params(&self.model, p, event_pre_p, clocks_tick.then_some(t))?;
-        let mut values = vec![0.0; events.actions.len()];
-        let observations = self.event_observations();
-        let context = RowEvalContext {
-            event_observations: Some(&observations),
-            ..self.row_eval_context()
-        };
-        let mut actions = self.scalar.active_actions.borrow_mut();
-        actions.pending.clear();
-        for (row, action) in events.actions.iter().enumerate() {
-            if self.scalar.event_transaction_coverage.event_actions[row] || !selected(row) {
-                continue;
-            }
-            let active = match action.clock_owner {
-                Some(owner) => {
-                    clocks_tick && self.periodic_clock_active(owner, t, "event action")?
-                }
-                None => true,
-            };
-            if active {
-                actions.pending.push(row);
-            }
-        }
-        self.eval_action_selection(
-            actions.select(&self.scalar.event_action_conditions)?,
-            RowEvalPoint { y, p: &action_p, t },
-            &mut values,
-            context,
-        )?;
-        self.project_event_transaction_action_values(t, row_filter, &mut values)?;
-        Ok(EventActionValues {
-            values,
-            action_p,
-            observations,
-        })
-    }
-
-    /// The message of the first error-level assertion broken at `(y, p, t)`
-    /// among those that read no solver coordinate outside `reads`, read
-    /// without running or reporting any action.
-    ///
-    /// A solve that stops leaves every coordinate it did not reach at its
-    /// seed. An assertion confined to the coordinates of the row the solve
-    /// stopped on reads exactly the values that row was evaluated with, so
-    /// its verdict belongs to that point; any other assertion could be
-    /// reading a seed, and is not asked.
-    pub(crate) fn assertion_broken_within(
-        &self,
-        reads: &[std::ops::Range<usize>],
-        (y, p, t): (&[f64], &[f64], f64),
-    ) -> Result<Option<String>, RuntimeSolveError> {
-        let actions = &self.model.problem.events.actions;
-        let conditions = &self.scalar.event_action_conditions;
-        let confined = |action: usize| {
-            matches!(actions[action].kind, solve::SolveEventActionKind::Assert)
-                && actions[action].clock_owner.is_none()
-                && conditions
-                    .block()
-                    .output_position(action)
-                    .and_then(|(program, _)| conditions.program_y_input_ranges(program))
-                    .is_some_and(|ranges| ranges_within(&ranges, reads))
-        };
-        let EventActionValues {
-            values,
-            action_p,
-            observations,
-        } = self.event_action_values(y, p, p, t, EventUpdateRowFilter::UnownedOnly, &confined)?;
-        let context = RowEvalContext {
-            event_observations: Some(&observations),
-            ..self.row_eval_context()
-        };
-        for (action, value) in values.iter().enumerate() {
-            if *value > 0.5 && confined(action) {
-                return self
-                    .event_action_message(
-                        &actions[action],
-                        RowEvalPoint { y, p: &action_p, t },
-                        context,
-                    )
-                    .map(Some);
-            }
-        }
-        Ok(None)
-    }
-
-    pub fn eval_event_actions(
-        &self,
-        y: &[f64],
-        p: &[f64],
-        event_pre_p: &[f64],
-        t: f64,
-        row_filter: EventUpdateRowFilter,
-    ) -> Result<EventActionOutcome, RuntimeSolveError> {
-        let events = &self.model.problem.events;
-        let EventActionValues {
-            values,
-            action_p,
-            observations,
-        } = self.event_action_values(y, p, event_pre_p, t, row_filter, &|_| true)?;
-        let context = RowEvalContext {
-            event_observations: Some(&observations),
-            ..self.row_eval_context()
-        };
-        let mut request = solve_eval::EventActionRequest::Continue;
-        for (value, action) in values.iter().zip(&events.actions) {
-            if *value <= 0.5 {
-                continue;
-            }
-            match action.kind {
-                solve::SolveEventActionKind::Assert => {
-                    request = solve_eval::EventActionRequest::AssertionFailed {
-                        message: self.event_action_message(
-                            action,
-                            RowEvalPoint { y, p: &action_p, t },
-                            context,
-                        )?,
-                    };
-                    break;
-                }
-                solve::SolveEventActionKind::Terminate => {
-                    request = solve_eval::EventActionRequest::Terminate {
-                        message: self.event_action_message(
-                            action,
-                            RowEvalPoint { y, p: &action_p, t },
-                            context,
-                        )?,
-                    };
-                    break;
-                }
-                solve::SolveEventActionKind::Warning | solve::SolveEventActionKind::Print => {}
-            }
-        }
-        if !matches!(
-            request,
-            solve_eval::EventActionRequest::AssertionFailed { .. }
-        ) {
-            self.report_violated_warnings(&values, y, &action_p, t, context)?;
-            self.report_model_messages(&values, y, &action_p, t)?;
-        }
-        match request {
-            solve_eval::EventActionRequest::Continue => Ok(EventActionOutcome::Continue),
-            solve_eval::EventActionRequest::AssertionFailed { message } => {
-                Ok(EventActionOutcome::AssertionFailed { time: t, message })
-            }
-            solve_eval::EventActionRequest::Terminate { message } => {
-                Ok(EventActionOutcome::Terminated { time: t, message })
-            }
-        }
     }
 
     pub(crate) fn populate_solver_y_from_state(
@@ -1888,24 +1740,6 @@ fn mode_sides(mut mode: usize, count: usize) -> Vec<f64> {
         mode >>= 1;
     }
     sides
-}
-
-/// Every event action's condition at one point, with the parameter view and
-/// event observations they were read with.
-struct EventActionValues<'v> {
-    values: Vec<f64>,
-    action_p: std::borrow::Cow<'v, [f64]>,
-    observations: solve_eval::CheckedEventObservationContext<'v>,
-}
-
-/// Whether every interval of `ranges` lies inside one interval of `reads`,
-/// both sorted and merged as `row_y_input_ranges` returns them.
-fn ranges_within(ranges: &[std::ops::Range<usize>], reads: &[std::ops::Range<usize>]) -> bool {
-    ranges.iter().all(|range| {
-        reads
-            .iter()
-            .any(|read| read.start <= range.start && range.end <= read.end)
-    })
 }
 
 #[cfg(test)]

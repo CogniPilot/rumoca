@@ -84,6 +84,9 @@ pub use compiled_expressions::{
 use compiled_inventory::{CompiledExpressions, PreparedExpressions, require_prepared};
 use compiled_lifecycle::CompiledLifecycle;
 mod coupled_event;
+mod event_actions;
+use event_actions::EventMessages;
+pub(crate) use event_actions::EventObservation;
 mod discrete_rows;
 mod event_transactions;
 pub use event_transactions::EventTransactionExecution;
@@ -404,6 +407,7 @@ struct ScalarExecutionInventory {
     observation_authority: solve_eval::EventObservationAuthority,
     root_condition_rows: PreparedScalarProgramBlock,
     event_action_conditions: PreparedScalarProgramBlock,
+    pass_messages: event_actions::PassMessages,
     active_actions: RefCell<ActiveActions>,
     parameter_assertion_receipts: Rc<RefCell<solve::ParameterAssertionReceipts>>,
     root_condition_plan: Option<RootConditionPlan>,
