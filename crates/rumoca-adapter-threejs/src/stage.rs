@@ -703,6 +703,13 @@ fn projector_interface(symbol: &str) -> Result<Interface> {
 }
 
 fn surface_interface(symbol: &str) -> Option<Interface> {
+    building_interface(symbol)
+        .or_else(|| vegetation_interface(symbol))
+        .or_else(|| material_interface(symbol))
+}
+
+/// Lit building faces: the city pane, facade finish, window light and room light.
+fn building_interface(symbol: &str) -> Option<Interface> {
     Some(match symbol {
         "earthCityPane" => preview_interface("cityPane").ok()?,
         "earthFacadeFinish" => sample_ports!(
@@ -720,6 +727,21 @@ fn surface_interface(symbol: &str) -> Option<Interface> {
             "ray.viewCos" => "viewCos", "s.facing" => "lightCos", "ray.elevation" => "reflectedUp",
             "ray.solarCosine" => "reflectedSun", "ray.solarHeight" => "sunUp"
         ),
+        "earthRoomLight" => sample_ports!(
+            "red green blue"; "point" => "x y z", "n" => "nx ny nz",
+            "fixture" => "lightX lightY lightZ radius", "radiance" => "lightR lightG lightB",
+            "lamp" => "r g b"
+        ),
+        "earthRoomGlow" => sample_ports!(
+            "red green blue"; "totalEmissiveRadiance" => "r g b", "sourceENU.z" => "sunUp"
+        ),
+        _ => return None,
+    })
+}
+
+/// Trees and grass blades: their range, motion and pixel coverage masks.
+fn vegetation_interface(symbol: &str) -> Option<Interface> {
+    Some(match symbol {
         "earthTreeRange" => sample_ports!(
             "nearTree gain fadeStart fadeEnd"; "treeEye" => "eyeX eyeY eyeZ",
             "instanceMatrix[3]" => "originX originY originZ"
@@ -757,14 +779,14 @@ fn surface_interface(symbol: &str) -> Option<Interface> {
             ],
             "pointX pointZ coverage",
         ),
-        "earthRoomLight" => sample_ports!(
-            "red green blue"; "point" => "x y z", "n" => "nx ny nz",
-            "fixture" => "lightX lightY lightZ radius", "radiance" => "lightR lightG lightB",
-            "lamp" => "r g b"
-        ),
-        "earthRoomGlow" => sample_ports!(
-            "red green blue"; "totalEmissiveRadiance" => "r g b", "sourceENU.z" => "sunUp"
-        ),
+        _ => return None,
+    })
+}
+
+/// Surface materials: weather and season cover, local lighting, reflection,
+/// finish and emission, and the airframe footprint.
+fn material_interface(symbol: &str) -> Option<Interface> {
+    Some(match symbol {
         "earthFilmBlend" => sample_ports!(
             "red green blue"; "lit" => "r g b", "finish" => "finishR finishG finishB",
             "s.reflective" => "reflective", "puddle" => "pool"
@@ -1529,8 +1551,8 @@ mod tests {
     use super::*;
     use minijinja::UndefinedBehavior;
 
-    #[test]
-    fn surface_ports_follow_the_compiled_order_and_require_the_wet_path() -> Result<()> {
+    /// A strict environment with the globals the surface templates read.
+    fn surface_environment() -> Environment<'static> {
         let mut env = Environment::new();
         env.set_undefined_behavior(UndefinedBehavior::Strict);
         for name in [
@@ -1547,6 +1569,12 @@ mod tests {
         ] {
             env.add_global(name, "");
         }
+        env
+    }
+
+    /// Binds every surface model in compiled order; `LocalSurface` must
+    /// refuse fields without the wet path first.
+    fn bind_surface_models(env: &mut Environment<'static>) -> Result<String> {
         let mut bundle = String::new();
         for model in [
             "TreeRange",
@@ -1579,19 +1607,12 @@ mod tests {
             if model == "LocalSurface" {
                 let missing = fields.replace("path ", "");
                 assert!(
-                    bind_material(
-                        &mut env,
-                        &mut bundle,
-                        model,
-                        &inputs,
-                        &missing,
-                        String::new()
-                    )
-                    .is_err()
+                    bind_material(env, &mut bundle, model, &inputs, &missing, String::new())
+                        .is_err()
                 );
             }
             bind_material(
-                &mut env,
+                env,
                 &mut bundle,
                 model,
                 &inputs,
@@ -1599,6 +1620,13 @@ mod tests {
                 format!("kernel_{model}"),
             )?;
         }
+        Ok(bundle)
+    }
+
+    #[test]
+    fn surface_ports_follow_the_compiled_order_and_require_the_wet_path() -> Result<()> {
+        let mut env = surface_environment();
+        let bundle = bind_surface_models(&mut env)?;
         assert!(bundle.contains("bindTreeMotion(shader,uniforms)"));
         assert!(bundle.contains("uniform vec2 treeWind;"));
         assert!(bundle.contains("treeView=earthTreeRange(instanceMatrix[3].z,instanceMatrix[3].y,instanceMatrix[3].x,treeEye.z,treeEye.y,treeEye.x)"));

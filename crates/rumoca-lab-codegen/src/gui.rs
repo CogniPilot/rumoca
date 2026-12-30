@@ -673,91 +673,98 @@ fn render(root: &Path, session: &mut Session, panel: &Projection) -> Result<Stri
     } else if panel.template == "launcher.mjs" {
         launcher_controls(root, session, &mut source)?;
     } else if panel.template == "actions.mjs" {
-        let legend = crate::flight::recording_table(session, "RumPakStd.GUI.OceanLegend")?;
-        source.push_str(&format!(
-            "export const oceanLegend=Object.freeze({legend});\n"
-        ));
-        load(session, &root.join("modelica/Rumoca/GUI/Session.mo"))?;
-        load(
-            session,
-            &root.join("modelica/Rumoca/Weather/Illumination.mo"),
-        )?;
-        load(session, &root.join("modelica/Rumoca/Weather/Timeline.mo"))?;
-        load(session, &root.join("modelica/Rumoca/GUI/Performance.mo"))?;
-        let controls = [
-            "LoadProgress",
-            "FormValue",
-            "WindSetting",
-            "OverrideTime",
-            "DrawerInset",
-            "ControlFace",
-            "EffectsLevel",
-            "SceneSurface",
-            "AxisCommand",
-            "ReadoutScale",
-            "KeyResponse",
-            "ChoiceChange",
-            "DrawerTransition",
-            "SwitchDisplay",
-            "ChoiceAccess",
-            "ChoiceAdvance",
-            "TransmitterStick",
-            "Relaunch",
-            "WaveScope",
-            "InspectionMode",
-            "ForecastMode",
-            "DrawingScale",
-            "RayBuffer",
-            "CloudTravel",
-            "SkyStyle",
-        ];
-        let models = controls
-            .into_iter()
-            .chain(COMMANDS.iter().copied())
-            .map(|name| ("Rumoca.GUI.Session", name))
-            .chain(OCEAN_CONTROLS.iter().map(|&name| ("RumPakStd.GUI", name)))
-            .chain([
-                ("Rumoca.Weather", "Illumination"),
-                ("Rumoca.Weather.Timeline", "WindSample"),
-                ("Rumoca.Weather.Timeline", "SurfaceStore"),
-                ("Rumoca.Weather.Timeline", "Season"),
-                ("Rumoca.Weather.Timeline", "ForecastSource"),
-                ("Rumoca.Weather.Timeline", "ForecastClock"),
-                ("Rumoca.Weather.Timeline", "ForecastFields"),
-                ("Rumoca.Weather.Timeline", "ForecastFrame"),
-                ("Rumoca.Weather.Timeline", "ForecastEdit"),
-                ("Rumoca.Weather.Timeline", "HourlyForecast"),
-            ])
-            .chain([
-                ("Rumoca.Audio", "LandscapeCell"),
-                ("Rumoca.Audio", "LandscapeMix"),
-                ("Rumoca.Audio", "CueGate"),
-                ("Rumoca.Audio", "CueCurve"),
-                ("Rumoca.Audio", "CueTransition"),
-                ("Rumoca.Audio", "ListenerProjection"),
-                ("Rumoca.Audio", "CueMix"),
-                ("Rumoca.Audio", "CueEnvelope"),
-            ])
-            .chain(
-                TIMING
-                    .iter()
-                    .copied()
-                    .chain([
-                        "TimingPhases",
-                        "TimingCost",
-                        "TimingStatus",
-                        "TimingCadence",
-                        "TimingRefresh",
-                        "TimingJob",
-                        "TimingBatch",
-                        "TimingScene",
-                        "TimingScale",
-                    ])
-                    .map(|name| ("Rumoca.GUI.Performance", name)),
-            );
-        control_functions(root, session, &mut source, models)?;
+        action_controls(root, session, &mut source)?;
     }
     Ok(source)
+}
+
+/// The ocean legend and the control functions the actions panel calls:
+/// session controls and commands, weather, audio cues and timing.
+fn action_controls(root: &Path, session: &mut Session, source: &mut String) -> Result<()> {
+    let legend = crate::flight::recording_table(session, "RumPakStd.GUI.OceanLegend")?;
+    source.push_str(&format!(
+        "export const oceanLegend=Object.freeze({legend});\n"
+    ));
+    load(session, &root.join("modelica/Rumoca/GUI/Session.mo"))?;
+    load(
+        session,
+        &root.join("modelica/Rumoca/Weather/Illumination.mo"),
+    )?;
+    load(session, &root.join("modelica/Rumoca/Weather/Timeline.mo"))?;
+    load(session, &root.join("modelica/Rumoca/GUI/Performance.mo"))?;
+    let controls = [
+        "LoadProgress",
+        "FormValue",
+        "WindSetting",
+        "OverrideTime",
+        "DrawerInset",
+        "ControlFace",
+        "EffectsLevel",
+        "SceneSurface",
+        "AxisCommand",
+        "ReadoutScale",
+        "KeyResponse",
+        "ChoiceChange",
+        "DrawerTransition",
+        "SwitchDisplay",
+        "ChoiceAccess",
+        "ChoiceAdvance",
+        "TransmitterStick",
+        "Relaunch",
+        "WaveScope",
+        "InspectionMode",
+        "ForecastMode",
+        "DrawingScale",
+        "RayBuffer",
+        "CloudTravel",
+        "SkyStyle",
+    ];
+    let models = controls
+        .into_iter()
+        .chain(COMMANDS.iter().copied())
+        .map(|name| ("Rumoca.GUI.Session", name))
+        .chain(OCEAN_CONTROLS.iter().map(|&name| ("RumPakStd.GUI", name)))
+        .chain([
+            ("Rumoca.Weather", "Illumination"),
+            ("Rumoca.Weather.Timeline", "WindSample"),
+            ("Rumoca.Weather.Timeline", "SurfaceStore"),
+            ("Rumoca.Weather.Timeline", "Season"),
+            ("Rumoca.Weather.Timeline", "ForecastSource"),
+            ("Rumoca.Weather.Timeline", "ForecastClock"),
+            ("Rumoca.Weather.Timeline", "ForecastFields"),
+            ("Rumoca.Weather.Timeline", "ForecastFrame"),
+            ("Rumoca.Weather.Timeline", "ForecastEdit"),
+            ("Rumoca.Weather.Timeline", "HourlyForecast"),
+        ])
+        .chain([
+            ("Rumoca.Audio", "LandscapeCell"),
+            ("Rumoca.Audio", "LandscapeMix"),
+            ("Rumoca.Audio", "CueGate"),
+            ("Rumoca.Audio", "CueCurve"),
+            ("Rumoca.Audio", "CueTransition"),
+            ("Rumoca.Audio", "ListenerProjection"),
+            ("Rumoca.Audio", "CueMix"),
+            ("Rumoca.Audio", "CueEnvelope"),
+        ])
+        .chain(
+            TIMING
+                .iter()
+                .copied()
+                .chain([
+                    "TimingPhases",
+                    "TimingCost",
+                    "TimingStatus",
+                    "TimingCadence",
+                    "TimingRefresh",
+                    "TimingJob",
+                    "TimingBatch",
+                    "TimingScene",
+                    "TimingScale",
+                ])
+                .map(|name| ("Rumoca.GUI.Performance", name)),
+        );
+    control_functions(root, session, source, models)?;
+    Ok(())
 }
 
 fn registry(root: &Path, session: &mut Session, panels: &[Projection]) -> Result<String> {

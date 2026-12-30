@@ -1167,6 +1167,11 @@ fn regenerate(write: bool) {
         write,
     );
     update_array_modules(&mut compiler, &root, write);
+    update_kernel_modules(&mut compiler, &root, write);
+}
+
+/// Regenerates the generated kernel modules, each from its Modelica package.
+fn update_kernel_modules(compiler: &mut Session, root: &Path, write: bool) {
     for (path, package, entries) in [
         (
             "crates/rumoca-ir-solve/src/fmi/fixed_step_tableau/kernels.rs",
@@ -1228,7 +1233,7 @@ fn regenerate(write: bool) {
         ),
     ] {
         let mut expected = generate(
-            &mut compiler,
+            compiler,
             package,
             entries,
             path.starts_with("crates/rumoca-solver/src/numerics/"),
