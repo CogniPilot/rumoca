@@ -64,6 +64,23 @@ impl<'facts> MaterializedAnchors<'facts> {
         }
     }
 
+    /// Leaves whose value is available without consulting a definition or a
+    /// call frame. A state is available but still anchors the reconstruction.
+    pub(in crate::dae_transform) fn direct_value(
+        operation: &dae::ExpressionOperation<'_>,
+        record_state: impl FnOnce(u32),
+    ) -> bool {
+        match *operation {
+            dae::ExpressionOperation::Literal(_) | dae::ExpressionOperation::Range(_) => true,
+            dae::ExpressionOperation::Coordinate(dae::CoordinateView::State(state)) => {
+                record_state(state.index());
+                true
+            }
+            dae::ExpressionOperation::Coordinate(coordinate) => is_known(coordinate),
+            _ => false,
+        }
+    }
+
     /// The sorted, deduplicated states `expression` materializes from in
     /// `context`, or `None` when its value does not materialize.
     pub(in crate::dae_transform) fn state_anchors_in_context<'dae>(
@@ -321,6 +338,13 @@ fn can_materialize_holonomic_value_in_context<'dae>(
     context: &FunctionCallContext<'dae>,
     states: &mut Vec<u32>,
 ) -> bool {
+    let Some(node) = view.expression(expression) else {
+        return false;
+    };
+    let operation = node.operation();
+    if MaterializedAnchors::direct_value(&operation, |state| states.push(state)) {
+        return true;
+    }
     let scoped_context = context.scoped_to_expression(view, expression);
     let context = &scoped_context;
     if let Some(branch) = context.selected_branch(view, expression) {
@@ -348,10 +372,7 @@ fn can_materialize_holonomic_value_in_context<'dae>(
             Visit::Pending => visited[index] = Visit::InProgress,
         }
     }
-    let Some(expression) = view.expression(expression) else {
-        return false;
-    };
-    let materializable = materialize_operation(view, anchors, expression, visited, context, states);
+    let materializable = materialize_operation(view, anchors, operation, visited, context, states);
     if context.is_empty() {
         visited[index] = if materializable {
             Visit::Differentiable
@@ -365,18 +386,12 @@ fn can_materialize_holonomic_value_in_context<'dae>(
 fn materialize_operation<'dae>(
     view: dae::DaeView<'dae>,
     anchors: &mut MaterializedAnchors<'_>,
-    expression: dae::ExpressionView<'dae>,
+    operation: dae::ExpressionOperation<'dae>,
     visited: &mut VisitMarks,
     context: &FunctionCallContext<'dae>,
     states: &mut Vec<u32>,
 ) -> bool {
-    match expression.operation() {
-        dae::ExpressionOperation::Literal(_) | dae::ExpressionOperation::Range(_) => true,
-        dae::ExpressionOperation::Coordinate(coordinate) if is_known(coordinate) => true,
-        dae::ExpressionOperation::Coordinate(dae::CoordinateView::State(state)) => {
-            states.push(state.index());
-            true
-        }
+    match operation {
         dae::ExpressionOperation::Coordinate(dae::CoordinateView::FunctionParameter(parameter)) => {
             context
                 .parameter_argument(parameter)
