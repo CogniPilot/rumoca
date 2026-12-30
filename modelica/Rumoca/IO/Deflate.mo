@@ -1,6 +1,7 @@
 within Rumoca.IO;
 encapsulated package Deflate "RFC 1951 decoding and stored-block zlib encoding"
   import Modelica;
+  import Rumoca.IO.BinaryFrames;
   constant Integer powers[16]={1,2,4,8,16,32,64,128,256,512,1024,2048,4096,8192,16384,32768};
   record Tree
     Integer counts[15],start[15],symbols[288];
@@ -13,27 +14,24 @@ encapsulated package Deflate "RFC 1951 decoding and stored-block zlib encoding"
     Integer n=size(data,1);
     Integer blocks=max(1,div(n,65535)+(if mod(n,65535)==0 then 0 else 1));
     Integer used=0,p=3,count,octet;
-    Integer a=1,b=0;
+    Integer a,b;
   algorithm
     assert(n<=2147483647-6-5*blocks,"zlib stream is too large");
     bytes:=fill(0,6+5*blocks+n);
-    bytes[1:2]:={120,1};
+    bytes[1:2]:=BinaryFrames.zlibHeader();
     for i in 1:blocks loop
       count:=min(65535,n-used);
-      bytes[p:p+4]:={if i==blocks then 1 else 0,mod(count,256),div(count,256),
-        mod(65535-count,256),div(65535-count,256)};
+      bytes[p:p+4]:=BinaryFrames.storedBlock(count,i==blocks);
       for j in 1:count loop
         octet:=data[used+j];
         assert(octet>=0 and octet<=255,"Invalid octet");
         bytes[p+4+j]:=octet;
-        a:=mod(a+octet,65521);
-        b:=mod(b+a,65521);
       end for;
       p:=p+5+count;
       used:=used+count;
     end for;
-    // RFC 1950 places the Adler-32 checksum in network byte order.
-    bytes[p:p+3]:={div(b,256),mod(b,256),div(a,256),mod(a,256)};
+    (a,b):=BinaryFrames.adler32(data,1,0);
+    bytes[p:p+3]:=BinaryFrames.checksum(a,b);
   end zlibStored;
 
   function bits

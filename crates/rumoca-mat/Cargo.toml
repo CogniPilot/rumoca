@@ -1,6 +1,6 @@
 [package]
 name = "rumoca-mat"
-description = "MAT-file matrix decoding for Rumoca"
+description = "MAT-file matrix encoding and decoding for Rumoca"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
