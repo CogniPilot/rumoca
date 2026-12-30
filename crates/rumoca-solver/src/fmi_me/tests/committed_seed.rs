@@ -38,6 +38,28 @@ fn derivative_after(kernel: &mut SolveMeKernel, trials: &[f64], x: f64) -> u64 {
 }
 
 #[test]
+fn importer_restores_the_pending_and_resolved_accepted_point() {
+    let mut kernel = continuous_kernel(&nonlinear_right_limit_seed_model(), &importer());
+    kernel.set_time(MeTime::at(0.1)).unwrap();
+    kernel.set_continuous_states(&[4.2]).unwrap();
+    kernel.completed_integrator_step(true).unwrap();
+    let pending = kernel.fmu_state().unwrap();
+    let expected = derivative_after(&mut kernel, &[], 4.2);
+    let resolved = kernel.fmu_state().unwrap();
+    let trial = derivative_after(&mut kernel, &[], 5.0);
+
+    for snapshot in [&pending, &resolved] {
+        kernel.set_time(MeTime::at(0.2)).unwrap();
+        kernel.set_continuous_states(&[7.0]).unwrap();
+        kernel.completed_integrator_step(true).unwrap();
+        derivative_after(&mut kernel, &[], 7.0);
+        kernel.reset_to_fmu_state(snapshot).unwrap();
+        assert_eq!(derivative_after(&mut kernel, &[3.9], 4.2), expected);
+        assert_eq!(derivative_after(&mut kernel, &[6.5], 5.0), trial);
+    }
+}
+
+#[test]
 fn importer_trial_histories_from_one_commit_give_bit_identical_refreshes() {
     // `a² = x` settles by Newton; a warm start carried over from the last
     // trial reaches `sqrt(5)` along a different path for each history.

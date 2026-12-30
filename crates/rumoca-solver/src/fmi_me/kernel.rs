@@ -245,7 +245,7 @@ pub struct SolveMeKernel {
     boundary_event_pre_p: Option<SharedCoordinates>,
 
     solver_y_guess: solver_guess::SolverGuess,
-    committed_seed: RefCell<committed_seed::CommittedSeed>,
+    committed_seed: RefCell<Option<committed_seed::CommittedSeed>>,
     /// Who orders this instance's evaluations (Solve IR `RefreshExecutor`).
     refresh_executor: rumoca_ir_solve::RefreshExecutor,
     /// Indicator working storage sized once from [`FmiIndicatorPlan`], so an
@@ -303,7 +303,7 @@ pub(crate) struct MeKernelSnapshot {
     boundary_event_pre_y: Option<SharedCoordinates>,
     boundary_event_pre_p: Option<SharedCoordinates>,
     solver_y_guess: SharedCoordinates,
-    committed_seed: committed_seed::CommittedSeed,
+    committed_seed: Option<committed_seed::CommittedSeed>,
     derivative_cache: Option<CachedDerivative>,
     root_cache: Option<CachedRootConditions>,
     continuous_linearization_cache: Option<CachedContinuousLinearization>,

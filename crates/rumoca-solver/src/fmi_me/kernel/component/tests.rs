@@ -422,6 +422,15 @@ fn public_observation_refreshes_clock_alias_without_mutating_event_state() {
 }
 
 #[test]
+fn integrator_snapshots_carry_only_the_live_warm_start() {
+    let mut kernel = instantiate(&steep_algebraic_time_event_model());
+    kernel.commit_seed();
+    let saved = kernel.fmu_state().unwrap();
+    assert!(saved.component.committed_seed.is_none());
+    assert!(!saved.component.solver_y_guess.is_empty());
+}
+
+#[test]
 fn snapshots_share_the_solver_guess_until_a_write_and_isolate_prefix_probes() {
     let mut kernel = instantiate(&steep_algebraic_time_event_model());
     kernel.solver_y_guess.borrow_mut()[0] = -0.0;
