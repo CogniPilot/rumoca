@@ -2,6 +2,8 @@ use std::marker::PhantomData;
 
 use rumoca_core::ClockRational;
 
+use crate::conditions::ConditionNode;
+use crate::expression::ExprNode;
 use crate::model::{Storage, check_provenance, checked_u32, unknown};
 use crate::{
     ConditionId, DaeConstructionError, DaeProvenance, EventActionId, ExprId, ScalarType, StateId,
@@ -31,6 +33,7 @@ pub(crate) enum EventActionKind {
     Terminate { message: u32 },
     Print { message: u32 },
     Reinitialize { state: u32, value: u32 },
+    Invoke { call: u32 },
 }
 
 /// The MLS §8.3.7 level of a function assertion.
@@ -116,6 +119,11 @@ pub enum EventActionOperation<'dae> {
     /// action is active at a settled event.
     Print {
         message: ExprId<'dae>,
+    },
+    /// Execute a function statement for its effects. Its original call
+    /// occurrence owns the arguments, and no variable receives the result.
+    Invoke {
+        call: ExprId<'dae>,
     },
     Reinitialize {
         state: StateId<'dae>,
@@ -298,6 +306,38 @@ impl<'dae> Events<'_, 'dae> {
             EventActionKind::Print {
                 message: message.index(),
             },
+        )
+    }
+
+    /// Retain a call with no receiver under its statement activation.
+    pub fn invoke(
+        &mut self,
+        trigger: ConditionId<'dae>,
+        guard: ConditionId<'dae>,
+        call: ExprId<'dae>,
+        provenance: DaeProvenance,
+    ) -> Result<EventActionId<'dae>, DaeConstructionError> {
+        check_provenance(self.source_map, provenance)?;
+        self.expect_guard(trigger, provenance)?;
+        self.expect_guard(guard, provenance)?;
+        self.storage.expect_closed_expression(call, provenance)?;
+        let owns_call = matches!(
+            self.storage.expressions.nodes.get(call.index() as usize),
+            Some(ExprNode::Call { owner, output: 0, derivative: None, .. }) if *owner == call.index()
+        );
+        if !owns_call
+            || self.storage.expr_provenance(call, provenance)? != provenance
+            || self.storage.conditions[trigger.index() as usize].node == Some(ConditionNode::Always)
+        {
+            return Err(DaeConstructionError::InvalidEventInvocation {
+                span: provenance.span(),
+            });
+        }
+        self.insert_action(
+            trigger,
+            guard,
+            EventActionKind::Invoke { call: call.index() },
+            provenance,
         )
     }
 

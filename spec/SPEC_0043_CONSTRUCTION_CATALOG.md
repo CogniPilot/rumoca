@@ -73,6 +73,15 @@ legal once its ledger row records it, and only crossing a 250-line step forces
 the row to be rewritten. Measured, checked, and stated as an acceptance contract
 in `crates/rumoca/tests/suite_gates/dae_loc_trigger_test.rs`.
 
+**2026-12-30 discarded call review**
+
+Relative to `db908db12`, core grew by 47 lines to 22,962 and wire by
+seven to 6,667, totaling 29,629. All three rounded ceilings hold.
+`events` checks the original call occurrence, its provenance and its
+activation. The view and schema 65 replay that expression identity through
+the same constructor. The existing call owns the arguments and result
+types. No receiver, second argument list or new file operation is needed.
+
 **2026-12-30 MAT interface review (#1169)**
 
 The §1a count rose from 29,476 at `19543773b` to 29,575. Core grew

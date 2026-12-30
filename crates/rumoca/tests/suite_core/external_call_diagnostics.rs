@@ -86,6 +86,50 @@ fn external_c_include_does_not_change_the_diagnostic_category() {
 }
 
 #[test]
+fn discarded_event_call_retains_the_foreign_call_site() {
+    check_foreign_call(
+        "impure",
+        "external \"C\" y = sin(x);",
+        r#"function report
+  input Real t;
+  output Real value;
+algorithm
+  value := f(t);
+end report;
+Real x(start=0, fixed=true);
+equation
+  der(x) = 1;
+algorithm
+  when sample(0, 0.5) then
+    report(x);
+  end when;"#,
+        "f(t)",
+    );
+}
+
+#[test]
+fn a_text_argument_with_no_numeric_slot_still_checks_its_foreign_call() {
+    check_foreign_call(
+        "impure",
+        "external \"C\" y = sin(x);",
+        r#"function report
+  input String text;
+  output Boolean accepted;
+algorithm
+  accepted := true;
+end report;
+Real x(start=0, fixed=true);
+equation
+  der(x) = 1;
+algorithm
+  when initial() then
+    report(String(f(x)));
+  end when;"#,
+        "f(x)",
+    );
+}
+
+#[test]
 fn nested_external_c_call_names_the_foreign_leaf_not_the_wrapper() {
     check_foreign_call(
         "pure",

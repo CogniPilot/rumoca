@@ -4375,7 +4375,7 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
         // leaf for it (see `lower_value_type_leaves`). Packing a start here
         // would make the call site one leaf wider than the owner it calls.
         // A text input occupies no leaf either (`is_text_value`).
-        if value.dimensions().contains(&0) || crate::lower::typed_functions::is_text_value(value) {
+        if crate::lower::typed_functions::omits_numeric_input(value) {
             return Ok(());
         }
         if !value.is_record() {
@@ -4412,9 +4412,7 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
                     span,
                 ));
             }
-            if field_value.dimensions().contains(&0)
-                || crate::lower::typed_functions::is_text_value(field_value)
-            {
+            if crate::lower::typed_functions::omits_numeric_input(field_value) {
                 continue;
             }
             if field_value.scalar_type() == dae::ScalarType::Integer

@@ -4,18 +4,24 @@
 use super::*;
 use crate::construction::terminal_print::terminal_print_message;
 
-pub(in crate::construction) struct ModelEventFunctionCallPlan {
-    pub(in crate::construction) outputs: Vec<Option<ModelEventFunctionOutputPlan>>,
-    /// The call is a terminal print (MLS 3.7 §12.9), owned by one event
-    /// action that reports its message; it has no outputs.
-    pub(in crate::construction) terminal_print: bool,
+pub(in crate::construction) enum ModelEventFunctionCallPlan {
+    Assign(Vec<Option<ModelEventFunctionOutputPlan>>),
+    TerminalPrint,
+    Invoke,
 }
 
 impl ModelEventFunctionCallPlan {
+    pub(in crate::construction) fn outputs(&self) -> &[Option<ModelEventFunctionOutputPlan>] {
+        match self {
+            Self::Assign(outputs) => outputs,
+            Self::TerminalPrint | Self::Invoke => &[],
+        }
+    }
+
     /// Complete primitive-coordinate closure across retained result slots.
     /// Topology and construction consume the same record receiver projections.
     pub(in crate::construction) fn receiver_targets(&self) -> impl Iterator<Item = &VarName> {
-        self.outputs
+        self.outputs()
             .iter()
             .flatten()
             .flat_map(ModelEventFunctionOutputPlan::receivers)
@@ -190,6 +196,13 @@ fn analyze_when_function_call_equations(
                         *span,
                     ));
                 };
+                if outputs.is_empty() {
+                    return Err(ToDaeError::unsupported_flat(
+                        "when function-call outputs",
+                        "a tuple when equation requires at least one receiver",
+                        *span,
+                    ));
+                }
                 let receivers = outputs
                     .iter()
                     .map(|output| Some(EventCallReceiver::Name(output)))
@@ -268,10 +281,7 @@ fn analyze_event_function_call_statements(
                 let plan = if outputs.iter().all(Option::is_none)
                     && terminal_print_message(context.flat, comp, args).is_some()
                 {
-                    ModelEventFunctionCallPlan {
-                        outputs: Vec::new(),
-                        terminal_print: true,
-                    }
+                    ModelEventFunctionCallPlan::TerminalPrint
                 } else {
                     let outputs = outputs
                         .iter()
@@ -351,6 +361,9 @@ fn analyze_event_function_call(
             span,
         ));
     }
+    if outputs.iter().all(Option::is_none) {
+        return Ok(ModelEventFunctionCallPlan::Invoke);
+    }
     let function = &context.flat.functions[&certificate.key.function];
     let mut output_plans = Vec::with_capacity(outputs.len());
     for (ordinal, output) in outputs.iter().enumerate() {
@@ -396,10 +409,7 @@ fn analyze_event_function_call(
             span,
         ));
     }
-    Ok(ModelEventFunctionCallPlan {
-        outputs: output_plans,
-        terminal_print: false,
-    })
+    Ok(ModelEventFunctionCallPlan::Assign(output_plans))
 }
 
 fn analyze_event_function_output(

@@ -20,6 +20,11 @@ pub(super) fn is_zero_size(value_type: &dae::ValueType) -> bool {
     value_type.dimensions().contains(&0)
 }
 
+/// Values omitted from the numeric call interface even as whole arguments.
+pub(in crate::lower) fn omits_numeric_input(value_type: &dae::ValueType) -> bool {
+    is_zero_size(value_type) || is_text_value(value_type)
+}
+
 /// Typed leaves one DAE value type occupies in a pure-call interface.
 ///
 /// A leaf holds scalars, so a value type holds exactly as many leaves as it
@@ -107,7 +112,7 @@ pub(super) fn lower_value_type_layout<'dae>(
     let value_type = view
         .value_type(id)
         .ok_or(solve::SolveProgramConstructionError::WireMismatch)?;
-    if is_zero_size(value_type) || is_text_value(value_type) {
+    if omits_numeric_input(value_type) {
         return Ok(ValueTypeLayout {
             leaves: Vec::new(),
             runtime_tensors: Vec::new(),

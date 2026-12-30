@@ -29,6 +29,38 @@ type RegisteredExpressionCalls<'dae, Scope> = (
 );
 
 impl<'dae> PureCallRegistry<'dae> {
+    /// String and empty-array arguments have no numeric registers. Check
+    /// their entire call trees before omitting them from an event invocation,
+    /// including arguments of nested calls in the model expression.
+    pub(in crate::lower) fn check_omitted_inputs(
+        &mut self,
+        view: dae::DaeView<'dae>,
+        arguments: dae::ExpressionOperands<'dae>,
+        span: rumoca_core::Span,
+    ) -> Result<(), crate::LowerError> {
+        let mut omitted = Vec::new();
+        dae::ExpressionTraversal::new().visit_pruned(view, arguments.iter(), |id, node| {
+            if super::omits_numeric_input(node.value_type()) {
+                omitted.push((id, ()));
+                return false;
+            }
+            true
+        });
+        if omitted.is_empty() {
+            return Ok(());
+        }
+        let (_, _, assertions, _, _) = self
+            .register_expression_calls(view, omitted, Default::default())
+            .map_err(|error| error.into_lower_error(span))?;
+        if let Some(first) = assertions.first() {
+            return Err(crate::LowerError::unsupported(
+                "an assertion in a String or empty-array argument requires an evaluation owner",
+                first.assertion.provenance.span(),
+            ));
+        }
+        Ok(())
+    }
+
     // SPEC_0021: Exception - exhaustive expression-tree walk for nested call ownership.
     #[allow(clippy::excessive_nesting)]
     pub(super) fn register_expression_calls<Scope: Copy + Eq>(

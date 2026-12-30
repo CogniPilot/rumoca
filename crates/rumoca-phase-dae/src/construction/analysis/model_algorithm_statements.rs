@@ -792,10 +792,11 @@ impl AlgorithmScope<'_> {
         outputs: &[Option<rumoca_core::ComponentReference>],
         span: Span,
     ) -> Result<(), ToDaeError> {
-        let Self { flat, roles, .. } = self;
         validate_function_call_callee(comp, span)?;
-        if (outputs.is_empty() || outputs.iter().all(Option::is_none))
-            && terminal_print_message(flat, comp, args).is_none()
+        if outputs.iter().all(Option::is_none)
+            && terminal_print_message(self.flat, comp, args).is_none()
+            && (self.when_clause == PreContext::Continuous
+                || !function_shapes::has_call_result(self.flat, comp))
         {
             return Err(ToDaeError::unsupported_algorithm(
                 "model",
@@ -807,7 +808,7 @@ impl AlgorithmScope<'_> {
             self.expression(argument)?;
         }
         for output in outputs.iter().flatten() {
-            validate_function_call_output(output, roles)?;
+            validate_function_call_output(output, self.roles)?;
         }
         Ok(())
     }

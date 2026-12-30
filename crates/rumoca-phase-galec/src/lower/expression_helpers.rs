@@ -293,6 +293,7 @@ pub(super) const fn event_name(operation: dae::EventActionOperation<'_>) -> &'st
         dae::EventActionOperation::Warning { .. } => "warning",
         dae::EventActionOperation::Terminate { .. } => "terminate",
         dae::EventActionOperation::Print { .. } => "print",
+        dae::EventActionOperation::Invoke { .. } => "function call statement",
         dae::EventActionOperation::Reinitialize { .. } => "reinitialize",
     }
 }

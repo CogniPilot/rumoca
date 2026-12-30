@@ -1125,6 +1125,10 @@ fn project_event_action(operation: dae::EventActionOperation<'_>) -> Value {
             "kind": "print",
             "message": message.index(),
         }),
+        dae::EventActionOperation::Invoke { call } => json!({
+            "kind": "invoke",
+            "call": call.index(),
+        }),
         dae::EventActionOperation::Reinitialize { state, value } => json!({
             "kind": "reinitialize",
             "state": state.index(),

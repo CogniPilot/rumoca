@@ -310,7 +310,7 @@ fn lower_algorithm_plan<'dae>(
     Ok(())
 }
 
-/// A sampled print reads its arguments at the statement, even outside an
+/// A sampled action reads its arguments at the statement, even outside an
 /// `if`. Guarded actions also need the values used to select their branch.
 fn needs_action_entry(
     statements: &[rumoca_core::Statement],
@@ -320,7 +320,9 @@ fn needs_action_entry(
     use rumoca_core::Statement;
     statements.iter().any(|statement| match statement {
         Statement::Assert { .. } => guarded,
-        Statement::FunctionCall { span, .. } => calls[span].terminal_print,
+        Statement::FunctionCall { span, .. } => {
+            !matches!(calls[span], ModelEventFunctionCallPlan::Assign(_))
+        }
         Statement::When { blocks, .. } => blocks
             .iter()
             .any(|block| needs_action_entry(&block.stmts, calls, guarded)),
@@ -686,7 +688,7 @@ fn lower_algorithm_call_statement<'dae>(
     context: AlgorithmStatementContext<'_, '_, 'dae>,
     call: AlgorithmFunctionCall<'_>,
 ) -> Result<Vec<(VarName, dae::ExprId<'dae>)>, dae::DaeConstructionError> {
-    if call.plan.terminal_print {
+    if matches!(call.plan, ModelEventFunctionCallPlan::TerminalPrint) {
         lower_algorithm_print(construction, owner, context, &call)?;
         return Ok(Vec::new());
     }
