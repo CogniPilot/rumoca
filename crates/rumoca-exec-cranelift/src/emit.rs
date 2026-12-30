@@ -98,9 +98,22 @@ type JacobianRowFn = unsafe extern "C" fn(
 ) -> u8;
 
 #[derive(Clone)]
-enum RowPlan {
-    Simple(SimpleRowPlan),
-    General(GeneralRowPlan),
+struct RowPlan {
+    #[cfg(test)]
+    ops: Box<[LinearOp]>,
+    reg_count: usize,
+    output_count: usize,
+    input_requirements: InputRequirements,
+}
+
+impl RowPlan {
+    fn output_count(&self) -> usize {
+        self.output_count
+    }
+
+    fn register_count(&self) -> usize {
+        self.reg_count
+    }
 }
 
 struct CompiledResidualRow {
@@ -184,84 +197,6 @@ struct RowInputs<'a> {
     seed: Option<&'a [f64]>,
     #[cfg(test)]
     external_tables: &'a [ExternalTableData],
-}
-
-#[derive(Clone)]
-struct SimpleRowPlan {
-    #[cfg(test)]
-    ops: Box<[SimpleOp]>,
-    reg_count: usize,
-    output_srcs: Box<[usize]>,
-    input_requirements: InputRequirements,
-}
-
-#[derive(Clone)]
-struct GeneralRowPlan {
-    #[cfg(test)]
-    ops: Box<[LinearOp]>,
-    reg_count: usize,
-    output_srcs: Box<[usize]>,
-    input_requirements: InputRequirements,
-}
-
-impl RowPlan {
-    /// Number of outputs this program writes (one per StoreOutput).
-    fn output_count(&self) -> usize {
-        match self {
-            RowPlan::Simple(plan) => plan.output_srcs.len(),
-            RowPlan::General(plan) => plan.output_srcs.len(),
-        }
-    }
-
-    fn register_count(&self) -> usize {
-        match self {
-            RowPlan::Simple(plan) => plan.reg_count,
-            RowPlan::General(plan) => plan.reg_count,
-        }
-    }
-}
-
-#[cfg(test)]
-#[derive(Clone, Copy)]
-enum SimpleOp {
-    Const {
-        dst: u32,
-        value: f64,
-    },
-    LoadTime {
-        dst: u32,
-    },
-    LoadY {
-        dst: u32,
-        index: u32,
-    },
-    LoadP {
-        dst: u32,
-        index: u32,
-    },
-    Unary {
-        dst: u32,
-        op: UnaryOp,
-        arg: u32,
-    },
-    Binary {
-        dst: u32,
-        op: BinaryOp,
-        lhs: u32,
-        rhs: u32,
-    },
-    Compare {
-        dst: u32,
-        op: CompareOp,
-        lhs: u32,
-        rhs: u32,
-    },
-    Select {
-        dst: u32,
-        cond: u32,
-        if_true: u32,
-        if_false: u32,
-    },
 }
 
 pub(crate) struct CompiledResidualRows {
@@ -7578,7 +7513,6 @@ fn tensor_output_count(dimensions: &[u32], lanes: usize) -> Result<usize, Compil
 
 // SPEC_0021: exhaustive classification of the complete LinearOp row vocabulary.
 #[expect(
-    clippy::too_many_lines,
     clippy::excessive_nesting,
     reason = "row planning must classify every LinearOp variant in one dispatch"
 )]
@@ -7651,66 +7585,20 @@ fn plan_row(row: &[LinearOp]) -> Result<RowPlan, CompileError> {
             defined[dst..dst + count].fill(true);
         }
     }
-    // Collect every checked output projection in order and keep compute ops as
-    // the body. Compact ranges remain one Solve op until this final native
-    // row-plan boundary, where target output slots become explicit.
-    let mut output_srcs = Vec::new();
-    let mut body: Vec<LinearOp> = Vec::with_capacity(row.len());
-    for op in row {
-        match op {
-            LinearOp::StoreOutput { src } => output_srcs.push(*src as usize),
-            LinearOp::StoreOutputRange {
-                start,
-                count,
-                stride,
-            } => {
-                if *count == 0 {
-                    return Err(CompileError::Backend(
-                        "compiled row has an empty StoreOutputRange".to_string(),
-                    ));
-                }
-                for ordinal in 0..*count {
-                    output_srcs.push(checked_strided_register(
-                        *start,
-                        ordinal,
-                        *stride,
-                        "output range",
-                    )? as usize);
-                }
-            }
-            _ => body.push(op.clone()),
-        }
-    }
-    if output_srcs.is_empty() {
+    let output_count = ScalarProgramBlock::checked_program_output_count(row)
+        .ok_or_else(|| CompileError::Backend("compiled row output count overflow".into()))?;
+    if output_count == 0 {
         return Err(CompileError::Backend(
             "compiled row is missing an output projection".to_string(),
         ));
     }
-    let output_srcs = output_srcs.into_boxed_slice();
-
-    if body.iter().cloned().all(is_simple_linear_op) {
+    Ok(RowPlan {
         #[cfg(test)]
-        let mut ops = checked_vec_with_capacity(body.len(), "simple runtime ops")?;
-        #[cfg(test)]
-        for op in body.iter().cloned() {
-            ops.push(lower_simple_op(op)?);
-        }
-        return Ok(RowPlan::Simple(SimpleRowPlan {
-            #[cfg(test)]
-            ops: ops.into_boxed_slice(),
-            reg_count,
-            output_srcs,
-            input_requirements,
-        }));
-    }
-
-    Ok(RowPlan::General(GeneralRowPlan {
-        #[cfg(test)]
-        ops: body.into_boxed_slice(),
+        ops: row.into(),
         reg_count,
-        output_srcs,
+        output_count,
         input_requirements,
-    }))
+    })
 }
 
 fn chunkable_op(op: LinearOp) -> bool {
@@ -7728,138 +7616,6 @@ fn chunkable_op(op: LinearOp) -> bool {
             | LinearOp::Select { .. }
             | LinearOp::StoreOutput { .. }
     )
-}
-
-fn is_simple_linear_op(op: LinearOp) -> bool {
-    !matches!(
-        op,
-        LinearOp::LoadSeed { .. }
-            | LinearOp::LoadIndexedP { .. }
-            | LinearOp::LoadIndexedRegister { .. }
-            | LinearOp::LoadIndexedFoldCarried { .. }
-            | LinearOp::LoadIndexedFoldCapture { .. }
-            | LinearOp::LoadIndexedSeed { .. }
-            | LinearOp::LoadFoldCarried { .. }
-            | LinearOp::LoadFoldIndex { .. }
-            | LinearOp::LoadFoldCapture { .. }
-            | LinearOp::LoadFunctionConditionalCapture { .. }
-            | LinearOp::LoadFunctionConditionalCaptureRange { .. }
-            | LinearOp::FunctionFold { .. }
-            | LinearOp::GuardedFunctionFold { .. }
-            | LinearOp::FunctionConditional { .. }
-            | LinearOp::PureCall { .. }
-            | LinearOp::PureCallObservation { .. }
-            | LinearOp::PureCallDirectional { .. }
-            | LinearOp::Move { .. }
-            | LinearOp::LinearSolveComponent { .. }
-            | LinearOp::DotProduct { .. }
-            | LinearOp::MatrixMultiply { .. }
-            | LinearOp::TensorBinary { .. }
-            | LinearOp::TensorIntegerPower { .. }
-            | LinearOp::TensorCross { .. }
-            | LinearOp::TensorTranspose { .. }
-            | LinearOp::TensorConcatenate { .. }
-            | LinearOp::TensorUpdate { .. }
-            | LinearOp::TensorFill { .. }
-            | LinearOp::TensorIdentity { .. }
-            | LinearOp::TensorLoad { .. }
-            | LinearOp::TableBounds { .. }
-            | LinearOp::TableLookup { .. }
-            | LinearOp::TableNextEvent { .. }
-            | LinearOp::RandomInitialState { .. }
-            | LinearOp::RandomResult { .. }
-            | LinearOp::RandomState { .. }
-            | LinearOp::ImpureRandomInit { .. }
-            | LinearOp::ImpureRandom { .. }
-            | LinearOp::ImpureRandomInteger { .. }
-            | LinearOp::StoreOutputFoldTensorUpdate { .. }
-            | LinearOp::StoreOutputFunctionFold { .. }
-            | LinearOp::StoreOutputRange { .. }
-            | LinearOp::StoreOutput { .. }
-    )
-}
-
-#[cfg(test)]
-fn lower_simple_op(op: LinearOp) -> Result<SimpleOp, CompileError> {
-    match op {
-        LinearOp::PureCallObservation { .. } => Err(CompileError::Backend(
-            "assertion observation is outside the simple row contract".to_string(),
-        )),
-        LinearOp::Const { dst, value } => Ok(SimpleOp::Const { dst, value }),
-        LinearOp::LoadTime { dst } => Ok(SimpleOp::LoadTime { dst }),
-        LinearOp::LoadY { dst, index } => Ok(SimpleOp::LoadY {
-            dst,
-            index: lower_runtime_index(index, "LoadY")?,
-        }),
-        LinearOp::LoadP { dst, index } => Ok(SimpleOp::LoadP {
-            dst,
-            index: lower_runtime_index(index, "LoadP")?,
-        }),
-        LinearOp::Unary { dst, op, arg } => Ok(SimpleOp::Unary { dst, op, arg }),
-        LinearOp::Binary { dst, op, lhs, rhs } => Ok(SimpleOp::Binary { dst, op, lhs, rhs }),
-        LinearOp::Compare { dst, op, lhs, rhs } => Ok(SimpleOp::Compare { dst, op, lhs, rhs }),
-        LinearOp::Select {
-            dst,
-            cond,
-            if_true,
-            if_false,
-        } => Ok(SimpleOp::Select {
-            dst,
-            cond,
-            if_true,
-            if_false,
-        }),
-        LinearOp::LoadSeed { .. }
-        | LinearOp::LoadIndexedP { .. }
-        | LinearOp::LoadIndexedRegister { .. }
-        | LinearOp::LoadIndexedFoldCarried { .. }
-        | LinearOp::LoadIndexedFoldCapture { .. }
-        | LinearOp::LoadIndexedSeed { .. }
-        | LinearOp::LoadFoldCarried { .. }
-        | LinearOp::LoadFoldIndex { .. }
-        | LinearOp::LoadFoldCapture { .. }
-        | LinearOp::LoadFunctionConditionalCapture { .. }
-        | LinearOp::LoadFunctionConditionalCaptureRange { .. }
-        | LinearOp::FunctionFold { .. }
-        | LinearOp::GuardedFunctionFold { .. }
-        | LinearOp::FunctionConditional { .. }
-        | LinearOp::PureCall { .. }
-        | LinearOp::PureCallDirectional { .. }
-        | LinearOp::Move { .. }
-        | LinearOp::LinearSolveComponent { .. }
-        | LinearOp::DotProduct { .. }
-        | LinearOp::MatrixMultiply { .. }
-        | LinearOp::TensorBinary { .. }
-        | LinearOp::TensorIntegerPower { .. }
-        | LinearOp::TensorCross { .. }
-        | LinearOp::TensorTranspose { .. }
-        | LinearOp::TensorConcatenate { .. }
-        | LinearOp::TensorUpdate { .. }
-        | LinearOp::TensorFill { .. }
-        | LinearOp::TensorIdentity { .. }
-        | LinearOp::TensorLoad { .. }
-        | LinearOp::TableBounds { .. }
-        | LinearOp::TableLookup { .. }
-        | LinearOp::TableNextEvent { .. }
-        | LinearOp::RandomInitialState { .. }
-        | LinearOp::RandomResult { .. }
-        | LinearOp::RandomState { .. }
-        | LinearOp::ImpureRandomInit { .. }
-        | LinearOp::ImpureRandom { .. }
-        | LinearOp::ImpureRandomInteger { .. }
-        | LinearOp::StoreOutputFoldTensorUpdate { .. }
-        | LinearOp::StoreOutputFunctionFold { .. }
-        | LinearOp::StoreOutputRange { .. }
-        | LinearOp::StoreOutput { .. } => Err(CompileError::Backend(
-            "attempted to lower non-simple runtime op onto the simple row path".to_string(),
-        )),
-    }
-}
-
-#[cfg(test)]
-fn lower_runtime_index(index: usize, kind: &str) -> Result<u32, CompileError> {
-    u32::try_from(index)
-        .map_err(|_| CompileError::Backend(format!("{kind} index exceeds u32 runtime plan")))
 }
 
 fn checked_strided_register(
@@ -8990,6 +8746,9 @@ fn validate_row_sources(defined: &[bool], op: LinearOp) -> Result<(), CompileErr
         | LinearOp::LoadFunctionConditionalCaptureRange { .. }
         | LinearOp::TensorIdentity { .. }
         | LinearOp::TensorLoad { .. } => Ok(()),
+        LinearOp::StoreOutputRange { count: 0, .. } => Err(CompileError::Backend(
+            "compiled row has an empty StoreOutputRange".to_string(),
+        )),
         LinearOp::StoreOutputRange {
             start,
             count,
