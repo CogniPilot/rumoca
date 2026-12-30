@@ -73,6 +73,7 @@ fn every_command_has_one_outcome() {
             SessionEvent::Hello {
                 protocol_version: SESSION_PROTOCOL_VERSION,
                 engine: s.execution_receipt(),
+                measure_step: true,
             }
         );
         assert_eq!(
@@ -262,6 +263,31 @@ fn run(commands: &str) -> (SessionServeExit, Vec<SessionEvent>) {
         .map(|line| serde_json::from_str(line).unwrap())
         .collect();
     (exit, events)
+}
+
+#[test]
+fn repeated_panel_reads_follow_updates_and_order_changes() {
+    let read = r#"{"command":"values","names":["u","missing","u"]}"#;
+    let update = r#"{"command":"set_input","name":"u","value":0.375}"#;
+    let reorder = r#"{"command":"values","names":["missing","u"]}"#;
+    let (exit, events) = run(&format!(
+        "{read}\n{update}\n{read}\n{reorder}\n{reorder}\n{read}\n{{\"command\":\"close\"}}\n"
+    ));
+    assert_eq!(exit, SessionServeExit::Closed);
+    let rows: Vec<_> = events
+        .into_iter()
+        .filter_map(|e| match e {
+            SessionEvent::Values { values, .. } => Some(values),
+            _ => None,
+        })
+        .collect();
+    let initial = vec![Some(0.), None, Some(0.)];
+    let current = vec![Some(0.375), None, Some(0.375)];
+    let short = vec![None, Some(0.375)];
+    assert_eq!(
+        rows,
+        [initial, current.clone(), short.clone(), short, current]
+    );
 }
 
 #[test]
@@ -488,4 +514,46 @@ fn an_over_long_final_line_without_newline_is_refused_at_end_of_stream() {
     let exit = serve_with_line_limit(&mut s, Cursor::new(vec![b'y'; 200]), &mut out, 64).unwrap();
     assert_eq!(exit, SessionServeExit::ParentDisconnected);
     assert_eq!(String::from_utf8(out).unwrap().lines().count(), 2);
+}
+
+#[test]
+fn measured_steps_are_optional_and_follow_normal_command_semantics() {
+    for &mode in MODES {
+        let mut regular = session(mode);
+        let mut measured = session(mode);
+        let mut legacy = serde_json::to_value(regular.hello()).unwrap();
+        assert_eq!(
+            legacy.as_object_mut().unwrap().remove("measure_step"),
+            Some(true.into())
+        );
+        assert!(matches!(
+            serde_json::from_value::<SessionEvent>(legacy).unwrap(),
+            SessionEvent::Hello {
+                measure_step: false,
+                ..
+            }
+        ));
+        assert_eq!(
+            measured.apply(SessionCommand::MeasureStep { dt: -1. }),
+            regular.apply(SessionCommand::Step { dt: -1. }),
+        );
+        let expected = time_of(regular.apply(SessionCommand::Step { dt: 0.1 }));
+        let SessionEvent::StepTiming {
+            time,
+            derivative_rhs,
+        } = measured.apply(serde_json::from_str(r#"{"command":"measure_step","dt":0.1}"#).unwrap())
+        else {
+            panic!("missing step timing")
+        };
+        assert_eq!(time, expected);
+        assert!(derivative_rhs.samples_ns.len() as u64 <= derivative_rhs.calls);
+        assert_eq!(
+            regular.apply(SessionCommand::State),
+            measured.apply(SessionCommand::State)
+        );
+        assert_eq!(
+            regular.apply(SessionCommand::Step { dt: 0.1 }),
+            measured.apply(SessionCommand::Step { dt: 0.1 })
+        );
+    }
 }

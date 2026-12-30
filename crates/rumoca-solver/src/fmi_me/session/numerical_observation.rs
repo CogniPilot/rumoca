@@ -43,6 +43,7 @@ impl MeComponentHost<'_> {
             deferred: None,
             snapped_yield: None,
             visible_layout: RefCell::new(None),
+            selected_inputs: RefCell::default(),
             indicators_held: std::cell::OnceCell::new(),
             lease: PhantomData,
         };

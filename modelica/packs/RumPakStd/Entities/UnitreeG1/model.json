@@ -1,7 +1,10 @@
 {
   "name": "Unitree G1",
+  "sessionModel": "Walk",
+  "sessionRk4Step": 0.02,
   "preview": {"distance":2.25,"height":0.65},
   "visualization": {
+    "linkFrame": "FLU",
     "links": [
       "pelvis",
       "left_hip_pitch_link", "left_hip_roll_link", "left_hip_yaw_link", "left_knee_link",
@@ -16,7 +19,8 @@
     ]
   },
   "tags": [
-    "Humanoid"
+    "Humanoid",
+    "Controllable"
   ],
   "entry": "Plant"
 }

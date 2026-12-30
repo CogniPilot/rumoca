@@ -17,6 +17,7 @@ self_cell!(
 pub struct SolveExecutionSource {
     model: Arc<SolveModel>,
     actions: Arc<OnceLock<EventActionCell>>,
+    kernel_source: Arc<OnceLock<Result<crate::PreparedKernelSource, String>>>,
 }
 
 impl std::fmt::Debug for SolveExecutionSource {
@@ -32,6 +33,7 @@ impl SolveExecutionSource {
         Self {
             model,
             actions: Arc::default(),
+            kernel_source: Arc::default(),
         }
     }
 
@@ -126,6 +128,19 @@ pub struct RetainedEventProgram {
 }
 
 impl RetainedEventProgram {
+    /// All programs issued by this immutable source share the same layout
+    /// and call table. A different model, including a resolved clock copy,
+    /// starts with a fresh identity.
+    pub fn prepared_key(&self) -> Result<String, String> {
+        let identity = self.source().kernel_source.get_or_init(|| {
+            crate::PreparedKernelSource::new(&self.source().model().problem.layout, self.table())
+        });
+        identity
+            .as_ref()
+            .map_err(Clone::clone)?
+            .retained_event(self)
+    }
+
     pub fn source(&self) -> &SolveExecutionSource {
         &self.cell.borrow_owner().source
     }

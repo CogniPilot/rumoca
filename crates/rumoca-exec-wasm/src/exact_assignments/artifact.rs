@@ -41,14 +41,68 @@ impl PrecompiledExactAssignments {
         layout: &VarLayout,
         table: &SolvePureCallTable,
     ) -> Result<CompiledExactAssignmentWasm, WasmCompileError> {
+        Self::bind_batch(
+            std::slice::from_ref(self),
+            source,
+            owners,
+            std::slice::from_ref(schedule),
+            layout,
+            table,
+        )?
+        .pop()
+        .ok_or_else(|| WasmCompileError::Input("missing checked assignment".into()))
+    }
+
+    /// Replay one model's schedules in issuance order, sharing the checked
+    /// layout, pure functions and schedule-owner prefix across the batch.
+    pub fn bind_batch(
+        programs: &[Self],
+        source: &ComputeBlock,
+        owners: &ContinuousRefreshOwners,
+        schedules: &[ExactRefreshAssignmentSchedule],
+        layout: &VarLayout,
+        table: &SolvePureCallTable,
+    ) -> Result<Vec<CompiledExactAssignmentWasm>, WasmCompileError> {
+        if programs.len() != schedules.len() {
+            return Err(WasmCompileError::Input(
+                "precompiled assignment inventory length mismatch".into(),
+            ));
+        }
+        if programs.is_empty() {
+            return Ok(Vec::new());
+        }
         let expected = rumoca_ir_solve::PreparedKernelSource::new(layout, table)
-            .and_then(|key| key.exact_assignment_schedule(source, owners, schedule))
+            .and_then(|key| key.assignment_keys(source, owners))
             .map_err(WasmCompileError::Input)?;
-        self.check_header(&expected, layout)?;
-        let emitted =
-            crate::emit::emit_exact_assignment_module(source, owners, schedule, layout, table)
+        let mut checked = std::collections::BTreeMap::new();
+        programs
+            .iter()
+            .zip(schedules)
+            .map(|(program, schedule)| {
+                program.check_header(
+                    &expected(schedule).map_err(WasmCompileError::Input)?,
+                    layout,
+                )?;
+                // Different sequence IDs can issue the same ordered body. Only
+                // this batch shares a source, owners, layout and call table.
+                let key = (
+                    schedule.program_ids(),
+                    schedule.chunks().map(|r| r.end).collect::<Vec<_>>(),
+                );
+                if let Some(&first) = checked.get(&key) {
+                    super::plan::Plan::verify_schedule(owners, schedule)
+                        .map_err(WasmCompileError::Backend)?;
+                    return program.bind_matching(first);
+                }
+                let emitted = crate::emit::emit_exact_assignment_module(
+                    source, owners, schedule, layout, table,
+                )
                 .map_err(WasmCompileError::Backend)?;
-        self.bind_emitted(emitted)
+                let compiled = program.bind_emitted(emitted)?;
+                checked.insert(key, program);
+                Ok(compiled)
+            })
+            .collect()
     }
 
     /// Bind captured issued rows to the same issued rows of the current build.
@@ -90,11 +144,27 @@ impl PrecompiledExactAssignments {
         &self,
         emitted: crate::native_program::CompiledNativeCallProgramWasm,
     ) -> Result<CompiledExactAssignmentWasm, WasmCompileError> {
-        if self.payload.scratch_bytes() > emitted.capacity_policy.public_scratch_bytes()
-            || self.gather != emitted.gather_faults
-            || self.linear != emitted.linear_solve_faults
-            || !self.payload.same_emission(&emitted.into())
-        {
+        self.link_if(
+            self.payload.scratch_bytes() <= emitted.capacity_policy.public_scratch_bytes()
+                && self.gather == emitted.gather_faults
+                && self.linear == emitted.linear_solve_faults
+                && self.payload.same_emission(&emitted.into()),
+        )
+    }
+
+    fn bind_matching(
+        &self,
+        checked: &Self,
+    ) -> Result<CompiledExactAssignmentWasm, WasmCompileError> {
+        self.link_if(
+            self.gather == checked.gather
+                && self.linear == checked.linear
+                && self.payload.same_emission(&checked.payload),
+        )
+    }
+
+    fn link_if(&self, matches: bool) -> Result<CompiledExactAssignmentWasm, WasmCompileError> {
+        if !matches {
             return Err(WasmCompileError::Input(
                 "precompiled assignments differ from their authoritative issued emission".into(),
             ));

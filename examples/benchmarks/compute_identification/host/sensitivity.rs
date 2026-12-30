@@ -12,6 +12,8 @@ use super::{
     data::Split,
     features,
     model::{Case, Machine, Method, Predictors, Service},
+    predict_step,
+    regression::Fit,
     scores::choose,
 };
 use std::{
@@ -19,6 +21,80 @@ use std::{
     io::{BufWriter, Write},
     time::Instant,
 };
+
+/// The primal duration and derivatives of the caller's scalar objective.
+/// The seed has units of objective per unit of the predictor's result.
+#[derive(Clone, Debug)]
+pub struct DurationPullback {
+    pub value: f64,
+    pub features: [f64; 32],
+    pub weights: [f64; 32],
+    pub base: f64,
+}
+
+impl Fit {
+    /// Pull back one duration through the exact Modelica `predict` owner.
+    pub fn duration_vjp(&self, x: &[f64; 32], base: f64, seed: f64) -> Result<DurationPullback> {
+        if !(base > 0. && base.is_finite() && seed.is_finite())
+            || !x.iter().chain(&self.weights).all(|v| v.is_finite())
+        {
+            return Err("invalid duration or cotangent".into());
+        }
+        let (value, features, weights, base) =
+            predict_step::reverse::apply(x, &self.weights, base, seed)
+                .map_err(|e| format!("duration pullback {e:?}"))?;
+        if !(value > 0. && value.is_finite() && base.is_finite())
+            || !features.iter().chain(&weights).all(|v| v.is_finite())
+        {
+            return Err("non-finite duration or cotangent".into());
+        }
+        Ok(DurationPullback {
+            value,
+            features,
+            weights,
+            base,
+        })
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn prediction_vjp_matches_every_centered_difference() {
+    let fit = Fit {
+        weights: std::array::from_fn(|i| (i as f64).sin() * 0.05),
+    };
+    let x = std::array::from_fn(|i| (0.31 * i as f64).cos());
+    let base = 1300.;
+    let seed = -0.75;
+    let pb = fit.duration_vjp(&x, base, seed).unwrap();
+    assert_eq!(pb.value.to_bits(), fit.predict(&x, base).unwrap().to_bits());
+    let check = |adjoint: f64, f: &dyn Fn(f64) -> f64| {
+        let h = 1e-5;
+        let fd = seed * (f(h) - f(-h)) / (2. * h);
+        assert!((fd - adjoint).abs() <= 1e-7 * adjoint.abs().max(1.));
+    };
+    for i in 0..32 {
+        check(pb.features[i], &|h| {
+            let mut y = x;
+            y[i] += h;
+            fit.predict(&y, base).unwrap()
+        });
+        check(pb.weights[i], &|h| {
+            let mut shifted = fit.clone();
+            shifted.weights[i] += h;
+            shifted.predict(&x, base).unwrap()
+        });
+    }
+    check(pb.base, &|h| fit.predict(&x, base + h).unwrap());
+    let zero = fit.duration_vjp(&x, base, 0.).unwrap();
+    assert_eq!(
+        (zero.base, zero.features, zero.weights),
+        (0., [0.; 32], [0.; 32])
+    );
+    assert!(fit.duration_vjp(&x, base, f64::NAN).is_err());
+    assert!(fit.duration_vjp(&x, -base, seed).is_err());
+    assert!(fit.duration_vjp(&x, base, f64::MAX).is_err());
+}
 
 pub(super) struct Derivative {
     pub value: f64,

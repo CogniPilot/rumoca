@@ -762,7 +762,7 @@ fn subtraction_assignment_registers(
     ]
 }
 
-fn target_load_index(program: ProgramPrefix<'_>, register: u32) -> Option<usize> {
+pub(super) fn target_load_index(program: ProgramPrefix<'_>, register: u32) -> Option<usize> {
     target_load(program, register).map(|load| load.index)
 }
 

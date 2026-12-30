@@ -1,7 +1,7 @@
 within RumPakStd.Worlds.CoastalDrive;
 model World "Coastal ground with a persistent downtown collision footprint"
-  extends Rumoca.Simulation.Robotics.EarthWorld(
-    redeclare function air=Rumoca.Simulation.Core.Fields.Still,
+  extends Rumoca.Simulation.Robotics.LandWorld(
+    site=RumPakStd.EarthSites.coast,
     redeclare function water=Rumoca.Simulation.Core.Fields.Still,
     redeclare function terrain=ground,
     redeclare function surface=waterline,

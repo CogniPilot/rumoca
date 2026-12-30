@@ -10,6 +10,35 @@ The mean observer frame uses IAU 2000 Earth rotation and IAU 2006 precession and
 
 SHA-256 of `starmap_2020_4k.exr` is `69b841cd048c2ef35543eb1c5819b322530e78aa4b0cab97ec1de3ef56a4ddcd`.
 
+All renderers share a 192 × 96 linear RGB8 sky background. The packer
+multiplies each EXR channel by 255, rounds to the nearest integer and clamps
+to the byte range. It averages every pixel in each output cell, preserving
+orientation without gamma correction. The Hipparcos catalog supplies
+individual stars independently of this diffuse background.
+
+## Hipparcos main catalogue
+
+The build reads the unmodified 2022-02-05 TDAT export of the
+[ESA Hipparcos main catalogue at HEASARC](https://heasarc.gsfc.nasa.gov/W3Browse/star-catalog/hipparcos.html).
+The original archive is `crates/rumoca-lab-codegen/data/heasarc_hipparcos-2022-02-05.tdat.gz`
+in the source repository. It has SHA-256
+`e0e1e94344ada0010a1843c03cd4fc0e5276d28c5e2770bd86b7361ecc0fe10d`.
+The archive is excluded from the Standard Pack and browser builds.
+
+The reader selects the 25,723 records with a nonempty Johnson V magnitude
+of 7.50 or brighter out of all 118,218 entries. The runtime fields in order
+are `hip_number`, `ra`, `dec`, `vmag`, `bv_color`, `pm_ra`, and `pm_dec`.
+Positions are ICRS degrees at J1991.25. Both proper motions are
+milliarcseconds per year, with the cosine of declination included in
+`pm_ra`. The color index is Johnson B−V.
+
+Run `cargo run --locked -p rumoca-lab-codegen -- --pack-assets` from the
+repository root to rebuild `hipparcos.bin`, `starmap.png`, and the pack's
+sound effects offline. Desktop and web builds perform this step automatically.
+The runtime catalog is sorted by HIP number. Each row has seven little-endian
+binary32 fields in the order above. Missing color indices use 0.65 and
+missing proper motions use zero. The original measurements remain unchanged.
+
 ## Planetary and lunar ephemeris
 
 `de440s.bsp` is the original JPL DE440 short SPICE SPK kernel. Segment times are seconds from J2000 TDB and the frame is J2000. The data contains the Sun, planetary-system barycentres, Earth, Moon, Mercury and Venus. Additional SPK kernels can supply planet centres and other satellites when a simulation needs that distinction. [Kernel download](https://naif.jpl.nasa.gov/pub/naif/generic_kernels/spk/planets/de440s.bsp) · [Park et al. (2021)](https://ssd.jpl.nasa.gov/doc/Park.2021.AJ.DE440.pdf) · [NAIF SPK format](https://naif.jpl.nasa.gov/pub/naif/toolkit_docs/FORTRAN/req/spk.html)

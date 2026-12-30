@@ -1,0 +1,165 @@
+// SPDX-License-Identifier: Apache-2.0
+within Rumoca.Rendering;
+package Volume "Ray integration for body-fixed flows and surface impacts"
+  constant Real taps=18 "Midpoint evaluations across a complete ray";
+  constant Real slabs=6 "Depth-tested instances in a sliced nozzle";
+
+  model Variate "Exact 32-bit state, uniform sample and high byte for volume textures"
+    input Real seed,restartCloud;
+    output Real nextSeed,value,octet;
+  protected
+    Real word;
+  equation
+    word=(if noEvent(restartCloud>0) then 7919 else seed)*1664525+1013904223;
+    nextSeed=word-4294967296*noEvent(floor(word/4294967296));
+    value=nextSeed/4294967296;
+    octet=noEvent(floor(256*value));
+  end Variate;
+
+  model CloudPass "Ray integration budget and snapped shadow tile centred on the observer"
+    input Real detail,aspect,viewportWidth,east,north;
+    output Real width,height,columns,rows,centerEast,centerNorth;
+  protected
+    Real pixels,ratio;
+  equation
+    pixels=if noEvent(detail<1) then 82000 elseif noEvent(detail<2) then 166000 else 312000;
+    ratio=if noEvent(aspect>0) then aspect else 1;
+    width=min(max(256,viewportWidth),noEvent(floor(sqrt(pixels*ratio)+.5)));
+    height=max(1,noEvent(floor(width/ratio+.5)));
+    rows=64*(detail+1);
+    columns=2*rows;
+    centerEast=noEvent(floor(east*(rows/48000)))*(48/rows);
+    centerNorth=noEvent(floor(north*(rows/48000)))*(48/rows);
+  end CloudPass;
+
+  model FlowMode "Choose one material and its texture and depth requirements per ray"
+    input Real kind "0 exhaust, 1 shock, 2 impact, 3 wing vapor, 4 nozzle";
+    input Real slab "Negative for a single pass, otherwise the requested nozzle slice";
+    output Real needsEddy,burner,exhaust,impact,wing,instance;
+  equation
+    needsEddy=noEvent(if kind>1.5 then 1 else 0);
+    burner=noEvent(if kind>3.5 then 1 else 0);
+    exhaust=noEvent(if kind<0.5 then 1 else 0);
+    impact=noEvent(if kind>1.5 and kind<2.5 then 1 else 0);
+    wing=noEvent(if kind>=2.5 then 1 else 0);
+    instance=noEvent(if burner>0 then slab else -1);
+  end FlowMode;
+
+  model Proxy "Depth sampling and draw order for a single body-fixed volume"
+    input Real kind;
+    output Real sphere,clipped,instances,priority;
+  protected
+    FlowMode mode(kind=kind,slab=-1);
+  equation
+    sphere=mode.impact;
+    clipped=noEvent(if abs(kind-1)<0.5 or abs(kind-3)<0.5 then 1 else 0);
+    instances=noEvent(if mode.burner>0 then slabs else 1);
+    priority=noEvent(if instances>1 then -1 else 0);
+  end Proxy;
+
+  model Interval "Clip a local unit ray against the volume and the first opaque surface"
+    input Real eyeX,eyeY,eyeZ,dirX,dirY,dirZ;
+    input Real solid "Distance along the local ray to the nearest opaque hit";
+    input Real kind,ground;
+    output Real entryPoint,exitPoint,width,sightRadius;
+  protected
+    Real dx,dy,dz,ax,ay,az,bx,by,bz,boxEntry,boxExit;
+    Real centre,halfChord,sphereExit,plane;
+  equation
+    dx=if noEvent(dirX<0) then min(-1e-8,dirX) else max(1e-8,dirX);
+    dy=if noEvent(dirY<0) then min(-1e-8,dirY) else max(1e-8,dirY);
+    dz=if noEvent(dirZ<0) then min(-1e-8,dirZ) else max(1e-8,dirZ);
+    ax=(-0.5-eyeX)/dx;
+    ay=(-0.5-eyeY)/dy;
+    az=(-0.5-eyeZ)/dz;
+    bx=(0.5-eyeX)/dx;
+    by=(0.5-eyeY)/dy;
+    bz=(0.5-eyeZ)/dz;
+    boxEntry=max(min(ax,bx),max(min(ay,by),min(az,bz)));
+    boxExit=min(max(ax,bx),min(max(ay,by),max(az,bz)));
+    // A crash expands from a sphere above land or water. A submerged
+    // observer enters through the surface rather than the lower hemisphere.
+    centre=-(eyeX*dirX+eyeY*dirY+eyeZ*dirZ);
+    halfChord=sqrt(max(0,0.25-(eyeX+dirX*centre)^2-(eyeY+dirY*centre)^2-(eyeZ+dirZ*centre)^2));
+    plane=(ground-eyeY)/dy;
+    sphereExit=min(centre+halfChord,if noEvent(dy<0) then plane else solid);
+    entryPoint=max(0,if noEvent(abs(kind-2)<0.5) then
+      max(centre-halfChord,if noEvent(dy>0) then plane else 0) else boxEntry);
+    exitPoint=min(solid,if noEvent(abs(kind-2)<0.5) then sphereExit else boxExit);
+    width=max(0,exitPoint-entryPoint)/taps;
+    sightRadius=sqrt((eyeY+dirY*(0.5-eyeX)/max(1e-5,dirX))^2+
+                     (eyeZ+dirZ*(0.5-eyeX)/max(1e-5,dirX))^2);
+  end Interval;
+
+  model SegmentPlan "Read the whole interval or a single far-to-near nozzle slab"
+    input Real entry,width,instance "Negative instance integrates the entire interval";
+    input Real clipToSolid,viewScale;
+    output Real first,depth,count,opaque;
+  protected
+    Real centre;
+  equation
+    count=noEvent(if instance<0 then taps else taps/slabs);
+    first=noEvent(if instance<0 then entry else entry+(slabs-1-instance)*count*width);
+    centre=first+noEvent(if instance<0 then 0.5 else count*0.5)*width;
+    depth=viewScale*noEvent(if clipToSolid>0 then entry else centre);
+    opaque=0.995;
+  end SegmentPlan;
+
+  model StraightInk "Convert accumulated radiance for a straight-alpha material"
+    input Real lightR,lightG,lightB,weight;
+    output Real red,green,blue,opacity;
+  protected
+    Real denominator;
+  equation
+    denominator=max(0.001,weight);
+    red=lightR/denominator;
+    green=lightG/denominator;
+    blue=lightB/denominator;
+    opacity=weight;
+  end StraightInk;
+
+  model Field "Coarse advected density, sampled in a periodic three-dimensional field"
+    input Real x,y,z,age,kind;
+    output Real u,v,w;
+  equation
+    u=if noEvent(kind>3.5) then 4*x+5.2*age else
+      if noEvent(abs(kind-2)<0.5) then 7*x else 13*x+9*age;
+    v=if noEvent(kind>3.5) then 6*y else
+      if noEvent(abs(kind-2)<0.5) then 7*1.18*y-1.9*age else 7*y;
+    w=if noEvent(kind>3.5) then 6*z else 7*z;
+  end Field;
+
+  model Eddy "Smaller rolls carried by the coarse flow"
+    input Real x,y,z,age,kind,billow;
+    output Real u,v,w;
+  equation
+    u=if noEvent(kind>3.5) then 9*x+11*age else
+      if noEvent(kind>2.5) then 31*x+21*age else 21*x+2*billow;
+    v=if noEvent(kind>3.5) then 19*y+billow else
+      if noEvent(kind>2.5) then 14*y else 21*1.18*y+2*billow-4*age;
+    w=if noEvent(kind>1.5 and kind<2.5) then 21*z+2*billow else 19*z;
+  end Eddy;
+
+  model LocalSample "Shared shape, lighting and turbulence inputs to the material laws"
+    input Real x,y,z,kind,billow,eddy,sunY,sunZ;
+    output Real axial,radial,lightSide,turbulence,roundRadius,plumeRadius,rise;
+  equation
+    axial=0.5-x;
+    radial=sqrt(y*y+z*z);
+    lightSide=(y*sunY+z*sunZ)/max(0.02,radial);
+    turbulence=if noEvent(kind>2.5) then 0.63*billow+0.37*eddy else billow;
+    rise=1.18*y;
+    roundRadius=sqrt(x*x+y*y+z*z);
+    plumeRadius=sqrt(x*x+rise*rise+z*z);
+  end LocalSample;
+
+  model Accumulate "Premultiplied radiance and opacity contributed by one ray segment"
+    input Real opacity,width,red,green,blue,extinction;
+    output Real lightR,lightG,lightB,weight;
+  equation
+    weight=(1-opacity)*(1-exp(-extinction*width*12));
+    lightR=weight*red;
+    lightG=weight*green;
+    lightB=weight*blue;
+  end Accumulate;
+end Volume;

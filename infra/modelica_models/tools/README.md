@@ -12,6 +12,8 @@ scoring. Keep temporary builds, downloads and caches in a task-specific director
 | Collision distance and overlap recovery comparisons | [Native collision benchmarks](collision_bench/README.md) |
 | Build the browsable Modelica reference | [Documentation publishing](../docs/publishing.md) |
 | Export SLAM snapshots for a browser consumer | [SLAM export](../docs/slam-export.md) |
+| Prepare the [GPS reference constellation](../../../modelica/Rumoca/GNSS/README.md) from RINEX navigation data | `python3 infra/modelica_models/tools/prepare_gps_example.py --help` |
+| Extract a [City traffic signal timeline](../../../modelica/packs/RumPakStd/Worlds/City/Resources/README.md) from a simulation trace | `python3 infra/modelica_models/tools/build_signal_cycle.py --help` |
 | Turn a picture of a gravitational lens into the matrix file that `GeneralRelativity.Examples.LensInversionFromFile` fits | `python infra/modelica_models/tools/lens_image_to_mat.py --help` |
 
 `ci.py` implements regression execution used by the CLI. `trajectory_compare.py`

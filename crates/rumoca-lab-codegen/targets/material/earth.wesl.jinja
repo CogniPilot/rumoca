@@ -1,0 +1,22 @@
+import bevy_pbr::{
+    render::{forward_io::VertexOutput, mesh_view_bindings::view, view_transformations::depth_ndc_to_view_z},
+    prepass::utils::prepass_depth,
+};
+
+@fragment
+fn fragment(in: VertexOutput) -> @location(0) vec4f {
+    let direction = normalize(in.world_position.xyz - view.world_position);
+    let depth = prepass_depth(in.position, 0u);
+    let view_ray = (view.view_from_world * vec4f(direction, 0.0)).xyz;
+    let range = depth_ndc_to_view_z(max(depth, 1e-9)) / min(-0.001, view_ray.z);
+    let limit = select(range, -1.0, depth <= 0.0);
+    if earth_frame.extra.w > 0.5 {
+        if depth > 0.0 { discard; }
+        return earthWaterPixel(0.0, 0.0, 0.0, 1.0, 0.0, earth_frame.sunlight.z, -1.0, 10000.0);
+    }
+    let pixel = (in.position.xy - view.viewport.xy) * earth_frame.viewport.xy / view.viewport.zw;
+    let layer = earth_view(direction, dpdx(direction), dpdy(direction), limit, pixel);
+    return earthLayerColor(layer.r,layer.g,layer.b,layer.a,0.0);
+}
+
+{{ earth }}

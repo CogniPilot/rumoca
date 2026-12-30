@@ -6,7 +6,7 @@ model Flight "Pilot the RDD2 with the onboard manual trajectory and rate control
 
 protected
   Telemetry telemetry(position=system.navigation.positionWorldEnu_m-positionENU,
-    rotorFraction=system.plant.motorOmega_rad_s/system.plant.omegaMax);
+    rotorFraction=system.rotorFraction);
   ManualTrajectorySource reference(engaged=armed,pilot(stick=stick,throttle=collective),
     navigation(positionWorldEnu_m=system.navigation.positionWorldEnu_m,
       velocityWorldEnu_m_s=system.navigation.velocityWorldEnu_m_s,
@@ -19,6 +19,8 @@ protected
 equation
   connect(system.navigation,controller.navigation);
   speed=sqrt(sum(system.navigation.velocityWorldEnu_m_s.^2));
-  thrust=system.plant.thrustCoefficient_N_s2*sum(system.plant.motorOmega_rad_s.^2);
+  thrust=system.thrust;
   stateOfCharge=telemetry.stateOfCharge;
+  batteryVoltage=telemetry.batteryVoltage;
+  baseStationRssi=telemetry.baseStationRssi;
 end Flight;

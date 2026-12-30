@@ -45,8 +45,8 @@ pub(super) struct FunctionAssertionInventory<'dae> {
     pub(super) loops: Arc<HashMap<dae::FunctionFoldId<'dae>, LoopStatements<'dae>>>,
     pub(super) conditionals:
         Arc<HashMap<dae::FunctionConditionalId<'dae>, ConditionalStatements<'dae>>>,
-    /// The assertion index of each checked read of a parameter that may
-    /// arrive absent (#686). These follow every statement assertion, so the
+    /// The assertion index of each checked read. These follow every
+    /// statement assertion, so the
     /// statement intervals and cursor are unchanged.
     pub(super) checked_reads: Arc<HashMap<dae::ExprId<'dae>, usize>>,
     /// Whether the function's own operations can use scalar row storage.
@@ -86,8 +86,8 @@ impl<'dae> FunctionAssertionInventory<'dae> {
 }
 
 /// Read the body DAG once for both the checked reads and the Integer ABI.
-/// Each parameter read that may arrive absent gets an Error predicate after
-/// the statement assertions and fails at the read on the executed path.
+/// Each checked read gets an Error predicate after the statement
+/// assertions and fails at the read on the executed path.
 fn inspect_body_expressions<'dae>(
     view: dae::DaeView<'dae>,
     function: dae::FunctionView<'dae>,
@@ -100,15 +100,31 @@ fn inspect_body_expressions<'dae>(
     dae::ExpressionTraversal::new().visit_pruned(view, roots, |id, node| {
         let operation = node.operation();
         scalar_storable &= super::scalar_expansion::operation_is_scalar_storable(operation);
-        if let dae::ExpressionOperation::AssignedParameter {
-            parameter,
-            checked: true,
-        } = operation
-        {
+        let message = match operation {
+            dae::ExpressionOperation::AssignedParameter {
+                parameter,
+                checked: true,
+            } => Some(FunctionAssertionMessage::UnassignedParameter(parameter)),
+            // MLS 3.7 §10.5 (ARR-024). No subscript can produce a nonempty
+            // result from a fixed empty base. Only a reached read fails.
+            dae::ExpressionOperation::Index { base, .. }
+                if view
+                    .expression(base)
+                    .and_then(|node| view.value_type(node.value_type_id()))
+                    .is_some_and(super::value_types::is_zero_size)
+                    && view
+                        .value_type(node.value_type_id())
+                        .is_some_and(|ty| !super::value_types::is_zero_size(ty)) =>
+            {
+                Some(FunctionAssertionMessage::EmptyIndex)
+            }
+            _ => None,
+        };
+        if let Some(message) = message {
             checked_reads.insert(id, assertions.len());
             assertions.push(FunctionAssertion {
-                condition: FunctionAssertionCondition::AssignedParameter,
-                message: FunctionAssertionMessage::UnassignedParameter(parameter),
+                condition: FunctionAssertionCondition::CheckedRead,
+                message,
                 level: dae::AssertionLevel::Error,
                 provenance: node.provenance(),
             });

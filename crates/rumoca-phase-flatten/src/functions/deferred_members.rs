@@ -244,6 +244,36 @@ impl DeferredMemberProver<'_, '_> {
 struct ClassMember {
     declaration: DefId,
     continues_in: Option<DefId>,
+    body_value: bool,
+}
+
+/// A value modification on an inherited local or output belongs to the
+/// derived function body. Only input modifications can supply call arguments.
+pub(crate) fn inherited_body_value<'a>(
+    index: &ast::ClassDefIndex<'_>,
+    base: Option<DefId>,
+    modifier: &'a ast::ExtendModification,
+) -> Option<(&'a str, DefId, &'a ast::Expression)> {
+    if modifier.redeclare {
+        return None;
+    }
+    let (name, value) = match &modifier.expr {
+        ast::Expression::Modification { target, value, .. } => {
+            let [part] = target.parts.as_slice() else {
+                return None;
+            };
+            if part.subs.is_some() {
+                return None;
+            }
+            (part.ident.text.as_ref(), value.as_ref())
+        }
+        ast::Expression::NamedArgument { name, value, .. } => (name.text.as_ref(), value.as_ref()),
+        _ => return None,
+    };
+    let member = member_of_class(index, index.get(base?)?, name)?;
+    member
+        .body_value
+        .then_some((name, member.declaration, value))
 }
 
 /// Find `name` in `class_def` or in the classes it extends.
@@ -280,12 +310,14 @@ fn declared_member(class_def: &ast::ClassDef, name: &str) -> Option<Option<Class
         return Some(component.def_id.map(|declaration| ClassMember {
             declaration,
             continues_in: component.type_def_id,
+            body_value: !matches!(&component.causality, rumoca_core::Causality::Input(_)),
         }));
     }
     let nested = class_def.classes.get(name)?;
     Some(nested.def_id.map(|declaration| ClassMember {
         declaration,
         continues_in: Some(declaration),
+        body_value: false,
     }))
 }
 

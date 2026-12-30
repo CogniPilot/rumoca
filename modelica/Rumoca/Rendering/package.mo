@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 within Rumoca;
 package Rendering "Rendering and differentiable computer vision"
-  extends Modelica.Icons.Package;
   annotation(Documentation(info="<html>
 <p>Rendering develops Modelica camera and image formation models for differentiable
 computer vision. Camera observations can share a model with the scene's geometry,

@@ -4,5 +4,5 @@
   "scenarioAdapters": ["Walker"],
   "name": "Actor",
   "entry": "Walker",
-  "tags": ["Character"]
+  "tags": ["Character", "Controllable"]
 }

@@ -370,6 +370,20 @@ fn fmi_terminal_files_include_only_nonempty_signals() {
 }
 
 #[test]
+fn direct_wasm_accepts_continuous_states_but_rejects_clocks() {
+    let model = compile_fixture(SMOKE_MODEL, SMOKE_SOURCE);
+    render_target_files(&model.compiled, SMOKE_MODEL, "fmi-ls-wasm", None)
+        .expect("the direct emitter supports continuous states");
+    let clock = compile_fixture(DISCRETE_SMOKE_MODEL, DISCRETE_SMOKE_SOURCE);
+    let err = render_target_files(&clock.compiled, DISCRETE_SMOKE_MODEL, "fmi-ls-wasm", None)
+        .expect_err("sample clocks require a different target");
+    assert!(
+        format!("{err:#}").contains("unsupported-feature:clocks"),
+        "{err:#}"
+    );
+}
+
+#[test]
 fn removed_targets_are_rejected_before_rendering() {
     let fixture = compile_fixture(SMOKE_MODEL, SMOKE_SOURCE);
     for target in [

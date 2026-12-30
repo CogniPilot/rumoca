@@ -1,7 +1,7 @@
 within Rumoca.GeneralRelativity.Examples;
 model CosmicMicrowaveBackground "Acoustic peaks of the cosmic microwave background from linear perturbations on the FLRW metric, compared with Planck 2018; writes the viewer's CMB scene"
   parameter GeneralRelativity.Cosmology.Parameters par "Lambda-CDM parameters (Planck 2018 by default)";
-  parameter String sceneFile = "cmb.ndjson" "Scene file name for Visualization/threejs/index.html";
+  parameter String sceneFile = "cmb.ndjson" "Scene file name for examples/general_relativity/threejs/index.html";
   parameter String sceneDirectory = "" "Output folder; empty uses GR_SCENE_DIR, else ~/Documents/Visualization, else the working directory";
   discrete Real summary[24] "See Cosmology.writeCmbScene";
   discrete Real zStar "Redshift of last scattering (peak of the visibility function)";

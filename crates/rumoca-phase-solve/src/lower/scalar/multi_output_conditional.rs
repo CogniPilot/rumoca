@@ -4,6 +4,23 @@
 
 use super::*;
 
+impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
+    // An aggregate consumer needs every lane. Select the active array
+    // once so a call supplying N lanes also runs once.
+    pub(super) fn select_packed_arm(
+        &self,
+        expression: dae::ExprId<'dae>,
+        operands: dae::ExpressionOperands<'dae>,
+    ) -> bool {
+        let node = self.node(expression);
+        is_multi_output_conditional(self.view, expression)
+            || (node.function_scope().is_none()
+                && node.value_type().scalar_type() == dae::ScalarType::Real
+                && scalar_count(self.view, expression) > 1
+                && (self.relation_observation_enabled() || !self.conditional_is_total(operands)))
+    }
+}
+
 /// The aggregate occurrence a continuous residual's value projects: a pure
 /// call, or a multi-output conditional.
 pub(in crate::lower) fn aggregate_projection_root<'dae>(

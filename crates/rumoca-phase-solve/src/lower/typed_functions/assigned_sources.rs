@@ -1,4 +1,4 @@
-//! Source-owned diagnostic identity for an executed-path assignedness action.
+//! Source-owned diagnostics for checked reads on the executed path.
 
 use super::*;
 
@@ -8,13 +8,14 @@ pub enum FunctionAssertionMessage<'dae> {
     UnassignedValue(dae::FunctionValueId<'dae>),
     /// A checked read of a parameter that arrived absent (#686).
     UnassignedParameter(dae::FunctionParameterId<'dae>),
+    EmptyIndex,
 }
 
 impl<'dae> FunctionAssertionMessage<'dae> {
     pub fn expression(self) -> Option<dae::ExprId<'dae>> {
         match self {
             Self::Expression(expression) => Some(expression),
-            Self::UnassignedValue(_) | Self::UnassignedParameter(_) => None,
+            Self::UnassignedValue(_) | Self::UnassignedParameter(_) | Self::EmptyIndex => None,
         }
     }
 
@@ -26,6 +27,7 @@ impl<'dae> FunctionAssertionMessage<'dae> {
                 }
                 _ => None,
             },
+            Self::EmptyIndex => Some("Index out of bounds for an empty array".to_owned()),
             Self::UnassignedValue(value) => {
                 let source = view
                     .function(value.function())?
@@ -51,9 +53,8 @@ pub(super) enum FunctionAssertionCondition<'dae> {
         conditional: dae::FunctionConditionalBodyView<'dae>,
         value: dae::FunctionValueId<'dae>,
     },
-    /// The parameter's states are present. The read site checks them; the
-    /// condition reads no expression.
-    AssignedParameter,
+    /// The predicate is produced at a checked read in its own branch.
+    CheckedRead,
 }
 
 impl<'dae> FunctionAssertionCondition<'dae> {
@@ -65,7 +66,7 @@ impl<'dae> FunctionAssertionCondition<'dae> {
                 conditional.visit_value_inputs(value, |input| inputs.push(input));
                 inputs
             }
-            Self::AssignedParameter => Vec::new(),
+            Self::CheckedRead => Vec::new(),
         }
     }
 }

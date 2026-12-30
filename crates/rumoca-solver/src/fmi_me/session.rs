@@ -440,6 +440,7 @@ pub struct MeSimulationSession<'lease, 'plugin> {
     /// The order `visible_values` keys its entries in, kept so a caller can
     /// read the same values without rebuilding every name on each step.
     visible_layout: RefCell<Option<VisibleLayout>>,
+    selected_inputs: RefCell<selected_values::SelectedInputs>,
     /// Whether no event indicator can move between this session's own input
     /// writes, derived on the first scan.
     indicators_held: std::cell::OnceCell<bool>,

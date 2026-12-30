@@ -34,15 +34,11 @@ package Examples "Native Modelica rendering of ECS entity data"
   end Ground;
 
   partial model Display "Scene facts read from the Core Render system"
-    parameter Integer width(min=1)=40;
-    parameter Integer height(min=1)=30;
+    extends Software.Camera;
     Rumoca.Simulation.Systems.Render render(nEntities=2,maxLinks=7);
     ArticulatedFigure figure;
     Ground ground;
   protected
-    constant Real ray[3]={-0.96,0,-0.28};
-    constant Real up[3]={-0.28,0,0.96};
-    constant Real eye[3]={2.88,0,1.45};
     constant Real radii[7]={0.24,0.17,0.14,0.14,0.14,0.14,0.15};
     constant Real colors[7,3]={{0.93,0.55,0.13},{0.96,0.84,0.41},{0.08,0.69,0.77},
       {0.08,0.69,0.77},{0.22,0.42,0.90},{0.22,0.42,0.90},{0.85,0.24,0.19}};
@@ -62,13 +58,8 @@ package Examples "Native Modelica rendering of ECS entity data"
     extends Display;
     output Real rgb[height,width,3];
   equation
-    for row in 1:height loop
-      for col in 1:width loop
-        rgb[row,col,:]=Software.pixel(
-          eye+{0,(col-(width+1)/2)*1.9/width,0}+up*((height+1)/2-row)*1.55/height,
-          ray,render.linkPose[1,:,:],radius,colors,render.pose[2,3],{0,0,1,3,1,5,0});
-      end for;
-    end for;
+    rgb=Software.image(width,height,{0,0,1,3,1,5,0},ray,up,eye,
+      render.linkPose[1,:,:],radius,colors,render.pose[2,3]);
     annotation(experiment(StopTime=0.25,Interval=0.25));
   end Frame;
 

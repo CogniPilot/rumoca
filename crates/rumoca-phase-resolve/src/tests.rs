@@ -19,6 +19,7 @@ mod imports;
 mod inherited_lookup;
 mod loops_and_scopes;
 mod partial_replaceable;
+mod protected_access;
 mod redeclare_modifiers;
 mod semantic_rules;
 mod stable_identity;

@@ -1,6 +1,9 @@
 within RumPakStd.Tests;
 model All "Complete Modelica assertion suite"
+  Tests.ClubFleet clubFleet;
+  Tests.CourseEdits courseEdits;
   Tests.MarinePhysicsTests marinePhysics;
+  Tests.SwimmerContacts swimmers;
   Tests.HullWindageTests hullWindage;
   Rumoca.Tests.SailVortexLatticeTests sailLattice;
   Rumoca.Tests.UnsteadyVortexLatticeTests unsteadyLattice;

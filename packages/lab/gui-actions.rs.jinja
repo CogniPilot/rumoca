@@ -1,0 +1,249 @@
+{%- macro variant(id) -%}
+{{ id[:1] | upper }}{{ id[1:] }}
+{%- endmacro -%}
+// Generated from Rumoca.GUI.Default by cargo lab-codegen.
+use serde::{Deserialize, Serialize};
+
+pub const FIDELITY_ORDER: &[&str] = &[{% for id in flat.variables.fidelityOrder.binding.Array.elements %}{{ id.Literal.value.String | pprint }}, {% endfor %}];
+pub const LOADING: &str = {{ flat.variables["startup.phases"].binding.Array.elements[0].Literal.value.String | pprint }};
+pub const LOADING_RIG: &str = {{ flat.variables["startup.rig"].binding.Literal.value.String | pprint }};
+
+pub const LEGEND: SessionLegend = SessionLegend {
+    {%- for field, rust in [["enableText","enable_text"],["disableText","disable_text"],["onLabel","on_label"],["offLabel","off_label"],["unavailable","unavailable"],["orbitHint","orbit_hint"],["controllerHint","controller_hint"],["moveHint","move_hint"],["walkHint","walk_hint"],["waitHint","wait_hint"],["restartHint","restart_hint"],["duelCamera","duel_camera"]] %}
+    {{ rust }}: {{ flat.variables["legend." ~ field].binding.Literal.value.String | pprint }},
+    {%- endfor %}
+    control_precision: {{ flat.variables["legend.controlPrecision"].binding.Literal.value.Integer }},
+    period_ms: {{ flat.variables["legend.periodMs"].binding.Literal.value.Integer }},
+    precision: {{ flat.variables["legend.precision"].binding.Literal.value.Integer }},
+    heading: {{ flat.variables["legend.heading"].binding.Literal.value.String | pprint }},
+    unit: {{ flat.variables["legend.unitLabel"].binding.Literal.value.String | pprint }},
+    {%- for name in ["coordinates","directions","buttons","cameras"] %}
+    {{ name }}: [{% for t in flat.variables["legend." ~ name].binding.Array.elements %}{{ t.Literal.value.String | pprint }}, {% endfor %}],
+    {%- endfor %}
+};
+
+pub fn pad_label(code: &str) -> Option<&'static str> {
+    match code {
+        {%- for key in flat.variables["legend.padCodes"].binding.Array.elements %}
+        {{ key.Literal.value.String | pprint }} => Some({{ flat.variables["legend.padLabels"].binding.Array.elements[loop.index0].Literal.value.String | pprint }}),
+        {%- endfor %}
+        _ => None,
+    }
+}
+
+pub fn service_available(service: &str, connected: impl Fn(&str) -> bool) -> bool {
+    match service {
+        "" => true,
+        {%- for name, var in flat.variables | items if name[-8:] == ".enables" %}
+        {%- set prefix = name[:-7] %}
+        {%- set op = " && " if flat.variables[prefix ~ "requireAll"].binding.Literal.value.Boolean else " || " %}
+        {{ var.binding.Literal.value.String | pprint }} => {% for provider in flat.variables[prefix ~ "providers"].binding.Array.elements %}connected({{ provider.Literal.value.String | pprint }}){% if not loop.last %}{{ op }}{% endif %}{% endfor %},
+        {%- endfor %}
+        other => connected(other),
+    }
+}
+
+pub const PALETTES: &[Palette] = &[
+    {%- for name, var in flat.variables | items if name[-7:] == ".canvas" %}
+    {%- set prefix = name[:-6] %}
+    Palette {
+        value: {{ flat.variables[prefix ~ "value"].binding.Literal.value.String | pprint }},
+        {%- for field in ["canvas", "panel", "field", "line", "text", "muted", "accent", "onAccent", "highlight"] %}
+        {{ "on_accent" if field == "onAccent" else field }}: 0x{{ flat.variables[prefix ~ field].binding.Literal.value.String[1:] }},
+        {%- endfor %}
+    },
+    {%- endfor %}
+];
+
+pub fn wave_view(mode: &str) -> WaveView {
+    match mode {
+        {%- for option, value in flat.variables | items if option[-6:] == ".owner" and value.binding.Literal.value.String == "waveLayer" %}
+        {{ flat.variables[option[:-5] ~ "value"].binding.Literal.value.String | pprint }} => WaveView {
+            {%- for flag in ["samples", "wind", "swell", "near", "contours"] %}
+            {{ flag }}: {{ flat.variables[option[:-5] ~ flag].binding.Literal.value.Boolean | tojson }},
+            {%- endfor %}
+        },
+        {%- endfor %}
+        _ => WaveView::default(),
+    }
+}
+
+pub fn inspection_layer(layer: &str) -> Option<InspectionLayer> {
+    match layer {
+        {%- for name, var in flat.variables | items if name[-10:] == ".pathLayer" %}
+        {%- set prefix = name[:-9] %}
+        {{ (var.binding.Literal.value.String or flat.variables[prefix ~ "requiresService"].binding.Literal.value.String) | pprint }} => Some(InspectionLayer {
+            toggle: Id::{{ variant(flat.variables[prefix ~ "id"].binding.Literal.value.String) }},
+            sample_mode: {{ flat.variables[prefix ~ "sampleMode"].binding.Literal.value.String | pprint }},
+        }),
+        {%- endfor %}
+        _ => None,
+    }
+}
+
+pub const WAVE_KEY: WaveLegend = WaveLegend {
+    heading: {{ flat.variables["waveKey.heading"].binding.Literal.value.String | pprint }},
+    unit: {{ flat.variables["waveKey.unitLabel"].binding.Literal.value.String | pprint }},
+    {%- for ink in ["surface", "wind", "swell", "near", "trough", "crest", "sink", "source"] %}
+    {{ ink }}: WaveInk {
+        label: {{ flat.variables["waveKey." ~ ink ~ ".label"].binding.Literal.value.String | pprint }},
+        rgba: 0x{{ flat.variables["waveKey." ~ ink ~ ".rgba"].binding.Literal.value.String }}u32.to_be_bytes(),
+    },
+    {%- endfor %}
+};
+
+pub const LAYOUT: SessionLayout = SessionLayout {
+    {%- for field, rust in [["headingWidth","heading_width"],["dockWidth","dock_width"],["margin","margin"],["dockHeight","dock_height"],["panelInset","panel_inset"],["tabHeight","tab_height"],["tabGap","tab_gap"],["compactControlsHeight","compact_controls_height"],["minMapHeight","min_map_height"],["minTimelineHeight","min_timeline_height"]] %}
+    {{ rust }}: {{ flat.variables["layout." ~ field].binding.Literal.value.Integer }}.0,
+    {%- endfor %}
+};
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialOrd, Ord, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum Id {
+    {%- for name, var in flat.variables | items if name[-3:] == ".id" %}
+    {{ variant(var.binding.Literal.value.String) }},
+    {%- endfor %}
+    #[serde(rename = "")]
+    Root,
+    Header,
+}
+
+impl Id {
+    pub const SELECTOR_PAIRS: &'static [(Self, Self)] = &[
+        {%- for name, var in flat.variables | items if name[-9:] == ".swapWith" and var.binding.Literal.value.String %}
+        (Self::{{ variant(var.binding.Literal.value.String) }}, Self::{{ variant(flat.variables[name[:-8] ~ "id"].binding.Literal.value.String) }}),
+        {%- endfor %}
+    ];
+
+    pub const SHARED_PREFERENCES: &'static [(Self, &'static str)] = &[
+        {%- for name, var in flat.variables | items if name[-17:] == ".sharedPreference" and var.binding.Literal.value.Boolean %}
+        {%- set id = flat.variables[name[:-16] ~ "id"].binding.Literal.value.String %}
+        (Self::{{ variant(id) }}, {{ id | pprint }}),
+        {%- endfor %}
+    ];
+}
+
+pub(super) const WIDGETS: &[Widget] = &[
+    {%- for name, var in flat.variables | items if name[-3:] == ".id" %}
+    {%- set prefix = name[:-2] %}
+    {%- set id = var.binding.Literal.value.String %}
+    {%- set owner = flat.variables[prefix ~ "swapWith"].binding.Literal.value.String or id %}
+    {%- set parent = flat.variables[prefix ~ "section"].binding.Literal.value.String %}
+    Widget {
+        id: Id::{{ variant(id) }},
+        role: Role::{{ variant(flat.variables[prefix ~ "role"].binding.Literal.value.String) }},
+        section: Id::{{ variant(parent or 'root') }},
+        row: {{ flat.variables[prefix ~ "row"].binding.Literal.value.Integer }},
+        {%- for field, rust in [["label","label"], ["key","key"], ["activeLabel","active_label"], ["href","href"], ["gamepadHint","gamepad_hint"], ["requiresService","requires_service"], ["choiceSource","choice_source"], ["initialValue","initial_value"], ["unavailableValue","unavailable_value"], ["shortcut","shortcut"]] %}
+        {{ rust }}: {{ flat.variables[prefix ~ field].binding.Literal.value.String | pprint }},
+        {%- endfor %}
+        {%- for field, rust in [["mirrors","mirrors"], ["drawerKey","drawer_key"], ["enabledBy","enabled_by"]] %}
+        {%- set target = flat.variables[prefix ~ field].binding.Literal.value.String %}
+        {{ rust }}: {% if target %}Some(Id::{{ variant(target) }}){% else %}None{% endif %},
+        {%- endfor %}
+        {%- for field, rust in [["pinned","pinned"], ["dismissDrawer","dismiss_drawer"], ["revealHeader","reveal_header"], ["rememberToggle","remember_toggle"]] %}
+        {{ rust }}: {{ flat.variables[prefix ~ field].binding.Literal.value.Boolean | tojson }},
+        {%- endfor %}
+        choices: &[{%- if flat.variables[prefix ~ "role"].binding.Literal.value.String == "selector" %}
+            {%- for option, value in flat.variables | items if option[-6:] == ".owner" and value.binding.Literal.value.String == owner %}
+            Choice {
+                enables_dependents: {{ flat.variables[option[:-5] ~ "enablesDependents"].binding.Literal.value.Boolean | tojson }},
+                requires_layer: {{ flat.variables[option[:-5] ~ "requiresLayer"].binding.Literal.value.String | pprint }},
+                value: {{ flat.variables[option[:-5] ~ "value"].binding.Literal.value.String | pprint }},
+                label: {{ flat.variables[option[:-5] ~ "label"].binding.Literal.value.String | pprint }},
+            },
+            {%- endfor %}
+        {% endif %}],
+    },
+    {%- endfor %}
+];
+
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Phase {
+    {%- for name, var in flat.variables | items if name[-6:] == ".phase" %}
+    {{ variant(var.binding.Literal.value.String) }},
+    {%- endfor %}
+}
+
+pub const PHASES: &[PhaseStyle] = &[
+    {%- for name, var in flat.variables | items if name[-6:] == ".phase" %}
+    {%- set prefix = name[:-5] %}
+    PhaseStyle {
+        phase: Phase::{{ variant(var.binding.Literal.value.String) }},
+        label: {{ flat.variables[prefix ~ "label"].binding.Literal.value.String | pprint }},
+        color: 0x{{ flat.variables[prefix ~ "color"].binding.Literal.value.String }},
+        pattern: Pattern::{{ variant(flat.variables[prefix ~ "pattern"].binding.Literal.value.String) }},
+    },
+    {%- endfor %}
+];
+
+pub const RANGES: &[TimeRange] = &[
+    {%- for name, var in flat.variables | items if name[-11:] == ".durationMs" %}
+    {%- set prefix = name[:-10] %}
+    TimeRange {
+        duration_ms: {{ var.binding.Literal.value.Integer }},
+        label: {{ flat.variables[prefix ~ "label"].binding.Literal.value.String | pprint }},
+        hold: {{ flat.variables[prefix ~ "hold"].binding.Literal.value.String | pprint }},
+    },
+    {%- endfor %}
+];
+
+pub const TIMELINE: TimelineStyle = TimelineStyle {
+    width: {{ flat.variables["profile.width"].binding.Literal.value.Integer }},
+    target_hz: {{ flat.variables["profile.targetHz"].binding.Literal.value.Integer }},
+    initial_ms: {{ flat.variables["profile.initialMs"].binding.Literal.value.Integer }},
+    sample_ms: {{ flat.variables["profile.sampleMs"].binding.Literal.value.Integer }},
+    retention_ms: {{ flat.variables["profile.retentionMs"].binding.Literal.value.Integer }},
+    idle_color: 0x{{ flat.variables["profile.idleColor"].binding.Literal.value.String }},
+    move_label: {{ flat.variables["profile.move"].binding.Literal.value.String | pprint }},
+    move_hint: {{ flat.variables["profile.moveHint"].binding.Literal.value.String | pprint }},
+    new_states: {{ flat.variables["profile.newStates"].binding.Literal.value.String | pprint }},
+    {%- for field in ["bars", "peak", "lane", "waiting", "idle", "legend", "frame", "workers", "fps", "pace", "target", "interval", "over", "misses"] %}
+    {{ field }}: {{ flat.variables["profile." ~ field].binding.Literal.value.String | pprint }},
+    {%- endfor %}
+};
+
+pub fn sky_choice(value: &str) -> Option<SkyChoice> {
+    match value {
+        {%- for name, var in flat.variables | items if name[-6:] == ".owner" and var.binding.Literal.value.String == "sky" %}
+        {%- set key = name[:-5] %}
+        {{ flat.variables[key ~ "value"].binding.Literal.value.String | pprint }} => Some(SkyChoice {
+            preset: {{ flat.variables[key ~ "preset"].binding.Literal.value.Integer }},
+            animated: {{ flat.variables[key ~ "animated"].binding.Literal.value.Boolean | tojson }},
+            needs_observer: {{ flat.variables[key ~ "needsObserver"].binding.Literal.value.Boolean | tojson }},
+        }),
+        {%- endfor %}
+        _ => None,
+    }
+}
+
+pub fn graphics_choice(value: &str) -> Option<GraphicsChoice> {
+    match value {
+        {%- for name, var in flat.variables | items if name[-6:] == ".owner" and var.binding.Literal.value.String == "quality" %}
+        {%- set key = name[:-5] %}
+        {{ flat.variables[key ~ "value"].binding.Literal.value.String | pprint }} => Some(GraphicsChoice {
+            shadow: {{ flat.variables[key ~ "shadow"].binding.Literal.value.Integer }},
+            multisample: {{ flat.variables[key ~ "multisample"].binding.Literal.value.Boolean | tojson }},
+        }),
+        {%- endfor %}
+        _ => None,
+    }
+}
+
+pub fn weather_profile(value: &str) -> Option<WeatherProfile> {
+    match value {
+        {%- for name, var in flat.variables | items if name[-6:] == ".owner" and var.binding.Literal.value.String == "conditions" %}
+        {%- set key = name[:-5] %}
+        {%- if flat.variables[key ~ "visibility"] is defined %}
+        {{ flat.variables[key ~ "value"].binding.Literal.value.String | pprint }} => Some(WeatherProfile {
+            {%- for field in ["low", "middle", "high", "rain", "hail", "snow", "visibility"] %}
+            {{ field }}: {{ flat.variables[key ~ field].binding.Literal.value.Real | float }},
+            {%- endfor %}
+        }),
+        {%- endif %}
+        {%- endfor %}
+        _ => None,
+    }
+}

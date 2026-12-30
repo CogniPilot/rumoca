@@ -1,5 +1,21 @@
 within RumPakStd.Tests;
 model MarinePhysicsTests "Check Fourier surface sampling, hydrostatic current and contact conventions"
+  function checkSurvey "Height and derivative must choose the same face on a crease"
+    output Boolean passed;
+  protected
+    Real z,gx,gy,n[3];
+  algorithm
+    (z,gx,gy):=Rumoca.Marine.Harbor.BedGrid.facet(1,3,10,7,.5,.5,2,4,1);
+    assert(abs(z-4)+abs(gx-1)+abs(gy-1)<1e-9,"The NE diagonal uses the southeast face");
+    (z,gx,gy):=Rumoca.Marine.Harbor.BedGrid.facet(1,3,10,7,.5,.5,2,4,0);
+    assert(abs(z-6.5)+abs(gx-1)+abs(gy-2.25)<1e-9,"The NW diagonal uses the southwest face");
+    (z,n):=Rumoca.Marine.Harbor.Bathymetry.plane(-30,-30);
+    assert(abs(z+48.513)<1e-9,"The chart and the contact model must agree on the abyss depth");
+    (z,n):=Rumoca.Marine.Sailing.Shore.shelfPlane(.2,.3);
+    assert(abs(z-Rumoca.Marine.Sailing.Shore.seabed(60.2,56.3))<1e-9,"Island contact height");
+    passed:=true;
+  end checkSurvey;
+
   function checkBowWaves "A breaking shoulder carries the high-speed jet outboard without a point spike"
     output Boolean passed;
   protected
@@ -9,7 +25,7 @@ model MarinePhysicsTests "Check Fourier surface sampling, hydrostatic current an
     Real strips[12,3],sources[14,6],linear[14,6],profile[4,25,4],head;
     Real calm[12,4],wind[12,4],later[12,4];
   algorithm
-    strips:=Rumoca.Marine.Environment.WakeSpectrum.hullSource(0,0,0,0,0,stations,1.02,volume);
+    strips:=Rumoca.Marine.Environment.hullSource(0,0,0,0,0,stations,1.02,volume);
     (sources,profile):=Entities.Hobie16.BowWave({11,0},strips,stations,widths,5);
     linear:=Rumoca.Marine.Environment.BowWavePatch.hullSources({11,0},strips,stations,widths,true);
     head:=Rumoca.Marine.Environment.BowWavePatch.potentialHead(2.5,1,{11,0},sources);
@@ -36,14 +52,14 @@ model MarinePhysicsTests "Check Fourier surface sampling, hydrostatic current an
   algorithm
     for i in 1:2 loop
       delta:={-1.3*(3-2*i),1.80,0};
-      load:=Entities.Regatta.markContact(delta,{1,(i-1)*Modelica.Constants.pi,0,0,0,0,-3,0,0,0,0},
+      load:=Rumoca.Marine.Sailing.MarkContact.markContact(delta,{1,(i-1)*Modelica.Constants.pi,0,0,0,0,-3,0,0,0,0},
         stations,widths,1.02,0,0,zeros(3),zeros(2),zeros(4,7),40000,1400);
       assert(load[2]>1000,"The bottom of the mark must not mask lateral contact with the hull");
       assert(max(abs(load[1:3]+load[7:9]))<1e-6 and
         max(abs(load[4:6]+load[10:12]+cross(delta,load[1:3])))<1e-6,
         "The reaction on the mark balances the force and moment on the boat");
     end for;
-    load:=Entities.Regatta.markContact({-1.3,2.2,0},{1,0,0,0,0,0,-3,0,0,0,0},
+    load:=Rumoca.Marine.Sailing.MarkContact.markContact({-1.3,2.2,0},{1,0,0,0,0,0,-3,0,0,0,0},
       stations,widths,1.02,0,0,zeros(3),zeros(2),zeros(4,7),40000,1400);
     assert(max(abs(load))<1e-6,"A hull clear of the mark must feel no load");
     passed:=true;
@@ -148,6 +164,20 @@ model MarinePhysicsTests "Check Fourier surface sampling, hydrostatic current an
     end for;
     passed:=true;
   end checkEchoPacking;
+  function checkCurrent "Current interpolation shares depth intervals between both components"
+    import Rumoca.Marine.Environment.Current.residualAtDepth;
+    output Boolean passed;
+  protected
+    constant Real profile[3,3]=[2,.8,-1;6,-.4,.6;14,.2,.2];
+  algorithm
+    assert(max(abs(residualAtDepth([5,.3,-.5],100)-{.3,-.5}))<1e-10,"One observation is uniform");
+    assert(max(abs(residualAtDepth(profile,0)-{.8,-1}))<1e-10,"Clamp at the shallowest observation");
+    assert(max(abs(residualAtDepth(profile,3)-{.5,-.6}))<1e-10,"Above the middle observation");
+    assert(max(abs(residualAtDepth(profile,6)-{-.4,.6}))<1e-10,"Interpolate through the middle observation");
+    assert(max(abs(residualAtDepth(profile,12)-{.05,.3}))<1e-10,"Respect different interval widths");
+    assert(max(abs(residualAtDepth(profile,24)-{.2,.2}))<1e-10,"Clamp at the deepest observation");
+    passed:=true;
+  end checkCurrent;
   function check
     output Boolean passed;
   protected
@@ -189,19 +219,21 @@ model MarinePhysicsTests "Check Fourier surface sampling, hydrostatic current an
     passed:=true;
   end checkStationLoads;
   function checkDockLoad "Rotated narrow dock pieces still act on the correct shell sites"
-    import RumPakStd.Worlds.Ocean.Harbor.staticLoad;
+    import Rumoca.Collision.sampledLoad;
     output Boolean passed;
   protected
     constant Real sites[2,4]=[0,1,0,100;0,-1,0,100];
     constant Real boxes[2,7]=[0,0,3,1.2,.15,.2,Modelica.Constants.pi/2;0,-1,3,.15,.2,.2,0];
     Real load[6];
   algorithm
-    load:=staticLoad({0,0,3.19},identity(3),zeros(3),zeros(3),sites,boxes,1);
+    load:=sampledLoad({0,0,3.19},identity(3),zeros(3),zeros(3),sites,boxes,1,zeros(2,3),fill({0,0,1,1},2));
     assert(max(abs(load-{0,0,56,0,0,0}))<1e-8,"Both contacts contribute once and their moments cancel");
-    load:=staticLoad({0,.3,3.19},identity(3),zeros(3),zeros(3),sites,boxes,1);
+    load:=sampledLoad({0,.3,3.19},identity(3),zeros(3),zeros(3),sites,boxes,1,zeros(2,3),fill({0,0,1,1},2));
     assert(max(abs(load-{0,0,28,-28,0,0}))<1e-8,"Only the aft site overlaps the rotated deck");
-    load:=staticLoad({.2,0,3.19},identity(3),zeros(3),zeros(3),sites,boxes,1);
+    load:=sampledLoad({.2,0,3.19},identity(3),zeros(3),zeros(3),sites,boxes,1,zeros(2,3),fill({0,0,1,1},2));
     assert(max(abs(load))<1e-8,"No force alongside the deck");
+    load:=sampledLoad({0,0,3.19},identity(3),{0,0,1},zeros(3),sites,boxes,1,fill({0,0,1},2),fill({0,0,1,1},2));
+    assert(max(abs(load-{0,0,56,0,0,0}))<1e-8,"No relative damping on a co-moving deck");
     passed:=true;
   end checkDockLoad;
   function checkHobieDockLoad "The two Hobie hulls hit the pontoon face and guide pile"
@@ -220,12 +252,12 @@ model MarinePhysicsTests "Check Fourier surface sampling, hydrostatic current an
         hulls[h,j,:]:=pontoon[j,:]+{0,(3-2*h)*1.02,0};
       end for;
     end for;
-    load:=Harbor.meshObstacleLoad({40,15.19,.46},rotation,{0,3,0},zeros(3),hulls,triangles,boxes,zeros(18,3),2.85);
+    load:=Rumoca.Collision.meshObstacleLoad({40,15.19,.46},rotation,{0,3,0},zeros(3),hulls,triangles,boxes,zeros(18,3),2.85);
     assert(load[2]<-1000,"The seaward face stops an approaching Hobie");
-    load:=Harbor.meshObstacleLoad({35.81,15.34,.46},rotation,{0,3,0},zeros(3),hulls,triangles,
+    load:=Rumoca.Collision.meshObstacleLoad({35.81,15.34,.46},rotation,{0,3,0},zeros(3),hulls,triangles,
       boxes[5:5,:],zeros(1,3),2.85);
     assert(load[2]<-100,"A guide pile contacts the starboard hull");
-    load:=Harbor.meshObstacleLoad({33,15.19,.46},rotation,{0,3,0},zeros(3),hulls,triangles,boxes,zeros(18,3),2.85);
+    load:=Rumoca.Collision.meshObstacleLoad({33,15.19,.46},rotation,{0,3,0},zeros(3),hulls,triangles,boxes,zeros(18,3),2.85);
     assert(max(abs(load))==0,"The approach alongside the dock remains open");
     passed:=true;
   end checkHobieDockLoad;
@@ -244,6 +276,7 @@ model MarinePhysicsTests "Check Fourier surface sampling, hydrostatic current an
     passed:=true;
   end checkJettySurface;
 initial algorithm
+    assert(checkSurvey(),"Survey triangle interpolation");
     assert(checkJettySurface(),"Jetty surface response");
     assert(checkDockLoad(),"Harbor shell and jetty contacts");
     assert(checkHobieDockLoad(),"Hobie dock obstacle collision");
@@ -251,6 +284,7 @@ initial algorithm
     assert(checkPontoonMark(),"Pontoon contact with race marks");
     assert(checkMovingHoist(),"Moving davit capture and release");
     assert(checkStationLoads(),"Hull station and duct load conventions");
+    assert(checkCurrent(),"Depth dependent current");
     assert(check(),"Marine physics invariants");
     assert(checkDvl(),"DVL keyframe geometry and correspondence gates");
     assert(checkStayPanelContact(),"Finite forestay contact and balanced reaction");

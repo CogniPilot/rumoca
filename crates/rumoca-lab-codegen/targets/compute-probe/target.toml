@@ -1,0 +1,43 @@
+version = 1
+ir = "solve"
+reads = ["solve"]
+name = "compute-probe"
+description = "Strided map over the Modelica compute identification chain"
+execution_mode = "jit"
+deployment_class = "gpu"
+readiness_level = 0
+
+[integer]
+minimum = -2147483648
+maximum = 2147483647
+
+[capabilities]
+typed_owners = "wgsl"
+typed_operations = [
+  "constant", "load", "store", "unary", "binary", "compare", "convert",
+  "select", "conditional", "fold", "call",
+]
+typed_recursion = false
+max_lane_workspace_cells = 16
+continuous_states = false
+residual_equations = false
+exact_algebraic_assignments = true
+scalar_fallback = true
+events = false
+runtime_events = false
+initialization = false
+clocks = false
+external_functions = false
+external_tables = false
+random = false
+
+[capabilities.tensor]
+dtypes = ["f32"]
+
+[[files]]
+path = "compute-probe.wgsl"
+template = "probe.wgsl.jinja"
+
+[[partials]]
+template = "typed_functions.jinja"
+name = "wgsl-typed-functions.jinja"

@@ -3,7 +3,7 @@
 use std::ops::Range;
 
 use wasm_encoder::{Encode, EntityType, MemoryType, Module, RawSection, SectionId};
-use wasmparser::{ExternalKind, Parser, Payload, TypeRef};
+use wasmparser::{DataKind, ExternalKind, Parser, Payload, TypeRef};
 
 use crate::emit::MathImport;
 
@@ -40,9 +40,10 @@ pub(crate) fn link_arena(
             Payload::ExportSection(section) if exports_private_memory(section.clone())? => {
                 return Ok(None);
             }
-            Payload::StartSection { .. }
-            | Payload::DataCountSection { .. }
-            | Payload::DataSection(_) => return Ok(None),
+            Payload::StartSection { .. } => return Ok(None),
+            Payload::DataSection(data) if has_active_data(data.clone())? => {
+                return Ok(None);
+            }
             _ => {}
         }
         if let Some(section) = payload.as_section() {
@@ -56,6 +57,19 @@ pub(crate) fn link_arena(
         bytes: link_sections(bytes, sections, imports, pages),
         pages,
     }))
+}
+
+/// Passive literal tables belong to the instance. Only an active segment
+/// writes to memory during instantiation.
+fn has_active_data(
+    section: wasmparser::DataSectionReader<'_>,
+) -> Result<bool, wasmparser::BinaryReaderError> {
+    for segment in section {
+        if !matches!(segment?.kind, DataKind::Passive) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// Whether the module exports a memory other than the public one, index 0.

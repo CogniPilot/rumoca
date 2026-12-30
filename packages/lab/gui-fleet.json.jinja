@@ -1,0 +1,33 @@
+[
+  {%- for name, var in flat.variables | items if name[-3:] == ".id" %}
+  {%- set prefix = name[:-2] %}
+  {
+    {%- for field in ["id","world","role","runtime","category","label","asset","launchBoat","starts","poseInput"] %}
+    {%- set value = flat.variables[prefix ~ field].binding.Literal.value.String %}
+    {%- if value %}
+    "{{ field }}": {{ value | tojson }},
+    {%- endif %}
+    {%- endfor %}
+    {%- set task = flat.variables[prefix ~ "trainingTask"].binding.Literal.value.String %}
+    "catamaran": {{ flat.variables[prefix ~ "catamaran"].binding.Literal.value.Boolean | tojson }},
+    "trainingTask": {% if task %}{{ task | tojson }}{% else %}null{% endif %},
+    {%- if flat.variables[prefix ~ "previewOnly"].binding.Literal.value.Boolean %}
+    "previewOnly": true,
+    {%- endif %}
+    "capabilities": {
+      {%- for field in ["npc","peerPose","wake"] %}
+      {%- set value = flat.variables[prefix ~ field].binding.Literal.value.String %}
+      {%- if value %}
+      "{{ field }}": {{ value | tojson }},
+      {%- endif %}
+      {%- endfor %}
+      {%- for field in ["npcRace","landingDeck","sternLift","alongsideDive","engine","fuel","anchor","bilge","groundStation","liftRider"] %}
+      {%- if flat.variables[prefix ~ field].binding.Literal.value.Boolean %}
+      "{{ field }}": true,
+      {%- endif %}
+      {%- endfor %}
+      "peerHullClass": {{ flat.variables[prefix ~ "peerHullClass"].binding.Literal.value.Integer }}
+    }
+  }{{ "," if not loop.last }}
+  {%- endfor %}
+]

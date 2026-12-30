@@ -7,8 +7,9 @@ use super::{
     Result, contrast_batch,
     data::{self, Layout, Split, Work},
     features, grid, initialize_fit,
-    regression::{DurationPullback, Fit, Update},
+    regression::{Fit, Update},
     residual_batch,
+    sensitivity::DurationPullback,
 };
 use std::{
     collections::BTreeMap,

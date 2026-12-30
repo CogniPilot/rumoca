@@ -1,7 +1,9 @@
 {
+  "sessionModel": "Swim",
   "name": "Scuba Diver",
   "preview": {"distance":4.2,"groundLift":0.47},
   "tags": [
-    "Diver"
+    "Diver",
+    "Controllable"
   ]
 }

@@ -1,8 +1,24 @@
 {
-  "preview": {"distance":4.4,"height":1.03,"scene":"AgibotA3Ultra.glb"},
-  "scenarioAdapters": [],
+  "preview": {"distance":4.4,"height":1.03,"scene":"A3Walking.glb","yaw":0},
+  "scenarioAdapters": ["P1System"],
+  "sessionModel": "Walk",
+  "sessionRk4Step": 0.02,
+  "entry": "Plant",
+  "visualization": {
+    "glb": "A3Walking.glb",
+    "links": [
+      "pelvis_link_L0", "head_yaw_Link_L0",
+      "left_shoulder_pitch_Link_L0", "left_elbow_Link_L0",
+      "left_wrist_yaw_Link_L0", "left_wrist_yaw_Link_camera_L0",
+      "right_shoulder_pitch_Link_L0", "right_elbow_Link_L0",
+      "right_wrist_yaw_Link_L0", "right_wrist_yaw_Link_camera_L0",
+      "left_hip_pitch_Link_L0", "left_knee_Link_L0", "left_ankle_roll_Link_L0",
+      "right_hip_pitch_Link_L0", "right_knee_Link_L0", "right_ankle_roll_Link_L0"
+    ]
+  },
   "name": "AgiBot A3 Ultra",
   "tags": [
-    "Humanoid"
+    "Humanoid",
+    "Controllable"
   ]
 }

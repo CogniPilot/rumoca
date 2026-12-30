@@ -9,8 +9,10 @@ The two rotors with the same blade pitch share a mesh. Each hub has a
 with opacity sampled from the blade over a full revolution. Leave
 `_Swept` at zero scale when exporting.
 
-Export all five meshes as binary glTF with materials, UVs, normals and
-**+Y Up** to [rdd2.glb](../../../../../../../packages/sim/viewer/assets/rdd2.glb).
+Run `cargo lab-codegen --meshes-only` from the repository root with Blender
+5.1 on `PATH`. This runs `rumoca-lab-codegen --meshes-only` and generates
+`../Visualization/rdd2.glb` from [RDD2.blend](RDD2.blend). The binary glTF
+contains all five meshes, materials, UVs and normals with **+Y Up**.
 Keep the four rotor origins at the motor centres. Modelica sets their
 world poses using the link order in [model.json](../../model.json).
 

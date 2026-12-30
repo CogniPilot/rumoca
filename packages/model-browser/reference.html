@@ -8,16 +8,8 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <aside>
-    <a class="brand" href="../"><img src="rumoca.svg" alt="">Rumoca</a>
-    <nav aria-label="Library">
-      <a href="./#entities">Entities</a>
-      <a href="./#systems">Systems</a>
-      <a href="./#worlds">Worlds</a>
-      <a href="reference.html" aria-current="page">Modelica reference</a>
-      <a href="audio.html">Shared audio</a>
-    </nav>
-  </aside>
+  <aside data-sidebar="docs"></aside>
+<script type="module" src="library-shell.mjs"></script>
   <main class="reference">
     <form class="reference-search" role="search">
       <label for="doc-version">Version</label>
@@ -32,10 +24,14 @@
       <span id="class-kind"></span>
       <h1 id="class-name">Modelica Library Reference</h1>
       <p id="class-description"></p>
-      <a id="class-source" hidden>View Modelica source</a>
+      <details id="class-source" hidden>
+        <summary>View Modelica source</summary>
+        <a id="source-file">Open original file</a>
+        <pre><code id="source-text"></code></pre>
+      </details>
     </header>
     <p id="reference-status" role="status">Loading Modelica classes…</p>
-    <article id="class-documentation"></article>
+    <article id="class-documentation" class="documentation"></article>
     <section id="class-members"></section>
     <section id="class-children"></section>
   </main>

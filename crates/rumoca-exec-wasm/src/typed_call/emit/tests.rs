@@ -47,6 +47,7 @@ fn harness(body: impl FnOnce(&mut Emitter<'_>)) -> Vec<u8> {
         loop_counters: Vec::new(),
         state_cells: Vec::new(),
         loop_locals: 0,
+        literals: None,
         loop_local_base: 0,
         observed: false,
         pending_loop: None,

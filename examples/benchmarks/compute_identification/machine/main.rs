@@ -15,6 +15,7 @@ mod fit_step;
 mod graph;
 mod initialize_fit;
 mod learn;
+mod map;
 mod map_features;
 mod measure;
 mod placement;
@@ -30,6 +31,7 @@ mod transfer_features;
 mod verify;
 mod walk;
 mod workload;
+use probe as chain_probe;
 
 use std::{env, path::PathBuf};
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;

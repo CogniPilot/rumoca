@@ -317,11 +317,12 @@ fn motion(root: &Path, args: &Args) -> Result<()> {
     for name in ["product.mo", "log_map.mo", "inverse.mo", "normalize.mo"] {
         fs::copy(rotation.join(name), src.join(name))?;
     }
-    fs::copy(fixture.join("CarryMotion.mo"), src.join("CarryMotion.mo"))?;
+    let entry = "CarryMotion.mo";
+    fs::copy(fixture.join(entry), src.join(entry))?;
     let program = Program {
         fixture: &fixture,
         model: "CarryMotion",
-        entry: "CarryMotion.mo",
+        entry,
         module: "motion",
         harness: "resample",
         template: None,

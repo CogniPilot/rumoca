@@ -1,0 +1,42 @@
+{{ vertex }}
+{{ radiance }}
+
+@group(0) @binding(0) var<storage, read> data: array<f32>;
+
+struct ViewportVertex {
+    @builtin(position) clip: vec4f,
+    @location(0) color: vec4f,
+};
+
+@vertex fn vertex(@location(0) position: vec3f, @location(1) normal: vec3f,
+    @builtin(instance_index) instance: u32) -> ViewportVertex {
+    let row = 12u + instance * 28u;
+    var p: array<f32, rumoca_p_count>;
+{% for axis in ["X", "Y", "Z"] %}
+    p[rumoca_p_vertex{{ axis }}] = position[{{ loop.index0 }}];
+    p[rumoca_p_normal{{ axis }}] = normal[{{ loop.index0 }}];
+{% endfor %}
+{% for axis in ["X", "Y", "Z", "W", "I", "J", "K"] %}
+    p[rumoca_p_follow{{ axis }}] = data[{{ loop.index0 }}u];
+    p[rumoca_p_node{{ axis }}] = data[row + {{ 4 + loop.index0 }}u];
+    p[rumoca_p_parent{{ axis }}] = data[row + {{ 11 + loop.index0 }}u];
+    p[rumoca_p_model{{ axis }}] = data[row + {{ 18 + loop.index0 }}u];
+{% endfor %}
+    p[rumoca_p_red] = data[row];
+    p[rumoca_p_green] = data[row + 1u];
+    p[rumoca_p_blue] = data[row + 2u];
+    p[rumoca_p_azimuth] = data[7u];
+    p[rumoca_p_elevation] = data[8u];
+    p[rumoca_p_range] = data[9u];
+    p[rumoca_p_aspect] = data[10u];
+    p[rumoca_p_assetScale] = data[row + 25u];
+    p[rumoca_p_useGltf] = data[row + 26u];
+    let y = rumoca_evaluate(p, 0.0);
+    return ViewportVertex(
+        vec4f(y[rumoca_y_clipX], y[rumoca_y_clipY], y[rumoca_y_clipZ], y[rumoca_y_clipW]),
+        vec4f(y[rumoca_y_litRed], y[rumoca_y_litGreen], y[rumoca_y_litBlue], data[row + 3u]));
+}
+
+@fragment fn fragment(in: ViewportVertex) -> @location(0) vec4f {
+    return earthRasterRadiance(in.color.r, in.color.g, in.color.b, in.color.a, 0.0, 0.0, 0.0);
+}

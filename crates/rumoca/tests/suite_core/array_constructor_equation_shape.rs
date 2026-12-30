@@ -315,3 +315,32 @@ end Heat;
         }
     }
 }
+
+#[test]
+fn concatenation_keeps_the_complete_equation_domain() {
+    for (inputs, outputs, axis, expected) in [
+        ("a[3], b[3]", "t[3], f[3]", 1, vec![6]),
+        ("a[2,3], b[2,1]", "t[2,2], f[2,2]", 2, vec![2, 4]),
+    ] {
+        let source = format!(
+            r#"
+model Joined
+  input Real {inputs};
+  Real {outputs};
+equation
+  cat({axis},t,f) = cat({axis},a,b);
+end Joined;
+"#
+        );
+        let compiler = rumoca::Compiler::new().model("Joined");
+        let flat = compiler.compile_str_flat(&source, "Joined.mo").unwrap();
+        let count: usize = expected.iter().product();
+        assert_eq!(flat.equations[0].scalar_count, count);
+        assert_eq!(
+            flat.structured_equations[0].domain.extents().unwrap(),
+            expected
+        );
+        let compiled = compiler.compile_str(&source, "Joined.mo").unwrap();
+        assert_eq!(compiled.balance_detail.equations_unknowns(), (count, count));
+    }
+}

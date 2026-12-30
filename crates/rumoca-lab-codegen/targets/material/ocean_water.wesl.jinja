@@ -1,0 +1,61 @@
+import bevy_pbr::render::{mesh_functions::get_world_from_local, mesh_view_bindings::{view, globals}};
+
+@group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> water: Water;
+
+// The catalogue and desktop cameras expose different world-up axes.
+fn water_enu(vector: vec3<f32>) -> vec3<f32> {
+    return select(vec3(vector.x, -vector.z, vector.y), vector, water.conditions.z > 0.5);
+}
+
+fn water_world(en: vec2f, height: f32) -> vec3f {
+    return select(vec3f(en.x, height, -en.y), vec3f(en, height), water.conditions.z > 0.5);
+}
+
+struct WaterVertex {
+    @builtin(position) position: vec4<f32>,
+    @location(0) world_position: vec4<f32>,
+    @location(1) gradient: vec2<f32>,
+}
+
+fn spray_vertex(local: vec3f, eye: vec2f) -> WaterVertex {
+    var out: WaterVertex;
+    if (earthWaterEmitter(water.motion.w,water.basis.z,water.basis.w).x==0.) {
+        out.position=vec4f(0.,0.,2.,1.);
+        return out;
+    }
+    let drop=spray_point(u32(local.z),eye);
+    let offset=(view.world_from_view*vec4f(local.xy*drop.radius,0.,0.)).xyz;
+    out.position=view.clip_from_world*vec4f(water_world(drop.en,drop.height)+offset,1.);
+    out.world_position=vec4f(local.xy,0.,drop.visibility);
+    return out;
+}
+
+@vertex
+fn vertex(@builtin(instance_index) instance: u32, @location(0) local: vec3<f32>) -> WaterVertex {
+    let eye=water_enu(view.world_position);
+    if(water.tide.w>.5){return spray_vertex(local,eye.xy);}
+    var out: WaterVertex;
+    out.world_position=get_world_from_local(instance)*vec4f(local,1.);
+    if(water.tide.y>0.) {
+        let point=surface_point(vec2f(local.x,-local.z),eye.xy,water.tide.y);
+        out.world_position=vec4f(water_world(point.en,point.height),1.);
+        out.gradient=point.gradient;
+    }
+    out.position=view.clip_from_world*out.world_position;
+    return out;
+}
+
+@fragment
+fn fragment(in: WaterVertex) -> @location(0) vec4<f32> {
+    let sun=water_enu(water.sun.xyz);
+    if(water.tide.w>.5){
+        return earthWaterSprayPixel(in.world_position.x,in.world_position.y,in.world_position.w,sun.z);
+    }
+    let p=water_enu(in.world_position.xyz);
+    let eye=water_enu(view.world_position);
+    return surface_color(p,eye,in.gradient,water.conditions.xy,sun,water.sun.w,
+        water.conditions.w,globals.time);
+}
+
+{% with bevy=true %}{% include "water-field" %}{% endwith %}
+{{ materials }}

@@ -24,10 +24,10 @@ partial model ContactScene "The static shapes of the world, the materials and th
   parameter Boolean collides[nGroups, nGroups] = fill(true, nGroups, nGroups)
     "collides[i, j] = true when a shape of group i may touch a shape of group j; must be symmetric";
 initial equation
-  for i in 1:nStatic loop
-    assert(staticMaterial[i] <= nMaterials, "A static shape names a material row the scene does not have");
-    assert(staticGroup[i] <= nGroups, "A static shape names a collision group the scene does not have");
-  end for;
+  if nStatic > 0 then
+    assert(max(staticMaterial) <= nMaterials, "A static shape names a material row the scene does not have");
+    assert(max(staticGroup) <= nGroups, "A static shape names a collision group the scene does not have");
+  end if;
   for i in 1:nGroups loop
     for j in 1:nGroups loop
       assert(collides[i, j] == collides[j, i], "The collides matrix of a scene must be symmetric");

@@ -156,17 +156,15 @@ fn main() -> Result<()> {
     let driver = CudaDriver::new()?;
     driver.in_context(|| {
         let module = driver.load_cubin(Path::new(&cubin))?;
-        if mode == "--carry-train" {
-            return carry::train::run(&driver, module, args);
-        }
-        if mode == "--starts" {
-            return carry::starts::run(&driver, module, args);
-        }
-        if mode == "--carry" {
-            return carry::run(&driver, module, args);
-        }
-        if mode == "--window" {
-            return g1_sensitivity::window::run(&driver, module, args);
+        match mode.to_str() {
+            Some("--compare-normalized") => {
+                return actor_regression::normalized::device::check(&driver, module, args);
+            }
+            Some("--carry-train") => return carry::train::run(&driver, module, args),
+            Some("--starts") => return carry::starts::run(&driver, module, args),
+            Some("--carry") => return carry::run(&driver, module, args),
+            Some("--window") => return g1_sensitivity::window::run(&driver, module, args),
+            _ => {}
         }
         if objective {
             let physics = if mode == "--cycle" {

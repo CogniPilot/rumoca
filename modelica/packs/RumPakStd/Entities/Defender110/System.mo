@@ -1,7 +1,7 @@
 within RumPakStd.Entities.Defender110;
 model System "World-coupled Defender110 with driver commands"
   extends Rumoca.Simulation.Robotics.PartialSystem(spawn(heading=0),final nSites=4,body=plant.body);
-  Real terrain[nSites]={world.terrain(sites[i,:],time,worldData) for i in 1:nSites} "Terrain height at each site [m]";
+  output Real terrain[nSites]=groundQuery.height "Terrain height at each site [m]";
   extends Rumoca.Simulation.Robotics.Body(rendered(maxLinks=6));
   parameter Real stepTime(unit="s",min=Modelica.Constants.small)=.02;
   parameter Real initialState[21]=cat(1,{spawn.positionENU[1],spawn.positionENU[2],spawn.heading},zeros(3),
@@ -15,8 +15,22 @@ model System "World-coupled Defender110 with driver commands"
   output Real tireSqueal(min=0,max=1,start=0,fixed=true) "Sustained tire scrub fades in and out";
   output Real engineStarts(start=0,fixed=true) "Engine start event count";
   output Real suspensionBottomOuts(start=0,fixed=true) "Suspension impact event count";
-  discrete Real held[21](start=initialState,each fixed=true);
+  output Real chassisENU[3](each unit="m")=plant.chassisENU "Body origin";
+  output Real attitude[3](each unit="rad")=plant.attitude "Heading clockwise from north, pitch and roll";
+  output Real wheelsENU[4,3](each unit="m")=plant.wheelsENU "Front left, front right, rear left and rear right wheel centers";
+  output Real wheelSpin[4](each unit="rad")=plant.wheelSpin;
+  output Real wheelSteer[2](each unit="rad")=plant.wheelSteer "Front left and front right";
+  output Real speed(unit="m/s")=plant.state[4] "Negative in reverse";
+  output Real engineRPM=plant.engineRPM;
+  output Real gear=plant.gear "-1 in reverse";
+  output Real braking=plant.braking;
+  output Real tireSlipRatio[4]=plant.tireSlipRatio "Longitudinal slip in wheel order";
+  output Real tireSlipAngle[4](each unit="rad")=plant.tireSlipAngle "Lateral slip in wheel order";
+  output Real tireSlipSpeed(unit="m/s")=plant.tireSlipSpeed "Largest estimated tread slip speed";
+  output Real wheelNormal[4](each unit="N")=plant.wheelNormal "Vertical contact loads in wheel order";
 protected
+  Rumoca.Simulation.Systems.Collision.TerrainQuery groundQuery(final nSites=nSites,sites=sites);
+  discrete Real held[21](start=initialState,each fixed=true);
   discrete Boolean atBumpStop[4](each start=false,each fixed=true);
   discrete Real impactCooldown(unit="s",start=0,fixed=true);
   constant Real squealDelay(unit="s")=.2;
@@ -25,8 +39,7 @@ protected
   discrete Boolean newImpact(start=false,fixed=true);
   Real instrumentReading[2]={abs(plant.state[4]),plant.engineRPM} "Speed and engine rpm";
   Real needleAngle[2](each unit="rad");
-  Real wheelSteer[4]={plant.wheelSteer[1],plant.wheelSteer[2],0,0} "Steer angle of each wheel; the rear wheels don't steer";
-public
+  Real steeringAngles[4]={plant.wheelSteer[1],plant.wheelSteer[2],0,0} "Steer angle of each wheel; the rear wheels don't steer";
   Plant plant(previous=held,ground=terrain,dt=stepTime,roof=zeros(3),drive=drive*min(1,max(0,drivePowerLimit)),brake=brake,
     steering=steering,boost=boost,reverseRequest=reverseRequest,obstacles=obstacles,bodies=bodies,bodyId=bodyId);
 equation
@@ -58,7 +71,7 @@ equation
   for k in 1:4 loop
     rendered.linkPose[k,:]=cat(1,plant.wheelsENU[k,:],Rumoca.LieGroups.SO3.Quat.product(
       Rumoca.LieGroups.SO3.Quat.product(rendered.pose.q,
-        {cos(0.5*wheelSteer[k]),0,0,-sin(0.5*wheelSteer[k])}),
+        {cos(0.5*steeringAngles[k]),0,0,-sin(0.5*steeringAngles[k])}),
       {cos(0.5*plant.wheelSpin[k]),0,sin(0.5*plant.wheelSpin[k]),0}));
   end for;
   for k in 1:2 loop

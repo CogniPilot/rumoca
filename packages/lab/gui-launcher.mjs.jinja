@@ -1,0 +1,81 @@
+// Generated from Rumoca.GUI.Launcher by Rumoca.
+export function discoverable({kind, tags, libraryOnly}) {
+  const has = tag => Array.isArray(tags) && tags.includes(tag);
+{%- for name, var in flat.variables | items if name[-11:] == ".catalogTag" %}
+{%- set prefix = name[:-10] %}
+{%- set kind = flat.variables[prefix ~ "forKind"].binding.Literal.value.String %}
+{%- set packaged = flat.variables[prefix ~ "packageOnly"].binding.Literal.value.Boolean %}
+{%- set required = flat.variables[prefix ~ "required"].binding.Literal.value.Boolean %}
+  if ({% if kind %}kind === {{ kind | tojson }} && ({% endif %}
+    {%- if packaged %}libraryOnly || {% endif -%}
+    {% if required %}!{% endif %}has({{ var.binding.Literal.value.String | tojson }}){% if kind %}){% endif %}) return false;
+{%- endfor %}
+  return true;
+}
+
+const privateTags = new Set([
+{%- for name, var in flat.variables | items if name[-11:] == ".catalogTag" %}
+{%- if not flat.variables[name[:-10] ~ "showTag"].binding.Literal.value.Boolean %}
+  {{ var.binding.Literal.value.String | tojson }},
+{%- endif %}
+{%- endfor %}
+]);
+export function displayTags({tags = []}) {
+  return tags.filter(tag => !privateTags.has(tag));
+}
+
+export const placementText = Object.freeze({
+{%- for name, var in flat.variables | items if name[:10] == "placement." %}
+  {{ name[10:] }}: {{ var.binding.Literal.value.String | tojson }},
+{%- endfor %}
+});
+
+export const launcher = Object.freeze({
+{%- for name, var in flat.variables | items if name[-3:] == ".id" %}
+{%- set prefix = name[:-2] %}
+  {{ var.binding.Literal.value.String }}: {
+    row: {{ flat.variables[prefix ~ "row"].binding.Literal.value.Integer }},
+    {%- for field in ["id", "label", "role", "key", "activeLabel", "href", "choiceSource"] %}
+    {{ field }}: {{ flat.variables[prefix ~ field].binding.Literal.value.String | tojson }},
+    {%- endfor %}
+  },
+{%- endfor %}
+});
+
+{% macro number(value) -%}
+  {%- if value.Unary is defined and value.Unary.op == "Minus" -%}
+    -{{ number(value.Unary.rhs) }}
+  {%- else -%}
+    {{ value.Literal.value.Integer | default(value.Literal.value.Real) }}
+  {%- endif -%}
+{%- endmacro -%}
+export const startup = Object.freeze({
+{%- for name, var in flat.variables | items if name[:8] == "startup." %}
+  {{ name[8:] }}: {% if var.binding.Array is defined %}Object.freeze([{% for phase in var.binding.Array.elements %}{{ phase.Literal.value.String | tojson }}, {% endfor %}]){% else %}{{ var.binding.Literal.value.String | tojson }}{% endif %},
+{%- endfor %}
+});
+export const readyStep = startup.phases.length - 1;
+
+export const hardwareText = Object.freeze({
+{%- for name, var in flat.variables | items if name[:13] == "hardwareText." %}
+  {{ name[13:] }}: {% if var.binding.Array is defined %}[{% for value in var.binding.Array.elements %}{{ number(value) }}, {% endfor %}]{% elif var.binding.Literal.value.String is defined %}{{ var.binding.Literal.value.String | tojson }}{% else %}{{ number(var.binding) }}{% endif %},
+{%- endfor %}
+});
+
+export const renderers = Object.freeze({
+{%- for name, var in flat.variables | items if name[-6:] == ".value" %}
+  {{ var.binding.Literal.value.String }}: {{ flat.variables[name[:-5] ~ "label"].binding.Literal.value.String | tojson }},
+{%- endfor %}
+});
+
+export function renderLauncher(host) {
+{%- for name, var in flat.variables | items if name[-3:] == ".id" %}
+  host.{{ flat.variables[name[:-2] ~ "role"].binding.Literal.value.String }}(launcher.{{ var.binding.Literal.value.String }});
+{%- endfor %}
+}
+
+export const wardrobe = Object.freeze({
+{%- for name, var in flat.variables | items if name[:9] == "wardrobe." %}
+  {{ name[9:] }}: {% if var.binding.Array is defined %}Object.freeze([{% for entry in var.binding.Array.elements %}{% if entry.Literal.value.String is defined %}{{ entry.Literal.value.String | tojson }}{% else %}{{ number(entry) }}{% endif %}, {% endfor %}]){% elif var.binding.Literal.value.String is defined %}{{ var.binding.Literal.value.String | tojson }}{% else %}{{ number(var.binding) }}{% endif %},
+{%- endfor %}
+});

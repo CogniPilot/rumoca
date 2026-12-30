@@ -12,7 +12,8 @@
 
 pub use libm::{
     acos, acosf, asin, asinf, atan, atan2, atan2f, atanf, cos, cosf, cosh, coshf, exp, expf, expm1,
-    hypot, log, log10, log10f, logf, pow, powf, sin, sinf, sinh, sinhf, tan, tanf, tanh, tanhf,
+    fma, hypot, log, log10, log10f, logf, pow, powf, sin, sinf, sinh, sinhf, tan, tanf, tanh,
+    tanhf,
 };
 
 /// The same functions as methods. The solver kernels that `numerics_codegen`

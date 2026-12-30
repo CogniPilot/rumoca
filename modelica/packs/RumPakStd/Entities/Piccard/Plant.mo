@@ -6,21 +6,16 @@ model Plant "Six-degree-of-freedom Piccard survey submarine"
   import Rumoca.Marine.Environment.SpectralSea;
   import Rumoca.Marine.Hydrodynamics.stationDrag;
   import Rumoca.Marine.Hydrodynamics.ductRotationMoment;
-  import RumPakStd.Worlds.Ocean.Harbor.SurveyRoute;
-  import RumPakStd.Worlds.Ocean.Harbor.peerHullLoad;
+  import Rumoca.Marine.Harbor.peerHullLoad;
   import Rumoca.Marine.Wildlife.mantaVesselLoad;
-  inner Rumoca.MultiBodyLie.World world(n={0,0,-1});
   constant Real homePosition[3](each unit="m")={-24,18,-9.8};
   parameter Real spawnPosition[3]=homePosition,spawnVelocity[3]=zeros(3),spawnHeading=pi/2;
+  parameter SurveyRoute.Plan surveyPlan=SurveyRoute.localCircuit(spawnPosition);
   input Real hoist[8]=zeros(8) "Command (2 owner-confirmed mount, 1 ordinary capture, 0 free, -1 release), ENU sling position, velocity and heading";
   input Real hoistUp[3]={0,0,1} "Upper normal of the support forks in ENU";
   input Real hoistQuaternion[4]=zeros(4) "Carrier release attitude, body to ENU in wxyz order";
   input Real hoistAngularVelocity[3]=zeros(3) "Carrier angular velocity in ENU rad/s";
-  Real forkNormal[3],forkOffset[3],forkHeight,forkYawError;
-  Real releaseQ[4],forkForward[3],forwardPlane[3],measuredT[3,3],worldVelocity[3];
-  Real carrierVelocity[3](start=spawnVelocity,each fixed=true);
-  Boolean inCaptureZone;
-  discrete Boolean forkSecured(start=false,fixed=true);
+  output Real climbRate(unit="m/s")=worldVelocity[3];
   parameter Real dryMass=Rumoca.Marine.Harbor.PortLift.piccardDryMass, displaced=Rumoca.Marine.Harbor.PortLift.piccardDisplacement;
   parameter Real drag[3]=Rumoca.Marine.Harbor.PortLift.piccardDrag, angularDrag[3]={.25,.375,.375};
   // Cross-flow moment for a uniform strip is rho*Cd*width*length^4/64.
@@ -39,7 +34,6 @@ model Plant "Six-degree-of-freedom Piccard survey submarine"
     sum((propMount[i,1]^2+propMount[i,2]^2)^1.5 for i in 1:6)};
   final parameter Real rotationalCrossflow[3]=hullCrossflow+ductCrossflow
     "Single-axis quadratic drag in still water, N.m per (rad/s)^2";
-  Real hullResistance[3],ductWaterMoment[3],rotationalResistance[3];
   parameter Real motorLag(min=.001)=.14 "Thruster force time constant, s";
   parameter Real pilotPitchLimit(unit="rad")=pi/2 "Position and auto-level camera pitch travel";
   parameter Real manualRatePole[3](each min=.1)={4.5,4.2,3.6} "Roll, pitch and yaw rate loop bandwidth parameters, 1/s";
@@ -48,32 +42,19 @@ model Plant "Six-degree-of-freedom Piccard survey submarine"
   // Integrate the translational strip added masses times the squared lever arm.
   parameter Real addedInertia[3]={addedMass[3]*frameBeam^2+addedMass[2]*frameHeight^2,
     addedMass[3]*frameLength^2,addedMass[2]*frameLength^2}/12;
-  Real angularInertia[3], wetTorque[3], throughFlowResistance[3];
-  Real manualMoment[3], motorMoment[3], restoringArm[3], trimRate[3];
-  Real angleError[3], referenceRate[3], angularPole[3];
-  Real manualUp[3](start={0,0,1},each fixed=true) "Gyro-propagated gravity direction in body coordinates";
-  Real measuredGravity[3], accelerationNorm;
-  Boolean manualAttitude;
-  Rumoca.MultiBodyLie.Parts.Body body(m=dryMass,I_11=dryInertia[1],I_22=dryInertia[2],I_33=dryInertia[3],
-    angles_fixed=false,w_0_fixed=true,Q(start={cos(spawnHeading/2),0,0,sin(spawnHeading/2)},each stateSelect=StateSelect.always),w_a(each stateSelect=StateSelect.always),r_0(each stateSelect=StateSelect.always,start=spawnPosition,each fixed=true),v_0(start=spawnVelocity,each stateSelect=StateSelect.always,each fixed=true));
-  Rumoca.MultiBodyLie.Forces.WorldForceAndTorque collision(resolveInFrame=Rumoca.MultiBodyLie.Types.ResolveInFrameB.world);
-  Rumoca.MultiBodyLie.Forces.WorldForceAndTorque loads(resolveInFrame=Rumoca.MultiBodyLie.Types.ResolveInFrameB.frame_b);
   input Real windSpeed(start=11), windDirection(start=0.45);
   input Real hullSurfaceOffset=0, propSurfaceOffset[6]=zeros(6)
     "Additional local free-surface elevation at the hull and at each propeller [m]";
   input Real seaClockOffset=0 "Seconds added to local time for incident sea phase";
   input Real seaState=-1;
-  Rumoca.Marine.Environment.HarborWater ocean(seaClockOffset=seaClockOffset,pos=position,windSpeed=windSpeed,windDirection=windDirection,seaState=seaState);
   output Real waveHeight[SpectralSea.N,SpectralSea.N]=ocean.tile;
   output Real seaLevel=ocean.tide, windActual=ocean.wind;
   output Real specificForce[3]=if forkSecured then measuredT*((worldVelocity-carrierVelocity)/.10+{0,0,g}) else loads.force/dryMass;
   output Real rates[3]=if forkSecured then measuredT*hoistAngularVelocity else body.w_a;
   output Real gyroAngle[3](each start=0,each fixed=true) "Integrated gyro increments for the 5 Hz navigation packets";
   output Real attitude[2](each start=0,each fixed=true), verticalSpeed(start=0,fixed=true);
-  Real accelAtt[2], vzDvl;
   parameter Real addedMass[3]={3,9,11};
   output Real contactForce[3],contactMoment[3] "Applied physical contact wrench in ENU";
-  Real filteredForce[3](each start=0,each fixed=true,each stateSelect=StateSelect.always),filteredMoment[3](each start=0,each fixed=true,each stateSelect=StateSelect.always);
   input Real animalTraffic[10,9](each start=0),animalJoints[10,4](each start=0);
   discrete output Real mantaWrench[6](each start=0,each fixed=true) "Animal contact force and moment on the sub, ENU";
   input Real mappedCurrent[4](each start=0) "Map coverage flag and local CFD mean velocity in ENU m/s";
@@ -86,21 +67,14 @@ model Plant "Six-degree-of-freedom Piccard survey submarine"
   input Real peerCruisers[9,14](each start=0) "Nearby free-contact cruiser poses and twists";
   input Real peerLiftStates[9,2](each start=0) "Per-cruiser lift level and stroke rate, same rows as peerCruisers";
   discrete output Real peerHullWrench[6](each start=0,each fixed=true);
-  discrete output Real rockContactForce[3](each start=0,each fixed=true),rockContactMoment[3](each start=0,each fixed=true)
-    "Shoreline boulder force and moment about the Piccard origin in ENU";
-  Real contactTarget[3],momentTarget[3],scanForce[3],scanMoment[3];
-  Real netForce[3],effectiveMass[3];
-  Tank fore, aft;
+  Rumoca.Simulation.Robotics.ShellPort shell;
   input Real flood(start=0) "Positive command latches a breach until the next vehicle instance";
-  parameter Real floodableVolume(unit="m3",min=1e-6)=.0032 "Assumed vented volume in the pressure housing";
-  parameter Real breachArea(unit="m2",min=0)=.000030 "Effective opening after damage";
-  discrete Boolean breached(start=false,fixed=true);
-  Real filledFraction(start=0,fixed=true),floodMass(unit="kg");
+  parameter Real floodableVolume(unit="m3",min=1e-6)=Breach.capacity "Assumed vented volume in the pressure housing";
+  parameter Real breachArea(unit="m2",min=0)=Breach.opening "Effective opening after damage";
   output Real floodState[4]={if breached then 1 else 0,filledFraction,floodMass,if battery.powered then 1 else 0}
     "Breach latch, flooded fraction, water mass (kg), powered bus (1/0)";
-  Power battery(motorThrust=thrust,immersion=propWet,busConnected=if breached then 0 else 1,
-    pumpPower=3*(abs(fore.pumpFlow)/fore.maxFlow+abs(aft.pumpFlow)/aft.maxFlow)
-      +(max(0,-fore.pumpFlow)*fore.pressure+max(0,-aft.pumpFlow)*aft.pressure)/.5);
+  parameter Real hotelPower(unit="W",min=0)=18;
+  input Real accessoryPower(unit="W")=0;
   output Real batteryTelemetry[5]={battery.stateOfCharge,battery.packVoltage,battery.packCurrent,battery.remainingAh,battery.busPower}
     "State of charge (fraction), pack voltage (V), pack current (A), remaining charge (Ah), regulated bus power (W)";
   input Real sensor[91];
@@ -117,15 +91,12 @@ model Plant "Six-degree-of-freedom Piccard survey submarine"
   parameter Real propMount[6,3]=[.18,.16,0;.18,-.16,0;.0325,.16,0;.0325,-.16,0;-.215,.16,0;-.215,-.16,0] "Photo-estimated Piccard mounts, forward/port/up in metres";
   parameter Real propAxis[6,3]=[1,0,0;1,0,0;0,0,1;0,0,1;0,0,1;0,0,1];
   parameter Real propMomentArm[6,3]={cross(propMount[i,:],propAxis[i,:]) for i in 1:6};
-  Real propPosition[6,3],propDiskHeight[6],diskCut[6],localSurface[6];
+  output Real propPosition[6,3] "Propulsor centres in ENU metres";
   output Real propWet[6];
-  discrete Real currentFilter[19](start={0,0,0,.36,0,0,0,.36,0,0,0,.36,0,0,0,0,0,0,0},each fixed=true);
   output Real estimatedCurrent[2]=currentFilter[1:2] "Sensor-estimated horizontal water velocity in ENU, m/s";
   output Real currentEstimateSigma[2]={sqrt(max(0,currentFilter[4])),sqrt(max(0,currentFilter[8]))}
     "One-standard-deviation ENU uncertainties, m/s";
-  Real tipDynamicPressure[6];
   output Real position[3]=if forkSecured then hoist[2:4] else body.r_0;
-  discrete Real lastLaunch[9](start={-1,0,0,0,0,0,0,0,0},each fixed=true) "Time, ENU position and velocity, heading, vertical angular rate";
   output Real carrierFix[5]=if forkSecured then cat(1,{1},hoist[2:4],{hoist[8]})
     elseif time-lastLaunch[1]<.2 then cat(1,{1},lastLaunch[2:4]+(time-lastLaunch[1])*lastLaunch[5:7],{lastLaunch[8]+(time-lastLaunch[1])*lastLaunch[9]})
     else zeros(5)
@@ -135,19 +106,56 @@ model Plant "Six-degree-of-freedom Piccard survey submarine"
   output Real yawRate=rates[3], pressure=ocean.gaugePressure, current[3]=if mappedCurrent[1]>.5 then mappedCurrent[2:4]+ocean.probe[2:4] else ocean.velocity, tankLitres[2]=1000*{fore.volume,aft.volume}, motor[6]=thrust;
   output Real nav[3](start={spawnPosition[1],spawnPosition[2],spawnHeading},each fixed=true) "East, north, yaw from onboard sensors";
   output Real cornerScore, visualWeight;
-  discrete Real edge[6](each start=0,each fixed=true), Ji[6,6](each start=0,each fixed=true), Jj[6,6](each start=0,each fixed=true);
-  discrete Boolean edgeValid(start=false,fixed=true);
-  Real trackWeight;
   final parameter Integer waypointCount=SurveyRoute.stations+1 "One full circuit, returning to its first station";
-  output Integer surveySite(start=0,fixed=true) "0 before first survey, 1 Yatush, 2 Satil";
-  discrete Integer startStation(start=1,fixed=true);
-  discrete Boolean wasSurveying(start=false,fixed=true);
-  discrete Real entryEast(start=spawnPosition[1],fixed=true),entryNorth(start=spawnPosition[2],fixed=true);
-  Real previousGoal[3];
+  output Integer surveySite(start=0,fixed=true) "0 before first survey, 1 or 2 for the selected circuit";
   output Integer waypoint(start=1,fixed=true);
   output Boolean surveyDone(start=false,fixed=true);
   output Real surveyTelemetry[16]=cat(1,{waypoint,waypointCount,if surveyDone then 1 else 0},appliedThrust,buoy,contactForce,{surveySite})
     "Survey station, total, completion, applied motor forces, body buoyancy, world contact and selected wreck";
+  parameter Real airDensity=1.225, windageCdA[3]={.03,.08,.0625} "Exposed hull drag areas [m2]";
+  parameter Real windageCenter[3]={.02,0,.06} "Centre of wind pressure in body axes [m]";
+  output Real windForce[3] "Aerodynamic hull load in body axes [N]";
+protected
+  inner Rumoca.MultiBodyLie.World world(n={0,0,-1});
+  Real forkNormal[3],forkOffset[3],forkHeight,forkYawError;
+  Real releaseQ[4],forkForward[3],forwardPlane[3],measuredT[3,3];
+  Real worldVelocity[3];
+  Real carrierVelocity[3](start=spawnVelocity,each fixed=true);
+  Boolean inCaptureZone;
+  discrete Boolean forkSecured(start=false,fixed=true);
+  Real hullResistance[3],ductWaterMoment[3],rotationalResistance[3];
+  Real angularInertia[3], wetTorque[3], throughFlowResistance[3];
+  Real manualMoment[3], motorMoment[3], restoringArm[3], trimRate[3];
+  Real angleError[3], referenceRate[3], angularPole[3];
+  Real manualUp[3](start={0,0,1},each fixed=true) "Gyro-propagated gravity direction in body coordinates";
+  Real measuredGravity[3], accelerationNorm;
+  Boolean manualAttitude;
+  Rumoca.MultiBodyLie.Parts.Body body(m=dryMass,I_11=dryInertia[1],I_22=dryInertia[2],I_33=dryInertia[3],
+    angles_fixed=false,w_0_fixed=true,Q(start={cos(spawnHeading/2),0,0,sin(spawnHeading/2)},each stateSelect=StateSelect.always),w_a(each stateSelect=StateSelect.always),r_0(each stateSelect=StateSelect.always,start=spawnPosition,each fixed=true),v_0(start=spawnVelocity,each stateSelect=StateSelect.always,each fixed=true));
+  Rumoca.MultiBodyLie.Forces.WorldForceAndTorque collision(resolveInFrame=Rumoca.MultiBodyLie.Types.ResolveInFrameB.world);
+  Rumoca.MultiBodyLie.Forces.WorldForceAndTorque loads(resolveInFrame=Rumoca.MultiBodyLie.Types.ResolveInFrameB.frame_b);
+  Rumoca.Marine.Environment.HarborWater ocean(seaClockOffset=seaClockOffset,pos=position,windSpeed=windSpeed,windDirection=windDirection,seaState=seaState);
+  Real accelAtt[2], vzDvl;
+  Real filteredForce[3](each start=0,each fixed=true,each stateSelect=StateSelect.always),filteredMoment[3](each start=0,each fixed=true,each stateSelect=StateSelect.always);
+  Real scanForce[3],scanMoment[3];
+  Real netForce[3],effectiveMass[3];
+  Tank fore, aft;
+  discrete Boolean breached(start=false,fixed=true);
+  Real filledFraction(start=0,fixed=true),floodMass(unit="kg");
+  Power battery(hotelPower=hotelPower,accessoryPower=accessoryPower,motorThrust=thrust,immersion=propWet,busConnected=if breached then 0 else 1,
+    pumpPower=3*(abs(fore.pumpFlow)/fore.maxFlow+abs(aft.pumpFlow)/aft.maxFlow)
+      +(max(0,-fore.pumpFlow)*fore.pressure+max(0,-aft.pumpFlow)*aft.pressure)/.5);
+  Real propDiskHeight[6],diskCut[6],localSurface[6];
+  discrete Real currentFilter[19](start={0,0,0,.36,0,0,0,.36,0,0,0,.36,0,0,0,0,0,0,0},each fixed=true);
+  Real tipDynamicPressure[6];
+  discrete Real lastLaunch[9](start={-1,0,0,0,0,0,0,0,0},each fixed=true) "Time, ENU position and velocity, heading, vertical angular rate";
+  discrete Real edge[6](each start=0,each fixed=true), Ji[6,6](each start=0,each fixed=true), Jj[6,6](each start=0,each fixed=true);
+  discrete Boolean edgeValid(start=false,fixed=true);
+  Real trackWeight;
+  discrete Integer startStation(start=1,fixed=true);
+  discrete Boolean wasSurveying(start=false,fixed=true);
+  discrete Real entryEast(start=spawnPosition[1],fixed=true),entryNorth(start=spawnPosition[2],fixed=true);
+  Real previousGoal[3];
   Real goal[3],eastError,northError,verticalError,surgeRef,depthEst,surge,yawCmd,heave,rollCmd,pitchCmd;
   Real goalDepth,headingError,approach,forwardError,legStart[2],legVector[2],legLength,lookback;
   Real pilotEast,pilotNorth;
@@ -161,9 +169,6 @@ model Plant "Six-degree-of-freedom Piccard survey submarine"
   Real stationError[3];
   Real filteredDepth(start=.29-spawnPosition[3],fixed=true) "Pressure depth low-pass state for vertical velocity without bottom lock";
   Real cmd[6], thrust[6](each stateSelect=StateSelect.always,each start=0,each fixed=true), rel[3], up[3], buoy[3], ballast[3], wet;
-  parameter Real airDensity=1.225, windageCdA[3]={.03,.08,.0625} "Exposed hull drag areas [m2]";
-  parameter Real windageCenter[3]={.02,0,.06} "Centre of wind pressure in body axes [m]";
-  output Real windForce[3] "Aerodynamic hull load in body axes [N]";
   Real apparentAir[3],trimMoment[3];
   Real heading,pitch,roll,manualBank,pilotPitch,steepWeight,unitUp[3],steepMoment[3],poleYawRate;
   Boolean stationEngaged,ballastOverride;
@@ -252,8 +257,8 @@ equation
   der(nav[1])=sensor[64]*cos(nav[3])-sensor[65]*sin(nav[3])+trackWeight*edge[1];
   der(nav[2])=sensor[64]*sin(nav[3])+sensor[65]*cos(nav[3])+trackWeight*edge[2];
   der(nav[3])=(1-visualWeight)*sensor[58]+visualWeight*sensor[84]+trackWeight*edge[6];
-  goal=SurveyRoute.station(surveySite,1+mod(startStation+waypoint-2,SurveyRoute.stations));
-  previousGoal=SurveyRoute.station(surveySite,1+mod(startStation+waypoint-3,SurveyRoute.stations));
+  goal=SurveyRoute.station(surveyPlan,surveySite,1+mod(startStation+waypoint-2,SurveyRoute.stations));
+  previousGoal=SurveyRoute.station(surveyPlan,surveySite,1+mod(startStation+waypoint-3,SurveyRoute.stations));
   eastError=goal[1]-sensor[60];
   northError=goal[2]-sensor[61];
   heading=sensor[62];
@@ -291,7 +296,7 @@ equation
   // Choose a local circuit at engagement. Pausing preserves the current station.
   when sample(.2,.2) then
     wasSurveying=manual<.5 and not forkSecured;
-    (surveySite,startStation,waypoint,surveyDone,entryEast,entryNorth)=SurveyRoute.advance(
+    (surveySite,startStation,waypoint,surveyDone,entryEast,entryNorth)=SurveyRoute.advance(surveyPlan,
       pre(surveySite),pre(startStation),pre(waypoint),pre(surveyDone),pre(wasSurveying),
       manual<.5 and not forkSecured,pre(entryEast),pre(entryNorth),position[1],position[2],
       sensor[60],sensor[61],depthEst);
@@ -340,8 +345,8 @@ equation
   // During a pilot-commanded bank, reserve differential thrust for roll as
   // the vertical thrusters turn horizontal and lose depth authority.
   // A centered heave stick leaves piston trim free to move the sub vertically.
-  heave=if ballastOverride then 24*pilot[4] elseif positionMode or manual<.5 then verticalDemand/max(.65,cos(roll)*cos(pitch))
-    *(if positionMode then 1-abs(manualBank)*sin(roll)^2 else 1) elseif manual>.5 then 24*pilot[4]
+  heave=if ballastOverride then Breach.thrust*pilot[4] elseif positionMode or manual<.5 then verticalDemand/max(.65,cos(roll)*cos(pitch))
+    *(if positionMode then 1-abs(manualBank)*sin(roll)^2 else 1) elseif manual>.5 then Breach.thrust*pilot[4]
     else 12*verticalError-15*verticalSpeed;
   manualAttitude=manual>.5 and not positionMode;
   // Propagate gravity in body coordinates through Acro pitch rotations.
@@ -413,7 +418,7 @@ equation
   end when;
   // Vented orifice under local gauge pressure. The available unfilled
   // volume tapers the inflow; captured water is centred in the housing.
-  der(filledFraction)=if breached then .62*breachArea*wet*sqrt(2*max(0,ocean.gaugePressure)/rho)
+  der(filledFraction)=if breached then Breach.discharge*breachArea*wet*sqrt(2*max(0,ocean.gaugePressure)/rho)
     *max(0,1-filledFraction)/floodableVolume else 0;
   floodMass=rho*floodableVolume*min(1,max(0,filledFraction));
   ballast=-g*(fore.mass+aft.mass+floodMass)*up;
@@ -427,18 +432,20 @@ equation
   windForce=0.5*airDensity*(1-wet)*windageCdA.*apparentAir.*abs(apparentAir);
   effectiveMass=fill(dryMass+fore.mass+aft.mass+floodMass,3)+addedMass;
   loads.force=if forkSecured then dryMass*g*body.frame_a.R.T[:,3] else dryMass*(netForce ./ effectiveMass+g*up);
-  (contactTarget,momentTarget)=bedContact(position,measuredT,worldVelocity,rates);
+  shell.position=position;
+  shell.rotation=transpose(measuredT);
+  shell.velocity=worldVelocity;
+  shell.spin=transpose(measuredT)*rates;
   (scanForce,scanMoment)=scanContact(position,measuredT,worldVelocity,rates,scanConstraints,effectiveMass,angularInertia);
   when sample(0,Rumoca.Simulation.Systems.contactTick) then
-    (rockContactForce,rockContactMoment)=piccardRockContact(position,measuredT,worldVelocity,rates);
     mantaWrench=if forkSecured then zeros(6) else mantaVesselLoad(animalTraffic,animalJoints,
       cat(1,position,{atan2(measuredT[2,3],measuredT[3,3]),-asin(min(1,max(-1,measuredT[1,3]))),atan2(measuredT[1,2],measuredT[1,1])}),
       {worldVelocity[1],worldVelocity[2],measuredT[:,3]*rates},.73,.215,0,-.19,worldVelocity[3],rates[1],rates[2])+
       (if forkSecured then zeros(6) else sharkSubLoad(animalTraffic,animalJoints,position,measuredT,worldVelocity,rates));
     peerHullWrench=peerHullLoad(cat(1,{if forkSecured then 0 else 1},body.r_0,body.Q,body.v_0,transpose(body.frame_a.R.T)*body.w_a),peerCruisers,true,zeros(2),peerLiftStates);
   end when;
-  der(filteredForce)=(contactTarget+rockContactForce+peerHullWrench[1:3]+mantaWrench[1:3]-filteredForce)/0.014;
-  der(filteredMoment)=(momentTarget+rockContactMoment+peerHullWrench[4:6]+mantaWrench[4:6]-filteredMoment)/0.014;
+  der(filteredForce)=(shell.wrench[1:3]+peerHullWrench[1:3]+mantaWrench[1:3]-filteredForce)/0.014;
+  der(filteredMoment)=(shell.wrench[4:6]+peerHullWrench[4:6]+mantaWrench[4:6]-filteredMoment)/0.014;
   contactForce=filteredForce+(if forkSecured then zeros(3) else scanForce);
   contactMoment=filteredMoment+(if forkSecured then zeros(3) else scanMoment);
   netForce=differentialLoad[1:3]+measuredT*scanForce+windForce+buoy+ballast-dryMass*g*up-cross(body.w_a,addedMass.*rel)-wet*(Rumoca.Marine.Harbor.PortLift.piccardLinearDrag*rel+drag.*rel.*abs(rel))+transpose(propAxis)*appliedThrust;

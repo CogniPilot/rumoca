@@ -104,7 +104,7 @@ use wasm_runtime::WasmKernelRuntime;
 pub use typed_call::PreparedCheckedAssertionHost;
 
 #[cfg(feature = "precompiled-programs")]
-pub use typed_call::PrecompiledRetainedEvent;
+pub use typed_call::{PrecompiledEventTransaction, PrecompiledRetainedEvent};
 
 pub use typed_call::{
     CheckedAssertionWasmOutcome, CompiledCheckedAssertionWasm, CompiledRetainedEventWasm,

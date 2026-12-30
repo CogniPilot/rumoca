@@ -3,5 +3,10 @@ Render
 Altimetry
 RigidContacts
 Collision
+ShellContacts
+SectionContacts
 SurfaceContacts
+SurfaceProbes
+ProbeContacts
+CoupledSurfaceContacts
 RadioPropagation

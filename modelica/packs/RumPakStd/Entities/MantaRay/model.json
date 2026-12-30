@@ -1,7 +1,10 @@
 {
+  "sessionModel": "Swim",
+  "sessionRk4Step": 0.01,
   "name": "Manta Ray",
   "preview": {"scene":"MantaRay.glb","distance":11,"height":0,"lift":0.45},
   "tags": [
-    "Marine animal"
+    "Marine animal",
+    "Controllable"
   ]
 }

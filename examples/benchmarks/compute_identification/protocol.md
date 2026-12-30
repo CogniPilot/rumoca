@@ -137,3 +137,9 @@ parametric model and 4.63 ms for the hybrid including its parametric fit.
 Building 528 feature vectors took 0.76 ms and ranking 48 workloads using
 the hybrid took 0.15 ms. These machine-dependent host times exclude
 compilation and device sampling.
+
+## Portable timing comparison
+
+The [opt-in timing experiment](ablation/README.md) uses CPU maps or Lab
+profiles to test parametric and neural corrections on held-out sizes. It
+scores completed durations separately from the CUDA mapping experiment.

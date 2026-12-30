@@ -3,6 +3,53 @@
 // Copyright 2021 DeepMind Technologies Limited
 within Rumoca.Collision;
 package HeightField "Contact between a convex hull and a finite triangulated heightfield"
+  function gridCoordinate "Fractional index in a regular survey with optional coarser margins"
+    input Real coordinate(unit="m");
+    input Real origin(unit="m") "Coordinate at the start of the fine grid";
+    input Real spacing(unit="m") "Signed step along this axis";
+    input Real outerSpacing(unit="m");
+    input Integer leading "Number of cells before the fine grid";
+    input Integer cells "Number of fine cells";
+    output Real index;
+  protected
+    Real distance, clamped;
+  algorithm
+    distance:=(coordinate-origin)/spacing;
+    clamped:=min(cells,max(0,distance));
+    index:=leading+clamped+(distance-clamped)*spacing/outerSpacing;
+  end gridCoordinate;
+
+  function elevations "Batch terrain elevations on the two triangles of each grid cell, clamped to the survey"
+    input Real points[:,3](each unit="m") "Terrain sites in ENU coordinates";
+    input Real grid[:,:] "Rows run along north, columns along east";
+    input Real origin[2](each unit="m") "First point of the fine grid";
+    input Real spacing[2](each unit="m") "Signed steps along east and north";
+    input Real scale=1 "Metres per stored grid unit";
+    input Real outerSpacing[2]=spacing;
+    input Integer leading[2]={0,0};
+    input Integer cells[2]={size(grid,2)-1,size(grid,1)-1};
+    output Real heights[size(points,1)](each unit="m");
+  protected
+    Real x,y,u,v,a,b,c,d;
+    Integer i,j;
+  algorithm
+    assert(size(grid,1)>=2 and size(grid,2)>=2,"Terrain sampling needs at least one grid cell");
+    for k in 1:size(points,1) loop
+      x:=min(size(grid,2)-1,max(0,gridCoordinate(points[k,1],origin[1],spacing[1],outerSpacing[1],leading[1],cells[1])));
+      y:=min(size(grid,1)-1,max(0,gridCoordinate(points[k,2],origin[2],spacing[2],outerSpacing[2],leading[2],cells[2])));
+      i:=min(size(grid,2)-1,integer(x)+1);
+      j:=min(size(grid,1)-1,integer(y)+1);
+      u:=x-(i-1);
+      v:=y-(j-1);
+      a:=grid[j,i];
+      b:=grid[j,i+1];
+      c:=grid[j+1,i];
+      d:=grid[j+1,i+1];
+      heights[k]:=scale*(if u+v<=1 then a+u*(b-a)+v*(c-a) else d+(1-u)*(c-d)+(1-v)*(b-d));
+    end for;
+    annotation(Inline=false);
+  end elevations;
+
   function contacts "Evaluate only the heightfield prisms in the hull's local bounds"
     input Real vertices[:, 3] "Convex hull vertices resolved in the heightfield frame";
     input Real center[3] "Center of the hull in that frame";

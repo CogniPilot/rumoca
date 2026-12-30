@@ -5,7 +5,6 @@ package ContactDynamics "Articulated physics driven by contact points and loads 
   import Contact = Rumoca.Collision.PyramidalContact;
   import Solver = Rumoca.Collision.UnilateralSolver;
   import MeshPlane = Rumoca.Collision.MeshPlane;
-  import Tree = Rumoca.MultiBodyLie.Math;
   import Inertia = Rumoca.LinearAlgebra.Sparse.TreeLDL;
   import Integration = Rumoca.MultiBodyLie.Integration;
 

@@ -21,8 +21,8 @@ package Geodesy "Local-frame and geodetic conversion helpers"
     Real longitude(unit="rad");
     Real primeVertical(unit="m");
   algorithm
-    latitude := origin.latitude_deg*Modelica.Constants.pi/180;
-    longitude := origin.longitude_deg*Modelica.Constants.pi/180;
+    latitude := origin.latitude_deg*(2*asin(1.0))/180;
+    longitude := origin.longitude_deg*(2*asin(1.0))/180;
     primeVertical := Wgs84A_m/sqrt(1-Wgs84EccentricitySquared*sin(latitude)^2);
     position := {(primeVertical+origin.altitude_m)*cos(latitude)*cos(longitude),
                  (primeVertical+origin.altitude_m)*cos(latitude)*sin(longitude),
@@ -36,8 +36,8 @@ package Geodesy "Local-frame and geodetic conversion helpers"
     Real latitude(unit="rad");
     Real longitude(unit="rad");
   algorithm
-    latitude := origin.latitude_deg*Modelica.Constants.pi/180;
-    longitude := origin.longitude_deg*Modelica.Constants.pi/180;
+    latitude := origin.latitude_deg*(2*asin(1.0))/180;
+    longitude := origin.longitude_deg*(2*asin(1.0))/180;
     rotation := [-sin(longitude),cos(longitude),0;
                  -sin(latitude)*cos(longitude),-sin(latitude)*sin(longitude),cos(latitude);
                   cos(latitude)*cos(longitude), cos(latitude)*sin(longitude),sin(latitude)];

@@ -15,16 +15,21 @@ from runways import make_runways
 from scenery import make_buildings, make_ground, make_trees
 
 
-def bake(images):
+def bake(images, output):
     bpy.ops.object.select_all(action="SELECT")
     bpy.ops.object.delete(use_global=False)
     ground = Ground()
+    roots = []
     for batch in [*make_ground(ground, images), *make_runways(ground),
-                  *make_buildings(), *make_trees(ground)]:
+                  *make_buildings(ground), *make_trees(ground)]:
         batch.export()
-    bpy.ops.export_scene.gltf(filepath=str(ROOT / "Visualization/PurdueAirport.glb"),
+        if batch.vertices:
+            roots.append(batch.name)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    bpy.ops.export_scene.gltf(filepath=str(output),
                               export_format="GLB", export_yup=True, export_image_format="JPEG",
                               export_jpeg_quality=82)
+    return roots
 
 
 def preview(path, camera, target, lens, size):
@@ -58,20 +63,22 @@ def preview(path, camera, target, lens, size):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--images", type=Path, default=ROOT / "Source")
+    parser.add_argument("--output", type=Path, default=ROOT / "Visualization/PurdueAirport.glb")
     parser.add_argument("--preview", action="store_true")
     parser.add_argument("--apron-preview", type=Path)
     parser.add_argument("--regional-tiles", action="store_true")
     args = parser.parse_args(sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else [])
-    bake(args.images)
+    roots = bake(args.images, args.output)
     if args.preview:
-        preview(ROOT / "Visualization/preview.png", (-975, -1800, 1880),
-                (200, 0, -30), 42, (840, 500))
+        preview(args.output.with_name("preview.png"), (1350, -920, 640),
+                (25, 60, 0), 38, (960, 600))
     if args.apron_preview:
         preview(args.apron_preview, (755, -275, 215), (456, 287, -5), 46, (1100, 660))
     if args.regional_tiles:
         bpy.ops.object.select_all(action="SELECT")
         bpy.ops.object.delete(use_global=False)
-        region(ROOT / "Visualization", Ground())
+        region(args.output.parent, Ground())
+    return {args.output: roots}
 
 
-main()
+EXPORTED_SCENES = main()

@@ -25,6 +25,47 @@ pub(super) fn needs_index_guard<'dae>(
 }
 
 impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
+    /// MLS 3.7 §§10.5, 11.2.6. Evaluate the base and indices before the
+    /// bounds assertion. The failed path has no value to read from the
+    /// leafless operand. Supply the same neutral leaves used after assert
+    /// failure below, so derivative and message evaluation stay defined.
+    pub(super) fn empty_index(
+        &mut self,
+        slot: usize,
+        value_type: dae::ValueTypeId<'dae>,
+        base: dae::ExprId<'dae>,
+        subscripts: dae::SubscriptsView<'dae>,
+        provenance: rumoca_core::Span,
+    ) -> Result<LoweredValue<'program, 'dae>, solve::SolveProgramConstructionError> {
+        self.expression(base)?;
+        for subscript in subscripts.iter() {
+            if let dae::SubscriptView::Index { expression, .. }
+            | dae::SubscriptView::Slice { expression, .. } = subscript
+            {
+                self.expression(expression)?;
+            }
+        }
+        let declaration = self
+            .direct_assertions
+            .get(slot)
+            .filter(|d| matches!(d.message, FunctionAssertionMessage::EmptyIndex))
+            .ok_or(solve::SolveProgramConstructionError::InvalidCallOutput { provenance })?;
+        let assertion = self
+            .builder
+            .assertion_output(declaration.predicate_output, provenance)?;
+        let failed = self
+            .builder
+            .constant(solve::SolveValue::boolean(false), provenance)?;
+        self.builder
+            .check_assertion(assertion, failed, &[], provenance, |_, _, _| Ok(()))?;
+        self.predicate_values[slot] = Some(failed);
+        let leaves = lower_value_type_leaves(self.view, value_type, self.builder.arithmetic())?
+            .iter()
+            .map(|leaf| neutral_leaf(self.builder, leaf, provenance))
+            .collect::<Result<_, _>>()?;
+        Ok(LoweredValue::fixed(value_type, leaves))
+    }
+
     pub(super) fn assertion_statement(
         &mut self,
         condition: dae::ExprId<'dae>,

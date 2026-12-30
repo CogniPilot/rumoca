@@ -1,0 +1,59 @@
+uniform sampler2D field;
+uniform vec2 origin,heightScale;
+uniform float basin,frameMix;
+varying vec3 surfacePoint,hullPoint;
+{{ BasinStencil }}
+{{ BasinWake }}
+float sampleWake(vec2 en){
+  earthBasinStencilResult s=earthBasinStencil(en.x,en.y,origin.x,origin.y,basin);
+  if(s.gain==0.) return 0.;
+  vec4 a=texture2D(field,vec2(s.lowE,s.lowN));
+  vec4 b=texture2D(field,vec2(s.highE,s.lowN));
+  vec4 c=texture2D(field,vec2(s.lowE,s.highN));
+  vec4 d=texture2D(field,vec2(s.highE,s.highN));
+  return earthBasinWake(a.x,a.y,a.z,a.w,b.x,b.y,b.z,b.w,c.x,c.y,c.z,c.w,d.x,d.y,d.z,d.w,
+    s.weightE,s.weightN,heightScale.x,heightScale.y,frameMix,s.gain).x;
+}
+{% if vertex %}
+uniform sampler2D train;
+uniform mat4 worldToHull;
+uniform vec4 wave;
+uniform float time,amp;
+{{ BasinStation }}
+{{ BasinHeight }}
+void main(){
+  vec3 p=(modelMatrix*vec4(position,1.)).xyz;
+  vec4 h=texture2D(train,vec2(earthBasinStation(p.x).x,.5));
+  p.y=earthBasinHeight(p.x,-p.z,h.x,h.y,h.z,h.w,frameMix,sampleWake(vec2(p.x,-p.z)),
+    amp,wave.x,wave.y,wave.z,wave.w,time).x;
+  hullPoint=(worldToHull*vec4(p,1.)).xyz;
+  surfacePoint=p;
+  gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);
+}
+{% else %}
+uniform sampler2D mirrored,deckMap;
+uniform vec4 deckUv;
+uniform float deckHeight;
+uniform mat4 mirrorMatrix;
+uniform vec3 eye;
+uniform float contours;
+{{ BasinDeck }}
+{{ BasinCover }}
+{{ BasinMirror }}
+{{ BasinWater }}
+void main(){
+  vec3 n=cross(dFdx(surfacePoint),dFdy(surfacePoint));
+  vec3 coord=earthBasinDeck(hullPoint.x,hullPoint.z,deckUv.x,deckUv.y,deckUv.z,deckUv.w).xyz;
+  if(coord.z>0. && earthBasinCover(texture2D(deckMap,coord.xy).r,deckHeight,hullPoint.y).x>0.) discard;
+  vec4 projected=mirrorMatrix*vec4(surfacePoint.x,0.,surfacePoint.z,1.);
+  vec3 v=eye-surfacePoint;
+  vec3 mirror=earthBasinMirror(n.x,n.y,n.z,v.x,v.y,v.z,projected.x,projected.y,projected.w).xyz;
+  vec3 hall=texture2D(mirrored,mirror.xy).rgb;
+  float wake=contours>.5?sampleWake(vec2(surfacePoint.x,-surfacePoint.z)):0.;
+  gl_FragColor=earthBasinWater(hall.r,hall.g,hall.b,mirror.z,float(gl_FrontFacing),contours,wake,fwidth(wake));
+  if(contours<.5){
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+  }
+}
+{% endif %}

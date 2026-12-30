@@ -5,7 +5,7 @@ package Bathymetry "Triangulated harbor bed shared with the rendered terrain"
     output Real z,n[3];
   protected
     Integer i,j;
-    Real x,y,a,b,c,d;
+    Real x,y,a,b,c,d,gx,gy;
   algorithm
     z:=BedGrid.datum;n:={0,0,1};
     if east<=BedGrid.low or east>=BedGrid.high or north<=BedGrid.low or north>=BedGrid.high or (east-10)^2+north^2<27^2 then return;end if;
@@ -13,9 +13,8 @@ package Bathymetry "Triangulated harbor bed shared with the rendered terrain"
     j:=integer(floor((north-BedGrid.low)/BedGrid.spacing));
     x:=east-(BedGrid.low+i*BedGrid.spacing);y:=north-(BedGrid.low+j*BedGrid.spacing);
     (a,c):=BedGrid.adjacent(i,j);(b,d):=BedGrid.adjacent(i+1,j);
-    n:=if x>=y then {(a-b)/BedGrid.spacing,(b-d)/BedGrid.spacing,1}
-      else {(c-d)/BedGrid.spacing,(a-c)/BedGrid.spacing,1};
-    z:=a-x*n[1]-y*n[2];
+    (z,gx,gy):=BedGrid.facet(a,b,c,d,x/BedGrid.spacing,y/BedGrid.spacing,BedGrid.spacing,BedGrid.spacing,1);
+    n:={-gx,-gy,1};
   end plane;
 
   function intersectFacet

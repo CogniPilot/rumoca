@@ -125,11 +125,11 @@ impl Suite {
         Ok(())
     }
 
-    pub(crate) fn outputs(&self, text: &mut String) -> Result<()> {
+    pub(crate) fn declare(&self, ports: &mut String, internal: &mut String) -> Result<()> {
         if self.imu.is_empty() && self.optical.is_empty() {
             return Ok(());
         }
-        text.push_str("    Rumoca.Simulation.Robotics.TreeSensors sensors(
+        internal.push_str("    Rumoca.Simulation.Robotics.TreeSensors sensors(
       redeclare record RigData = Data,rig=rig,position=position,velocity=velocity,
       acceleration=acceleration,bodyPosition=bodyPosition,bodyRotation=bodyRotation,gravity=gravity);\n");
         if !self.channels.is_empty() {
@@ -141,7 +141,7 @@ impl Suite {
                 .collect::<Vec<_>>()
                 .join(",\n      ");
             writeln!(
-                text,
+                ports,
                 "    output Real sensorData[{size}]=cat(1,\n      {expressions});"
             )?;
         }

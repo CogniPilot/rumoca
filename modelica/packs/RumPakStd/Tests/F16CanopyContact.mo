@@ -5,12 +5,13 @@ model F16CanopyContact "An inverted airframe settles on its cockpit through the 
   final constant Real tilt=0.36;
   final constant Real attitude[4]={0,cos(tilt/2),0,-sin(tilt/2)};
   final constant Real rotation[3,3]=Quat.to_DCM(attitude);
-  Real z(start=2.15,fixed=true);
+  final constant Real restingHeight=2.78*sin(tilt)+1.166*cos(tilt)+0.39;
+  Real z(start=restingHeight-0.044,fixed=true);
   Real v(start=-1.2,fixed=true);
   Real velocityFLU[3]=transpose(rotation)*{0,0,v};
   F16.AirframeContact airframe(position={0,0,z},orientation=attitude,
     velocity={velocityFLU[1],-velocityFLU[2],-velocityFLU[3]},spin=zeros(3),
-    witnesses=collision.witnesses);
+    terrain=zeros(F16.Rig.airframeProbeCount));
   Rumoca.Simulation.Systems.SurfaceContacts collision(final nProbes=F16.Rig.airframeProbeCount,
     position={0,0,z},offsets=airframe.probeOffset,radii=airframe.probeRadius,
     enclosure=airframe.boundsRadius,terrain=zeros(F16.Rig.airframeProbeCount),boxes=fill(0,0,7));
@@ -25,7 +26,7 @@ equation
     assert(forceENU[3]>1000,"A canopy contact must apply a ground reaction");
   end when;
   when terminal() then
-    assert(z>1.96 and z<2.4 and abs(v)<0.05,"The inverted airframe must settle on the cockpit envelope");
+    assert(abs(z-restingHeight)<0.09 and abs(v)<0.05,"The inverted airframe must settle on the cockpit envelope");
   end when;
   annotation(experiment(StopTime=4,Interval=0.01,Tolerance=1e-8));
 end F16CanopyContact;

@@ -81,7 +81,7 @@ pub(crate) fn resolve_function_extends_target_def_id(
         }
         if !class_def.algorithms.is_empty()
             || class_def.external.is_some()
-            || specializes_inherited_body(class_def)
+            || specializes_inherited_body(class_index, class_def)
         {
             return (current != exposure).then_some(current);
         }
@@ -219,24 +219,34 @@ pub(super) fn exact_package_function_exposure(
     Ok(selected)
 }
 
-/// Under MLS §7.3, a redeclaration changes the binding of calls inside the
-/// inherited algorithm. Its owner is a distinct function even when both
-/// functions inherit exactly the same algorithm section.
-fn specializes_inherited_body(class_def: &rumoca_ir_ast::ClassDef) -> bool {
+/// MLS §§7.2–7.3. Redeclarations and inherited local or output bindings
+/// distinguish functions that share the same algorithm section.
+fn specializes_inherited_body(
+    class_index: &rumoca_ir_ast::ClassDefIndex<'_>,
+    class_def: &rumoca_ir_ast::ClassDef,
+) -> bool {
     class_def.extends.iter().any(|extend| {
-        extend
-            .modifications
-            .iter()
-            .any(|modifier| modifier.redeclare)
+        extend.modifications.iter().any(|modifier| {
+            modifier.redeclare
+                || crate::functions::deferred_members::inherited_body_value(
+                    class_index,
+                    extend.base_def_id,
+                    modifier,
+                )
+                .is_some()
+        })
     })
 }
 
-pub(super) fn function_alias_requires_exact_selection(class_def: &rumoca_ir_ast::ClassDef) -> bool {
+pub(super) fn function_alias_requires_exact_selection(
+    class_index: &rumoca_ir_ast::ClassDefIndex<'_>,
+    class_def: &rumoca_ir_ast::ClassDef,
+) -> bool {
     class_def.class_type == rumoca_core::ClassType::Function
         && class_def.algorithms.is_empty()
         && class_def.external.is_none()
         && !class_def.extends.is_empty()
-        && !specializes_inherited_body(class_def)
+        && !specializes_inherited_body(class_index, class_def)
 }
 
 /// The distinct function classes `class_def` extends, in declaration order.

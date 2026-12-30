@@ -1,0 +1,7 @@
+{{ gpu.ReflectedSurface }}
+fn surface_finish(rgb: vec3f, lit: vec3f, opacity: f32, metal: f32, rough: f32,
+    incident: vec3f, n: vec3f, front: bool, facing: f32, sun: vec3f, up: vec3f) -> vec4f {
+    return earthReflectedSurface(rgb.r, rgb.g, rgb.b, lit.r, lit.g, lit.b, opacity, metal, rough,
+        incident.x, incident.y, incident.z, n.x, n.y, n.z, select(0.,1.,front), facing,
+        sun.x, sun.y, sun.z, up.x, up.y, up.z);
+}

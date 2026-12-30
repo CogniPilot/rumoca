@@ -2,5 +2,7 @@ Bathymetry
 BedGrid
 ScanOccupancy
 PortLift
+LandingHeave
+peerHullLoad
 hoistCableStep
 Tactics

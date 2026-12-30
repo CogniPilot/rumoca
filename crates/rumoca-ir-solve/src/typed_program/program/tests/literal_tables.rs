@@ -119,3 +119,34 @@ fn widening_stays_bounded_and_never_expands_a_fill() {
         assert!(program.literal_initialization(converted.unwrap()).is_none());
     }
 }
+
+#[test]
+fn horizontal_concatenation_interleaves_columns_before_storage() {
+    let mut table = None;
+    let program = TypedProgram::construct(profile(), |b| {
+        let output = b.declare_slot(
+            SolveValueType::tensor(SolveScalarType::real(profile()), vec![8, 4]).unwrap(),
+            SolveStorageClass::Output,
+            SolveSlotAccess::ReadWrite,
+            span(1),
+        )?;
+        let one = b.constant(SolveValue::real(profile(), 1.0), span(2))?;
+        let two = b.constant(SolveValue::real(profile(), 2.0), span(3))?;
+        let column = b.construct_aggregate(&[one; 8], vec![8], span(4))?;
+        let pair = b.construct_aggregate(&[two; 16], vec![8, 2], span(5))?;
+        let grid = b.concatenate(1, &[column, pair, column], span(6))?;
+        table = Some((pair.id, grid.id));
+        b.store(output, grid, span(7))
+    })
+    .unwrap();
+    let (pair, grid) = table.unwrap();
+    let row = [1.0_f32, 2.0, 2.0, 1.0].map(|x| SolveValueKind::Real32(x.to_bits()));
+    assert_eq!(
+        program.literal_initialization(grid),
+        Some(SolveLiteralInitialization::Copy(&row.repeat(8)))
+    );
+    assert_eq!(
+        program.literal_initialization(pair),
+        Some(SolveLiteralInitialization::Included)
+    );
+}

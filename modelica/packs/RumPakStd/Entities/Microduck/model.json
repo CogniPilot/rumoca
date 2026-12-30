@@ -1,4 +1,5 @@
 {
+  "sessionModel": "Look",
   "preview": {"distance":0.62,"height":0.02,"lift":0.1172,"yaw":0},
   "visualization": {
     "links": ["trunk_base", "yaw2roll", "hip_l", "upper_leg_left", "leg", "ankle_left",
@@ -7,7 +8,8 @@
   },
   "name": "MicroDuck",
   "tags": [
-    "Humanoid"
+    "Humanoid",
+    "Controllable"
   ],
   "entry": "Robot"
 }

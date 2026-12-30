@@ -740,7 +740,7 @@ root of the Modelica Standard Library source tree.
 
 ```sh
 fixture=infra/modelica_models/tools/collision_bench/mujoco
-node modelica/packs/assemble-library.mjs /tmp/rumoca-boardwalk-library --builtin
+node infra/modelica_models/assemble-library.mjs /tmp/rumoca-boardwalk-library --builtin
 world=/tmp/rumoca-boardwalk-library/RumPakStd/Worlds/Ocean
 exports=/tmp/rumoca-ocean-boardwalk-fmu
 

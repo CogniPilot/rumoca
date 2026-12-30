@@ -148,8 +148,15 @@ jobs:
         with:
           node-version: 22
 
+      - name: Prepare the Standard Pack glTF exporter
+        if: github.event_name != 'workflow_dispatch' || hashFiles('.github/actions/setup-blender/action.yml') != ''
+        uses: ./.github/actions/setup-blender
+
       - name: Test CI scripts
-        run: node --test .github/scripts/*.test.mjs
+        run: |
+          cargo build --locked -p rumoca-lab-codegen
+          export PATH="$PWD/target/debug:$PATH"
+          node --test .github/scripts/*.test.mjs
 
   linear-algebra-benchmark:
     if: github.event.action != 'closed' && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main'))
@@ -499,7 +506,13 @@ jobs:
 
       - name: Build the rumoca CLI
         id: modelica-cli
-        run: nix develop .#full --command cargo build --release -p rumoca --bin rumoca
+        run: |
+          nix develop .#full --command cargo build --locked --release -p rumoca -p rumoca-lab-codegen
+          echo "$PWD/target/release" >> "$GITHUB_PATH"
+
+      - name: Prepare the Standard Pack glTF exporter
+        if: github.event_name != 'workflow_dispatch' || hashFiles('.github/actions/setup-blender/action.yml') != ''
+        uses: ./.github/actions/setup-blender
 
       - name: Check the Modelica library release zip with rumoca
         run: |
@@ -1235,38 +1248,45 @@ jobs:
           fi
           EOF
 
+      - name: Prepare the Standard Pack glTF exporter
+        if: matrix.part == 'sim'
+        uses: ./.github/actions/setup-blender
+
       - name: Run the /sim runtime checks on components built from Modelica
         if: matrix.part == 'sim'
         run: |
           nix develop .#${{ matrix.nix_shell }} --command bash <<'EOF'
           set -euo pipefail
           cargo build -p rumoca
-          cargo sim-gui --check
-          node --test packages/sim/test/session-matrix.test.mjs
+          cargo sim-ecs
+          cargo test --locked --no-default-features --manifest-path crates/rumoca-adapter-bevy/Cargo.toml
+          cargo lab-codegen --check
+          cargo lab-codegen
+          node --test packages/lab/test/session-matrix.test.mjs
           rumoca="$PWD/target/debug/rumoca"
-          npm ci --prefix packages/sim --ignore-scripts --no-audit --no-fund
-          export JCO_TRANSPILE="$PWD/packages/sim/node_modules/@bytecodealliance/jco-transpile/dist/index.js"
+          npm ci --prefix packages/lab --ignore-scripts --no-audit --no-fund
+          export JCO_TRANSPILE="$PWD/packages/lab/node_modules/@bytecodealliance/jco-transpile/dist/index.js"
           # The library root loads worlds that use the Modelica Standard Library.
           export MODELICAPATH="$PWD/target/msl/ModelicaStandardLibrary-4.1.0"
           work="${RUNNER_TEMP:?}/sim-runtime"
           library="$work/library"
           mkdir -p "$work"
-          node modelica/packs/assemble-library.mjs "$library" --builtin
+          node infra/modelica_models/assemble-library.mjs "$library" --builtin
           export SIM_TEST_FIXTURES="$work/fixtures"
-          node packages/sim/test/build-fixtures.mjs "$rumoca" "$SIM_TEST_FIXTURES"
-          node packages/sim/check-fmu-compliance.mjs "$SIM_TEST_FIXTURES/StandIn.fmu"
-          node --test packages/sim/test/build-runtime.test.mjs packages/sim/test/fmu-session.test.mjs packages/sim/test/frame-errors.test.mjs packages/sim/test/frame-queue.test.mjs packages/sim/test/modelica-viewport.test.mjs packages/sim/test/runtime-provenance.test.mjs packages/sim/test/site-version.test.mjs packages/sim/test/split-files.test.mjs
+          node packages/lab/test/build-fixtures.mjs "$rumoca" "$SIM_TEST_FIXTURES"
+          node packages/lab/check-fmu-compliance.mjs "$SIM_TEST_FIXTURES/StandIn.fmu"
+          node --test packages/lab/test/build-runtime.test.mjs packages/lab/test/fmu-session.test.mjs packages/lab/test/frame-errors.test.mjs packages/lab/test/frame-queue.test.mjs packages/lab/test/modelica-viewport.test.mjs packages/lab/test/runtime-provenance.test.mjs packages/lab/test/site-version.test.mjs packages/lab/test/split-files.test.mjs
           "$rumoca" compile "$library/Rumoca/package.mo" --source-root "$library" \
             -m RumPakStd.Worlds.City.DefenderDrive --target fmi-ls-wasm-kernel -o "$work/city"
-          node packages/sim/check-fmu-compliance.mjs "$work/city/RumPakStd_Worlds_City_DefenderDrive.fmu"
-          node packages/sim/build-runtime.mjs "$work/city/RumPakStd_Worlds_City_DefenderDrive.fmu" "$work/city-runtime" --jco "$JCO_TRANSPILE" \
+          node packages/lab/check-fmu-compliance.mjs "$work/city/RumPakStd_Worlds_City_DefenderDrive.fmu"
+          node packages/lab/build-runtime.mjs "$work/city/RumPakStd_Worlds_City_DefenderDrive.fmu" "$work/city-runtime" --jco "$JCO_TRANSPILE" \
             --built-from "$(git rev-parse HEAD)" --library "$library"
-          node packages/sim/check-runtime.mjs "$rumoca" "$library" "$work/city-runtime"
-          node packages/sim/check-worlds.mjs
-          node packages/sim/check-viewer-provenance.mjs
-          node packages/sim/check-co-simulation.mjs
-          node packages/sim/check-fleet-timeline.mjs
-          node packages/sim/check-fleet-peer-expectation.mjs
+          node packages/lab/check-runtime.mjs "$rumoca" "$library" "$work/city-runtime"
+          node packages/lab/check-worlds.mjs
+          node packages/lab/check-viewer-provenance.mjs
+          node packages/lab/check-co-simulation.mjs
+          node packages/lab/check-fleet-timeline.mjs
+          node packages/lab/check-fleet-peer-expectation.mjs
           EOF
 
       - name: Hash retained workshop Modelica evidence
@@ -3297,8 +3317,18 @@ jobs:
 
       - *cargo-registry
 
+      # The docs shell supplies wasm-pack and Binaryen. Cache its matching
+      # wasm-bindgen binary instead of installing another CLI with cargo.
+      - name: Cache wasm-pack tools for the Lab scene
+        if: github.event_name != 'workflow_dispatch' || hashFiles('packages/lab/build.mjs') != ''
+        uses: actions/cache@v5
+        continue-on-error: true
+        with:
+          path: ~/.cache/.wasm-pack
+          key: lab-wasm-pack-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('crates/rumoca-lab/Cargo.lock', 'flake.lock') }}
+
       - name: Cache MSL (City's runtime for /sim)
-        if: github.event_name != 'workflow_dispatch' || hashFiles('packages/sim/build.mjs') != ''
+        if: github.event_name != 'workflow_dispatch' || hashFiles('packages/lab/build.mjs') != ''
         uses: actions/cache@v5
         continue-on-error: true
         with:
@@ -3306,69 +3336,79 @@ jobs:
           key: msl-v4.1.0-release-zip-layout-v3
 
       - name: Ensure MSL (City's runtime for /sim)
-        if: github.event_name != 'workflow_dispatch' || hashFiles('packages/sim/build.mjs') != ''
+        if: github.event_name != 'workflow_dispatch' || hashFiles('packages/lab/build.mjs') != ''
         shell: bash
         run: .github/scripts/ensure-msl-release-zip.sh
+
+      - name: Prepare the Standard Pack glTF exporter
+        if: github.event_name != 'workflow_dispatch' || hashFiles('.github/actions/setup-blender/action.yml') != ''
+        uses: ./.github/actions/setup-blender
 
       - name: Check library scenarios and build driving and MicroDuck runtimes
         # The same commands the Template Runtime (wasm) job checks the runtime
         # with: /sim publishes what was built from this commit's Modelica.
-        if: github.event_name != 'workflow_dispatch' || hashFiles('packages/sim/build.mjs') != ''
+        if: github.event_name != 'workflow_dispatch' || hashFiles('packages/lab/build.mjs') != ''
         run: |
           nix develop .#ci-template-wasm --command bash <<'EOS'
           set -euo pipefail
           # Release: the roller MicroDuck compiles about three times faster than with a debug
           # build, which takes about as long to build.
-          cargo build --release -p rumoca
-          npm ci --prefix packages/sim --ignore-scripts --no-audit --no-fund
+          cargo build --locked --release -p rumoca -p rumoca-lab-codegen
+          export PATH="$PWD/target/release:$PATH"
+          echo "$PWD/target/release" >> "$GITHUB_PATH"
+          rumoca-lab-codegen
+          # HobiePlacement packages the generated mesh from the assembled library.
+          rumoca-lab-codegen --meshes-only
+          npm ci --prefix packages/lab --ignore-scripts --no-audit --no-fund
           # The library root loads worlds that use the Modelica Standard Library.
           export MODELICAPATH="$PWD/target/msl/ModelicaStandardLibrary-4.1.0"
           work="${RUNNER_TEMP:?}/sim-runtime"
           library="$work/library"
           mkdir -p "$work"
-          node modelica/packs/assemble-library.mjs "$library" --builtin
-          node packages/sim/check-library-scenarios.mjs target/release/rumoca "$library"
+          node infra/modelica_models/assemble-library.mjs "$library" --builtin
+          mesh=RumPakStd/Entities/Hobie16/Resources/Visualization/hobie-rigged.glb
+          cmp "modelica/packs/$mesh" "$library/$mesh"
+          node packages/lab/check-library-scenarios.mjs target/release/rumoca "$library"
           target/release/rumoca compile "$library/Rumoca/package.mo" --source-root "$library" \
             -m RumPakStd.Worlds.City.DefenderDrive --target fmi-ls-wasm-kernel -o "$work/city"
-          jco="$PWD/packages/sim/node_modules/@bytecodealliance/jco-transpile/dist/index.js"
-          node packages/sim/check-fmu-compliance.mjs "$work/city/RumPakStd_Worlds_City_DefenderDrive.fmu"
-          node packages/sim/build-runtime.mjs "$work/city/RumPakStd_Worlds_City_DefenderDrive.fmu" "$work/city-runtime" \
+          jco="$PWD/packages/lab/node_modules/@bytecodealliance/jco-transpile/dist/index.js"
+          node packages/lab/check-fmu-compliance.mjs "$work/city/RumPakStd_Worlds_City_DefenderDrive.fmu"
+          node packages/lab/build-runtime.mjs "$work/city/RumPakStd_Worlds_City_DefenderDrive.fmu" "$work/city-runtime" \
             --jco "$jco" --built-from "$(git rev-parse HEAD)" --library "$library"
           cities_library="$work/cities-library"
-          node modelica/packs/assemble-library.mjs "$cities_library" --builtin modelica/packs/RumPakCities/source-pack.json
+          node infra/modelica_models/assemble-library.mjs "$cities_library" --builtin modelica/packs/RumPakCities/source-pack.json
           target/release/rumoca compile "$cities_library/Rumoca/package.mo" --source-root "$cities_library" \
             -m RumPakCities.Worlds.Indianapolis.DefenderDrive --target fmi-ls-wasm-kernel -o "$work/indianapolis"
-          node packages/sim/check-fmu-compliance.mjs "$work/indianapolis/RumPakCities_Worlds_Indianapolis_DefenderDrive.fmu"
-          node packages/sim/build-runtime.mjs "$work/indianapolis/RumPakCities_Worlds_Indianapolis_DefenderDrive.fmu" "$work/city-runtime/indianapolis" \
+          node packages/lab/check-fmu-compliance.mjs "$work/indianapolis/RumPakCities_Worlds_Indianapolis_DefenderDrive.fmu"
+          node packages/lab/build-runtime.mjs "$work/indianapolis/RumPakCities_Worlds_Indianapolis_DefenderDrive.fmu" "$work/city-runtime/indianapolis" \
             --jco "$jco" --built-from "$(git rev-parse HEAD)" --library "$cities_library"
-          node packages/sim/check-indianapolis-crossing.mjs "$work/city-runtime/indianapolis" \
+          node packages/lab/check-indianapolis-crossing.mjs "$work/city-runtime/indianapolis" \
             modelica/packs/RumPakCities/Worlds/Indianapolis/Resources/Visualization/districts.json
           target/release/rumoca compile "$library/Rumoca/package.mo" --source-root "$library" \
             -m "RumPakStd.Worlds.PurdueAirport.Flight" --target fmi-ls-wasm-kernel -o "$work/purdue-airport"
           fmu="$work/purdue-airport/RumPakStd_Worlds_PurdueAirport_Flight.fmu"
-          node packages/sim/check-fmu-compliance.mjs "$fmu"
-          node packages/sim/build-runtime.mjs "$fmu" "$work/city-runtime/purdue-airport" \
+          node packages/lab/check-fmu-compliance.mjs "$fmu"
+          node packages/lab/build-runtime.mjs "$fmu" "$work/city-runtime/purdue-airport" \
             --jco "$jco" --built-from "$(git rev-parse HEAD)" --library "$library"
           target/release/rumoca compile "$library/Rumoca/package.mo" --source-root "$library" \
             -m RumPakStd.Worlds.Empty.DefenderDrive --target fmi-ls-wasm-kernel -o "$work/empty"
-          node packages/sim/check-fmu-compliance.mjs "$work/empty/RumPakStd_Worlds_Empty_DefenderDrive.fmu"
-          node packages/sim/build-runtime.mjs "$work/empty/RumPakStd_Worlds_Empty_DefenderDrive.fmu" "$work/city-runtime/empty" \
+          node packages/lab/check-fmu-compliance.mjs "$work/empty/RumPakStd_Worlds_Empty_DefenderDrive.fmu"
+          node packages/lab/build-runtime.mjs "$work/empty/RumPakStd_Worlds_Empty_DefenderDrive.fmu" "$work/city-runtime/empty" \
             --jco "$jco" --built-from "$(git rev-parse HEAD)" --library "$library"
           target/release/rumoca compile "$library/Rumoca/package.mo" --source-root "$library" \
             -m RumPakStd.Worlds.City.HobiePlacement --target fmi-ls-wasm-kernel -o "$work/hobie-on-land"
           target/release/rumoca compile "$library/RumPakStd/Worlds/City/HobiePlacement.mo" \
             --emit ast-json -o "$work/hobie-render.ast.json"
-          node packages/sim/check-fmu-compliance.mjs "$work/hobie-on-land/RumPakStd_Worlds_City_HobiePlacement.fmu"
-          node packages/sim/build-runtime.mjs "$work/hobie-on-land/RumPakStd_Worlds_City_HobiePlacement.fmu" "$work/city-runtime/hobie-on-land" \
+          node packages/lab/check-fmu-compliance.mjs "$work/hobie-on-land/RumPakStd_Worlds_City_HobiePlacement.fmu"
+          node packages/lab/build-runtime.mjs "$work/hobie-on-land/RumPakStd_Worlds_City_HobiePlacement.fmu" "$work/city-runtime/hobie-on-land" \
             --jco "$jco" --built-from "$(git rev-parse HEAD)" --library "$library" --render-ast "$work/hobie-render.ast.json"
-          node packages/sim/build-wind-vane.mjs target/release/rumoca "$work" "$jco" "$library"
-          node packages/sim/build-planet-shaders.mjs target/release/rumoca "$library" "$work/modelica-render"
-          node packages/sim/build-weather-runtime.mjs target/release/rumoca "$library" "$CC_wasm32_wasip2" "$work/modelica-render/weather.wasm"
+          node packages/lab/build-wind-vane.mjs target/release/rumoca "$work" "$jco" "$library"
+          node packages/lab/build-weather-runtime.mjs rustc "$work/modelica-render/weather.wasm" "$work/projections"
           # The roller MicroDuck, published in place of the pinned archive's microduck/rollers/.
           target/release/rumoca compile "$library/Rumoca/package.mo" --source-root "$library" \
             -m RumPakStd.Worlds.Ocean.MicroDuckRollerSystem --target fmi-ls-wasm-kernel -o "$work/microduck"
-          node packages/sim/check-fmu-compliance.mjs "$work/microduck/RumPakStd_Worlds_Ocean_MicroDuckRollerSystem.fmu"
-          node packages/sim/build-runtime.mjs "$work/microduck/RumPakStd_Worlds_Ocean_MicroDuckRollerSystem.fmu" "$work/microduck-rollers" \
+          node packages/lab/check-fmu-compliance.mjs "$work/microduck/RumPakStd_Worlds_Ocean_MicroDuckRollerSystem.fmu"
+          node packages/lab/build-runtime.mjs "$work/microduck/RumPakStd_Worlds_Ocean_MicroDuckRollerSystem.fmu" "$work/microduck-rollers" \
             --jco "$jco" --built-from "$(git rev-parse HEAD)" --library "$library"
           EOS
 
@@ -3387,15 +3427,19 @@ jobs:
         # After the library: the radio plays the library's recordings, and the
         # build refuses when they are not there. The pinned Ocean Web checkout
         # and its generated folders are fetched and checked by fetch-inputs.mjs.
-        if: github.event_name != 'workflow_dispatch' || hashFiles('packages/sim/build.mjs') != ''
+        if: github.event_name != 'workflow_dispatch' || hashFiles('packages/lab/build.mjs') != ''
         run: |
           nix develop .#docs --command bash <<'EOS'
           set -euo pipefail
-          node packages/sim/check-unpack.mjs
-          node packages/sim/fetch-inputs.mjs "$RUNNER_TEMP/sim-inputs"
-          node packages/sim/build.mjs gh-pages --ocean "$RUNNER_TEMP/sim-inputs/ocean_web" --generated "$RUNNER_TEMP/sim-inputs/generated" \
+          node packages/lab/check-unpack.mjs
+          node packages/lab/fetch-inputs.mjs "$RUNNER_TEMP/sim-inputs"
+          export CARGO_TARGET_DIR="$PWD/target"
+          node packages/lab/build.mjs gh-pages --ocean "$RUNNER_TEMP/sim-inputs/ocean_web" --generated "$RUNNER_TEMP/sim-inputs/generated" \
             --runtime "$RUNNER_TEMP/sim-runtime/city-runtime" --microduck "$RUNNER_TEMP/sim-runtime/microduck-rollers" \
             --planet-shaders "$RUNNER_TEMP/sim-runtime/modelica-render"
+          # Keep the raw scene for the development server. Pages compresses its copy.
+          cp gh-pages/sim/assets/modelica-render/rumoca_scene{.js,_bg.wasm} "$RUNNER_TEMP/sim-runtime/modelica-render/"
+          node packages/lab/test/modelica-ray-scene.test.mjs --scene "$RUNNER_TEMP/sim-runtime/modelica-render"
           EOS
 
       - name: Pack the library, runtimes, /sim inputs and compiler
@@ -3405,6 +3449,12 @@ jobs:
           # The smoke steps serve the same /sim inputs the site was built from.
           paths=()
           [[ -e gh-pages ]] && paths+=(gh-pages)
+          # The Node-only smoke runner needs the unversioned viewer modules,
+          # shaders and pack assets from the same projection as weather.wasm.
+          projections="$RUNNER_TEMP/sim-runtime/projections"
+          if [[ -d "$projections" ]]; then
+            paths+=(-C "$projections" packages/lab modelica/packs)
+          fi
           tar -czf wasm-library.tgz -T /dev/null "${paths[@]}"
           paths=()
           [[ -e target/release/rumoca ]] && paths+=(target/release/rumoca)
@@ -3462,7 +3512,7 @@ jobs:
       - *cargo-registry
 
       - name: Cache MSL
-        if: github.event_name != 'workflow_dispatch' || hashFiles('packages/sim/build.mjs') != ''
+        if: github.event_name != 'workflow_dispatch' || hashFiles('packages/lab/build.mjs') != ''
         uses: actions/cache@v5
         continue-on-error: true
         with:
@@ -3470,7 +3520,7 @@ jobs:
           key: msl-v4.1.0-release-zip-layout-v3
 
       - name: Ensure MSL
-        if: github.event_name != 'workflow_dispatch' || hashFiles('packages/sim/build.mjs') != ''
+        if: github.event_name != 'workflow_dispatch' || hashFiles('packages/lab/build.mjs') != ''
         shell: bash
         run: .github/scripts/ensure-msl-release-zip.sh
 
@@ -3535,7 +3585,7 @@ jobs:
             exit 0
           fi
           changed=$(git diff --name-only HEAD^1 HEAD)
-          if grep -Eq '^(packages/(sim|playground|model-browser|rumoca|asset-site)/|crates/rumoca-bind-(python|wasm)/|modelica/|docs/(user|dev)-guide/|\.github/workflows/ci\.yml$|flake\.(nix|lock)$)' <<<"$changed"; then
+          if grep -Eq '^(packages/(lab|playground|model-browser|rumoca|asset-site)/|crates/rumoca-(bind-(python|wasm)|adapter-(bevy|threejs)|lab(-bevy|-codegen)?)/|modelica/|docs/(user|dev)-guide/|\.github/(workflows/ci\.yml$|actions/setup-blender/)|flake\.(nix|lock)$)' <<<"$changed"; then
             echo "assemble=true" >> "$GITHUB_OUTPUT"
           else
             echo "assemble=false" >> "$GITHUB_OUTPUT"
@@ -3633,7 +3683,7 @@ jobs:
           cp -a docs/dev-guide/book/. "$GITHUB_WORKSPACE/gh-pages/dev-guide/"
 
           # Every .wasm ships as .wasm.gz; the site's worker decompresses it.
-          node packages/sim/precompress-wasm.mjs gh-pages
+          node packages/lab/precompress-wasm.mjs gh-pages
 
           echo "=== GitHub Pages content ==="
           find gh-pages -type f
@@ -3670,7 +3720,7 @@ jobs:
             export PATH="$RUNNER_TEMP/rumoca-lab-venv/bin:$PATH"
             node packages/playground/labs/f16/build.mjs gh-pages/labs/f16 "$1" "$2" \
               --python "$RUNNER_TEMP/rumoca-lab-venv/bin/python"
-            node packages/sim/site-size.mjs gh-pages
+            node packages/lab/site-size.mjs gh-pages
           ' bash "$pkg_name" "${wheels[0]}"
           cat > gh-pages/user-guide/python-build.html <<EOF
           <!doctype html>
@@ -3692,37 +3742,37 @@ jobs:
       # built library's catalog is checked against the viewer's world table
       # (check-scenario): each world offers exactly the systems a Scenario can launch.
       - name: Smoke-test /sim's worlds in Chromium and Firefox
-        if: hashFiles('packages/sim/check-worlds-open.mjs') != ''
+        if: hashFiles('packages/lab/check-worlds-open.mjs') != ''
         env:
           FULL_PAGES_STAGE: ${{ steps.site.outputs.assemble }}
           SIM_SMOKE_CITIES: '1'
         run: |
           nix develop .#ci-sim-smoke --command bash <<'EOF'
           set -euo pipefail
-          npm ci --prefix packages/sim --ignore-scripts --no-audit --no-fund
+          npm ci --prefix packages/lab --ignore-scripts --no-audit --no-fund
           if [[ "$FULL_PAGES_STAGE" != true ]]; then
             cp packages/playground/coi-serviceworker.js packages/playground/wasm-gzip.js gh-pages/
-            node packages/sim/precompress-wasm.mjs gh-pages/sim
+            node packages/lab/precompress-wasm.mjs gh-pages/sim
           fi
-          node packages/sim/check-worlds-open.mjs gh-pages
+          node packages/lab/check-worlds-open.mjs gh-pages
           EOF
 
       - name: Smoke-test the complete Pages site and development server
-        if: steps.site.outputs.assemble == 'true' && hashFiles('packages/sim/check-worlds-open.mjs') != ''
+        if: steps.site.outputs.assemble == 'true' && hashFiles('packages/lab/check-worlds-open.mjs') != ''
         run: |
           nix develop .#ci-sim-smoke --command bash <<'EOF'
           set -euo pipefail
           # The pages draw with WebGL; the headless browser draws it with SwiftShader.
-          export PLAYWRIGHT_MODULE="$PWD/packages/sim/node_modules/playwright-core"
+          export PLAYWRIGHT_MODULE="$PWD/packages/lab/node_modules/playwright-core"
           export PLAYWRIGHT_CHROMIUM_ARGS="--use-gl=angle --use-angle=swiftshader --enable-unsafe-swiftshader"
-          node packages/sim/check-static.mjs gh-pages
+          node packages/lab/check-static.mjs gh-pages
           inputs="${RUNNER_TEMP:?}/sim-inputs"
-          node packages/sim/check-scenario.mjs "$inputs/ocean_web" gh-pages/library
+          node packages/lab/check-scenario.mjs "$inputs/ocean_web" gh-pages/library
           openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=127.0.0.1 \
             -keyout "$RUNNER_TEMP/sim-key.pem" -out "$RUNNER_TEMP/sim-cert.pem" 2>/dev/null
-          node packages/sim/serve.mjs "$inputs/ocean_web" gh-pages/library "$inputs/generated" \
+          node packages/lab/serve.mjs "$inputs/ocean_web" gh-pages/library "$inputs/generated" --prebuilt-views \
             --runtime "$RUNNER_TEMP/sim-runtime/city-runtime" --microduck "$RUNNER_TEMP/sim-runtime/microduck-rollers" \
-            --planet-shaders "$RUNNER_TEMP/sim-runtime/modelica-render" \
+            --planet-shaders "$RUNNER_TEMP/sim-runtime/modelica-render" --scene "$RUNNER_TEMP/sim-runtime/modelica-render" \
             --cert "$RUNNER_TEMP/sim-cert.pem" --key "$RUNNER_TEMP/sim-key.pem" \
             > "$RUNNER_TEMP/sim-serve.log" 2>&1 &
           serving=$!
@@ -3739,11 +3789,11 @@ jobs:
             exit 1
           fi
           # The development server's certificate, made above, is trusted for these three only.
-          node packages/sim/check-empty-world.mjs https://127.0.0.1:4173/sim/
-          NODE_TLS_REJECT_UNAUTHORIZED=0 node packages/sim/check-shell.mjs "$inputs/ocean_web" https://127.0.0.1:4173/sim/
-          NODE_TLS_REJECT_UNAUTHORIZED=0 node packages/sim/check-city.mjs https://127.0.0.1:4173/sim/
-          NODE_TLS_REJECT_UNAUTHORIZED=0 node packages/sim/check-city-rooms.mjs https://127.0.0.1:4173/sim/
-          FRAME_QUEUE_SHOTS="$RUNNER_TEMP/frame-queue" node packages/sim/check-frame-queue.mjs https://127.0.0.1:4173/sim/
+          node packages/lab/check-empty-world.mjs https://127.0.0.1:4173/sim/
+          NODE_TLS_REJECT_UNAUTHORIZED=0 node packages/lab/check-shell.mjs "$inputs/ocean_web" https://127.0.0.1:4173/sim/
+          NODE_TLS_REJECT_UNAUTHORIZED=0 node packages/lab/check-city.mjs https://127.0.0.1:4173/sim/
+          NODE_TLS_REJECT_UNAUTHORIZED=0 node packages/lab/check-city-rooms.mjs https://127.0.0.1:4173/sim/
+          FRAME_QUEUE_SHOTS="$RUNNER_TEMP/frame-queue" node packages/lab/check-frame-queue.mjs https://127.0.0.1:4173/sim/
           EOF
 
       - name: Upload the pages that failed the frame queue check
@@ -3768,7 +3818,7 @@ jobs:
           nix develop .#docs --command bash <<'EOF'
           set -euo pipefail
           node packages/asset-site/split-site-packs.mjs gh-pages "$RUNNER_TEMP/cloudflare-packs"
-          node packages/sim/site-size.mjs gh-pages
+          node packages/lab/site-size.mjs gh-pages
           node packages/asset-site/check-file-sizes.mjs gh-pages "$RUNNER_TEMP/cloudflare-packs"
           tar -cf "$RUNNER_TEMP/cloudflare-packs.tar" -C "$RUNNER_TEMP/cloudflare-packs" .
           EOF
@@ -3847,8 +3897,8 @@ jobs:
         run: |
           nix develop .#ci-sim-smoke --command bash <<'EOF'
           set -euo pipefail
-          npm ci --prefix packages/sim --ignore-scripts --no-audit --no-fund
-          node packages/sim/check-worlds-open.mjs "$SITE_URL"
+          npm ci --prefix packages/lab --ignore-scripts --no-audit --no-fund
+          node packages/lab/check-worlds-open.mjs "$SITE_URL"
           EOF
 
   # ============================================================================
@@ -3947,8 +3997,8 @@ jobs:
         run: |
           nix develop .#ci-sim-smoke --command bash <<'EOF'
           set -euo pipefail
-          npm ci --prefix packages/sim --ignore-scripts --no-audit --no-fund
-          SIM_SMOKE_CITIES=1 node packages/sim/check-worlds-open.mjs https://rumoca-site.jgoppert.workers.dev/
+          npm ci --prefix packages/lab --ignore-scripts --no-audit --no-fund
+          SIM_SMOKE_CITIES=1 node packages/lab/check-worlds-open.mjs https://rumoca-site.jgoppert.workers.dev/
           EOF
 
   # ============================================================================
@@ -4617,6 +4667,17 @@ jobs:
           cd packages/vscode
           npm ci
           npm run esbuild-base -- --minify
+
+      - name: Prepare the Standard Pack glTF exporter
+        if: github.event_name == 'push'
+        uses: ./.github/actions/setup-blender
+
+      - name: Build the Standard Pack generator
+        if: github.event_name == 'push'
+        run: |
+          rustup toolchain install --profile minimal "$(awk -F'"' '/^channel/ { print $2 }' rust-toolchain.toml)"
+          cargo build --locked -p rumoca-lab-codegen
+          echo "$PWD/target/debug" >> "$GITHUB_PATH"
 
       - name: Organize artifacts
         shell: bash

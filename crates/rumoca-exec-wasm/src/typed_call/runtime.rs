@@ -33,27 +33,30 @@ impl PreparedTypedCallWasm {
         site: &solve::SolvePureCallSite,
         mode: link::AssertionMode,
     ) -> Result<Self, crate::WasmCompileError> {
+        Self::instantiate(|| {
+            compile_entry(table, site, mode).map_err(crate::WasmCompileError::TypedAdmission)
+        })
+    }
+
+    pub(super) fn instantiate(
+        build: impl FnOnce() -> Result<CompiledTypedCallWasm, crate::WasmCompileError>,
+    ) -> Result<Self, crate::WasmCompileError> {
         #[cfg(not(any(all(target_arch = "wasm32", target_os = "unknown"), host_engine)))]
         {
-            let _ = (table, site, mode);
+            let _ = build;
             Err(crate::WasmCompileError::Input(
                 "compiled typed calls have no admitted engine on this target".into(),
             ))
         }
         #[cfg(any(all(target_arch = "wasm32", target_os = "unknown"), host_engine))]
         {
-            let artifact = compile_entry(table, site, mode)
-                .map_err(crate::WasmCompileError::TypedAdmission)?;
+            let artifact = build()?;
             #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
             let runtime =
                 crate::WasmKernelRuntime::new_named(artifact.module_bytes(), "eval_typed_call")?;
             #[cfg(host_engine)]
             let runtime = crate::host_typed_call_runtime::HostTypedCallRuntime::new(&artifact)?;
-            Ok(Self {
-                artifact,
-                #[cfg(any(all(target_arch = "wasm32", target_os = "unknown"), host_engine))]
-                runtime,
-            })
+            Ok(Self { artifact, runtime })
         }
     }
 

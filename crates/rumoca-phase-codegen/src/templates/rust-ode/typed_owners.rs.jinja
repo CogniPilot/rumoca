@@ -183,7 +183,7 @@ let mut {{ p.names[slot.id] }}: {{ rty(slot.value_type) }} = Default::default();
 {% elif kind == "constant" -%}
 {% set ty = types[op.destination] -%}
 {% if ty.dimensions|length > 0 %}{{ fail("unsupported-feature:rust-ode.typed.tensor_constant") }}{% endif -%}
-let {{ pn }}r{{ op.destination }}: {{ scal(ty) }} = {% if op.value.kind.kind == "real64" %}{{ real_lit(op.value) }}{% elif op.value.kind.kind == "integer" %}({{ op.value.kind.bits }}u64 as i64){% else %}{{ "true" if op.value.kind.bits else "false" }}{% endif %};
+let {{ pn }}r{{ op.destination }}: {{ scal(ty) }} = {% if op.value.kind.kind == "real64" %}{{ real_lit(op.value) }}{% elif op.value.kind.kind == "integer" %}{{ op.value.kind.bits }}i64{% else %}{{ "true" if op.value.kind.bits else "false" }}{% endif %};
 {% elif kind in ["unary", "binary", "compare", "convert", "broadcast_binary", "scale"] -%}
 {% set ty = types[op.destination] -%}
 {% if kind == "unary" -%}{% set e = unary(op.operator, el(pn ~ "r" ~ op.operand, types[op.operand]), ty) -%}
@@ -208,6 +208,30 @@ let {{ pn }}r{{ op.destination }}: {{ rty(ty) }} = {% if small(ty) %}[{{ el(pn ~
 let mut {{ pn }}r{{ op.destination }} = {{ zeros(ty) }};
 {% set off = namespace(n=0) %}{% for e in op.elements %}{% if types[e].dimensions|length > 0 %}{{ pn }}r{{ op.destination }}[{{ off.n }}..{{ off.n + types[e].scalar_count }}].copy_from_slice(&{{ pn }}r{{ e }}[..]);{% else %}{{ pn }}r{{ op.destination }}[{{ off.n }}] = {{ pn }}r{{ e }};{% endif %}{% set off.n = off.n + types[e].scalar_count %}
 {% endfor -%}
+{% elif kind == "concatenate" -%}
+{% set ty = types[op.destination] -%}
+{% set inner = ty.dimensions[op.axis + 1:]|product -%}
+{% set outer = ty.dimensions[:op.axis]|product -%}
+{% set row_width = ty.dimensions[op.axis] * inner -%}
+{% set off = namespace(n=0) -%}
+let mut {{ pn }}r{{ op.destination }} = {{ zeros(ty) }};
+{% if outer > 0 and row_width > 0 -%}
+for row in 0..{{ outer }}usize {
+{% for operand in op.operands -%}
+{% set src = types[operand] -%}
+{% set width = (src.dimensions[op.axis]|default(1)) * inner -%}
+{% if width > 0 -%}
+{% if src.dimensions|length == 0 -%}
+    {{ pn }}r{{ op.destination }}[row * {{ row_width }} + {{ off.n }}] = {{ pn }}r{{ operand }};
+{% else -%}
+    {{ pn }}r{{ op.destination }}[row * {{ row_width }} + {{ off.n }}..row * {{ row_width }} + {{ off.n + width }}]
+        .copy_from_slice(&{{ pn }}r{{ operand }}[row * {{ width }}..(row + 1) * {{ width }}]);
+{% endif -%}
+{% set off.n = off.n + width -%}
+{% endif -%}
+{% endfor -%}
+}
+{% endif -%}
 {% elif kind == "matrix_multiply" -%}
 {% set lt = types[op.lhs] %}{% set rt = types[op.rhs] %}{% set ty = types[op.destination] -%}
 {% set rows = lt.dimensions[0] if lt.dimensions|length == 2 else 1 -%}

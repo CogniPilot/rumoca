@@ -16,9 +16,22 @@ compares both models on the same timed inputs, including disarm and water impact
 
 ## Launch in Open Ocean
 
-Choose **Boston Whaler 190 helipad**, **Island helipad** or **Island beach**
-to start on the skids. Press **E** to arm and hold **↑** to climb. **Harbor launch** starts
-in a powered hover over water. The committee boat is stationary in this scenario.
+In the native launcher or a [prepared browser session](#check-a-live-session),
+choose **Boston Whaler 190 helipad**, **Island helipad** or **Island beach**
+to start on the skids. Press **E** to arm and hold **↑** to climb. **Harbor launch**
+starts in a powered hover over water. The committee boat is stationary in this scenario.
+
+Check the browser address before testing the controls.
+
+| Browser route | Arm and climb from the ground | Readouts |
+| --- | --- | --- |
+| `/sim/?placement=Worlds.Ocean.World&entity=Entities.Rdd2.Plant&spawn=committee-pad` with a prepared session | **E**, then **↑** | The status line shows charge. Open **Controls → Flight** for battery voltage and base station RSSI. |
+| `/sim/ocean.html?system=drone` in the standalone Ocean build | **Shift+C**, then **R** with the default WASD layout | The first-person display shows voltage and RSSI. **E** strafes right in position hold. |
+
+The [Pages build](../../../../.github/workflows/ci.yml) uses `--ocean` without prepared sessions.
+When a build includes both `--ocean` and `--sessions`, the
+[launcher](../../../../packages/lab/viewer/launch-catalog.mjs) prefers the shared player
+for each prepared spawn. A sessions-only build resolves old Ocean links to the catalog.
 
 [DroneFlight](../../../../modelica/packs/RumPakStd/Worlds/Ocean/DroneFlight.mo)
 uses the world's collision boxes to determine whether a platform supports the
@@ -40,30 +53,81 @@ parameter Readout battery(
 
 A fraction of `0.625` should appear as **Battery 62.5%**. Conversion belongs in the readout. The model still exposes a dimensionless fraction to controllers.
 
+Both flight models expose `batteryVoltage` in volts and `baseStationRssi` in dBm.
+[Battery](../../../../modelica/packs/RumPakStd/Entities/Rdd2/Battery.mo) uses the existing
+charge state and motor load to estimate terminal voltage.
+[RadioLink](../../../../modelica/packs/RumPakStd/Entities/Rdd2/RadioLink.mo) estimates
+received signal strength from the distance to the launch point, with a one metre minimum.
+The standalone Ocean [drone](../../../../packages/lab/viewer/drone.mjs) runs a separate
+telemetry component and draws its [own instruments](../../../../packages/lab/viewer/instrumentation.mjs).
+
 ## Change the panel
 
 Edit the [GUI records](../../../../modelica/Rumoca/GUI/package.mo) for shared behavior or a pack's `Controls.mo` for one vehicle. A `Control.id` identifies an input. A `Readout.outputName` identifies an output. Use the names on the scenario, including inherited declarations. Use `extends` for shared controls as the [powerboats](../../../../modelica/packs/RumPakStd/GUI.mo) do.
 
 ```sh
-cargo sim-gui --entity Rdd2
-cargo sim-gui --check
-cargo test --locked --manifest-path crates/rumoca-view/Cargo.toml --no-default-features
+cargo lab-codegen --entity Rdd2
+cargo lab-codegen --check
+cargo test --locked --manifest-path crates/rumoca-lab/Cargo.toml --no-default-features
 ```
 
-The [generator](../../../../crates/rumoca/examples/sim_gui.rs) uses this checkout's compiler. It reads only GUI and control declarations, so it works without the Modelica Standard Library. [The entity template](../../../../packages/sim/gui-controls.rs.jinja) compiles the flattened records into [the View panel](../../../../crates/rumoca-view/src/generated/rdd2.rs). A session identifies the entity and its control availability. Native, Wasm and Bevy all use the same typed panel and bind it against the actual session inputs. Commit the generated code with its source. Run `cargo sim-gui` without an entity to pick up new panels and refresh shared actions, the display form and launcher.
+The [generator](../../../../crates/rumoca-lab-codegen/src/gui.rs) flattens the GUI records and uses [the entity template](../../../../packages/lab/gui-controls.rs.jinja) to derive each typed panel. Native, Wasm and Bevy bind it to the actual session inputs. Cargo generates Rust panels and evaluators under `OUT_DIR`. Browser builds generate the corresponding catalog, GUI and materials automatically. Run `cargo lab-codegen` before running browser tests directly, or `cargo lab-codegen --output target/sim-inspect` to inspect every projection. Commit the Modelica source and any template changes. `cargo lab-codegen --check` validates the projections and rejects tracked build outputs.
+
+Give each adjustable command a `bank` to group it on both instrument panels.
+For a switch that must be on before the command can take effect, set
+`requiresInput` to the switch ID. Use `inhibitedBy` for a switch that must
+be off. The input sampler and the panel both evaluate
+[`Session.ControlGate`](../../../../modelica/Rumoca/GUI/Session.mo).
+For example, the [F-16](../../../../modelica/packs/RumPakStd/Entities/F16/Controls.mo)
+inhibits throttle while engine cutoff is active. A disabled command reads
+zero and its control names the switch that needs attention.
 
 ## Add a map to a world
 
 The map follows the world’s east and north axes in metres. Add a `Rumoca.GUI.ChartLayer` to `RumPakStd.GUI.Charts` and set its qualified world and bounds. The top left pixel is west, north. Set `span` to the width of the local area you want to see when following a vehicle. For an ocean with sea level at zero, `bathymetry=true` shades the seafloor by depth. A world without an image still shows the live position and numbered spawn points on a grid.
 
-For example, regenerate the Ocean chart from the meshes already in the pack.
+Run the [scene export](#build-the-standard-pack-scenes) to rebuild the charts from the worlds’ static meshes.
 
 ```sh
-cargo sim-gui
-cargo run --release --locked --manifest-path crates/rumoca-view/Cargo.toml --no-default-features --features chart-tools --example world_chart -- Ocean
+cargo lab-codegen --meshes-only
 ```
 
-The tool combines the world’s static GLBs in `Resources/Visualization` into `chart.png`. Omit the world name to rebuild every standard chart. Keep the image alongside its source meshes. Both hosts load it on demand. Use **Fit all** to verify every spawn, then **Follow** to inspect a known landmark while moving.
+The exporter writes `chart.png` or `chart.jpg` in each world’s `Resources/Visualization` according to its `ChartLayer`.
+Commit the layer declaration and source assets. The desktop build embeds the generated charts,
+and the model browser and Standard Pack ZIP include them automatically.
+Regional surveys named by `ChartBackdrop` remain separate source images.
+Use **Fit all** to verify every spawn, then **Follow** to inspect a known landmark while moving.
+
+## Build the Standard Pack scenes
+
+The desktop player, model browser and Standard Pack release use Blender 5.1
+to export the Cub S2, buoy, Hobie 16 and pilothouse sloop scenes. Blender
+also builds the F-16 airframe, cockpit, match equipment and Purdue Airport.
+The same build command uses Rust to generate the Bosch and RealSense cameras,
+Livox lidar, wave basin and wind tunnel from their dimensions.
+Install Blender and Python 3 with Pillow on your build machine. Place the
+directories containing `blender` and the Pillow-enabled `python3` first on
+`PATH`. The exporter also checks the usual macOS and Windows installation
+folders for Blender.
+CI uses Blender 5.1.1 with automatic script execution disabled.
+
+Building the Standard Pack audio also requires FFmpeg with libopus, curl,
+Node.js and npm. On the first build allow several minutes for speech synthesis
+and network access to the pinned sources. The [F-16 recording guide](../../../../modelica/packs/RumPakStd/Entities/F16/Resources/README.md#com2-speech)
+describes the cache and offline builds. The installed player needs none of
+these authoring tools.
+
+The desktop build embeds its exports. The Standard Pack ZIP contains the
+finished GLBs and charts, so users can open the installed models without Blender.
+For a local browser preview, run the same export from the repository root.
+
+```sh
+cargo lab-codegen --meshes-only
+```
+
+The command refreshes the ignored GLBs and charts in `Resources/Visualization` when
+their sources change. Use `--output DIRECTORY` to export into a separate
+tree. Panel generation and `cargo lab-codegen --check` work without Blender.
 
 ## Check a live session
 
@@ -71,9 +135,9 @@ Build the compiler and player from the same revision. Install MSL 4.1.0 and put 
 
 ```sh
 cargo build --locked -p rumoca
-node modelica/packs/assemble-library.mjs target/gui-library --builtin
-cargo run --locked --manifest-path crates/rumoca-bevy/Cargo.toml \
-  --features desktop --bin rumoca-bevy -- --world Ocean --entity Rdd2 --spawn launch \
+node infra/modelica_models/assemble-library.mjs target/gui-library --builtin
+cargo run --locked --manifest-path crates/rumoca-lab-bevy/Cargo.toml \
+  --features desktop --bin rumoca-lab-bevy -- --world Ocean --entity Rdd2 --spawn launch \
   --modelica target/gui-library --rumoca "$PWD/target/debug/rumoca" \
   --prepare-session target/gui-sessions
 ```
@@ -81,11 +145,11 @@ cargo run --locked --manifest-path crates/rumoca-bevy/Cargo.toml \
 This command prepares a session without opening a window. The browser player requires the `wasm32-unknown-unknown` Rust target and the `wasm-bindgen` CLI version pinned by the player.
 
 ```sh
-cargo build --locked --release --lib --manifest-path crates/rumoca-view/Cargo.toml \
+cargo build --locked --release --lib --manifest-path crates/rumoca-lab/Cargo.toml \
   --no-default-features --features browser --target wasm32-unknown-unknown --target-dir target/gui-wasm
 wasm-bindgen --target web --out-dir target/gui-player \
-  target/gui-wasm/wasm32-unknown-unknown/release/rumoca_view.wasm
-node packages/sim/check-session-pack.mjs "$PWD/target/debug/rumoca" \
+  target/gui-wasm/wasm32-unknown-unknown/release/rumoca_lab.wasm
+node packages/lab/check-session-pack.mjs "$PWD/target/debug/rumoca" \
   target/gui-sessions target/gui-player --match Rdd2 --report target/gui-report.json
 ```
 
@@ -93,4 +157,4 @@ The comparison checks initial values, a step and reset. A passing report include
 
 ## Try the contributor exercise
 
-Change the battery label to `Charge` and the precision to zero. Find the declaration without editing a renderer. Confirm that `--check` catches the stale projection, regenerate, and verify the new format on the shared panel. Revert the two edits and regenerate. For a new measurement, also compare sampled values in both players after stepping and resetting. The legacy Ocean telemetry display follows its own path until its migration is complete.
+Change the battery label to `Charge` and the precision to zero. Find the declaration without editing a renderer. Rebuild the player and verify the new format on the shared panel. Revert the two edits and rebuild. For a new measurement, prepare fresh sessions and compare sampled values in both players after stepping and resetting.

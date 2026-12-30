@@ -1,5 +1,6 @@
 use bevy::prelude::*;
-use rumoca_bevy::{Result, SimulationEntity, apply_frame, fmu::Simulation};
+use rumoca_adapter_bevy::{SimulationEntity, apply_frame};
+use rumoca_lab_bevy::{Result, fmu::Simulation};
 use std::{
     io,
     path::Path,
@@ -13,7 +14,7 @@ fn main() -> Result<()> {
         [path, input, value] => (path, Some((input, value))),
         _ => {
             return Err(
-                io::Error::other("Usage: rumoca-bevy-world WORLD.fmu [REAL_INPUT VALUE]").into(),
+                io::Error::other("Usage: rumoca-lab-bevy-world WORLD.fmu [REAL_INPUT VALUE]").into(),
             );
         }
     };

@@ -25,11 +25,23 @@ package Dynamics "Fixed-step dynamics in the G1 training coordinates"
     shifted[4:6,1:3] := transpose(shifted[1:3,4:6]);
   end shiftedInertia;
 
+  function poses "Common poses for contact queries, dynamics and rendering"
+    input Real q[36];
+    input Real rootRotation[3,3];
+    output Real position[30,3];
+    output Real rotation[30,3,3];
+  algorithm
+    (position,rotation) := Tree.Math.revoluteTreePose(Rig.parent,Rig.offset,Rig.mount,
+      Rig.axis,q[8:36],q[1:3],rootRotation,{Tree.Math.axisRotation(Rig.axis[i,:],q[i+7]) for i in 1:29});
+  end poses;
+
   function bodyLoads "Propagate body origin velocities to evaluate the contact wrenches"
     input Real q[36];
     input Real v[35];
     input Real rootRotation[3,3];
     input Real footFriction = -1;
+    input Real ground[66]=zeros(66);
+    input Real boxes[:,7]=zeros(0,7);
     output Real wrench[30,6];
     output Integer active;
     output Real minGap;
@@ -40,9 +52,7 @@ package Dynamics "Fixed-step dynamics in the G1 training coordinates"
     Real angular[30,3];
     Integer p;
   algorithm
-    (position,rotation) := Tree.Math.revoluteTreePose(Rig.parent,Rig.offset,Rig.mount,
-      Rig.axis,q[8:36],q[1:3],rootRotation,
-      {Tree.Math.axisRotation(Rig.axis[j,:],q[7+j]) for j in 1:29});
+    (position,rotation) := poses(q,rootRotation);
     linear := zeros(30,3);
     angular := zeros(30,3);
     linear[1,:] := v[1:3];
@@ -52,7 +62,7 @@ package Dynamics "Fixed-step dynamics in the G1 training coordinates"
       linear[i,:] := linear[p,:]+cross(angular[p,:],position[i,:]-position[p,:]);
       angular[i,:] := angular[p,:]+(rotation[i,:,:]*Rig.axis[i-1,:])*v[i+5];
     end for;
-    (wrench,active,minGap) := Contacts.wrenches(position,rotation,linear,angular,footFriction);
+    (wrench,active,minGap) := Contacts.wrenches(position,rotation,linear,angular,footFriction,ground,boxes);
   end bodyLoads;
 
   function drive "Clamped setpoints, effort limits and implicit velocity coefficients"
@@ -82,6 +92,8 @@ package Dynamics "Fixed-step dynamics in the G1 training coordinates"
     input Boolean enableContact = true;
     input Real footFriction = -1;
     input Real torsoOffset[3] = zeros(3) "torso_link center of mass offset in body axes";
+    input Real ground[66]=zeros(66);
+    input Real boxes[:,7]=zeros(0,7);
     output Real nextPosition[36];
     output Real nextVelocity[35];
     output Integer active;
@@ -99,7 +111,7 @@ package Dynamics "Fixed-step dynamics in the G1 training coordinates"
     rotation := Quat.to_DCM(Quat.normalize(q[4:7]));
     speed := cat(1,v[4:6],transpose(rotation)*v[1:3],v[7:35]);
     if enableContact then
-      (wrench,active,minGap) := bodyLoads(q,v,rotation,footFriction);
+      (wrench,active,minGap) := bodyLoads(q,v,rotation,footFriction,ground,boxes);
     else
       wrench := zeros(30,6);
       active := 0;

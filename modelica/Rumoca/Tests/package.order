@@ -120,10 +120,17 @@ TextTests
 DecimalTests
 MATEncodingTests
 MATTests
+CourseTests
+EarthPlanetTests
+FrameSensorTests
+SurfaceGridTests
+VolumeTests
+WaterGridTests
 MeshContactTests
 CruiserDownfloodingTests
 MeshPlaneWitnessTests
 SailingTacticsTests
+SheetCurveTests
 SailVortexLatticeTests
 UnsteadyVortexLatticeTests
 MeshingTests

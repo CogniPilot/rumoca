@@ -1,4 +1,8 @@
-# Hobie 16 visuals
+# Hobie 16 resources
+
+[`Weights.mat`](Weights.mat) is the imported hull and rig inference checkpoint in MAT v4 format. [Trained.mo](../Surrogate/Trained.mo) declares the typed matrices and the SHA-256 of the teacher session. The [training benchmark](../../../../../../examples/benchmarks/hobie_surrogate/) documents the import and validation procedure.
+
+## Visuals
 
 [`Source/Hobie16.blend`](Source/Hobie16.blend) is the editable visual source. It has separate collections for the hulls and frame, sails, and rigging, with packed textures and metre units. The `HobieHulls` node identifies the two hulls and crossbeams that Ocean uses with its live Modelica sail surfaces.
 
@@ -8,14 +12,14 @@
 
 The crossbeams and mast are simplified CAD parts with editable dimensions. The sails and rigging are available as meshes in the reference group and in Blender. To apply a CAD edit to the simulator, update the Blender source and export the GLB.
 
-To regenerate the CAD source from the Blender file, run the following from the repository root. Then run `Source/build-cad.py` in FreeCAD's Python console with both environment variables set.
+To regenerate the CAD source from the Blender file, run the following from the repository root. Then run `packages/lab/authoring/Entities/Hobie16/build-cad.py` in FreeCAD's Python console with both environment variables set.
 
 ```sh
 hobie="$PWD/modelica/packs/RumPakStd/Entities/Hobie16/Resources"
 export HOBIE_CAD_REFERENCE=/tmp/hobie-cad-reference.json
 export HOBIE_CAD_OUTPUT=/tmp/Hobie16.FCStd
 blender --background "$hobie/Source/Hobie16.blend" \
-  --python "$hobie/Source/export-cad-reference.py" -- "$HOBIE_CAD_REFERENCE"
+  --python packages/lab/authoring/Entities/Hobie16/export-cad-reference.py -- "$HOBIE_CAD_REFERENCE"
 ```
 
 Export the same rigged GLB for both worlds from the repository root.
@@ -23,7 +27,7 @@ Export the same rigged GLB for both worlds from the repository root.
 ```sh
 hobie=modelica/packs/RumPakStd/Entities/Hobie16/Resources
 blender --background "$hobie/Source/Hobie16.blend" \
-  --python "$hobie/Source/export.py" -- \
+  --python packages/lab/authoring/Entities/Hobie16/export.py -- \
   modelica/packs/RumPakStd/Entities/Hobie16/Resources/Visualization/hobie-rigged.glb
 ```
 

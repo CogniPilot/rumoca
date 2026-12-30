@@ -571,7 +571,7 @@ Assemble the built-in content once from the repository root. The commands
 below use that directory as the Modelica source root.
 
 ```sh
-node modelica/packs/assemble-library.mjs target/microduck-library --builtin
+node infra/modelica_models/assemble-library.mjs target/microduck-library --builtin
 ```
 
 ```sh

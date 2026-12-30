@@ -2,6 +2,17 @@ within Rumoca.Simulation.Systems;
 model RigidContacts "Shared contact response for moving frames and fixed geometry"
   extends Robotics.ContactScene;
   extends Robotics.FrameShapes;
+  parameter Integer nMoving(min=0)=0 "Prescribed boxes registered by world systems";
+  Robotics.ObstacleBoxesSlot moving(final nBoxes=nMoving);
+  parameter Integer movingEntity[nMoving](each min=0)={i for i in 1:nMoving};
+  parameter Integer movingShape[nMoving](each min=1)=fill(1,nMoving);
+  function worldToBox "ENU axes to box axes"
+    input Real yaw(unit="rad");
+    output Real rotation[3,3];
+  algorithm
+    rotation:=[cos(yaw),sin(yaw),0; -sin(yaw),cos(yaw),0; 0,0,1];
+  end worldToBox;
+
   Robotics.ShellSlot frames[nBodies];
   output Real evaluatedPairs "Pairs reaching narrow-phase geometry";
 protected
@@ -35,9 +46,16 @@ protected
     end for;
     if nBodies>0 then
       (force,torque,evaluatedPairs)=Rumoca.Collision.worldWrenches(origin,worldToBody,velocity,spin,kind,owner,r,T,size,material,group,
-        staticKind,staticR,staticT,staticSize,staticMaterial,staticGroup,
-        k,d,mu,eps,v_eps,collides,bodyPairs);
+        cat(1,staticKind,fill(Rumoca.Collision.ShapeKind.Box,nMoving)),
+        cat(1,staticR,moving.boxes[:,1:3]),cat(1,staticT,{worldToBox(moving.boxes[i,7]) for i in 1:nMoving}),
+        cat(1,staticSize,moving.boxes[:,4:6]),cat(1,staticMaterial,fill(1,nMoving)),cat(1,staticGroup,fill(1,nMoving)),
+        k,d,mu,eps,v_eps,collides,bodyPairs,cat(1,zeros(nStatic,3),moving.velocities));
     else
       evaluatedPairs=0;
     end if;
+  annotation(Documentation(info="<html>
+<h4>Connecting moving bodies</h4>
+<p>Connect each moving frame through a <a href=\"modelica://Rumoca.Simulation.Robotics.ShellPort\">Shell port</a>. The system uses frame poses and velocities, the shapes assigned to each body and the fixed geometry of the scene. Prescribed boxes can also be supplied through <code>moving</code>.</p>
+<p>Read the resultant force and moment through each frame’s <code>wrench</code>. When profiling a large scene, <code>evaluatedPairs</code> counts the pairs that reached the detailed geometry calculation.</p>
+</html>"));
 end RigidContacts;

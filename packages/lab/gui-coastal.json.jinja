@@ -1,0 +1,42 @@
+{%- macro number(value) -%}
+  {%- if value.Unary is defined and value.Unary.op == "Minus" -%}
+    -{{ number(value.Unary.rhs) }}
+  {%- else -%}
+    {{ value.Literal.value.Integer | default(value.Literal.value.Real) }}
+  {%- endif -%}
+{%- endmacro -%}
+{
+  "widgets": [
+    {%- for name, var in flat.variables | items if name[-3:] == ".id" %}
+    {%- set prefix = name[:-2] %}
+    {
+      {%- for field in ["id", "role", "label", "activeLabel", "href"] %}
+      "{{ field }}": {{ flat.variables[prefix ~ field].binding.Literal.value.String | tojson }},
+      {%- endfor %}
+      "row": {{ number(flat.variables[prefix ~ "row"].binding) }}
+    }{{ "," if not loop.last }}
+    {%- endfor %}
+  ],
+  "landmarks": {
+    {%- for name, var in flat.variables | items if name[-6:] == ".layer" %}
+    {%- set prefix = name[:-5] %}
+    "{{ name[:-6] }}": {
+      "label": {{ flat.variables[prefix ~ "label"].binding.Literal.value.String | tojson }},
+      "east": {{ number(flat.variables[prefix ~ "east"].binding) }},
+      "north": {{ number(flat.variables[prefix ~ "north"].binding) }}
+    }{{ "," if not loop.last }}
+    {%- endfor %}
+  },
+  "style": {
+    "water": {{ flat.variables["style.water"].binding.Literal.value.String | tojson }},
+    "position": {{ flat.variables["style.position"].binding.Literal.value.String | tojson }},
+    "width": {{ number(flat.variables["style.width"].binding) }},
+    "height": {{ number(flat.variables["style.height"].binding) }}
+  },
+  {%- for field in ["highway","tilesLabel","loadingLabel","routeColor","sideRoadColor"] %}
+  "{{ field }}": {{ flat.variables[field].binding.Literal.value.String | tojson }},
+  {%- endfor %}
+  {%- for field in ["pixelsPerEast","pixelsPerNorth","mapOriginX","mapOriginY","downtownEnd","exitEast","beachStart","lookoutNorth","swell","windChop","breakerSpan","sectionLength","nearRange","nearExit","middleRange","middleExit","farRange"] %}
+  "{{ field }}": {{ number(flat.variables[field].binding) }}{{ "," if not loop.last }}
+  {%- endfor %}
+}

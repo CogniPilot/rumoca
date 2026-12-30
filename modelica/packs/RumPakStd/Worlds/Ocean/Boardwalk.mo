@@ -4,7 +4,7 @@ package Boardwalk "Finite walking surfaces of the Ocean island boardwalk"
   // Extracted by extract-ocean-boardwalk.mjs from CogniPilot/ocean_web
   // commit 82a929b913b6f5538ced096d5da0ccd8c28f29d0, viewer/assets/island/boardwalk.glb.
   constant String sourceSha256 = "0254e32e6282c79125f817d12057d63d837bf354a79b04d6b916c079836527b6";
-  constant Real origin[3](each unit="m") = {36, 36.9, 3.869223175048828}
+  constant Real origin[3](each unit="m") = Harbor.StartSites.boardwalkOrigin
     "Boardwalk frame origin in Ocean east, north, up";
   constant Integer plankFacets = 368;
   constant Integer bridgeFacets = 27;

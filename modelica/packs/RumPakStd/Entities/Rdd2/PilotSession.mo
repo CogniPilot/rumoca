@@ -19,6 +19,8 @@ partial model PilotSession "Pilot commands, instruments and water contact for a 
   output Real speed(unit="m/s");
   output Real thrust(unit="N");
   output Real stateOfCharge(unit="1",min=0,max=1);
+  output Real batteryVoltage(unit="V") "Terminal voltage under the current motor load";
+  output Real baseStationRssi "Estimated power received at the launch point in dBm";
   discrete output Real impactTime(unit="s",start=-1,fixed=true);
 protected
   Boolean armed=arm>0.5;

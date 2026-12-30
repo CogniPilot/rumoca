@@ -1,6 +1,7 @@
 //! Crate/module architecture boundary gates.
 
 use super::super::*;
+use proc_macro2::{TokenStream, TokenTree};
 use syn::Meta;
 use syn::punctuated::Punctuated;
 use syn::token::Comma;
@@ -83,6 +84,88 @@ fn module_source_path_gate_ignores_comments_and_string_literals() {
     );
 }
 
+fn generated_include(arguments: TokenStream) -> bool {
+    // Inspect only the path root. Macro bindings such as `$file` in the suffix
+    // need not parse as expressions before macro expansion.
+    let Ok(path) = syn::parse2::<syn::Macro>(arguments) else {
+        return false;
+    };
+    if !path.path.is_ident("concat") {
+        return false;
+    }
+    let root = path
+        .tokens
+        .into_iter()
+        .take_while(|t| !matches!(t, TokenTree::Punct(p) if p.as_char() == ','))
+        .collect();
+    syn::parse2::<syn::Macro>(root).is_ok_and(|env| {
+        env.path.is_ident("env")
+            && env
+                .parse_body::<syn::LitStr>()
+                .is_ok_and(|name| name.value() == "OUT_DIR")
+    })
+}
+
+// Macro bodies (including macro_rules! definitions) are opaque to syn's
+// syntax visitor. Walk their balanced groups as well as ordinary Rust items.
+fn collect_non_generated_includes(tokens: TokenStream, offenders: &mut Vec<String>) {
+    let tokens = tokens.into_iter().collect::<Vec<_>>();
+    for window in tokens.windows(3) {
+        if let [
+            TokenTree::Ident(name),
+            TokenTree::Punct(bang),
+            TokenTree::Group(args),
+        ] = window
+            && name == "include"
+            && bang.as_char() == '!'
+            && !generated_include(args.stream())
+        {
+            offenders.push(format!("include!({})", args.stream()));
+        }
+    }
+    for token in tokens {
+        if let TokenTree::Group(group) = token {
+            collect_non_generated_includes(group.stream(), offenders);
+        }
+    }
+}
+
+#[test]
+fn include_gate_allows_generated_paths_in_items_expressions_and_macro_bodies() {
+    let source = r#"
+        include!(concat!(env!("OUT_DIR"), "/metadata.rs"));
+        const DATA: &[u8] = include!(concat!(
+            env!("OUT_DIR"),
+            "/data.rs",
+        ));
+        macro_rules! kernel {
+            ($file:literal) => { include!(concat!(env!("OUT_DIR"), "/", $file)); };
+        }
+        // include!("comment.rs");
+        const EXAMPLE: &str = "include!(path)";
+    "#;
+    let mut offenders = Vec::new();
+    collect_non_generated_includes(source.parse().unwrap(), &mut offenders);
+    assert!(offenders.is_empty(), "{offenders:?}");
+}
+
+#[test]
+fn include_gate_rejects_source_paths_even_next_to_a_generated_call() {
+    for source in [
+        r#"include!("part.rs"); include!(concat!(env!("OUT_DIR"), "/generated.rs"));"#,
+        r#"include!(/* OUT_DIR */ "part.rs");"#,
+        r#"mod m { include! { "OUT_DIR/part.rs" } }"#,
+        r#"const VALUE: u8 = include!(concat!(env!("CARGO_MANIFEST_DIR"), "/part.rs"));"#,
+        r#"macro_rules! body { () => { include!(
+            "part.rs"
+        ); }; }"#,
+    ] {
+        let mut offenders = Vec::new();
+        collect_non_generated_includes(source.parse().unwrap(), &mut offenders);
+        assert_eq!(offenders.len(), 1, "{source}");
+    }
+}
+
 #[test]
 fn test_production_sources_do_not_use_non_generated_includes() {
     let root = workspace_root();
@@ -96,11 +179,16 @@ fn test_production_sources_do_not_use_non_generated_includes() {
     let mut offenders = Vec::new();
     for path in sources {
         let source = fs::read_to_string(&path).expect("read production Rust source");
-        for (line_index, line) in source.lines().enumerate() {
-            let trimmed = line.trim_start();
-            if trimmed.starts_with("include!(") && !trimmed.contains("OUT_DIR") {
-                offenders.push(format!("{}:{}", path.display(), line_index + 1));
-            }
+        if !source.contains("include") {
+            continue;
+        }
+        let tokens = source
+            .parse()
+            .unwrap_or_else(|error| panic!("tokenize {}: {error}", path.display()));
+        let mut includes = Vec::new();
+        collect_non_generated_includes(tokens, &mut includes);
+        for call in includes {
+            offenders.push(format!("{}: {call}", path.display()));
         }
     }
     assert!(

@@ -11,8 +11,29 @@ package Airframe "Nominal mass, propulsion and dimensions in body FLU relative t
   constant Real bladeRadius = 0.146385;
   constant Real skidHalfLength = 0.125;
   constant Real skidOffset = 0.1323;
+  constant Real skidReference[2] = {0.008,1} "Stiff skid feet on a solid surface";
+  constant Real skidImpedance[5] = {0.98,0.99,0.000002,0.5,2};
   constant Real skidRadius = 0.010;
   constant Real skidDrop = 0.2176 + skidRadius;
+  constant Integer probeCount=13 "Four feet, fuselage, four hubs and four outer blade tips";
+  constant Real radii[probeCount]=cat(1,fill(skidRadius,4),{.076},fill(.021,4),fill(.013,4));
+
+  function probes "Sphere centres in FLU for the shared surface contact system"
+    input Real hubs[4,3];
+    output Real centres[probeCount,3];
+  protected
+    Real radial[3];
+  algorithm
+    centres[1:4,:]:=Rumoca.RigidBody.Flight.Quadrotor.legOffsets(
+      skidHalfLength/2,skidOffset,skidRadius-skidDrop);
+    centres[5,:]:={0,0,.026};
+    centres[6:9,:]:=hubs;
+    for i in 1:4 loop
+      radial:={hubs[i,1],hubs[i,2],0};
+      centres[9+i,:]:=hubs[i,:]+(bladeRadius-radii[9+i])*radial/sqrt(radial*radial);
+    end for;
+  end probes;
+
   constant Integer partCount = 20;
 
   function contactParts "Convex contact envelopes for the airframe, skids and payload"

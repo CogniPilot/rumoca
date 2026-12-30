@@ -15,8 +15,24 @@ Runway lengths, widths, pavement, survey endpoints, threshold displacement, and 
 
 - The 33 airport building blocks are original modeling based on roof traces in July 22, 2025 USDA NAIP imagery, including the Amelia Earhart Terminal, the historic terminal, both groups of hangars, the tower, and the technology and service buildings. A 2025 Indiana stereo surface model supplies approximate heights where the roof measurements are consistent. Roof slopes, doors, glazing, trim, and the remaining heights are modeled approximations. The new terminal opened in August 2025. [USDA NAIP](https://naip-usdaonline.hub.arcgis.com/), [Indiana stereo surface model](https://di-ingov.img.arcgis.com/arcgis/rest/services/DynamicWebMercator/Indiana_2025_LeafOn_DSM/ImageServer), [Purdue terminal map](https://www.purdue.edu/airport/wp-content/uploads/2024/03/PurdueUniversityAirport-accessible-Map-031324.pdf), [opening date](https://www.purdue.edu/operations/blog/2026/09/24/purdue-university-airport-earns-regional-award-for-amelia-earhart-terminal/)
 - [Layout.mo](../Layout.mo) holds those building boxes in local east, north, up metres relative to the airport datum. Both the Blender exporter and the shared Modelica EarthWorld obstacles use the same rows. The collision footprint of a pitched roof is a conservative bounding box.
-- The shared [elevation grid](../TerrainData.mo) comes from the Indiana 2016–2020 bare-earth USGS 3DEP DEM. The 100 m near-airport grid joins the surrounding terrain at common vertices, with 400 m spacing along each axis outside the near-airport bounds. The scenery mesh and terrain field use the same triangle interpolation. Fine-scale pavement grade and drainage features are approximated at the local grid resolution. [Indiana 3DEP service](https://di-ingov.img.arcgis.com/arcgis/rest/services/DynamicWebMercator/Indiana_2016_2020_DEM/ImageServer)
+- The shared [elevation grid](../TerrainData.mo) comes from the Indiana 2016–2020 bare-earth USGS 3DEP DEM. The 100 m near-airport grid joins the surrounding terrain at common vertices, with 400 m spacing along each axis outside the near-airport bounds. The survey tables retain the original samples and obstacle elevations. [Terrain.mo](../Terrain.mo) fits a continuous surface through the four [published runway end elevations](https://www.airnav.com/airport/KLAF) and places obstacles on the resulting triangles. The standalone Blender exporter reads those same end elevations and applies the same grade and triangle interpolation. Fine-scale pavement grade and drainage features are approximated at the local grid resolution. [Indiana 3DEP service](https://di-ingov.img.arcgis.com/arcgis/rest/services/DynamicWebMercator/Indiana_2016_2020_DEM/ImageServer)
 - The regional scenery uses 42,500 building footprints and 5,972 mapped trees from the December 24, 2026 Geofabrik extract. Building tags and the 2025 Indiana surface model set approximate heights. The bake generates roofs and façades and places 71,089 additional crowns from measured vegetation. The viewer passes up to 16 nearby regional building boxes to the physics worker in addition to the 33 fixed airport boxes. Trees are visual. [OpenStreetMap copyright](https://www.openstreetmap.org/copyright), [Geofabrik Indiana](https://download.geofabrik.de/north-america/us/indiana.html), [USDA imagery service](https://apps.geo.fpac.usda.gov/geo-imagery/rest/services/naip/conus_naip/ImageServer)
+
+## Moving map
+
+The cockpit and overhead maps use the local 24 × 20 km survey for close views.
+Two broader [USDA NAIP mosaics](https://apps.geo.fpac.usda.gov/geo-imagery/rest/services/naip/conus_naip/ImageServer)
+cover 144 × 144 km and 640 × 640 km around KLAF. They use the service's
+natural-color overviews, which combine imagery from different years.
+Transparent areas over the Great Lakes show the chart water color.
+[GUI.Charts](../../../GUI.mo) declares the bounds in east and north metres.
+These images extend map coverage only. The terrain and building survey remain local.
+
+To refresh the wide images, run `python3 Source/snapshot.py --charts-only OUTPUT`
+from this directory with Pillow installed. Use an empty output directory, verify
+that the local chart and roads line up, then copy `lafayette.jpg` and
+`midwest.png` into `Visualization`. Keep the checked-in images for reproducible
+offline builds since the USDA updates these overviews.
 
 ## Source files and licenses
 
@@ -62,7 +78,9 @@ water or a low fuselage contact latches a ditch event. The viewer respawns
 after three seconds. Standalone FMU hosts must provide the four `overWater`
 inputs for water detection.
 
-Run `node packages/sim/check-f16-contact.mjs RUNTIME_DIRECTORY` on each built
+On a clean checkout, run `cargo run --locked -p rumoca-lab-codegen` at the
+repository root to build the viewer projections used for shoreline contact.
+Run `node packages/lab/check-f16-contact.mjs RUNTIME_DIRECTORY` on each built
 runtime to exercise coasting, full steering, braking, water contact and
 independent surface damage. `check-f16-flight.mjs` checks an engine-out glide
 and an idle glide. Neither test certifies real aircraft performance.

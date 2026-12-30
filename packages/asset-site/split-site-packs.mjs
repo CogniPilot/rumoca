@@ -16,11 +16,12 @@ async function move(path) {
   await rm(join(site, path), {recursive: true});
 }
 
-async function keep(path, filter) {
+async function keep(path, filter, dropEmpty = false) {
   const local = join(site, path);
   const original = JSON.parse(await readFile(local, 'utf8'));
   const retained = original.filter(filter);
   if (retained.length === original.length) return;
+  if (!retained.length && dropEmpty) return move(path);
   await mkdir(resolve(packs, path, '..'), {recursive: true});
   await cp(local, join(packs, path), {errorOnExist: true, force: false});
   await writeFile(local, JSON.stringify(retained));
@@ -42,10 +43,28 @@ await move('sim/runtime/indianapolis');
 await keep(catalog, isStandard);
 
 const reference = 'library/ref';
+const baseSource = path => path.startsWith('modelica/Rumoca/')
+  || (path.startsWith('modelica/packs/RumPakStd/') && !path.includes('/Worlds/Indianapolis/'));
 for (const name of await readdir(join(site, reference))) {
-  if (!/^[a-f0-9]{40}\.json$/.test(name)) continue;
-  await keep(join(reference, name), path => path.startsWith('modelica/Rumoca/')
-    || (path.startsWith('modelica/packs/RumPakStd/') && !path.includes('/Worlds/Indianapolis/')));
+  if (/^(?:local|[a-f0-9]{40})\.json$/.test(name)) {
+    await keep(join(reference,name), baseSource);
+  } else if (/^(?:local|[a-f0-9]{40})$/.test(name)) {
+    const directory = join(reference,name);
+    for (const path of await readdir(join(site,directory),{recursive:true})) {
+      if (path.endsWith('.mo') && !baseSource(path.split(sep).join('/'))) await move(join(directory,path));
+    }
+  }
+}
+
+// A release can build its catalog and its main reference from different revisions.
+for (const name of await readdir(join(site,'library'))) {
+  if (name !== 'documentation' && name !== 'main-reference') continue;
+  const directory = join('library',name);
+  for (const file of await readdir(join(site,directory))) {
+    if (file.endsWith('.json') && file !== 'catalog.json') {
+      await keep(join(directory,file),entry => baseSource(entry.path),true);
+    }
+  }
 }
 
 console.log('Staged optional packs for Cloudflare and kept only RumPakStd in the base site.');

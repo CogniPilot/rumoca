@@ -2,9 +2,49 @@
 
 use std::rc::Rc;
 
+use indexmap::IndexMap;
+
 use super::{MeSessionError, MeSimulationSession};
 use crate::fmi_me::{MeError, instance::MeKernelCell};
+use crate::runtime::solve_runtime::request_cache::RequestCache;
 use crate::solver::SimVariableMeta;
+
+/// Only record input positions. Values change even if the order stays fixed.
+#[derive(Default)]
+pub(super) struct SelectedInputs {
+    recorded: Vec<String>,
+    positions: RequestCache<Vec<(usize, usize)>>,
+}
+
+impl SelectedInputs {
+    fn overlay<N: AsRef<str>>(
+        &mut self,
+        names: &[N],
+        inputs: &IndexMap<String, f64>,
+        values: &mut [Option<f64>],
+    ) -> Result<(), MeError> {
+        if inputs.is_empty() {
+            return Ok(());
+        }
+        if !self.recorded.iter().eq(inputs.keys()) {
+            self.recorded = inputs.keys().cloned().collect();
+            self.positions = RequestCache::default();
+        }
+        let positions = self.positions.resolve(names, || {
+            Ok(names
+                .iter()
+                .enumerate()
+                .filter_map(|(pos, name)| {
+                    inputs.get_index_of(name.as_ref()).map(|index| (pos, index))
+                })
+                .collect())
+        })?;
+        for &(pos, index) in positions {
+            values[pos] = Some(inputs[index]);
+        }
+        Ok(())
+    }
+}
 
 #[derive(Default)]
 pub(super) struct TraceChannels {
@@ -91,11 +131,9 @@ impl MeSimulationSession<'_, '_> {
         // refuses a selected read exactly as it refuses `output_names`.
         drop(self.host.kernel.borrow()?);
         let mut values = self.observe_selected(names)?;
-        for (name, value) in names.iter().zip(&mut values) {
-            if let Some(input) = self.host.inputs.get(name.as_ref()) {
-                *value = Some(*input);
-            }
-        }
+        self.selected_inputs
+            .borrow_mut()
+            .overlay(names, &self.host.inputs, &mut values)?;
         Ok(values)
     }
 

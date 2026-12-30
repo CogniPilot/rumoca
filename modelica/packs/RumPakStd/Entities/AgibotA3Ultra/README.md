@@ -5,6 +5,15 @@ adds terrain contact and moving-link poses through the world interface. An
 external controller supplies the effort commands. In an ocean scene, place the
 system on a terrain surface such as a dock.
 
+## Walk in Lab
+
+The catalog opens `Walk` on both hosts. Move with W/S, steer with A/D and
+hold left Shift to walk faster. A gamepad uses the left stick and A. This
+kinematic session follows the terrain and slides along obstacles. Walking
+distance drives joint animation and footstep sounds. The pack build extracts
+the 16 highest-detail links of `A3Training.glb` into `A3Walking.glb`.
+The full effort-controlled P1 model remains available for dynamics studies.
+
 ## Prepare the local model
 
 Use the official A3 Ultra P1.0 description from commit
@@ -20,7 +29,7 @@ cargo run --locked --manifest-path crates/rumoca-import-mjcf/Cargo.toml -- \
   --profile modelica/packs/RumPakStd/Entities/AgibotA3Ultra/mjcf.json \
   --visual-manifest /path/to/visuals.json
 
-node modelica/packs/assemble-library.mjs /tmp/rumoca-library --builtin
+node infra/modelica_models/assemble-library.mjs /tmp/rumoca-library --builtin
 rumoca compile /path/to/AgibotA3UltraP1.mo \
   --model AgibotA3UltraP1.Plant \
   --source-root /tmp/rumoca-library --source-root /path/to/ModelicaStandardLibrary \
@@ -53,14 +62,14 @@ contact set.
 The imported geometry can drive `PosePreview` for a kinematic inspection of
 the meshes. The `Dock` system adds floating-base dynamics and sole contact.
 Export `linkPose` to CSV with `rumoca sim`, then run
-`node packages/sim/export-multibody-trace.mjs VISUALS CSV PREVIEW_DATA LABEL`.
+`node packages/lab/export-multibody-trace.mjs VISUALS CSV PREVIEW_DATA LABEL`.
 The scene manifest binds each mesh to a Modelica link row. The trace uses the
 same ENU positions and scalar-first quaternions as `RenderedPort`. Both files
 are renderer-independent. The browser's Three.js adapter uses the same rig
 construction for AgiBot and MicroDuck.
 
 With the pinned Ocean inputs on disk, run
-`node packages/sim/serve-ocean-preview.mjs SIM_INPUTS PREVIEW_DATA` and open
+`node packages/lab/serve-ocean-preview.mjs SIM_INPUTS PREVIEW_DATA` and open
 the URL printed by the server. Place the vendor checkout at `PREVIEW_DATA/vendor`.
 Add `agibotWristCameras=1` to the URL to show the vendor's optional hand-camera meshes.
 
@@ -125,17 +134,21 @@ through the plant's unilateral solver. The same collider table supplies the
 collision-shape overlay.
 [089 training URDF](https://github.com/AgibotTech/sonic_for_a3/blob/0311d712e3d6febbafd58dcb8b09417e4b2a3bb1/gear_sonic/data/assets/robot_description/urdf/a3/a3_089_rigid_foot.urdf)
 
-With the pinned URDF, collision meshes, and deployment pair manifest on disk,
-generate the body-local collider table and the matching Modelica record.
+For training, supply the prepared `Sonic089CollisionGeometry.mo` record
+from the 089 benchmark assets alongside `AgibotA3UltraP1.mo`. The record
+binds `rig.selfColliders` in the coupled-contact plant. Preserve collider
+order when supplying terrain samples for the world-space probe centers.
+
+The collider importer and the training assets are external. To verify both
+records against the [pinned inputs](../../../../../examples/benchmarks/agibot_speed/SHA256SUMS),
+run from the repository root with `AGIBOT_BENCHMARK_ASSETS` set to the
+prepared asset directory.
 
 ```sh
-node packages/sim/import-sonic-collision-geometry.mjs URDF SCENE_JSON PAIRS_JSON COLLIDERS_JSON Sonic089CollisionGeometry.mo
+grep -E '  (AgibotA3UltraP1|Sonic089CollisionGeometry)\.mo$' examples/benchmarks/agibot_speed/SHA256SUMS |
+  (cd "$AGIBOT_BENCHMARK_ASSETS" && sha256sum --check -)
 ```
 
-`COLLIDERS_JSON.shapes` can populate `scene.physics.colliders` for terrain
-contact and inspection. Preserve its order when supplying terrain samples for
-the corresponding world-space probe centers.
-The Modelica record can bind `rig.selfColliders` in a coupled-contact plant.
 Use the released closed-loop MuJoCo simulation as a policy-transfer reference.
 [089 MuJoCo model](https://github.com/AgibotTech/sonic_for_a3/blob/0311d712e3d6febbafd58dcb8b09417e4b2a3bb1/gear_sonic/data/assets/robot_description/mjcf/a3_089_rigid_foot_loop.xml)
 

@@ -1,0 +1,27 @@
+{%- set algebraic = solve_blocks.continuous.algebraic_assignments %}
+{%- if not algebraic %}
+{{ fail("A callable material requires checked algebraic assignments") }}
+{%- endif %}
+{
+  "bindings": {
+{%- for name, slot in solve.layout.bindings | dictsort %}
+{%- if slot.P is defined %}
+    "{{ name | sanitize }}": "p{{ slot.P.index }}",
+{%- elif slot.Y is defined %}
+    "{{ name | sanitize }}": "y{{ slot.Y.index }}",
+{%- endif %}
+{%- endfor %}
+    "$time": "time"
+  },
+  "steps": [
+{%- set cfg = {"time": "time", "y": "y{}", "p": "p{}"} %}
+{%- for program in algebraic.scalar_plan.programs %}
+{%- set ops = algebraic.fallback_programs[loop.index0] %}
+    {
+{%- for target in program.output_indices %}
+      "y{{ target }}": "{{ render_solve_row_output_wgsl(ops, loop.index0, cfg) }}"{% if not loop.last %},{% endif %}
+{%- endfor %}
+    }{% if not loop.last %},{% endif %}
+{%- endfor %}
+  ]
+}

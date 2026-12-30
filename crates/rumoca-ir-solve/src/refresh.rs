@@ -1901,9 +1901,17 @@ impl RefreshPlan {
         let rows = self.static_causal_rows();
         let mut reading = std::collections::BTreeSet::new();
         let mut dependencies = Vec::new();
+        // This analysis reads the complete program, including guards, for
+        // every output it owns. Walk a multi-output source only once.
+        let mut targets_by_source = BTreeMap::<_, Vec<_>>::new();
         for row in rows.iter() {
-            let target = row.target_index();
-            let analysed = scalar_source_program(source, row.source())
+            targets_by_source
+                .entry(row.source())
+                .or_default()
+                .push(row.target_index());
+        }
+        for (program, targets) in targets_by_source {
+            let analysed = scalar_source_program(source, program)
                 .ok()
                 .flatten()
                 .and_then(|(operations, _)| {
@@ -1914,23 +1922,18 @@ impl RefreshPlan {
                         .ok()
                         .map(|solver_reads| (reads_input, solver_reads))
                 });
-            let Some((reads_input, solver_reads)) = analysed else {
-                reading.insert(target);
-                continue;
-            };
-            if reads_input {
-                reading.insert(target);
+            if let Some((false, solver_reads)) = analysed {
+                dependencies.push((targets, solver_reads));
+            } else {
+                reading.extend(targets);
             }
-            dependencies.push((target, solver_reads));
         }
         loop {
             let newly = dependencies
                 .iter()
-                .filter(|(target, solver_reads)| {
-                    !reading.contains(target)
-                        && solver_reads.iter().any(|read| reading.contains(read))
-                })
-                .map(|(target, _)| *target)
+                .filter(|(_, solver_reads)| solver_reads.iter().any(|read| reading.contains(read)))
+                .flat_map(|(targets, _)| targets.iter().copied())
+                .filter(|target| !reading.contains(target))
                 .collect::<Vec<_>>();
             if newly.is_empty() {
                 break;

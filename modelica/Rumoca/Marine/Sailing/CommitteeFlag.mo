@@ -4,7 +4,6 @@ model CommitteeFlag "Mast-mounted cloth in east, north and up axes relative to t
   input Real wind[2],deck[12];
   constant Integer cols=9,rows=7,n=cols*rows;
   constant Real step=.01;
-  discrete Real state[n,6](each start=0,each fixed=true);
   output Real vertex[n,3]=state[:,1:3];
   function advanceCommitteeFlag
     input Real prior[n,6],mast[3],base[3],air[2],t;
@@ -82,6 +81,7 @@ model CommitteeFlag "Mast-mounted cloth in east, north and up axes relative to t
     nextState:=cat(2,p,v);
   end advanceCommitteeFlag;
 protected
+  discrete Real state[n,6](each start=0,each fixed=true);
   Real rotation[3,3],mastVelocity[3];
 equation
   rendered.nLinks=0;

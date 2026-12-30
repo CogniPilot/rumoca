@@ -4,7 +4,8 @@
 //! Wall time includes the synchronization required to consume each completed result.
 
 use super::{
-    Result, cases, probe,
+    Result, cases,
+    map::{cpu_map, inputs},
     topology::{self, Cpu},
     walk,
 };
@@ -14,25 +15,6 @@ use std::{
     io::{BufWriter, Write},
     time::Instant,
 };
-
-pub(crate) const SCALE: f64 = 0.9999;
-pub(crate) const OFFSET: f64 = 0.0002;
-
-pub(crate) fn inputs(n: usize) -> Vec<f64> {
-    (0..n).map(|i| (i * 31 % 8191) as f64 / 8192.).collect()
-}
-
-#[inline(never)]
-pub(crate) fn cpu_map(input: &[f64], out: &mut [f64], depth: usize) -> Result<()> {
-    if input.len() != out.len() {
-        return Err("map size changed".into());
-    }
-    for (&x, y) in input.iter().zip(out.iter_mut()) {
-        (*y,) = probe::apply(x, SCALE, OFFSET, depth as f64)
-            .map_err(|_| "Modelica map evaluation failed")?;
-    }
-    Ok(())
-}
 
 fn maps(cpu: &Cpu, rounds: u32, log: &mut impl Write) -> Result<()> {
     let id = cpu.id;

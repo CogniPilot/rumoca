@@ -1,0 +1,33 @@
+// Generated from Rumoca.GUI.ModelBrowser by Rumoca.
+export const browserWidgets = Object.freeze({
+{%- for name, var in flat.variables | items if name[-3:] == ".id" %}
+{%- set prefix = name[:-2] %}
+  {{ var.binding.Literal.value.String }}: {
+    row: {{ flat.variables[prefix ~ "row"].binding.Literal.value.Integer }},
+    {%- for field in ["id", "section", "label", "role", "activeLabel", "href", "choiceSource", "initialValue", "requiresService", "preference", "edge"] if (prefix ~ field) in flat.variables %}
+    {%- set value = flat.variables[prefix ~ field].binding.Literal.value.String %}
+    {%- if value %}
+    {{ field }}: {{ value | tojson }},
+    {%- endif %}
+    {%- endfor %}
+  },
+{%- endfor %}
+});
+
+export const browserChoices = Object.freeze([
+{%- for name, var in flat.variables | items if name[-6:] == ".owner" %}
+{%- set prefix = name[:-5] %}
+  {owner: {{ var.binding.Literal.value.String | tojson }}, value: {{ flat.variables[prefix ~ "value"].binding.Literal.value.String | tojson }}, label: {{ flat.variables[prefix ~ "label"].binding.Literal.value.String | tojson }}},
+{%- endfor %}
+]);
+
+export const themes = Object.freeze([
+{%- for name, var in flat.variables | items if name[-7:] == ".canvas" %}
+{%- set prefix = name[:-6] %}
+  {
+    {%- for field in ["value","label","canvas", "panel", "field", "line", "text", "muted", "accent", "onAccent", "highlight"] %}
+    {{ field }}: {{ flat.variables[prefix ~ field].binding.Literal.value.String | tojson }},
+    {%- endfor %}
+  },
+{%- endfor %}
+]);

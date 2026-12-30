@@ -1,0 +1,48 @@
+name: Install headless Blender
+description: Pin the glTF exporter used by the Standard Pack scenes on Linux x64
+
+runs:
+  using: composite
+  steps:
+    - uses: ./.github/actions/apt-install
+      with:
+        packages: libx11-6 libxrender1 libxfixes3 libxi6 libxkbcommon0 libsm6 libice6 libxext6 libgl1 python3-pil ffmpeg
+    - uses: actions/cache@v5
+      with:
+        path: ${{ runner.temp }}/blender-5.1.1-linux-x64.tar.xz
+        key: blender-5.1.1-linux-x64-6f9fff89fef154ef
+    - uses: actions/cache@v5
+      with:
+        path: |
+          target/lab-recordings/field
+          target/lab-recordings/voice
+        key: lab-audio-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packages/lab/authoring/speech/prepare.mjs', 'packages/lab/authoring/speech/package-lock.json') }}-${{ hashFiles('modelica/packs/RumPakStd/Entities/F16/PilotDialog.mo') }}
+        restore-keys: |
+          lab-audio-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packages/lab/authoring/speech/prepare.mjs', 'packages/lab/authoring/speech/package-lock.json') }}-
+    - name: Verify and extract Blender
+      shell: bash
+      run: |
+        set -euo pipefail
+        cd "$RUNNER_TEMP"
+        package=blender-5.1.1-linux-x64
+        archive="$package.tar.xz"
+        if [[ ! -f "$archive" ]]; then
+          curl --fail --location --retry 3 --connect-timeout 20 --max-time 600 \
+            "https://download.blender.org/release/Blender5.1/$archive" --output "$archive"
+        fi
+        # https://download.blender.org/release/Blender5.1/blender-5.1.1.sha256
+        echo "6f9fff89fef154ef7974d1a1c4b916ab4bc1f5618bcb48d5befee1bd0a7c7f2a  $archive" | sha256sum --check -
+        tar -xJf "$archive"
+        "$PWD/$package/blender" --version
+        /usr/bin/python3 -c 'from PIL import Image'
+        # Only Blender needs the interpreter with the system Pillow package.
+        mkdir -p blender-tools/python
+        ln -sf /usr/bin/python3 blender-tools/python/python3
+        cat > blender-tools/blender <<'EOF'
+        #!/bin/bash
+        here="$(dirname "$0")"
+        export PATH="$here/python:$PATH"
+        exec "$here/../blender-5.1.1-linux-x64/blender" "$@"
+        EOF
+        chmod +x blender-tools/blender
+        echo "$PWD/blender-tools" >> "$GITHUB_PATH"

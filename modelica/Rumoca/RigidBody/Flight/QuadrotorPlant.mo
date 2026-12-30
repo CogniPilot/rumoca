@@ -50,6 +50,9 @@ model QuadrotorPlant
   parameter Real mag_world_enu[3] = {0.0, 0.21, -0.45}
     "Magnetic field in world ENU axes [Gauss]";
 
+  parameter Boolean standalonePlane=true "Flat test fixture for a plant outside a world";
+  Real contactWrenchBody[6]=zeros(6) "Body torque and force supplied by the world contact system";
+  output Real freeAcceleration[6] "Body rates before contact, angular followed by translational";
   // Ground contact (spring-damper)
   parameter Real ground_k = defaults.stiffness "Ground stiffness per contact point [N/m]";
   parameter Real ground_c = defaults.normalDamping "Ground normal damping per contact point [N*s/m]";
@@ -143,9 +146,9 @@ equation
   for i in 1:4 loop
     leg_v_b[:, i] = v_b + cross(omega, leg_r_b[:, i]);
     leg_h_w[i] = p[3] + R[3, :] * leg_r_b[:, i];
-    leg_f_w[:, i] = noEvent(Quadrotor.footForce(
+    leg_f_w[:, i] = if standalonePlane then noEvent(Quadrotor.footForce(
       contactElevation - leg_h_w[i], R * leg_v_b[:, i],
-      ground_k, ground_c, ground_tangent_c));
+      ground_k, ground_c, ground_tangent_c)) else zeros(3);
     leg_m_b[:, i] = cross(leg_r_b[:, i], leg_f_b[:, i]);
   end for;
 
@@ -154,8 +157,12 @@ equation
   F_ground_b = leg_f_b * {1, 1, 1, 1};
   M_ground_b = leg_m_b * {1, 1, 1, 1};
 
-  M_b = M_rotor + M_rate + M_ground_b + transpose(R)*contactMomentWorld;
-  F_b = F_ground_b + exposedFraction*drag_b + transpose(R)*fluidForceWorld + {0, 0, T};
+  freeAcceleration[1:3]=((M_rotor+M_rate)-cross(omega,{vehicle_ixx,vehicle_iyy,vehicle_izz}.*omega))
+    ./{vehicle_ixx,vehicle_iyy,vehicle_izz};
+  freeAcceleration[4:6]=(exposedFraction*drag_b+{0,0,T}+transpose(R)*fluidForceWorld)/vehicle_mass
+    -gravity*R[3,:]-cross(omega,v_b);
+  M_b = M_rotor + M_rate + M_ground_b + transpose(R)*contactMomentWorld + contactWrenchBody[1:3];
+  F_b = F_ground_b + exposedFraction*drag_b + transpose(R)*fluidForceWorld + {0, 0, T} + contactWrenchBody[4:6];
 
   accel = a_b;
   gyro = omega;

@@ -1,0 +1,109 @@
+{% set wide = native_double|default(false) %}
+{% if not wide %}
+{%- from "wgsl-typed-functions.jinja" import functions %}
+{%- set entries = typed_pure_calls.owners|rejectattr("symbol")|list %}
+{%- if entries|length != 1 or entries[0].inputs|length != 4 or entries[0].outputs|length != 1 %}
+{{ fail("Compute.Identification.Probe requires one scalar chain") }}
+{%- endif %}
+{%- set workspace = solve_blocks.lanes.workspace %}
+// Rumoca.Compute.Identification.Probe owns the dependent arithmetic.
+var<private> rmc_work: array<u32, {{ workspace.cells }}>;
+{{ functions(typed_pure_calls, "probe_", workspace.cell_bytes, solve_blocks.lanes.functions.site_ids) }}
+
+{% endif %}
+alias Scalar = {% if wide %}f64{% else %}f32{% endif %};
+struct Layout {
+    groups: u32, points: u32, lanes: u32, stride: u32,
+    scale: Scalar, offset: Scalar, iterations: Scalar, pad: Scalar,
+}
+override threads: u32 = 64u;
+@group(0) @binding(0) var<uniform> shape: Layout;
+@group(0) @binding(1) var<storage, read> samples: array<Scalar>;
+@group(0) @binding(2) var<storage, read_write> results: array<Scalar>;
+
+{% if wide %}
+// Native drivers accept f64 storage. Restrict this entry to a single
+// dependent update, verified against the Modelica chain before timing.
+@compute @workgroup_size(threads)
+fn identify(@builtin(global_invocation_id) id: vec3u) {
+    if id.x < shape.groups * shape.points {
+        results[id.x] = samples[id.x] * shape.scale + shape.offset;
+    }
+}
+{% else %}
+@compute @workgroup_size(threads)
+fn identify(@builtin(workgroup_id) block: vec3u,
+            @builtin(local_invocation_index) local_id: u32) {
+    let team = block.x * (threads / shape.lanes) + local_id / shape.lanes;
+    if team >= shape.groups { return; }
+    let total = shape.groups * shape.points;
+    for (var item = local_id % shape.lanes; item < shape.points; item += shape.lanes) {
+        let i = team * shape.points + item;
+        let x = samples[(i * shape.stride) % total];
+        var value: f32;
+        let status = probe_{{ entries[0].id }}(0u, x, shape.scale, shape.offset, shape.iterations, &value);
+        // Every reference value is nonnegative. A fault fails validation on
+        // backends which disallow non-finite WGSL constants.
+        results[i] = select(-1.0, value, status == 0);
+    }
+}
+
+// Paired floating-point sums. Both read one input per invocation and emit one
+// sum per block. Non-dyadic terms expose rounding differences between orders.
+fn term(i: u32) -> f32 {
+    let x = samples[i];
+    return x / (1.0 + x);
+}
+
+var<workgroup> partials: array<f32, 256>;
+@compute @workgroup_size(threads)
+fn sum_fixed(@builtin(workgroup_id) block: vec3u, @builtin(local_invocation_index) i: u32) {
+    partials[i] = term(block.x * shape.points + i);
+    workgroupBarrier();
+    for (var step = threads / 2u; step > 0u; step /= 2u) {
+        if i < step { partials[i] += partials[i + step]; }
+        workgroupBarrier();
+    }
+    if i == 0u { results[block.x] = partials[0]; }
+}
+
+var<workgroup> sum_bits: atomic<u32>;
+@compute @workgroup_size(threads)
+fn sum_atomic(@builtin(workgroup_id) block: vec3u, @builtin(local_invocation_index) i: u32) {
+    let value = term(block.x * shape.points + i);
+    if i == 0u { atomicStore(&sum_bits, 0u); }
+    workgroupBarrier();
+    var current = atomicLoad(&sum_bits);
+    loop {
+        let next = bitcast<u32>(bitcast<f32>(current) + value);
+        let update = atomicCompareExchangeWeak(&sum_bits, current, next);
+        if update.exchanged { break; }
+        current = update.old_value;
+    }
+    workgroupBarrier();
+    if i == 0u { results[block.x] = bitcast<f32>(atomicLoad(&sum_bits)); }
+}
+
+{% endif %}
+{# One shader entry per intrinsic. Runtime uniforms prevent folding constant
+   coefficients into the instructions under measurement. #}
+{% for op, expression in [
+    ("stream", "x"), ("min", "min(x, 0.5)"), ("max", "max(x, 0.5)"),
+    ("abs", "abs(x)"), ("compare", "select(Scalar(0), Scalar(1), x < 0.5)"),
+    ("select", "select(shape.offset, shape.scale, x < 0.5)"),
+    ("not", "select(Scalar(0), Scalar(1), x == 0.0)"),
+    ("guarded_integer_equal", "select(shape.offset, select(Scalar(0), Scalar(1), i32(x * 5.0) == 1), x < 0.5)"),
+    ("add", "x + shape.offset"), ("multiply", "x * shape.scale"),
+    ("divide", "x / shape.scale"), ("sqrt", "sqrt(x)"),
+    ("sin", "sin(x)"), ("exp", "exp(x)"), ("fma", "fma(x, shape.scale, shape.offset)")
+] %}
+{% if not wide or (op != "sin" and op != "exp" and op != "stream") %}
+@compute @workgroup_size(threads)
+fn point_{{ op }}(@builtin(global_invocation_id) id: vec3u) {
+    if id.x < shape.groups * shape.points {
+        let x = samples[id.x];
+        results[id.x] = {{ expression }};
+    }
+}
+{% endif %}
+{% endfor %}

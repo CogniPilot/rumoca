@@ -1,4 +1,5 @@
 //! Relocation refuses missing/duplicate imports before mutating linked ownership.
+mod literal_tables;
 use super::*;
 use crate::typed_call::TypedCallFaultKind;
 use rumoca_core::{SourceId, Span};

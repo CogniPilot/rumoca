@@ -10,4 +10,5 @@ geodeticToLocalEnu
 localEnuToGeodetic
 projectRouteToLocalEnu
 routeLocalEnuToGeodetic
+LocalMap
 WMM2025

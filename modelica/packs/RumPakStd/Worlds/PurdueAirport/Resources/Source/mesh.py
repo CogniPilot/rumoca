@@ -1,13 +1,13 @@
 """Small glTF-bake mesh batches in airport-local east, north and up metres."""
 from bisect import bisect_right
 from itertools import product
-from math import cos, sin
+from math import cos, hypot, sin, sqrt
 from pathlib import Path
 import re
 
 import bpy
 
-from local_grid import region_axis
+from local_grid import DATUM, FEET, SPACING, region_axis
 
 WORLD = Path(__file__).resolve().parents[2]
 
@@ -29,7 +29,13 @@ def material(name, color, roughness=0.78, photo=None):
     if photo is not None:
         texture = nodes.new("ShaderNodeTexImage")
         texture.image = bpy.data.images.load(str(photo))
-        finish.node_tree.links.new(texture.outputs["Color"], shader.inputs["Base Color"])
+        tint = nodes.new("ShaderNodeMix")
+        tint.data_type = "RGBA"
+        tint.blend_type = "MULTIPLY"
+        tint.inputs[0].default_value = 1
+        tint.inputs[7].default_value = finish.diffuse_color
+        finish.node_tree.links.new(texture.outputs["Color"], tint.inputs[6])
+        finish.node_tree.links.new(tint.outputs[2], shader.inputs["Base Color"])
     return finish
 
 
@@ -91,13 +97,56 @@ def cell_fraction(axis, index, value):
     return max(0, min(1, (value - axis[index]) / (axis[index + 1] - axis[index])))
 
 
+def grade_runways(grid, eastings, northings):
+    """Apply Terrain.gradeRunways to the survey for standalone Blender exports."""
+    first, second = runways = matrix("Layout", "runways")
+    (end10, end28), (end05, end23) = matrix("Terrain", "runwayEnds")
+    length = first[3]
+    base = end10 * FEET - DATUM
+    slope = (end28 - end10) * FEET / length
+
+    def station(x, y, axis):
+        e, n, angle, _, _ = axis
+        along = (x-e)*cos(angle) + (y-n)*sin(angle)
+        across = (y-n)*cos(angle) - (x-e)*sin(angle)
+        return along, across
+
+    # A linear grade on 10/28 and a quadratic across it let both runway
+    # centrelines pass through the same point with no step at the intersection.
+    def cross_slope(distance, elevation):
+        a, b, angle, _, _ = second
+        u, v = station(a+distance*cos(angle), b+distance*sin(angle), first)
+        return v, (elevation*FEET - DATUM - base - slope*u) / v
+
+    v0, g0 = cross_slope(0, end05)
+    v1, g1 = cross_slope(second[3], end23)
+    curvature = (g1-g0)/(v1-v0)
+    for y, row in zip(northings, grid, strict=True):
+        for i, x in enumerate(eastings):
+            gap = float("inf")
+            for axis in runways:
+                u, v = station(x, y, axis)
+                gap = min(gap, hypot(max(-u, u-axis[3], 0), max(abs(v)-axis[4]/2, 0)))
+            # Include every vertex of every intersected ground triangle, then
+            # blend into the sampled terrain over the next grid interval.
+            t = min(1, max(0, gap / SPACING - sqrt(2)))
+            u, v = station(x, y, first)
+            paved = base + slope*u + v*(g0 + curvature*(v-v0))
+            row[i] = round(paved + (row[i]-paved)*t*t*(3-2*t), 2)
+
+
 class Ground:
     def __init__(self):
-        self.grid = matrix("TerrainData", "height")
+        self.grid = [list(row) for row in matrix("TerrainData", "height")]
         self.eastings, self.northings = region_axis(0), region_axis(1)
         self.columns, self.rows = len(self.eastings), len(self.northings)
         if len(self.grid) != self.rows or any(len(row) != self.columns for row in self.grid):
             raise ValueError("The Modelica terrain grid does not match the scenery coordinates")
+        grade_runways(self.grid, self.eastings, self.northings)
+
+    def buildings(self):
+        for x, y, _, a, b, c, yaw in matrix("Layout", "buildings"):
+            yield x, y, round(self.level(x, y) + c, 5), a, b, c, yaw
 
     def cell(self, east, north):
         return cell_index(self.eastings, east), cell_index(self.northings, north)

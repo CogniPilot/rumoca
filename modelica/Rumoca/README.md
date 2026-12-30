@@ -40,6 +40,7 @@ end Example;
 | `Actuators` | Motor, drive, and transmission models |
 | `Astronomy` | Ephemerides, celestial reference frames and observer coordinates |
 | `Atmosphere` | Atmospheric composition and optical transport |
+| `Audio` | Sound driven by committed simulation observations |
 | `Avionics` | Pure-Modelica sensor and navigation contracts |
 | `Benchmarks` | Reference implementations for performance benchmarks |
 | `CFD` | Computational fluid dynamics for volume meshes and lifting surfaces |

@@ -5,16 +5,97 @@ name = "rumoca-lab"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.98"
-license = "Apache-2.0"
 publish = false
-description = "Modelica editor and simulation workbench using Rumoca View"
+license = "Apache-2.0"
+description = "Rumoca Lab player and shared Modelica interfaces for native and web hosts"
+default-run = "rumoca-lab"
+
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[[bin]]
+name = "rumoca-lab"
+path = "src/main.rs"
+required-features = ["hardware"]
+
+[[example]]
+name = "compute_ablation"
+path = "../../examples/benchmarks/compute_identification/ablation/main.rs"
+required-features = ["hardware"]
+
+# rust-ode also emits an optional parallel path for the shared wake models.
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("rayon"))'] }
 
 [features]
+scene = ["dep:glam", "dep:serde_json", "serde_json/float_roundtrip", "dep:js-sys", "dep:wasm-bindgen", "dep:serde-wasm-bindgen"]
+audio = [
+    "rumoca-lab-codegen/recordings",
+    "dep:cpal", "dep:ogg", "dep:opus", "dep:hound",
+    "dep:rtrb", "dep:serde_json",
+]
+chart-tools = ["dep:gltf"]
+glb-benchmark = ["scene", "chart-tools"]
 default = ["gpu"]
-gpu = ["rumoca-view/gpu"]
+display-store = ["dep:dirs", "dep:toml", "dep:web-sys", "dep:tempfile"]
+solve-graph = ["dep:rumoca-ir-solve", "dep:serde_json", "serde_json/float_roundtrip"]
+hardware = ["dep:clap", "solve-graph"]
+window = [
+    "display-store", "hardware", "dep:rumoca-core",
+    "dep:egui", "dep:egui-winit", "dep:hdrshot-egui-backend", "dep:winit",
+    "dep:softbuffer", "dep:bytemuck", "dep:image", "dep:pollster",
+    "image/jpeg", "dep:wasm-bindgen", "dep:wasm-bindgen-futures",
+    "dep:js-sys", "dep:serde-wasm-bindgen", "dep:web-time",
+]
+gpu = ["window", "dep:egui-wgpu"]
+local = ["dep:rumoca-sim", "dep:getrandom", "dep:serde_json", "dep:sha2"]
+browser = ["local", "solve-graph", "dep:js-sys", "rumoca-sim/precompiled-runtime", "dep:wasm-bindgen", "dep:serde-wasm-bindgen"]
+
+[build-dependencies]
+rumoca-lab-codegen = { path = "../rumoca-lab-codegen", default-features = false }
 
 [dependencies]
-rumoca-view = { path = "../rumoca-view", default-features = false, features = ["window"] }
+rumoca-core = { path = "../rumoca-core", optional = true }
+rumoca-ir-solve = { path = "../rumoca-ir-solve", optional = true }
+rumoca-pass-schedule = { path = "../rumoca-pass-schedule" }
+serde_json = { version = "1", optional = true }
+web-time = { version = "1", optional = true }
+gltf = { version = "1.4", default-features = false, features = ["utils", "names", "extras", "extensions", "KHR_texture_transform", "allow_empty_texture"], optional = true }
+glam = { version = "0.33", optional = true }
+serde = { version = "1", features = ["derive"] }
+toml = { version = "0.8", optional = true }
+rumoca-sim = { path = "../rumoca-sim", optional = true, default-features = false, features = ["session-image"] }
+egui = { version = "0.38.1", default-features = false, features = ["serde"], optional = true }
+egui-winit = { version = "0.38.1", default-features = false, features = ["wayland", "x11"], optional = true }
+egui-wgpu = { version = "0.38.1", features = ["winit", "x11", "wayland"], optional = true }
+hdrshot-egui-backend = { version = "0.3", optional = true }
+winit = { version = "0.30", optional = true }
+softbuffer = { version = "0.4", optional = true }
+bytemuck = { version = "1", optional = true }
+image = { version = "0.25", default-features = false, features = ["png"], optional = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+cpal = { version = "0.17.3", optional = true }
+rtrb = { version = "0.4.1", optional = true }
+ogg = { version = "0.9.2", optional = true }
+opus = { version = "0.4", optional = true }
+hound = { version = "3.5", optional = true }
+sha2 = { version = "0.10", optional = true }
+tempfile = { version = "3", optional = true }
+dirs = { version = "6", optional = true }
+pollster = { version = "0.4", optional = true }
+clap = { version = "4.6", features = ["derive"], optional = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys = { version = "0.3", optional = true }
+serde-wasm-bindgen = { version = "0.6", optional = true }
+wasm-bindgen = { version = "=0.2.126", optional = true }
+getrandom = { version = "0.3", optional = true, features = ["wasm_js"] }
+wasm-bindgen-futures = { version = "0.4", optional = true }
+web-sys = { version = "0.3", optional = true, features = ["console", "HtmlCanvasElement", "CanvasRenderingContext2d", "ImageData", "Window", "Document", "Storage", "Location", "UrlSearchParams", "Response", "Worker", "WorkerOptions", "WorkerType", "MessageEvent", "ErrorEvent"] }
+
+[dev-dependencies]
+serde_json = "1"
 
 [profile.dev]
 debug = 0

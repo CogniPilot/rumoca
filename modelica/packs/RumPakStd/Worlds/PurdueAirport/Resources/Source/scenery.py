@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 
 from local_grid import AIRFIELD, BOUNDS, REGION
-from mesh import MeshBatch, WORLD, cuboid, frame, material, matrix
+from mesh import MeshBatch, WORLD, cuboid, frame, material
 
 SOURCE = Path(__file__).resolve().parent
 
@@ -18,12 +18,14 @@ def contains_cell(bounds, corners):
 
 
 def make_ground(ground, snapshots):
+    # Keep the photographed ground albedo consistent across all three resolutions.
+    albedo = (0.62, 0.73, 0.63)
     context = MeshBatch("USDA July 2025 approach terrain", material(
-        "NAIP natural color, approaches", (0.48, 0.51, 0.38), photo=snapshots / "approaches.jpg"), BOUNDS)
+        "NAIP natural color, approaches", albedo, photo=snapshots / "approaches.jpg"), BOUNDS)
     detailed = MeshBatch("USDA July 2025 airport terrain", material(
-        "NAIP natural color, airport", (0.48, 0.51, 0.38), photo=snapshots / "airfield.jpg"), AIRFIELD)
+        "NAIP natural color, airport", albedo, photo=snapshots / "airfield.jpg"), AIRFIELD)
     regional = MeshBatch("USDA 2025 Lafayette regional terrain", material(
-        "NAIP natural color, Lafayette region", (0.48, 0.51, 0.38), photo=snapshots / "region.jpg"), REGION)
+        "NAIP natural color, Lafayette region", albedo, photo=snapshots / "region.jpg"), REGION)
     for i in range(ground.columns - 1):
         for j in range(ground.rows - 1):
             points = ground.corners(i, j)
@@ -43,8 +45,11 @@ def make_ground(ground, snapshots):
 def extend_ground(ground):
     surrounding = MeshBatch("Terrain beyond the aerial survey",
                             material("Distant Indiana ground", (0.29, 0.33, 0.21)))
-    xs = [-24000, *ground.eastings, 24000]
-    ys = [-24000, *ground.northings, 24000]
+    # The far clip plane travels with the camera. Extend only the outer ring
+    # so high-speed flights can leave the survey without exposing its edges.
+    extent = 256_000
+    xs = [-extent, *ground.eastings, extent]
+    ys = [-extent, *ground.northings, extent]
     for i, (west, east) in enumerate(zip(xs, xs[1:])):
         for j, (south, north) in enumerate(zip(ys, ys[1:])):
             if i in (0, len(xs)-2) or j in (0, len(ys)-2):
@@ -127,12 +132,12 @@ class AirportBuildings:
         return [self.walls, self.brick, self.steel, self.red, self.flat, self.glass, self.door, self.trim]
 
 
-def make_buildings():
+def make_buildings(ground):
     owned = AirportBuildings()
     info = (WORLD / "Layout.mo").read_text()
     text = re.search(r'buildingDescription\[\d+\]=\{(.*?)\}', info, re.S)[1]
     types = [entry.split("|")[1] for entry in json.loads("[" + text + "]")]
-    for i, (row, subtype) in enumerate(zip(matrix("Layout", "buildings"), types, strict=True)):
+    for i, (row, subtype) in enumerate(zip(ground.buildings(), types, strict=True)):
         owned.shell(row, subtype, i)
     return owned.batches()
 

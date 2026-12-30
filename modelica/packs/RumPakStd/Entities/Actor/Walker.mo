@@ -1,6 +1,5 @@
 within RumPakStd.Entities.Actor;
 model Walker "Ground-following human driven by planar velocity"
-  Real walking(start=0,fixed=true);
   output Real jointAngles[14,2]=Momentum.jointAngles(2*Modelica.Constants.pi*distance/(.78*stature),walking,0,0);
   extends Rumoca.Simulation.Robotics.Body(rendered(final maxLinks=linkCount));
   extends Character;
@@ -13,13 +12,16 @@ model Walker "Ground-following human driven by planar velocity"
   input Boolean controlledFacing=false;
   input Real facing(unit="rad")=initialHeading;
   input Real velocityENU[2](each unit="m/s")=zeros(2);
-  input Real supportHeight(unit="m")=world.terrain({xy[1],xy[2],0},time,worldData)
+  input Real supportHeight(unit="m")=groundQuery.height[1]
     "Override with a floor or boardwalk height for an interior or elevated walkway";
   input Real spawnOffset[2](each unit="m")=zeros(2) "Placement offset held constant after spawning";
-  Real xy[2]=localXY+spawnOffset;
+  output Real xy[2]=localXY+spawnOffset;
+protected
+  Real walking(start=0,fixed=true);
+  Rumoca.Simulation.Systems.Collision.TerrainQuery groundQuery(
+    final nSites=1,sites=[xy[1],xy[2],0]);
   discrete Real localXY[2](start=startXY,each fixed=true),heading(start=initialHeading,fixed=true);
   discrete Real distance(unit="m",start=0,fixed=true),stepLength(start=0,fixed=true);
-protected
   Real solids[nObstacles+nBodies+1,7];
 equation
   der(walking)=(min(1,stepLength/(tick*.75))-walking)/.16;

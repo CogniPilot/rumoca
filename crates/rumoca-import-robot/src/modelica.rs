@@ -197,7 +197,7 @@ fn drive(controller: &Controller) -> Result<String> {
 fn entity(tree: &Tree, fixed: bool) -> Result<String> {
     let c = &tree.coordinates;
     let mut text = String::from("  model System\n");
-    let mut drives = String::new();
+    let mut internal = String::new();
     let mut efforts = vec![Vec::new(); c.positions.len()];
     let mut targets = Vec::new();
     for (i, joint) in tree.joints.iter().enumerate() {
@@ -215,7 +215,7 @@ fn entity(tree: &Tree, fixed: bool) -> Result<String> {
             "JointDrive"
         };
         writeln!(
-            drives,
+            internal,
             "    Rumoca.Simulation.Robotics.{kind} drive{k}(\n      {},
       command=command[{k}],angle=({factor})*position[{}]+({offset}),
       velocity=({factor})*velocity[{index}]);",
@@ -251,9 +251,12 @@ fn entity(tree: &Tree, fixed: bool) -> Result<String> {
             targets.len(),
             targets.literal()?
         )?;
-        text.push_str(&drives);
     }
-    tree.sensors.outputs(&mut text)?;
+    tree.sensors.declare(&mut text, &mut internal)?;
+    if !internal.is_empty() {
+        text.push_str("  protected\n");
+        text.push_str(&internal);
+    }
     text.push_str("  end System;\n");
     Ok(text)
 }

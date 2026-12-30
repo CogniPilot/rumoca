@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Moving Company · Rumoca Lab</title>
+  <link rel="icon" href="./rumoca-tab.svg">
+  <link rel="stylesheet" href="./worlds/moving-company/studio.css">
+</head>
+<body>
+  <canvas aria-label="AgiBot A3 Ultra, stair flight and moving box" tabindex="0"></canvas>
+  <header>
+    <img src="./rumoca-tab.svg" alt="" width="30" height="30">
+    <strong>Rumoca Lab</strong><span>Moving Company</span>
+  </header>
+  <aside>
+    <button id="measures" aria-label="Dimensions" aria-pressed="false" title="Dimensions (D)">
+      <svg viewBox="0 0 24 24"><path d="m3 15 12-12 6 6L9 21zM7 11l3 3m0-6 2 2m1-5 3 3"/></svg>
+    </button>
+    <button id="hide" aria-label="Hide controls" title="Hide controls (H)">
+      <svg viewBox="0 0 24 24"><path d="M2 12Q12 -2 22 12Q12 26 2 12Z"/><circle cx="12" cy="12" r="3.5"/></svg>
+    </button>
+    <button id="fullscreen" aria-label="Fullscreen" title="Fullscreen (F)">
+      <svg viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5M4 15v5h5"/></svg>
+    </button>
+  </aside>
+  <nav aria-label="Camera">
+    <button data-view="overview" title="Overview (1)">Overview</button>
+    <button data-view="robot" title="AgiBot A3 Ultra (2)">AgiBot</button>
+    <button data-view="stairs" title="Stairs (3)">Stairs</button>
+    <button data-view="box" title="Moving box (4)">Box</button>
+  </nav>
+  <div id="dimensions" hidden></div>
+  <output role="status">Loading the studio…</output>
+  <script type="module" src="./worlds/moving-company/studio.mjs"></script>
+</body>
+</html>

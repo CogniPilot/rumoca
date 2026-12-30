@@ -92,7 +92,7 @@ fn exact_function_implementation(
             span,
         ));
     }
-    let implementation = if function_alias_requires_exact_selection(class_def) {
+    let implementation = if function_alias_requires_exact_selection(ctx.class_index, class_def) {
         resolve_function_extends_target_def_id(ctx.class_index, exposure).ok_or_else(|| {
             FlattenError::missing_function_selection_identity(
                 reference.as_str(),
@@ -530,7 +530,7 @@ fn selected_package_call(
         .selected_owners
         .and_then(|packages| packages.body_member(ctx.tree, ctx.class_index, path));
     let target = selected.or_else(|| {
-        if !function_alias_requires_exact_selection(class) {
+        if !function_alias_requires_exact_selection(ctx.class_index, class) {
             return None;
         }
         SelectedOwners::of_call(ctx.tree, ctx.class_index, path)?.alias_member(

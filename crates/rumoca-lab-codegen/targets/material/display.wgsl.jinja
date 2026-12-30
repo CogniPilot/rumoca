@@ -1,0 +1,85 @@
+{{ kernels }}
+// Canvas coordinates, clipping and sRGB colours come from the shared GUI display list.
+struct Screen {
+    size: vec2f,
+    turn: vec2f,
+    levels: vec2f,
+    shade: vec4f,
+};
+@group(0) @binding(0) var<uniform> screen: Screen;
+@group(0) @binding(1) var backdrop: texture_2d<f32>;
+@group(0) @binding(2) var filtering: sampler;
+
+struct Ink {
+    @builtin(position) position: vec4f,
+    @location(0) @interpolate(flat) points: vec4f,
+    @location(1) @interpolate(flat) width: f32,
+    @location(2) @interpolate(flat) color: vec4f,
+};
+
+fn unit_corner(index: u32) -> vec2f {
+    return vec2f(f32(index & 1u), f32(index >> 1u));
+}
+
+@vertex fn mark(@builtin(vertex_index) index: u32, @location(0) ends: vec4f,
+    @location(1) clip: vec4f, @location(2) width: f32, @location(3) color: vec4f) -> Ink {
+    let corner = unit_corner(index);
+    let p = StrokeVertex(ends.x,ends.y,ends.z,ends.w,clip.x,clip.y,clip.z,clip.w,
+        width,corner.x,corner.y,screen.size.x,screen.size.y);
+    return Ink(vec4f(p.xy,0,1), ends, width, color);
+}
+
+@fragment fn coverage(in: Ink) -> @location(0) vec4f {
+    let a = StrokeAlpha(in.points.x,in.points.y,in.points.z,in.points.w,
+        in.position.x,in.position.y,in.width,in.color.a);
+    return vec4f(in.color.rgb,a.x);
+}
+
+struct Tile {
+    @builtin(position) position: vec4f,
+    @location(0) uv: vec2f,
+};
+
+@vertex fn tile(@builtin(vertex_index) index: u32, @location(0) rect: vec4f) -> Tile {
+    let uv = unit_corner(index);
+    let p = TileVertex(rect.x,rect.y,rect.z,rect.w,uv.x,uv.y,screen.turn.x,screen.turn.y);
+    return Tile(vec4f(p.xy,0,1),uv);
+}
+
+@fragment fn survey(in: Tile) -> @location(0) vec4f {
+    let photo = textureSample(backdrop,filtering,in.uv);
+    let rgb = ChartTint(photo.r,photo.g,photo.b,screen.shade.r,screen.shade.g,screen.shade.b,screen.shade.a);
+    return vec4f(rgb.xyz,photo.a);
+}
+
+@vertex fn sheet(@builtin(vertex_index) index: u32) -> Tile {
+    let uv = unit_corner(index);
+    return Tile(vec4f(uv * vec2f(2,-2) + vec2f(-1,1),0,1),uv);
+}
+
+@fragment fn lens(in: Tile) -> @location(0) vec4f {
+    let rgb = textureSample(backdrop,filtering,in.uv).rgb;
+    let color = CameraTint(rgb.r,rgb.g,rgb.b,screen.levels.x,screen.levels.y);
+    return vec4f(color.xyz,1);
+}
+
+// Alpha blending accumulated premultiplied colour. Materials expect straight RGBA.
+@fragment fn resolve(in: Tile) -> @location(0) vec4f {
+    let rgba = textureLoad(backdrop,vec2i(in.position.xy),0);
+    return StraightColor(rgba.r,rgba.g,rgba.b,rgba.a);
+}
+
+@fragment fn resample(in: Tile) -> @location(0) vec4f {
+    let rgba = textureSample(backdrop,filtering,in.uv);
+    return StraightColor(rgba.r,rgba.g,rgba.b,rgba.a);
+}
+
+@fragment fn filter_mip(in: Tile) -> @location(0) vec4f {
+    let p = vec2i(in.position.xy)*2;
+    let last = vec2i(textureDimensions(backdrop)) - 1;
+    let a = textureLoad(backdrop,p,0);
+    let b = textureLoad(backdrop,min(last,p+vec2i(1,0)),0);
+    let c = textureLoad(backdrop,min(last,p+vec2i(0,1)),0);
+    let d = textureLoad(backdrop,min(last,p+vec2i(1,1)),0);
+    return MipColor(a.r,a.g,a.b,a.a,b.r,b.g,b.b,b.a,c.r,c.g,c.b,c.a,d.r,d.g,d.b,d.a);
+}

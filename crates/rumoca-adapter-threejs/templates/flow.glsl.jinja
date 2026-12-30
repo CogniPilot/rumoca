@@ -1,0 +1,121 @@
+{% if sensor is defined %}
+{{ sensor.Tile }}
+{{ sensor.Tap }}
+{{ sensor.Luminance }}
+{{ sensor.TextureContrast }}
+{{ sensor.TextureGate }}
+{{ sensor.Mismatch }}
+{{ sensor.Match }}
+{{ sensor.Estimate }}
+uniform sampler2D older,newer;
+uniform float pixels,minTexture;
+const int radius={{ patch }},searchRadius={{ search }};
+const int side=radius*2+1,area=side*side;
+// The parabolic fit also reads the one-pixel border beyond the search window.
+const int margin=radius+searchRadius+1,width=margin*2+1;
+float reference[area],candidate[width*width];
+float luminanceAt(sampler2D frame,vec3 tile,int x,int y){
+  vec2 address=sensorTap(tile.x,tile.y,tile.z,float(x),float(y)).xy;
+  vec3 rgb=textureLod(frame,address,0.).rgb;
+  return sensorLuminance(rgb.r,rgb.g,rgb.b).x;
+}
+float mismatch(ivec2 shift){
+  float total=0.;
+  int first=(margin-radius+shift.y)*width+margin-radius+shift.x;
+  for(int y=0;y<side;y++)for(int x=0;x<side;x++)
+    total+=sensorMismatch(reference[y*side+x],candidate[first+y*width+x]).x;
+  return total;
+}
+void main(){
+  vec4 tile=sensorTile(gl_FragCoord.x,gl_FragCoord.y,pixels);
+  for(int y=0;y<side;y++)for(int x=0;x<side;x++)
+    reference[y*side+x]=luminanceAt(older,tile.xyz,x-radius,y-radius);
+  float contrast=0.;
+  for(int y=1;y<side-1;y++)for(int x=1;x<side-1;x++){
+    int i=y*side+x;
+    contrast+=sensorTextureContrast(reference[i],reference[i+1],reference[i+side]).x;
+  }
+  vec4 gate=sensorTextureGate(contrast,float(side-2),minTexture);
+  if(gate.x<=0.){gl_FragColor=vec4(gate.yy,0.,1.);return;}
+  for(int y=0;y<width;y++)for(int x=0;x<width;x++)
+    candidate[y*width+x]=luminanceAt(newer,tile.xyz,x-margin,y-margin);
+  vec4 best=vec4(0.,0.,tile.ww);
+  for(int y=-searchRadius;y<=searchRadius;y++)for(int x=-searchRadius;x<=searchRadius;x++)
+    best=sensorMatch(best.x,best.y,best.z,best.w,float(x),float(y),mismatch(ivec2(x,y)),float(area));
+  ivec2 p=ivec2(best.xy);
+  gl_FragColor=vec4(sensorEstimate(best.x,best.y,best.z,best.w,
+    mismatch(p-ivec2(1,0)),mismatch(p+ivec2(1,0)),mismatch(p-ivec2(0,1)),mismatch(p+ivec2(0,1)),
+    float(area),float(searchRadius)).rgb,1.);
+}
+{% elif vertex %}
+#include <common>
+#include <logdepthbuf_pars_vertex>
+varying vec3 local,viewLine;
+varying float slab,viewZ;
+void main() {
+  local=position;
+  viewLine=(modelMatrix*vec4(position,1.)).xyz-cameraPosition;
+  vec4 view=modelViewMatrix*vec4(position,1.);
+  viewZ=-view.z;
+  slab=float(gl_InstanceID);
+  gl_Position=projectionMatrix*view;
+  #include <logdepthbuf_vertex>
+}
+{% else %}
+{{ volumeDepth }}
+{{ flowKernels }}
+{{ Interval }}
+{{ Field }}
+{{ Eddy }}
+{{ LocalSample }}
+{{ Accumulate }}
+{{ BurnerSample }}
+{{ ExhaustSample }}
+{{ CondensationSample }}
+{{ ImpactSample }}
+uniform highp sampler3D vaporField;
+uniform vec3 eye, sunlight, localSun;
+uniform float solarSine, moonlight;
+uniform float layerHeight, cloudStorm;
+varying vec3 viewLine, local;
+varying float slab,viewZ;
+uniform float strength, time, kind, floorY, waterImpact;
+
+float flowNoise(vec3 q) {
+  return textureLod(vaporField,evNoiseSite(q.x,q.y,q.z,0.).xyz,0.).r;
+}
+vec4 flow(evFlowTapResult tap,float sightRadius,evFlowModeResult mode,float lobe) {
+  vec3 p=vec3(tap.sampleX,tap.sampleY,tap.sampleZ);
+  float puff=flowNoise(earthField(p.x,p.y,p.z,time,kind).xyz);
+  float curl=0.;
+  if(mode.needsEddy>0.) curl=flowNoise(earthEddy(p.x,p.y,p.z,time,kind,puff).xyz);
+  earthLocalSampleResult q=earthLocalSample(p.x,p.y,p.z,kind,puff,curl,localSun.y,localSun.z);
+  if(mode.burner>0.) return earthBurnerSample(q.axial,q.radial,puff,curl,strength);
+  if(mode.exhaust>0.) return earthExhaustSample(q.axial,q.radial,q.turbulence,strength,tap.axial,tap.radial,sightRadius);
+  if(mode.impact>0.)
+    return earthImpactSample(q.roundRadius,q.plumeRadius,q.rise,tap.aboveFloor,puff,curl,time,waterImpact,strength);
+  return earthCondensationSample(q.axial,p.y,p.z,q.turbulence,strength,mode.wing,
+    layerHeight,solarSine,lobe,cloudStorm,q.lightSide,moonlight);
+}
+
+void main() {
+  vec3 ray=normalize(local-eye);
+  float viewScale=viewZ/length(local-eye);
+  float solid=clipToSolid ? surfaceDistance()/viewScale : 1.e10;
+  vec4 span=earthInterval(eye.x,eye.y,eye.z,ray.x,ray.y,ray.z,solid,kind,floorY);
+  if(span.z<=0.) discard;
+  evFlowModeResult mode=evFlowMode(kind,slab);
+  vec4 plan=evSegmentPlan(span.x,span.z,mode.instance,clipToSolid ? 1. : 0.,viewScale);
+  gl_FragDepth=volumeDepth(plan.y);
+  float lobe=evVolumeRay(dot(normalize(viewLine),sunlight),0.,0.,0.,0.,1.).x;
+  vec4 light=vec4(0.);
+  for(int i=0;i<int(plan.z) && light.a<plan.w;i++) {
+    evFlowTapResult tap=evFlowTap(plan.x,span.z,float(i),eye.x,eye.y,eye.z,ray.x,ray.y,ray.z,floorY);
+    vec4 s=flow(tap,span.w,mode,lobe);
+    light+=earthAccumulate(light.a,span.z,s.r,s.g,s.b,s.a);
+  }
+  gl_FragColor=evStraightInk(light.r,light.g,light.b,light.a);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}
+{% endif %}

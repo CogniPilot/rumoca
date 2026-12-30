@@ -41,8 +41,8 @@ and then `RumPakStd/package.mo`.
 ## Build from the checkout
 
 ```sh
-node modelica/packs/assemble-library.mjs /tmp/rumoca-core
-node modelica/packs/assemble-library.mjs /tmp/rumoca-library --builtin
+node infra/modelica_models/assemble-library.mjs /tmp/rumoca-core
+node infra/modelica_models/assemble-library.mjs /tmp/rumoca-library --builtin
 ```
 
 Pass the staged directory as the compiler's `--source-root`. The core

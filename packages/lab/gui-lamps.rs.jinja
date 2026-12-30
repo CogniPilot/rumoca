@@ -1,0 +1,9 @@
+fn embedded(name: &str) -> Option<&'static [u8]> {
+    match name {
+        {%- for name, var in flat.variables | items if name[-13:] == ".groundLights" and var.binding.Literal.value.String %}
+        {%- set atlas = var.binding.Literal.value.String %}
+        {{ atlas | pprint }} => Some(include_bytes!(concat!(env!("OUT_DIR"), "/packages/lab/viewer/ground-lights/{{ atlas }}.bin"))),
+        {%- endfor %}
+        _ => None,
+    }
+}

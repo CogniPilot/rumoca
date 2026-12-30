@@ -4,8 +4,8 @@ function landingSites "Static supports at the island and moored committee launch
   output Real boxes[3,7];
 protected
   constant Real halfThickness = Shore.landingRoofThickness/2;
-  constant Real yaw = -Modelica.Constants.pi/2;
-  constant Real launch[3] = {-42,-6.5,-0.01} "Regatta start gate at rest";
+  constant Real yaw = committeeYaw;
+  constant Real launch[3] = committeeStation;
 algorithm
   boxes[1,:] := cat(1,islandPad - {0,0,halfThickness},
     Shore.landingRoofHalf,{halfThickness,0});

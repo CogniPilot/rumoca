@@ -5,3 +5,8 @@ Constrained
 Plant
 ArticulatedPlant
 System
+TerrainSystem
+Gait
+Walker
+Walk
+Controls

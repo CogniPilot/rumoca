@@ -81,6 +81,8 @@ impl BackendSimulationSession {
             live_scan_scale(opts),
             opts.max_wall_seconds,
         )?;
+        #[cfg(all(feature = "precompiled-runtime", target_arch = "wasm32"))]
+        crate::wasm_execution::precompiled::initializing();
         let host = retained.into_lease(options)?;
         let variable_names = host.output_names()?;
         let plugin = plugin_for_host(&host, opts, integrator)?;

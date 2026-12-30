@@ -121,6 +121,7 @@ impl MeSimulationSession<'_, '_> {
             deferred: _,
             snapped_yield: _,
             visible_layout: _,
+            selected_inputs: _,
             indicators_held: _,
             lease: _,
         } = self;

@@ -1,0 +1,195 @@
+{# The backends expose the same field through texture taps or a packed uniform.
+   Keep the sample order and the history fold identical in both languages. #}
+{% set gl = webgl|default(false) %}
+{% set v2, v3, v4 = ("vec2", "vec3", "vec4") if gl else ("vec2f", "vec3f", "vec4f") %}
+{% set buffer = "" if gl else "water." %}
+{% set axis = "hullBasis" if gl else "water.basis" %}
+{% set motion = "hullMotion" if gl else "water.motion" %}
+{% macro let(type) -%}{{ type if gl else "let" }}{%- endmacro %}
+{% if not gl %}
+{{ gpu.WaterQuery }}
+struct Water {
+    sun: vec4f,
+    conditions: vec4f,
+    tide: vec4f,
+    swell: vec4f,
+    grid: array<vec4f, 256>,
+    basis: vec4f,
+    motion: vec4f,
+    stems: array<vec4f, 2>,
+    sterns: array<vec4f, 2>,
+    jets: array<vec4f, 8>,
+    tracks: array<vec4f, 48>,
+}
+
+fn grid_cell(en: vec2f) -> vec2f {
+    return earthWaterCell(en.x,en.y,water.tide.y).xy;
+}
+
+fn foam_at(en: vec2f, t: f32, fill: f32, pixel: f32, sun: f32, up: f32) -> vec4f {
+    return earthWaterBubbles(en.x,en.y,t,fill,pixel,sun,up);
+}
+{% endif %}
+{% if not gl or vertex %}
+{% if gl %}
+{{ WaterPatch }}
+float grid_value(uint east, uint north) {
+    return texelFetch(incident,ivec2(east%32u,north%32u),0).r;
+}
+vec3 surface_at(vec2 en, vec2 eye, vec2 cell) {
+    uint i=uint(cell.x), j=uint(cell.y);
+{% else %}
+fn grid_value(east: u32, north: u32) -> f32 {
+    let i = (north % 32u) * 32u + (east % 32u);
+    return water.grid[i / 4u][i % 4u];
+}
+fn surface_at(en: vec2f, eye: vec2f, cell: vec2f) -> vec3f {
+    let i = u32(cell.x);
+    let j = u32(cell.y);
+    let tide=water.tide;
+    let swell=water.swell;
+{% endif %}
+    return earthWaterPatch(en.x,en.y,eye.x,eye.y,tide.x,
+        swell.x,swell.y,swell.z,swell.w,cell.x,cell.y,tide.y,
+        grid_value(i,j),grid_value(i+1u,j),grid_value(i,j+1u),grid_value(i+1u,j+1u)).xyz;
+}
+{% endif %}
+
+{% if not gl or spray %}
+{% if gl %}
+{{ WaterEmitter }}
+{{ WaterSprayPoint }}
+struct SprayPoint { vec2 en; float height; float radius; float visibility; };
+SprayPoint spray_point(uint index, vec2 eye) {
+    float id=float(index), clock_s=viewTime, spacing=tide.y;
+{% else %}
+struct SprayPoint {
+    en: vec2f,
+    height: f32,
+    radius: f32,
+    visibility: f32,
+}
+fn spray_point(index: u32, eye: vec2f) -> SprayPoint {
+    let id=f32(index);
+    let clock_s=water.conditions.w;
+    let spacing=water.tide.y;
+{% endif %}
+    {{ let("uint") }} j=2u*(index%4u);
+    {{ let(v3) }} a={{ buffer }}jets[j].xyz;
+    {{ let(v3) }} b={{ buffer }}jets[j+1u].xyz;
+    {{ let(v4) }} axis={{ axis }};
+    {{ let(v4) }} motion={{ motion }};
+    {{ let("earthWaterSprayPointResult") }} drop=earthWaterSprayPoint(a.x,a.y,a.z,b.x,b.y,b.z,
+        motion.x,motion.y,clock_s,id,axis.x,axis.y,axis.z,axis.w,spacing);
+    {{ let(v2) }} en={{ v2 }}(drop.east,drop.north);
+    {{ let(v3) }} wave=surface_at(en,eye,{{ v2 }}(drop.column,drop.row));
+    return SprayPoint(en,wave.x+drop.lift,drop.radius_m,drop.visibility);
+}
+{% endif %}
+
+{% if not gl or not spray %}
+{% if gl %}
+{{ WaterOffset }}
+{{ WaterBowPoint }}
+{{ WaterSegment }}
+{{ WaterTrace }}
+vec4 trailing(vec2 en, uint side, float pixel) {
+    vec4 head=vec4(sterns[side].xyz,0.);
+    float arc=0., best=10000000.;
+    vec3 trace=vec3(0.);
+    vec4 basis=vec4(0.);
+{% else %}
+fn trailing(en: vec2f, side: u32, pixel: f32) -> vec4f {
+    var head=vec4f(water.sterns[side].xyz,0.);
+    var arc=0.;
+    var best=10000000.;
+    var trace=vec3f(0.);
+    var basis=vec4f(0.);
+{% endif %}
+    for({{ "uint" if gl else "var" }} n=0u; n<24u; n++){
+        {{ let(v4) }} tail={{ buffer }}tracks[2u*n+side];
+        {{ let("earthWaterSegmentResult") }} leg=earthWaterSegment(en.x,en.y,head.x,head.y,head.z,head.w,
+            tail.x,tail.y,tail.z,tail.w,arc,best);
+        if(leg.advance>0.){head=tail;}
+        arc=leg.nextArc;
+        if(leg.take>0.){
+            best=leg.distanceSq;
+            trace={{ v3 }}(leg.run,leg.age,leg.strength);
+            basis={{ v4 }}(leg.tangentE,leg.tangentN,leg.offsetE,leg.offsetN);
+        }
+    }
+    return earthWaterTrace(trace.x,best,trace.y,trace.z,basis.x,basis.y,basis.z,basis.w,pixel);
+}
+
+{% if gl %}
+vec4 release_at(vec2 en, float pixel) {
+    vec4 result=vec4(0.);
+{% else %}
+fn release_at(en: vec2f, pixel: f32) -> vec4f {
+    var result=vec4f(0.);
+{% endif %}
+    {{ let(v4) }} axis={{ axis }};
+    {{ let(v4) }} q=earthWaterOffset(en.x,en.y,axis.x,axis.y,axis.z,axis.w);
+    if(q.z==0.){return result;}
+    for({{ "uint" if gl else "var" }} i=0u; i<2u; i++){
+        {{ let(v4) }} s={{ buffer }}stems[i];
+        if(s.w>0. && q.w>0.){
+            result+=earthWaterBowPoint(q.x,q.y,s.x,s.y,{{ motion }}.z,s.z,s.w,
+                {{ buffer }}sterns[i].w,pixel,axis.z,axis.w);
+        }
+        result+=trailing(en,i,pixel);
+    }
+    return result;
+}
+{% endif %}
+
+{% if not spray|default(false) and (gl or bevy|default(false)) %}
+{% if not gl or vertex %}
+{% if gl %}
+{{ WaterMesh }}
+struct SurfacePoint {vec2 en; float height; vec2 gradient;};
+SurfacePoint surface_point(vec2 local, vec2 eye, float spacing) {
+{% else %}
+struct SurfacePoint {en: vec2f, height: f32, gradient: vec2f,}
+fn surface_point(local: vec2f, eye: vec2f, spacing: f32) -> SurfacePoint {
+{% endif %}
+    {{ let("earthWaterMeshResult") }} grid=earthWaterMesh(local.x,local.y,eye.x,eye.y,spacing);
+    {{ let(v2) }} en={{ v2 }}(grid.east,grid.north);
+    {{ let(v3) }} wave=surface_at(en,eye,{{ v2 }}(grid.column,grid.row));
+    {{ let(v4) }} wake=release_at(en,grid.wakePixel);
+    return SurfacePoint(en,wave.x+wake.x,wave.yz);
+}
+{% endif %}
+{% if not gl or not vertex %}
+{% if gl %}
+{{ WaterFootprint }}
+{{ WaterReflection }}
+{{ WaterAmbient }}
+{{ WaterPixel }}
+{{ WaterWash }}
+vec4 surface_color(vec3 p, vec3 eye, vec2 slope, vec2 wind, vec3 sun, float daylight, float stamp, float elapsed) {
+    vec2 dx=dFdx(p.xy),dy=dFdy(p.xy);
+{% else %}
+fn surface_color(p: vec3f, eye: vec3f, slope: vec2f, wind: vec2f, sun: vec3f, daylight: f32, stamp: f32, elapsed: f32) -> vec4f {
+    let dx=dpdx(p.xy);
+    let dy=dpdy(p.xy);
+{% endif %}
+    {{ let("earthWaterFootprintResult") }} footprint=earthWaterFootprint(p.x,p.y,p.z,eye.x,eye.y,eye.z,
+        dx.x,dx.y,dy.x,dy.y,stamp,elapsed);
+    {{ let(v4) }} wake=release_at(p.xy,footprint.pixel);
+    {{ let("earthWaterReflectionResult") }} ray=earthWaterReflection(p.x,p.y,footprint.seconds,wind.x,wind.y,
+        footprint.range_m,dx.x,dx.y,dy.x,dy.y,slope.x,slope.y,wake.y,wake.z,
+        footprint.viewE,footprint.viewN,footprint.viewU,sun.x,sun.y,sun.z);
+{% if gl %}
+    vec2 uv=earthDomeAddress(ray.rayE,ray.rayN,ray.rayU).xy;
+    vec3 sky=hasSky ? textureLod(skyMap,uv,0.).rgb : earthWaterAmbient(ray.rayU,ray.sunUp,ray.cosine,daylight).rgb;
+{% else %}
+    let sky=earthWaterAmbient(ray.rayU,ray.sunUp,ray.cosine,daylight);
+{% endif %}
+    {{ let(v4) }} rgba=earthWaterPixel(sky.r,sky.g,sky.b,ray.fresnel,ray.cosine,ray.sunUp,footprint.viewU,footprint.range_m);
+    if(wake.w<=0.){return rgba;}
+    return earthWaterWash(p.x,p.y,footprint.seconds,wake.w,footprint.pixel,ray.sunUp,
+        footprint.viewU,rgba.r,rgba.g,rgba.b,rgba.a);
+}
+{% endif %}
+{% endif %}

@@ -151,6 +151,6 @@ GeneralRelativity.IndexNotation.scalar(sys, \"g_{mu nu} g^{mu nu}\")  // 4</pre>
 integrates a precessing orbit and checks the conserved energy and angular momentum;
 <a href=\"modelica://Rumoca.GeneralRelativity.Examples.SchwarzschildOrbitScene\">SchwarzschildOrbitScene</a>
 adds the Newton-Cartan body integrated from the same initial data and the scene
-stream for <code>Visualization/threejs/index.html</code>, which animates both.</p>
+stream for <code>examples/general_relativity/threejs/index.html</code>, which animates both.</p>
 </html>"));
 end GeneralRelativity;

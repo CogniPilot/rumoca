@@ -235,3 +235,22 @@ fn the_semi_implicit_session_advances_positions_with_the_new_velocities() {
     );
     assert_ne!(x.to_bits(), explicit_x.to_bits());
 }
+
+#[test]
+fn derivative_timing_observes_a_warm_step_without_changing_it() {
+    let setup = || options("Fixed_Step", Some(fixed_step_backend_options(STEP, 4)));
+    let mut session = SimulationSession::new(&model(), setup()).unwrap();
+    session.advance_to(0.25).unwrap();
+    let (result, timing) = crate::measure_derivative_rhs(|| session.advance_to(0.75));
+    result.unwrap();
+    assert!(timing.calls >= 16);
+    assert_eq!(timing.fused_calls, 0);
+    assert!(timing.samples_ns.iter().all(|&n| n > 0));
+    assert!(timing.samples_ns.len() as u64 <= timing.calls);
+    assert_eq!(
+        session.get("x").unwrap().unwrap(),
+        session_value(setup(), 0.75)
+    );
+    let (_, idle) = crate::measure_derivative_rhs(|| session.time());
+    assert_eq!(idle, crate::DerivativeRhsTiming::default());
+}

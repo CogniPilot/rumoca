@@ -82,12 +82,13 @@ impl Default for PredefinedIntrinsicIds {
 }
 
 impl PredefinedIntrinsicIds {
-    const ARRAY_CONSTRUCTORS: [rumoca_core::BuiltinFunction; 5] = [
+    const ARRAY_CONSTRUCTORS: [rumoca_core::BuiltinFunction; 6] = [
         rumoca_core::BuiltinFunction::Zeros,
         rumoca_core::BuiltinFunction::Ones,
         rumoca_core::BuiltinFunction::Fill,
         rumoca_core::BuiltinFunction::Identity,
         rumoca_core::BuiltinFunction::Linspace,
+        rumoca_core::BuiltinFunction::Cat,
     ];
 
     fn from_tree(tree: &ClassTree) -> Self {

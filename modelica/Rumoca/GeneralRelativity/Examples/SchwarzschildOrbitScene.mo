@@ -1,7 +1,7 @@
 within Rumoca.GeneralRelativity.Examples;
 model SchwarzschildOrbitScene "Schwarzschild and Newton-Cartan orbits recorded for the Three.js viewer, viewable as embedding, river, clocks, spacetime diagram or ray tracer"
   extends GeneralRelativity.Examples.SchwarzschildNewtonCartanOrbit;
-  parameter String sceneFile = "schwarzschild_scene.ndjson" "Scene file name for Visualization/threejs/index.html";
+  parameter String sceneFile = "schwarzschild_scene.ndjson" "Scene file name for examples/general_relativity/threejs/index.html";
   parameter String sceneDirectory = "" "Output folder; empty uses GR_SCENE_DIR, else ~/Documents/Visualization, else the working directory";
   parameter String style = "river" "Style the viewer opens with; every style can be chosen in the viewer"
     annotation(choices(choice = "\"embedding\"", choice = "\"river\"", choice = "\"clocks\"", choice = "\"spacetime\"", choice = "\"raytrace\""));
@@ -66,7 +66,7 @@ own clocks;</li>
 <p>The file goes to <code>~/Documents/Visualization</code> by default; see
 <a href=\"modelica://Rumoca.GeneralRelativity.Visualization.scenePath\">scenePath</a>
 for how to choose another folder. Open it with
-<code>GeneralRelativity/Visualization/threejs/index.html</code>. The writers use
+<code>examples/general_relativity/threejs/index.html</code>. The writers use
 <code>Modelica.Utilities.Streams</code>, so this model requires an OpenModelica build whose
 <code>ModelicaExternalC</code> library links; the physics model does not.</p>
 </html>"));

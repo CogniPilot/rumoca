@@ -3,6 +3,7 @@ within Rumoca.Rendering;
 model ViewportVertex "Project a Render system pose and mesh vertex into WebGPU clip coordinates"
   input Real vertexX, vertexY, vertexZ "Position in glTF or ENU axes";
   input Real normalX, normalY, normalZ;
+  input Real red, green, blue "Mesh colour in linear light";
   input Real nodeX, nodeY, nodeZ, nodeW, nodeI, nodeJ, nodeK "glTF local pose, scalar-first quaternion";
   input Real parentX, parentY, parentZ, parentW, parentI, parentJ, parentK "glTF parent pose";
   input Real modelX, modelY, modelZ, modelW, modelI, modelJ, modelK "ECS world pose in ENU";
@@ -12,6 +13,7 @@ model ViewportVertex "Project a Render system pose and mesh vertex into WebGPU c
   input Real azimuth, elevation, range, aspect "Orbit view";
   output Real clipX, clipY, clipZ, clipW "Homogeneous WebGPU clip position";
   output Real light "Diffuse and ambient light";
+  output Real litRed, litGreen, litBlue "Linear colour interpolated across the triangle";
   output Real worldX, worldY, worldZ "Position in metres, east, north, up";
 protected
   model Rotate "Component form of the scalar-first quaternion action"
@@ -43,7 +45,7 @@ protected
     z=(1-useGltf)*n1.c+useGltf*n1.b);
   Rotate forward(w=followW,i=followI,j=followJ,k=followK,x=1,y=0,z=0);
 
-  constant Real tanHalfFov=tan(55*Modelica.Constants.pi/360);
+  constant Real tanHalfFov=tan(55*(2*asin(1.0))/360);
   constant Real near=0.1;
   constant Real far=500.0;
   Real bearing, east, north, up, along, across;
@@ -62,4 +64,7 @@ equation
   clipW = range-cos(elevation)*along-sin(elevation)*up;
   clipZ = far*(clipW-near)/(far-near);
   light = 0.50+0.50*max(0,0.36*n2.a-0.48*n2.b+0.8*n2.c);
+  litRed = red*light;
+  litGreen = green*light;
+  litBlue = blue*light;
 end ViewportVertex;

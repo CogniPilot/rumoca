@@ -437,6 +437,23 @@ fn checked_transaction_returns_predicate_and_failure_capture_with_the_result() {
     .unwrap();
     let compiled =
         crate::PreparedTypedCallWasm::compile_event_transaction(&table, &program).unwrap();
+    #[cfg(feature = "precompiled-programs")]
+    let compiled = {
+        let layout = solve::VarLayout::default();
+        let key = solve::PreparedKernelSource::new(&layout, &table).unwrap();
+        let (_, wire) =
+            crate::PrecompiledEventTransaction::capture(&key, &table, &program).unwrap();
+        let encoded = serde_json::to_vec(&wire).unwrap();
+        let wire: crate::PrecompiledEventTransaction = serde_json::from_slice(&encoded).unwrap();
+        let foreign =
+            solve::PreparedKernelSource::new(&layout, &solve::SolvePureCallTable::default())
+                .unwrap();
+        assert!(wire.clone().bind(&foreign, &table, &program).is_err());
+        let loaded = wire.bind(&key, &table, &program).unwrap();
+        assert_eq!(loaded.artifact().layout(), compiled.artifact().layout());
+        assert_eq!(loaded.artifact().faults(), compiled.artifact().faults());
+        loaded
+    };
     let mut scratch = vec![0; compiled.artifact().layout().scratch_bytes as usize / 8];
     let mut out = [0; 3];
     for (condition, message) in [(0, 9_007_199_254_740_993), (1, 0)] {

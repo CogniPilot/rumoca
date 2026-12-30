@@ -1,0 +1,291 @@
+export function bindWaterGrid({bowAtlasLayout,foamPatchNearWidth,foamPatchCurvature,windTextureRange,crestSpeed,windFraction}){
+const oceanHeightGLSL=`
+ {{ Spectrum }}
+ {{ Tile }}
+ {{ WakeWindow }}
+ {{ SwellPhase }}
+ {{ LocalAxes }}
+ {{ HarborGain }}
+ {{ Exposure }}
+ {{ SurfaceLevel }}
+ {{ SwimmerTap }}
+ {{ FinTrace }}
+ {{ BowMargin }}
+ // Packed high/low bytes must reach the decode without sampler precision loss.
+ uniform highp sampler2D tile;uniform float blend,tide;
+ uniform vec4 swell,boat; uniform vec2 swellCenter;
+ // The descending face along the wind is sheltered. Crosswind swells
+ // leave the short waves exposed on both faces.
+ float swellPhase(vec2 p){
+   return baySwellPhase(p.x,p.y,swellCenter.x,swellCenter.y,swell.y,swell.z,swell.w).x;
+ }
+ float harborGain(vec2 p){
+   return bayHarborGain(p.x,p.y).x;
+ }
+ float swellExposure(vec2 p,vec2 windDirection){
+   float phase=swellPhase(p);
+   return bayExposure(harborGain(p),swell.x,phase,dot(swell.zw,windDirection)).x;
+ }
+ uniform highp sampler2D spectrumMap,incidentMap,bowMap,swimmerWater;
+ uniform vec4 whalePatch,sharkPatch,whalePatchPrevious,sharkPatchPrevious;
+ uniform vec2 swimmerBlend;uniform vec4 swimmerFin;uniform float swimmerHalfFloat;
+ vec4 animalWave(vec2 p,vec4 region){
+   if(region.z<=0.)return vec4(0.);
+   vec3 tap=baySwimmerTap(p.x,p.y,region.x,region.y,region.z,region.w).xyz;
+   if(tap.z<=0.)return vec4(0.);
+   vec4 data=texture2D(swimmerWater,tap.xy);
+   if(swimmerHalfFloat<.5)data=vec4((255.*data.r-128.)/254.,data.g,(255.*data.ba-128.)/127.);
+   return tap.z*data;
+ }
+ vec4 wildlifeWave(vec2 p){
+   vec4 whale=mix(animalWave(p,whalePatchPrevious),animalWave(p,whalePatch),swimmerBlend.x);
+   if(max(sharkPatch.z,sharkPatchPrevious.z)<=0.)return whale;
+   float a=swimmerBlend.y;
+   vec4 trace=bayFinTrace(p.x,p.y,swimmerFin.x,swimmerFin.y,swimmerFin.z,swimmerFin.w,a);
+   return whale+mix(animalWave(trace.xy,sharkPatchPrevious),animalWave(trace.zw,sharkPatch),a);
+ }
+ uniform vec2 spectrumDrift;
+ uniform float spectrumPeriod,spectrumBlend,wakeAvailable,bowAvailable,bowLength,hullSpectrumOnly,bowFoamSpacing,bowFoamAvailable;
+ uniform vec4 bowFoamBounds;
+ const vec2 bowAtlasSize=vec2(${bowAtlasLayout.width}.,${bowAtlasLayout.height}.);
+ vec2 spectralUV(vec2 p){return (p-spectrumDrift)/spectrumPeriod+vec2(.5/64.);}
+ float elevationSample(highp sampler2D map,vec2 uv){
+   vec4 pair=texture2D(map,uv);
+   return baySpectrum(pair.r,pair.g,pair.b,pair.a,spectrumBlend).x;
+ }
+ // Keep a separate ambient sample for whitecaps. The full height still
+ // includes hull displacement for rendering and surface probes.
+ vec2 spectralElevations(vec2 p){
+   if(spectrumPeriod<=0.)return vec2(0.);
+   vec2 uv=spectralUV(p);
+   if(wakeAvailable<.5)return vec2(elevationSample(spectrumMap,uv));
+   float incident=hullSpectrumOnly>.5?0.:elevationSample(incidentMap,uv);
+   float weight=bayWakeWindow(length(p-boat.xy),spectrumPeriod).x;
+   if(weight<=0.)return vec2(incident);
+   return vec2(mix(incident,elevationSample(spectrumMap,uv),weight),incident);
+ }
+ bool nearBowField(vec2 p,float radius){
+   #ifdef DISABLE_BOW_FIELD
+   return false;
+   #else
+   vec2 r=p-boat.xy;
+   return bowAvailable>.5&&dot(r,r)<radius*radius;
+   #endif
+ }
+ vec2 bowLocal(vec2 p){
+   return bayLocalAxes(p.x,p.y,boat.x,boat.y,boat.z).xy;
+ }
+ float bowElevation(vec2 p){
+   if(!nearBowField(p,.5*bowLength))return 0.;
+   return elevationSample(bowMap,(mod(bowLocal(p)*(32./bowLength),32.)+vec2(${bowAtlasLayout.coarse+.5},1.5))/bowAtlasSize);
+ }
+ float bowFoamCoverage(vec2 local){
+   float edge=bayBowMargin(local.x,local.y,bowFoamBounds.x,bowFoamBounds.y,bowFoamBounds.z,bowFoamBounds.w).x;
+   if(edge<=0.)return 0.;
+   vec2 index=(local-bowFoamBounds.xy)/bowFoamSpacing;
+   vec2 foam=texture2D(bowMap,(index+vec2(${bowAtlasLayout.foam+.5},1.5))/bowAtlasSize).rg;
+   return edge*mix(foam.x,foam.y,spectrumBlend);
+ }
+ vec2 sampledHeightsAt(vec2 p){
+  vec4 data=texture2D(tile,p/64.+vec2(.5/32.));
+  return spectralElevations(p)+bayTile(data.r,data.g,data.b,data.a,blend).x;
+ }
+ float backgroundHeightAt(vec2 p){return baySurfaceLevel(tide,harborGain(p),swell.x,swellPhase(p),sampledHeightsAt(p).x).x;}
+ float heightAt(vec2 p){return backgroundHeightAt(p)+bowElevation(p)+wildlifeWave(p).x;}
+ `;
+const foamPatchGLSL=`
+ const float foamPatchNearWidth=${foamPatchNearWidth}.;
+ const float foamPatchCurvature=${foamPatchCurvature}.;
+ {{ PatchUV }}
+ vec2 foamPatchUV(vec2 offset){
+   return bayPatchUV(offset.x,offset.y,foamPatchNearWidth,foamPatchCurvature).xy;
+ }
+`;
+ const field=oceanHeightGLSL+`
+ {{ Slope }}
+ vec2 surfaceSlope(vec2 p){
+   const float h=.48;
+   float dx=sampledHeightsAt(p+vec2(h,0)).x-sampledHeightsAt(p-vec2(h,0)).x;
+   float dy=sampledHeightsAt(p+vec2(0,h)).x-sampledHeightsAt(p-vec2(0,h)).x;
+   vec2 slope=baySlope(dx,dy,h,swell.x,swellPhase(p),swell.z,swell.w).xy;
+   if(nearBowField(p,bowLength*(.5+1./32.))){
+     float spacing=bowLength/32.;
+     slope+=vec2(bowElevation(p+vec2(spacing,0))-bowElevation(p-vec2(spacing,0)),
+       bowElevation(p+vec2(0,spacing))-bowElevation(p-vec2(0,spacing)))/(2.*spacing);
+   }
+   return slope;
+ }
+ #ifdef VERTEX_SLOPE
+ varying vec2 resolvedSlope;
+ #endif
+ `;
+ const shortWaves=hasHullWake=>foamPatchGLSL+pierWater+`
+ uniform float tm,bearing,referenceWind;
+ uniform vec4 shortModes[12];uniform vec2 shortWaveRange;uniform vec3 meshCenter;
+ ${CoastalStages.cycle}${CoastalStages.rise}
+ {{ WindMode }}
+ {{ WaveDetail }}
+ {{ Lift }}
+ float windSeaHeight(vec2 point){
+   vec2 offset=abs(point-meshCenter.xy);
+   float detail=bayWaveDetail(max(offset.x,offset.y),shortWaveRange.x,shortWaveRange.y,
+      distance(point,boat.xy),${hasHullWake?'1.':'0.'},referenceWind).x;
+   if(detail<=0.)return 0.;
+   vec2 along=vec2(cos(bearing),sin(bearing));
+   vec2 local=bayLocalAxes(point.x,point.y,0.,0.,bearing).xy;
+   float height=0.;
+   for(int i=0;i<12;i++){
+     vec4 mode=shortModes[i];
+     height+=bayWindMode(local.x,local.y,mode.x,mode.y,mode.z,mode.w).x;
+   }
+   return bayLift(height,referenceWind,detail,swellExposure(point,along)).x;
+ }
+ float shortWaveHeight(vec2 point){
+   return windSeaHeight(point)+breakerRise(point);
+ }`;
+ const rainVertex=`
+ attribute float tail;
+ varying vec4 streak;
+ uniform float tm,under,precipitationSnow,precipitationGain;
+ uniform vec2 cloudTravel,lightning,rainWind;
+ ${oceanHeightGLSL}
+ {{ Precipitation }}
+ {{ Streak }}
+ void main(){
+   vec3 p=bayPrecipitation(position.x,position.y,position.z,cloudTravel.x,cloudTravel.y,tm,
+     rainWind.x,rainWind.y,cameraPosition.x,cameraPosition.y,cameraPosition.z,tail,precipitationSnow).xyz;
+   streak=bayStreak(precipitationGain,under,distance(p,cameraPosition),p.z-heightAt(p.xy),
+     position.y,lightning.y,precipitationSnow);
+   gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);
+ }`;
+ const rainFragment='varying vec4 streak;void main(){gl_FragColor=streak;}';
+ const whitecaps=contacts=>({
+   vertexShader:'varying vec2 uvPatch;void main(){uvPatch=uv;gl_Position=vec4(position.xy,0.,1.);}',
+   fragmentShader:oceanHeightGLSL+foamPatchGLSL+OceanTileStages.facetNoise+`
+     {{ PatchSample }}
+     {{ FoamWind }}
+     {{ WaveGroup }}
+     {{ GroupDetail }}
+     {{ GroupCrossing }}
+     {{ HistorySpread }}
+     {{ FilmTexel }}
+     {{ Sheet }}
+     {{ Packet }}
+     {{ Compression }}
+     {{ Spill }}
+     {{ Advection }}
+     {{ Persistence }}
+     {{ Deposit }}
+     {{ Coverage }}
+     {{ Gradient }}
+     uniform sampler2D windMap,history;
+     uniform vec4 shortModes[12],waveWash[24];
+     uniform int waveWashCount;
+     ${contacts?`
+     // Deposit aerated water from the measured V contact out to the
+     // detachment line. History subsequently follows the surface current.
+     uniform vec4 breakingFeet[2];
+     float sheetFilm(vec2 world,vec4 foot,float side){
+       vec2 local=bayLocalAxes(world.x,world.y,foot.x,foot.y,boat.z).xy;
+       return baySheet(-local.x,side*local.y,foot.z,foot.w).x;
+     }`:''}
+     uniform float elapsed,hasHistory,windBlend,windPeriod,windFieldActive,referenceWind,bearing,tm;
+     uniform vec2 patchCenter,previousCenter,surfaceCurrent;
+     varying vec2 uvPatch;
+     void main(){
+       vec4 cell=bayPatchSample(uvPatch.x,uvPatch.y,patchCenter.x,patchCenter.y,
+         foamPatchNearWidth,foamPatchCurvature,bearing);
+       vec2 world=cell.xy,downwind=cell.zw;
+       vec4 air=texture2D(windMap,world/windPeriod+.5/48.);
+       float exposure=swellExposure(world,downwind);
+       vec2 winds=bayFoamWind(air.r,air.g,air.b,air.a,windBlend,referenceWind,${windTextureRange}.,
+         windFieldActive,exposure).xy;
+       float wind10=winds.x,waveWind=winds.y;
+       vec2 local=bayLocalAxes(world.x,world.y,0.,0.,bearing).xy;
+       vec4 group=bayWaveGroup(world.x,world.y,spectrumDrift.x,spectrumDrift.y,bearing,${crestSpeed},tm);
+       vec2 packet=facetNoise(group.zw);
+       vec4 samples=bayGroupDetail(group.x,group.y,packet.x,packet.y,tm);
+       vec2 detail=facetNoise(samples.xy);
+       // Keep the resolved wave phase at the hull. Scatter the optical
+       // short-wave tail gradually as it leaves the contact region.
+       vec4 warp=bayPacket(length(world-patchCenter),packet.x,packet.y,detail.x,detail.y);
+       float distant=warp.w;
+       vec2 crossing=facetNoise(bayGroupCrossing(group.x,group.y,detail.x,detail.y).xy);
+       vec2 crossSea=facetNoise(samples.zw);
+       vec3 strain=vec3(0.);
+       vec2 gradient=vec2(0.);
+       // Reconstruct the slope and compression from the same Modelica
+       // Fourier coefficients used by the water mesh and camera port.
+       float variance=0.;
+       for(int i=0;i<12;i++){
+         vec4 mode=shortModes[i];
+         float phase=dot(local,mode.xy)+mode.w;
+         bayCompressionResult resolved=bayCompression(mode.x,mode.y,mode.z,phase,fwidth(phase),
+            warp.x,warp.y,warp.z,crossSea.x,crossSea.y,detail.x,crossing.y,packet.y);
+         strain+=vec3(resolved.xx,resolved.yy,resolved.xy);
+         gradient+=vec2(resolved.gx,resolved.gy);
+         variance+=resolved.variance;
+       }
+       vec2 height=sampledHeightsAt(world);
+       vec2 spacing=2.*downwind;
+       vec2 crest=2.*height-sampledHeightsAt(world-spacing)-sampledHeightsAt(world+spacing);
+       float crestCurvature=crest.y*.25;
+       float source=baySpill(wind10,strain.x,strain.y,strain.z,variance,crestCurvature,
+          gradient.x,gradient.y,fwidth(gradient.x),packet.y,detail.x,distant).x;
+       vec4 travel=bayAdvection(elapsed,downwind.x,downwind.y,surfaceCurrent.x,surfaceCurrent.y,
+          wind10,${windFraction},${crestSpeed},strain.x,strain.z);
+       vec2 back=foamPatchUV(world-travel.xy-previousCenter);
+       float residual=0.,freshSource=source;
+       if(hasHistory>.5&&all(greaterThan(back,vec2(0.)))&&all(lessThan(back,vec2(1.)))){
+         // Follow the dominant short-wave phase for the brief active stage.
+         // Decay continuously as the crest loses its compression.
+         vec2 crestBack=foamPatchUV(world-travel.zw-previousCenter);
+         vec4 taps=bayHistorySpread(crestBack.x,crestBack.y,back.x,back.y,downwind.x,downwind.y,
+            foamPatchNearWidth,foamPatchCurvature,elapsed);
+         vec3 previous=vec3(0.);
+         if(all(greaterThan(crestBack,vec2(0.)))&&all(lessThan(crestBack,vec2(1.)))){
+           previous=vec3(texture2D(history,crestBack).r,texture2D(history,crestBack+taps.xy).r,
+             texture2D(history,crestBack-taps.xy).r);
+         }
+         vec3 foam=vec3(texture2D(history,back).g,texture2D(history,back-taps.zw).g,
+           texture2D(history,back+taps.zw).g);
+         vec2 state=bayPersistence(elapsed,wind10,crossing.y,source,
+           previous.x,previous.y,previous.z,foam.x,foam.y,foam.z).xy;
+         freshSource=state.x;
+         residual=state.y;
+       }
+       float entrained=0.,deposit=0.;
+       ${contacts?`
+       if(distance(world,boat.xy)<8.){
+         entrained=max(sheetFilm(world,breakingFeet[0],1.),sheetFilm(world,breakingFeet[1],-1.));
+         if(bowFoamAvailable>.5)entrained=max(entrained,bowFoamCoverage(bowLocal(world)));
+       }`:''}
+       // Air entrained at water entries travels with the other residual foam.
+       if(waveWashCount>0){
+         for(int i=0;i<24;i++){
+           if(i>=waveWashCount)break;
+           vec4 hit=waveWash[i];
+           vec2 d=world-hit.xy;
+           deposit=max(deposit,bayDeposit(dot(d,d),hit.z).x);
+         }
+       }
+       residual=bayCoverage(residual,source,entrained,deposit,elapsed).x;
+       float cellSize=max(fwidth(world.x),fwidth(world.y));
+       float scale=bayGradient(waveWind,exposure,cellSize,distant).x;
+       gl_FragColor=bayFilmTexel(freshSource,residual,gl_FragCoord.x,gl_FragCoord.y,tm,
+         gradient.x,gradient.y,downwind.x,downwind.y,scale);
+     }
+   `});
+ return {field,foamPatchGLSL,oceanHeightGLSL,lightShader:foamPatchGLSL+OceanTileStages.waveLight,shortWaves,rainVertex,rainFragment,whitecaps};
+}
+
+export function bindHarborClouds(shader,light){
+  shader.uniforms.cloudLight=light;
+  shader.fragmentShader=`uniform vec3 cloudLight;
+{{ CloudLight }}
+`+shader.fragmentShader.replace('#include <map_fragment>',`
+    #include <map_fragment>
+    vec3 source=mat3(viewMatrix)*cloudLight;
+    diffuseColor.rgb*=bayCloudLight(vMapUv.x,vMapUv.y,source.x,source.y,source.z).x;
+  `);
+}

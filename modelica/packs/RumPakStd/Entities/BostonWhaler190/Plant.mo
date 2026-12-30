@@ -3,6 +3,9 @@ model Plant "Planing center-console boat with a steerable outboard"
   import Modelica.Units.SI;
   constant SI.Acceleration gravity=Modelica.Constants.g_n;
 
+  final parameter Real hull[42,3]=Rumoca.Marine.Sailing.Shore.committeeVertices();
+  final parameter Integer hullFaces[80,3]=Rumoca.Marine.Sailing.Shore.committeeFaces();
+  final parameter Real contactSites[42,4]=cat(2,hull,fill(280.0,42,1));
   parameter SI.Mass mass=1256 "Loaded mass with full tank";
   parameter SI.Area waterplaneArea=7.6 "Effective buoyancy area of the four stations";
   parameter SI.Density waterDensity=1025;
@@ -18,6 +21,10 @@ model Plant "Planing center-console boat with a steerable outboard"
   final parameter Real fuelCapacity(unit="l")=227;
   parameter Real initialFuelLitres(min=0,max=fuelCapacity,unit="l")=fuelCapacity;
   final parameter SI.Length propellerRadius=.186,propellerOffset=.39,propellerPivot=-3.08,propellerHeight=-.56;
+  final parameter Real hullStations[7]={-2.91,-2.15,-1.04,.12,1.25,2.23,2.98};
+  final parameter Real halfStripBeam[7]={.45,.56,.60,.60,.54,.37,.015};
+  final parameter Real stripX[6]={.5*(hullStations[i]+hullStations[i+1]) for i in 1:6};
+  final parameter Real stripArea[6]={(hullStations[i+1]-hullStations[i])*(halfStripBeam[i]+halfStripBeam[i+1]) for i in 1:6};
   final parameter SI.Position stationX[4]={1.65,1.65,-1.65,-1.65},stationY[4]={.65,-.65,.65,-.65};
   parameter SI.Position bowRollerBody[3]={3.04,0,1.055} "Bow roller attachment in forward, port, up axes";
 
@@ -39,6 +46,7 @@ model Plant "Planing center-console boat with a steerable outboard"
   output Real propellerWetFraction "Fraction of the propeller disk below the local water surface";
   output SI.Length propellerDepth "Positive depth below the local water surface";
   output SI.Position stationSamplePointsENU[4,2] "East and north positions of the flotation stations";
+  output SI.Volume cellVolume[4] "Water displaced by each finite flotation cell";
   output Real buoyancyLoads[4,6] "Station coordinates and buoyancy forces, ENU";
   output Real propulsorLoads[1,6] "Propeller position and force in hull axes";
   output Real inertiaState[7] "Laden mass, effective roll/pitch/yaw inertia and center of mass";
@@ -47,6 +55,8 @@ model Plant "Planing center-console boat with a steerable outboard"
   output SI.Velocity velocityENU[3];
   output SI.AngularVelocity angularVelocityENU[3] "World angular velocity for loads applied to the hull";
 
+  output Real engineRunning=powerplant.engineRunning;
+protected
   SI.Position east(start=initialEast,fixed=true),north(start=initialNorth,fixed=true),z(start=initialZ,fixed=true);
   SI.Angle yaw(start=initialHeading,fixed=true),roll(start=initialRoll,fixed=true),pitch(start=initialPitch,fixed=true);
   SI.Velocity surge(start=0,fixed=true),sway(start=0,fixed=true),vertical(start=0,fixed=true);
@@ -54,7 +64,6 @@ model Plant "Planing center-console boat with a steerable outboard"
   Rumoca.Marine.Powerboats.EngineFuelSystem powerplant(capacity=fuelCapacity,tankCenter=fuelCenter,initialFuelLitres=initialFuelLitres,
     idleFuelRate=2.3,fullFuelRate=55,throttleLever=throttleLever);
 
-protected
   constant SI.Time waterSamplePeriod=.1;
   constant SI.Force forceUnit=1;
   constant SI.Torque momentUnit=1;
@@ -152,6 +161,7 @@ equation
     stationRate[i]=vertical+angularVelocityENU[1]*stationArm[i,2]-angularVelocityENU[2]*stationArm[i,1];
     wetFraction[i]=noEvent(max(0,min(1,.5+
       (localSea[i]-z-stationArm[i,3]+planing)/(2*projectedHalfHeight))));
+    cellVolume[i]=reserveFlotationMass/(4*waterDensity)*wetFraction[i];
     lift[i]=noEvent(max(0,reserveFlotationMass*gravity/4*wetFraction[i]+
       1300*min(1,10*min(wetFraction[i],1-wetFraction[i]))*
       ((sea[i]-previousSea[i])/waterSamplePeriod-stationRate[i])));

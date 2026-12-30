@@ -16,7 +16,13 @@ package Tactics "Ocean harbor sailing tactics: the island passage, right of way 
     leg:=goal-position;
     fraction:=max(0,min(1,relative*leg/max(1e-9,leg*leg)));
     closest:=relative-fraction*leg;
-    if closest*closest < (islandClearance+3)^2 then
+    // If already inside the clearance circle, a tangent lies abeam.
+    // Keep an outward leg and route an inward leg back into open water.
+    if relative*relative < (islandClearance+3)^2 then
+      if leg*relative>=0 or (leg*relative)^2 < .25*(leg*leg)*(relative*relative) then
+        waypoint:=position-relative;
+      end if;
+    elseif closest*closest < (islandClearance+3)^2 then
       distance:=sqrt(relative*relative);
       bearing:=atan2(relative[2],relative[1]);
       offset:=asin(min(1,(islandClearance+3)/max(1e-6,distance)))+.10;

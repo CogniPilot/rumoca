@@ -3,7 +3,7 @@
 //! P is read-only throughout one emitted program; carried state is published
 //! only after its programs complete. Register-version receipts prove that a
 //! gather still reads the original load, not a later overwritten register.
-use super::RegisterVersionProgram;
+use super::{RegisterOperandPiece, RegisterVersionProgram};
 use crate::{LinearOp, TensorIndex, TensorInputKind};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -99,21 +99,26 @@ fn input_view(
         .operands()
         .iter()
         .find(|piece| piece.selection() == (start, 1) && piece.registers() == range)?;
-    let LinearOp::TensorLoad {
-        dst_start,
-        input: TensorInputKind::P,
-        input_start,
-        seed_start: None,
-        lanes: 1,
-        ..
-    } = program[piece.producer()]
-    else {
-        return None;
-    };
-    Some((
-        piece.producer(),
-        input_start.checked_add(start.checked_sub(dst_start as usize)?)?,
-    ))
+    Some((piece.producer(), piece.tensor_parameter_start(program)?))
+}
+
+impl RegisterOperandPiece {
+    /// First parameter of this live slice, even when adjacent loads share
+    /// one producer. The caller checks coverage of the entire operand.
+    pub(crate) fn tensor_parameter_start(&self, program: &[LinearOp]) -> Option<usize> {
+        let LinearOp::TensorLoad {
+            dst_start,
+            input: TensorInputKind::P,
+            input_start,
+            seed_start: None,
+            lanes: 1,
+            ..
+        } = program[self.producer()]
+        else {
+            return None;
+        };
+        input_start.checked_add(self.registers().start.checked_sub(dst_start as usize)?)
+    }
 }
 
 #[cfg(test)]

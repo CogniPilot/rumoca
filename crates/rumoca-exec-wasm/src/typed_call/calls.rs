@@ -138,11 +138,7 @@ impl Emitter<'_> {
             bytes: 8,
         };
         self.address(result);
-        let returned_reference = self
-            .plan
-            .register_hints
-            .get(&source.index())
-            .is_some_and(|(returned, _)| self.plan.output_slots.get(*returned) == Some(&slot));
+        let returned_reference = self.plan.forwards_result(source, slot);
         match value.pointer_cell() {
             Some(PointerCell::Scratch(cell)) if returned_reference => {
                 self.push(I::LocalGet(2));

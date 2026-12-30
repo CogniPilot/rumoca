@@ -1,0 +1,47 @@
+{{ gpu.FlightMaterial }}
+// Camera and sampler bindings for the Modelica particle and heat projections.
+struct FlightFrame {
+    view: mat4x4f,
+    projection: mat4x4f,
+    jet: mat4x4f,
+    eye_time: vec4f,
+    power: vec4f,
+}
+@group(0) @binding(0) var<uniform> flight_frame: FlightFrame;
+@group(0) @binding(1) var flight_image: texture_2d<f32>;
+@group(0) @binding(2) var flight_filter: sampler;
+
+struct FlightVarying {
+    @builtin(position) clip: vec4f,
+    @location(0) local: vec3f,
+    @location(1) tint: vec4f,
+}
+
+@vertex fn flight_quad(@builtin(vertex_index) i: u32, @location(0) center: vec3f,
+    @location(1) params: vec4f, @location(2) tint: vec4f) -> FlightVarying {
+    let u = f32(i & 1u);
+    let view = flight_frame.view * vec4f(center,1.);
+    let corner = earthFlightCorner(u, f32(i >> 1u), view.x, view.y, view.z,
+        params.x, params.y, params.w, flight_frame.projection[1][1], tint.w);
+    let clip = flight_frame.projection * vec4f(corner.xy, view.zw);
+    return FlightVarying(clip, vec3f(u,corner.z,0.), vec4f(tint.rgb,params.z));
+}
+
+@fragment fn flight_particle(in: FlightVarying) -> @location(0) vec4f {
+    let pixel = textureSample(flight_image, flight_filter, in.local.xy);
+    return earthFlightInk(pixel.r, pixel.g, pixel.b, pixel.a, in.tint.r, in.tint.g, in.tint.b, in.tint.a);
+}
+
+@vertex fn flight_box(@location(0) local: vec3f) -> FlightVarying {
+    let view = flight_frame.view * flight_frame.jet * vec4f(local,1.);
+    return FlightVarying(flight_frame.projection * view,local,vec4f(1.));
+}
+
+@fragment fn flight_heat(in: FlightVarying) -> @location(0) vec4f {
+    let eye = flight_frame.eye_time;
+    let size = vec2f(textureDimensions(flight_image));
+    let lookup = earthHeatLookup(eye.x,eye.y,eye.z,in.local.x,in.local.y,in.local.z,
+        in.clip.x,in.clip.y,size.x,size.y,eye.w,flight_frame.power.x);
+    if lookup.z == 0. { discard; }
+    return textureSampleLevel(flight_image,flight_filter,lookup.xy,0.);
+}

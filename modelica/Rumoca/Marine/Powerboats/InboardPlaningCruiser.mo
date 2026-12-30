@@ -7,7 +7,12 @@ model InboardPlaningCruiser "Reduced-order inboard cruiser with a shaft propelle
     rudderInflow=waterRelativeBody+cross(transpose(rotationBodyToENU)*angularVelocityENU,propulsion.rudderCenter),
     propellerDepth=meanSeaLevel+driveWaterElevation[1]-drivePointsENU[1,3],
     rudderDepth=meanSeaLevel+driveWaterElevation[2]-drivePointsENU[2,3]);
+protected
+  Real shaftRPM(start=0,fixed=true),effectiveThrottle;
 equation
+  effectiveThrottle=powerplant.engineRunning*powerplant.throttle;
+  der(shaftRPM)=((if effectiveThrottle>=0 then shaftRpmAhead else shaftRpmAstern)*effectiveThrottle-shaftRPM)/shaftTimeConstant;
+  lateralForce=-mass*(1.5+.45*abs(sway))*sway;
   drivePointsENU[1,:]={east,north,up}+rotationBodyToENU*propulsion.propellerCenter;
   drivePointsENU[2,:]={east,north,up}+rotationBodyToENU*propulsion.rudderCenter;
   driveForce=heelPitch*(propulsion.propellerForce+propulsion.rudderForce);

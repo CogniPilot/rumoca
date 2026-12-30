@@ -96,8 +96,8 @@ fn refresh_residual_probe_uses_the_actual_representable_displacement() {
     let (runtime, calls, _) = prepared_runtime();
     let scalar = runtime.scalar_execution().unwrap();
     let row = scalar.scalar.algebraic_refresh.rows.first().unwrap();
-    // The fixture's row is y[1] = 0. A unit perturbation rounds away
-    // or changes the coordinate by two at this magnitude.
+    // The fixture's row is y[1] = 0. At 2^53 and above, adding one can
+    // leave the stored coordinate unchanged or advance it by two.
     for current in [9007199254740992.0, 9007199254740994.0, f64::MAX, -f64::MAX] {
         let y = [1.0, current];
         let result = scalar

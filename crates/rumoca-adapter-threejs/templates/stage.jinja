@@ -1,0 +1,584 @@
+{% macro invoke(op) -%}
+{{ op.function }}({{ op.inputs|join(",") }})
+{%- endmacro %}
+{% if part == "instances" %}
+{% for code in functions %}
+{{ code }}
+{% endfor %}
+uniform int {{ count }};
+uniform vec3 {{ origin }};
+{% for type, buffer, local in uniforms %}
+uniform {{ type }} {{ buffer }}[{{ capacity }}];
+{% endfor %}
+{% for reduction in [coverage,radiance] %}
+{% if reduction.step is defined %}
+bool {{ reduction.name }}(vec3 point,vec3 ray,inout float opacity,inout float limit) {
+{% else %}
+vec3 {{ reduction.name }}(vec3 point,float daylight) {
+  vec3 sum=vec3(0.);
+{% endif %}
+  for(int i=0;i<{{ count }};++i){
+{% for type, buffer, local in uniforms %}
+    {{ type }} {{ local }}={{ buffer }}[i];
+{% endfor %}
+    if({{ invoke(reduction.gate) }}.x==0.)continue;
+{% if reduction.step is defined %}
+    vec4 state={{ invoke(reduction.start) }};
+    if(state.w>0.){
+      for(int n=0;n<{{ bisections }};++n) state={{ invoke(reduction.step) }};
+    }
+    vec4 mask={{ invoke(reduction.reduce) }};
+    opacity=min(opacity,mask.y);
+    limit=min(limit,mask.z);
+    if(mask.x>0.)return true;
+{% else %}
+    sum+={{ invoke(reduction.reduce) }}.rgb;
+{% endif %}
+  }
+  return {{ "false" if reduction.step is defined else "sum" }};
+}
+{% endfor %}
+{% elif part == "catalog" %}
+{{ starKernels }}
+uniform sampler2D starAtlas;
+uniform highp sampler2D starCatalog;
+uniform mat3 earthToCatalog;
+uniform vec4 planetDirections[7];
+uniform float starAltitude,skyClock,starHaze;
+uniform bool haveStars,haveCatalog;
+
+vec4 starEntry(int index) {
+  int width=textureSize(starCatalog,0).x;
+  return texelFetch(starCatalog,ivec2(index%width,index/width),0);
+}
+
+vec2 starFootprint(vec3 d,evStarFrameResult f){
+  return evStarFootprint(d.x,d.y,d.z,f.ux,f.uy,f.uz,f.vx,f.vy,f.vz).xy;
+}
+vec3 starLight(float r2,vec4 source,float hip,float elevation){
+  return evStarRadiance(r2,source.r,source.g,source.b,source.a,hip,skyClock,elevation,
+      sunDir.z,starAltitude,starHaze).rgb;
+}
+vec3 nightSky(vec3 d) {
+  vec3 ray=normalize(earthToCatalog*d),dx=dFdx(ray),dy=dFdy(ray);
+  evStarMapResult sky=evStarMap(ray.x,ray.y,ray.z,d.z,sunDir.z);
+  if(sky.visible==0.)return vec3(0.);
+  evStarFrameResult frame=evStarFrame(ray.x,ray.y,ray.z,dx.x,dx.y,dx.z,dy.x,dy.y,dy.z);
+  vec3 stars=vec3(0.);
+  if(haveCatalog){
+    ivec2 cell=ivec2(starEntry(int(evStarCell(ray.x,ray.y,ray.z).x)).xy);
+    for(int i=0;i<cell.y;i+=4){
+      ivec4 ids=ivec4(starEntry(cell.x+i/4));
+      for(int j=0;j<4 && i+j<cell.y;j++){
+        vec4 pos=starEntry(ids[j]);
+        vec2 tap=starFootprint(ray-pos.xyz,frame);
+        if(tap.y>0.)stars+=starLight(tap.x,starEntry(ids[j]+1),pos.w,d.z);
+      }
+    }
+  }
+  for(int k=0;k<7;k++){
+    vec4 body=planetDirections[k];
+    if(body.w<=0.)continue;
+    vec2 tap=starFootprint(earthToCatalog*(d-body.xyz),frame);
+    if(tap.y>0.)stars+=starLight(tap.x,vec4(evPlanetHue(float(k),body.w).rgb,body.w),0.,d.z);
+  }
+  vec3 ambient=haveStars?textureLod(starAtlas,vec2(sky.u,sky.v),0.).rgb:vec3(0.);
+  return evStarColor(stars.r,stars.g,stars.b,ambient.r,ambient.g,ambient.b,
+                     sky.diffuse,sky.direct,sky.extinction).rgb;
+}
+{% elif part == "sky-lookup" %}
+uniform sampler2D skyMap;
+uniform vec3 sunDir,moonDir;
+uniform float tm,storm;
+{{ DomeAddress }}
+{{ DomeLookup }}
+{{ DomeSun }}
+vec2 skyUV(vec3 d){return earthDomeAddress(d.x,d.y,d.z).xy;}
+vec4 sampleSky(vec3 d){return textureLod(skyMap,skyUV(d),0.);}
+vec4 sunlitSky(vec3 d){
+  vec3 q=earthDomeLookup(d.x,d.y,d.z,sunDir.x,sunDir.y,sunDir.z).xyz;
+  vec4 s=textureLod(skyMap,q.xy,0.);
+  return earthDomeSun(d.z,q.z,fwidth(q.z),s.r,s.g,s.b,s.a);
+}
+vec3 skyColor(vec3 d){return sunlitSky(d).rgb;}
+{% elif part == "radiance" %}
+uniform vec3 sunDir,moonDir;
+uniform float tm,storm;
+uniform vec2 cloudTravel,lightning;
+{{ TextureNoise }}
+{{ TextureCloud }}
+{{ BasinFairWeather }}
+{{ AtlasRay }}
+{{ StormTransfer }}
+{{ StormResolve }}
+vec4 radianceAt(vec2 uv){
+  earthAtlasRayResult p=earthAtlasRay(uv.x,uv.y,sunDir.x,sunDir.y,sunDir.z,
+    moonDir.x,moonDir.y,moonDir.z,cloudTravel.x,cloudTravel.y,storm,oceanDetail);
+  if(p.cumulus>0.)return fairWeather(vec3(p.east,p.north,p.up),vec3(p.red,p.green,p.blue),
+    vec3(p.vaporR,p.vaporG,p.vaporB),p.day);
+  if(p.steps<=0.)return vec4(p.red,p.green,p.blue,p.through);
+  vec4 s=vec4(0.,0.,0.,1.);
+  for(int i=0;i<int(p.steps);i++)
+    s=earthStormTransfer(s.r,s.g,s.b,s.a,p.east,p.north,p.up,p.dusk,p.steps,float(i),
+      cloudTravel.x,cloudTravel.y,sunDir.x,sunDir.y,sunDir.z);
+  return earthStormResolve(p.east,p.north,p.up,storm,p.day,p.ambient,s.r,s.g,s.b,s.a,
+    sunDir.z,p.sunCosine,p.moonCosine,p.moonlight,tm,lightning.x,lightning.y,p.red,p.green,p.blue,p.through);
+}
+{% elif part == "volume-depth" %}
+#include <common>
+#include <logdepthbuf_pars_fragment>
+{{ depthKernels }}
+uniform mat4 projectionMatrix;
+uniform highp sampler2D solidDepth;
+uniform bool clipToSolid;
+float volumeLogScale(){
+#ifdef USE_LOGDEPTHBUF
+  return logDepthBufFC;
+#else
+  return 0.;
+#endif
+}
+float surfaceDistance(){
+  float d=texelFetch(solidDepth,ivec2(gl_FragCoord.xy),0).r;
+  return evSurfaceDistance(d,projectionMatrix[2][2],projectionMatrix[3][2],volumeLogScale()).x;
+}
+float volumeDepth(float z){
+  vec4 clip=projectionMatrix*vec4(0.,0.,-z,1.);
+  return evVolumeDepth(z,clip.z,clip.w,volumeLogScale()).x;
+}
+{% elif part == "cookie" %}
+if(inSpotLightMap){
+  directLight.color*=earth{{ model }}({{ arguments|join(",") }}).rgb;
+}
+{% elif part == "field" %}
+{% if spray %}
+varying vec2 disc;
+varying float opacity;
+{% else %}
+varying vec3 positionENU;
+varying vec2 gradient;
+uniform vec4 stems[2],sterns[2],tracks[48];
+{% endif %}
+{% if vertex or not spray %}
+uniform vec4 hullBasis,hullMotion;
+uniform float viewTime;
+{% endif %}
+{% if vertex %}
+uniform sampler2D incident;
+uniform vec2 tide;
+uniform vec4 swell;
+{% if spray %}
+uniform vec3 jets[8];
+{% endif %}
+{% else %}
+uniform vec3 sourceENU;
+{% if spray %}
+{{ WaterSprayPixel }}
+{% else %}
+uniform vec2 waterWind;
+uniform bool hasSky;
+uniform sampler2D skyMap;
+{{ DomeAddress }}
+{% endif %}
+{% endif %}
+{% if vertex or not spray %}
+{% include "water-field" %}
+{% endif %}
+void main(){
+{% if vertex %}
+  vec2 eye=vec2(cameraPosition.x,-cameraPosition.z);
+{% if spray %}
+  if(earthWaterEmitter(hullMotion.w,hullBasis.z,hullBasis.w).x==0.){
+    gl_Position=vec4(0.,0.,2.,1.);
+    return;
+  }
+  SprayPoint drop=spray_point(uint(position.z),eye);
+  disc=position.xy;
+  opacity=drop.visibility;
+  vec4 point=viewMatrix*vec4(drop.en.x,drop.height,-drop.en.y,1.);
+  point.xy+=disc*drop.radius;
+  gl_Position=projectionMatrix*point;
+{% else %}
+  vec4 world=modelMatrix*vec4(position,1.);
+  gradient=vec2(0.);
+  if(tide.y>0.){
+    SurfacePoint p=surface_point(position.xy,eye,tide.y);
+    world=vec4(p.en.x,p.height,-p.en.y,1.);
+    gradient=p.gradient;
+  }
+  positionENU=vec3(world.x,-world.z,world.y);
+  gl_Position=projectionMatrix*viewMatrix*world;
+{% endif %}
+{% else %}
+{% if spray %}
+  gl_FragColor=earthWaterSprayPixel(disc.x,disc.y,opacity,sourceENU.z);
+{% else %}
+  vec3 eye=vec3(cameraPosition.x,-cameraPosition.z,cameraPosition.y);
+  gl_FragColor=surface_color(positionENU,eye,gradient,waterWind,sourceENU,1.,viewTime,viewTime);
+{% endif %}
+  #include <colorspace_fragment>
+{% endif %}
+}
+{% elif part == "terrain" %}
+{% for code in functions %}
+{{ code }}
+{% endfor %}
+varying vec3 point;
+{% if shape == "mesh" %}
+varying vec3 tint,terrainNormal;
+{% elif shape == "profile" %}
+varying vec3 sectionNormal,foamState;
+varying vec2 flow;
+{% elif shape == "drops" %}
+varying float visibility;
+{% endif %}
+{% if survey %}
+uniform sampler2D shoreline;
+uniform vec2 shoreRange;
+uniform float beachSlope,tide;
+float contour(float north){
+  vec2 tap=earthShoreIndex(north,shoreRange.x,shoreRange.y,float(textureSize(shoreline,0).x-1)).xy;
+  int i=int(tap.x);
+  return earthShoreLine(texelFetch(shoreline,ivec2(i,0),0).r,
+    texelFetch(shoreline,ivec2(i+1,0),0).r,tap.y,tide,beachSlope).x;
+}
+{% if shape != "mesh" %}
+uniform float tm;
+{% if not vertex or shape != "grid" %}
+uniform float span,swell,windChop;
+{% endif %}
+{% endif %}
+{% endif %}
+{% if vertex %}
+{% if shape in ["grid","profile"] %}
+uniform vec2 northRange;
+{% endif %}
+{% if motion %}
+uniform sampler2D breakerMotion;
+{% elif shape == "grid" %}
+uniform vec2 crossRange;
+{% endif %}
+void main(){
+{% if shape == "dome" %}
+  point=position;
+  gl_Position=(projectionMatrix*vec4(mat3(viewMatrix)*position,1.)).xyww;
+{% else %}
+{% if shape == "mesh" %}
+  point=(modelMatrix*vec4(position,1.)).xyz;
+  terrainNormal=normalize(mat3(modelMatrix)*normal);
+  tint=color;
+{% else %}
+{% if shape == "drops" %}
+  vec4 drop=earthShoreLaunch(position.x,position.y,position.z,tm,span,swell,windChop);
+  float north=drop.x,offset=drop.y,lift=drop.z;
+  visibility=drop.w;
+{% else %}
+  float north=earthShoreCoordinate(northRange.x,northRange.y,position.x).x;
+{% if shape == "grid" %}
+  float offset=earthShoreCoordinate(crossRange.x,crossRange.y,position.y).x,lift=0.;
+{% endif %}
+{% endif %}
+{% if shape == "profile" %}
+{% if motion %}
+  earthShorePacketResult p=earthShorePacket(north,tm,span,swell,windChop);
+  vec2 size=vec2(textureSize(breakerMotion,0));
+  vec4 v=texture2D(breakerMotion,earthShoreMotion(position.y,p.frame,size.x,size.y).xy);
+  earth{{ position }}Result s=earth{{ position }}(contour(north),north,position.y,v.x,v.y,v.z,v.w,
+    p.front,p.scale,p.age,p.frame,p.ragged,p.weight,p.strength,tm,beachSlope,tide);
+{% else %}
+  earth{{ position }}Result s=earth{{ position }}(contour(north),north,position.y,tide,beachSlope,tm,span,swell,windChop);
+{% endif %}
+  point=vec3(s.east,s.up,-north);
+  sectionNormal=vec3(s.normalE,s.normalN,s.normalU);
+  flow=vec2(s.flowE,s.flowN);
+  foamState=vec3(s.edge,s.amount,s.burst);
+{% else %}
+  point=vec3(earth{{ position }}(contour(north),north,offset,tide,tm,lift).xy,-north);
+{% endif %}
+{% endif %}
+  gl_Position=projectionMatrix*viewMatrix*vec4(point,1.);
+{% if shape == "drops" %}
+  gl_PointSize=earthShoreDiameter(gl_Position.w).x;
+{% endif %}
+{% endif %}
+}
+{% else %}
+{% if shape == "mesh" %}
+uniform vec3 sunDirection;
+{% endif %}
+void main(){
+  vec3 p=vec3(point.x,-point.z,point.y);
+{% if shape == "dome" %}
+  vec3 d=normalize(p);
+  gl_FragColor=vec4(earth{{ pixel }}(d.x,d.y,d.z).rgb,1.);
+{% else %}
+  vec4 eye=earthShoreEye(p.x,p.y,p.z,cameraPosition.x,-cameraPosition.z,cameraPosition.y);
+{% if shape == "mesh" %}
+  vec2 width=fwidth(p.xy);
+  gl_FragColor=earth{{ pixel }}(p.x,p.y,contour(p.y),width.x,width.y,
+    terrainNormal.x,-terrainNormal.z,terrainNormal.y,sunDirection.x,-sunDirection.z,sunDirection.y,
+    tint.r,tint.g,tint.b,eye.w);
+{% elif shape == "grid" %}
+  vec2 adjacent=earthShoreStencil(p.y).xy;
+  gl_FragColor=earth{{ pixel }}(p.x,p.y,contour(p.y),contour(adjacent.x),contour(adjacent.y),
+    beachSlope,tm,span,swell,windChop,eye.x,eye.y,eye.z,eye.w);
+{% elif shape == "profile" %}
+  gl_FragColor=earth{{ pixel }}({{ "0." if motion else "1." }},foamState.x,foamState.y,foamState.z,flow.x,flow.y,
+    sectionNormal.x,sectionNormal.y,sectionNormal.z,eye.x,eye.y,eye.z,eye.w);
+{% elif shape == "drops" %}
+  gl_FragColor=earth{{ pixel }}(gl_PointCoord.x,gl_PointCoord.y,visibility,eye.w);
+{% endif %}
+{% endif %}
+  if(gl_FragColor.a<=0.)discard;
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}
+{% endif %}
+{% elif part == "pass" %}
+{% if log_depth %}
+{% if vertex %}
+#include <common>
+#include <logdepthbuf_pars_vertex>
+{% else %}
+#include <logdepthbuf_pars_fragment>
+{% endif %}
+{% endif %}
+{% if geometry == "world" %}
+varying vec3 worldPoint;
+{% if not vertex %}
+uniform sampler2D skyMap;
+uniform float tm;
+{% if atmosphere %}
+uniform vec3 mist;
+{% else %}
+uniform vec3 sunDir;
+uniform vec2 waterWind;
+{% endif %}
+{% endif %}
+{% elif geometry == "quad" %}
+varying vec2 tc;
+{% elif geometry == "view" %}
+varying vec3 sight;
+{% if vertex %}
+uniform mat4 bankInverse;
+{% endif %}
+{% elif geometry in ["mesh","volume"] %}
+varying vec3 local;
+{% if not vertex and geometry == "volume" %}
+uniform sampler2D skyBanks;
+uniform mat4 bankProjection;
+{% endif %}
+{% elif geometry == "mapped" %}
+varying vec3 localPoint;
+varying vec2 uvPort;
+{% if vertex %}
+uniform mat4 {{ transform }};
+{% endif %}
+{% elif geometry == "instances" %}
+varying vec2 delta;
+flat varying vec3 source;
+flat varying vec3 tint;
+{% if vertex %}
+uniform vec4 {{ instance_buffer }}[{{ slots }}];
+{% endif %}
+{% elif geometry == "sheet" %}
+varying vec2 coord,profile;
+varying vec3 worldPoint;
+{% elif geometry == "ribbon" %}
+varying vec2 coord;
+varying vec3 parcel;
+varying vec4 tint;
+{% if not vertex %}
+{{ SprayRadius }}
+{% endif %}
+{% elif geometry == "point" %}
+varying vec4 vertexColor;
+{% if vertex %}
+attribute vec3 tint;
+{% endif %}
+{% elif geometry == "billboard" %}
+varying vec2 coord;
+varying float opacity;
+{% if vertex %}
+attribute vec3 center;
+{% endif %}
+{% endif %}
+{% if kernel %}
+{% if variant %}
+#ifdef {{ variant }}
+const float variantValue=1.;
+#else
+const float variantValue=0.;
+#endif
+{% endif %}
+{% for storage, type, name in declarations %}
+{{ storage }} {{ type }} {{ name }};
+{% endfor %}
+{% if sampler %}
+uniform sampler2D {{ sampler }};
+{% endif %}
+{{ function }}
+{% elif not vertex %}
+{% for type, name in uniforms|default([]) %}
+uniform {{ type }} {{ name }};
+{% endfor %}
+{% for code in functions %}
+{{ code }}
+{% endfor %}
+{% endif %}
+void main() {
+{% if vertex %}
+{% if geometry == "world" %}
+  worldPoint=(modelMatrix*vec4(position,1.)).xyz;
+  gl_Position=projectionMatrix*viewMatrix*vec4(worldPoint,1.);
+{% elif geometry == "quad" %}
+  tc=uv;
+  gl_Position=vec4(position.xy,0.,1.);
+{% elif geometry == "view" %}
+  gl_Position=vec4(position.xy,0.,1.);
+  vec3 ray=(bankInverse*gl_Position).xyz;
+  sight=vec3(ray.x,-ray.z,ray.y);
+{% elif geometry == "screen" or geometry == "far" %}
+  gl_Position=vec4(position.xy,{{ "1." if geometry == "far" else "0." }},1.);
+{% elif geometry in ["mesh","mapped","volume"] %}
+{% if geometry == "mapped" %}
+  localPoint=({{ transform }}*vec4(position,1.)).xyz;
+  uvPort=uv;
+{% else %}
+  local=position;
+{% endif %}
+  gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);
+{% elif geometry == "instances" %}
+  int i=3*gl_InstanceID;
+  vec4 origin={{ instance_buffer }}[i], axis={{ instance_buffer }}[i+1], light={{ instance_buffer }}[i+2];
+  vec4 view=viewMatrix*vec4(origin.xyz,1.);
+{% elif geometry == "point" %}
+  vec4 view=modelViewMatrix*vec4(position,1.);
+  gl_Position=projectionMatrix*view;
+{% elif geometry == "billboard" %}
+  vec4 view=modelViewMatrix*vec4(center,1.);
+  float viewDepth=-view.z;
+  float projectionScale=projectionMatrix[1][1];
+{% endif %}
+{% elif log_depth %}
+  #include <logdepthbuf_fragment>
+{% endif %}
+{% if kernel %}
+{% if not vertex and geometry == "sheet" %}
+  vec3 dx=dFdx(worldPoint),dy=dFdy(worldPoint);
+{% elif not vertex and geometry == "ribbon" %}
+  float radius=earthSprayRadius(coord.x,coord.y).x;
+  float footprint=fwidth(radius);
+{% endif %}
+{% if enabled %}
+  if({{ enabled }}<=0.) discard;
+{% endif %}
+{% if sampler and target == "alpha" %}
+  vec4 texel=texture2D({{ sampler }},coord);
+{% elif sampler and target == "rgb" %}
+  vec4 texel=texture2D({{ sampler }},vec2(.5));
+{% endif %}
+{% if target == "exposure" %}
+  earth{{ model }}Result result=earth{{ model }}({{ arguments|join(",") }});
+  coord=position.xy;
+  parcel=vec3(launch.xy,result.mist);
+  tint=vec4(result.red,result.green,result.blue,result.alpha);
+  gl_Position=result.visible>0. ? projectionMatrix*vec4(result.right,result.up,result.depth,1.) : vec4(2.,2.,2.,1.);
+{% elif target == "position" %}
+  earth{{ model }}Result result=earth{{ model }}({{ arguments|join(",") }});
+  source=vec3(result.distance_m,result.axisCos,axis.w);
+  tint=vec3(result.red,result.green,result.blue);
+  delta=vec2(result.deltaX,result.deltaY);
+  gl_Position=result.visible>0. ? projectionMatrix*vec4(result.x,result.y,result.z,view.w):vec4(2.,2.,2.,1.);
+{% else %}
+  vec4 result=earth{{ model }}({{ arguments|join(",") }});
+{% if target == "profile" %}
+  coord=uv;
+  profile=result.xy;
+  worldPoint=(modelMatrix*vec4(position,1.)).xyz;
+  gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);
+{% elif target == "size" %}
+  gl_Position.z=result.x;
+  gl_PointSize=result.y;
+  vertexColor=vec4(tint,result.z);
+{% elif target == "offset" %}
+  view.xy+=result.xy;
+  gl_Position=projectionMatrix*view;
+  coord=vec2(uv.x,result.z);
+  opacity=params.z;
+{% elif target == "alpha" %}
+  gl_FragColor=vec4(texel.rgb,result.x);
+{% elif target == "lookup" %}
+  if(result.z==0.) discard;
+  gl_FragColor=vec4(texture2D({{ sampler }},result.xy).rgb,1.);
+{% elif target == "masked" or target == "translucent" %}
+  if(result.w==0.) discard;
+  gl_FragColor=result;
+{% if target == "translucent" %}
+  #include <tonemapping_fragment>
+{% endif %}
+{% elif target == "rgb" %}
+  gl_FragColor=vec4(result.rgb,1.);
+{% else %}
+  gl_FragColor=result;
+{% endif %}
+{% endif %}
+{% elif not vertex and geometry == "volume" %}
+  vec3 ray=normalize(local),d=vec3(ray.x,-ray.z,ray.y);
+  vec2 span=cloudSpan(d);
+  vec4 clip=bankProjection*vec4(ray,0.);
+  evLayerSampleResult q=evLayerSample(clipToSolid?surfaceDistance():-1.,
+      (viewMatrix*vec4(ray,0.)).z,span.x,span.y,clip.x,clip.y,clip.w);
+  vec4 cloud=vec4(0.);
+  if(q.cached>0.) cloud=textureLod(skyBanks,vec2(q.u,q.v),0.);
+  else if(q.march>0.) cloud=integrateClouds(d,vec2(span.x,q.clipDistance));
+  float beam=q.receiver>0.?bankLighting(eye+d*q.limitKm):1.;
+  vec4 air=airShafts(d,q.limitKm);
+  gl_FragColor=evDisplayLayer(cloud.r,cloud.g,cloud.b,cloud.a,beam,air.r,air.g,air.b,air.a);
+  if(gl_FragColor.a<=0.) discard;
+  gl_FragDepth=volumeDepth(q.depthM);
+{% elif not vertex and geometry == "world" %}
+  vec2 dx=dFdx(worldPoint.xz),dy=dFdy(worldPoint.xz);
+  earth{{ projection }}Result p=earth{{ projection }}(worldPoint.x,worldPoint.y,worldPoint.z,
+      cameraPosition.x,cameraPosition.y,cameraPosition.z,dx.x,dx.y,dy.x,dy.y,tm,
+      sunDir.x,sunDir.y,sunDir.z{% if not atmosphere %},waterWind.x,waterWind.y{% endif %});
+  vec3 sky=textureLod(skyMap,vec2(p.u,p.v),0.).rgb;
+{% if atmosphere %}
+  vec4 cover=banks(vec3(p.east,p.north,p.up));
+  gl_FragColor=earth{{ material }}(sky.r,sky.g,sky.b,cover.r,cover.g,cover.b,cover.a,
+      sunDir.z,p.cosine,p.viewCos,p.ripple,p.range_m,mist.r,mist.g,mist.b);
+  #include <tonemapping_fragment>
+{% else %}
+  gl_FragColor=earth{{ material }}(sky.r,sky.g,sky.b,p.fresnel,p.cosine,sunDir.z,p.eyeUp,p.range_m);
+{% endif %}
+{% elif not vertex %}
+{% for op in operations %}
+{% if op.taps is defined %}
+{% for name, coordinate, index in op.taps %}
+  float {{ name }}=0.;
+{% endfor %}
+  if({{ op.enabled }}>0.){
+{% for name, coordinate, index in op.taps %}
+    {{ name }}={{ op.sampler }}({{ coordinate }}.xyz,{{ index }}.);
+{% endfor %}
+  }
+{% elif op.width == 1 %}
+  float {{ op.output }}={{ invoke(op) }};
+{% elif op.width == 2 %}
+  vec2 {{ op.output }}={{ invoke(op) }}.xy;
+{% else %}
+  vec{{ op.width }} {{ op.output }}={{ invoke(op) }};
+{% endif %}
+{% endfor %}
+  gl_FragColor={{ "vec4(result,0.,1.)" if operations[-1].width == 2 else "result" }};
+{% if tonemap|default(false) %}
+  #include <tonemapping_fragment>
+{% endif %}
+{% endif %}
+{% if vertex and log_depth %}
+  #include <logdepthbuf_vertex>
+{% elif not vertex and display %}
+  #include <colorspace_fragment>
+{% endif %}
+}
+{% endif %}

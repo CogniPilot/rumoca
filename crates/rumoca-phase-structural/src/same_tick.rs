@@ -813,14 +813,19 @@ fn collect_discrete_value_writers<'dae>(
             }
             continue;
         }
-        let mut reads = OwnerReadViews::default();
-        for branch in branches.iter() {
-            for (value, _) in branch.values().iter() {
+        // A branch has one value per target in owner order. Union the
+        // alternatives for each target separately. Otherwise a read of a
+        // sibling's result in a later value also makes its inputs depend on it.
+        for (column, target) in owner.targets().iter().enumerate() {
+            let mut reads = OwnerReadViews::default();
+            for branch in branches.iter() {
+                let (value, _) = branch
+                    .values()
+                    .get(column)
+                    .expect("checked B.1c branch covers every target");
                 collect_writer_reads(view, value, sources, &mut reads)?;
             }
-        }
-        for target in owner.targets().iter() {
-            record_opaque_writer(writers, dae::VariableId::from(target).index(), &reads);
+            record_opaque_writer(writers, target.variable().index(), &reads);
         }
     }
     Ok(())

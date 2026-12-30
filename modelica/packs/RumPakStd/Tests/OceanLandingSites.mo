@@ -21,10 +21,17 @@ equation
       "A skid did not settle on its landing surface");
     assert(max(abs({boat.height,island.height,beach.height} - clearance)) < 0.01,
       "The altimeter should measure clearance to the landing surface");
+    assert(abs(boat.batteryVoltage - 16.786) < 0.01,
+      "The resting four-cell pack must include the avionics load");
+    assert(max(abs({boat.baseStationRssi,island.baseStationRssi,beach.baseStationRssi}
+      - fill(-19.05,3))) < 0.01,
+      "Each radio link must use its own launch point and the one metre minimum range");
   end when;
   when time >= 2.75 then
     assert(min(clearance)>1.5 and max({boat.impactTime,island.impactTime,beach.impactTime}) < 0,
       "All aircraft must climb without entering the water");
+    assert(boat.batteryVoltage < 16.7 and boat.baseStationRssi < -22,
+      "Takeoff should load the battery and increase radio path loss");
   end when;
   annotation(experiment(StopTime=3, Interval=0.04));
 end OceanLandingSites;

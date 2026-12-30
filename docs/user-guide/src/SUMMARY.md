@@ -28,6 +28,7 @@
 # Simulation
 
 - [Running Simulations](./simulation/running.md)
+- [Choose Hardware Settings](./simulation/hardware.md)
 - [Scenario Files (rumoca-scenario.toml)](./simulation/scenario-tomls.md)
 - [Solvers and Accuracy](./simulation/solvers.md)
 - [Sensitivities through a Bounce](./simulation/bouncing-ball.md)

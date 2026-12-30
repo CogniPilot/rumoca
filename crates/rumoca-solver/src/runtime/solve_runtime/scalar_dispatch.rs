@@ -760,6 +760,18 @@ impl SolveRuntime {
             .complete_algebraic_after_derivative(t, solver_y, params, tol, max_iters)
     }
 
+    pub(crate) fn refresh_event_history(
+        &self,
+        t: f64,
+        solver_y: &mut [f64],
+        params: &[f64],
+        tol: f64,
+        max_iters: usize,
+    ) -> Result<(), RuntimeSolveError> {
+        self.scalar_execution()?
+            .refresh_event_history(t, solver_y, params, tol, max_iters)
+    }
+
     pub fn refresh_event_dependency_slots_certified(
         &self,
         t: f64,

@@ -219,6 +219,73 @@ fn run(shape: Shape) -> (Vec<f64>, Vec<f64>) {
 }
 
 #[test]
+fn a_forwarded_local_tensor_survives_the_next_call_frame() {
+    let mut builder = solve::SolvePureCallTable::builder(profile());
+    let scalar = solve::SolveScalarType::real(profile());
+    let tensor = solve::SolveValueType::tensor(scalar, vec![N as u32]).unwrap();
+    let output = solve::SolvePureCallOutput::result(tensor.clone());
+    let id = builder
+        .add_owner(
+            identity(9101),
+            vec![tensor.clone()],
+            vec![output.clone()],
+            span(19100),
+            |b, i, o| {
+                let x = b.load(i[0], span(1))?;
+                b.store(o[0], x, span(2))
+            },
+        )
+        .unwrap();
+    let negated = builder
+        .add_owner(
+            identity(9102),
+            vec![tensor.clone()],
+            vec![output.clone()],
+            span(19200),
+            |b, i, o| {
+                let value = b.load(i[0], span(3))?;
+                let temporary = b.unary(solve::SolveUnaryOperator::Negate, value, span(4))?;
+                let result = b.call(id, &[temporary], span(5))?[0];
+                b.store(o[0], result, span(6))
+            },
+        )
+        .unwrap();
+    let entry = builder
+        .add_owner(
+            identity(9103),
+            vec![tensor, solve::SolveValueType::scalar(scalar)],
+            vec![output; 2],
+            span(19300),
+            |b, i, o| {
+                let x = b.load(i[0], span(7))?;
+                let first = b.call(negated, &[x], span(8))?[0];
+                let second = b.call(negated, &[first], span(9))?[0];
+                b.store(o[0], first, span(10))?;
+                b.store(o[1], second, span(11))
+            },
+        )
+        .unwrap();
+    let site = builder.call_site(entry).unwrap();
+    let shape = Shape {
+        computed_input: false,
+        transformed_output: false,
+        memoized: false,
+    };
+    let (schedule, layout) = schedule(shape, &site);
+    let compiled =
+        compile_native_assignment_schedule_with_calls_wasm(&schedule, &layout, &builder.finish())
+            .unwrap();
+    let mut runner = ProgramRunner::new(&compiled, &layout);
+    let inputs = (1..=2 * N + 2).map(|i| i as f64).collect::<Vec<_>>();
+    let (status, y) = runner.run(&inputs);
+    assert_eq!(status, 0);
+    for i in 0..N {
+        assert_eq!(y[i], -inputs[i], "retained value {i}");
+        assert_eq!(y[N + i], inputs[i], "second result {i}");
+    }
+}
+
+#[test]
 fn a_bare_load_input_and_a_stored_output_are_read_and_built_in_place() {
     let (p, y) = run(Shape {
         computed_input: false,

@@ -1,5 +1,8 @@
 # Calibrate a CPU or GPU before deployment
 
+For the optional Lab survey and `rumoca sim hardware`, see
+[Choose hardware settings](../simulation/hardware.md).
+
 The same equation can run faster with a different number of workers or a
 different processor. Rumoca can time small workloads on your machine, fit a
 cost model and use it to rank choices for a Modelica graph. This experimental

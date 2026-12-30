@@ -1,4 +1,7 @@
 noise
 dvlWorldPoints
 dvlHeightCorrection
+DepthSounder
+BeamRange
+clearRay
 ImagingSonar

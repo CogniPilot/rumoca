@@ -96,4 +96,73 @@ package JSON "Index JSON object fields and array elements by their UTF-8 byte ra
     (value,valid):=Text.natural(doc.data,doc.first[token],doc.last[token]);
     assert(valid,"Invalid JSON unsigned integer");
   end natural;
+  function member "Optional object field, traversing nested names separated by dots"
+    import S=Modelica.Utilities.Strings;
+    input Document doc;
+    input Integer object;
+    input String path;
+    output Integer token=object;
+  protected
+    Integer i=1,n=S.length(path),dot;
+  algorithm
+    while token>0 and i<=n loop
+      dot:=S.find(path,".",i);
+      if dot==0 then dot:=n+1; end if;
+      token:=field(doc,token,S.substring(path,i,dot-1));
+      i:=dot+1;
+    end while;
+  end member;
+
+  function count "Number of array elements, zero for an absent optional array"
+    input Document doc;
+    input Integer arrayToken;
+    output Integer n=0;
+  protected
+    Integer p=arrayToken+1;
+  algorithm
+    if arrayToken==0 then return; end if;
+    assert(doc.data[doc.first[arrayToken]]==91,"Expected JSON array");
+    while p<doc.after[arrayToken] loop
+      n:=n+1;
+      p:=doc.after[p];
+    end while;
+  end count;
+
+  function realValue "Read a decimal, including exponent notation"
+    input Document doc;
+    input Integer token;
+    input Real fallback=0;
+    output Real value=fallback;
+  protected
+    Integer pos;
+  algorithm
+    if token==0 then return; end if;
+    (pos,value):=Text.scanReal(doc.data,doc.first[token]);
+    assert(pos==doc.last[token]+1,"Invalid JSON number");
+  end realValue;
+
+  function stringValue "Printable ASCII metadata, preserving the spelling of escapes"
+    input Document doc;
+    input Integer token;
+    input String fallback="";
+    output String value=fallback;
+  algorithm
+    if token==0 then return; end if;
+    assert(doc.data[doc.first[token]]==34,"Expected JSON string");
+    value:=Bytes.ascii(doc.data,doc.first[token]+1,doc.last[token]-doc.first[token]-1);
+  end stringValue;
+
+  function booleanValue
+    input Document doc;
+    input Integer token;
+    input Boolean fallback=false;
+    output Boolean value=fallback;
+  protected
+    String word;
+  algorithm
+    if token==0 then return; end if;
+    word:=Bytes.ascii(doc.data,doc.first[token],doc.last[token]-doc.first[token]+1);
+    assert(word=="true" or word=="false","Expected JSON Boolean");
+    value:=word=="true";
+  end booleanValue;
 end JSON;

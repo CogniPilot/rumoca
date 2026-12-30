@@ -63,7 +63,7 @@ pub(crate) fn run_gui_tests(root: &Path) -> Result<()> {
             "test",
             "--locked",
             "--manifest-path",
-            "crates/rumoca-view/Cargo.toml",
+            "crates/rumoca-lab/Cargo.toml",
             "--no-default-features",
             "--features",
             "window",

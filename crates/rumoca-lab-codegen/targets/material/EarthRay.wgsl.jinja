@@ -1,0 +1,533 @@
+{{ gpu.PrintRegion }}
+{{ gpu.RayMaterial }}
+{{ rayWater }}
+{{ rayCaustics }}
+{{ gpu.Ray }}
+fn earth_surface_light(ray: Ray, hit: Hit, surface: Triangle) -> vec3f {
+    if earth_frame.travel.z < 0.5 { return vec3f(0.0); }
+    let transform = objects[hit.objectIndex].world;
+    let b = (transform * vec4f(surface.b.xyz - surface.a.xyz, 0.0)).xyz;
+    let c = (transform * vec4f(surface.c.xyz - surface.a.xyz, 0.0)).xyz;
+    let n = normalize(cross(b,c));
+    return earth_lamps(map_origin() + ray.origin + ray.direction * hit.distance, select(n,-n,dot(n,ray.direction)>0.0));
+}
+
+fn earth_primary(ray: Ray, first: Hit, footprint: Footprint, pixel: vec2f, travel: ptr<function,f32>) -> vec3f {
+    var hit = first;
+    var foreground = vec3f(0.0);
+    var through = 1.0;
+    var solid = vec3f(0.0);
+    var depth = -1.0;
+    for (var layer = 0u; layer < 8u; layer++) {
+        if hit.triangle == 0xFFFFFFFFu { break; }
+        let sample = shade_surface(ray, hit, true, false, footprint);
+        if sample.a >= 0.996 {
+            solid = sample.rgb;
+            depth = hit.distance;
+            *travel = hit.distance;
+            break;
+        }
+        let next = earthRayLayer(foreground.r,foreground.g,foreground.b,through,sample.r,sample.g,sample.b,sample.a);
+        foreground = next.rgb;
+        through = next.a;
+        if through <= 0.004 { *travel = hit.distance; return foreground; }
+        hit = trace(ray, hit.distance + max(1e-5,2e-6*hit.distance), 20000.0, false);
+    }
+    let light = earth_view(ray.direction, footprint.direction[0], footprint.direction[1], depth, pixel);
+    return earthRayScene(foreground.r,foreground.g,foreground.b,through,
+        light.r,light.g,light.b,light.a,solid.r,solid.g,solid.b).rgb;
+}
+
+struct Camera {
+    world: mat4x4<f32>,
+    inverseProjection: mat4x4<f32>,
+    sunAndTide: vec4<f32>,
+    countAndTime: vec4<f32>,
+    optics: vec4<f32>,
+    coverage: vec4<f32>,
+    lighting: vec4f,
+};
+struct Node {
+    lowAndChild: vec4<f32>,
+    highAndCount: vec4<f32>,
+};
+struct Triangle {
+    a: vec4<f32>,
+    b: vec4<f32>,
+    c: vec4<f32>,
+    material: vec4<f32>,
+    uvAB: vec4<f32>,
+    uvC: vec4<f32>,
+};
+struct SceneObject {
+    world: mat4x4<f32>,
+    inverseWorld: mat4x4<f32>,
+    ranges: vec4<f32>,
+    printRegion: vec4<f32>,
+    instanceTint: vec4<f32>,
+    emission: vec4f,
+};
+struct Ray {
+    origin: vec3<f32>,
+    direction: vec3<f32>,
+};
+struct Footprint {
+    origin: mat2x3<f32>,
+    direction: mat2x3<f32>,
+};
+struct Hit {
+    distance: f32,
+    diffuse: f32,
+    triangle: u32,
+    objectIndex: u32,
+    uv: vec2<f32>,
+    weights: vec2f,
+};
+@group(0) @binding(0) var<uniform> camera: Camera;
+@group(0) @binding(1) var<storage, read> nodes: array<Node>;
+@group(0) @binding(2) var<storage, read> triangles: array<Triangle>;
+@group(0) @binding(3) var<storage, read> bounds: array<Node>;
+@group(0) @binding(4) var layers: texture_2d_array<f32>;
+@group(0) @binding(5) var imageSampler: sampler;
+@group(0) @binding(6) var<storage, read> objects: array<SceneObject>;
+@group(0) @binding(7) var wideLayers: texture_2d_array<f32>;
+@group(0) @binding(8) var tallLayers: texture_2d_array<f32>;
+@group(0) @binding(9) var<storage, read> coverageTiles: array<u32>;
+@group(0) @binding(10) var clamped_image_sampler: sampler;
+@group(0) @binding(11) var combinerLayers: texture_2d_array<f32>;
+@group(0) @binding(12) var panelLayers: texture_2d_array<f32>;
+
+override layerStride: u32;
+override clampLayerOffset: u32;
+override rayCoverageTile: u32;
+
+fn map_sample_with(uv: vec2<f32>, id: u32, filtering: sampler) -> vec4<f32> {
+    let index = i32(id % layerStride);
+    switch (id / layerStride) {
+        case 1u: { return textureSampleLevel(wideLayers, filtering, uv, index, 0.0); }
+        case 2u: { return textureSampleLevel(tallLayers, filtering, uv, index, 0.0); }
+        case 3u: { return textureSampleLevel(combinerLayers, filtering, uv, index, 0.0); }
+        case 4u: { return textureSampleLevel(panelLayers, filtering, uv, index, 0.0); }
+        default: { return textureSampleLevel(layers, filtering, uv, index, 0.0); }
+    }
+}
+
+fn map_sample(uv: vec2<f32>, encoded: f32) -> vec4<f32> {
+    let id = u32(encoded);
+    if (id >= clampLayerOffset) {
+        return map_sample_with(uv, id - clampLayerOffset, clamped_image_sampler);
+    }
+    return map_sample_with(uv, id, imageSampler);
+}
+
+fn world_sun() -> vec3<f32> {
+    let s = camera.sunAndTide.xyz;
+    return select(s, vec3<f32>(s.x, s.z, -s.y), camera.optics.w > 0.5);
+}
+
+// Land rays and object translations share a camera-relative origin. Only
+// the top-level bounds, lighting and procedural world UVs need map positions.
+fn map_origin() -> vec3f {
+    return select(vec3f(0.), camera.world[3].xyz, camera.optics.w > 0.5);
+}
+
+struct Contact {
+    surface: vec4f,
+    weights: vec2f,
+};
+fn triangle_hit(ray: Ray, triangle: Triangle, world: mat4x4<f32>) -> Contact {
+    let a = (world * vec4<f32>(triangle.a.xyz, 1.0)).xyz;
+    let bWorld = (world * vec4<f32>(triangle.b.xyz, 1.0)).xyz;
+    let cWorld = (world * vec4<f32>(triangle.c.xyz, 1.0)).xyz;
+    let sun = world_sun();
+    var p: array<f32, rumoca_p_count>;
+    {% for name, source in [('o','ray.origin'), ('d','ray.direction'), ('a','a'), ('b','bWorld'), ('c','cWorld')] %}
+    {% for axis in 'xyz' %}
+    p[rumoca_p_{{ name }}{{ axis }}] = {{ source }}.{{ axis }};
+    {% endfor %}
+    {% endfor %}
+    p[rumoca_p_sunX] = sun.x;
+    p[rumoca_p_sunY] = sun.y;
+    p[rumoca_p_sunZ] = sun.z;
+    let y = rumoca_evaluate(p, 0.0);
+    let b = y[rumoca_y_weightB];
+    let c = y[rumoca_y_weightC];
+    let uv = select((1.0 - b - c) * triangle.uvAB.xy + b * triangle.uvAB.zw + c * triangle.uvC.xy,
+        (map_origin().xy + (1.0 - b - c) * a.xy + b * bWorld.xy + c * cWorld.xy) * 0.1, triangle.c.w > 0.0);
+    return Contact(vec4f(y[rumoca_y_distance], y[rumoca_y_diffuse], uv), vec2f(b,c));
+}
+
+fn inverse_direction(direction: vec3<f32>) -> vec3<f32> {
+    let minimum = select(vec3<f32>(-1e-8), vec3<f32>(1e-8), direction >= vec3<f32>(0.0));
+    return 1.0 / select(minimum, direction, abs(direction) > vec3<f32>(1e-8));
+}
+
+fn intersects(node: Node, ray: Ray, reciprocal: vec3<f32>, near: f32, limit: f32, padding: f32) -> bool {
+    let a = (node.lowAndChild.xyz - vec3<f32>(padding) - ray.origin) * reciprocal;
+    let b = (node.highAndCount.xyz + vec3<f32>(padding) - ray.origin) * reciprocal;
+    let low = min(a, b);
+    let high = max(a, b);
+    return max(near, max(low.x, max(low.y, low.z))) <= min(limit, min(high.x, min(high.y, high.z)));
+}
+
+fn trace_object(ray: Ray, objectIndex: u32, closest: Hit, near: f32, anyHit: bool) -> Hit {
+    let object = objects[objectIndex];
+    let localRay = Ray((object.inverseWorld * vec4<f32>(ray.origin - object.world[3].xyz, 0.0)).xyz,
+        (object.inverseWorld * vec4<f32>(ray.direction, 0.0)).xyz);
+    let reciprocal = inverse_direction(localRay.direction);
+    let nodeBase = u32(object.ranges.x);
+    let triangleBase = u32(object.ranges.y);
+    let padding = 2e-6 * max(1.0, max(abs(localRay.origin.x), max(abs(localRay.origin.y), abs(localRay.origin.z))));
+    var hit = closest;
+    var nodeIndex = 0u;
+    while (nodeIndex < u32(object.ranges.z)) {
+        let node = nodes[nodeBase + nodeIndex];
+        let internal = node.highAndCount.w < 0.0;
+        let child = u32(node.lowAndChild.w);
+        let enters = intersects(node, localRay, reciprocal, near, hit.distance, padding);
+        nodeIndex = select(nodeIndex + 1u, child, internal && !enters);
+        if (enters && !internal) {
+            let end = child + u32(node.highAndCount.w);
+            for (var i = child; i < end; i++) {
+                let face = triangleBase + i;
+                let triangle = triangles[face];
+                let candidate = triangle_hit(ray, triangle, object.world);
+                let surface = candidate.surface;
+                if (surface.x < near || surface.x >= hit.distance) { continue; }
+                if (triangle.a.w > 0.0 || (anyHit && triangle.uvC.w >= 0.0)) {
+                    let alpha = map_sample(surface.zw, triangle.b.w).a;
+                    if (alpha < triangle.a.w || (anyHit && triangle.uvC.w >= 0.0 && alpha * triangle.uvC.w < 0.5)) { continue; }
+                }
+                hit = Hit(surface.x, surface.y, face, objectIndex, surface.zw, candidate.weights);
+                if (anyHit) { return hit; }
+            }
+        }
+    }
+    return hit;
+}
+
+fn trace(ray: Ray, near: f32, limit: f32, anyHit: bool) -> Hit {
+    var hit = Hit(limit, 0.0, 0xFFFFFFFFu, 0u, vec2f(0.0), vec2f(0.0));
+    if (camera.countAndTime.x == 0.0) { return hit; }
+    let reciprocal = inverse_direction(ray.direction);
+    let world = Ray(ray.origin + map_origin(),ray.direction);
+    let padding = 4e-7 * max(1.,length(world.origin));
+    var nodeIndex = 0u;
+    while (nodeIndex < u32(camera.countAndTime.z)) {
+        let node = bounds[nodeIndex];
+        let internal = node.highAndCount.w < 0.0;
+        let child = u32(node.lowAndChild.w);
+        let enters = intersects(node, world, reciprocal, near, hit.distance, padding);
+        nodeIndex = select(nodeIndex + 1u, child, internal && !enters);
+        if (enters && !internal) {
+            let end = child + u32(node.highAndCount.w);
+            for (var i = child; i < end; i++) {
+                hit = trace_object(ray, i, hit, near, anyHit);
+                if (anyHit && hit.triangle != 0xFFFFFFFFu) { return hit; }
+            }
+        }
+    }
+    return hit;
+}
+
+fn sky(direction: vec3<f32>, footprint: f32) -> vec3<f32> {
+    let color = cloudy_sky(direction, footprint);
+    return earthLinearColor(color.r,color.g,color.b).rgb;
+}
+
+fn surface_print(ray: Ray, hit: Hit, surface: Triangle) -> vec4<f32> {
+    let object = objects[hit.objectIndex];
+    if (object.ranges.w == 0.0) { return vec4<f32>(0.0); }
+    let direction = (object.inverseWorld * vec4<f32>(ray.direction, 0.0)).xyz;
+    let normal = cross(surface.b.xyz - surface.a.xyz, surface.c.xyz - surface.a.xyz);
+    let front = dot(direction, normal) < 0.0;
+    let region = object.printRegion;
+    let p = earthPrintRegion(hit.uv.x, hit.uv.y, 0., 0., 0., 0.,
+        region.x, region.y, region.z, region.w, select(0., 1., front));
+    if p.visible == 0. { return vec4f(0.); }
+    return map_sample(vec2f(p.printU,p.printV),object.ranges.w);
+}
+
+// Project each ray differential onto the hit plane, then change basis to UV.
+fn texture_gradient(displacement: vec3<f32>, direction: vec3<f32>, surface: Triangle) -> vec2<f32> {
+    let b = surface.b.xyz - surface.a.xyz;
+    let c = surface.c.xyz - surface.a.xyz;
+    let normal = cross(b, c);
+    let divisor = dot(normal, direction);
+    let area = dot(normal, normal);
+    if (abs(divisor) < 1e-10 || area < 1e-20) { return vec2<f32>(0.0); }
+    let onPlane = displacement - direction * (dot(normal, displacement) / divisor);
+    let weightB = dot(cross(onPlane, c), normal) / area;
+    let weightC = dot(cross(b, onPlane), normal) / area;
+    return weightB * (surface.uvAB.zw - surface.uvAB.xy) + weightC * (surface.uvC.xy - surface.uvAB.xy);
+}
+
+fn filtered_map_with(ray: Ray, hit: Hit, surface: Triangle, footprint: Footprint,
+    id: u32, filtering: sampler) -> vec4<f32> {
+    if (id < layerStride || id >= 3u * layerStride) { return map_sample_with(hit.uv, id, filtering); }
+    let inverse = objects[hit.objectIndex].inverseWorld;
+    let direction = (inverse * vec4<f32>(ray.direction, 0.0)).xyz;
+    let delta = footprint.origin + hit.distance * footprint.direction;
+    let dx = texture_gradient((inverse * vec4<f32>(delta[0], 0.0)).xyz, direction, surface);
+    let dy = texture_gradient((inverse * vec4<f32>(delta[1], 0.0)).xyz, direction, surface);
+    let index = i32(id % layerStride);
+    if (id < 2u * layerStride) {
+        return textureSampleGrad(wideLayers, filtering, hit.uv, index, dx, dy);
+    }
+    return textureSampleGrad(tallLayers, filtering, hit.uv, index, dx, dy);
+}
+
+fn filtered_map(ray: Ray, hit: Hit, surface: Triangle, footprint: Footprint) -> vec4<f32> {
+    let id = u32(surface.b.w);
+    if (id >= clampLayerOffset) {
+        return filtered_map_with(ray, hit, surface, footprint, id - clampLayerOffset, clamped_image_sampler);
+    }
+    return filtered_map_with(ray, hit, surface, footprint, id, imageSampler);
+}
+
+fn shade_surface(ray: Ray, hit: Hit, shadows: bool, submerged: bool, footprint: Footprint) -> vec4<f32> {
+    let surface = triangles[hit.triangle];
+    let material = surface.material;
+    let base = filtered_map(ray, hit, surface, footprint);
+    let ink = surface_print(ray, hit, surface);
+    let obj = objects[hit.objectIndex];
+    let tint = obj.instanceTint;
+    let pigment = earthRayTint(material.r,material.g,material.b,base.r,base.g,base.b,base.a,
+        tint.r,tint.g,tint.b,ink.r,ink.g,ink.b,ink.a,surface.uvC.w);
+    if material.a < 0.0 { return pigment; }
+    let color = pigment.rgb;
+    let alpha = pigment.a;
+    let sun = world_sun();
+    let exposure = earthRayExposure(camera.sunAndTide.z,camera.lighting.w,
+        select(0.,1.,camera.optics.w>0.5 || placed_surface()),hit.diffuse,hit.distance);
+    let day = exposure.x;
+    var sunlight = exposure.y;
+    var occluded = false;
+    if (shadows && !submerged && sunlight > 0.0) {
+        let transform = objects[hit.objectIndex].world;
+        let b = (transform * vec4f(surface.b.xyz - surface.a.xyz, 0.0)).xyz;
+        let c = (transform * vec4f(surface.c.xyz - surface.a.xyz, 0.0)).xyz;
+        let n = normalize(cross(b,c));
+        let bias = exposure.z;
+        let point = ray.origin + ray.direction * hit.distance + select(n,-n,dot(n,sun)<0.0) * bias;
+        if (trace(Ray(point, sun), bias, 500.0, true).triangle != 0xFFFFFFFFu) { sunlight = 0.0; occluded = true; }
+    }
+    if (submerged) {
+        let point = ray.origin + ray.direction * hit.distance;
+        let transform = objects[hit.objectIndex].world;
+        let b = (transform * vec4<f32>(surface.b.xyz - surface.a.xyz, 0.0)).xyz;
+        let c = (transform * vec4<f32>(surface.c.xyz - surface.a.xyz, 0.0)).xyz;
+        let outward = normalize(cross(b, c));
+        let normal = select(outward, -outward, dot(outward, ray.direction) > 0.0);
+        let wet = earthRaySubmerged(day,water_camera.moonlight,solar_irradiance(point,normal),
+            camera.sunAndTide.w,point.z);
+        return vec4f(water_color(color*wet.x,point,normal,wet.y,hit.distance,wet.z),alpha);
+    }
+    let lamp = earth_surface_light(ray,hit,surface);
+    let energy = earthRayIrradiance(day,water_camera.moonlight,sunlight,
+        camera.lighting.r,camera.lighting.g,camera.lighting.b,lamp.r,lamp.g,lamp.b).rgb;
+    if (obj.emission.w >= 0.0) {
+        let outward = coating_normal(surface, obj, hit.weights);
+        let front = dot(outward,ray.direction)<0.0;
+        let n = select(-outward,outward,front);
+        let up = select(vec3f(0.,0.,1.),vec3f(0.,1.,0.),camera.optics.w>0.5);
+        let facing = select(dot(n,sun), -1.0, occluded);
+        let finish = surface_finish(color,color*energy,alpha,obj.instanceTint.w,obj.emission.w,
+            ray.direction,n,front,facing,sun,up);
+        return vec4f(finish.rgb + obj.emission.rgb, finish.a);
+    }
+    return vec4f(color*energy + obj.emission.rgb, alpha);
+}
+
+fn shade_layers(ray: Ray, first: Hit, limit: f32, shadows: bool, submerged: bool, footprint: Footprint) -> vec4<f32> {
+    var hit = first;
+    var color = vec3<f32>(0.0);
+    var transmittance = 1.0;
+    for (var layer = 0u; layer < 8u; layer++) {
+        if (hit.triangle == 0xFFFFFFFFu || hit.distance >= limit) { break; }
+        let sample = shade_surface(ray, hit, shadows, submerged, footprint);
+        let next = earthRayLayer(color.r,color.g,color.b,transmittance,sample.r,sample.g,sample.b,sample.a);
+        color = next.rgb;
+        transmittance = next.a;
+        if (transmittance <= 0.004) { break; }
+        hit = trace(ray, hit.distance + max(1e-5, 2e-6 * hit.distance), limit, false);
+    }
+    return vec4<f32>(color, transmittance);
+}
+
+fn through_water(ray: Ray, hit: Hit, optical: array<f32, environment_y_count>, footprint: Footprint,
+                 viewLimit: f32, seesSurface: bool) -> vec3<f32> {
+    let foreground = shade_layers(ray, hit, viewLimit, true, true, footprint);
+    var background = vec3<f32>(0.0);
+    if (seesSurface && foreground.a > 0.004) {
+        let normal = normalize(vec3<f32>(-optical[environment_y_slopeEast], -optical[environment_y_slopeNorth], 1.0));
+        let point = ray.origin + viewLimit * ray.direction;
+        let incoming = optical[environment_y_incidentCos];
+        let outgoing = optical[environment_y_refractedCos];
+        let transmitted = optical[environment_y_transmission];
+        if (transmitted > 0.004) {
+            let air = Ray(point + 0.006 * normal,
+                normalize(1.333 * ray.direction + (outgoing - 1.333 * incoming) * normal));
+            let beyond = trace(air, 0.0, 700.0, false);
+            let scene = shade_layers(air, beyond, 700.0, false, false, footprint);
+            if (scene.a > 0.004) {
+                let cone = max(length(footprint.direction[0]), length(footprint.direction[1]));
+                background = transmitted * (scene.rgb + scene.a * sky(air.direction, cone));
+            } else {
+                background = transmitted * scene.rgb;
+            }
+        }
+    }
+    let waterColor = water_color(background, ray.origin + min(34.0, viewLimit) * ray.direction,
+        vec3<f32>(0.0), 0.0, viewLimit, 0.0);
+    let shafts = water_sun_beam(ray.origin, ray.direction, min(viewLimit, hit.distance),
+        camera.sunAndTide.xyz, camera.sunAndTide.w, water_camera.wave_time, u32(water_camera.reflection_enabled.z));
+    return foreground.rgb + foreground.a * waterColor + shafts;
+}
+
+struct Pixel {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) screen: vec2<f32>,
+};
+@vertex fn fullscreen(@builtin(vertex_index) i: u32) -> Pixel {
+    let screen = array(vec2<f32>(-1.0,-1.0), vec2<f32>(3.0,-1.0), vec2<f32>(-1.0,3.0))[i];
+    return Pixel(vec4<f32>(screen, 0.0, 1.0), screen);
+}
+fn camera_direction(screen: vec2<f32>) -> vec3<f32> {
+    return normalize((camera.inverseProjection * vec4<f32>(screen, 1.0, 1.0)).xyz);
+}
+fn ray_pixel(cameraRay: vec3<f32>, footprint: Footprint, at: vec2f, depth: ptr<function,f32>) -> vec3<f32> {
+    let direction = normalize((camera.world * vec4<f32>(cameraRay, 0.0)).xyz);
+    if (camera.optics.w > 0.5) {
+        let landRay = Ray(vec3f(0.0), direction);
+        let near = camera.optics.z / max(0.001, -cameraRay.z);
+        let first = trace(landRay, near, 20000.0, false);
+        if earth_frame.sunlight.w > 0.5 {
+            var travel = 1e10;
+            let result = earth_primary(landRay, first, footprint, at, &travel);
+            *depth = min(*depth, max(camera.optics.z, -cameraRay.z * travel));
+            return result;
+        }
+        *depth = min(*depth, max(camera.optics.z, -cameraRay.z * first.distance));
+        let land = shade_layers(landRay, first, 20000.0, true, false, footprint);
+        let cone = max(length(footprint.direction[0]), length(footprint.direction[1]));
+        let horizon = sky(vec3<f32>(direction.x, -direction.z, direction.y), cone);
+        return land.rgb + land.a * horizon;
+    }
+    let start = water_ray_origin(camera.world[3].xyz, direction, camera.optics.z / max(0.001, -cameraRay.z));
+    let ray = Ray(start.xyz, direction);
+    let dx = footprint.direction[0];
+    let dy = footprint.direction[1];
+    let hit = trace(ray, 0.0, 1200.0, false);
+    let cone = max(length(dx), length(dy));
+    let water = sample_water(ray.origin, ray.direction, start.w, footprint.direction);
+    let optical = ocean_sample(ray.origin, ray.direction, water, start.w);
+    let submerged = start.w > 0.0;
+    let waterDepth = optical[environment_y_distance];
+    let seesWater = (submerged || ray.direction.z < -1e-7) && waterDepth > 0.0 && waterDepth < 1200.0;
+    let viewLimit = select(1200.0, waterDepth, seesWater);
+    // Spray must depth-test against the nearer hull or water surface
+    // on either side of the waterline, before following a refracted ray.
+    let travel = distance(start.xyz,camera.world[3].xyz) + min(viewLimit,hit.distance);
+    *depth = min(*depth,max(camera.optics.z,-cameraRay.z*travel));
+    if (submerged) {
+        return through_water(ray, hit, optical, footprint, viewLimit, seesWater);
+    }
+    let foreground = shade_layers(ray, hit, viewLimit, true, false, footprint);
+    if (foreground.a <= 0.004) { return foreground.rgb; }
+    var background = vec3<f32>(0.0);
+    if (seesWater) {
+        let point = ray.origin + waterDepth * ray.direction;
+        let normal = normalize(vec3<f32>(-water.geometry.yz, 1.0));
+        let reflected = reflect(ray.direction, normal);
+        let weights = water_optics(camera.optics.x, length(water.geometry.yz), dot(-ray.direction, normal));
+        let sceneWeight = weights.y * camera.optics.y;
+        var reflection = sky(reflected, cone);
+        if (reflected.z > 0.0 && sceneWeight > 0.004) {
+            let secondary = Ray(point + vec3<f32>(0.0,0.0,0.006), reflected);
+            let mirror = trace(secondary, 0.0, 300.0, false);
+            if (mirror.triangle != 0xFFFFFFFFu) {
+                let waterDx = waterDepth * (dx - ray.direction * (dx.z / ray.direction.z));
+                let waterDy = waterDepth * (dy - ray.direction * (dy.z / ray.direction.z));
+                let mirrorFootprint = Footprint(mat2x3<f32>(waterDx, waterDy),
+                    mat2x3<f32>(reflect(dx, normal), reflect(dy, normal)));
+                let seen = shade_layers(secondary, mirror, 300.0, false, false, mirrorFootprint);
+                reflection = mix(reflection, seen.rgb + seen.a * reflection, sceneWeight);
+            }
+        }
+        let fresnel = weights.x;
+        let shallows = optical[environment_y_shallows];
+        let day = optical[environment_y_daylight];
+        let body = earthRayWaterBody(shallows,day,water_camera.moonlight,camera.sunAndTide.z).rgb;
+        var transmitted = body;
+        if (water_camera.reflection_enabled.y > 0. && hit.distance < waterDepth + 10.) {
+            let bent = refract(ray.direction, normal, 1./1.333);
+            let below = Ray(point,bent);
+            let wet = trace(below, 0.001, 10., false);
+            if wet.triangle != 0xFFFFFFFFu {
+                let submerged = shade_layers(below,wet,10.,false,true,footprint);
+                transmitted = submerged.rgb + submerged.a * body;
+            }
+        }
+        let foam = select(0.,optical[environment_y_foam],water_camera.wave_modes.w>0.);
+        let bubbles = water.bubbles;
+        background = earthRayWaterLight(transmitted.r,transmitted.g,transmitted.b,
+            reflection.r,reflection.g,reflection.b,fresnel,day,foam,bubbles.r,bubbles.g,bubbles.b,bubbles.a).rgb;
+    } else {
+        if earth_frame.sunlight.w > 0.5 {
+            background = earth_view(ray.direction, dx, dy, -1.0, at).rgb;
+        } else {
+            background = sky(ray.direction, cone);
+        }
+    }
+    return foreground.rgb + foreground.a * background;
+}
+
+fn trace_pixel(in: Pixel, depth: ptr<function,f32>) -> vec4<f32> {
+    let ray = camera_direction(in.screen);
+    let world = normalize((camera.world * vec4<f32>(ray, 0.0)).xyz);
+    let footprint = Footprint(mat2x3<f32>(), mat2x3<f32>(dpdx(world), dpdy(world)));
+    let tile = vec2<u32>(in.clip.xy) / rayCoverageTile;
+    let covered = coverageTiles[tile.y * u32(camera.coverage.z) + tile.x] != 0u;
+    let samples = select(1u, 4u, covered);
+    // Rotating these positions gives four distinct samples along either screen axis.
+    let offsets = array(vec2<f32>(-0.375, -0.125), vec2<f32>(0.125, -0.375),
+        vec2<f32>(0.375, 0.125), vec2<f32>(-0.125, 0.375));
+    var color = vec3<f32>(0.0);
+    for (var i = 0u; i < samples; i++) {
+        let sample = select(ray, camera_direction(in.screen + offsets[i] * camera.coverage.xy), covered);
+        color += ray_pixel(sample, footprint, in.clip.xy, depth);
+    }
+    let linear = color / f32(samples);
+    return vec4f(earthDisplayTransfer(linear.r,linear.g,linear.b).rgb,1.0);
+}
+
+struct DepthPixel {
+    @location(0) color: vec4f,
+    @builtin(frag_depth) depth: f32,
+}
+
+@fragment fn pixel(in: Pixel) -> DepthPixel {
+    let near = camera.optics.z;
+    let far = camera.countAndTime.w;
+    var depth = far;
+    let color = trace_pixel(in,&depth);
+    return DepthPixel(color,earthRayDepth(near,far,depth).x);
+}
+
+fn unpack_normal(code: f32) -> vec3f {
+    let bits = u32(code) - 1u;
+    return normalize(earthRayNormal(f32(bits & 4095u),f32(bits >> 12u)).xyz);
+}
+
+fn coating_normal(t: Triangle, obj: SceneObject, w: vec2f) -> vec3f {
+    if (t.c.w < 0.0 && t.material.a > 0.0 && t.uvC.z > 0.0) {
+        let local = (1.0-w.x-w.y)*unpack_normal(-t.c.w)
+            + w.x*unpack_normal(t.material.a) + w.y*unpack_normal(t.uvC.z);
+        let normal = (vec4f(local,0.0)*obj.inverseWorld).xyz;
+        if (dot(normal,normal)>0.0) { return normalize(normal); }
+    }
+    let b = (obj.world * vec4f(t.b.xyz - t.a.xyz, 0.0)).xyz;
+    let c = (obj.world * vec4f(t.c.xyz - t.a.xyz, 0.0)).xyz;
+    return normalize(cross(b, c));
+}

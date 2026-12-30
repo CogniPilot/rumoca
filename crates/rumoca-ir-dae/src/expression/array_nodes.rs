@@ -95,6 +95,13 @@ impl<'dae> ExpressionAt<'_, 'dae> {
             Some((value, _)) => value,
             None => 1,
         };
+        // Literal bounds evaluated under a conditional arm inherit that
+        // arm's domain. Keep it until the enclosing comprehension closes it.
+        let binder_domain = merged_binder_domain(
+            self.storage,
+            [start, stop].into_iter().chain(explicit_step),
+            self.provenance,
+        )?;
         let extent = range_extent(start_value.0, step_value, stop_value.0, self.provenance)?;
         let ty = self.storage.intern_type(
             ValueType::array(ScalarType::Integer, [extent]),
@@ -108,7 +115,7 @@ impl<'dae> ExpressionAt<'_, 'dae> {
             },
             ty,
             ExpressionVariability::Constant,
-            None,
+            binder_domain,
         )
     }
 
@@ -149,9 +156,6 @@ fn range_bound<'dae>(
     owner: DaeProvenance,
 ) -> Result<(i64, DaeProvenance), DaeConstructionError> {
     let provenance = storage.expr_provenance(expression, owner)?;
-    // The range is an expression in its current arm, not a model root.
-    // Its insertion checks lexical visibility for every bound operand.
-    storage.expect_closed_coordinates(expression, provenance)?;
     match storage.expressions.nodes.get(expression.index() as usize) {
         Some(ExprNode::Literal(DaeLiteral::Integer(value))) => Ok((*value, provenance)),
         Some(_) => Err(DaeConstructionError::InvalidRangeBound {

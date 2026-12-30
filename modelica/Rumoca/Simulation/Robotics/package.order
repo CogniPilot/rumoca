@@ -13,6 +13,7 @@ CollidablePort
 CollidableSlot
 Fields
 EarthWorld
+LandWorld
 ShapeBatch
 FixedBatch
 StaticShapes
@@ -27,6 +28,8 @@ Stationary
 WaterSystem
 WindWaterSystem
 SeabedSystem
+SwimmingCommands
+SwimmerSystem
 AirTerrainSystem
 SurfaceContactInputs
 SurfaceContactQuery
@@ -43,3 +46,4 @@ FieldProbe
 SceneryPage
 Scenario
 InteractiveScenario
+SwimmingSession

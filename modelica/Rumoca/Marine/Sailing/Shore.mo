@@ -171,10 +171,8 @@ package Shore "Beach and convex shoreline boulders in east, north, up coordinate
   function cruiserVertices "Closed hull loft in the cabin cruiser's forward, port and up frame"
     output Real vertices[96,3];
   protected
-    constant Real stations[12,4]=[-3.74,1.22,.80,-.49;-3.53,1.38,.82,-.56;-2.75,1.55,.87,-.67;
-      -1.55,1.615,.92,-.73;-.20,1.61,.96,-.76;1.05,1.55,1.02,-.72;2.10,1.42,1.11,-.61;
-      2.85,1.29,1.17,-.55;3.52,1.11,1.22,-.45;4.30,.83,1.27,-.25;4.94,.51,1.31,.02;5.48,.015,1.35,.32];
-    constant Real section[8,2]=[0,1;1,1;.972,.65;.85,.23;0,0;-.85,.23;-.972,.65;-1,1];
+    constant Real stations[12,4]=CruiserGeometry.stations;
+    constant Real section[8,2]=CruiserGeometry.section;
     Real x,w,top,keel,rake,round,chine,f,t;
   algorithm
     for i in 1:12 loop
@@ -506,19 +504,32 @@ public
     z:=z-gradeWeight*max(0,z-keeperGradeHeight);
   end terrain;
 
+  function shelfPlane "Sample only the active three vertices of the sand mesh"
+    input Real x,y "Position relative to the island survey centre";
+    output Real z,n[3];
+  protected
+    constant Real dx=stepEast,dy=stepNorth;
+    Real h,t,u,v,corner,gx,gy;
+  algorithm
+    h:=-surveyHalfWidth+dx*floor((x+surveyHalfWidth)/dx);
+    t:=-surveyHalfHeight+dy*floor((y+surveyHalfHeight)/dy);
+    u:=(x-h)/dx;v:=(y-t)/dy;
+    // The SE to NW edge belongs to both triangles. Only the opposite corner varies.
+    corner:=if u+v<=1 then terrain(h,t) else terrain(h+dx,t+dy);
+    (z,gx,gy):=Rumoca.Marine.Harbor.BedGrid.facet(corner,terrain(h+dx,t),terrain(h,t+dy),corner,u,v,dx,dy,0);
+    n:={-gx,-gy,1};
+  end shelfPlane;
+
   function seabed "Upper surface of the island sand mesh or the harbor bed"
     input Real east,north;
     output Real height;
   protected
-    Real x,y,h,t,u,v,normal[3];
-    constant Real dx=stepEast,dy=stepNorth;
+    Real x,y,normal[3];
   algorithm
-    x:=east-islandCenter[1];y:=north-islandCenter[2];(height,normal):=Rumoca.Marine.Harbor.Bathymetry.plane(east,north);
+    x:=east-islandCenter[1];y:=north-islandCenter[2];
+    (height,normal):=Rumoca.Marine.Harbor.Bathymetry.plane(east,north);
     if abs(x)<=surveyHalfWidth and abs(y)<=surveyHalfHeight then
-      h:=-surveyHalfWidth+dx*floor((x+surveyHalfWidth)/dx);t:=-surveyHalfHeight+dy*floor((y+surveyHalfHeight)/dy);
-      u:=(x-h)/dx;v:=(y-t)/dy;
-      height:=max(height,if u+v<=1 then (1-u-v)*terrain(h,t)+u*terrain(h+dx,t)+v*terrain(h,t+dy)
-        else (u+v-1)*terrain(h+dx,t+dy)+(1-v)*terrain(h+dx,t)+(1-u)*terrain(h,t+dy));
+      height:=max(height,shelfPlane(x,y));
     end if;
   end seabed;
   // Pass the mesh tables once so each indexed lookup uses the same immutable data.
@@ -599,30 +610,21 @@ public
     end for;
     clear:=true;
   end clearOfShore;
-  function skinContact "Compressive terrain force on one swimmer skin point, in level heading axes"
-    input Real pos[3],cy,sy,velocity[3],damping,radius=0;
+  function skinSurface "Signed distance and world normal for the sand, bed and rock envelope"
+    input Real pos[3];
     input Boolean candidates[46]=fill(true,46);
-    input Real obstacles[:,7]=zeros(0,7);
-    output Real contact[5] "Force XYZ, normal load, signed clearance";
+    output Real surface[4];
   protected
-    constant Real dx=stepEast,dy=stepNorth;
-    Real surface[4],normal[3],n[3],slip[3],force[3],east,north,h,t,u,v,height,clearance,load,support,normalSpeed;
+    Real normal[3],east,north,height,clearance;
     Geometry.ContactPoint point;
   algorithm
     east:=pos[1]-islandCenter[1];north:=pos[2]-islandCenter[2];
     if abs(east)<=surveyHalfWidth and abs(north)<=surveyHalfHeight then
-      h:=-surveyHalfWidth+dx*floor((east+surveyHalfWidth)/dx);t:=-surveyHalfHeight+dy*floor((north+surveyHalfHeight)/dy);
-      u:=(east-h)/dx;v:=(north-t)/dy;
-      if u+v<=1 then
-        height:=terrain(h,t);
-        normal:={-(terrain(h+dx,t)-height)/dx,-(terrain(h,t+dy)-height)/dy,1};
-        height:=height-normal[1]*(east-h)-normal[2]*(north-t);
-      else
-        height:=terrain(h+dx,t+dy);
-        normal:={-(height-terrain(h,t+dy))/dx,-(height-terrain(h+dx,t))/dy,1};
-        height:=height-normal[1]*(east-h-dx)-normal[2]*(north-t-dy);
+      (height,normal):=shelfPlane(east,north);
+      if height<Rumoca.Marine.Harbor.BedGrid.datum then
+        height:=Rumoca.Marine.Harbor.BedGrid.datum;
+        normal:={0,0,1};
       end if;
-      if height< -13.7 then height:=-13.7;normal:={0,0,1};end if;
     else
       (height,normal):=Rumoca.Marine.Harbor.Bathymetry.plane(pos[1],pos[2]);
     end if;
@@ -633,28 +635,19 @@ public
       surface:=rockSurface(pos,{normal[1],normal[2],normal[3],clearance},rocks,planes,candidates);
       normal:=surface[1:3];clearance:=surface[4];
     end if;
-    for i in 1:size(obstacles,1) loop
-      if abs(pos[3]-obstacles[i,3])<=obstacles[i,6]+radius and
-          max(abs(pos[1:2]-obstacles[i,1:2]))<=obstacles[i,4]+obstacles[i,5]+radius then
-        point:=Geometry.sphereBox(pos,zeros(3),0,obstacles[i,1:3],zeros(3),
-          Geometry.yawBoxRotation(obstacles[i,:]),obstacles[i,4:6]);
-        if point.gap<clearance then
-          normal:=point.n;
-          clearance:=point.gap;
-        end if;
-      end if;
-    end for;
-    clearance:=clearance-radius;
-    force:=zeros(3);load:=0;
-    if clearance<0 then
-      n:={cy*normal[1]+sy*normal[2],-sy*normal[1]+cy*normal[2],normal[3]};
-      normalSpeed:=velocity*n;slip:=velocity-normalSpeed*n;
-      // Cap the overlap correction speed to dissipate an impact, including a deeply overlapping reset.
-      support:=damping*min(5,-28*clearance);
-      load:=max(0,support-damping*min(1,-clearance/.015)*normalSpeed-max(0,support/.55-damping)*max(0,normalSpeed));
-      force:=load*(n-.48*slip/sqrt(.2^2+slip*slip));
-    end if;
-    contact:={force[1],force[2],force[3],load,clearance};
+    surface:={normal[1],normal[2],normal[3],clearance};
+  end skinSurface;
+
+  function skinContact "Terrain reaction in level heading axes"
+    input Real pos[3],cy,sy,velocity[3],damping,radius=0;
+    input Boolean candidates[46]=fill(true,46);
+    output Real contact[5] "Force XYZ, normal load, signed clearance";
+  protected
+    Real surface[4];
+  algorithm
+    surface:=skinSurface(pos,candidates);
+    contact:=Geometry.skinForce(surface[4]-radius,
+      {cy*surface[1]+sy*surface[2],-sy*surface[1]+cy*surface[2],surface[3]},velocity,damping);
   end skinContact;
 
   function hobiePlatform "Tessellated trampoline underside, crowned crossbeams and side rails"
@@ -924,105 +917,4 @@ public
     annotation(Inline=false);
   end sandManifoldWrench;
 
-  function contact
-    input Real pos[3],heading,rotation[3,3],velocity[3],spin[3],xs[7],widths[7],spacing;
-    input Boolean pointRocks=true "Use point boulder contacts for hulls without a face mesh";
-    output Real wrench[6] "Force and moment in the level heading frame";
-  algorithm
-    if abs(pos[1]-islandCenter[1])>surveyHalfWidth+6 or abs(pos[2]-islandCenter[2])>surveyHalfHeight+6 then
-      wrench:=zeros(6);
-    else
-      wrench:=islandContact(pos,heading,rotation,velocity,spin,xs,widths,spacing,rocks,planes,pointRocks);
-    end if;
-  end contact;
-  function islandContact "Sand and boulder contact within the island bounds"
-    input Real pos[3],heading,rotation[3,3],velocity[3],spin[3],xs[7],widths[7],spacing;
-    input Real boulders[46,13],facets[80,4];
-    input Boolean pointRocks=true;
-    output Real wrench[6] "Force and moment in the level heading frame";
-  protected
-    Real arm[3],p[3],normal[3],delta[3],n[3],force[3],localPoint[3];
-    Real x,y,h,t,z,dx,dy,penetration,d,along,beam,depth,highest,length;
-    Collision.ContactPoint point;
-    Collision.Material sand(k=if spacing>0 then 15000 else 9750,d=1,mu=.48,eps=1e-6,v_eps=.08);
-    Integer nearby[46],count,r,f;
-    Real reach,maxBeam,halfLength,halfWidth,halfHeight,lowest;
-    Real ch,sh,profile[3],inv[3,3],q[3],gradient[3],magnitude;
-  algorithm
-    wrench:=zeros(6);
-    ch:=cos(heading);sh:=sin(heading);
-    // A rotation preserves distance from the hull origin. Screen rocks
-    // once for the whole vessel before testing the unchanged hull samples.
-    maxBeam:=max(abs(widths));
-    halfLength:=max(abs(xs));
-    halfWidth:=abs(spacing)+.69*max(maxBeam,max(pontoon[:,2]));
-    halfHeight:=max(max(abs(pontoon[:,3:4])),.19*(.48+1.55*maxBeam));
-    reach:=sqrt(halfLength^2+halfWidth^2+halfHeight^2);
-    lowest:=pos[3]-abs(rotation[3,:])*{halfLength,halfWidth,halfHeight};
-    nearby:=fill(0,46);count:=0;
-    if pointRocks then
-      for rock in 1:46 loop
-        delta:=pos-boulders[rock,1:3];
-        if delta*delta<(reach+boulders[rock,4])^2 then
-          count:=count+1;
-          nearby[count]:=rock;
-        end if;
-      end for;
-    end if;
-    if count==0 and lowest>sandHeightUpperBound(pos[1],pos[2],reach)+1e-8 then return;end if;
-    for hull in 1:(if spacing>0 then 2 else 1) loop
-      for j in 1:13 loop
-        along:=.5*(xs[div(j+1,2)]+xs[div(j+2,2)]);
-        beam:=.5*(widths[div(j+1,2)]+widths[div(j+2,2)]);
-        profile:=pontoonSection(along);
-        for side in -1:1 loop
-          depth:=if spacing>0 then profile[2]+(profile[3]-profile[2])*(if side==0 then 1 else .77)
-            else -.19*(.48+1.55*beam)*(if side==0 then 1 else .77);
-          localPoint:={along,(3-2*hull)*spacing+side*.69*(if spacing>0 then profile[1] else beam),depth};
-          arm:=rotation*localPoint;
-          p:=pos+{ch*arm[1]-sh*arm[2],sh*arm[1]+ch*arm[2],arm[3]};
-          if count>0 or p[3]<=sandHeightUpperBound(p[1],p[2],0)+1e-8 then
-            x:=p[1]-islandCenter[1];y:=p[2]-islandCenter[2];
-            // Same triangles and diagonal as the rendered sand grid.
-            dx:=stepEast;dy:=stepNorth;
-            h:=-surveyHalfWidth+dx*floor((x+surveyHalfWidth)/dx);t:=-surveyHalfHeight+dy*floor((y+surveyHalfHeight)/dy);
-            if (x-h)/dx+(y-t)/dy<=1 then
-              z:=terrain(h,t);
-              normal:={-(terrain(h+dx,t)-z)/dx,-(terrain(h,t+dy)-z)/dy,1};
-              z:=z-normal[1]*(x-h)-normal[2]*(y-t);
-            else
-              z:=terrain(h+dx,t+dy);
-              normal:={-(z-terrain(h,t+dy))/dx,-(z-terrain(h+dx,t))/dy,1};
-              z:=z-normal[1]*(x-h-dx)-normal[2]*(y-t-dy);
-            end if;
-            length:=sqrt(normal*normal);
-            penetration:=(z-p[3])/length;normal:=normal/length;
-            for candidate in 1:count loop
-              r:=nearby[candidate];
-              delta:=p-boulders[r,1:3];
-              if delta*delta<boulders[r,4]^2 then
-                inv:=[boulders[r,5],boulders[r,6],boulders[r,7];boulders[r,8],boulders[r,9],boulders[r,10];boulders[r,11],boulders[r,12],boulders[r,13]];
-                q:=inv*delta;highest:=-1e6;n:={0,0,1};
-                f:=1;
-                // One separating plane rules out a stronger contact at this point.
-                while f<=80 and highest < -max(0,penetration) loop
-                  gradient:=transpose(inv)*facets[f,1:3];magnitude:=sqrt(gradient*gradient);
-                  d:=(facets[f,1:3]*q-facets[f,4])/magnitude;
-                  if d>highest then highest:=d;n:=gradient/magnitude;end if;
-                  f:=f+1;
-                end while;
-                if -highest>penetration then penetration:=-highest;normal:=n;end if;
-              end if;
-            end for;
-            if penetration>0 then
-              n:={ch*normal[1]+sh*normal[2],-sh*normal[1]+ch*normal[2],normal[3]};
-              point:=Collision.ContactPoint(-penetration,n,arm,arm+penetration*n);
-              force:=Collision.contactForce(point,velocity+cross(spin,arm),sand);
-              wrench[1:3]:=wrench[1:3]+force;wrench[4:6]:=wrench[4:6]+cross(arm,force);
-            end if;
-          end if;
-        end for;
-      end for;
-    end for;
-  end islandContact;
 end Shore;

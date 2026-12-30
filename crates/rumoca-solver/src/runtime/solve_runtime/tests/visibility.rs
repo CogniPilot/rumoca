@@ -171,6 +171,26 @@ fn selected_visible_bits(
 }
 
 #[test]
+fn selected_values_follow_changed_coordinates_and_in_place_name_edits() {
+    let model = duplicate_expression_visible_model();
+    let runtime = SolveRuntime::new_fixture(&model).unwrap();
+    let mut names = ["computed_b", "y2", "missing", "computed_b"];
+    for y in [[0.1, 0.2, 0.7], [0.8, 0.9, 0.1]] {
+        let full = runtime.visible_values(&y, &[], 0.0).unwrap();
+        let val = |index: usize| Some(full[index].to_bits());
+        let (actual, _) = selected_visible_bits(&runtime, &y, &names).unwrap();
+        assert_eq!(actual, [val(3), val(0), None, val(3)]);
+    }
+    names.swap(1, 2);
+    names[0] = "computed_different";
+    let y = [0.2, -0.1, 0.71];
+    let full = runtime.visible_values(&y, &[], 0.0).unwrap();
+    let val = |index: usize| Some(full[index].to_bits());
+    let (actual, _) = selected_visible_bits(&runtime, &y, &names).unwrap();
+    assert_eq!(actual, [val(2), None, val(0), val(3)]);
+}
+
+#[test]
 fn selected_visible_values_equal_the_full_read_bit_for_bit() {
     let model = duplicate_expression_visible_model();
     let runtime = SolveRuntime::new_fixture(&model).expect("valid runtime should prepare");

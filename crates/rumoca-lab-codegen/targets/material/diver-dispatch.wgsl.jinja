@@ -1,0 +1,30 @@
+
+// The pack supplies the compiled DiverLiveUpdate function and its scalar layout.
+export const trainingThreads=64;
+export function bindDiverUpdate(kernel,layout) {
+  const {p,inputs:{previousGradient},out}=layout;
+  if(![p,previousGradient,out].every(Number.isSafeInteger) ||
+      p<1 || previousGradient<0 || previousGradient>=p || out<0) {
+    throw Error('Invalid DiverLiveUpdate layout');
+  }
+  return kernel+`
+@group(0) @binding(0) var<storage,read> samples:array<f32>;
+@group(0) @binding(1) var<storage,read_write> results:array<f32>;
+@group(0) @binding(2) var<uniform> dims:vec4<u32>;
+@compute @workgroup_size(${trainingThreads}) fn train(@builtin(global_invocation_id) id:vec3<u32>){
+  if(id.x>=dims.x){return;}
+  let base=id.x*dims.y*${p}u;
+  var gradient=samples[base+${previousGradient}u];
+  for(var g=0u;g<dims.y;g++){
+    let offset=base+g*${p}u;
+    var inputs:array<f32,${p}>;
+    for(var j=0u;j<${p}u;j++){inputs[j]=samples[offset+j];}
+    inputs[${previousGradient}]=gradient;
+    let y=rumoca_evaluate(inputs,0.);
+    gradient=y[${out+3}];
+    if(g+1u==dims.y){
+      for(var j=0u;j<4u;j++){results[4u*id.x+j]=y[${out}u+j];}
+    }
+  }
+}`;
+}

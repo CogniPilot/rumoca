@@ -1,0 +1,16 @@
+[
+  {%- for name, var in flat.variables | items if name[-7:] == ".entity" %}
+  {%- set prefix = name[:-6] %}
+  {%- set beam = flat.variables[prefix ~ "distance"] is defined %}
+  {
+    "kind": "{{ 'beam' if beam else 'lens' }}",
+    {%- for field in ["entity", "lens", "power", "alternate", "color", "panOutput", "tiltOutput"] if beam or field not in ["panOutput", "tiltOutput"] %}
+    "{{ field }}": {{ flat.variables[prefix ~ field].binding.Literal.value.String | tojson }},
+    {%- endfor %}
+    {%- for field in ["lift", "diameter", "emission", "opacity", "forward", "left", "up", "azimuth", "dip", "angle", "core", "distance", "intensity"] if beam or field in ["lift", "diameter", "emission", "opacity"] %}
+    {%- set value = flat.variables[prefix ~ field].binding %}
+    "{{ field }}": {% if value.Unary is defined and value.Unary.op == "Minus" %}-{{ value.Unary.rhs.Literal.value.Real }}{% else %}{{ value.Literal.value.Real }}{% endif %}{{ "," if not loop.last }}
+    {%- endfor %}
+  }{{ "," if not loop.last }}
+  {%- endfor %}
+]

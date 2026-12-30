@@ -1,0 +1,69 @@
+{{ kernels }}
+
+fn projected(m: mat4x4f, point: vec4f, to_clip: f32) -> vec4f {
+    return ProjectPoint(point.x, point.y, point.z, point.w, to_clip,
+        m[0].x, m[0].y, m[0].z, m[0].w,
+        m[1].x, m[1].y, m[1].z, m[1].w,
+        m[2].x, m[2].y, m[2].z, m[2].w,
+        m[3].x, m[3].y, m[3].z, m[3].w);
+}
+
+struct ShadowVertex {
+    @builtin(position) position: vec4f,
+    @location(0) uv: vec2f,
+    @location(1) @interpolate(flat) index: u32,
+};
+
+@vertex fn shadow_vertex(@location(0) position: vec3f, @location(2) uv: vec2f,
+    @builtin(instance_index) index: u32) -> ShadowVertex {
+    let m = objects[index].world;
+    let local_to_sun = mat4x4f(
+        projected(frame.sun_projection, m[0], 0.0), projected(frame.sun_projection, m[1], 0.0),
+        projected(frame.sun_projection, m[2], 0.0), projected(frame.sun_projection, m[3], 0.0));
+    return ShadowVertex(projected(local_to_sun, vec4f(position, 1.0), 1.0), uv, index);
+}
+
+@fragment fn shadow_alpha(in: ShadowVertex) {
+    let object = objects[in.index];
+    let texel = textureSample(image, image_sampler, in.uv);
+    if (ShadowCoverage(texel.a, object.tint.a, object.alpha_cutoff).x == 0.0) { discard; }
+}
+
+struct DiagnosticBatch {
+    projection: mat4x4f,
+    tint: vec4f,
+};
+@group(0) @binding(4) var<uniform> overlay_batch: DiagnosticBatch;
+
+struct DiagnosticVertex {
+    @builtin(position) position: vec4f,
+    @location(0) color: vec3f,
+};
+
+@vertex fn diagnostic_vertex(@location(0) position: vec3f, @location(1) color: vec3f) -> DiagnosticVertex {
+    let clip = projected(overlay_batch.projection, vec4f(position, 1.0), 1.0);
+    return DiagnosticVertex(clip, color);
+}
+
+@fragment fn diagnostic_fragment(in: DiagnosticVertex) -> @location(0) vec4f {
+    let tint = overlay_batch.tint;
+    let c = DiagnosticInk(in.color.r, in.color.g, in.color.b, tint.r, tint.g, tint.b);
+    return earthRasterRadiance(c.r, c.g, c.b, tint.a, 0.0, 0.0, 0.0);
+}
+
+@group(0) @binding(5) var mip_image: texture_2d<f32>;
+@group(0) @binding(6) var mip_linear: sampler;
+
+struct MipVertex {
+    @builtin(position) position: vec4f,
+    @location(0) uv: vec2f,
+};
+
+@vertex fn mip_vertex(@builtin(vertex_index) index: u32) -> MipVertex {
+    let corner = MipCorner(f32(index));
+    return MipVertex(vec4f(corner.xy, 0.0, 1.0), corner.zw);
+}
+
+@fragment fn mip_fragment(in: MipVertex) -> @location(0) vec4f {
+    return textureSample(mip_image, mip_linear, in.uv);
+}

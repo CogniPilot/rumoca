@@ -120,11 +120,13 @@ pub(super) fn stage(root: &Path, output: &Path, host: &str) -> Result<()> {
         fs::copy(probe.join("device.rs"), generated.join("device.rs"))?;
     }
     fs::copy(dir.join("workload.rs"), generated.join("workload.rs"))?;
-    if host != "host" {
-        fs::copy(
-            dir.join("host/regression.rs"),
-            generated.join("regression.rs"),
-        )?;
+    let shared = root.join("crates/rumoca-lab/src/timing/identification");
+    fs::copy(
+        shared.join("regression.rs"),
+        generated.join("regression.rs"),
+    )?;
+    if host == "machine" {
+        fs::copy(shared.join("map.rs"), generated.join("map.rs"))?;
     }
     for file in fs::read_dir(dir.join(host))? {
         let file = file?;

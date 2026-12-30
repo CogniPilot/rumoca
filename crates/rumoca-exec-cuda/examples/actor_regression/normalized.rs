@@ -4,8 +4,7 @@
 //! Shared normalized actor and value networks. Both the full input pullback and
 //! parameter fitting replay the same hidden maps, including the latent splice.
 
-#[cfg(test)]
-mod device;
+pub(crate) mod device;
 mod optimizer;
 #[cfg(test)]
 mod reduction;

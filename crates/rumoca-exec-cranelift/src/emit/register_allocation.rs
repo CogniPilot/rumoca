@@ -25,7 +25,7 @@ use cranelift_module::{FuncId, Module, ModuleReloc};
 use rayon::prelude::*;
 
 /// Functions with at most this many SSA values use the single-pass allocator.
-pub(super) const SINGLE_PASS_VALUE_LIMIT: usize = 512;
+pub(super) const SINGLE_PASS_VALUE_LIMIT: usize = 2048;
 
 thread_local! {
     /// The single-pass counterpart of a module target, with that target's

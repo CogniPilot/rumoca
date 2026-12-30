@@ -41,6 +41,12 @@ pub(super) fn collect(program: &solve::TypedProgram, imports: &mut BTreeSet<Math
                 collect(program.if_true().body(), imports);
                 collect(program.if_false().body(), imports);
             }
+            solve::SolveOperation::Native {
+                body: rumoca_core::native_body::NativeBody::FusedMultiplyAdd,
+                ..
+            } => {
+                imports.insert(MathImport::Fma);
+            }
             solve::SolveOperation::Unary { operator, .. } => imports.extend(unary(*operator)),
             solve::SolveOperation::Binary { operator, .. }
             | solve::SolveOperation::BroadcastBinary { operator, .. } => {

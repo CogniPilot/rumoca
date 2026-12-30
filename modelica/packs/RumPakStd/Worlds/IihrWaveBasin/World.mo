@@ -15,7 +15,7 @@ model World "Towing and self-propulsion trials with wavemaker, wall contact and 
   algorithm
     value := OnrTumblehome.Plant.waveTrain(data[8]-r[1],data[9],data[10],data[11],data[12],data[13],data[14],data[15])
       +data[16]*cos(data[17]*(r[1]*cos(data[18])+r[2]*sin(data[18]))-data[19]*t+data[20])
-      +Rumoca.Marine.Environment.elevationAt({{data[23+(i-1)*n+j] for j in 1:n} for i in 1:n},
+      +Rumoca.Marine.Environment.packedElevation(data,23,n,n,
         r[1]-data[22],r[2]-data[23],data[21]);
   end basinSurface;
   function stillAir "Indoor still air"
@@ -35,7 +35,8 @@ model World "Towing and self-propulsion trials with wavemaker, wall contact and 
   end floor;
   parameter Real depth(unit="m",min=Modelica.Constants.small)=defaultDepth "Still-water depth for the ship, basin floor and wake";
   OnrTumblehome.Plant ship(basinContact=1,depth=depth);
-  Rumoca.Marine.Environment.WakeSpectrum wake(dt=.04,period=12.8,edgeDamping=9,depth=depth,
+  Rumoca.Marine.Environment.WakeSpectrum wake(dt=OnrTumblehome.Trial.wakeInterval,
+    period=OnrTumblehome.Trial.wakePeriod,edgeDamping=OnrTumblehome.Trial.damping,depth=depth,
     east=ship.east,north=ship.north,heading=ship.heading,heel=ship.roll,pitch=ship.pitch,
     stations=ship.stations,beamHalf=ship.beamHalf,separation=0,volume={ship.immersedVolume,zeros(6)},
     currentEast=0,currentNorth=0,windEast=0,windNorth=0,seaAmplitude=0);

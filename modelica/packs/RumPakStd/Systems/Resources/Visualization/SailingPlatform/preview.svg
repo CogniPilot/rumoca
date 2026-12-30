@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 204" width="640" height="408">
+<title>Sailing platform</title>
+<g stroke-linecap="round" stroke-linejoin="round">
+  <path d="M63 136h193M160 19v116m-81 1L160 19l82 117" fill="none" stroke="#6886a2" stroke-width="4"/>
+  <path d="M152 43Q132 68 99 122l53-9z" fill="#f3af51"/>
+  <path d="M168 36q33 29 58 85l-58-9z" fill="#63cdc6"/>
+  <path d="M59 139h42q3 33-21 33t-21-33zm160 0h42q3 33-21 33t-21-33z" fill="#d8e6ea" stroke="#6486a2" stroke-width="3"/>
+  <path d="M22 176q23 10 46 0t46 0 46 0 46 0 46 0 46 0" fill="none" stroke="#61abc1" stroke-width="5"/>
+  <g fill="#264c63" stroke="#9fdfdd" stroke-width="3"><circle cx="160" cy="19" r="7"/><circle cx="80" cy="136" r="7"/><circle cx="240" cy="136" r="7"/></g>
+</g>
+</svg>

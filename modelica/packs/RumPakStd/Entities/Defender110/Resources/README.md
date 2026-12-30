@@ -22,9 +22,9 @@ and form the reflective glass.
 Their GLB nodes carry the `planarMirror` aperture dimensions in metres. The
 browser uses those planes to render live reflections in the driver view.
 
-The FreeCAD assembly and its generator are in `Source/`. To regenerate the
+The editable FreeCAD assembly is in `Source/`. To regenerate the
 assembly and GLB, set `SUV_OUTPUT_DIR` to a scratch directory and run
-`Source/model-park-suv.py` in FreeCAD's Python console. The generator writes
+`packages/lab/authoring/Entities/Defender110/model-park-suv.py` in FreeCAD's Python console. The generator writes
 `park-suv.FCStd`, `park-suv.glb`, and `InstrumentGeometry.mo` there. The
 Modelica package records the same gauge pivots, dial ranges, and sweep as the
 exported assembly.
@@ -56,7 +56,8 @@ fades in quietly when the estimated slip of a loaded tire exceeds 1.15 m/s
 for about 0.2 s. The onset and decay follow the Modelica squeal signal.
 The engine-start and suspension-impact clips play once per event.
 
-The source recordings are in `Source/`. Run `python3 Source/build-drive-audio.py`
+The source recordings are in `Source/`. From the repository root, run
+`python3 packages/lab/authoring/Entities/Defender110/build-drive-audio.py`
 with FFmpeg and libopus installed to regenerate the effects. The rolling tire
 loop is synthesized in the same script.
 

@@ -1,6 +1,10 @@
 # F-16 flight dynamics
 
-The F-16 Modelica package and its original assets use the [Apache License 2.0](../../../../../LICENSE).
+**Game-quality, low-fidelity model for game purposes only. Unsuitable for flight training, operational planning, weapons evaluation, or real-world use.** This applies to the aircraft, automatic pilot, optional armament, and all associated effects.
+
+The optional arcade match reads the in-game actors’ positions and the game’s own selection, lock and incoming flags directly. Map symbols, HUD cues, tones and effects are presentation of this state. They have no radar model, sensor input, live tracking feed or external control interface. Ordinary flights omit these cues.
+
+The F-16 Modelica package and its original assets use the [Apache License 2.0](../../../../../LICENSE). See [audio sources and terms](Resources/README.md#sound) for the public-domain engine recording.
 
 [`F16.mo`](F16.mo) is the flyable aircraft plant for both the catalog system and Purdue. The Euler formulation is retained for Stevens and Lewis benchmarks.
 
@@ -31,3 +35,10 @@ The [F-16A/B flap schedule](https://info.publicintelligence.net/USAF-F16.pdf#pag
 Full-retard throttle still uses the tabulated idle thrust. The explicit simulated engine cutoff removes thrust and adds a clean-configuration windmilling drag increment calibrated near 7° angle of attack. The flight manual's approximate no-wind, gear-up reference corresponds to 7 nautical miles per 5,000 feet of descent. [F-16A/B flight manual, flameout glide](https://info.publicintelligence.net/USAF-F16.pdf#page=450)
 
 The tables were transcribed by James Goppert from Brian L. Stevens and Frank L. Lewis, *Aircraft Control and Simulation*, Wiley, 1992, Appendix A. The Modelica port follows the pinned BSD-3-Clause CasADi implementation. [Original book](https://books.google.com/books/about/Aircraft_Control_and_Simulation.html?id=b6dTAAAAMAAJ), [CasADi source](https://github.com/jgoppert/casadi_f16/tree/898f6fd2b032dbbb8a0cfeb52906c2587b557605), [retained license](LICENSE.casadif16)
+
+## Related simulations
+
+- P. Heidlauf, A. Collins, M. Bolender and S. Bak describe the [AeroBenchVV MATLAB and Simulink benchmark](https://github.com/pheidlauf/AeroBenchVV) in [*Verification Challenges in F-16 Ground Collision Avoidance and Other Automated Maneuvers*](https://stanleybak.com/papers/heidlauf2018arch.pdf) (ARCH 2018).
+- SC Designs publishes the [F-16 C, D & I Fighting Falcon add-on for Microsoft Flight Simulator](https://www.justflight.com/product/sc-designs-f16-c-d-i-fighting-falcon). Its [simulator manual](https://downloads.justflight.com/support/manuals/SCDesignF-16FightingFalconsManualMSFS.pdf#page=19) describes the cockpit and autopilot modes.
+
+These are independent examples for comparison. Rumoca includes no code or assets from either project.

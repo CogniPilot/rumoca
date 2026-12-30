@@ -23,7 +23,7 @@ model KeeperWalk "Velocity-controlled walker in the two-storey keeper's quarters
   RumPakStd.Entities.Actor.Walker keeper(appearance=appearance,startXY=startXY,id=1,velocityENU=velocityENU,supportHeight=floorHeight);
   discrete Boolean upstairs(start=false,fixed=true);
   Real floorHeight;
-  input RumPakStd.Entities.Actor.Appearance appearance;
+  parameter RumPakStd.Entities.Actor.Appearance appearance;
   output Integer look[12]=keeper.look;
   output RumPakStd.Entities.Actor.AnimationState animation=keeper.animation;
   Rumoca.Simulation.Systems.Render render(nEntities=1,maxLinks=RumPakStd.Entities.Actor.linkCount);

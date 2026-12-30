@@ -11,6 +11,9 @@
 pub mod batch;
 mod calibration;
 pub mod differentiation;
+pub mod dispatch;
+pub mod graph;
+pub mod hardware;
 pub mod layout;
 pub mod product;
 pub mod search;

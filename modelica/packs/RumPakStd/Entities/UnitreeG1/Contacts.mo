@@ -49,6 +49,8 @@ public
     input Real velocity[30,3] "Body origin velocity in world axes";
     input Real angular[30,3] "Body angular velocity in world axes";
     input Real footFriction = -1 "Override floor friction for the 14 foot pairs if nonnegative";
+    input Real ground[66]=zeros(66) "Heights below the two endpoints of each ground pair";
+    input Real boxes[:,7]=zeros(0,7);
     output Real bodyWrench[30,6] "Torque about origin then force, both in body axes";
     output Integer active "Number of contact points carrying a positive normal load";
     output Real minGap(unit="m") "Minimum signed gap among all eligible pairs";
@@ -75,7 +77,7 @@ public
       a := Data.body[i];
       for p in 1:(if halfLength[i] > 0 then 2 else 1) loop
         arm := center[i,:]+(2*p-3)*halfLength[i]*axis[i,:];
-        point := C.planeSphere(zeros(3),{0,0,1},position[a,:],arm,Data.radius[i]);
+        point := C.surfacePoint(position[a,:],arm,Data.radius[i],ground[2*k-2+p],boxes);
         minGap := if k == 1 and p == 1 then point.gap else min(minGap,point.gap);
         if point.gap < 0 then
           (wrenchA,wrenchB,loaded) := loads(point,k,velocity[a,:],angular[a,:],zeros(3),zeros(3),footFriction);
@@ -110,7 +112,7 @@ public
   end wrenches;
 
   annotation(Documentation(info="<html>
-<p>The horizontal floor samples both ends of each capsule and each sphere once.
+<p>The collision system samples both ends of each capsule and each sphere once.
 Self-contact uses one closest pair of segment points. The moment arms refer to
 the midpoint of the two surface witnesses to balance internal loads.</p>
 <p>This compliant approximation uses a unilateral 4000 N/m spring per point.

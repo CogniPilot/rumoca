@@ -6,7 +6,7 @@ package Visualization "Embedding surfaces, curvature fields and a newline-delimi
 <code>Modelica.Utilities.Streams.print</code>. The <code>...Scene</code> examples put the file in
 <code>~/Documents/Visualization</code> by default; see
 <a href=\"modelica://Rumoca.GeneralRelativity.Visualization.scenePath\">scenePath</a>. The viewer in
-<code>GeneralRelativity/Visualization/threejs/index.html</code> opens that file
+<code>examples/general_relativity/threejs/index.html</code> opens that file
 in a browser without a server and renders:</p>
 <ul>
 <li><code>scene</code>: name, chart (<code>spherical</code> or <code>cartesian</code>),
@@ -51,7 +51,7 @@ galaxies lensed by a foreground galaxy, from <a href=\"modelica://Rumoca.General
 Minkowski diagram). The slice-based styles
 drop one spatial dimension. The easiest way to provide everything is one
 <a href=\"modelica://Rumoca.GeneralRelativity.Visualization.SceneRecorder\">SceneRecorder</a> component per
-simulation; <code>Visualization/threejs/README.md</code> lists the style options.</p>
+simulation; <code>examples/general_relativity/threejs/README.md</code> lists the style options.</p>
 <h4>Embedding surfaces</h4>
 <p>For a static spherically symmetric metric with <code>g<sub>&theta;&theta;</sub> = r&sup2;</code>
 the equatorial slice <code>t = const, &theta; = &pi;/2</code> embeds in Euclidean

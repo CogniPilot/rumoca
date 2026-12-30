@@ -12,8 +12,8 @@ equation
   connect(narrow.rendered,sensors.entities[1]);
   connect(slam.rendered,sensors.entities[2]);
   connect(wide.rendered,sensors.entities[3]);
-  assert(slam.depth.width==Rumoca.Vision.Sensors.D435ImageProfile.width and
-    slam.depth.height==Rumoca.Vision.Sensors.D435ImageProfile.height,"Mismatched SLAM resolution");
-  assert(abs(sum((wide.rightPosition-wide.depth.position).^2)-0.095^2)<1e-8,"Stereo separation changed");
+  assert(slam.width==Rumoca.Vision.Sensors.D435ImageProfile.width and
+    slam.height==Rumoca.Vision.Sensors.D435ImageProfile.height,"Mismatched SLAM resolution");
+  assert(abs(sum((wide.rightPosition-wide.rendered.pose.r).^2)-0.095^2)<1e-8,"Stereo separation changed");
   assert(narrow.depthK[1]>wide.depthK[1],"Narrow depth camera should have a longer focal length");
 end CameraMounts;

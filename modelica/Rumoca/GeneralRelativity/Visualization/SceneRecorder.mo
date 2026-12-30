@@ -72,7 +72,7 @@ algorithm
   end when;
   annotation(Documentation(info="<html>
 <p>Drop one of these into any simulation to get a scene file for
-<code>Visualization/threejs/index.html</code>; the same file can then be viewed in every style the viewer
+<code>examples/general_relativity/threejs/index.html</code>; the same file can then be viewed in every style the viewer
 offers, switched at run time:</p>
 <table>
 <tr><th>Style</th><th>Shows</th><th>Needs</th></tr>

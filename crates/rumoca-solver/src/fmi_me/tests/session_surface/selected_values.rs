@@ -150,6 +150,46 @@ fn an_applied_input_overrides_its_output_and_one_without_an_output_is_returned()
 }
 
 #[test]
+fn selected_inputs_follow_replaced_values_and_request_order() {
+    let model = oscillator_with_inputs();
+    let mut component = retained(&model);
+    let mut session = session(&mut component);
+    let mut names = ["v", "x", "u", "v"];
+    for (v, u) in [(0.5, -0.0), (-0.25, 2.0)] {
+        session.set_inputs(&[("v", v), ("u", u)]).unwrap();
+        let selected = selected_like_visible(&session, &names);
+        assert_eq!(selected[0], Some(v));
+        assert_eq!(selected[2].map(f64::to_bits), Some(u.to_bits()));
+        assert_eq!(selected[3], Some(v));
+    }
+    names.swap(0, 2);
+    let selected = selected_like_visible(&session, &names);
+    assert_eq!(selected[0], Some(2.0));
+    assert_eq!(selected[2], Some(-0.25));
+}
+
+#[test]
+fn interleaved_layouts_keep_order_and_observe_new_values_after_eviction() {
+    let model = oscillator_with_inputs();
+    let mut component = retained(&model);
+    let mut session = session(&mut component);
+    let mut cursor = MeOutputCursor::empty();
+    let mut layout = ["v", "energy", "u"];
+    for (i, time) in [0., 0.125, 0.25, 0.375].into_iter().enumerate() {
+        session.advance_to(time, &mut cursor).unwrap();
+        session.set_inputs(&[("v", time), ("u", -time)]).unwrap();
+        selected_like_visible(&session, &layout);
+        selected_like_visible(&session, &["x", "y", "x"]);
+        selected_like_visible(&session, &["unknown", "energy_again"]);
+        if i == 2 {
+            selected_like_visible(&session, &[]);
+            layout.swap(0, 2);
+        }
+        selected_like_visible(&session, &layout);
+    }
+}
+
+#[test]
 fn unknown_names_are_none_and_repeats_keep_request_order() {
     let model = oscillator_with_inputs();
     let mut component = retained(&model);

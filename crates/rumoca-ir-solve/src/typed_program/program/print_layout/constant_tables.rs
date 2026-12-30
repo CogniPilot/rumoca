@@ -112,6 +112,7 @@ impl ConstantTables {
                 | SolveOperation::ProjectElement { destination, .. }
                 | SolveOperation::Convert { destination, .. }
                 | SolveOperation::ConstructAggregate { destination, .. }
+                | SolveOperation::Concatenate { destination, .. }
                 | SolveOperation::Select { destination, .. } => destination.index(),
                 _ => continue,
             };

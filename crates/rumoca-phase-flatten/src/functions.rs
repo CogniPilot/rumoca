@@ -15,7 +15,7 @@ mod call_canonicalization;
 mod call_collection;
 mod callable_scope_identity;
 mod constructor_signature;
-mod deferred_members;
+pub(crate) mod deferred_members;
 mod evaluated_calls;
 mod foreign_state;
 mod foreign_storage;

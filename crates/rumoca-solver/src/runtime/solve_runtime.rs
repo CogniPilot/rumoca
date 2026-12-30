@@ -126,6 +126,7 @@ mod visible_values;
 pub use reference_reverse::ReferenceReverseExecution;
 mod repeated_start;
 pub use repeated_start::{RepeatedStartSolves, take_repeated_start_solves};
+pub(crate) mod request_cache;
 mod seed_linearization;
 mod sensitivity;
 mod singular_mode;
@@ -443,7 +444,8 @@ struct ScalarExecutionInventory {
     visible_value_rows: PreparedScalarProgramBlock,
     visible_value_plan: Option<VisibleValuePlan>,
     visible_scratch: RefCell<Vec<f64>>,
-    refresh_snapshot_scratch: RefCell<Vec<f64>>,
+    visible_selection: RefCell<request_cache::RequestCache<visible_selection::Selection>>,
+    refresh_snapshot_scratch: RefCell<refresh_execution::Snapshot>,
     refresh_probe_scratch: RefCell<Vec<f64>>,
     refresh_tensor_scratch: RefCell<Vec<f64>>,
     static_refresh_cache: RefCell<StaticRefreshCache>,

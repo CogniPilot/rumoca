@@ -1,0 +1,40 @@
+{% macro number(value) -%}
+  {%- if value.Unary is defined and value.Unary.op == "Minus" -%}
+    -{{ number(value.Unary.rhs) }}
+  {%- else -%}
+    {{ value.Literal.value.Integer | default(value.Literal.value.Real) }}
+  {%- endif -%}
+{%- endmacro -%}
+{
+  "views": {
+    {%- for name, var in flat.variables | items if name[-8:] == ".caption" %}
+    {%- set prefix = name[:-7] %}
+    {{ name[:-8] | tojson }}: {
+      "label": {{ var.binding.Literal.value.String | tojson }},
+      "tidal": {{ flat.variables[prefix ~ "tidal"].binding.Literal.value.Boolean | tojson }},
+      "floating": {{ flat.variables[prefix ~ "floating"].binding.Literal.value.Boolean | tojson }},
+      "mount": [
+        {%- for value in flat.variables[prefix ~ "mount"].binding.Array.elements -%}
+        {{ number(value) }}{{ "," if not loop.last }}
+        {%- endfor -%}
+      ]
+    }{{ "," if not loop.last }}
+    {%- endfor %}
+  },
+  "berths": [
+    {%- for name, var in flat.variables | items if name[-3:] == ".id" %}
+    {%- set prefix = name[:-2] %}
+    {
+      {%- for field in ["id","label","site"] %}
+      "{{ field }}": {{ flat.variables[prefix ~ field].binding.Literal.value.String | tojson }},
+      {%- endfor %}
+      "wreck": {{ flat.variables[prefix ~ "wreck"].binding.Literal.value.Boolean | tojson }},
+      "groups": [
+        {%- for value in flat.variables[prefix ~ "groups"].binding.Array.elements -%}
+        {{ value.Literal.value.String | tojson }}{{ "," if not loop.last }}
+        {%- endfor -%}
+      ]
+    }{{ "," if not loop.last }}
+    {%- endfor %}
+  ]
+}

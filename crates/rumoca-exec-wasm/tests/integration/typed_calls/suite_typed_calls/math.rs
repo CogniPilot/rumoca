@@ -48,6 +48,42 @@ fn vector_math(count: u32) -> (solve::SolvePureCallTable, solve::SolvePureCallSi
 }
 
 #[test]
+fn a_fused_multiply_add_retains_the_low_bits_of_a_cancelling_product() {
+    let p = profile();
+    let ty = solve::SolveValueType::scalar(solve::SolveScalarType::real(p));
+    let mut table = solve::SolvePureCallTable::builder(p);
+    let owner = table
+        .add_owner(
+            identity(11002),
+            vec![ty.clone(); 3],
+            vec![solve::SolvePureCallOutput::result(ty)],
+            span(11060),
+            |b, args, out| {
+                let operands = args
+                    .iter()
+                    .map(|arg| b.load(*arg, span(11061)))
+                    .collect::<Result<Vec<_>, _>>()?;
+                let v = b.native(
+                    rumoca_core::native_body::NativeBody::FusedMultiplyAdd,
+                    &operands,
+                    span(11062),
+                )?;
+                b.store(out[0], v[0], span(11063))
+            },
+        )
+        .unwrap();
+    let site = table.call_site(owner).unwrap();
+    let compiled = compile_pure_call_wasm(&table.finish(), &site).unwrap();
+    assert_eq!(compiled.math_imports(), ["fma"]);
+    let d = 2.0_f64.powi(-30);
+    let input = cells([1.0 + d, 1.0 - d, -1.0].map(real));
+    assert_eq!(
+        Runner::new(&compiled).run(&input),
+        (0, cells([real(-d * d)]))
+    );
+}
+
+#[test]
 fn typed_real_math_imports_match_canonical_full_ieee_cells_and_declared_arities() {
     let patterns = [
         0,

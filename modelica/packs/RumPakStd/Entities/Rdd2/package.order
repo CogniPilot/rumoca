@@ -5,12 +5,10 @@ RotorVibration
 Plant
 ControllerInterfaces
 CommandMapping
-ProportionalController
 ScriptedTransmitter
 FlightModeSelector
 ManualSettings
 ManualTrajectorySource
-Mixer
 RateControlAllocator
 GuidanceController
 Controller
@@ -29,6 +27,7 @@ AirVehicle
 System
 Standalone
 Battery
+RadioLink
 Telemetry
 PilotSession
 Flight

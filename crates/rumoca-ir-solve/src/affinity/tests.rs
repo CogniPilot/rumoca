@@ -423,3 +423,56 @@ fn affinity_uses_compute_block_output_identity_across_program_nodes() {
     }
     assert!(projection_affinities(&source, &plan).is_empty());
 }
+
+#[test]
+fn matrix_times_unknowns_stays_affine_when_adjacent_reads_coalesce() {
+    let program = [
+        LinearOp::TensorLoad {
+            dst_start: 3,
+            input: TensorInputKind::Y,
+            input_start: 8,
+            count: 15,
+            seed_start: None,
+            lanes: 1,
+        },
+        LinearOp::MatrixMultiply {
+            dst_start: 18,
+            lhs_start: 3,
+            rhs_start: 12,
+            rows: 3,
+            inner: 3,
+            columns: 2,
+            lanes: 1,
+        },
+        LinearOp::StoreOutputRange {
+            start: 18,
+            count: 6,
+            stride: 1,
+        },
+    ];
+    for (targets, expected) in [
+        (BTreeSet::from([17, 19, 21]), Degree::Affine),
+        (BTreeSet::from([18, 20, 22]), Degree::Affine),
+        (BTreeSet::from([8, 17]), Degree::Nonlinear),
+        (BTreeSet::from([7, 23]), Degree::Independent),
+    ] {
+        assert_eq!(program_degree(&program, &targets, 0), Some(expected));
+    }
+}
+
+#[test]
+fn coalesced_load_keeps_separate_runs_without_visiting_the_extent() {
+    let mut registers = Registers::default();
+    let targets = BTreeSet::from([1, 4, 5, 6, 100_000_000]);
+    registers.load_y(8, 1, 100_000_000, &targets).unwrap();
+    for (start, count, expected) in [
+        (8, 1, Degree::Affine),
+        (9, 2, Degree::Independent),
+        (11, 3, Degree::Affine),
+        (14, 99_999_993, Degree::Independent),
+        (100_000_007, 1, Degree::Affine),
+        (100_000_008, 1, Degree::Nonlinear),
+    ] {
+        assert_eq!(registers.read(start, count), Some(expected));
+    }
+}

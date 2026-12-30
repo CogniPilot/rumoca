@@ -61,7 +61,6 @@ fn reviewed(entry: &Entry) -> bool {
             "codegen/custom-targets.md"
                 | "codegen/optimal-control.md"
                 | "language/support-status.md"
-                | "simulation/ecs-worlds.md"
                 | "simulation/inspect.md",
             "project-template-bash"
         ) | (
@@ -72,6 +71,7 @@ fn reviewed(entry: &Entry) -> bool {
                 | "simulation/bouncing-ball.md"
                 | "simulation/canyon-run.md"
                 | "simulation/cartpole.md"
+                | "simulation/hardware.md"
                 | "simulation/interactive.md"
                 | "simulation/reusable-booster-landing.md"
                 | "simulation/running.md"
@@ -82,6 +82,7 @@ fn reviewed(entry: &Entry) -> bool {
             "codegen/galec-efmi.md"
                 | "getting-started/quickstart.md"
                 | "language/libraries.md"
+                | "simulation/ecs-worlds.md"
                 | "tools/cli.md",
             "project-template-bash" | "executable-command-bash"
         ) | (
@@ -105,7 +106,7 @@ fn reviewed(entry: &Entry) -> bool {
 
 #[test]
 fn bash_sources_have_valid_syntax() {
-    assert_eq!(entries("syntax").len(), 93);
+    assert_eq!(entries("syntax").len(), 97);
 }
 
 #[test]
@@ -138,11 +139,14 @@ fn cli_commands_use_declared_teaching_contexts() {
             parsed += 1;
         }
     }
-    assert_eq!(parsed, 84, "review changes to the original CLI argv roster");
+    assert_eq!(parsed, 89, "review changes to the original CLI argv roster");
     teaching_projects::execute(&entries);
     teaching_projects::first_model();
     teaching_projects::aca01(&entries);
-    eprintln!("87 reviewed bash spans; {parsed} original CLI argv parsed");
+    eprintln!(
+        "{} reviewed Bash blocks and {parsed} CLI argument lists parsed",
+        entries.len()
+    );
 }
 
 fn execution_owner(entry: &Entry) -> &'static str {
@@ -167,6 +171,9 @@ fn execution_owner(entry: &Entry) -> &'static str {
         ("codegen/compute-identification.md", _) => {
             "device calibration on the reader's CPU or GPU: xtask argv, no CLI argv to parse here"
         }
+        ("simulation/hardware.md", _) => {
+            "Lab installer syntax and CLI argv only. Calibration requires the installed Lab helper."
+        }
         ("simulation/bouncing-ball.md", _) => {
             "ContactSensitivity CLI arguments and shell syntax for the optional CUDA benchmark"
         }
@@ -182,6 +189,9 @@ fn execution_owner(entry: &Entry) -> &'static str {
         }
         ("codegen/galec-efmi.md", "executable-command-bash") => {
             "required guide actual GALEC model export"
+        }
+        ("simulation/ecs-worlds.md", "executable-command-bash") => {
+            "Renderer export CLI arguments and syntax of the standalone shader build"
         }
         ("simulation/ecs-worlds.md", _) => {
             "Bevy host argv; caller supplies the FMU the Bevy host guide builds"

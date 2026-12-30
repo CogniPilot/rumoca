@@ -1,0 +1,24 @@
+[package]
+name = "rumoca-adapter-bevy"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.98"
+license = "Apache-2.0"
+repository = "https://github.com/CogniPilot/rumoca"
+description = "Mirror committed Modelica simulation snapshots into Bevy ECS"
+publish = false
+workspace = "../rumoca-lab-bevy"
+
+[features]
+default = []
+app = ["dep:bevy_app"]
+transform = ["dep:bevy_math", "dep:bevy_transform"]
+camera = ["transform", "dep:bevy_camera"]
+
+[dependencies]
+bevy_ecs = { version = "0.20.0", default-features = false, features = ["std"] }
+bevy_app = { version = "0.20.0", default-features = false, features = ["std"], optional = true }
+bevy_math = { version = "0.20.0", default-features = false, features = ["std"], optional = true }
+bevy_transform = { version = "0.20.0", default-features = false, features = ["std", "bevy-support"], optional = true }
+bevy_camera = { version = "0.20.0", default-features = false, optional = true }
+serde = { version = "1", features = ["derive"] }

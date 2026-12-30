@@ -1,5 +1,8 @@
 within Rumoca.Simulation.Robotics;
 partial model SeabedSystem "Current, water surface and bed elevation at each station"
   extends WaterSystem;
-  Real terrain[nSites]={world.terrain(sites[i,:],time,worldData) for i in 1:nSites} "Terrain height at each site [m]";
+  output Real terrain[nSites]=groundQuery.height "Terrain height at each site [m]";
+protected
+  Rumoca.Simulation.Systems.Collision.TerrainQuery groundQuery(
+    final nSites=nSites,sites=sites);
 end SeabedSystem;

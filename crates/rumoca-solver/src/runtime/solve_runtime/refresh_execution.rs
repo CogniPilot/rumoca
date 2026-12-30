@@ -1,5 +1,8 @@
 #[cfg(test)]
 mod dispatch_tests;
+mod rollback;
+
+pub(super) use rollback::Snapshot;
 
 use super::*;
 use crate::numerics::scaling;
@@ -89,6 +92,27 @@ impl ScalarExecutionView<'_> {
         )
     }
 
+    pub(super) fn refresh_event_history(
+        &self,
+        t: f64,
+        solver_y: &mut [f64],
+        params: &[f64],
+        tol: f64,
+        max_iters: usize,
+    ) -> Result<(), RuntimeSolveError> {
+        self.refresh_slots_with_plan(
+            &self.scalar.event_refresh,
+            RefreshSlotArgs {
+                t,
+                solver_y,
+                params,
+                tol,
+                max_iters,
+                certify_coordinates: true,
+            },
+        )
+    }
+
     /// Refresh exactly the algebraic closure consumed by event iteration.
     ///
     /// The returned coordinate is certified for discrete assignments,
@@ -105,17 +129,7 @@ impl ScalarExecutionView<'_> {
         // Execute only construction-issued owners. Coincident clocks retain
         // their independent checked closures; later coverage certificates can
         // remove shared stages without runtime schedule discovery.
-        self.refresh_slots_with_plan(
-            &self.scalar.event_refresh,
-            RefreshSlotArgs {
-                t,
-                solver_y: &mut *solver_y,
-                params,
-                tol,
-                max_iters,
-                certify_coordinates: true,
-            },
-        )?;
+        self.refresh_event_history(t, solver_y, params, tol, max_iters)?;
         for (clock_index, relation) in self
             .scalar
             .clock_event_refresh_after_event
@@ -247,27 +261,17 @@ impl ScalarExecutionView<'_> {
         }
         self.validate_refresh_inputs(args.solver_y, args.params)?;
         let mut incoming = self.scalar.refresh_snapshot_scratch.borrow_mut();
-        copy_runtime_values_into(
-            &mut incoming,
-            args.solver_y,
-            "algebraic projection snapshot",
-        )?;
-        // A dependency-complete causal schedule already proves the value
-        // solution.  Executing the staged projection schedule as well would
-        // replay every exact singleton after the complete causal seed sweep.
-        // Apart from being redundant, that doubles the dominant continuous
-        // callback work for fully explicit models.
         if plan.causal_solution_certified {
-            let result = self.refresh_causal_seed_rows(plan, &mut args);
-            if result.is_err() {
-                args.solver_y.copy_from_slice(&incoming);
-            }
-            return result;
+            return incoming.run_causal(plan, args.solver_y, |solver_y| {
+                self.refresh_causal_seed_rows(plan, &mut RefreshSlotArgs { solver_y, ..args })
+            });
         }
+        let incoming = &mut incoming.values;
+        copy_runtime_values_into(incoming, args.solver_y, "algebraic projection snapshot")?;
         if self.value_stage_schedule_is_certified(plan) {
-            let result = self.refresh_slots_with_stages(plan, &mut args, &incoming);
+            let result = self.refresh_slots_with_stages(plan, &mut args, incoming);
             if result.is_err() {
-                args.solver_y.copy_from_slice(&incoming);
+                args.solver_y.copy_from_slice(incoming);
             }
             return result;
         }
@@ -276,14 +280,14 @@ impl ScalarExecutionView<'_> {
             match self.refresh_causal_seed_rows(plan, &mut args) {
                 Ok(()) => {}
                 Err(error) => {
-                    restore_after_causal_seed_error(error, args.solver_y, &incoming)?;
+                    restore_after_causal_seed_error(error, args.solver_y, incoming)?;
                     causal_seed_failed = true;
                 }
             }
         }
         let result = self.project_refresh_slots(plan, &mut args, causal_seed_failed);
         if result.is_err() {
-            args.solver_y.copy_from_slice(&incoming);
+            args.solver_y.copy_from_slice(incoming);
         }
         result
     }

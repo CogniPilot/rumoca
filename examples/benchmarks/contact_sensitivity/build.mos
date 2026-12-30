@@ -1,5 +1,5 @@
+// The benchmark runner sets root to the workspace before running this script.
 setCommandLineOptions("--std=latest");
-root := getEnvironmentVar("RUMOCA_ROOT");
 loadFile(root + "/modelica/Rumoca/package.mo",uses=false);
 loadFile(root + "/examples/models/ContactSensitivity.mo");
 loadFile(root + "/examples/benchmarks/contact_sensitivity/ContactTiming.mo");

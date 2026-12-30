@@ -1,5 +1,7 @@
 # Bevy Native Host
 
+Use `cargo lab-bevy` to open Rumoca Lab with Bevy. If you already have a Bevy application, depend directly on `rumoca-adapter-bevy`. The [LunCo integration plan](lunco-integration.md) illustrates the worker and scheduling boundary. The FMU importer, launcher, scene assets and window live in `rumoca-lab-bevy`.
+
 Modelica defines the equations, entity identities, and model presentation data.
 Bevy schedules the native host's systems and renders the state it receives.
 The browser viewer uses the same model-owned camera, audio, and action metadata
@@ -45,8 +47,8 @@ headers="$PWD/crates/rumoca-phase-codegen/src/templates/fmi-ls-wasm/fmi3-headers
   zip -q ../BevyWorld-native.fmu "$binary"
 )
 export BINDGEN_EXTRA_CLANG_ARGS="$(cat "$NIX_CC/nix-support/libc-cflags")"
-cargo run --locked --manifest-path crates/rumoca-bevy/Cargo.toml \
-  --features native-fmi --bin rumoca-bevy-world -- \
+cargo run --locked --manifest-path crates/rumoca-lab-bevy/Cargo.toml \
+  --features native-fmi --bin rumoca-lab-bevy-world -- \
   "$demo/BevyWorld-native.fmu" drive 1.25
 ```
 
@@ -57,34 +59,60 @@ and ECS updates. The sample accepts a compiled FMI 3 library for the host
 platform. Native FMUs execute code in the host process, so use FMUs from a
 trusted source.
 
-Run the Bevy interface tests independently of the FMU build with
-`cargo test --locked --features camera --manifest-path crates/rumoca-bevy/Cargo.toml`.
+Run the headless adapter and optional presentation tests independently of the FMU build.
+
+```sh
+cargo test --locked --manifest-path crates/rumoca-adapter-bevy/Cargo.toml
+cargo test --locked --all-features --manifest-path crates/rumoca-adapter-bevy/Cargo.toml
+cargo test --locked --features camera --manifest-path crates/rumoca-lab-bevy/Cargo.toml
+```
+
+The optional `gpu-validation` suite needs a graphics adapter. It exercises
+the cockpit textures, ground lights and compute kernels. To see measurement
+rows, append `-- --nocapture` to the first command. The independent
+`glb-benchmark` compares the scene reader with the glTF reference reader.
+It uses Blender for the Standard Pack meshes before timing begins.
+
+```sh
+cargo test --locked --manifest-path crates/rumoca-lab-bevy/Cargo.toml --features gpu-validation --bin rumoca-lab-bevy
+cargo test --locked --release --manifest-path crates/rumoca-lab/Cargo.toml --no-default-features --features glb-benchmark --lib read_glb -- --nocapture
+```
+
+For web builds, put the directory containing this checkout’s
+`rumoca-lab-codegen` on `PATH` to reuse it. Without it the build invokes
+Cargo. Both `packages/lab/build.mjs` and `packages/lab/serve.mjs` accept
+`--scene DIRECTORY` to reuse the matching `rumoca_scene.js` and
+`rumoca_scene_bg.wasm` instead of running wasm-pack again.
 
 ## Open the desktop window
+
+The native audio feature builds libopus from source. Install CMake and a C
+compiler alongside the platform audio headers. The browser uses its built-in
+audio decoder.
 
 The `desktop` feature runs the same FMU in a Bevy window. It displays the
 pose table as 3D markers. Hold W or S to set the sample's `drive` input, drag
 to orbit, scroll to zoom, and press P to pause.
 
 ```sh
-cargo run --locked --manifest-path crates/rumoca-bevy/Cargo.toml \
-  --features desktop --bin rumoca-bevy -- \
+cargo run --locked --manifest-path crates/rumoca-lab-bevy/Cargo.toml \
+  --features desktop --bin rumoca-lab-bevy -- \
   "$demo/BevyWorld-native.fmu" drive 1.25
 ```
 
 ## Walk AgiBot in City
 
-The desktop viewer also opens the City GLB used by Rumoca Sim, including its
+The desktop viewer also opens the City GLB used by Rumoca Lab, including its
 textures, and places the full AgiBot rig in the central junction. Set `preview`
 and `runner` to the AgiBot preview bundle and walking executable accepted by
-`packages/sim/serve-ocean-preview.mjs`. Bevy starts its own instance of the
+`packages/lab/serve-ocean-preview.mjs`. Bevy starts its own instance of the
 same native SONIC runner and binds the output poses to the rig's mesh table.
 The model's presentation file supplies the camera anchors and keys to both viewers.
 
 ```sh
 presentation=modelica/packs/RumPakStd/Entities/AgibotA3Ultra/Resources/presentation.json
-cargo run --locked --manifest-path crates/rumoca-bevy/Cargo.toml \
-  --features desktop --bin rumoca-bevy -- \
+cargo run --locked --manifest-path crates/rumoca-lab-bevy/Cargo.toml \
+  --features desktop --bin rumoca-lab-bevy -- \
   --city modelica/packs/RumPakStd/Worlds/City/Resources/Visualization \
   "$preview" "$presentation" "$runner"
 ```
@@ -105,7 +133,7 @@ The Bevy HUD also builds as a WebAssembly module. Use the preview server's
 `--bevy-hud` option to serve the module in both Ocean and City.
 
 ```sh
-wasm-pack build crates/rumoca-bevy --release --target web \
+wasm-pack build crates/rumoca-lab-bevy --release --target web \
   --out-dir target/bevy-web --out-name bevy_hud \
   --no-default-features --features web
 ```
@@ -121,7 +149,7 @@ Build the scene module into the same directory passed to the preview server's
 the Bevy HUD independently.
 
 ```sh
-wasm-pack build crates/rumoca-bevy --release --target web \
+wasm-pack build crates/rumoca-lab-bevy --release --target web \
   --out-dir "$(pwd)/target/bevy-web" --out-name bevy_scene \
   --no-default-features --features web-scene
 ```
@@ -150,10 +178,10 @@ scenery into the preview server's Bevy asset directory and build the module
 alongside it.
 
 ```sh
-npm ci --prefix packages/sim
+npm ci --prefix packages/lab
 ocean_assets="$PWD/target/bevy-web/ocean"
-node packages/sim/bake-bevy-ocean.mjs "$OCEAN_URL" "$ocean_assets" "$CHROMIUM"
-wasm-pack build crates/rumoca-bevy --release --target web \
+node packages/lab/bake-bevy-ocean.mjs "$OCEAN_URL" "$ocean_assets" "$CHROMIUM"
+wasm-pack build crates/rumoca-lab-bevy --release --target web \
   --out-dir "$ocean_assets" --out-name bevy_ocean \
   --no-default-features --features web-ocean
 ```
@@ -166,7 +194,7 @@ The page asks Bevy for each frame, and asks for none while the GPU has two
 unfinished ones. To check this against the running preview:
 
 ```sh
-node packages/sim/check-frame-queue.mjs "$OCEAN_URL" bevy-ocean
+node packages/lab/check-frame-queue.mjs "$OCEAN_URL" bevy-ocean
 ```
 
 A browser without a GPU needs these arguments in `PLAYWRIGHT_CHROMIUM_ARGS`:

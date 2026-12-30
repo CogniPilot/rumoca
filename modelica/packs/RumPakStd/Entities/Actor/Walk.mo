@@ -13,6 +13,8 @@ model Walk "Walk and turn in a chosen world"
   parameter Real turnRate(unit="rad/s")=1.9;
   output Real speed(unit="m/s")=system.animation.speed;
   output Real distance(unit="m")=system.animation.distance;
+  output Real steps=noEvent(floor(2*distance/(.78*system.stature)))
+    "Two foot contacts per cycle of the walker's stride animation";
 protected
   Real yaw(unit="rad",start=system.spawn.yawENU,fixed=true);
   Real pace(unit="m/s")=stride*(walkSpeed+run*(runSpeed-walkSpeed));

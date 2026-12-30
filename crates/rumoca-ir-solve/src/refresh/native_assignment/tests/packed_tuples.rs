@@ -220,3 +220,39 @@ fn concatenated_scalar_residuals_require_matching_target_coordinates() {
         assert_eq!(derive(&source(ops), &targets(2), &layout(2)).is_ok(), valid);
     }
 }
+
+#[test]
+fn packed_zero_and_difference_require_their_exact_compacted_load_coordinates() {
+    for (zero, lhs, rhs, valid) in [
+        (4, 5, 6, true),
+        (5, 4, 6, false),
+        (4, 4, 6, false),
+        (4, 5, 4, false),
+    ] {
+        let ops = vec![
+            LinearOp::TensorLoad {
+                dst_start: 4,
+                input: crate::TensorInputKind::Y,
+                input_start: 0,
+                count: 2,
+                seed_start: None,
+                lanes: 1,
+            },
+            LinearOp::Const { dst: 6, value: 24. },
+            LinearOp::Binary {
+                dst: 7,
+                op: BinaryOp::Sub,
+                lhs,
+                rhs,
+            },
+            LinearOp::Move { dst: 8, src: zero },
+            LinearOp::Move { dst: 9, src: 7 },
+            LinearOp::StoreOutputRange {
+                start: 8,
+                count: 2,
+                stride: 1,
+            },
+        ];
+        assert_eq!(derive(&source(ops), &targets(2), &layout(2)).is_ok(), valid);
+    }
+}

@@ -58,6 +58,9 @@ model Plant "RDD2 quadrotor with native avionics-facing connectors"
   parameter Real initialXY[2](each unit="m")=zeros(2);
   parameter Real initialOrientation[4]={1,0,0,0};
   Real exposedFraction=1;
+  parameter Boolean standalonePlane=true;
+  Real contactWrenchBody[6]=zeros(6);
+  output Real freeAcceleration[6]=dynamics.freeAcceleration;
   Real contactMomentWorld[3]=zeros(3);
   Real fluidForceWorld[3]=zeros(3);
   Real windWorld[3] = zeros(3) "Wind velocity ENU [m/s]";
@@ -76,6 +79,7 @@ model Plant "RDD2 quadrotor with native avionics-facing connectors"
 protected
   Rumoca.RigidBody.Flight.QuadrotorPlant dynamics(
     initialXY=initialXY,q_start=initialOrientation,
+    standalonePlane=standalonePlane,contactWrenchBody=contactWrenchBody,
     contactMomentWorld=contactMomentWorld,ground_z=groundAltitude,contactElevation=contactElevation,exposedFraction=exposedFraction,fluidForceWorld=fluidForceWorld,
     windWorld = windWorld,
     vehicle_mass = vehicleMass_kg,

@@ -1,0 +1,61 @@
+{% if stage=="cycle" %}
+uniform float shoreWind;
+{{ kernels.Amplitude }}
+{{ kernels.BoreDuration }}
+{{ kernels.BoreTravel }}
+{{ kernels.CoastalPacket }}
+{{ kernels.BreakerSize }}
+float shoreAmplitude(){
+  return coastAmplitude(swell.x,shoreWind).x;
+}
+vec4 shorePacket(vec2 p,vec2 inward){
+  return coastCoastalPacket(p.x,p.y,inward.x,inward.y,swellCenter.x,swellCenter.y,
+    swell.x,swell.y,swell.z,swell.w,shoreWind,bearing,tm);
+}
+float boreDuration(float span){
+  return coastBoreDuration(span,shoreAmplitude(),swell.z,swell.w).x;
+}
+float shoreRun(float phase,float span){
+  return coastBoreTravel(phase,span,boreDuration(span)).x;
+}
+float breakerSize(vec4 packet){
+  return coastBreakerSize(shoreAmplitude(),packet.y,packet.w).x;
+}
+{% elif stage=="rise" %}
+uniform sampler2D whitecapMap,shoreLine;
+uniform vec3 whitecapBounds;
+uniform vec4 surfControl;
+{{ kernels.LipOrigin }}
+{{ kernels.TransectUV }}
+{{ kernels.ShoreBounds }}
+{{ kernels.Transect }}
+{{ kernels.BoreSurface }}
+{{ kernels.WindShoulder }}
+{{ kernels.WindRise }}
+vec2 lipOrigin(vec2 surface,vec2 crest,float lip,float frame){
+  return coastLipOrigin(surface.x,surface.y,crest.x,crest.y,lip,frame).xy;
+}
+vec4 transect(vec2 delta){
+  vec2 uv=coastTransectUV(delta.x,delta.y,float(textureSize(shoreLine,0).x)).xy;
+  return textureLod(shoreLine,uv,0.);
+}
+float shoreRise(vec2 point){
+  vec3 bounds=coastShoreBounds(point.x,point.y,surfControl.x,surfControl.y,surfControl.z).xyz;
+  if(bounds.z<=0.)return 0.;
+  vec4 strip=transect(bounds.xy);
+  coastTransectResult coast=coastTransect(bounds.x,bounds.y,surfControl.x,surfControl.y,
+    strip.x,strip.y,strip.z,strip.w);
+  if(coast.enabledFlag<=0.)return 0.;
+  vec4 packet=shorePacket(vec2(coast.x,coast.y),vec2(coast.nx,coast.ny));
+  return coastBoreSurface(packet.x,breakerSize(packet),coast.span,boreDuration(coast.span),coast.inland).x;
+}
+float breakerRise(vec2 point){
+  float beach=shoreRise(point);
+  coastWindShoulderResult taps=coastWindShoulder(point.x,point.y,meshCenter.x,meshCenter.y,
+    surfControl.w,whitecapBounds.x,whitecapBounds.y,whitecapBounds.z,referenceWind,bearing);
+  if(taps.enabledFlag<=0.)return beach;
+  float activity=textureLod(whitecapMap,foamPatchUV(vec2(taps.u,taps.v)),.92).r;
+  float behind=textureLod(whitecapMap,foamPatchUV(vec2(taps.s,taps.t)),.92).r;
+  return coastWindRise(beach,taps.gain,activity,behind).x;
+}
+{% endif %}

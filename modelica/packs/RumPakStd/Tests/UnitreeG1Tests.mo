@@ -299,22 +299,52 @@ package UnitreeG1Tests "Unitree G1 physics checks"
     annotation(experiment(StopTime=0.02,Interval=0.005));
   end Grounded;
 
+  model WalkingCollision "G1 alternates support on a raised floor and stops at a world solid"
+    extends G1.Walk(stride=1,world(floorHeight=0.37,nObstacles=1,
+      obstacles=[0.9,0,0.9,0.05,1,0.6,0]));
+    output Real leftLift=system.rendered.linkPose[7,3]-world.floorHeight-G1.Gait.sole;
+    output Real rightLift=system.rendered.linkPose[13,3]-world.floorHeight-G1.Gait.sole;
+  equation
+    when time>=0.2 then
+      assert(system.rendered.nLinks==30 and abs(system.rendered.pose.r[3]-0.37)<1e-6,
+        "The body origin must follow the elevated floor and publish all links");
+      assert(abs(leftLift)<0.001 and rightLift>0.05,"Right foot must clear the floor during left support");
+    end when;
+    when time>=0.6 then
+      assert(abs(rightLift)<0.001 and leftLift>0.05,"Left foot must clear the floor during right support");
+    end when;
+    when time>=1.2 then
+      assert(blocked>0.5 and speed<1e-6 and steps>=2 and abs(distance-(0.85-system.radius))<1e-5,
+        "A commanded walk must stop at the wall and count only the actual travel");
+      assert(abs(system.rendered.pose.r[1]-distance)<1e-6 and abs(leftLift)+abs(rightLift)<0.001,
+        "The blocked G1 must stand on both feet at the final position");
+    end when;
+    annotation(experiment(StopTime=1.3,Interval=0.02));
+  end WalkingCollision;
+
   model SceneStep "The ECS contact ports and the compact step agree on a translated floor"
     inner Rumoca.Simulation.Robotics.UniformWorld world(g=9.81,floorHeight=1.5);
-    G1.System robot(spawn(positionENU={0,0,1.498}),initialVelocity=cat(1,{0.1},zeros(34)),
+    model CheckedG1 "Check solver state at the plant boundary"
+      extends G1.System;
+      output Real forwardSpeed = plant.velocity[1];
+    equation
+      when sample(G1.Data.stepSize,1) then
+        assert(plant.contacts==28 and plant.rows==112 and plant.limits==0,
+          "Expected every sole endpoint and all four faces of its friction pyramid");
+        assert(abs(plant.warm[1]+1.725273443025813)<1e-6,
+          "Carry the Newton solution across substeps");
+      end when;
+    end CheckedG1;
+    CheckedG1 robot(spawn(positionENU={0,0,1.498}),initialVelocity=cat(1,{0.1},zeros(34)),
       footFriction=1,id=13);
-    output Real height = robot.plant.position[3];
-    output Real speed = robot.plant.velocity[1];
+    output Real height = robot.rendered.pose.r[3];
+    output Real speed = robot.forwardSpeed;
   equation
     when sample(G1.Data.stepSize,1) then
       assert(robot.rendered.nLinks==30 and robot.rendered.id==13,
         "The entity must publish the 30 ordered G1 link transforms");
-      assert(robot.plant.contacts==28 and robot.plant.rows==112 and robot.plant.limits==0,
-        "Expected every sole endpoint and all four faces of its friction pyramid");
       assert(abs(speed-0.095505678410755)<1e-8 and abs(height-2.28169912100639)<1e-8,
         "The terrain-translated ECS contacts must reproduce the sliding step");
-      assert(abs(robot.plant.warm[1]+1.725273443025813)<1e-6,
-        "Carry the Newton solution across substeps");
     end when;
     annotation(experiment(StopTime=0.01,Interval=0.005));
   end SceneStep;

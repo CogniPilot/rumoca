@@ -231,6 +231,11 @@ impl Scanner<'_> {
             I::I32Store(m) => self.narrow(at, m, true)?,
             I::MemoryCopy { .. } => self.copy(at)?,
             I::MemoryFill(_) => self.fill(at)?,
+            I::MemoryInit { .. } => {
+                self.consume(2)?;
+                let dst = self.pop()?;
+                self.reach(at, None, self.extent(dst));
+            }
             I::Block(bt) | I::Loop(bt) => self.open(bt, 0)?,
             I::If(bt) => self.open(bt, 1)?,
             I::Else => {

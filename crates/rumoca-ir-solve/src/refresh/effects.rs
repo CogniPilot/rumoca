@@ -466,6 +466,65 @@ impl SolveProblem {
                 .is_ok_and(|steps| owners.assignments_replay_settled_coordinate(&steps))
     }
 
+    /// Event entry needs the previous-value sources and the unclocked
+    /// consumers, including every relation. For a direct, silent schedule
+    /// those owners have no dependence on the rest of the public coordinate.
+    /// This does not certify a complete observation or a derivative seed.
+    pub fn event_covers_history(&self, structural: &ContinuousStructuralArtifacts) -> bool {
+        let owners = &self.continuous.refresh_owners;
+        let full = owners.algebraic();
+        let event = owners.event();
+        if !self.events.delays.value_parameter_indices.is_empty()
+            || self
+                .continuous
+                .reduced_chart_set
+                .charts
+                .iter()
+                .any(|c| c.plan.is_some())
+            || !full.causal_solution_certified
+            || !event.causal_solution_certified
+            || event.rows.len() >= full.rows.len()
+        {
+            return false;
+        }
+        let states = self.solve_layout.state_scalar_count();
+        let covered: BTreeSet<_> = event
+            .causal_rows()
+            .iter()
+            .map(|row| row.target_index())
+            .collect();
+        if self.solve_layout.pre_param_bindings.iter().any(|binding| {
+            matches!(binding.source, PreParamSource::Y { index } if index >= states && !covered.contains(&index))
+        }) {
+            return false;
+        }
+        let Ok(steps) = owners.staged_refresh_steps(full, full.stage_schedule(structural)) else {
+            return false;
+        };
+        let replayable = |&id| {
+            let Some(assignment) = owners.exact_assignment_program(id) else {
+                return false;
+            };
+            assignment.target_indices().iter().all(|&i| i >= states)
+                && (assignment
+                    .target_indices()
+                    .iter()
+                    .all(|i| covered.contains(i))
+                    || assignment
+                        .bind_source(&self.continuous.implicit_rhs)
+                        .ok()
+                        .and_then(|bound| bound.source_prefix().ok())
+                        .is_some_and(crate::linear_op::program_effects::success_can_be_reused))
+        };
+        owners.assignments_replay_settled_coordinate(&steps)
+            && steps.iter().all(|step| {
+                let StagedRefreshStep::Assignments(schedule) = step else {
+                    return false;
+                };
+                schedule.program_ids().iter().all(replayable)
+            })
+    }
+
     /// The integrator has settled this chart and subsequently advanced only pre() lanes.
     /// The caller must invalidate the settled state at an event, input write or new time/state.
     pub fn projection_valid_after_history_copy(

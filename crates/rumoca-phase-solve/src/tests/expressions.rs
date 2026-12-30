@@ -12,6 +12,7 @@ mod discrete_tuples;
 mod function_calls;
 mod inline_scalar_calls;
 mod real_signum_selection;
+mod selected_vector;
 mod unary_reuse;
 
 use super::*;

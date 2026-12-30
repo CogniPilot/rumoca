@@ -19,8 +19,6 @@ partial model RigidBody6DOF "Six-degree-of-freedom rigid body"
   parameter Real omega_start[3] = {0, 0, 0} "Initial body angular velocity";
   parameter Real qnorm_gain = 1.0 "Quaternion renormalization gain";
 
-  Real F_b[3] "Total non-gravity force in body frame [N]";
-  Real M_b[3] "Total moment in body frame [N*m]";
   output Real p[3](start = p_start, each fixed = true) "World position [m]";
   output Real v_b[3](start = v_b_start, each fixed = true) "Body velocity [m/s]";
   output Real q[4](start = q_start, each fixed = true) "Quaternion w,x,y,z";
@@ -32,6 +30,8 @@ partial model RigidBody6DOF "Six-degree-of-freedom rigid body"
   output Real a_b[3](start = {0, 0, 0}) "Body specific force [m/s^2]";
 
 protected
+  Real F_b[3] "Total non-gravity force in body frame [N]";
+  Real M_b[3] "Total moment in body frame [N*m]";
   RigidBody.State state;
   RigidBody.Wrench wrench;
   RigidBody.Parameters physicalParameters;

@@ -499,6 +499,8 @@
           [
             pkgs.binaryen
             pkgs.mdbook
+            pkgs.curl
+            pkgs.ffmpeg-headless
             pkgs.nodejs_22
             pkgs.wasm-pack
           ]
@@ -525,6 +527,8 @@
             pkgs.libxml2
             pkgs.maturin
             pkgs.mdbook
+            pkgs.curl
+            pkgs.ffmpeg-headless
             pkgs.nodejs_22
             pkgs.ripgrep
             pkgs.wasm-pack
@@ -657,7 +661,11 @@
             });
         devShells.ci-template-fmi = fmiShell;
         devShells.ci-template-modelica = modelicaShell;
-        devShells.ci-template-wasm = templateWasmShell [ ];
+        devShells.ci-template-wasm = templateWasmShell [
+          pkgs.curl
+          pkgs.ffmpeg-headless
+          pkgs.nodejs_22
+        ];
         devShells.ci-microduck-benchmark =
           (templateWasmShell (
             [
@@ -678,8 +686,8 @@
               };
             });
         devShells.ci-template-python = templateRuntimeShell [ ciPython ];
-        # /sim smoke (packages/sim/check-worlds-open.mjs): Node plus Playwright's own
-        # Chromium and Firefox, matching the playwright-core pinned in packages/sim.
+        # /sim smoke (packages/lab/check-worlds-open.mjs): Node plus Playwright's own
+        # Chromium and Firefox, matching the playwright-core pinned in packages/lab.
         devShells.${if pkgs.stdenv.isLinux then "ci-sim-smoke" else null} = pkgs.mkShell {
           packages = [ pkgs.nodejs_24 ];
           PLAYWRIGHT_VERSION = pkgs.playwright-driver.version;

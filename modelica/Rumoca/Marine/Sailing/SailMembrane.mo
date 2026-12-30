@@ -13,12 +13,8 @@ model SailMembrane "Three-dimensional tensioned sailcloth in a boom-fixed frame"
   parameter Real battenRelaxation(unit="s")=.075 "Effective bending relaxation time of fiberglass and pocket";
   parameter Real leechRelaxation(unit="s")=.025 "Effective transverse damping time of a loaded leech";
   parameter Real battenLinearMass(unit="kg/m")=.045;
-  // Pocket ends measured from the Hobie sail plan. The main leech fractions
-  // account for the lower clew in the simulated foot cut.
-  final parameter Real battenLuff[8]=if battenCount==4 then
-    {.12,.33,.51,.70,0,0,0,0} else {.09,.20,.30,.40,.50,.61,.72,.86};
-  final parameter Real battenLeech[8]=if battenCount==4 then
-    {.19,.38,.55,.73,0,0,0,0} else {.160,.263,.357,.455,.557,.666,.774,.886};
+  final parameter Real battenLuff[8]=if battenCount==4 then SailPlan.jibLuff else SailPlan.mainLuff;
+  final parameter Real battenLeech[8]=if battenCount==4 then SailPlan.jibLeech else SailPlan.mainLeech;
   function rowFractions "Luff or leech coordinates of the simulated cloth rows"
     input Integer count,rowCount;
     input Real battens[8];
@@ -86,7 +82,7 @@ model SailMembrane "Three-dimensional tensioned sailcloth in a boom-fixed frame"
   input Real sailVortexLattice "Use the coupled vortex-lattice air loads";
   input Real latticeForce[latticePanels,3] "Force at the quarter-chord midpoint, in sail axes";
   input Real latticeFlow[latticePanels,3] "Effective local air velocity, in sail axes";
-  input Real recordPressure=0 "Collect the signed load per unit area from the panel model when above 0.5";
+  input Real recordPressure=0 "Collect the signed normal air load per exposed area when above 0.5";
   discrete output Real panelPressureJump[latticePanels](each unit="Pa",each start=0,each fixed=true);
   // Rows run from the tack toward the head. The luff is attached to the stay.
   // The clew at the other end of the foot is attached to the boom.
@@ -95,7 +91,7 @@ model SailMembrane "Three-dimensional tensioned sailcloth in a boom-fixed frame"
     input Boolean tracked;
     output Real girth;
   protected
-    constant Real stations[6]={1,.945,.855,.746,.53,.015};
+    constant Real stations[6]=SailPlan.mainGirth;
     Integer lower;
     Real t;
   algorithm
@@ -104,7 +100,7 @@ model SailMembrane "Three-dimensional tensioned sailcloth in a boom-fixed frame"
       t:=5*fraction+1-lower;
       girth:=(1-t)*stations[lower]+t*stations[lower+1];
     else
-      girth:=1-.985*fraction;
+      girth:=1-SailPlan.jibTaper*fraction;
     end if;
   end sectionGirth;
   final parameter Real nativeSpan[rows,cols]={(1-(c-1)/(cols-1))*rowLuff[r]+
@@ -204,6 +200,8 @@ model SailMembrane "Three-dimensional tensioned sailcloth in a boom-fixed frame"
   discrete output Real vertex[n,3](start=mesh,each fixed=true);
   discrete Real velocity[n,3](each start=0,each fixed=true);
   discrete output Real fluidForce[3],fluidMoment[3],wetArea,leechSpeed,clewForce[3],mastLoad[3];
+  discrete output Real tapeSite[6,6](each start=0,each fixed=true)
+    "Attachment and outward face normal at the point used for each pressure sample";
   discrete output Real faceTail[6,3] "Local aerodynamic tape load in sail coordinates, port/starboard at each window";
   discrete output Real separated[6] "Incidence-based separation estimate at each ribbon";
   discrete output Real luffLevel "Airflow-weighted luffing intensity averaged across the sail";
@@ -212,13 +210,13 @@ model SailMembrane "Three-dimensional tensioned sailcloth in a boom-fixed frame"
     input Integer count, windowRows[3];
     input Boolean useLattice;
     input Real boundFlow[:,3];
-    output Real tail[6,3],separation[6],luffLevel;
+    output Real tail[6,3],separation[6],luffLevel,site[6,6];
   protected
     Integer j,row;
     Real chord[3],spanwise[3],normal[3],anchor[3],flowAt[3],tangentFlow[3];
     Real signFace,speed,incidence,exposure,stall,luff,unsteady;
   algorithm
-    tail:=zeros(6,3);separation:=zeros(6);luffLevel:=0;
+    tail:=zeros(6,3);separation:=zeros(6);luffLevel:=0;site:=zeros(6,6);
     for k in 1:6 loop
       if k<=2*count then
         row:=windowRows[div(k-1,2)+1]-1;
@@ -232,6 +230,8 @@ model SailMembrane "Three-dimensional tensioned sailcloth in a boom-fixed frame"
         tangentFlow:=flowAt-(flowAt*normal)*normal;
         speed:=sqrt(flowAt*flowAt);
         signFace:=if mod(k,2)==1 then 1 else -1;
+        site[k,1:3]:=anchor+.004*signFace*normal;
+        site[k,4:6]:=signFace*normal;
         incidence:=atan2(flowAt*normal,max(.001,flowAt*chord));
         // Local tuft response proxy. Lee-side separation increases at high
         // incidence; the windward leading edge lifts as the sail feathers.
@@ -275,6 +275,7 @@ model SailMembrane "Three-dimensional tensioned sailcloth in a boom-fixed frame"
     Integer left,j,k,c1,c2,c3,backRow;
     Real minX[rows],maxX[rows],minZ[rows],maxZ[rows];
     Real panelArea,attachedArea,maxBoundLoad,boundMagnitude,chord[3],airArea,airNormalLoad,clewRise;
+    Real attachedNormal[3] "Oriented area carrying bound lift, in sail axes";
     Real rotationalVelocity[3],effectiveArealMass,cornerMass,cornerLoad[3];
   algorithm
     relaxation:=0;
@@ -289,7 +290,7 @@ model SailMembrane "Three-dimensional tensioned sailcloth in a boom-fixed frame"
       for col in 1:cols-1 loop
         left:=row*cols+col;
         panelArea:=0;attachedArea:=0;maxBoundLoad:=0;
-        airArea:=0;airNormalLoad:=0;
+        airArea:=0;airNormalLoad:=0;attachedNormal:=zeros(3);
         if useLattice then
           chord:=old[left+1,:]-old[left,:];
           chord:=chord/max(1e-9,sqrt(chord*chord));
@@ -327,6 +328,9 @@ model SailMembrane "Three-dimensional tensioned sailcloth in a boom-fixed frame"
                 load:=load+.6125*(1-wet)*area*(implicitFactor*1.4*(1-attached)*u*vn*normal+
                   .008*u*(relative-vn*normal));
                 attachedArea:=attachedArea+(1-wet)*area*attached;
+                if recordPressure then
+                  attachedNormal:=attachedNormal+(1-wet)*area*attached*normal;
+                end if;
                 maxBoundLoad:=maxBoundLoad+1.225*(1-wet)*area*u^2*attached;
               elseif fluid==1 and airLiftSlope>1.4 then
                 // Attached finite-span circulation produces lift across the
@@ -366,14 +370,14 @@ model SailMembrane "Three-dimensional tensioned sailcloth in a boom-fixed frame"
             nodal[j,:]:=nodal[j,:]+cornerLoad;
           end for;
         end for;
-        if recordPressure and airArea>1e-9 then
-          pressureJump[row*(cols-1)+col]:=airNormalLoad/airArea;
-        end if;
         if useLattice and attachedArea>0 then
           load:=boundLoad[row*(cols-1)+col,:]*(attachedArea/max(1e-9,panelArea));
           boundMagnitude:=sqrt(load*load);
           // Limit the load from almost-collapsed cloth cells using a local lift coefficient of two.
           load:=load*min(1,maxBoundLoad/max(1e-9,boundMagnitude));
+          if recordPressure then
+            airNormalLoad:=airNormalLoad+load*attachedNormal/attachedArea;
+          end if;
           center:=.375*(old[left,:]+old[left+cols,:])+.125*(old[left+1,:]+old[left+cols+1,:]);
           force:=force+load;
           moment:=moment+cross(center,load);
@@ -381,6 +385,9 @@ model SailMembrane "Three-dimensional tensioned sailcloth in a boom-fixed frame"
           nodal[left+1,:]:=nodal[left+1,:]+.125*load;
           nodal[left+cols,:]:=nodal[left+cols,:]+.375*load;
           nodal[left+cols+1,:]:=nodal[left+cols+1,:]+.125*load;
+        end if;
+        if recordPressure and airArea>1e-9 then
+          pressureJump[row*(cols-1)+col]:=airNormalLoad/airArea;
         end if;
       end for;
     end for;
@@ -629,8 +636,8 @@ equation
       contactLoad=zeros(n,3);forestayReaction=zeros(3,3);
     end if;
     (vertex,velocity,fluidForce,fluidMoment,wetArea,leechSpeed,clewForce,mastLoad,wireReaction,panelPressureJump)=
-      advanceCloth(mesh,rows,n,pre(vertex),pre(velocity),air,water,omega,gravity,waterPlane,stepSize,arealMass,time,boomElevation,clewOffset,battenRow,battenEI,battenRelaxation,(if battenCount>0 then leechRelaxation else 0),battenLinearMass,linkProperties,hasShrouds,footInTrack,mastPlane,liftSlope,inducedDragFactor,shroudFoot,shroudHead,mastOffset,modeShape,leechTension,luffShift,shroudMid,wireK,contactLoad,sailVortexLattice>.5,latticeForce,recordPressure>.5 and sailVortexLattice<=.5);
-    (faceTail,separated,luffLevel)=sailTelltales(vertex,velocity,air,omega,time,telltaleCount,
+      advanceCloth(mesh,rows,n,pre(vertex),pre(velocity),air,water,omega,gravity,waterPlane,stepSize,arealMass,time,boomElevation,clewOffset,battenRow,battenEI,battenRelaxation,(if battenCount>0 then leechRelaxation else 0),battenLinearMass,linkProperties,hasShrouds,footInTrack,mastPlane,liftSlope,inducedDragFactor,shroudFoot,shroudHead,mastOffset,modeShape,leechTension,luffShift,shroudMid,wireK,contactLoad,sailVortexLattice>.5,latticeForce,recordPressure>.5);
+    (faceTail,separated,luffLevel,tapeSite)=sailTelltales(vertex,velocity,air,omega,time,telltaleCount,
         {1+(telltaleRows[i]-1)*spanSubdivisions for i in 1:3},sailVortexLattice>.5,latticeFlow);
   end when;
 end SailMembrane;

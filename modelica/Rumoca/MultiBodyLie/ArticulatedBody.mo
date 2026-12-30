@@ -2,6 +2,46 @@
 within Rumoca.MultiBodyLie;
 package ArticulatedBody "Free acceleration of a floating articulated tree"
   import Symmetric = Rumoca.LinearAlgebra.SymmetricMatrix;
+  function centralInertia "Pack and factor a body's constant centre-of-mass inertia tensor"
+    input Real tensor[3,3];
+    output Real inertia[2,6] "Packed symmetric tensor and lower Cholesky factor";
+  protected
+    Boolean ok;
+  algorithm
+    inertia[1,:]:=Symmetric.pack(tensor);
+    (inertia[2,:],ok):=Symmetric.choleskyAbsolute(3,inertia[1,:],0);
+    assert(ok,"The central inertia tensor must be positive definite");
+  end centralInertia;
+
+  function centeredAcceleration "One floating body with its origin at the centre of mass"
+    input Real speed[6] "Angular then linear velocity, in body coordinates";
+    input Real mass(unit="kg");
+    input Real inertia[2,6] "Prepared with centralInertia";
+    input Real gravity[3](each unit="m/s2") "Gravity in body coordinates";
+    input Real effort[6] "Applied torque then force at the body origin";
+    output Real velocityDerivative[6];
+  protected
+    Real angularMomentum[3], linearMomentum[3], torque[3], force[3], pivot;
+    Real x[3], L[6];
+  algorithm
+    assert(mass>0,"A floating body must have positive mass");
+    angularMomentum:=Symmetric.mulVec(inertia[1,:],speed[1:3]);
+    linearMomentum:=mass*speed[4:6];
+    torque:=effort[1:3]-(cross(speed[1:3],angularMomentum)+cross(speed[4:6],linearMomentum));
+    force:=effort[4:6]-cross(speed[1:3],linearMomentum);
+    // At the centre of mass the rotational and translational blocks separate.
+    // Retain the tree solver's forward and backward substitution order.
+    L:=inertia[2,:];
+    x[1]:=torque[1]/L[1];
+    x[2]:=(torque[2]-L[2]*x[1])/L[3];
+    x[3]:=((torque[3]-L[4]*x[1])-L[5]*x[2])/L[6];
+    x[3]:=x[3]/L[6];
+    x[2]:=(x[2]-L[5]*x[3])/L[3];
+    x[1]:=((x[1]-L[2]*x[2])-L[4]*x[3])/L[1];
+    pivot:=sqrt(mass);
+    velocityDerivative:=cat(1,x,(force/pivot)/pivot+gravity);
+  end centeredAcceleration;
+
   function acceleration "Evaluate an unconstrained floating tree with revolute and prismatic joints"
     input Integer parent[:] "Parent-first tree with body 1 as its free root";
     input Real offset[size(parent,1)-1,3](each unit="m") "Child origin in the parent frame";

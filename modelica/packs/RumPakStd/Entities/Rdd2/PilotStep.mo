@@ -60,12 +60,30 @@ package PilotStep "Clocked manual flight using the same trajectory, guidance and
     thrust := guidance.thrust;
   end guidanceCommand;
 
+  function constrainedRate "Couple the free dynamics to the sampled world contact planes"
+    input Real state[21],targetSpeed[4],wind[3];
+    input Quad.Setup plant;
+    input Real planes[Airframe.probeCount,7],probes[Airframe.probeCount,3],inertia[6,6];
+    input Real elapsed;
+    output Real rate[21];
+  protected
+    Real acceleration[6];
+  algorithm
+    rate:=Quad.motionRate(state,targetSpeed,wind,plant);
+    acceleration:=Rumoca.Simulation.Systems.CoupledSurfaceContacts.sampled(
+      planes,probes,Airframe.radii,state[1:3],SO3.Quat.to_DCM(state[7:10]),inertia,
+      cat(1,state[11:13],state[4:6]),cat(1,rate[11:13],rate[4:6]),elapsed,Gains.ratePeriod,
+      Airframe.skidReference,Airframe.skidImpedance);
+    rate[11:13]:=acceleration[1:3];
+    rate[4:6]:=acceleration[4:6];
+  end constrainedRate;
+
   function advance "One release contains whole pilot, position and body-rate periods"
     input Real beforeStep[40];
     input Boolean armed;
     input Real stick[3];
     input Real collective;
-    input Real elevation;
+    input Real planes[Airframe.probeCount,7],probes[Airframe.probeCount,3],inertia[6,6];
     input Real wind[3];
     input Integer ticks;
     input ManualSettings limits;
@@ -74,6 +92,7 @@ package PilotStep "Clocked manual flight using the same trajectory, guidance and
     output Real finalState[40];
   protected
     constant Real h = Gains.ratePeriod;
+    Real elapsed;
     Real state[21], integral[3], charge, pose[10], bodyAcceleration[3], yawRate;
     Real acceleration[3], euler[3], heading[4], feedforward[3], targetSpeed[4];
     Real thrust, bodyRate[3];
@@ -109,9 +128,10 @@ package PilotStep "Clocked manual flight using the same trajectory, guidance and
         for k in 1:Gains.ratesPerGuidance loop
           targetSpeed := if armed then Airframe.maximumSpeed * Gains.allocate(
             bodyRate, state[11:13], thrust, mixer) else zeros(4);
-          slope := Quad.motionRate(state, targetSpeed, wind, elevation, plant);
+          elapsed := (((i-1)*Gains.guidancePerPilot+j-1)*Gains.ratesPerGuidance+k-1)*h;
+          slope := constrainedRate(state,targetSpeed,wind,plant,planes,probes,inertia,elapsed);
           middle := state + (h/2)*slope;
-          state := state + h*Quad.motionRate(middle, targetSpeed, wind, elevation, plant);
+          state := state + h*constrainedRate(middle,targetSpeed,wind,plant,planes,probes,inertia,elapsed+h/2);
           state[7:10] := SO3.Quat.normalize(state[7:10]);
           charge := max(0, charge - h * Battery.currentDraw(
             middle[14:17]/Airframe.maximumSpeed) / (3600 * Battery.capacityAh));

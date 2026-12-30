@@ -32,6 +32,7 @@ package Dynamics "Aerodynamic, engine, actuator, and flight equations"
     input Real gear=0;
     input Real flap=0;
     input Real speedBrake(unit="rad")=0;
+    input Boolean reduced=false "Use the direct near-trim sideslip lookup for the reduced plant";
     output Real load[6] "Includes gravity and propulsion";
   protected
     Real alpha=x[2]/radiansPerDegree;
@@ -58,28 +59,41 @@ package Dynamics "Aerodynamic, engine, actuator, and flight equations"
     Real b2v=if x[1]>0 then p.span*(0.5/x[1]) else 0;
     Real cq=if x[1]>0 then p.chord*x[8]*(0.5/x[1]) else 0;
     Real cg=p.referenceCG-p.centreOfGravity;
-    Integer i;
-    Real a;
+    Integer i,j,kAbs,kBeta;
+    Real a,e,bAbs,b;
+    Real direction=if beta<0 then -1 else 1;
     Real damp[9];
     Real cx,cy,cz,cl,cm,cn;
   algorithm
     (i,a):=interval(Tables.alphaGrid,alpha);
+    (j,e):=interval(Tables.elevatorGrid,elevator);
+    // All six lateral tables share two sideslip grids. Near trim only
+    // the central cells can be active, so the reduced plant skips both searches.
+    if reduced and abs(beta)<=10 then
+      kAbs:=if abs(beta)<5 then 1 else 2;
+      kBeta:=if beta<0 then 3 else 4;
+      bAbs:=(abs(beta)-Tables.absoluteBetaGrid[kAbs])/5;
+      b:=(beta-Tables.betaGrid[kBeta])/10;
+    else
+      (kAbs,bAbs):=interval(Tables.absoluteBetaGrid,abs(beta));
+      (kBeta,b):=interval(Tables.betaGrid,beta);
+    end if;
     for k in 1:9 loop
       damp[k]:=(1-a)*Tables.damping[k,i]+a*Tables.damping[k,i+1];
     end for;
-    cx:=table(Tables.alphaGrid,Tables.elevatorGrid,Tables.Cx,alpha,elevator)+cq*damp[1];
+    cx:=interpolate(Tables.Cx,i,a,j,e)+cq*damp[1];
     cy:=-0.02*beta+0.021*aileron+0.086*rudder
       +b2v*(damp[2]*x[9]+damp[3]*x[7]);
     cz:=((1-a)*Tables.Cz[i]+a*Tables.Cz[i+1])*(1-(beta/57.3)^2)
       -0.19*elevator/25+cq*damp[4];
-    cl:=oddSideslipTable(Tables.Cl,alpha,beta)
-      +table(Tables.alphaGrid,Tables.betaGrid,Tables.DlDa,alpha,beta)*aileron
-      +table(Tables.alphaGrid,Tables.betaGrid,Tables.DlDr,alpha,beta)*rudder
+    cl:=direction*interpolate(Tables.Cl,i,a,kAbs,bAbs)
+      +interpolate(Tables.DlDa,i,a,kBeta,b)*aileron
+      +interpolate(Tables.DlDr,i,a,kBeta,b)*rudder
       +b2v*(damp[5]*x[9]+damp[6]*x[7]);
-    cm:=table(Tables.alphaGrid,Tables.elevatorGrid,Tables.Cm,alpha,elevator)+cq*damp[7]+cz*cg;
-    cn:=oddSideslipTable(Tables.Cn,alpha,beta)
-      +table(Tables.alphaGrid,Tables.betaGrid,Tables.DnDa,alpha,beta)*aileron
-      +table(Tables.alphaGrid,Tables.betaGrid,Tables.DnDr,alpha,beta)*rudder
+    cm:=interpolate(Tables.Cm,i,a,j,e)+cq*damp[7]+cz*cg;
+    cn:=direction*interpolate(Tables.Cn,i,a,kAbs,bAbs)
+      +interpolate(Tables.DnDa,i,a,kBeta,b)*aileron
+      +interpolate(Tables.DnDr,i,a,kBeta,b)*rudder
       +b2v*(damp[8]*x[9]+damp[9]*x[7])-cy*cg*p.chord/p.span;
     // Partition the intact resultant only when a surface is compromised.
     // Lift is perpendicular to the body XZ air velocity, with FRD roll arms.
@@ -131,6 +145,28 @@ package Dynamics "Aerodynamic, engine, actuator, and flight equations"
     dx[3]:=(vt*acceleration[2]-v*dx[1])*cBeta/uwSquared;
   end rates;
 
+  function angularAcceleration "Centre-of-mass angular acceleration for the XZ inertia tensor"
+    input Real omega[3];
+    input Real moment[3];
+    input Airframe p;
+    output Real rate[3];
+  protected
+    Real rollRate=omega[1],pitchRate=omega[2],yawRate=omega[3];
+    Real iXZ2=p.inertiaXZ^2;
+    Real determinant=p.inertiaX*p.inertiaZ-iXZ2;
+    Real pq=rollRate*pitchRate;
+    Real qr=pitchRate*yawRate;
+  algorithm
+    rate[1]:=(p.inertiaXZ*(p.inertiaX-p.inertiaY+p.inertiaZ)*pq
+      -(p.inertiaZ*(p.inertiaZ-p.inertiaY)+iXZ2)*qr
+      +p.inertiaZ*moment[1]+p.inertiaXZ*moment[3])/determinant;
+    rate[2]:=((p.inertiaZ-p.inertiaX)*rollRate*yawRate
+      -p.inertiaXZ*(rollRate^2-yawRate^2)+moment[2])/p.inertiaY;
+    rate[3]:=((p.inertiaX*(p.inertiaX-p.inertiaY)+iXZ2)*pq
+      -p.inertiaXZ*(p.inertiaX-p.inertiaY+p.inertiaZ)*qr
+      +p.inertiaXZ*moment[1]+p.inertiaX*moment[3])/determinant;
+  end angularAcceleration;
+
   function bodyRates "Cartesian body-velocity rates with the same aircraft equations"
     input Real x[16];
     input Real velocity[3] "Forward, right, down body velocity";
@@ -154,24 +190,13 @@ package Dynamics "Aerodynamic, engine, actuator, and flight equations"
     Real du=yawRate*v-pitchRate*w+load[1]/mass;
     Real dv=rollRate*w-yawRate*u+load[2]/mass;
     Real dw=pitchRate*u-rollRate*v+load[3]/mass;
-    Real iXZ2=p.inertiaXZ^2;
-    Real determinant=p.inertiaX*p.inertiaZ-iXZ2;
-    Real pq=rollRate*pitchRate;
-    Real qr=pitchRate*yawRate;
     Real rotatingPitch=pitchRate*sPhi+yawRate*cPhi;
   algorithm
     dx[1:3]:={du,dv,dw};
     dx[4]:=rollRate+(sTheta/cTheta)*rotatingPitch;
     dx[5]:=pitchRate*cPhi-yawRate*sPhi;
     dx[6]:=rotatingPitch/cTheta;
-    dx[7]:=(p.inertiaXZ*(p.inertiaX-p.inertiaY+p.inertiaZ)*pq
-      -(p.inertiaZ*(p.inertiaZ-p.inertiaY)+iXZ2)*qr
-      +p.inertiaZ*load[4]+p.inertiaXZ*load[6])/determinant;
-    dx[8]:=((p.inertiaZ-p.inertiaX)*rollRate*yawRate
-      -p.inertiaXZ*(rollRate^2-yawRate^2)+load[5])/p.inertiaY;
-    dx[9]:=((p.inertiaX*(p.inertiaX-p.inertiaY)+iXZ2)*pq
-      -p.inertiaXZ*(p.inertiaX-p.inertiaY+p.inertiaZ)*qr
-      +p.inertiaXZ*load[4]+p.inertiaX*load[6])/determinant;
+    dx[7:9]:=angularAcceleration(x[7:9],load[4:6],p);
     dx[10]:=u*(cTheta*cPsi)+v*(sPhi*cPsi*sTheta-cPhi*sPsi)
       +w*(cPhi*sTheta*cPsi+sPhi*sPsi);
     dx[11]:=u*(cTheta*sPsi)+v*(sPhi*sPsi*sTheta+cPhi*cPsi)
@@ -214,6 +239,22 @@ package Dynamics "Aerodynamic, engine, actuator, and flight equations"
       commandedPower(throttle),0,-0.7588*degree,0};
   end launchState;
 
+  function thrust "Tabulated propulsion force in pounds-force"
+    input Real power,altitudeFeet,mach;
+    output Real force;
+  protected
+    Real military=table(Tables.altitudeGridFeet,Tables.machGrid,Tables.thrustMilitary,altitudeFeet,mach);
+    Real endForce;
+  algorithm
+    if power<50 then
+      endForce:=table(Tables.altitudeGridFeet,Tables.machGrid,Tables.thrustIdle,altitudeFeet,mach);
+      force:=endForce+(military-endForce)*power*0.02;
+    else
+      endForce:=table(Tables.altitudeGridFeet,Tables.machGrid,Tables.thrustMaximum,altitudeFeet,mach);
+      force:=military+(endForce-military)*(power-50)*0.02;
+    end if;
+  end thrust;
+
 protected
   function interval "Find the interpolation segment, extending the end segments"
     input Real grid[:];
@@ -241,35 +282,20 @@ protected
   algorithm
     (i,a):=interval(xGrid,x);
     (j,b):=interval(yGrid,y);
-    value:=(1-b)*((1-a)*values[j,i]+a*values[j,i+1])
-      +b*((1-a)*values[j+1,i]+a*values[j+1,i+1]);
+    value:=interpolate(values,i,a,j,b);
   end table;
 
-  function oddSideslipTable "Reflect the positive sideslip table while preserving its slope at zero"
-    input Real values[size(Tables.absoluteBetaGrid,1),size(Tables.alphaGrid,1)];
-    input Real alpha,beta;
-    output Real coefficient;
+  function interpolate "Bilinear table value at a precomputed pair of intervals"
+    input Real values[:,:];
+    input Integer i;
+    input Real a;
+    input Integer j;
+    input Real b;
+    output Real value;
   algorithm
-    coefficient:=if beta<0 then
-      -table(Tables.alphaGrid,Tables.absoluteBetaGrid,values,alpha,-beta) else
-      table(Tables.alphaGrid,Tables.absoluteBetaGrid,values,alpha,beta);
-  end oddSideslipTable;
-
-  function thrust "Tabulated propulsion force in pounds-force"
-    input Real power,altitudeFeet,mach;
-    output Real force;
-  protected
-    Real military=table(Tables.altitudeGridFeet,Tables.machGrid,Tables.thrustMilitary,altitudeFeet,mach);
-    Real endForce;
-  algorithm
-    if power<50 then
-      endForce:=table(Tables.altitudeGridFeet,Tables.machGrid,Tables.thrustIdle,altitudeFeet,mach);
-      force:=endForce+(military-endForce)*power*0.02;
-    else
-      endForce:=table(Tables.altitudeGridFeet,Tables.machGrid,Tables.thrustMaximum,altitudeFeet,mach);
-      force:=military+(endForce-military)*(power-50)*0.02;
-    end if;
-  end thrust;
+    value:=(1-b)*((1-a)*values[j,i]+a*values[j,i+1])
+      +b*((1-a)*values[j+1,i]+a*values[j+1,i+1]);
+  end interpolate;
 
   function powerRate
     input Real power,command;

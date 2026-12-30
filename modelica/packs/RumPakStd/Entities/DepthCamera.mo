@@ -14,20 +14,22 @@ partial model DepthCamera "Mounted stereo depth and color exposure pair"
     height/(2*tan(depthFov[2]*Modelica.Constants.pi/360)),width/2,height/2};
   parameter Real colorK[4]={width/(2*tan(colorFov[1]*Modelica.Constants.pi/360)),
     height/(2*tan(colorFov[2]*Modelica.Constants.pi/360)),width/2,height/2};
-  CameraExposure depth(frameRate=frameRate,width=width,height=height);
-  CameraExposure color(frameRate=frameRate,width=width,height=height);
+  output CameraExposure.Frame depth=depthSensor.frame;
+  output CameraExposure.Frame color=colorSensor.frame;
   output Real rightPosition[3](each unit="m") "Right stereo imager in ENU";
 protected
+  CameraExposure depthSensor(frameRate=frameRate,width=width,height=height);
+  CameraExposure colorSensor(frameRate=frameRate,width=width,height=height);
   Real basis[3,3];
 equation
   rendered.nLinks=0;
   basis=Rumoca.LieGroups.SO3.Quat.to_DCM(rendered.pose.q);
-  depth.position=rendered.pose.r;
-  depth.cameraToWorld=basis*[0,0,1;-1,0,0;0,-1,0];
-  depth.intrinsics=depthK;
-  rightPosition=depth.position+baseline*depth.cameraToWorld[:,1];
-  color.position=depth.position+basis*colorOffset;
-  color.cameraToWorld=depth.cameraToWorld*colorRotation;
-  color.intrinsics=colorK;
+  depthSensor.position=rendered.pose.r;
+  depthSensor.cameraToWorld=basis*[0,0,1;-1,0,0;0,-1,0];
+  depthSensor.intrinsics=depthK;
+  rightPosition=depthSensor.position+baseline*depthSensor.cameraToWorld[:,1];
+  colorSensor.position=depthSensor.position+basis*colorOffset;
+  colorSensor.cameraToWorld=depthSensor.cameraToWorld*colorRotation;
+  colorSensor.intrinsics=colorK;
   annotation(Documentation(info="<html><p>Connect the parent rendered port to mount. The origin is the left depth imager. Both optical frames point right, down and forward. Override the nominal pinholes and coincident color origin with device calibration for registration. A renderer supplies pixels from the latched exposures. This model does not simulate noise, shutter readout or stereo matching.</p></html>"));
 end DepthCamera;

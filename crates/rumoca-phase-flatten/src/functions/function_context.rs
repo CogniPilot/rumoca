@@ -29,6 +29,23 @@ pub(super) fn collect_function_context<'tree>(
     context
 }
 
+fn apply_body_bindings(
+    index: &ast::ClassDefIndex<'_>,
+    extend: &ast::Extend,
+    context: &mut FunctionClassContext,
+) {
+    for modification in &extend.modifications {
+        if let Some((name, id, value)) =
+            deferred_members::inherited_body_value(index, extend.base_def_id, modification)
+            && let Some(component) = context.components.get_mut(name)
+            && component.def_id == Some(id)
+        {
+            component.has_explicit_binding = true;
+            component.binding = Some(value.clone());
+        }
+    }
+}
+
 fn collect_function_context_recursive<'tree>(
     tree: &ast::ClassTree,
     class_index: &ast::ClassDefIndex<'tree>,
@@ -51,6 +68,7 @@ fn collect_function_context_recursive<'tree>(
             });
         if let Some(base_class) = base_class {
             collect_function_context_recursive(tree, class_index, base_class, visited, context);
+            apply_body_bindings(class_index, extend, context);
         }
     }
 

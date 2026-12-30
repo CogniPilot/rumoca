@@ -620,6 +620,31 @@ fn clocked_and_unclocked_outputs_get_distinct_refresh_dependencies() {
 }
 
 #[test]
+fn history_needs_only_algebraic_sources_on_the_unclocked_pass() {
+    let mut problem = solve::SolveProblem::default();
+    for (dest_p_index, source) in [
+        solve::PreParamSource::Y { index: 2 },
+        solve::PreParamSource::P { index: 23 },
+        solve::PreParamSource::Y { index: 13 },
+        solve::PreParamSource::Y { index: 13 },
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        problem
+            .solve_layout
+            .pre_param_bindings
+            .push(solve::PreParamBinding {
+                dest_p_index,
+                source,
+                clock_schedule: None,
+            });
+    }
+    let reads = event_consumer_dependencies(&problem, 10, None).unwrap();
+    assert_eq!(reads.into_seed_stack(0..25).unwrap(), vec![13]);
+}
+
+#[test]
 fn construction_issues_event_base_and_clock_remainder_plans() {
     let span = solve::source_span_from_offsets(2, 0, 1);
     let implicit = solve::ScalarProgramBlock::with_output_indices(

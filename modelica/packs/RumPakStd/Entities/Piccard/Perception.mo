@@ -5,7 +5,6 @@ package Perception "Acoustic/optical acquisition and pressure- and gravity-aided
   constant Real rho=Rumoca.Marine.Environment.seaDensity;
   import Rumoca.Marine.Environment.SpectralSea;
   import Rumoca.Marine.Environment.seaHeight;
-  import RumPakStd.Worlds.Ocean.Harbor.WreckSolids;
   import Rumoca.Marine.Sensors.noise;
   import Rumoca.Marine.Sensors.dvlWorldPoints;
   import Rumoca.Marine.Sensors.dvlHeightCorrection;
@@ -38,6 +37,7 @@ package Perception "Acoustic/optical acquisition and pressure- and gravity-aided
   end directions;
 
   function renderDepth "First returns along the four DVL, 149 sonar and 864 pinhole-camera rays"
+    input Rumoca.Marine.Sensors.BeamRange beamRange;
     input Real pos[3],T[3,3],d[rays,3];
     input Boolean camera=true,sonar=true;
     output Real depth[rays];
@@ -48,7 +48,7 @@ package Perception "Acoustic/optical acquisition and pressure- and gravity-aided
     for i in 1:(if camera then rays elseif sonar then 153 else 4) loop
       if i<=4 or i>153 then
       limit:=if i<=4 then 50/cos(pi/8) elseif i<=153 then 18 else 8;
-      hit:=WreckSolids.beamRange(if i<=4 then pos+transpose(T)*dvlMount else eye,transpose(T)*d[i,:],limit+1);
+      hit:=beamRange(if i<=4 then pos+transpose(T)*dvlMount else eye,transpose(T)*d[i,:],limit+1);
       depth[i]:=if hit<=limit then hit else 0;
       end if;
     end for;
@@ -367,6 +367,7 @@ package Perception "Acoustic/optical acquisition and pressure- and gravity-aided
     end for;
   end launchGyroBias;
   function sampleFrame
+    input Rumoca.Marine.Sensors.BeamRange beamRange;
     input Real t,truth[18],d[rays,3],overrideDepth[rays],useRaster,oldImage[864],previous[21],history[keys,stride];
     input Boolean camera=true,mapping=true,sonar=true;
     input Real carrierFix[5]=zeros(5) "Optional independently reported carrier saddle position and yaw";
@@ -374,10 +375,10 @@ package Perception "Acoustic/optical acquisition and pressure- and gravity-aided
   protected Real T[3,3],depth[rays],raw[195],prior[21];
   algorithm
     T:=Rumoca.MultiBodyLie.Math.quaternionToT(truth[4:7]);
-    if useRaster>.5 then depth:=overrideDepth;else depth:=renderDepth(truth[1:3],T,d,camera,sonar);end if;
+    if useRaster>.5 then depth:=overrideDepth;else depth:=renderDepth(beamRange,truth[1:3],T,d,camera,sonar);end if;
     (raw,image):=instruments(t,truth[1:3],T,truth[8:10],truth[16:18],truth[13:15],truth[12],depth,d,camera,dvlMount,cameraMount);
     if sonar and useRaster<.5 then
-      (ping,raw[5:53]):=ImagingSonar.ping(t,truth[1:3],T);
+      (ping,raw[5:53]):=ImagingSonar.ping(beamRange,t,truth[1:3],T);
     else ping:=zeros(65,32);end if;
     prior:=previous;
     if t==0 then prior[4]:=atan2(T[1,2],T[1,1]);end if;

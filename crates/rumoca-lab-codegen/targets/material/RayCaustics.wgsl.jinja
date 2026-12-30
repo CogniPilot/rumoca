@@ -1,0 +1,33 @@
+{{ gpu.RayCaustics }}
+
+fn solar_entry(entry: vec2f, receiverUp: f32, sun: vec3f) -> vec4f {
+    let wave = wave_at(entry, 0.0, 1.0);
+    return earthCausticEntry(entry.x, entry.y, water_camera.eye_and_tide.w, wave.x,
+        wave.y, wave.z, sun.x, sun.y, sun.z, receiverUp);
+}
+
+fn solar_irradiance(receiver: vec3f, normal: vec3f) -> f32 {
+    let sun = water_camera.sun_and_blend.xyz;
+    let sampleInfo = earthCausticReceiver(water_camera.eye_and_tide.w, receiver.z, sun.z);
+    if (sampleInfo.z == 0.0) { return 0.0; }
+    let initial = solar_entry(receiver.xy, receiver.z, sun);
+    var entry = earthCausticSeed(receiver.x, receiver.y, initial.x, initial.y).xy;
+    var center: vec4f;
+    var correction: vec4f;
+    for (var i = 0; i < 3; i++) {
+        center = solar_entry(entry, receiver.z, sun);
+        let east = solar_entry(entry + vec2f(sampleInfo.y, 0.0), receiver.z, sun);
+        let north = solar_entry(entry + vec2f(0.0, sampleInfo.y), receiver.z, sun);
+        correction = earthCausticCorrection(receiver.x, receiver.y, center.x, center.y,
+            east.x, east.y, north.x, north.y, sampleInfo.y);
+        if (correction.w > 0.0 || i == 2) { break; }
+        entry += correction.xy;
+    }
+    let path = earthCausticPath(entry.x, entry.y, center.w, receiver.x, receiver.y, receiver.z);
+    let irradiance = earthCausticFocus(path.x, path.y, path.z, path.w, normal.x, normal.y,
+        normal.z, center.x, center.y, receiver.x, receiver.y, sampleInfo.x, center.z, correction.z).x;
+    if (irradiance == 0.0) { return 0.0; }
+    if (trace(Ray(receiver, path.xyz), 0.005, path.w, true).triangle != 0xFFFFFFFFu) { return 0.0; }
+    if (trace(Ray(vec3f(entry, center.w), sun), 0.006, 500.0, true).triangle != 0xFFFFFFFFu) { return 0.0; }
+    return irradiance;
+}
