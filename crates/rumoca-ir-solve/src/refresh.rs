@@ -541,7 +541,7 @@ pub struct ContinuousRefreshOwners {
     #[serde(skip)]
     native_assignment: Option<Result<NativeRefreshAssignmentSchedule, NativeScheduleRefusal>>,
     #[serde(skip)]
-    projection_affinities: BTreeMap<usize, bool>,
+    projection_affinities: IndexIntervals,
     algebraic: RefreshPlan,
     derivative: RefreshPlan,
     root: RefreshPlan,
@@ -862,7 +862,7 @@ impl ContinuousRefreshOwners {
             .ok_or_else(|| refresh_source_overflow("trial remainder owner"))?;
         Ok(Self {
             compact_projection: None,
-            projection_affinities: BTreeMap::new(),
+            projection_affinities: IndexIntervals::default(),
             native_assignment: None,
             algebraic,
             derivative,
@@ -1057,9 +1057,7 @@ impl ContinuousRefreshOwners {
         implicit_rhs: &ComputeBlock,
     ) -> Result<(), ContinuousRefreshConstructionError> {
         self.validate_canonical_row_owners()?;
-        self.projection_affinities =
-            crate::affinity::projection_affinities(implicit_rhs, &self.algebraic);
-        self.omit_affine_projection_seeds();
+        self.issue_projection_affinities(implicit_rhs);
         if self.has_compact_source_recipe() {
             return Ok(());
         }
