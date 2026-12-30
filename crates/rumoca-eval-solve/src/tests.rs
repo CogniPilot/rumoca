@@ -8,7 +8,7 @@ mod tensor_static_gradient;
 
 use super::*;
 use crate::prepared::assignment_shape_reads_y_index;
-use rumoca_ir_solve::TargetAssignmentShape;
+use rumoca_ir_solve::{SolveEventActionKind, TargetAssignmentShape};
 
 fn fixture_span() -> rumoca_core::Span {
     rumoca_core::Span::from_offsets(
