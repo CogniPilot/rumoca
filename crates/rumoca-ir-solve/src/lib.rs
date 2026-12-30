@@ -127,7 +127,7 @@ pub use initial_values::{SolveInitialValueRun, SolveInitialValues, SolveInitialV
 pub use layout::{
     ComponentReferenceKey, ComponentReferenceKeyError, ComponentReferenceKeyErrorKind,
     ComponentReferenceKeyPart, ComponentReferenceSubscriptKey, IndexedScalarSlot, ScalarSlot,
-    VarLayout, VarLayoutShapeContractError, scalar_slot_p, scalar_slot_y,
+    StorageRun, VarLayout, VarLayoutShapeContractError, scalar_slot_p, scalar_slot_y,
 };
 pub use linear_op::{
     AssignmentProgram, CappedValue, SHARED_VALUE_REGISTER_CAP, SharedValueError,

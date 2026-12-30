@@ -15,7 +15,7 @@ use serde::Serialize;
 use crate::{
     DiscreteRowRole, LinearOp, PeriodicClockId, PreParamBinding, PreParamSource,
     ScalarProgramBlock, ScalarSlot, SolveProblem, SolveVariableStorageRole,
-    SolveVariableStorageRun,
+    SolveVariableStorageRun, TensorInputKind,
 };
 
 /// One row the initialization seeds, with the program and output that
@@ -153,8 +153,12 @@ fn parameter_reads(program: &[LinearOp]) -> Option<BTreeSet<usize>> {
     let mut reads = BTreeSet::new();
     for op in program {
         match op {
-            LinearOp::LoadP { index, .. } => {
-                reads.insert(*index);
+            LinearOp::LoadP { .. } | LinearOp::TensorLoad { .. } => {
+                let run = op.storage_run()?;
+                if run.input != TensorInputKind::P || run.registers.is_none() {
+                    return None;
+                }
+                reads.extend(run.first..run.first.saturating_add(run.count));
             }
             LinearOp::LoadIndexedP { base, count, .. } => {
                 reads.extend(*base..base.saturating_add(*count));
@@ -465,6 +469,46 @@ mod tests {
             &[None, None],
         );
         assert_eq!(rows(&seeded), vec![1, 0]);
+    }
+
+    /// `p[2] = p[first] + p[first + 1]`, with both addends in one load.
+    fn sum_of_adjacent(input: TensorInputKind, first: usize) -> Vec<LinearOp> {
+        vec![
+            LinearOp::TensorLoad {
+                dst_start: 0,
+                input,
+                input_start: first,
+                count: 2,
+                seed_start: None,
+                lanes: 1,
+            },
+            LinearOp::Binary {
+                dst: 2,
+                op: BinaryOp::Add,
+                lhs: 0,
+                rhs: 1,
+            },
+            LinearOp::StoreOutput { src: 2 },
+        ]
+    }
+
+    #[test]
+    fn a_row_loading_adjacent_parameters_at_once_is_seeded_after_both() {
+        // row 0: p[2] = p[0] + p[1]; row 1: p[1] = p[0]. Slot 0 is fixed.
+        let seeded = |sum| {
+            let rhs = block(vec![sum, copy_p(0)]);
+            let targets = [scalar_slot_p(2), scalar_slot_p(1)];
+            rows(&discrete_seeds(
+                &rhs,
+                &targets,
+                &[DiscreteRowRole::Equation; 2],
+                &[None, None],
+            ))
+        };
+        assert_eq!(seeded(sum_of_adjacent(TensorInputKind::P, 0)), vec![1, 0]);
+        // Slot 4 is not fixed, and a coordinate is no parameter.
+        assert_eq!(seeded(sum_of_adjacent(TensorInputKind::P, 3)), vec![1]);
+        assert_eq!(seeded(sum_of_adjacent(TensorInputKind::Y, 0)), vec![1]);
     }
 
     #[test]

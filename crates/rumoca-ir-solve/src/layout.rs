@@ -1,5 +1,8 @@
 mod identity;
 mod scalar_views;
+mod storage_run;
+
+pub use storage_run::StorageRun;
 
 use indexmap::IndexMap;
 use rumoca_core::{ComponentReference, Span, Subscript, VarName};

@@ -9,7 +9,7 @@ mod kernels;
 mod tests;
 
 use super::{ALGEBRAIC_PROJECTION_MAX_ITERS, BlockJacobian};
-use rumoca_ir_solve::{self as solve, LinearOp, ScalarProgramBlock, ScalarSlot};
+use rumoca_ir_solve::{self as solve, LinearOp, ScalarProgramBlock, ScalarSlot, TensorInputKind};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Debug)]
@@ -109,33 +109,50 @@ fn steady_columns(
         .collect()
 }
 
-/// Accept only direct gathers. Check the complete store range in one pass,
-/// so a batched derivative program costs linear work.
+/// Accept only direct gathers, whether each load reads one slot or a run of
+/// adjacent ones. Check the complete store range in one pass, so a batched
+/// derivative program costs linear work.
 fn derivative_slots(rhs: &ScalarProgramBlock) -> Option<Vec<usize>> {
     let mut slots = vec![None; rhs.stored_output_count()];
     for (program, ops) in rhs.programs().iter().enumerate() {
         let (store, loads) = ops.split_last()?;
-        let start = match store {
-            LinearOp::StoreOutput { src } if loads.len() == 1 => *src,
+        let (start, count) = match *store {
+            LinearOp::StoreOutput { src } => (src, 1),
             LinearOp::StoreOutputRange {
                 start,
                 count,
                 stride: 1,
-            } if *count == loads.len() => *start,
+            } => (start, count),
             _ => return None,
         };
-        for (offset, ordinal) in rhs.program_output_ordinals(program)?.enumerate() {
-            let LinearOp::LoadY { dst, index } = *loads.get(offset)? else {
-                return None;
-            };
-            if dst != start.checked_add(offset.try_into().ok()?)? {
-                return None;
-            }
+        let gathered = gathered_slots(loads, start)?;
+        if gathered.len() != count {
+            return None;
+        }
+        for (index, ordinal) in gathered
+            .into_iter()
+            .zip(rhs.program_output_ordinals(program)?)
+        {
             let target = rhs.output_index_at(ordinal)?;
             *slots.get_mut(target)? = Some(index);
         }
     }
     slots.into_iter().collect()
+}
+
+/// The solver slot behind each register from `start` on, when `loads` do
+/// nothing but fill those registers in order.
+fn gathered_slots(loads: &[LinearOp], start: solve::Reg) -> Option<Vec<usize>> {
+    let mut slots = Vec::with_capacity(loads.len());
+    for load in loads {
+        let run = load.storage_run()?;
+        let expected = start.checked_add(slots.len().try_into().ok()?)?;
+        if run.input != TensorInputKind::Y || run.registers != Some(expected) {
+            return None;
+        }
+        slots.extend(run.first..run.first.checked_add(run.count)?);
+    }
+    Some(slots)
 }
 
 pub(super) struct PseudoTime<'a> {
