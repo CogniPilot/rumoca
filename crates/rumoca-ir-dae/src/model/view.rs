@@ -955,9 +955,9 @@ impl<'dae> ExternalFunctionView<'dae> {
             .map(|binding| NativeBodyView { binding })
     }
 
-    /// A MAT reader whose declared external interface was checked at construction.
-    pub const fn mat_read(self) -> Option<rumoca_core::foreign_read::MatRead> {
-        self.entry.mat_read
+    /// Declaration evidence only. Execution requires an ordered file operation.
+    pub const fn mat_interface(self) -> Option<MatInterface> {
+        self.entry.mat_interface
     }
 
     /// Output bound by the MLS §12.9 `output = symbol(...)` return form.

@@ -116,15 +116,9 @@ fn register_call_body<'dae>(
     if let Some(external) = function.external() {
         // SPEC_0040 DAE-C30: only a proven native body gives a foreign body
         // an executable meaning; every other external interface is refused.
-        let binding =
-            external
-                .native_body()
-                .ok_or_else(|| CallLoweringError::UnsupportedExternal {
-                    language: external.language().as_str().to_owned(),
-                    function: function.name().to_string(),
-                    symbol: external.symbol().to_string(),
-                    provenance,
-                })?;
+        let binding = external.native_body().ok_or_else(|| {
+            CallLoweringError::unsupported_external(function.name(), external, provenance)
+        })?;
         return native::register_native_call(
             table, view, function, binding, identity, arithmetic, provenance,
         )

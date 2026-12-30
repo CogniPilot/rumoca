@@ -45,6 +45,23 @@ impl LowerError {
         }
     }
 
+    /// Enclosing computations may explain their failures, but cannot take
+    /// ownership of a refused source feature or move its diagnostic.
+    pub(crate) fn computation_context(mut self, context: impl std::fmt::Display) -> Self {
+        match &mut self {
+            Self::NonComputable { reason, .. }
+            | Self::ContractViolation { reason, .. }
+            | Self::UnspannedContractViolation { reason } => {
+                *reason = format!("{context}: {reason}");
+            }
+            Self::Unsupported { .. }
+            | Self::BudgetExceeded { .. }
+            | Self::PartialRoot { .. }
+            | Self::Structural { .. } => {}
+        }
+        self
+    }
+
     pub(crate) fn non_computable(reason: impl Into<String>, span: Span) -> Self {
         Self::NonComputable {
             reason: reason.into(),

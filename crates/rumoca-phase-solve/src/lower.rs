@@ -964,18 +964,10 @@ fn lower_continuous_aggregate_call_group<'borrow, 'dae>(
         .with_derivative_definitions(context.derivatives)
         .aggregate_program(group.iter().map(|candidate| candidate.expression))
         .map_err(|error| {
-            LowerError::non_computable(
-                format!(
-                    "aggregate algebraic call group beginning at row {} cannot resolve its derivative reads: {error}",
-                    first.first_row
-                ),
-                context
-                    .view
-                    .expression(first.call)
-                    .expect("checked aggregate call resolves")
-                    .provenance()
-                    .span(),
-            )
+            error.computation_context(format_args!(
+                "lowering aggregate algebraic call group beginning at row {}",
+                first.first_row
+            ))
         })?;
     let outputs = group
         .iter()
@@ -1487,12 +1479,10 @@ fn lower_continuous_row<'dae>(
                     affine_derivatives.expect("continuous context owns affine systems"),
                 )
                 .program(expression, scalar)
-                .map_err(|error| match error {
-                    LowerError::Unsupported { .. } => error,
-                    error => LowerError::non_computable(
-                        format!("continuous algebraic row {row} cannot resolve its derivative reads: {error}"),
-                        span,
-                    ),
+                .map_err(|error| {
+                    error.computation_context(format_args!(
+                        "lowering continuous algebraic row {row}"
+                    ))
                 })?;
             output
                 .residual
