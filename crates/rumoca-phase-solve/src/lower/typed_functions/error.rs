@@ -114,6 +114,12 @@ impl std::fmt::Display for CallLoweringError {
                     Some(IoInterface::ReadLine) => {
                         "which requires a numbered line read unavailable in Solve"
                     }
+                    Some(IoInterface::FullPathName) => {
+                        "which requires a runtime path lookup unavailable in Solve"
+                    }
+                    Some(IoInterface::Print) => {
+                        "which requires an ordered print outside the supported terminal action"
+                    }
                     Some(IoInterface::FileStatus) => {
                         "which requires a file status query unavailable in Solve"
                     }

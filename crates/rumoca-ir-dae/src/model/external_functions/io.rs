@@ -2,13 +2,15 @@
 //! admit an operation into the catalog of executable bodies.
 
 use super::*;
-use rumoca_core::foreign_read::MatRead;
+use rumoca_core::foreign_read::{FULL_PATH_NAME, MatRead};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IoInterface {
     ReadMatrix(MatRead),
     WriteRealMatrix,
     ReadLine,
+    FullPathName,
+    Print,
     FileStatus,
     CloseFile,
     RemoveFile,
@@ -17,6 +19,12 @@ pub enum IoInterface {
     ScanReal,
     ScanString,
     ScanIdentifier,
+}
+
+impl IoInterface {
+    /// A direct event call with an empty destination can become a terminal
+    /// action before an external function body is built.
+    pub const PRINT_SYMBOL: &str = "ModelicaInternal_print";
 }
 
 pub(super) fn proven_interface(
@@ -98,6 +106,19 @@ fn file(
     use ExternalArgumentEntry::{Input, Output};
     use ScalarType::{Boolean, Integer, String};
     match (symbol, result, arguments) {
+        (FULL_PATH_NAME, Some(full), [Input(path)]) => {
+            (direct_inputs(storage, function, &[(*path, String, 0)])
+                && scalar_outputs(storage, function, &[(full, String)]))
+            .then_some(IoInterface::FullPathName)
+        }
+        (IoInterface::PRINT_SYMBOL, None, [Input(message), Input(path)]) => {
+            (direct_inputs(
+                storage,
+                function,
+                &[(*message, String, 0), (*path, String, 0)],
+            ) && scalar_outputs(storage, function, &[]))
+            .then_some(IoInterface::Print)
+        }
         ("ModelicaInternal_stat", Some(status), [Input(path)]) => (result_enumeration?.literals
             == ["NoFile", "RegularFile", "Directory", "SpecialFile"]
             && direct_inputs(storage, function, &[(*path, String, 0)])

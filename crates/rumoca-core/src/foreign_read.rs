@@ -1,4 +1,7 @@
-//! Declared interfaces of the MAT readers shared by translation and DAE.
+//! Foreign reader declarations shared by translation and DAE.
+
+/// The C entry point for a path lookup, independent of its Modelica name.
+pub const FULL_PATH_NAME: &str = "ModelicaInternal_fullPathName";
 
 /// The Modelica scalar type of a reader operand.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

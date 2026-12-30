@@ -1076,9 +1076,10 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
                 parts.push(solve::SolveEventMessagePart::Text(value));
                 Ok(())
             }
-            _ => Err(LowerError::unsupported(
+            _ => Err(crate::lower::message_text::unsupported(
+                self.view,
+                node,
                 "a function-assertion message requires String literals, concatenation, or checked String conversions",
-                node.provenance().span(),
             )),
         }
     }

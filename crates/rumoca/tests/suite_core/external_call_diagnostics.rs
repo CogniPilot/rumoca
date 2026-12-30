@@ -308,23 +308,30 @@ end Guarded;"#,
     assert_eq!(std::fs::read_to_string(path).unwrap(), "original");
 }
 
-fn assert_guarded_cleanup(view: rumoca_ir_dae::DaeView<'_>) {
-    use rumoca_ir_dae::{FunctionStatementView, IoInterface};
-    let cleanup = (0..view.function_count())
+fn guarded_body<'dae>(
+    view: rumoca_ir_dae::DaeView<'dae>,
+    name: &str,
+) -> rumoca_ir_dae::FunctionStatements<'dae> {
+    use rumoca_ir_dae::FunctionStatementView;
+    let function = (0..view.function_count())
         .filter_map(|index| view.function(view.function_id(index)?))
-        .find(|f| f.name().as_str().rsplit('.').next() == Some("cleanup"))
+        .find(|f| f.name().last_segment() == name)
         .unwrap();
     let [
         FunctionStatementView::Assignment { .. },
         FunctionStatementView::Conditional { conditional },
-    ] = cleanup.statements().collect::<Vec<_>>()[..]
+    ] = function.statements().collect::<Vec<_>>()[..]
     else {
         panic!("the procedure remains guarded");
     };
     assert_eq!(conditional.fallback().statements().len(), 0);
-    let branch = conditional.branches().next().unwrap();
-    let calls = branch
-        .statements()
+    assert_eq!(conditional.branches().len(), 1);
+    conditional.branches().next().unwrap().statements()
+}
+
+fn assert_guarded_cleanup(view: rumoca_ir_dae::DaeView<'_>) {
+    use rumoca_ir_dae::{FunctionStatementView, IoInterface};
+    let calls = guarded_body(view, "cleanup")
         .map(|statement| {
             let FunctionStatementView::Procedure {
                 function,
@@ -345,6 +352,143 @@ fn assert_guarded_cleanup(view: rumoca_ir_dae::DaeView<'_>) {
             (Some("unlink"), Some(IoInterface::RemoveFile)),
         ]
     );
+}
+
+#[test]
+fn success_message_keeps_the_path_lookup_and_print_on_replay() {
+    use rumoca_ir_dae::{DaeLiteral, ExpressionOperation, FunctionStatementView, IoInterface};
+    let source = r#"model Saved
+  impure function resolve
+    input String name;
+    output String file;
+    external "C" file = ModelicaInternal_fullPathName(name);
+  end resolve;
+  impure function note
+    input String text;
+    input String file = "";
+    external "C" ModelicaInternal_print(text, file);
+  end note;
+  function report
+    input Boolean done;
+    input String name;
+    output Boolean ok;
+  algorithm
+    ok := done;
+    if ok then
+      note("saved " + resolve(name));
+    end if;
+  end report;
+  Real x(start=0, fixed=true);
+equation
+  der(x) = 1;
+algorithm
+  when sample(0.25, 0.25) then
+    report(x > 0, "data.mat");
+  end when;
+end Saved;"#;
+    let compiled = Compiler::new()
+        .model("Saved")
+        .compile_str(source, "Saved.mo")
+        .unwrap();
+    let rebuilt = replay_function_wire(&serde_json::to_value(&compiled.dae).unwrap());
+    rebuilt.inspect(|view| {
+        let mut body = guarded_body(view, "report");
+        assert_eq!(body.len(), 1);
+        let Some(FunctionStatementView::Procedure {
+            function,
+            arguments,
+            ..
+        }) = body.next()
+        else {
+            panic!("the success branch must call the printer");
+        };
+        let interface = |id| {
+            view.function(id)
+                .unwrap()
+                .external()
+                .unwrap()
+                .io_interface()
+        };
+        assert_eq!(interface(function), Some(IoInterface::Print));
+        let message = view.expression(arguments.get(0).unwrap()).unwrap();
+        let destination = view.expression(arguments.get(1).unwrap()).unwrap();
+        assert!(matches!(destination.operation(),
+            ExpressionOperation::Literal(DaeLiteral::String(path)) if path.is_empty()));
+        let ExpressionOperation::Binary { rhs, .. } = message.operation() else {
+            panic!("the message must retain the path suffix");
+        };
+        let ExpressionOperation::Call { function, .. } = view.expression(rhs).unwrap().operation()
+        else {
+            panic!("the suffix must resolve the path at the call");
+        };
+        assert_eq!(interface(function), Some(IoInterface::FullPathName));
+    });
+    let error = simulate_dae_with_diagnostics(&rebuilt, &SimOptions::default())
+        .expect_err("a nested print cannot be promoted to an unconditional terminal action");
+    assert_eq!(error.diagnostic_code(), "EL001", "{error}");
+    assert!(error.to_string().contains("ordered print"), "{error}");
+    assert_eq!(
+        error.source_span().unwrap().start.0,
+        source.find("note(\"saved").unwrap()
+    );
+}
+
+#[test]
+fn message_calls_report_the_unsupported_external_at_its_own_span() {
+    let lookup = r#"resolve("file" + String(x))"#;
+    for (symbol, local) in [
+        ("ModelicaInternal_fullPathName", false),
+        ("ModelicaInternal_fullPathName", true),
+        ("custom_path", false),
+    ] {
+        let message = format!(r#""path " + {lookup}"#);
+        let (body, invocation) = if local {
+            (format!("assert(ok, {message});"), "check(x);".to_owned())
+        } else {
+            (
+                String::new(),
+                format!("assert(x > 0, {message}, AssertionLevel.warning);"),
+            )
+        };
+        let source = format!(
+            r#"model CheckPath
+  impure function resolve
+    input String name;
+    output String file;
+    external "C" file = {symbol}(name);
+  end resolve;
+  function check
+    input Real x;
+    output Boolean ok;
+  algorithm
+    ok := x > 0;
+    {body}
+  end check;
+  Real x(start=0, fixed=true);
+equation
+  der(x) = 1;
+algorithm
+  when sample(0.25, 0.25) then
+    {invocation}
+  end when;
+end CheckPath;"#
+        );
+        let compiled = Compiler::new()
+            .model("CheckPath")
+            .compile_str(&source, "CheckPath.mo")
+            .unwrap();
+        let error = simulate_dae_with_diagnostics(&compiled.dae, &SimOptions::default())
+            .expect_err("the message needs an unavailable external call");
+        let span = error.source_span().unwrap();
+        assert_eq!(error.diagnostic_code(), "EL001", "{error}");
+        assert_eq!(&source[span.start.0..span.end.0], lookup);
+        let reason = error.to_string();
+        assert!(reason.contains(symbol), "{reason}");
+        assert_eq!(
+            reason.contains("runtime path lookup"),
+            symbol == "ModelicaInternal_fullPathName"
+        );
+    }
 }
 
 #[test]

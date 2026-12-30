@@ -94,6 +94,18 @@ fn file_call(symbol: &str, inputs: &[ScalarType], outputs: &[ScalarType]) -> Dae
 fn file_declarations_are_rechecked_without_authorizing_a_native_body() {
     for (symbol, inputs, outputs, expected) in [
         (
+            "ModelicaInternal_fullPathName",
+            &[Text][..],
+            &[Text][..],
+            IoInterface::FullPathName,
+        ),
+        (
+            "ModelicaInternal_print",
+            &[Text, Text][..],
+            &[],
+            IoInterface::Print,
+        ),
+        (
             "ModelicaInternal_readLine",
             &[Text, Integer][..],
             &[Text, Boolean][..],
@@ -126,6 +138,42 @@ fn file_declarations_are_rechecked_without_authorizing_a_native_body() {
         );
         assert_eq!(serde_json::to_value(replayed).unwrap(), wire);
     }
+}
+
+#[test]
+fn text_file_interfaces_require_direct_scalar_inputs_and_exact_returns() {
+    const PATH: &str = "ModelicaInternal_fullPathName";
+    const PRINT: &str = "ModelicaInternal_print";
+    let text = ValueType::scalar(Text);
+    let scalar = std::slice::from_ref(&text);
+    let vector = ValueType::array(Text, [1]);
+    let pair = [Text, Text].map(ValueType::scalar);
+    for dae in [declared(PATH, scalar, scalar), declared(PRINT, &pair, &[])] {
+        assert_eq!(io_interface_with_purity(&dae, FunctionPurity::Pure), None);
+    }
+    for dae in [
+        declaration(PATH, FunctionPurity::Impure, scalar, scalar, false),
+        declaration(
+            PATH,
+            FunctionPurity::Impure,
+            scalar,
+            std::slice::from_ref(&vector),
+            true,
+        ),
+        declaration(PRINT, FunctionPurity::Impure, &[text, vector], &[], false),
+        file_call(PATH, &[Integer], &[Text]),
+        file_call(PATH, &[Text], &[Integer]),
+        file_call(PRINT, &[Text], &[]),
+        file_call(PRINT, &[Text, Integer], &[]),
+        file_call(PRINT, &[Text, Text], &[Text]),
+    ] {
+        assert_eq!(io_interface(&dae), None);
+    }
+    let mut wire = serde_json::to_value(file_call(PRINT, &[Text, Text], &[])).unwrap();
+    let arguments = &mut wire["storage"]["functions"][0]["external"]["arguments"];
+    arguments.as_array_mut().unwrap().swap(0, 1);
+    let replayed = serde_json::from_value(wire).unwrap();
+    assert_eq!(io_interface(&replayed), None);
 }
 
 fn with_status_declaration(raw: Dae) -> serde_json::Value {

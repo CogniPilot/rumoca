@@ -158,9 +158,10 @@ impl<'dae> MessageOperands<'_, 'dae> {
             })?;
                 self.append_parts(value, parts)
             }
-            _ => Err(LowerError::unsupported(
+            _ => Err(crate::lower::message_text::unsupported(
+                self.view,
+                expression,
                 "Solve event messages require String literals, concatenation, or checked String conversions",
-                expression.provenance().span(),
             )),
         }
     }

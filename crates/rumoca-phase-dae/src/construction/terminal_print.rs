@@ -10,9 +10,8 @@
 //! that writes a file stays an unsupported result-less call.
 
 use rumoca_core::{Expression, Literal, Reference};
+use rumoca_ir_dae::IoInterface;
 use rumoca_ir_flat as flat;
-
-const ENTRY_POINT: &str = "ModelicaInternal_print";
 
 /// The message of a terminal print call of `callee` with `arguments`.
 pub(in crate::construction) fn terminal_print_message<'a>(
@@ -26,7 +25,7 @@ pub(in crate::construction) fn terminal_print_message<'a>(
         return None;
     };
     let declared = external.language == "C"
-        && external.function_name.as_deref() == Some(ENTRY_POINT)
+        && external.function_name.as_deref() == Some(IoInterface::PRINT_SYMBOL)
         && external.output_name.is_none()
         && function.outputs.is_empty()
         && [string, file_name]
