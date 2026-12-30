@@ -30,6 +30,7 @@ mod value_identity;
 
 use direct_derivative::DirectDerivatives;
 use holonomic_walk::HolonomicProofWalk;
+use lifted_values::{AdditiveValueSearch, LiftedDefinition};
 use state_derivative::has_state_only_first_derivative;
 
 use materialization::can_materialize_holonomic_value;
@@ -1005,6 +1006,7 @@ pub(super) fn holonomic_constraints(view: dae::DaeView<'_>) -> Vec<HolonomicCons
 /// and derivative anchors.
 struct HolonomicProofBatch<'facts> {
     facts: &'facts DifferentiationFacts,
+    additive: AdditiveValueSearch<'facts>,
     scratch: HolonomicProofScratch,
     values: MaterializedAnchors<'facts>,
 }
@@ -1013,6 +1015,7 @@ impl<'facts> HolonomicProofBatch<'facts> {
     fn new(facts: &'facts DifferentiationFacts, expression_count: usize) -> Self {
         Self {
             facts,
+            additive: facts.additive_values.search(),
             scratch: HolonomicProofScratch::new(expression_count),
             values: MaterializedAnchors::new(facts),
         }
@@ -1277,15 +1280,9 @@ fn prove_algebraic_lift_differentiation<'dae>(
     definition: dae::ExprId<'dae>,
     lifted: (u32, u32),
 ) -> Option<HolonomicDifferentiationProof> {
-    let facts = batch.facts;
-    let value = if super::equalities::additive_operands(view, definition).is_some() {
-        Some(std::sync::Arc::new(
-            facts
-                .additive_values
-                .prove(view, lifted.0, lifted.1, definition)?,
-        ))
-    } else {
-        None
+    let value = match batch.additive.prove(view, lifted.0, lifted.1, definition)? {
+        LiftedDefinition::Direct => None,
+        LiftedDefinition::Additive(proof) => Some(std::sync::Arc::new(proof)),
     };
     let mut walk = batch.walk(view, lifted.0, DerivativeAnchors::Exact);
     let sources = value.as_ref().map_or_else(
