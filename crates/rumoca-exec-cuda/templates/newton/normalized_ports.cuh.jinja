@@ -1,11 +1,28 @@
 {# SPDX-License-Identifier: Apache-2.0
    Copyright 2026 CogniPilot Foundation.
    Row reductions surround the same Modelica operators for actor and critic. #}
+// Keep each FP32 tree from rmc_block_sum, including zero padding. Pair
+// independent moments at the same depth so they share both barriers.
+__device__ __forceinline__ float2 fit_warp_pair(float2 v) {
+    #pragma unroll
+    for (int d=16;d;d>>=1) {
+        v.x+=__shfl_down_sync(0xffffffffu,v.x,d);
+        v.y+=__shfl_down_sync(0xffffffffu,v.y,d);
+    }
+    return v;
+}
+
 __device__ __forceinline__ void fit_reduce_pair(float a, float b, float* pair) {
-    float x = rmc_block_sum(a);
+    __shared__ float2 warp_sums[32];
+    const unsigned lane=threadIdx.x&31;
+    const unsigned warp=threadIdx.x>>5;
+    float2 v=fit_warp_pair(make_float2(a,b));
+    if (!lane) warp_sums[warp]=v;
     __syncthreads();
-    float y = rmc_block_sum(b);
-    if (!threadIdx.x) { pair[0] = x; pair[1] = y; }
+    if (!warp) {
+        v=fit_warp_pair(lane<blockDim.x/32 ? warp_sums[lane] : make_float2(0.f,0.f));
+        if (!lane) { pair[0]=v.x; pair[1]=v.y; }
+    }
     __syncthreads();
 }
 
@@ -23,19 +40,21 @@ extern "C" __global__ void fit_product_checkpoint(
     else row[i]=product[i];
 }
 
+// Each lane records its channel failures locally. Only the final OR is
+// visible outside the kernel, so the inner loop never aliases the status.
 __device__ __forceinline__ void fit_channel_lift(
     float preactivation, const float* bias, unsigned j, unsigned width,
-    const float* stats, float* y, FitState* state) {
+    const float* stats, float* y, bool& invalid) {
     float channel[]={preactivation,bias[width+j],bias[2*width+j]};
     const void* in[]={channel,stats};
     void* out[]={y};
-    if (RMC_FIT_SILU(in,out,nullptr) || !isfinite(y[0])) atomicOr(&state->error,2u);
+    invalid |= RMC_FIT_SILU(in,out,nullptr) || !isfinite(y[0]);
 }
 
 __device__ __forceinline__ void fit_channel_state(
     Packed product, const float* bias, unsigned j, unsigned width,
-    const float* stats, float* y, FitState* state) {
-    fit_channel_lift(__bfloat162float(product)+bias[j],bias,j,width,stats,y,state);
+    const float* stats, float* y, bool& invalid) {
+    fit_channel_lift(__bfloat162float(product)+bias[j],bias,j,width,stats,y,invalid);
 }
 
 __device__ __forceinline__ float fit_centered(
@@ -53,6 +72,9 @@ template<unsigned Width>
 struct FitWidth {
     static constexpr unsigned channels = Width;
     static constexpr unsigned chunk = Width ? (Width+255)/256 : 8;
+    // fit_width certifies 256 lanes on all static paths. When the last
+    // tile is full, j <= 255 + (chunk-1)*256 = Width-1 for every lane.
+    static constexpr bool full = Width != 0 && Width%256 == 0;
 };
 
 // Constant powers of two let nvcc implement the generated layerPull
@@ -80,11 +102,11 @@ template<bool Replay>
 __device__ __forceinline__ void fit_moment_derivative(
     const Packed* product, const float* z, const float* slope, const float* bias,
     const float* stats, unsigned row, unsigned j, unsigned width, float& derivative,
-    float& norm, FitState* state) {
+    float& norm, bool& invalid) {
     unsigned i=row*width+j;
     if constexpr (Replay) {
         float y[3];
-        fit_channel_state(product[i],bias,j,width,stats+3*row,y,state);
+        fit_channel_state(product[i],bias,j,width,stats+3*row,y,invalid);
         derivative=y[2];
         norm=y[1];
     } else {
@@ -133,6 +155,7 @@ struct FitWarp {
     __device__ __forceinline__ static void forward(
         const Packed* product,const float* bias,Packed* next,float* slope,float* z,
         float* saved,FitState* state) {
+        bool invalid=false;
         unsigned row=blockIdx.x*(blockDim.x/32)+(threadIdx.x>>5);
         if (row>=gridDim.x) return;
         unsigned off=row*width;
@@ -155,10 +178,11 @@ struct FitWarp {
         for (unsigned k=0;k<count;++k) {
             unsigned j=col(k),i=off+j;
             float y[3];
-            fit_channel_lift(a[k],bias,j,width,stats,y,state);
+            fit_channel_lift(a[k],bias,j,width,stats,y,invalid);
             next[i]=__float2bfloat16(y[0]);
             if (slope){z[i]=y[1];slope[i]=y[2];}
         }
+        if (invalid) atomicOr(&state->error,2u);
     }
     template<bool Replay>
     __device__ __forceinline__ static void chains(
@@ -166,6 +190,7 @@ struct FitWarp {
         const Packed* seed,const float* slope,const float* z,const float* stats,
         const float* bias,Packed* packed,float* lanes,unsigned rows,unsigned stride,
         FitState* state) {
+        bool invalid=false;
         unsigned chain=blockIdx.x*(blockDim.x/32)+(threadIdx.x>>5);
         if (chain>=gridDim.x) return;
         float db[count]={},ds[count]={},dt[count]={};
@@ -175,7 +200,7 @@ struct FitWarp {
             for (unsigned k=0;k<count;++k) {
                 unsigned j=col(k);
                 float derivative;
-                fit_moment_derivative<Replay>(product,z,slope,bias,stats,row,j,width,derivative,norm[k],state);
+                fit_moment_derivative<Replay>(product,z,slope,bias,stats,row,j,width,derivative,norm[k],invalid);
                 float dy=__bfloat162float(seed[row*stride+j])*derivative;
                 ds[k]+=dy*norm[k];
                 dt[k]+=dy;
@@ -198,18 +223,31 @@ struct FitWarp {
             lanes[off+width]=ds[k];
             lanes[off+2*width]=dt[k];
         }
+        if (invalid) atomicOr(&state->error,2u);
     }
 };
 
+template<unsigned Width=0>
 __device__ __forceinline__ void fit_hidden_row(
     const Packed* product, const float* bias, Packed* next, float* slope, float* z,
-    float* saved, unsigned width, FitState* state, Packed* tape=nullptr) {
+    float* saved, unsigned channels, FitState* state, Packed* tape=nullptr) {
+    bool invalid=false;
+    const unsigned width=Width ? Width : channels;
+    const unsigned step=Width ? 256 : blockDim.x;
     unsigned row=blockIdx.x, off=row*width;
     __shared__ float sums[2], stats[3];
-    float a=0, b=0;
-    for (unsigned j=threadIdx.x;j<width;j+=blockDim.x) {
-        if (tape) tape[off+j]=product[off+j];
-        float x=__bfloat162float(product[off+j])+bias[j];
+    // For static shapes each thread revisits the same channels after
+    // normalization. Save the preactivation locally across the tree.
+    const unsigned chunks=Width ? FitWidth<Width>::chunk : width/step+(width%step!=0);
+    float pre[FitWidth<Width>::chunk],a=0,b=0;
+    #pragma unroll
+    for (unsigned k=0;k<chunks;++k) {
+        unsigned j=threadIdx.x+k*step;
+        if (!FitWidth<Width>::full && j>=width) continue;
+        Packed value=product[off+j];
+        if (tape) tape[off+j]=value;
+        float x=__bfloat162float(value)+bias[j];
+        if constexpr (Width) pre[k]=x;
         a+=x;
         b+=x*x;
     }
@@ -223,16 +261,21 @@ __device__ __forceinline__ void fit_hidden_row(
         if (saved) for (int k=0;k<3;++k) saved[3*row+k]=stats[k];
     }
     __syncthreads();
-    for (unsigned j=threadIdx.x;j<width;j+=blockDim.x) {
+    #pragma unroll
+    for (unsigned k=0;k<chunks;++k) {
+        unsigned j=threadIdx.x+k*step;
+        if (!FitWidth<Width>::full && j>=width) continue;
         unsigned i=off+j;
         float y[3];
-        fit_channel_state(product[i],bias,j,width,stats,y,state);
+        if constexpr (Width) fit_channel_lift(pre[k],bias,j,width,stats,y,invalid);
+        else fit_channel_state(product[i],bias,j,width,stats,y,invalid);
         next[i]=__float2bfloat16(y[0]);
         if (slope) {
             z[i]=y[1];
             slope[i]=y[2];
         }
     }
+    if (invalid) atomicOr(&state->error,2u);
 }
 
 extern "C" __global__ void fit_hidden(
@@ -262,7 +305,11 @@ extern "C" __global__ void fit_hidden_record(
         if (width==128) return FitWarp<128>::forward(product,bias,next,nullptr,nullptr,moments,state);
         if (width==256) return FitWarp<256>::forward(product,bias,next,nullptr,nullptr,moments,state);
     }
-    fit_hidden_row(product,bias,next,nullptr,nullptr,moments+base*3,width,state,tape);
+    fit_width(width,[&](auto shape) {
+        constexpr unsigned cols=decltype(shape)::channels;
+        constexpr unsigned keep=cols>=512 ? cols : 0;
+        fit_hidden_row<keep>(product,bias,next,nullptr,nullptr,moments+base*3,width,state,tape);
+    });
 }
 
 template<unsigned Width>
@@ -270,6 +317,7 @@ __device__ __forceinline__ void fit_hidden_replay_rows(
     const Packed* seed, const Packed* product, const float* moments, const float* bias,
     Packed* packed, const unsigned* clock, unsigned steps, unsigned channels,
     unsigned stride, FitState* state) {
+    bool invalid=false;
     constexpr unsigned chunk=FitWidth<Width>::chunk;
     const unsigned width=Width ? Width : channels;
     const unsigned step=Width ? 256 : blockDim.x;
@@ -282,9 +330,9 @@ __device__ __forceinline__ void fit_hidden_replay_rows(
     #pragma unroll
     for (unsigned k=0;k<chunk;++k) {
         unsigned j=threadIdx.x+k*step;
-        if (j>=width) continue;
+        if (!FitWidth<Width>::full && j>=width) continue;
         float y[3];
-        fit_channel_state(product[row*width+j],bias,j,width,stats,y,state);
+        fit_channel_state(product[row*width+j],bias,j,width,stats,y,invalid);
         float dy=__bfloat162float(seed[blockIdx.x*stride+j])*y[2];
         z[k]=y[1];
         g[k]=dy*bias[width+j];
@@ -295,10 +343,11 @@ __device__ __forceinline__ void fit_hidden_replay_rows(
     #pragma unroll
     for (unsigned k=0;k<chunk;++k) {
         unsigned j=threadIdx.x+k*step;
-        if (j>=width) continue;
+        if (!FitWidth<Width>::full && j>=width) continue;
         float dx=fit_centered(g[k],z[k],stats,sums,width,state);
         packed[blockIdx.x*width+j]=__float2bfloat16(dx);
     }
+    if (invalid) atomicOr(&state->error,2u);
 }
 
 extern "C" __global__ void __launch_bounds__(256,4) fit_hidden_replay(
@@ -366,6 +415,7 @@ __device__ __forceinline__ void fit_hidden_chains_rows(
     const Packed* product,
     const Packed* seed, const float* slope, const float* z, const float* stats, const float* bias,
     Packed* packed, float* lanes, unsigned rows, unsigned channels, unsigned stride, FitState* state) {
+    bool invalid=false;
     constexpr unsigned chunk=FitWidth<Width>::chunk;
     const unsigned width=Width ? Width : channels;
     const unsigned step=Width ? 256 : blockDim.x;
@@ -378,9 +428,9 @@ __device__ __forceinline__ void fit_hidden_chains_rows(
         #pragma unroll
         for (unsigned k=0;k<chunk;++k) {
             unsigned j=threadIdx.x+k*step;
-            if (j>=width) continue;
+            if (!FitWidth<Width>::full && j>=width) continue;
             float derivative;
-            fit_moment_derivative<Replay>(product,z,slope,bias,stats,row,j,width,derivative,norm[k],state);
+            fit_moment_derivative<Replay>(product,z,slope,bias,stats,row,j,width,derivative,norm[k],invalid);
             float dy=__bfloat162float(seed[row*stride+j])*derivative;
             ds[k]+=dy*norm[k];
             dt[k]+=dy;
@@ -392,7 +442,7 @@ __device__ __forceinline__ void fit_hidden_chains_rows(
         #pragma unroll
         for (unsigned k=0;k<chunk;++k) {
             unsigned j=threadIdx.x+k*step;
-            if (j>=width) continue;
+            if (!FitWidth<Width>::full && j>=width) continue;
             float dx=fit_centered(g[k],norm[k],stats+3*row,sums,width,state);
             db[k]+=dx;
             packed[row*width+j]=__float2bfloat16(dx);
@@ -402,12 +452,13 @@ __device__ __forceinline__ void fit_hidden_chains_rows(
     #pragma unroll
     for (unsigned k=0;k<chunk;++k) {
         unsigned j=threadIdx.x+k*step;
-        if (j>=width) continue;
+        if (!FitWidth<Width>::full && j>=width) continue;
         unsigned off=blockIdx.x*3*width+j;
         lanes[off]=db[k];
         lanes[off+width]=ds[k];
         lanes[off+2*width]=dt[k];
     }
+    if (invalid) atomicOr(&state->error,2u);
 }
 
 template<bool Replay>
