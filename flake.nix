@@ -277,7 +277,13 @@
           inherit src;
           strictDeps = true;
 
-          nativeBuildInputs = [ pkgs.pkg-config ];
+          # cmake builds the bundled libopus of rumoca-lab-codegen's default
+          # recordings feature (opusic-sys). Its setup hook only claims an unset
+          # configurePhase, and crane always sets one.
+          nativeBuildInputs = [
+            pkgs.pkg-config
+            pkgs.cmake
+          ];
           buildInputs = pkgs.lib.optionals pkgs.stdenv.isLinux [ pkgs.udev ];
 
           LIBCLANG_PATH = "${pkgs.llvmPackages.libclang.lib}/lib";
@@ -663,7 +669,11 @@
             });
         devShells.ci-template-fmi = fmiShell;
         devShells.ci-template-modelica = modelicaShell;
+        # rumoca-lab-codegen's default recordings feature builds libopus
+        # from source with cmake (opusic-sys, bundled); the Pages library job
+        # and the /sim runtime checks build it in this shell.
         devShells.ci-template-wasm = templateWasmShell [
+          pkgs.cmake
           pkgs.curl
           pkgs.ffmpeg-headless
           pkgs.nodejs_22
