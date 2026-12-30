@@ -11,11 +11,9 @@
 
 include!("microduck_walking_contact.rs");
 
-#[path = "backlash/bridge.rs"]
 mod backlash;
-#[path = "pollen/live.rs"]
-mod live;
 mod mjlab_learner;
+mod pollen_live;
 
 use std::ffi::{CStr, c_char, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -38,7 +36,7 @@ fn guard(run: impl FnOnce() -> Result<()>) -> i32 {
 pub unsafe extern "C" fn rumoca_pollen_train(
     config: *const c_char,
     stream: *mut c_void,
-    callback: live::Callback,
+    callback: pollen_live::Callback,
 ) -> i32 {
     use clap::Parser;
     guard(|| {
@@ -50,7 +48,9 @@ pub unsafe extern "C" fn rumoca_pollen_train(
             .get_or_init(|| resident_limits::Config::parse_from(["pollen_training"]));
         // SAFETY: the caller keeps this context and stream live for the full call.
         unsafe {
-            CudaDriver::with_external_context(stream, |driver| live::run(driver, options, callback))
+            CudaDriver::with_external_context(stream, |driver| {
+                pollen_live::run(driver, options, callback)
+            })
         }
     })
 }
@@ -64,7 +64,8 @@ pub unsafe extern "C" fn rumoca_pollen_tick(plant: *mut c_void, forward: u32) ->
     guard(|| {
         // SAFETY: Python can invoke this only while the stack frame owning
         // this handle is suspended inside the step callback.
-        let plant = unsafe { plant.cast::<live::Plant<'_>>().as_mut() }.ok_or("missing plant")?;
+        let plant =
+            unsafe { plant.cast::<pollen_live::Plant<'_>>().as_mut() }.ok_or("missing plant")?;
         plant.tick(forward)
     })
 }

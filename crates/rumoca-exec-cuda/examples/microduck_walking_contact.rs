@@ -19,7 +19,6 @@ mod microduck_walking_contact {
     pub(super) mod training;
     pub(super) mod verify;
 }
-#[path = "backlash/packed.rs"]
 mod packed;
 #[allow(unsafe_code)]
 mod pollen;
