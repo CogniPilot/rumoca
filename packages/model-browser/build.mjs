@@ -10,16 +10,20 @@ import { visualFiles, checkVisuals, modelPackages, modelMetadata, drivingMetadat
 
 const here = fileURLToPath(new URL('.', import.meta.url));
 const repo = resolve(here, '../..');
-// node build.mjs [out] [--catalog-only] [--main-ref <ref>]: --main-ref names
-// the commit the reference lists as `main` (default HEAD).
+// node build.mjs [out] [--catalog-only] [--main-ref <ref>] [--codegen <file>]:
+// --main-ref names the commit the reference lists as `main` (default HEAD),
+// --codegen the built rumoca-lab-codegen program (default: the one on PATH).
 const [outArg, ...flags] = process.argv.slice(2);
 const out = resolve(outArg || join(repo, 'target/model-browser'));
 const training = flags.includes('--training');
 const catalogOnly = training || flags.includes('--catalog-only');
-if (training) runCodegen(['--training-catalog']);
+const codegenAt = flags.indexOf('--codegen');
+const codegen = codegenAt < 0 ? undefined : flags[codegenAt + 1];
+if (codegenAt >= 0 && (!codegen || codegen.startsWith('--'))) throw Error('--codegen needs a program file');
+if (training) runCodegen(['--training-catalog'], undefined, codegen);
 else {
-  generateViews();
-  generateViews(undefined, {meshesOnly:true});
+  generateViews(undefined, {codegen});
+  generateViews(undefined, {meshesOnly:true, codegen});
 }
 const {discoverable} = await import('../lab/viewer/gui-launcher.mjs');
 const catalog = join(here,'../lab/viewer/generated/training-tasks.json');

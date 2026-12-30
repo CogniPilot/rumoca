@@ -58,7 +58,7 @@ function file(value,name){
 // Server configuration owns the binaries and optional recording archive.
 // A UI selection supplies only the task ID. The visual export can be stored
 // separately from the headless A3 deployment.
-export function carryTask(config,output,views){
+export function carryTask(config,output,views,programs={}){
   const {kind,id,robot}=config;
   identity(id,robot);
   if(kind!=='carry')throw Error('Invalid carry adapter');
@@ -67,7 +67,7 @@ export function carryTask(config,output,views){
   for(const name of ['motion.f32','labels.f32','valid.u8','goal.f32','task.cubin'])file(join(task,name),name);
   if(existsSync(join(task,'agibot.sha256'))!==(robot==='agibot'))throw Error('Carry task and robot disagree');
   const options={
-    id,robot,task,repo,metadata,views:path(views,'viewer directory'),output:path(config.root??join(output,id),'output'),
+    id,robot,task,repo,metadata,programs,views:path(views,'viewer directory'),output:path(config.root??join(output,id),'output'),
     physics:file(config.physics,'physics'),fit:file(config.fit,'fit'),targets:file(config.targets,'targets'),
     cublas:file(config.cublas,'cublas'),reserveMiB:config.reserveMiB,
   };
@@ -104,9 +104,9 @@ function includeArchive(carry){
   }
 }
 
-function carryFiles({views}){
+function carryFiles({views,programs}){
   const generated=['gui-actions.mjs','agibot-visor.mjs','carry/replay-audio.mjs'];
-  if(!generated.every(name=>existsSync(join(views,name))))runCodegen(['--training-only','--output',views]);
+  if(!generated.every(name=>existsSync(join(views,name))))runCodegen(['--training-only','--output',views],undefined,programs?.codegen);
   const files=new Map([
     ['/training/servo.wav',join(viewer,'assets/audio/agibot-servo-loop.wav')],
   ]);

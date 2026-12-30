@@ -199,6 +199,10 @@ enum Action {
         root: PathBuf,
         #[arg(long)]
         site: Option<PathBuf>,
+        /// wasm-bindgen output directory of the browser's district builder.
+        /// A site with a district model needs it.
+        #[arg(long, requires = "site")]
+        runtime: Option<PathBuf>,
     },
     /// Generate one optical building GLB from a recipe object and its pinned model.
     Tile {
@@ -390,8 +394,17 @@ fn main() -> Result<()> {
             destination,
             id,
         } => preview::export(&out, &id, &destination, region.as_deref()),
-        Action::Lab { assets, root, site } => {
-            preview::lab::install(&assets, &root, site.as_deref())
+        Action::Lab {
+            assets,
+            root,
+            site,
+            runtime,
+        } => {
+            let site = site.as_deref().map(|root| preview::lab::Site {
+                root,
+                runtime: runtime.as_deref(),
+            });
+            preview::lab::install(&assets, &root, site.as_ref())
         }
         Action::Tile {
             out,

@@ -124,12 +124,12 @@ export class Session {
   async launch(dir,n,probe,preview=false) {
     const {physics,task,targets,fit,cublas,repo}=this.options;
     const log=dir+'.log';
-    const xtask=process.env.RUMOCA_LAB_XTASK;
+    const {xtask,carryTrainer}=this.options.programs??{};
     const args=['verify','cuda-carry-train',dir,'--physics',physics,'--task',task,
       '--targets',targets,'--fit',fit,'--cublas',cublas,'--worlds',String(n),
       '--updates',String(preview?1:this.updates),'--preview-worlds',String(preview||this.record?n:0)];
     if(!xtask)args.unshift('xtask');
-    if(process.env.RUMOCA_CARRY_TRAINER)args.push('--trainer',process.env.RUMOCA_CARRY_TRAINER);
+    if(carryTrainer)args.push('--trainer',carryTrainer);
     if(!preview)args.push('--study-schedule');
     if(this.options.robot==='agibot')args.push('--agibot');
     if(probe)args.push('--probe-updates',String(probeUpdates));

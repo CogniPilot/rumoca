@@ -12,15 +12,16 @@ const anchors=[128,512,1024,1536,2048,2560,3072,4096,4608,5120,5376,5632,6144,71
 export const probeUpdates=7;
 
 export function carrySizing(options,selected,updates,probe){
-  const {repo,output,task,robot,physics,fit,targets,cublas,reserveMiB}=options;
+  const {repo,output,task,robot,physics,fit,targets,cublas,reserveMiB,programs={}}=options;
+  const {xtask,carryTrainer,scheduler}=programs;
   const target=resolve(repo,process.env.CARGO_TARGET_DIR??'target');
-  const trainer=process.env.RUMOCA_CARRY_TRAINER??join(target,'msl-fast/examples/g1_adjoint');
+  const trainer=carryTrainer??join(target,'msl-fast/examples/g1_adjoint');
   const files=[trainer,physics,fit,targets,cublas,...['task.cubin','motion.f32','labels.f32','valid.u8','goal.f32']
     .map(name=>join(task,name))];
-  if(process.env.RUMOCA_LAB_XTASK)files.push(process.env.RUMOCA_LAB_XTASK);
+  if(xtask)files.push(xtask);
   if(selected)files.push(selected.path);
   return new Sizing({
-    counts,anchors,horizon,probe,folder:join(output,'profiles'),files,reserveMiB,
-    signature:existsSync(trainer)&&process.env.RUMOCA_LAB_XTASK?{robot,updates,probeUpdates,launch:'study-schedule',policy:!!selected}:null,
+    counts,anchors,horizon,probe,folder:join(output,'profiles'),files,reserveMiB,scheduler,
+    signature:existsSync(trainer)&&xtask?{robot,updates,probeUpdates,launch:'study-schedule',policy:!!selected}:null,
   });
 }

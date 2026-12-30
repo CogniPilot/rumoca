@@ -144,15 +144,16 @@ wasm-bindgen CLI 0.2.130 and Node 24 for verification.
 
 ```sh
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target}"
-export RUMOCA_TERRAIN_RUNTIME="$CARGO_TARGET_DIR/district-runtime"
+runtime="$CARGO_TARGET_DIR/district-runtime"
 cargo build --locked --release --target wasm32-unknown-unknown --lib \
   --manifest-path crates/rumoca-terrain/Cargo.toml
 wasm-bindgen --target web --no-typescript --out-name city_builder \
-  --out-dir "$RUMOCA_TERRAIN_RUNTIME" \
+  --out-dir "$runtime" \
   "$CARGO_TARGET_DIR/wasm32-unknown-unknown/release/rumoca_terrain.wasm"
 node crates/rumoca-terrain/tests/district-parity.mjs \
-  "$river/tapawingo" "$RUMOCA_TERRAIN_RUNTIME" --measure
-cargo terrain lab --assets "$river" --root "$lab_root" --site "$web_root"
+  "$river/tapawingo" "$runtime" --measure
+cargo terrain lab --assets "$river" --root "$lab_root" --site "$web_root" \
+  --runtime "$runtime"
 node crates/rumoca-terrain/tests/survey-parity.mjs "$lab_root" "$web_root"
 node crates/rumoca-terrain/tests/street-parity.mjs \
   "$river/tapawingo/streets.glb" "$river/tapawingo/street-tiles.json"

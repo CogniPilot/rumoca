@@ -9,21 +9,22 @@ import {fileURLToPath} from 'node:url';
 const root = fileURLToPath(new URL('../../', import.meta.url));
 
 // Run the same Modelica compiler as the native build. In CI the Rust tool is
-// built once and passed to the Node-only site steps.
-export function generateViews(directory, {packAssets = false, meshesOnly = false} = {}) {
+// built once and found on PATH by the Node-only site steps. A caller that built
+// it itself names the program.
+export function generateViews(directory, {packAssets = false, meshesOnly = false, codegen} = {}) {
   const args = [];
   if (directory) args.push('--output', resolve(directory));
   if (packAssets) args.push('--pack-assets');
   if (meshesOnly) args.push('--meshes-only');
-  runCodegen(args);
+  runCodegen(args, undefined, codegen);
 }
 
-export function runCodegen(args, options = {stdio: 'inherit'}) {
+export function runCodegen(args, options = {stdio: 'inherit'}, codegen) {
   const config = {cwd: root, ...options};
   try {
-    return execFileSync(process.env.RUMOCA_LAB_CODEGEN??'rumoca-lab-codegen', args, config);
+    return execFileSync(codegen??'rumoca-lab-codegen', args, config);
   } catch (error) {
-    if (error.code !== 'ENOENT'||process.env.RUMOCA_LAB_CODEGEN) throw error;
+    if (error.code !== 'ENOENT'||codegen) throw error;
     return execFileSync('cargo', ['run', '--locked', '-p', 'rumoca-lab-codegen', '--', ...args], config);
   }
 }

@@ -13,7 +13,7 @@ const mib=1024**2;
 
 // Only the local host can choose a program. No inference or timing data pass
 // through the browser on the training path.
-export function schedule(input,file=process.env.RUMOCA_LAB??'rumoca-lab'){
+export function schedule(input,file='rumoca-lab'){
   return new Promise((resolve,reject)=>{
     const child=execFile(file,['training-schedule'],{timeout:15000},(error,out,err)=>{
       if(error?.code==='ENOENT')return reject(error);
@@ -89,7 +89,8 @@ export function timing(count,horizon,summary,bytes){
 // Measurements from a single activation may only be reused for the same
 // device, graph, trainer, output mode and timing boundary.
 export class Sizing {
-  constructor({counts,anchors,horizon,probe,folder,signature,files=[],reserveMiB=1024,hardware=gpu,estimate=schedule}){
+  constructor({counts,anchors,horizon,probe,folder,signature,files=[],reserveMiB=1024,hardware=gpu,scheduler,
+    estimate=input=>schedule(input,scheduler)}){
     if(!positive(horizon)||!positive(reserveMiB)||!Array.isArray(counts)||!Array.isArray(anchors)||!anchors.length||
       counts.some((n,i)=>!positive(n)||n<=(counts[i-1]??0))||
       anchors.some((n,i)=>!counts.includes(n)||n<=(anchors[i-1]??0)))throw Error('Invalid sizing domain');

@@ -93,15 +93,19 @@ fn build(root: &Path, args: &[&str]) -> Result<()> {
     run_status(cargo)
 }
 
-fn programs(root: &Path, command: &mut Command, tasks: &[Activation]) -> Result<()> {
+/// Build the programs the training server starts and name each one to it as a
+/// path argument. Returns the task discovery program, which the model browser
+/// needs too.
+fn programs(root: &Path, command: &mut Command, tasks: &[Activation]) -> Result<PathBuf> {
     let target = cargo_target_dir(root);
     let debug = target.join("debug");
     let examples = target.join("msl-fast/examples");
     eprintln!("Compiling Modelica task discovery and the Lab scheduler");
     build(root, &["-p", "rumoca-lab-codegen"])?;
-    command.env("RUMOCA_LAB_CODEGEN", binary(&debug, "rumoca-lab-codegen"));
+    let codegen = binary(&debug, "rumoca-lab-codegen");
+    command.arg("--codegen").arg(&codegen);
     if tasks.is_empty() {
-        return Ok(());
+        return Ok(codegen);
     }
     build(
         root,
@@ -115,14 +119,10 @@ fn programs(root: &Path, command: &mut Command, tasks: &[Activation]) -> Result<
             "rumoca-lab",
         ],
     )?;
-    command.env("RUMOCA_LAB", binary(&debug, "rumoca-lab"));
-    for (kind, name, key) in [
-        ("carry", "g1_adjoint", "RUMOCA_CARRY_TRAINER"),
-        (
-            "microduck-bam",
-            "microduck_first_order",
-            "RUMOCA_WALK_TRAINER",
-        ),
+    command.arg("--scheduler").arg(binary(&debug, "rumoca-lab"));
+    for (kind, name, flag) in [
+        ("carry", "g1_adjoint", "--carry-trainer"),
+        ("microduck-bam", "microduck_first_order", "--walk-trainer"),
     ] {
         if tasks
             .iter()
@@ -140,11 +140,11 @@ fn programs(root: &Path, command: &mut Command, tasks: &[Activation]) -> Result<
                     name,
                 ],
             )?;
-            command.env(key, binary(&examples, name));
+            command.arg(flag).arg(binary(&examples, name));
         }
     }
-    command.env("RUMOCA_LAB_XTASK", env::current_exe()?);
-    Ok(())
+    command.arg("--xtask").arg(env::current_exe()?);
+    Ok(codegen)
 }
 
 fn activations(path: Option<&Path>) -> Result<Vec<Activation>> {
@@ -173,7 +173,7 @@ pub(crate) fn run(args: Args, root: &Path) -> Result<()> {
     } else {
         output.join("site")
     };
-    programs(root, &mut server, &tasks)?;
+    let codegen = programs(root, &mut server, &tasks)?;
     if local_catalog {
         eprintln!("Collecting training entities from the Modelica library");
         let mut browser = Command::new("node");
@@ -182,10 +182,8 @@ pub(crate) fn run(args: Args, root: &Path) -> Result<()> {
             .arg("packages/model-browser/build.mjs")
             .arg(site.join("library"))
             .arg("--training")
-            .env(
-                "RUMOCA_LAB_CODEGEN",
-                binary(&cargo_target_dir(root).join("debug"), "rumoca-lab-codegen"),
-            );
+            .arg("--codegen")
+            .arg(&codegen);
         run_status(browser)?;
     }
     for task in &mut tasks {

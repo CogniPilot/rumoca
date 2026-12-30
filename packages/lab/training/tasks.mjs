@@ -71,7 +71,7 @@ function batches(config,capacity,ppo=false){
   return {counts,probes};
 }
 
-function bam(config){
+function bam(config,programs){
   const initial=realpathSync(config.initial);
   const {worlds:capacity,seed,q0}=json(initial);
   const worlds=config.worlds??capacity;
@@ -81,7 +81,7 @@ function bam(config){
   const policy=ppo?realpathSync(config.policy):null;
   const args=ppo?['ppo','--policy',policy,'--seed','{seed}']:['train','--device','cuda'];
   return nativeTask({
-    ...duck,program:process.env.RUMOCA_WALK_TRAINER,lengths:[100,300,600],validationUpdates:50,
+    ...duck,program:programs.walkTrainer,lengths:[100,300,600],validationUpdates:50,
     ...config,...batches(config,capacity),worlds,seed:ppo?(config.seed??42):seed,q0,
     profileFiles:[initial,join(config.bundle,'walk.cubin'),policy??join(config.bundle,'walk.so')],
     args:[...args,'--bundle',realpathSync(config.bundle),'--initial',initial,
@@ -121,10 +121,10 @@ function pollen(config){
   };
 }
 
-export function taskFrom(config){
+export function taskFrom(config,programs={}){
   const factory=new Map([['native',nativeTask],['microduck-bam',bam],['microduck-ppo',bam],['pollen-ppo',pollen]]).get(config.kind);
   if(!factory)throw Error('Unknown training adapter');
-  const t=factory(config);
+  const t=factory(config,programs);
   if(!named(t.id)||!/^[a-z][a-z0-9-]{0,63}$/.test(t.id)||![t.model,t.title,t.world,t.method,t.engine,t.description].every(named)||
     !Array.isArray(t.lengths)||!t.lengths.length||!t.lengths.every(positive)||
     !positive(t.worlds)||!positive(t.steps)||!Number.isInteger(t.seed)||!(t.dt>0)||!Number.isFinite(t.dt)||

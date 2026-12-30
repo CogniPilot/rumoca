@@ -11,17 +11,18 @@ import {taskFrom} from './tasks.mjs';
 
 // Probes never mutate the selected policy, the last recording or its replay cursor.
 export class Deployment {
-  constructor(config,output){
+  constructor(config,output,programs={}){
     this.config=config;
     this.output=output;
-    this.current=new Session(taskFrom(config),output);
+    this.programs=programs;
+    this.current=new Session(taskFrom(config,programs),output);
     const {task}=this.current;
     this.policies=policies(task,output);
     this.counts=task.counts;
     const anchors=task.probes??this.counts;
     const {id,model,kind,method,engine,args,recordArgs,seed,steps,dt,probeUpdates,profileId}=task;
     this.planner=new Sizing({
-      counts:this.counts,anchors,horizon:steps,reserveMiB:config.reserveMiB,
+      counts:this.counts,anchors,horizon:steps,reserveMiB:config.reserveMiB,scheduler:programs.scheduler,
       probe:(...options)=>this.measure(...options),
       folder:join(output,id,'profiles'),files:task.profileFiles,
       signature:kind==='native'&&!profileId?null:{id,model,kind,method,engine,args,recordArgs,seed,steps,dt,probeUpdates,profileId},
@@ -46,7 +47,7 @@ export class Deployment {
   }
   fresh(worlds,output=this.output){
     if(!this.counts.includes(worlds))throw Error('Unsupported world count');
-    return new Session(taskFrom({...this.config,worlds,sample:null}),output);
+    return new Session(taskFrom({...this.config,worlds,sample:null},this.programs),output);
   }
   async launch(updates,watch,worlds,automatic=false,id=null){
     if(id&&(!this.policies||!watch))throw Error('Choose a live run to load a checkpoint.');
