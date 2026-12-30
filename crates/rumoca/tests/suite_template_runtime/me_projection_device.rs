@@ -9,6 +9,12 @@
 
 use std::sync::Arc;
 
+/// The definitions that compile a device unit as host C++: the CUDA
+/// function qualifiers it prints, `__device__`, `__host__` and
+/// `__noinline__`, are defined away.
+pub(crate) const DEVICE_AS_HOST_CXX: [&str; 3] =
+    ["-D__device__=", "-D__host__=", "-D__noinline__="];
+
 /// The device unit: the instance, the lane's parameter bindings as the
 /// kernel's `binding_updates` runs them over the model's
 /// `SolveBindingExecution` (no discrete equation settles with them: a lane
