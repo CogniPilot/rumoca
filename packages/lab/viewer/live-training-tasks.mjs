@@ -1,4 +1,4 @@
-import {gullTask,mantaTask,sharkTask,whaleTask} from './wildlife-training-tasks.mjs';
+import {gullTask,mantaTask,sharkTask,swimmerTasks} from './wildlife-training-tasks.mjs';
 import {basinTask,droneTask,droneAcroTask,motorboatTask,submarineTask,whalerTask} from './vehicle-training-tasks.mjs';
 import {sailTrainingTasks} from './sail-training-tasks.mjs';
 import {diverTask} from './diver-training.mjs';
@@ -11,7 +11,7 @@ import {trainingPolicyShape,decodePolicy,appliedPolicy,storePolicy,checkpointTas
 export {trainingPolicyShape,validateTrainingCheckpoint,validateWeights} from './policy-checkpoints.mjs';
 
 const tasksById=new Map();
-for(const task of [sharkTask,gullTask,mantaTask,whaleTask,...sailTrainingTasks,submarineTask,droneTask,droneAcroTask,
+for(const task of [sharkTask,gullTask,mantaTask,...swimmerTasks,...sailTrainingTasks,submarineTask,droneTask,droneAcroTask,
   motorboatTask,whalerTask,basinTask,microduckTask,f16Task,diverTask]){
   if(tasksById.has(task.id))throw Error('Duplicate training model '+task.id);
   if(!task.id||!task.plant||trainingPolicyShape(task).length!==2||

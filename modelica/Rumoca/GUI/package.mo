@@ -196,6 +196,8 @@ package GUI "Shared host actions for simulation viewers"
     parameter String confirmedBy="" "Positive readout when a requested mode has engaged";
     parameter String displayUnit="1" "deg for angular input in radians";
     parameter Real gain=1 "Axis magnitude, ramp rate or trim increment";
+    parameter Boolean shiftBoost=true "Apply the standard Shift multiplier to digital travel";
+    parameter Real keyGain(min=0,max=1)=1 "Digital travel as a fraction of full stick. Shift accelerates reduced travel";
     parameter Real limit=1 "Upper magnitude for cumulative controls";
     parameter Real neutral=0 "Rest or initial value in display units";
     parameter Boolean optional=false "Hide when this scenario omits the command input";
@@ -206,7 +208,17 @@ package GUI "Shared host actions for simulation viewers"
   record Selector "Detented command, stepped by keyboard and selectable by name"
     extends Control(final gesture="select");
     parameter String options[:] "One label for each zero-based input value";
+    parameter Boolean showInTelemetry=false "Include this selector and its current option in detailed telemetry";
   end Selector;
+
+  record Transmitter "Mode-specific two-stick layout, in left X/Y then right X/Y order"
+    parameter String selector "Control that selects this layout";
+    parameter Integer detent "Zero-based selector position";
+    parameter String axes[4] "Command ids, one per axis";
+    parameter String positive[4] "Keyboard shortcuts for positive commands";
+    parameter String negative[4] "Keyboard shortcuts for negative commands";
+    parameter String labels[2] "Left and right stick legends";
+  end Transmitter;
 
   record Readout "A scalar on a committed frame"
     parameter String bank="" "Group this value with the named controls instead of showing it in the status line";
@@ -584,6 +596,9 @@ package GUI "Shared host actions for simulation viewers"
 
   record SessionLayout "Logical pixels at the host text scale"
     parameter Integer headingWidth(min=240)=404;
+    parameter Integer headingTitleSize(min=12)=20;
+    parameter Integer headingTextSize(min=12)=14;
+    parameter Integer headingGap(min=0)=6;
     parameter Integer dockWidth(min=240)=476;
     parameter Integer margin(min=0)=16;
     parameter Integer dockHeight(min=32)=52;
@@ -617,6 +632,7 @@ package GUI "Shared host actions for simulation viewers"
     parameter String onLabel="On", offLabel="Off", unavailable="—";
     parameter String sessionTabs="Simulation", teamChannel="COM2", localSpeaker="(you)";
     parameter String coordinates[3]={"East","North","Up"};
+    parameter String locationSeparator=" · " "Between the world and start point in detailed telemetry";
     parameter String unitLabel="m", heading="HDG", neutral="Inputs neutral";
     parameter String directions[8]={"N","NE","E","SE","S","SW","W","NW"};
     parameter String cameras[3]={"Orbit","On board","Overview"};
@@ -628,11 +644,14 @@ package GUI "Shared host actions for simulation viewers"
     parameter String restartHint="Switching restarts at {launch}.";
     parameter String controller="Controller";
     parameter String padName="Xbox";
-    parameter String padCodes[18]={"PadLeftUp","PadLeftDown","PadLeftLeft","PadLeftRight","PadRightUp","PadRightDown","PadRightLeft","PadRightRight","PadA","PadB","PadX","PadY","PadLeftStick","PadRightStick","PadUp","PadDown","PadLB","PadRB"};
-    parameter String padLabels[18]={"LS ↑","LS ↓","LS ←","LS →","RS ↑","RS ↓","RS ←","RS →","A","B","X","Y","Press LS","Press RS","D-pad ↑","D-pad ↓","LB","RB"};
+    parameter String padCodes[19]={"PadLeftUp","PadLeftDown","PadLeftLeft","PadLeftRight","PadRightUp","PadRightDown","PadRightLeft","PadRightRight","PadA","PadB","PadX","PadY","PadLeftStick","PadRightStick","PadUp","PadDown","PadLB","PadRB","PadStart"};
+    parameter String padLabels[19]={"LS ↑","LS ↓","LS ←","LS →","RS ↑","RS ↓","RS ←","RS →","A","B","X","Y","Press LS","Press RS","D-pad ↑","D-pad ↓","LB","RB","Start"};
     parameter String controllerHint="Xbox · LT / RT to look left or right · Both to look up · D-pad ← / → to switch views";
     parameter String buttons[14]={"PadA","PadB","PadX","PadY","PadLB","PadRB","menu","pause",
         "PadLeftStick","PadRightStick","PadUp","PadDown","previousCamera","cycleCamera"};
+    parameter String overrides[14]={"","","","","","","","PadStart","","","","","",""}
+      "Connected vehicle inputs with priority over the default session buttons";
+    parameter String vertical[2]={"PadUp","PadDown"} "D-pad detents that take priority over changing view";
   end SessionLegend;
 
   record CameraControls "Orbit toolbar and observer translation in the local camera axes"
@@ -718,13 +737,15 @@ package GUI "Shared host actions for simulation viewers"
     parameter Widget keyboard(id="keyboard", label="Keyboard shortcuts", role="group", section="controls", row=1);
     parameter Widget sticks(id="sticks", revealHeader=true, label="Show control inputs", role="toggle", section="controls", row=2, requiresService="commands", initialValue="false");
 
-    parameter Widget timeline(id="timeline", dismissDrawer=true, label="Performance timeline", role="toggle", section="instruments", row=6, shortcut="Timing", initialValue="false", notify="timeline");
+    parameter Widget timeline(id="timeline", dismissDrawer=true, label="Performance timeline", role="toggle", section="instruments", row=8, shortcut="Timing", initialValue="false", notify="timeline");
     parameter Widget compass(id="compass", label="Compass", role="toggle", section="instruments", row=2, shortcut="Compass", requiresService="pose", initialValue="false");
     parameter Widget map(id="map", dismissDrawer=true, label="Map and spawn points", role="toggle", section="instruments", row=3, shortcut="Map", requiresService="map", initialValue="false");
     parameter Widget telemetry(id="telemetry", revealHeader=true, rememberToggle=true, initialValue="false", label="Detailed telemetry", role="toggle", section="instruments", row=4, requiresService="pose");
-    parameter Widget stats(id="stats", revealHeader=true, rememberToggle=true, initialValue="false", label="Show FPS and real-time rate", role="toggle", section="instruments", row=5);
-    parameter Widget shortcuts(id="shortcuts", label="Toolbar shortcuts", role="group", section="instruments", row=7);
-    parameter Widget defaults(id="defaults", label="Restore defaults", role="button", section="instruments", row=8);
+    parameter Widget telemetryPosition(id="telemetryPosition", rememberToggle=true, initialValue="true", label="Position in telemetry", role="toggle", section="instruments", row=5, requiresService="pose");
+    parameter Widget telemetryMotors(id="telemetryMotors", rememberToggle=true, initialValue="false", label="Motor speeds in telemetry", role="toggle", section="instruments", row=6, requiresService="tachometers");
+    parameter Widget stats(id="stats", rememberToggle=true, initialValue="false", label="Show FPS", role="toggle", section="instruments", row=7);
+    parameter Widget shortcuts(id="shortcuts", label="Toolbar shortcuts", role="group", section="instruments", row=9);
+    parameter Widget defaults(id="defaults", label="Restore defaults", role="button", section="instruments", row=10);
     parameter Widget freeze(id="freeze", label="Freeze", activeLabel="Resume", role="toggle", section="timeline", row=1);
     parameter Widget clear(id="clear", label="Clear", role="button", section="timeline", row=2);
 
@@ -753,6 +774,10 @@ package GUI "Shared host actions for simulation viewers"
     parameter InspectionToggle currentFlow(id="currentFlow", label="Water velocity", row=14, requiresService="currentFlow", initialValue="false");
     parameter Widget inspectPart(id="inspectPart", label="Inspect part", role="selector", section="diagnostics", row=15,
       requiresService="inspection", choiceSource="inspection", initialValue="overview");
+    parameter InspectionToggle collisionShapes(id="collisionShapes", label="Body shapes & contacts",
+      row=16, requiresService="collisionShapes", initialValue="true");
+    parameter Widget worldCollisionShapes(id="worldCollisionShapes", label="World collision shapes",
+      role="toggle", section="diagnostics", row=17, requiresService="collisionShapes", initialValue="false");
     parameter Widget renderer(id="renderer", label="Renderer", role="selector", section="graphics", row=1, key="F6", choiceSource="renderers");
     parameter Widget fidelity(id="fidelity", label="Physics fidelity", role="selector", section="graphics", row=3, requiresService="fidelity", choiceSource="fidelities", initialValue="full");
     parameter Widget deployment(id="deployment", role="output", section="graphics", row=6, requiresService="deployment",
@@ -765,7 +790,7 @@ package GUI "Shared host actions for simulation viewers"
       label="Last measured scene · {fps} FPS · 95th percentile {p95} ms · {pace}× real time", activeLabel="Target met · {target} FPS");
     parameter Widget remeasure(id="remeasure", role="link", section="graphics", row=10, requiresService="calibration",
       label="Configure hardware", href="../library/?sim=1&hardware=1");
-    parameter Widget graphicsStats(id="graphicsStats", mirrors="stats", label="Show FPS and real-time rate", role="toggle", section="graphics", row=5);
+    parameter Widget graphicsStats(id="graphicsStats", mirrors="stats", label="Show FPS", role="toggle", section="graphics", row=5);
     parameter Widget quality(id="quality", label="Graphics quality", role="selector", section="graphics", row=2, initialValue="balanced", launchPreference=true);
     parameter Widget speed(id="speed", label="Simulation speed", role="selector", section="graphics", row=4, initialValue="1", requiresService="session");
     parameter Widget sky(id="sky", label="Time of day", role="selector", section="environment", row=1, initialValue="day");
@@ -773,6 +798,13 @@ package GUI "Shared host actions for simulation viewers"
     parameter Widget windFrom(id="windFrom", label="Wind from", role="selector", section="environment", row=3, initialValue="site", requiresService="weather");
     parameter Widget waves(id="waves", label="Sea state", role="selector", section="environment", row=4, initialValue="0.45", requiresService="waves");
     parameter Widget conditions(id="conditions", label="Conditions", role="selector", section="environment", row=5, initialValue="site", requiresService="weather");
+    parameter Widget season(id="season", label="Season", role="selector", section="environment", row=6,
+      initialValue="auto", requiresService="weather", launchPreference=true);
+    parameter Choice seasonAuto(owner="season",value="auto",label="Auto (date and latitude)");
+    parameter Choice seasonSpring(owner="season",value="spring",label="Spring");
+    parameter Choice seasonSummer(owner="season",value="summer",label="Summer");
+    parameter Choice seasonAutumn(owner="season",value="autumn",label="Autumn");
+    parameter Choice seasonWinter(owner="season",value="winter",label="Winter");
     parameter Choice siteWeather(owner="conditions",value="site",label="World or forecast");
     parameter WeatherProfile blueSky(value="clear",label="Clear sky",visibility=40000.0);
     parameter WeatherProfile scattered(value="scattered",label="Scattered clouds",low=0.35,high=0.12);
@@ -780,7 +812,7 @@ package GUI "Shared host actions for simulation viewers"
     parameter WeatherProfile rainstorm(value="storm",label="Rainstorm",rain=18.0,low=1.0,middle=0.85,high=0.7,visibility=5000.0);
     parameter WeatherProfile fogBank(value="fog",label="Fog",low=0.55,visibility=350.0);
     parameter WeatherProfile snowfall(value="snow",label="Snow",snow=2.2,low=0.74,middle=0.8,high=0.3,visibility=2500.0);
-    parameter Widget forecast(id="forecast", label="Forecast and clock", role="group", section="environment", row=6, requiresService="forecast");
+    parameter Widget forecast(id="forecast", label="Forecast and clock", role="group", section="environment", row=7, requiresService="forecast");
     parameter ForecastForm weatherForm;
     parameter ReflectionLabels reflectionLabels;
     parameter Widget sound(id="sound", rememberToggle=true, label="Sound effects", role="toggle", section="audio", row=1, shortcut="Sound", initialValue="true", requiresService="effects");

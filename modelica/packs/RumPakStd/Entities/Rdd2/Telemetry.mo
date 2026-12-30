@@ -8,9 +8,10 @@ model Telemetry "Estimated flight battery voltage and base-station received sign
   input Real rotorFraction[4] "Rotor speeds relative to rated maximum";
   output Real stateOfCharge(unit="1", min=0, max=1) "Remaining fraction of the flight battery";
   output Real batteryVoltage(unit="V");
+  output Real current(unit="A");
 protected
   Real charge(start=1, fixed=true);
-  Real current(unit="A"), discharge(unit="1/s");
+  Real discharge(unit="1/s");
 equation
   current = Battery.currentDraw(rotorFraction, avionicsCurrent, maxMotorCurrent);
   discharge = current / (3600*packCapacityAh);

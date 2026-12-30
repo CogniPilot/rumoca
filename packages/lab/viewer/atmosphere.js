@@ -281,7 +281,7 @@ function atmosphere(scene,{oceanSurface,sun,hasHullWake,waterCaptureLayer,object
  function displayedHeight(data,k,blend){
    return Math.round(blendedHeight(data,k,blend));
  }
- // Read the same packed endpoints as spectralElevations, including the
+ // Read the same packed endpoints as the ocean grid, including the
  // intermediate endpoint saved when a new packet interrupts a blend.
  let wakeGrid;
  function readWakeGrid(){
@@ -457,39 +457,33 @@ function atmosphere(scene,{oceanSurface,sun,hasHullWake,waterCaptureLayer,object
    }
    firstTile=false;tile.needsUpdate=true;U.tide.value=f.tide;U.wind.value=f.wind;
  }
- // Bilinear, periodic sampling at the texel centres used by backgroundHeightAt.
+ // Read the same four packed texels as the renderer's linear sampler.
+ function sampleGrid(data,n,{column,row},blend,tile=0){
+   const x=Math.floor(column),y=Math.floor(row);
+   const read=(i,j)=>blendedHeight(data,4*((j%n)*n+(i%n)),blend);
+   return probe.PackedSample(read(x,y),read(x+1,y),read(x,y+1),read(x+1,y+1),column,row,tile);
+ }
  function sampleSurface(east,north,optical=false){
-   function sample(data,n,x,y,blend){
-     const ix=Math.floor(x),iy=Math.floor(y),fx=x-ix,fy=y-iy;
-     let value=0;
-     for(let j=0;j<2;j++)for(let i=0;i<2;i++){
-       const k=4*(((iy+j)&(n-1))*n+((ix+i)&(n-1)));
-       value+=(i?fx:1-fx)*(j?fy:1-fy)*blendedHeight(data,k,blend);
-     }
-     return value;
-   }
-   const period=U.spectrumPeriod.value;
-   let spectral=firstTile?0:probe.Decode(sample(pixels,32,east/2,north/2,U.blend.value),1);
-   let bow=0;
+   const period=U.spectrumPeriod.value,boat=U.boat.value;
+   const tile=firstTile?0:sampleGrid(pixels,32,probe.PeriodicCell(east,north,64,32),U.blend.value,1);
+   let spectral=tile,bow=0;
    if(period>0){
-     const drift=U.spectrumDrift.value;
-     const x=64*(east-drift.x)/period,y=64*(north-drift.y)/period,blend=U.spectrumBlend.value;
-     const data=U.wakeAvailable.value?incidentBytes:spectrumBytes;
-     let packed=U.hullSpectrumOnly.value?32768:sample(data,64,x,y,blend);
-     if(optical&&U.wakeAvailable.value){
-       const boat=U.boat.value,r=Math.hypot(east-boat.x,north-boat.y);
-       const weight=probe.WakeWindow(r,period);
-       if(weight>0)packed+=(sample(spectrumBytes,64,x,y,blend)-packed)*weight;
-       if(U.bowAvailable.value&&r<bowLength/2){
-         const {along,across}=probe.LocalAxes(east,north,boat.x,boat.y,boat.z);
-         bow=probe.Decode(sample(bowBytes,32,32*along/bowLength,32*across/bowLength,blend),0);
-       }
+     const drift=U.spectrumDrift.value,blend=U.spectrumBlend.value;
+     const wake=U.wakeAvailable.value,hullOnly=U.hullSpectrumOnly.value;
+     const cell=probe.PeriodicCell(east-drift.x,north-drift.y,period,64);
+     const weight=optical&&wake?probe.WakeWindow(Math.hypot(east-boat.x,north-boat.y),period):0;
+     const full=!wake||weight>0?sampleGrid(spectrumBytes,64,cell,blend):0;
+     const incident=wake&&!hullOnly?sampleGrid(incidentBytes,64,cell,blend):0;
+     const levels=probe.GridElevations(tile,full,incident,wake,hullOnly,weight);
+     spectral=optical?levels.total:levels.ambient;
+     if(optical&&U.bowAvailable.value){
+       const patch=probe.VesselPatch(east,north,boat.x,boat.y,boat.z,bowLength,U.bowAvailable.value);
+       if(patch.inside)bow=sampleGrid(bowBytes,32,patch,blend);
      }
-     spectral+=probe.Decode(packed,0);
    }
-   const h=probe.SurfaceLevel(U.tide.value,probe.HarborGain(east,north),
-     U.swell.value.x,swellPhase(east,north),spectral);
-   return optical?h+bow+swimmerWater.elevation(east,north):h;
+   const swell=U.swell.value,center=U.swellCenter.value;
+   const h=probe.HarborWave(east,north,U.tide.value,spectral,swell.x,swell.y,center.x,center.y,swell.z,swell.w,bow);
+   return optical?h+swimmerWater.elevation(east,north):h;
  }
  function swellPhase(east,north){
    const swell=U.swell.value,center=U.swellCenter.value;
@@ -762,7 +756,7 @@ function harborClouds(T,scene,materials){
   const map=new T.CanvasTexture(canvas),material=new T.SpriteMaterial({map,transparent:true,opacity:.65,depthWrite:false,fog:false});
   // Forward scattering brightens the sunward face. Both the sprites and
   // in-cloud fog use the same sky exposure as the ocean and skydome.
-  const light={value:new T.Vector3(0,0,1)};
+  const light=new T.Vector3(0,0,1);
   material.onBeforeCompile=shader=>materials.bindHarborClouds(shader,light);
   const banks=[[17,-10,11,17,10,5],[-43,24,28,24,15,8],[58,38,39,26,17,10]];
   for(const [x,y,z,w,d,h] of banks)for(let j=0;j<13;j++){
@@ -779,7 +773,7 @@ function harborClouds(T,scene,materials){
     const elevation=sky.sunDir.value.z;
     const day=T.MathUtils.smoothstep(elevation,-.12,.18);
     const dusk=1-T.MathUtils.smoothstep(Math.abs(elevation),.03,.48);
-    light.value.copy(elevation>0?sky.sunDir.value:sky.moonDir.value);
+    light.copy(elevation>0?sky.sunDir.value:sky.moonDir.value);
     nightColor.setRGB(.008,.015,.031).multiplyScalar(.65+.35*Math.max(0,sky.moonDir.value.z));
     twilight.setRGB(.87,.49,.28);
     dayColor.setRGB(.83,.89,.92).lerp(twilight,dusk);

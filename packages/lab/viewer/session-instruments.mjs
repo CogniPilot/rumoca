@@ -9,10 +9,19 @@ function output(parent, name, label) {
   const node = document.createElement('output');
   node.setAttribute('aria-label', label);
   node.setAttribute('aria-live','off');
-  node.className = 'session-stats session-' + name;
+  node.className = 'session-readout session-' + name;
   node.hidden = true;
   parent.append(node);
   return node;
+}
+
+export function liveHeading(title, {entity, world, point}, signal) {
+  const preview = title.textContent;
+  const location = document.createElement('span');
+  location.className = 'session-location';
+  location.textContent = [world.name, point.label].join(legend.locationSeparator);
+  title.replaceChildren(entity.name, location);
+  signal.addEventListener('abort', () => { title.textContent = preview; }, {once:true});
 }
 
 function chartGestures(grid,signal,tap,move) {
@@ -345,34 +354,52 @@ function chart(placement, onAction, signal, runtime) {
 }
 
 export function instruments({header, placement, onAction, signal, runtime}) {
-  const map = chart(placement,onAction,signal,runtime);
+  const map = placement.district?.flightMap?.instrument(onAction) ?? chart(placement,onAction,signal,runtime);
   const rows = {map:map.panel};
   for (const id of ['compass','telemetry','stats','sticks']) rows[id] = output(header,id,widgets[id].label);
-  const meter = frameMeter(rows.stats,signal);
+  const meter = frameMeter(rows.stats,signal,runtime,{fpsOnly:true});
   const {body} = placement;
-  let last = -Infinity, detail = '';
+  let lastReadout = -Infinity, lastMap = -Infinity;
+  let detail = '', motors = '', showPosition = false, showMotors = false;
   return {
     visible(id, on) {
       if (rows[id]) rows[id].hidden = !on;
-      if (id === 'map' && !on) map.cancel();
-      last = -Infinity;
+      if (id === 'telemetryPosition') showPosition = on;
+      if (id === 'telemetryMotors') showMotors = on;
+      if (id === 'map') {
+        if (!on) map.cancel();
+        lastMap = -Infinity;
+      } else lastReadout = -Infinity;
     },
-    detail(text) { detail = text ? '\n' + text : ''; },
+    detail(text,rpm) {
+      detail = text;
+      motors = rpm;
+      // PlayerSample already schedules this update, including a paused reset.
+      lastReadout = -Infinity;
+    },
     held(keys) {
       rows.sticks.textContent = keys.length ? keys.map(code => code.replace(/^(Key|Arrow)/,'')).join(' + ') : legend.neutral;
     },
     update(now, time) {
       meter(now, time);
-      if (now - last < legend.periodMs) return;
-      last = now;
+      const drawMap = !rows.map.hidden && now - lastMap >= legend.periodMs;
+      const drawReadout = (!rows.telemetry.hidden || !rows.compass.hidden) && now - lastReadout >= legend.periodMs;
+      if (!drawMap && !drawReadout) return;
       const {x,y,z} = body.position;
-      if (!rows.telemetry.hidden || !rows.compass.hidden) {
+      if (drawMap) {
+        lastMap = now;
+        map.update([x,-z]);
+      }
+      if (drawReadout) {
+        lastReadout = now;
         const q=body.quaternion;
         const heading=runtime.compassText(q.x,q.y,q.z,q.w);
         if (!rows.compass.hidden) rows.compass.textContent=heading;
-        if (!rows.telemetry.hidden) rows.telemetry.textContent=runtime.positionText(x,-z,y)+'   '+heading+detail;
+        if (!rows.telemetry.hidden) {
+          const pose = showPosition ? runtime.positionText(x,-z,y)+'   '+heading : heading;
+          rows.telemetry.textContent = [pose,detail,showMotors && motors].filter(Boolean).join('\n');
+        }
       }
-      if (!rows.map.hidden) map.update([x,-z]);
     }
   };
 }

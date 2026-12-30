@@ -81,10 +81,8 @@ pub(super) fn zoom(distance: f32) -> world_zoom::Output {
 
 const SHADER: Handle<Shader> = uuid_handle!("8e49fa1e-8dd2-411a-bb2e-599471339ada");
 
-pub fn available(model: &str) -> bool {
-    weather::sites()
-        .get(model)
-        .is_some_and(|site| site.orbital_zoom)
+pub fn available(world: &super::catalog::Item) -> bool {
+    world.site.as_ref().is_some_and(|site| site.orbital_zoom)
 }
 
 #[derive(Asset, TypePath, Clone, AsBindGroup)]
@@ -256,7 +254,7 @@ fn draw(
     mut nav: Local<Navigation>,
 ) {
     let world = zoom(look.distance);
-    let site = weather::sites().get(&catalog.worlds[picker.world].model);
+    let site = catalog.worlds[picker.world].site.as_ref();
     let Some(site) =
         site.filter(|s| s.orbital_zoom && picker.screen == Screen::Running && world.opacity > 0.)
     else {

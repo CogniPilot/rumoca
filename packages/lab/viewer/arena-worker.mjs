@@ -215,7 +215,7 @@ async function open(data){
     seat.worker=worker;
     worker.onerror=fail;
     worker.onmessage=event=>{try{received(i,event.data);}catch(error){fail(error);}};
-    worker.postMessage({entry:seat.entry,version:data.version,compiled,optimize:data.optimize,solids:data.solids,carried,
+    worker.postMessage({entry:seat.entry,version:data.version,compiled,optimize:data.optimize,solids:data.solids,shore:data.shore,carried,
       pilot:seat.manual?null:data.pilot,law:seat.law,weights:seat.law===flightTraining.controller?data.weights:[]});
   }
 }

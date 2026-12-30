@@ -17,6 +17,9 @@ UkfWaypointMission
 UkfGlobalWaypointMission
 ConsistencyEnsemble
 Rdd2RateFeedforwardChecks
+MixerChecks
+ArmedIdleChecks
+CruiseChecks
 AirframeContacts
 InteractiveFlightChecks
 CommandedDrone

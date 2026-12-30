@@ -35,7 +35,6 @@ async function manifest(folder, file) {
   const {scene, panel, ...entry} = JSON.parse(await readFile(join(folder,file),'utf8'));
   entry.hasControls ??= panel != null;
   if (typeof entry.hasControls !== 'boolean' || entry.schema !== 1 || typeof scene !== 'string' ||
-      createHash('sha256').update(scene).digest('hex') + '.json' !== file ||
       !/^[a-f0-9]{64}$/.test(entry.sha256) ||
       ![entry.entity,entry.world,entry.spawn].every(s => typeof s === 'string' && s.length) ||
       entry.positionEnu?.length !== 3 || !entry.positionEnu.every(Number.isFinite) ||
@@ -44,6 +43,10 @@ async function manifest(folder, file) {
     throw Error('Invalid session manifest ' + file);
   }
   if (!validFidelity(entry.fidelity)) throw Error('Invalid model fidelity in ' + file);
+  // Match native placement filenames and still accept older scene-only manifests.
+  const identity = JSON.stringify([entry.world,entry.entity,entry.spawn,entry.fidelity?.id ?? null,scene]);
+  const filename = text => createHash('sha256').update(text).digest('hex') + '.json';
+  if (file !== filename(identity) && file !== filename(scene)) throw Error('Invalid session manifest ' + file);
   if (entry.browser !== undefined) throw Error('Browser programs must be paired by the session packer.');
   return {...entry,scene};
 }

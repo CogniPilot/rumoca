@@ -59,7 +59,7 @@ export function createFlight(api) {
     const rgb=new Uint8Array(W*H*4), target=new T.WebGLRenderTarget(W,H);
     target.texture.colorSpace=T.SRGBColorSpace;
     const eye=new T.PerspectiveCamera(2*Math.atan(H/(2*160))*180/Math.PI,W/H,.3,1300);
-    const soundWind=audioLoop(host,'wind.ogg',.22), soundFire=audioLoop(host,'burner.ogg',.45);
+    const soundWind=audioLoop(host,'wind.opus',.22), soundFire=audioLoop(host,'burner.opus',.45);
     const silence=()=>{soundWind(false);soundFire(false);};
     function visibility(){if(document.hidden)silence();}
     document.addEventListener('visibilitychange',visibility);

@@ -126,6 +126,16 @@ package Instruments "Continuous flight display projections in logical pixels"
     distance = sqrt(east*east + north*north);
   end ChartDistance;
 
+  model ChartBearing "True compass heading in a local frame aligned with a departure course"
+    input Real heading(unit="deg"), course(unit="rad");
+    output Real bearing(unit="deg");
+  protected
+    Real angle(unit="deg");
+  equation
+    angle = heading + course*57.29577951308232;
+    bearing = noEvent(angle - 360*floor(angle/360));
+  end ChartBearing;
+
   model ChartFrame "Chart scale and track-up rotation shared by imagery, ownship and traffic"
     input Real heading, trackUp, rangeNm;
     output Real rotation(unit="rad"), radius(unit="m");

@@ -12,6 +12,7 @@ pub(super) struct Flight<'a> {
     pub seat: Seat,
     pub point: &'a Point,
     pub binding: Binding,
+    pub fidelity: Option<&'a super::fidelity::Fidelity>,
 }
 
 impl Picker {
@@ -92,19 +93,21 @@ impl Picker {
                 } else {
                     self.npc_fidelity[slot.profile as usize].as_str()
                 };
-                let binding = if id == "full" {
-                    base.clone()
+                let fidelity = if id == "full" {
+                    None
                 } else {
-                    world
-                        .alternatives(entity, point)
-                        .find(|f| f.id() == id)
-                        .ok_or_else(|| format!("Unknown {id} fidelity at {}", seat.spawn))?
-                        .binding(base)
+                    Some(
+                        world
+                            .alternatives(entity, point)
+                            .find(|f| f.id() == id)
+                            .ok_or_else(|| format!("Unknown {id} fidelity at {}", seat.spawn))?,
+                    )
                 };
                 Ok(Flight {
                     seat,
                     point,
-                    binding,
+                    binding: fidelity.map_or_else(|| base.clone(), |f| f.binding(base)),
+                    fidelity,
                 })
             })
             .collect()

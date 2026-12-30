@@ -12,12 +12,15 @@ pub(super) struct Preferences {
     values: BTreeMap<Id, String>,
     #[serde(skip)]
     trial_quality: Option<&'static str>,
+    #[serde(skip)]
+    forecast_clock: bool,
     sound: Option<bool>,
     voice: Option<bool>,
     stations: BTreeMap<String, (String, String)>,
     shuffle: bool,
-    pub stats: bool,
-    pub telemetry: bool,
+    stats: Option<bool>,
+    telemetry: Option<bool>,
+    telemetry_fields: BTreeMap<Id, bool>,
 }
 
 fn location() -> Option<PathBuf> {
@@ -106,10 +109,18 @@ impl Preferences {
         self.trial_quality = choice.map(|q| q.value);
     }
 
+    /// Follow the pinned file's UTC until the user explicitly changes the sky.
+    pub fn use_forecast_clock(&mut self) {
+        self.forecast_clock = true;
+    }
+
     pub fn choice(&self, id: Id) -> Option<&'static Choice> {
         let widget = id.widget();
         if widget.choices.is_empty() {
             return None;
+        }
+        if id == Id::Sky && self.forecast_clock {
+            return widget.choices.iter().find(|choice| choice.value == "clock");
         }
         if id == Id::Quality
             && let Some(value) = self.trial_quality
@@ -158,6 +169,30 @@ impl Preferences {
         Self::checked(Id::Voice, self.voice)
     }
 
+    pub fn stats(&self) -> bool {
+        Self::checked(Id::Stats, self.stats)
+    }
+
+    pub fn telemetry(&self) -> bool {
+        Self::checked(Id::Telemetry, self.telemetry)
+    }
+
+    pub fn telemetry_field(&self, id: Id) -> bool {
+        Self::checked(id, self.telemetry_fields.get(&id).copied())
+    }
+
+    pub fn toggle_telemetry_field(&mut self, id: Id) {
+        self.telemetry_fields.insert(id, !self.telemetry_field(id));
+    }
+
+    pub fn toggle_stats(&mut self) {
+        self.stats = Some(!self.stats());
+    }
+
+    pub fn toggle_telemetry(&mut self) {
+        self.telemetry = Some(!self.telemetry());
+    }
+
     pub fn restore_station(&self, scope: &str, player: &mut rumoca_lab::audio::music::MusicPlayer) {
         let saved = self.stations.get(scope);
         player.restore(
@@ -197,6 +232,9 @@ impl Preferences {
         };
         if id == Id::Quality {
             self.trial_quality = None;
+        }
+        if id == Id::Sky {
+            self.forecast_clock = false;
         }
         if let (Some(other), Some(replacement)) = (peer, change.replacement) {
             self.values.insert(other, replacement.value.to_owned());
@@ -329,8 +367,19 @@ mod tests {
         assert!(!saved.voice());
         assert!(saved.sound());
         assert_eq!(Id::GraphicsStats.action(), Id::Stats);
-        assert!(Id::Stats.widget().reveal_header);
+        assert!(!Id::Stats.widget().reveal_header);
         assert!(!Id::Sound.widget().reveal_header);
+        let old: Preferences = toml::from_str("stats = true\ntelemetry = false").unwrap();
+        assert!(old.stats());
+        assert!(!old.telemetry());
+        assert!(old.telemetry_field(Id::TelemetryPosition));
+        assert!(!old.telemetry_field(Id::TelemetryMotors));
+        prefs.toggle_telemetry_field(Id::TelemetryPosition);
+        prefs.toggle_telemetry_field(Id::TelemetryMotors);
+        let restored: Preferences = toml::from_str(&toml::to_string(&prefs).unwrap()).unwrap();
+        assert!(!restored.telemetry_field(Id::TelemetryPosition));
+        assert!(restored.telemetry_field(Id::TelemetryMotors));
+        assert!(!restored.telemetry());
     }
 
     #[test]

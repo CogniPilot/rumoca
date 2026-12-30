@@ -1,15 +1,30 @@
 within Rumoca.Rendering;
 package WaterQuery "Sample the incident sea and both wetted hull tracks in ENU metres"
+  model PeriodicCell "Wrap a square wave field at its zero-based sampling points"
+    input Real east,north "Position relative to the grid origin in metres";
+    input Real period "Length of one side in metres, zero for a disabled field";
+    input Real count "Positive number of samples along each axis";
+    output Real column,row "Fractional sample indices";
+    output Real u,v "Texel-centred coordinates for a repeating texture";
+  protected
+    Real e,n;
+  equation
+    e=noEvent(if period>0 then east/period else 0);
+    n=noEvent(if period>0 then north/period else 0);
+    column=count*(e-noEvent(floor(e)));
+    row=count*(n-noEvent(floor(n)));
+    u=(column+.5)/count;
+    v=(row+.5)/count;
+  end PeriodicCell;
+
   model WaterCell "Wrap a point on the periodic 32 by 32 incident grid"
     input Real east,north,spacing;
     output Real column,row;
   protected
-    Real e,n;
+    PeriodicCell cell(east=east,north=north,period=32*spacing,count=32);
   equation
-    e=east/(32*spacing);
-    n=north/(32*spacing);
-    column=32*(e-noEvent(floor(e)));
-    row=32*(n-noEvent(floor(n)));
+    column=cell.column;
+    row=cell.row;
   end WaterCell;
 
   model WaterSprayPoint "Transform an advected bow drop from the hull frame to ENU"

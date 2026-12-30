@@ -17,12 +17,24 @@ pub struct Options {
     /// Open this world in the launcher
     #[arg(long)]
     pub world: Option<String>,
+    /// Replay a v1 weather file saved in Lab, including its UTC epoch and timed overrides
+    #[arg(long, value_name = "FILE", conflicts_with_all = ["prepare_session", "prepare_catalog"])]
+    pub weather_file: Option<PathBuf>,
+    /// Require the selected world's published terrain index SHA-256
+    #[arg(long, requires = "world")]
+    terrain_id: Option<String>,
     /// Select an authored spawn point by ID
     #[arg(long, requires = "world")]
     pub spawn: Option<String>,
     /// Start with an entity by ID or name
     #[arg(long, requires = "world")]
     entity: Option<String>,
+    /// Publish committed time and daylight for observers of this survey
+    #[arg(long, value_name = "IP:PORT", requires_all = ["world", "entity"], conflicts_with_all = ["traffic_follow", "prepare_catalog", "prepare_session", "check_placements"])]
+    pub traffic_host: Option<std::net::SocketAddr>,
+    /// Follow a survey traffic clock at ws://host:port/traffic
+    #[arg(long, value_name = "URL", requires = "world", conflicts_with_all = ["prepare_catalog", "prepare_session", "check_placements"])]
+    pub traffic_follow: Option<String>,
     /// Start a local session at a physics fidelity offered by this placement (default full)
     #[arg(long, requires = "entity", conflicts_with_all = ["multiplayer", "fleet", "prepare_session", "prepare_catalog", "check_placements"])]
     fidelity: Option<String>,
@@ -68,7 +80,7 @@ pub struct Host {
     /// Rumoca source checkout
     #[arg(long, default_value=WORKSPACE)]
     pub root: PathBuf,
-    /// Staged sim/assets directory
+    /// Staged sim/assets directory, with optional sibling earth-sites.json and ground-lights/
     #[arg(long)]
     pub assets: Option<PathBuf>,
     /// Compiler executable
@@ -105,6 +117,14 @@ impl Options {
             return Ok(p);
         };
         p.world = index(&catalog.worlds, world)?;
+        if let Some(expected) = &self.terrain_id
+            && catalog.worlds[p.world].preview.terrain_id.as_ref() != Some(expected)
+        {
+            return Err(io::Error::other(format!(
+                "This session requires a different terrain snapshot for {world}"
+            ))
+            .into());
+        }
         if let Some(id) = &self.spawn {
             p.explicit_point = true;
             p.point = catalog.worlds[p.world]
@@ -148,6 +168,66 @@ impl Options {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn traffic_authority_is_explicit_and_exclusive() {
+        let mut args = vec!["lab", "--world", "survey", "--traffic-host", "127.0.0.1:0"];
+        assert!(Options::try_parse_from(&args).is_err());
+        args.extend(["--entity", "aircraft"]);
+        assert!(Options::parse_from(&args).traffic_host.is_some());
+        args.extend(["--traffic-follow", "ws://localhost:9000/traffic"]);
+        assert!(Options::try_parse_from(&args).is_err());
+        args.drain(3..5);
+        assert!(Options::parse_from(&args).traffic_follow.is_some());
+    }
+
+    #[test]
+    fn weather_replay_can_be_selected_with_a_world_or_at_launch() {
+        let name = "rumoca-lab-bevy";
+        assert!(Options::parse_from([name]).weather_file.is_none());
+        let file = "tests/weather-replay.json";
+        for arguments in [
+            vec![name, "--weather-file", file],
+            vec![
+                name,
+                "--weather-file",
+                file,
+                "--world",
+                "Survey",
+                "--entity",
+                "Rdd2",
+            ],
+        ] {
+            assert_eq!(
+                Options::parse_from(arguments).weather_file,
+                Some(file.into())
+            );
+        }
+        assert!(
+            Options::try_parse_from([name, "--weather-file", file, "--prepare-catalog", "out"])
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn pinned_terrain_must_match_the_selected_world() {
+        let hash = "a".repeat(64);
+        let name = "rumoca-lab-bevy";
+        assert!(Options::try_parse_from([name, "--terrain-id", &hash]).is_err());
+        let opts = Options::parse_from([name, "--world", "Survey", "--terrain-id", &hash]);
+        let mut world = super::super::catalog::Item::default();
+        world.id = "Survey".into();
+        let mut catalog = Catalog {
+            host: opts.host.clone(),
+            worlds: vec![world],
+            entities: vec![],
+        };
+        assert!(opts.picker(&catalog).is_err());
+        catalog.worlds[0].preview.terrain_id = Some("b".repeat(64));
+        assert!(opts.picker(&catalog).is_err());
+        catalog.worlds[0].preview.terrain_id = Some(hash);
+        assert!(opts.picker(&catalog).is_ok());
+    }
 
     #[test]
     fn fullscreen_is_opt_in_and_f11_is_reserved_for_the_window() {

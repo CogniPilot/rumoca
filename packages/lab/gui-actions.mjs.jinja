@@ -34,10 +34,10 @@ export const legend = Object.freeze({
   periodMs: {{ flat.variables["legend.periodMs"].binding.Literal.value.Integer }},
   controlPrecision: {{ flat.variables["legend.controlPrecision"].binding.Literal.value.Integer }},
   neutral: {{ flat.variables["legend.neutral"].binding.Literal.value.String | tojson }},
-  {%- for field in ["resetTrim","unavailable","sessionTabs","teamChannel","localSpeaker","duelCamera","controllerHint","orbitHint","restartHint","padName","controller"] %}
+  {%- for field in ["resetTrim","unavailable","sessionTabs","teamChannel","localSpeaker","duelCamera","controllerHint","orbitHint","restartHint","padName","controller","locationSeparator"] %}
   {{ field }}: {{ flat.variables["legend." ~ field].binding.Literal.value.String | tojson }},
   {%- endfor %}
-  {%- for field in ["buttons","cameras","controlNotices"] %}
+  {%- for field in ["buttons","vertical","cameras","controlNotices"] %}
   {{ field }}: [{% for t in flat.variables["legend." ~ field].binding.Array.elements %}{{ t.Literal.value.String | tojson }}, {% endfor %}],
   {%- endfor %}
 });
@@ -67,7 +67,7 @@ export function serviceAvailable(service, connected) {
 }
 
 export const layout = Object.freeze({
-  {%- for field in ["headingWidth","dockWidth","margin","dockHeight","panelInset","tabHeight","tabGap","compactControlsHeight","minMapHeight","minTimelineHeight"] %}
+  {%- for field in ["headingWidth","headingTitleSize","headingTextSize","headingGap","dockWidth","margin","dockHeight","panelInset","tabHeight","tabGap","compactControlsHeight","minMapHeight","minTimelineHeight"] %}
   {{ field }}: {{ flat.variables["layout." ~ field].binding.Literal.value.Integer }},
   {%- endfor %}
 });

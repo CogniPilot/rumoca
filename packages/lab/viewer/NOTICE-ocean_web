@@ -98,13 +98,13 @@ https://opengameart.org/content/pump
 CC BY 3.0 https://creativecommons.org/licenses/by/3.0/
 Converted from WAV to Opus with a crossfade applied during looping.
 
-Storm ambience (dark-rainy-night.mp3) is “rain and thunders” by kindland,
-CC0 1.0. The full stereo recording was loudness-matched and encoded as MP3.
+Storm ambience (dark-rainy-night.opus) is “rain and thunders” by kindland,
+CC0 1.0. The full stereo recording was loudness-matched and encoded as Opus.
 https://opengameart.org/content/rain-and-thunders
 
 Piccard motor audio (piccard-engine.flac) is a mono, crossfaded loop from
 “underwater or space engine” by gmason. Underwater ambience
-(underwater-rumble.flac) uses “deep rumble” from the same CC0 1.0 collection.
+(underwater-rumble.opus) uses “deep rumble” from the same CC0 1.0 collection.
 https://opengameart.org/content/underwater-or-space-engine-rumble
 
 Hull water loops (hull-wash.opus and hull-rush.opus) adapted from Stream
@@ -128,7 +128,7 @@ https://creativecommons.org/licenses/by/3.0/
 Inboard starter adapted from Car engine Start Up 02 by looneybits, CC0 1.0.
 https://opengameart.org/content/car-engine-start-up-02
 
-Humpback recordings (assets/audio/humpback-song-1.mp3 and humpback-song-2.mp3).
+Humpback recordings in the entity package (Resources/Audio/call-1.opus and call-2.opus).
 Courtesy: National Oceanic and Atmospheric Administration. NOAA Fisheries,
 Northeast Fisheries Science Center, Passive Acoustics Branch. 2023. Humpback Whale.
 U.S. government recording, public domain in the United States. Excerpted, filtered,
@@ -195,12 +195,12 @@ The orange model materialization effect is inspired by Pollen Robotics’ MicroD
 https://huggingface.co/spaces/pollen-robotics/microduck-simulator/blob/main/app/src/game/fx/fx-wireframe.js
 
 Island boardwalk glass sound
-assets/island/glass-breaking.wav is Glass Break by Till Behrend, submitted by TinyWorlds.
+library/models/Worlds.Ocean.World/audio/glass-breaking.opus is Glass Break by Till Behrend, submitted by TinyWorlds.
 Source: https://opengameart.org/content/glass-break
 License: CC0 1.0, https://creativecommons.org/publicdomain/zero/1.0/
 
 Model spawn and MicroDuck skate equipment recordings
-* Model spawns play *Magic Smite* by spookymodem, encoded as MP3. [Recording](https://opengameart.org/content/magic-smite) · [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/)
-* Equipping and removing the MicroDuck skates plays *Rise03* and *Downer01* respectively, by WobbleBoxx Workshop. Both recordings were encoded as MP3. [Level Up, Power Up, Coin Get sound pack](https://opengameart.org/content/level-up-power-up-coin-get-13-sounds) · [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)
+* Model spawns play *Magic Smite* by spookymodem, encoded as Opus. [Recording](https://opengameart.org/content/magic-smite) · [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/)
+* Equipping and removing the MicroDuck skates plays *Rise03* and *Downer01* respectively, by WobbleBoxx Workshop. Both recordings were encoded as Opus. [Level Up, Power Up, Coin Get sound pack](https://opengameart.org/content/level-up-power-up-coin-get-13-sounds) · [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)
 
 MicroDuck ground-pick ONNX policy and Duck1 taxi chirp by Pollen Robotics, Apache License 2.0. Source revisions and original asset links are recorded in README.md and assets/microduck-policies/SOURCE.md.

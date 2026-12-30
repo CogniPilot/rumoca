@@ -55,15 +55,23 @@ package WaterView "Ocean mesh placement and shading shared by the native and web
   model WaterReflection "Reflected light direction from the superposed swell, wake and filtered wind waves"
     input Real east,north,clock_s,windE,windN,range_m,deDx,dnDx,deDy,dnDy;
     input Real slopeE,slopeN,wakeE,wakeN,viewE,viewN,viewU,sunE,sunN,sunU;
+    input Real currentE,currentN,bend,shelter "Surface current in m/s, eastward bend per square metre of northing and wind shelter";
     output Real rayE,rayN,rayU,fresnel,cosine,sunUp,u,v;
   protected
-    Real inverseRay,inverseSun;
-    WaterFacets facets(east=east,north=north,clock_s=clock_s,windEast=windE,windNorth=windN,
-      range_m=range_m,deDx=deDx,dnDx=dnDx,deDy=deDy,dnDy=dnDy);
-    WaterRay ray(eastSlope=slopeE+wakeE+facets.eastSlope,northSlope=slopeN+wakeN+facets.northSlope,
+    Real inverseRay,inverseSun,exposed,turn;
+    // Straighten the channel before advecting its short ripples. Applying
+    // the same change of basis to pixel widths and gradients avoids a
+    // growing shear in the texture after a long simulation.
+    WaterFacets facets(east=east-bend*north*north-currentE*clock_s,north=north-currentN*clock_s,
+      clock_s=clock_s*exposed,windEast=windE*exposed+2*currentE,windNorth=windN*exposed+2*currentN,
+      range_m=range_m,deDx=deDx-turn*dnDx,dnDx=dnDx,deDy=deDy-turn*dnDy,dnDy=dnDy);
+    WaterRay ray(eastSlope=slopeE+wakeE+facets.eastSlope,
+      northSlope=slopeN+wakeN+facets.northSlope-turn*facets.eastSlope,
       eyeEast=viewE,eyeNorth=viewN,eyeUp=viewU);
     OceanDome.DomeAddress address(east=rayE,north=rayN,up=rayU);
   equation
+    exposed=1-shelter;
+    turn=2*bend*north;
     inverseRay=1/max(.00001,sqrt(ray.east*ray.east+ray.north*ray.north+ray.up*ray.up));
     inverseSun=1/max(.00001,sqrt(sunE*sunE+sunN*sunN+sunU*sunU));
     rayE=ray.east*inverseRay;

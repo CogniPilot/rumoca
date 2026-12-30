@@ -24,9 +24,11 @@ equation
   approach = min(1,max(0,(side-0.21)/0.76));
   oblique = 0.105+0.895*approach^2*(3-2*approach);
   spread = 1/(1+(distance/1250)^2);
-  diameter = (urban*(3.8+10/(1+distance/110))+
+  // Preserve a small scatter footprint as the urban lamps become subpixel.
+  // The lens power sets the halo radius and brightness together.
+  diameter = (urban*(5.7+11/(1+distance/190))+
     (1-urban)*(2.9+3.2*spread+1110/(distance+64)))*sqrt(power);
   radiance = gain*face*face*(3-2*face)*power*pulse*transmission*
-    (urban+(1-urban)*oblique*(0.3+0.55*spread));
+    (urban*(0.83+0.17*spread)+(1-urban)*oblique*(0.3+0.55*spread));
 
 end LampProfile;

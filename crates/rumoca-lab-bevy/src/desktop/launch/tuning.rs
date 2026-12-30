@@ -53,6 +53,7 @@ struct Workload {
     unarmed: bool,
     sky: &'static str,
     weather: &'static str,
+    season: &'static str,
 }
 
 impl Workload {
@@ -69,6 +70,7 @@ impl Workload {
             unarmed: p.unarmed,
             sky: p.overlay.preferences.value(Id::Sky),
             weather: p.overlay.preferences.value(Id::Conditions),
+            season: p.overlay.preferences.value(Id::Season),
         }
     }
 

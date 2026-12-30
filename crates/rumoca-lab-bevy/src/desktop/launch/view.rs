@@ -33,9 +33,11 @@ macro_rules! camera {
     };
 }
 pub(super) use camera;
+pub(super) mod activity;
 mod menu;
 mod mount;
 pub(super) mod tiles;
+pub(super) mod turf;
 use menu::Mount;
 
 camera!(
@@ -376,10 +378,14 @@ pub fn spawn(
     } else {
         clear.0 = Color::srgb_u8(surface.red as u8, surface.green as u8, surface.blue as u8);
         for file in w.files.iter().filter(|_| !same_world) {
-            commands.spawn((
+            let mut layer = commands.spawn((
                 Content,
+                super::ready::InitialVisual::default(),
                 WorldAssetRoot(server.load(GltfAssetLabel::Scene(0).from_asset(file.clone()))),
             ));
+            if !w.tiles.is_empty() {
+                layer.insert(turf::StaticLayer);
+            }
         }
     }
     if !same_world && !editor && site.grid {
@@ -445,6 +451,8 @@ pub fn spawn(
     let mut subject = commands.spawn((
         Content,
         Subject,
+        tiles::Track::default(),
+        tiles::Patch::new(w, point.position),
         super::live::LinkPoses::default(),
         Transform::from_translation(origin).with_rotation(Quat::from_rotation_y(if editor {
             -std::f32::consts::FRAC_PI_2
@@ -492,6 +500,7 @@ pub fn attach_model(
                 .from_asset(file.clone()),
         );
         subject.with_child((
+            super::ready::InitialVisual::default(),
             WorldAssetRoot(scene),
             Transform::from_rotation(rotation).with_scale(Vec3::splat(scale)),
         ));
@@ -501,7 +510,9 @@ pub fn attach_model(
 pub fn wardrobe(
     s: Res<Picker>,
     c: Res<Catalog>,
-    mut nodes: Query<(Ref<Name>, &mut Visibility, &Children)>,
+    parents: Query<&ChildOf>,
+    subjects: Query<(), With<Subject>>,
+    mut nodes: Query<(Entity, Ref<Name>, &mut Visibility, &Children)>,
     parts: Query<&MeshMaterial3d<StandardMaterial>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
@@ -510,8 +521,14 @@ pub fn wardrobe(
     if c.entities[s.entity].preview.wardrobe_scene.is_none() {
         return;
     }
-    for (name, mut visible, children) in &mut nodes {
+    for (entity, name, mut visible, children) in &mut nodes {
         if !s.is_changed() && !name.is_added() {
+            continue;
+        }
+        if !parents
+            .iter_ancestors(entity)
+            .any(|id| subjects.contains(id))
+        {
             continue;
         }
         let name = name.as_str();
@@ -615,7 +632,7 @@ pub fn navigate(
             } else {
                 look.mount.minimum
             },
-            if !editor && look.orbit() && super::planet::available(&catalog.worlds[s.world].model) {
+            if !editor && look.orbit() && super::planet::available(&catalog.worlds[s.world]) {
                 world_zoom.maximum as f32
             } else {
                 look.mount.maximum
@@ -700,16 +717,15 @@ pub fn navigate(
 #[derive(Component)]
 pub struct SceneryTile {
     index: usize,
-    near: bool,
+    layer: super::catalog::TileLayer,
 }
 
 pub fn stream_tiles(
-    mut commands: Commands,
+    mut stream: tiles::Stream,
+    runtime: Res<super::live::Runtime>,
     picker: Res<Picker>,
     catalog: Res<Catalog>,
-    server: Res<AssetServer>,
-    subject: Query<&Transform, With<Subject>>,
-    active: Query<(Entity, &SceneryTile)>,
+    mut subject: Query<(&Transform, &mut tiles::Track, &mut tiles::Patch), With<Subject>>,
     camera: Single<(&mut Projection, &Transform), With<SimulationCamera>>,
     mut look: ResMut<Look>,
 ) {
@@ -722,7 +738,7 @@ pub fn stream_tiles(
                 mount.field(
                     perspective.aspect_ratio,
                     eye.translation,
-                    subject.single().ok(),
+                    subject.single().ok().map(|(pose, ..)| pose),
                 )
             } else if look.pair() {
                 framing::project(
@@ -749,29 +765,11 @@ pub fn stream_tiles(
     if picker.screen != Screen::Running || world.tiles.is_empty() {
         return;
     }
-    let Ok(subject) = subject.single() else {
+    let Ok((subject, mut track, mut patch)) = subject.single_mut() else {
         return;
     };
-    let plan = tiles::plan(world, subject.translation, eye, &projection, active.iter());
-    for id in plan.retired {
-        commands.entity(id).despawn();
-    }
-    let Some((index, near, prior)) = plan.next else {
-        return;
-    };
-    match world.tiles[index].stage(near) {
-        Ok(file) => {
-            if let Some(id) = prior {
-                commands.entity(id).despawn();
-            }
-            commands.spawn((
-                Content,
-                SceneryTile { index, near },
-                WorldAssetRoot(server.load(GltfAssetLabel::Scene(0).from_asset(file))),
-            ));
-        }
-        Err(e) => warn!("Could not open tile {index} in {}: {e}", world.name),
-    }
+    let route = track.observe(subject.translation, runtime.time);
+    stream.update(world, &mut patch, route, eye, &projection);
 }
 
 #[cfg(test)]

@@ -7,6 +7,7 @@ import {packIncidentGrid, packWaterRelease, placedWaterView} from '../viewer/mod
 import {earthFrame} from '../viewer/modelica-earth.mjs';
 import {bindPaths} from '../viewer/scene-paths.mjs';
 import {viewMaterials} from '../viewer/material-bindings.mjs';
+import {cloudLayer} from '../viewer/earth-clouds.mjs';
 import {airfieldLights} from '../viewer/airfield-lights.mjs';
 import {marineSnow,waterParticleLighting} from '../viewer/marine-snow.mjs';
 import {CloudInterval, CloudIntegrateFragmentStage, OceanMapFragmentStage, RiverFragmentStage}
@@ -256,6 +257,54 @@ test('ground lamp records outlive a renderer switch and project once fetched', a
   assert.equal(second.children.length,0);
   life.abort();
   assert.deepEqual(scene.userData,{});
+});
+
+test('surveyed channels share ocean reflections while retaining their banks and downstream drift', () => {
+  const life=new AbortController(),scene=new T.Scene();
+  const water=viewMaterials(T,scene,0,life.signal);
+  const sheet=name=>new T.Mesh(new T.PlaneGeometry(),new T.MeshStandardMaterial({name}));
+  const sea=sheet('Water'),channel=sheet('Reach'),bridge=sheet('Crossing');
+  const flow=[-.4,-.8,-.0003,.96];
+  channel.material.userData.waterFlow=flow;
+  scene.add(sea,channel,bridge);
+  water.apply(scene);
+  const grid=new Float32Array(1030);
+  grid.set([4,2]);
+  water.setSurface(grid,12);
+  assert.equal(water.needsSkyMap,true);
+  assert.equal(channel.material.isShaderMaterial,true);
+  assert.equal(channel.material.fragmentShader,sea.material.fragmentShader);
+  assert.equal(channel.material.vertexShader,sea.material.vertexShader);
+  assert.equal(bridge.material.isMeshStandardMaterial,true);
+  const {uniforms}=channel.material;
+  assert.deepEqual(uniforms.waterFlow.value.toArray(),flow);
+  assert.deepEqual(sea.material.uniforms.waterFlow.value.toArray(),[0,0,0,0]);
+  assert.equal(uniforms.viewTime.value,12);
+  assert.equal(uniforms.tide.value.y,0);
+  assert.equal(sea.material.uniforms.tide.value.y,2);
+  life.abort();
+});
+
+test('water writes its depth before the cloud pass composites an aerial view', t => {
+  const life=new AbortController(),scene=new T.Scene(),uniforms={};
+  t.after(()=>life.abort());
+  cloudLayer(scene,{},uniforms,life.signal);
+  const layer=scene.children.find(mesh=>mesh.material.uniforms===uniforms);
+  const surface=viewMaterials(T,scene,0,life.signal);
+  const sheets=['River surface','Water','Reach'].map(name=>
+    new T.Mesh(new T.PlaneGeometry(),new T.MeshStandardMaterial({name})));
+  sheets[2].material.userData.waterFlow=[.1,.2,0,.95];
+  const tile=new T.Group();
+  tile.add(...sheets);
+  scene.add(tile);
+  surface.apply(tile,true);
+  assert.equal(layer.material.transparent,true);
+  assert.equal(layer.material.depthWrite,false);
+  for(const sheet of sheets){
+    assert.equal(sheet.material.transparent,true);
+    assert.equal(sheet.material.depthWrite,true);
+    assert.ok(sheet.renderOrder<layer.renderOrder,sheet.userData.surveyMaterialName);
+  }
 });
 
 test('renderer-independent water survives enabling Three after the first committed release', () => {

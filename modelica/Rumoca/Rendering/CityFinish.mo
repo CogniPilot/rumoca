@@ -47,6 +47,7 @@ package CityFinish "Street trees, glazed rooms and sky for the coastal and pedes
     input Real viewX,viewY,viewZ,dxX,dxY,dxZ,dyX,dyY,dyZ;
     input Real worldX,worldY,worldZ,wxX,wxY,wxZ,wyX,wyY,wyZ;
     output Real texU,texV,originX,originY,originZ,incidence,lookY;
+    output Real widthM,heightM,pixelV "Pane dimensions and vertical UV span of a pixel";
   protected
     Real det,orientation,area,rightX,rightY,rightZ,upX,upY,upZ,width,height;
     Real rx,ry,rz,tx,ty,tz,nx,ny,nz,normalLength;
@@ -71,6 +72,9 @@ package CityFinish "Street trees, glazed rooms and sky for the coastal and pedes
     upZ=orientation*(dyZ*ux-dxZ*uy);
     width=max(sqrt(rightX*rightX+rightY*rightY+rightZ*rightZ),1e-7);
     height=max(sqrt(upX*upX+upY*upY+upZ*upZ),1e-7);
+    widthM=width/area;
+    heightM=height/area;
+    pixelV=abs(vx)+abs(vy);
     rx=rightX/width;
     ry=rightY/width;
     rz=rightZ/width;
@@ -115,20 +119,161 @@ package CityFinish "Street trees, glazed rooms and sky for the coastal and pedes
     origin=position-orientation*((dx*vy-dy*vx)*u+(dy*ux-dx*uy)*v)/area;
   end CityCorner;
 
+  model RoomLighting "Stable illumination keyed by the upper-left corner of the pane"
+    input Real x,y,z;
+    output Real gain,phase;
+  protected
+    Real seed,address,lot;
+    SurfaceDetail.Ramp shade(value=phase,lower=.08,upper=.46);
+  equation
+    // Keep the integer hash small enough to be exact on fragment hardware.
+    address=noEvent(floor(2*x+.37))*37+noEvent(floor(2*y+.17))*67+
+      noEvent(floor(2*z+.43))*89;
+    lot=address-noEvent(floor(address/1024))*1024;
+    seed=lot*(2*lot+73)+201;
+    phase=seed/1024-noEvent(floor(seed/1024));
+    gain=.24+.76*shade.fraction;
+  end RoomLighting;
+
+  model Blind "Roller shades and adjustable slats behind residential closed glazing"
+    input Real phase "Stable room key in units of 1/1024";
+    input Real widthM,heightM,v,pixelV "Dimensions, distance from head in UV, vertical pixel span";
+    output Real drop,coverage,red,green,blue;
+  protected
+    Real key,choice,style,dye,pitch,edge,detail,hem,tone,footprint;
+    // Closed glazing in older tiles has no use tag. Taper the treatment
+    // outside the sizes of house and paired apartment windows.
+    SurfaceDetail.Ramp wide(value=widthM,lower=.90,upper=1.15);
+    SurfaceDetail.Ramp shop(value=widthM,lower=2.78,upper=3.12);
+    SurfaceDetail.Ramp tall(value=heightM,lower=.96,upper=1.16);
+    SurfaceDetail.Ramp fullHeight(value=heightM,lower=2.54,upper=2.72);
+    SurfaceDetail.Ramp unresolved(value=pixelV*pitch,lower=.13,upper=.50);
+  equation
+    // Quantize the interpolated key before selecting decor. Each odd
+    // multiplier permutes all 1024 rooms independently of camera motion.
+    key=noEvent(floor(1024*phase+.5))/1024;
+    choice=23*key-noEvent(floor(23*key));
+    style=67*key-noEvent(floor(67*key));
+    dye=41*key-noEvent(floor(41*key));
+    drop=noEvent(if choice<.11 then 0 elseif choice<.23 then .20+2.6*(choice-.11)
+      elseif choice<.52 then .70+.9*(choice-.23) else 1);
+    footprint=max(.001,pixelV);
+    coverage=wide.fraction*(1-shop.fraction)*tall.fraction*(1-fullHeight.fraction)*
+      noEvent(if drop<=0 then 0 elseif drop>=1 then 1 else min(1,max(0,.5+(drop-v)/footprint)));
+    // Slats disappear before aliasing, while the bottom rail and fabric
+    // stay in pane coordinates as the virtual room moves in parallax.
+    pitch=noEvent(if style<.35 then 24 else 36);
+    edge=v*pitch-noEvent(floor(v*pitch));
+    detail=noEvent(if style<.70 then .16*(edge-.5)-.30*max(0,1-6*edge) else 0);
+    hem=max(0,1-abs(drop-v-.012)/.012);
+    tone=(.20+.34*dye)*(1+(1-unresolved.fraction)*(detail-.29*hem));
+    red=tone*(.90+.20*style);
+    green=tone*(1-.04*style);
+    blue=tone*(1.09-.35*style);
+  end Blind;
+
   model CityGlass "Stable illumination per room and grazing reflection of the sky"
     input Real x,y,z,incidence,lookY,roomR,roomG,roomB;
     output Real red,green,blue;
   protected
-    Real seed,reflection,horizon,gain;
-    SurfaceDetail.Ramp occupied(value=seed-noEvent(floor(seed)),lower=.08,upper=.46);
+    Real reflection,horizon,gain;
+    RoomLighting room(x=x,y=y,z=z);
   equation
-    seed=sin(noEvent(floor(2*x+.37))*12.9898+noEvent(floor(2*y+.17))*78.233+
-        noEvent(floor(2*z+.43))*37.719)*43758.5453;
     reflection=.04+.52*abs(1-max(.025,abs(incidence)))^4;
     horizon=min(1,max(0,.45-.65*lookY));
-    gain=.24+.76*occupied.fraction;
+    gain=room.gain;
     red=roomR*gain*(1-reflection)+(.16+.17*horizon)*reflection;
     green=roomG*gain*(1-reflection)+(.22+.22*horizon)*reflection;
     blue=roomB*gain*(1-reflection)+(.31+.29*horizon)*reflection;
   end CityGlass;
+
+  model WindowLight "Close-range reflected sky over a virtual room behind a closed pane"
+    input Real seconds;
+    input Real x,y,z,rangeM,rough;
+    input Real widthM,heightM,v,pixelV;
+    input Real litR,litG,litB,roomR,roomG,roomB,skyR,skyG,skyB;
+    input Real viewCos,lightCos,reflectedUp,reflectedSun,sunUp;
+    output Real red,green,blue;
+  protected
+    RoomLighting room(x=x,y=y,z=z);
+    PaneFinish finish(gain=room.gain,phase=room.phase,rangeM=rangeM,rough=rough,seconds=seconds,
+      widthM=widthM,heightM=heightM,v=v,pixelV=pixelV,
+      litR=litR,litG=litG,litB=litB,roomR=roomR,roomG=roomG,roomB=roomB,
+      skyR=skyR,skyG=skyG,skyB=skyB,viewCos=viewCos,lightCos=lightCos,
+      reflectedUp=reflectedUp,reflectedSun=reflectedSun,sunUp=sunUp);
+  equation
+    red=finish.red;
+    green=finish.green;
+    blue=finish.blue;
+  end WindowLight;
+
+  model Occupancy "One lamp and evening schedule for all representations of a room"
+    input Real phase,seconds,sunUp;
+    output Real light,active,day,greenRatio,blueRatio;
+  protected
+    Real tone,cycle,activity;
+    SurfaceDetail.Ramp awake(value=activity,lower=.772,upper=.788);
+    SurfaceDetail.Ramp daylight(value=sunUp,lower=-0.09,upper=0.25);
+  equation
+    // An independent 18–27 minute occupancy cycle per room. Only intermediate
+    // keys switch. The other rooms stay lit or dark throughout the evening.
+    tone=phase*53-noEvent(floor(phase*53));
+    cycle=phase*29+seconds/(1080+540*tone);
+    activity=phase+.14*(1-4*abs(cycle-noEvent(floor(cycle))-.5));
+    greenRatio=.45+.36*tone;
+    blueRatio=.15+.42*tone;
+    day=daylight.fraction;
+    active=awake.fraction;
+    light=(.28+.23*(phase*19-noEvent(floor(phase*19))))*(1-day)*active;
+  end Occupancy;
+
+  model FacadeFinish "Window bays on a coarse wall, integrated over the pixel footprint"
+    input Real u,v,ux,vx,uy,vy,seconds,sunUp,litR,litG,litB;
+    output Real red,green,blue;
+  protected
+    Real column,row,du,dv,mask,wall,light;
+    RoomLighting room(x=column,y=row,z=0);
+    Occupancy lamp(phase=room.phase,seconds=seconds,sunUp=sunUp);
+    SurfaceDetail.Ramp distant(value=max(du,dv),lower=.40,upper=1.2);
+  equation
+    column=noEvent(floor(u));
+    row=noEvent(floor(v));
+    du=max(.001,abs(ux)+abs(uy));
+    dv=max(.001,abs(vx)+abs(vy));
+    mask=min(1,max(0,.5+(.28-abs(u-column-.5))/du))*
+      min(1,max(0,.5+(.26-abs(v-row-.5))/dv));
+    // As bays become subpixel, integrate coverage and expected illumination
+    // across the wall instead of flickering between individual rooms.
+    wall=1-.42*(mask+(.2912-mask)*distant.fraction);
+    light=mask*lamp.light*(1-distant.fraction)+.025*(1-lamp.day)*distant.fraction;
+    red=litR*wall+light;
+    green=litG*wall+light*(lamp.greenRatio+(.63-lamp.greenRatio)*distant.fraction);
+    blue=litB*wall+light*(lamp.blueRatio+(.36-lamp.blueRatio)*distant.fraction);
+  end FacadeFinish;
+
+  model PaneFinish "Glazing with stable room lighting evaluated once per pane"
+    input Real gain,phase,rangeM,rough,seconds;
+    input Real widthM,heightM,v,pixelV;
+    input Real litR,litG,litB,roomR,roomG,roomB,skyR,skyG,skyB;
+    input Real viewCos,lightCos,reflectedUp,reflectedSun,sunUp;
+    output Real red,green,blue;
+  protected
+    Real light,amount,through;
+    Occupancy lamp(phase=phase,seconds=seconds,sunUp=sunUp);
+    Blind blind(phase=phase,widthM=widthM,heightM=heightM,v=v,pixelV=pixelV);
+    SurfaceDetail.Ramp distant(value=rangeM,lower=36,upper=150);
+    SurfaceFinish pane(red=litR,green=litG,blue=litB,
+      litRed=(roomR+blind.coverage*(blind.red-roomR))*light+through,
+      litGreen=(roomG+blind.coverage*(blind.green-roomG))*light+lamp.greenRatio*through,
+      litBlue=(roomB+blind.coverage*(blind.blue-roomB))*light+lamp.blueRatio*through,
+      skyRed=skyR,skyGreen=skyG,skyBlue=skyB,metal=0,rough=rough,opacity=0.70,
+      viewCos=viewCos,lightCos=lightCos,reflectedUp=reflectedUp,reflectedSun=reflectedSun,sunUp=sunUp);
+  equation
+    through=lamp.light*(1-.42*blind.coverage);
+    light=gain*(0.58*lamp.day+(0.009+0.71*lamp.active)*(1-lamp.day));
+    amount=1-distant.fraction;
+    red=(litR+lamp.light)*distant.fraction+amount*pane.outRed;
+    green=(litG+lamp.greenRatio*lamp.light)*distant.fraction+amount*pane.outGreen;
+    blue=(litB+lamp.blueRatio*lamp.light)*distant.fraction+amount*pane.outBlue;
+  end PaneFinish;
 end CityFinish;

@@ -214,6 +214,32 @@ package Session "Projections shared by the desktop and browser session controls"
     demand=max(-1,min(1,gain*(keyPositive-keyNegative+analogPositive-analogNegative)));
   end StickDemand;
 
+  model SelectorStep "Forward and reverse detents, wrapping at either end"
+    input Real current, count, advance, reverse;
+    output Real selected;
+  protected
+    Real target;
+  equation
+    target=current+advance-reverse;
+    selected=noEvent(if target<0 then count-1 else if target>=count then 0 else target);
+  end SelectorStep;
+
+  model TransmitterStick "Circular gate on pointer travel and inverse view of applied commands"
+    input Real pointerX, pointerY, left, top, width, height, positiveLeft, horizontal, vertical;
+    output Real commandX, commandY, thumbLeft, thumbTop;
+  protected
+    Real x, y, radius, orientation;
+  equation
+    orientation=noEvent(if positiveLeft>0 then -1 else 1);
+    x=2*(pointerX-left)/max(1,width)-1;
+    y=1-2*(pointerY-top)/max(1,height);
+    radius=max(1,sqrt(x*x+y*y));
+    commandX=orientation*x/radius;
+    commandY=y/radius;
+    thumbLeft=50+40*orientation*horizontal;
+    thumbTop=50-40*vertical;
+  end TransmitterStick;
+
   model ReadoutScale "Value in the display units declared on a Readout"
     input Real sampleValue, factor;
     output Real reading;
@@ -225,6 +251,7 @@ package Session "Projections shared by the desktop and browser session controls"
     input Real axis "1 and 2 are the left stick. 3 and 4 are the right stick.";
     input Real raw, prior;
     input Real elapsed(unit="s");
+    input Real transmitter "Direct proportional channels for a two-stick transmitter";
     output Real demand, pressure;
   protected
     Real dead, linear, travel, filtered;
@@ -232,9 +259,11 @@ package Session "Projections shared by the desktop and browser session controls"
     dead = noEvent(if axis < 1.5 then 0.135 else if axis < 2.5 then 0.16 else 0.1);
     linear = noEvent(if axis < 1.5 then 0.38 else if axis < 2.5 then 0.66 else 0.32);
     travel = min(1, max(0, (abs(raw) - dead)/(1 - dead)));
-    demand = noEvent(sign(raw)*travel*(linear + (1 - linear)*travel*travel));
-    filtered = demand + (prior - demand)*exp(-max(0, elapsed)/0.048);
-    pressure = noEvent(if abs(filtered - demand) < 0.0001 then demand else filtered);
+    // Flight guidance already limits acceleration and jerk. Let it see the
+    // current stick position, including a release or reversal, on this tick.
+    demand = noEvent(sign(raw)*travel*(if transmitter>0 then 1 else linear + (1 - linear)*travel*travel));
+    filtered = noEvent(if transmitter>0 then demand else demand + (prior - demand)*exp(-max(0, elapsed)/0.048));
+    pressure = noEvent(if elapsed<=0 then prior elseif abs(filtered - demand) < 0.0001 then demand else filtered);
   end Stick;
 
   model Controller "Rearm after neutral, separate trim from camera commands and filter trigger look"

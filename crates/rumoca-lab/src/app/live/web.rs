@@ -37,6 +37,7 @@ struct Packet {
     phase: Option<String>,
     info: Option<Controls>,
     detail: Option<String>,
+    motors: Option<String>,
     time: f64,
     status: String,
     poses: Option<Vec<f64>>,
@@ -55,6 +56,7 @@ fn handle(inbox: &Inbox, data: JsValue) {
     if data.phase.is_some() { queue.phase = data.phase; }
     if data.info.is_some() { queue.controls = data.info; }
     if data.detail.is_some() { queue.detail = data.detail; }
+    if data.motors.is_some() { queue.motors = data.motors; }
     if let Some(poses) = data.poses {
         queue.frame = Some(Frame { poses, time: data.time, status: data.status, swept: data.swept });
         if data.budget_ms > 0. {

@@ -1,26 +1,35 @@
-import {sharkForebodyOffset} from './npc-room.mjs';
+import {entityViews} from './generated/scene-projections.mjs';
 
 // Production rigs driven by the extra FMU outputs published with each rollout.
 export const previewSize={
-  shark:{length:4.8,underwater:true},whale:{length:10,underwater:true},manta:{length:4,underwater:true},
+  shark:{length:4.8,underwater:true},manta:{length:4,underwater:true},
   gull:{length:1.5},microduck:{length:.25,center:.04},submarine:{length:.6,underwater:true},drone:{length:.65},
   motorboat:{length:8,center:.8,pitch:1},whaler:{length:5.9,center:.65,pitch:1},onrt:{length:3.2,center:.22},
   hobie16:{length:6,center:3.5,pitch:1},sailboat:{length:3.2,center:1.6,pitch:1}
 };
+for(const [id,view] of Object.entries(entityViews)){
+  if(view.training?.settings.rigChannels)
+    previewSize[id]={length:view.settings.length,underwater:Boolean(view.training.settings.underwater)};
+}
 export async function loadTrainingRig(T,id){
-  if(id==='shark'||id==='whale'){
+  const rig=entityViews[id]?.training?.settings;
+  if(id==='shark'||rig?.rigChannels){
     const {marineAnimal}=await import('./harbor-traffic.mjs');
     const {group,articulate,mouth}=await marineAnimal(T,id,previewSize[id].length);
     mouth(0);
-    const packet=new Float64Array(id==='shark'?sharkForebodyOffset+2:18);
-    return {group,pose:r=>{
-      if(id==='shark'){
+    if(id==='shark'){
+      const {sharkForebodyOffset}=await import('./npc-room.mjs');
+      const packet=new Float64Array(sharkForebodyOffset+2);
+      return {group,pose:r=>{
         [packet[202],packet[70],packet[72],packet[319],packet[320]]=r;
         packet[sharkForebodyOffset]=r[5]??0;
         articulate(packet);
-      }else{
-        [packet[7],packet[15],packet[16],packet[17]]=r;articulate(packet,0);
-      }
+      }};
+    }
+    const packet=new Float64Array(rig.stateFields.length);
+    return {group,pose:r=>{
+      rig.rigChannels.forEach((slot,i)=>{packet[slot]=r[i];});
+      articulate(packet,0);
     }};
   }
   if(id==='microduck'){

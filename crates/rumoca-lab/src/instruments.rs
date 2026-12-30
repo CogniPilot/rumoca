@@ -1,7 +1,7 @@
 //! Portable, compiled controls and readouts for grouped instrument panels.
 use super::{Control, Gesture, Panel};
 use crate::actions::LEGEND;
-use crate::deck::instruments::{ControlGate, ControlPress, SwitchStart};
+use crate::deck::instruments::{ControlGate, ControlPress, ModifierGain, StickDemand, SwitchStart};
 use serde::Serialize;
 #[cfg(all(feature = "scene", target_arch = "wasm32"))]
 use wasm_bindgen::prelude::*;
@@ -11,6 +11,14 @@ mod bearing {
     include!(concat!(
         env!("OUT_DIR"),
         "/crates/rumoca-lab/src/actions/generated/bearing.rs"
+    ));
+}
+
+#[allow(dead_code, non_snake_case, unused_variables)]
+mod wind_sample {
+    include!(concat!(
+        env!("OUT_DIR"),
+        "/crates/rumoca-lab/src/actions/generated/wind_sample.rs"
     ));
 }
 
@@ -54,6 +62,27 @@ pub(super) fn reading(value: f64, factor: f64) -> f64 {
 }
 
 impl Control {
+    pub(super) fn demand(&self, digital: f64, analog: f64, keys: &impl super::Buttons) -> f64 {
+        let gain = if self.key_gain < 1. && digital != 0. {
+            let modifier = ModifierGain::Input {
+                fast: (self.shift_boost && super::Key::shift_down(keys)).into(),
+                fine: 0.,
+            };
+            (self.key_gain * modifier.project().gain).min(1.)
+        } else {
+            1.
+        };
+        StickDemand::Input {
+            keyPositive: digital * gain,
+            keyNegative: 0.,
+            analogPositive: analog,
+            analogNegative: 0.,
+            gain: 1.,
+        }
+        .project()
+        .demand
+    }
+
     pub(super) fn switch_start(&self, reading: f64) -> f64 {
         SwitchStart::Input {
             initialLevel: if self.parked { 1. } else { self.neutral },
@@ -145,6 +174,23 @@ impl Panel {
             .map_or(id, |c| c.label);
         (gate.pressed > 0., Some(format!("{action} {label}")))
     }
+}
+
+/// Evaluate the same elapsed-time sample for the simulation and the Earth renderer.
+pub fn wind_sample([east, north]: [f64; 2], seconds: f64, gustiness: f64) -> [f64; 2] {
+    use wind_sample as model;
+    let mut p = model::DEFAULT_P;
+    for (name, value) in [
+        ("east", east),
+        ("north", north),
+        ("seconds", seconds),
+        ("gustiness", gustiness),
+    ] {
+        p[model::p_slot(name).unwrap()] = value;
+    }
+    let mut y = [0.; model::Y_LEN];
+    model::refresh_algebraics(0., &mut y, &p).expect("Timeline.WindSample bindings");
+    ["windEast", "windNorth"].map(|name| y[model::y_slot(name).unwrap()])
 }
 
 /// Resolve partial edits against the site's wind at the time of the edit.
@@ -303,6 +349,11 @@ fn duration_text(seconds: f64, precision: usize) -> String {
 
 #[derive(Serialize)]
 pub struct Instruments {
+    pub buttons: [&'static str; 14],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub transmitter: Option<crate::gamepad::Transmitter>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub transmitter_shortcuts: Vec<crate::Shortcut>,
     pub symbols: Vec<crate::chart::Symbol>,
     pub chart_hint: &'static str,
     pub chart_gauge: Option<usize>,
@@ -363,6 +414,11 @@ impl Panel {
             .map(|c| c.descriptor(self.readouts))
             .collect();
         Instruments {
+            buttons: self.button_bindings(),
+            transmitter: self.transmitter(),
+            transmitter_shortcuts: self
+                .transmitter()
+                .map_or_else(Vec::new, |t| self.shortcuts_with(Some(t))),
             pages: self.pages,
             adjustments,
             gauges: self.gauges().collect(),

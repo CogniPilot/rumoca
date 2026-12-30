@@ -1,3 +1,4 @@
+import {swimmers} from './swimmer-bindings.mjs';
 import {committeeCloth,flagFabric} from './committee-flag.mjs';
 import {radioSpectrum} from './radio-spectrum.mjs';
 import {addSpawnedModel} from './model-spawn.mjs';
@@ -619,26 +620,6 @@ export function hoistWaterEntry(){
   };
 }
 
-// A slap needs prior clearance and a downward crossing of the moving water.
-export function surfaceSlap(clearanceToArm,speedToTrigger,quietTime){
-  let priorTime,priorClearance,armed=false,last=-Infinity;
-  return (time,clearance)=>{
-    if(time===priorTime)return 0;
-    const dt=time-priorTime;
-    let speed=0;
-    if(!(dt>0&&dt<.24))armed=false;
-    if(clearance>clearanceToArm)armed=true;
-    else if(armed&&clearance<=0&&priorClearance>0){
-      armed=false;
-      const entry=(priorClearance-clearance)/dt;
-      if(entry>=speedToTrigger&&time-last>=quietTime){last=time;speed=entry;}
-    }
-    if(dt<0)last=-Infinity;
-    priorTime=time;priorClearance=clearance;
-    return speed;
-  };
-}
-
 // Interpolate the tide crossings of the island mesh. Sample only when the
 // tide has moved a few centimetres. The sound belongs to the entire beach.
 export function islandSurfGain(shelf){
@@ -669,7 +650,7 @@ export function islandSurfGain(shelf){
 }
 
 // Preload and playback must use the same keys in the decoded buffer cache.
-const rumble=new URL('../library/audio/Effects/underwater-rumble.flac',import.meta.url).href;
+const rumble=new URL('../library/audio/Effects/underwater-rumble.opus',import.meta.url).href;
 const lapping=new URL('../library/audio/Effects/hull-lapping.opus',import.meta.url).href;
 const washLoops=[
   new URL('../library/audio/Effects/hull-wash.opus',import.meta.url).href,
@@ -821,7 +802,7 @@ export function raceAudio(T,shelf){
   function preloadWater(catamaran=preloadHobie){
     preloadHobie ||= catamaran;
     const files=[rumble,lapping,...washLoops,
-      'diver-exhale.mp3?take=acid',...whaleClips,entryClip(1),entryClip(2),...(preloadHobie?[hobieImpact]:[])];
+      'diver-exhale.mp3?take=acid',...callFiles,entryClip(1),entryClip(2),...(preloadHobie?[hobieImpact]:[])];
     for(const file of files){
       if(!audioBytes.has(file)&&!waterBuffers.has(file)){
         const bytes=recordingBytes(file);
@@ -872,7 +853,7 @@ export function raceAudio(T,shelf){
       filter=audio.createBiquadFilter();filter.type='lowpass';wind=audio.createGain();wind.gain.value=0;
       // Stream the four-minute stereo track without allocating a full decoded buffer on phones.
       rain=new Audio();rain.preload='none';rain.loop=true;
-      rain.src=new URL('../library/audio/Effects/dark-rainy-night.mp3',import.meta.url).href;
+      rain.src=new URL('../library/audio/Effects/dark-rainy-night.opus',import.meta.url).href;
       weather=audio.createGain();weather.gain.value=0;
       audio.createMediaElementSource(rain).connect(weather).connect(effects);
       blower.connect(filter).connect(wind).connect(effects);blower.start();
@@ -1058,7 +1039,8 @@ export function raceAudio(T,shelf){
   }
   function wildlife(kind,distance,pan,underwater,strength){
     if(!enabled||audio.state!=='running'||distance>240)return;
-    if(kind==='fluke slap'){waterSlap(distance,pan,Number(underwater),strength,'fluke');return;}
+    const slap=slapEvents.get(kind);
+    if(slap){waterSlap(distance,pan,Number(underwater),strength,slap);return;}
     if(kind==='fin'){
       if(!level||distance>12||strength<=0)return;
       const t=audio.currentTime,source=audio.createBufferSource(),band=audio.createBiquadFilter();
@@ -1105,65 +1087,74 @@ export function raceAudio(T,shelf){
       });
       return;
     }
-    const t=audio.currentTime,impact=kind==='impact',length=impact?2.35:1.05;
+    const vocals=noiseEvents.get(kind);
+    if(!vocals)return;
+    const t=audio.currentTime,impact=kind===vocals.settings.entry;
+    const {length,cutoff,finalTone,quality,peak,attack,decay,decayTime}=
+      vocals.noise({distance,wet:Number(underwater),strength,impact:Number(impact)});
     const src=audio.createBufferSource(),band=audio.createBiquadFilter(),gain=audio.createGain(),stereo=audio.createStereoPanner();
     src.buffer=noise;src.loop=true;band.type=impact?'lowpass':'bandpass';
-    const cutoff=(impact?1600:2300)*(underwater?.32:1);
-    band.frequency.setValueAtTime(cutoff,t);band.frequency.exponentialRampToValueAtTime(cutoff*(impact?.16:.48),t+length);
-    band.Q.value=impact?.68:.86;stereo.pan.value=pan;
-    const peak=strength*(impact?1.65:.95)/(1+distance/18);
-    gain.gain.setValueAtTime(.0001,t);gain.gain.exponentialRampToValueAtTime(Math.max(.001,peak),t+(impact?.055:.045));
-    if(kind==='spout')gain.gain.exponentialRampToValueAtTime(Math.max(.001,peak*.22),t+.29);
+    band.frequency.setValueAtTime(cutoff,t);band.frequency.exponentialRampToValueAtTime(finalTone,t+length);
+    band.Q.value=quality;stereo.pan.value=pan;
+    gain.gain.setValueAtTime(.0001,t);gain.gain.exponentialRampToValueAtTime(Math.max(.001,peak),t+attack);
+    if(decay>0)gain.gain.exponentialRampToValueAtTime(decay,t+decayTime);
     gain.gain.exponentialRampToValueAtTime(.0001,t+length);
     src.connect(band).connect(gain).connect(stereo).connect(effects);
     src.onended=()=>{for(const n of [src,band,gain,stereo])n.disconnect();};
     src.start(t);src.stop(t+length);
   }
-  const whaleClips=['humpback-song-1.mp3','humpback-song-2.mp3'];
-  const whaleBuffers=new Map();
-  let whaleVoice,loadingWhale,nextWhale=0,whaleClip=0,lastWhaleMix=-Infinity;
-  let whaleGain=0,whalePan=0,whaleCutoff=2000;
-  function mixWhale(voice){
-    const now=audio.currentTime;
-    voice.gain.gain.setTargetAtTime(whaleGain,now,.14);
-    voice.stereo.pan.setTargetAtTime(whalePan,now,.11);
-    voice.filter.frequency.setTargetAtTime(whaleCutoff,now,.15);
-    lastWhaleMix=now;
+  const calls=new Map(),noiseEvents=new Map(),slapEvents=new Map(),callFiles=[];
+  for(const {settings,vocals,presentation} of swimmers){
+    if(!vocals)continue;
+    const cfg=vocals.settings;
+    const clips=cfg.clips.map(file=>new URL('../library/models/'+cfg.libraryModel+'/audio/'+file,import.meta.url).href);
+    callFiles.push(...clips);
+    calls.set(settings.kind,{vocals,clips,index:0,next:0,lastMix:-Infinity,buffers:new Map()});
+    noiseEvents.set(cfg.exhale,vocals);
+    noiseEvents.set(cfg.entry,vocals);
+    if(presentation?.settings.slapEvent)slapEvents.set(presentation.settings.slapEvent,vocals);
   }
-  function whaleSong(distance,pan,depth,running){
+  function mixCall(call){
+    const now=audio.currentTime,{voice,gain,pan,cutoff,vocals:{settings:cfg}}=call;
+    voice.gain.gain.setTargetAtTime(gain,now,cfg.gainTime);
+    voice.stereo.pan.setTargetAtTime(pan,now,cfg.panTime);
+    voice.filter.frequency.setTargetAtTime(cutoff,now,cfg.toneTime);
+    call.lastMix=now;
+  }
+  function submergedCall(kind,distance,pan,depth,running){
     if(!audio||!enabled||audio.state!=='running')return;
-    const now=audio.currentTime;
-    const wet=running&&depth>0&&distance<70;
-    const margin=Math.max(0,Math.min(1,(70-distance)/20));
-    whaleGain=wet?.80*Math.min(1,depth/.5)*margin/(1+(distance/20)**2):0;
-    whalePan=pan;
-    whaleCutoff=Math.max(800,4200-43*distance);
-    if(whaleVoice&&now-lastWhaleMix>=.06)mixWhale(whaleVoice);
-    if(!wet){if(!whaleVoice)nextWhale=now;return;}
-    if(!whaleGain||whaleVoice||loadingWhale||now<nextWhale)return;
-    const file=whaleClips[whaleClip%whaleClips.length];
-    if(!whaleBuffers.has(file))whaleBuffers.set(file,decodeRecording(file));
-    const recording=whaleBuffers.get(file);loadingWhale=recording;
+    const call=calls.get(kind);
+    if(!call)return;
+    const now=audio.currentTime,{vocals,clips,buffers}=call;
+    Object.assign(call,vocals.mix({distance,depth,running:Number(running),limit:vocals.settings.range}),{pan});
+    if(call.voice&&now-call.lastMix>=vocals.settings.refresh)mixCall(call);
+    if(!call.wet){if(!call.voice)call.next=now;return;}
+    if(!call.gain||call.voice||call.loading||now<call.next)return;
+    const file=clips[call.index%clips.length];
+    if(!buffers.has(file))buffers.set(file,decodeRecording(file));
+    const recording=buffers.get(file);call.loading=recording;
     void recording.then(buffer=>{
-      if(loadingWhale!==recording||!enabled||audio.state!=='running'||!whaleGain)return;
+      if(call.loading!==recording||!enabled||audio.state!=='running'||!call.gain)return;
       const source=audio.createBufferSource(),gain=audio.createGain(),filter=audio.createBiquadFilter(),stereo=audio.createStereoPanner();
       source.buffer=buffer;gain.gain.value=0;filter.type='lowpass';
-      stereo.pan.value=whalePan;filter.frequency.value=whaleCutoff;
+      stereo.pan.value=call.pan;filter.frequency.value=call.cutoff;
       source.connect(filter).connect(gain).connect(stereo).connect(effects);
       const voice={source,gain,stereo,filter};
-      whaleVoice=voice;
-      mixWhale(voice);whaleClip++;
+      call.voice=voice;
+      mixCall(call);call.index++;
       source.onended=()=>{
         for(const node of [source,filter,gain,stereo])node.disconnect();
-        if(whaleVoice===voice){whaleVoice=undefined;nextWhale=audio.currentTime+3+2*Math.random();}
+        if(call.voice!==voice)return;
+        call.voice=undefined;
+        call.next=audio.currentTime+vocals.pause({clipNumber:call.index}).seconds;
       };
       source.start();
     }).catch(error=>{
-      if(loadingWhale!==recording)return;
-      whaleBuffers.delete(file);whaleClip++;
-      nextWhale=audio.currentTime+3;
-      console.warn('Humpback recording unavailable',error);
-    }).finally(()=>{if(loadingWhale===recording)loadingWhale=undefined;});
+      if(call.loading!==recording)return;
+      buffers.delete(file);call.index++;
+      call.next=audio.currentTime+vocals.settings.retry;
+      console.warn('Recording unavailable',file,error);
+    }).finally(()=>{if(call.loading===recording)call.loading=undefined;});
   }
   const launches=new Map(),entryBuffers=new Map();
   const hobieImpact='hobie-hull-impact.wav';
@@ -1179,17 +1170,18 @@ export function raceAudio(T,shelf){
   }
   function prepareHobieSplash(){if(audio&&enabled)void entryRecording(hobieImpact);}
   function waterSlap(distance,balance,wet,strength,kind='hull'){
-    const fluke=kind==='fluke',hobie=kind==='hobie';
-    const reach=fluke?65:27;
+    const hobie=kind==='hobie';
+    const reach=kind?.settings?.slapRange??27;
     if(!enabled||!level||audio.state!=='running'||distance>reach||!(strength>0))return;
     const at=audio.currentTime,variant=hobie?1:splashVariant++%2+1;
     void entryRecording(hobie?hobieImpact:entryClip(variant)).then(buffer=>{
       if(!buffer||!enabled||!level||audio.state!=='running'||audio.currentTime-at>.28)return;
       const sound=audio.createBufferSource(),pan=audio.createStereoPanner(),gain=audio.createGain(),filter=audio.createBiquadFilter();
-      sound.buffer=buffer;sound.playbackRate.value=hobie?1:(fluke?.69:1.16)+.16*(variant-1);
+      const slap=kind?.slap?.({distance,reach,wet,strength,variant});
+      sound.buffer=buffer;sound.playbackRate.value=slap?.rate??(hobie?1:1.16+.16*(variant-1));
       pan.pan.value=balance;filter.type='lowpass';
-      filter.frequency.value=(fluke?8600:11500)*(1-wet)+1250*wet;
-      gain.gain.value=(fluke?1.1:.72)*(1-.35*wet)*Math.min(1,strength)/(1+distance/(fluke?13:6))*(1-distance/reach);
+      filter.frequency.value=slap?.tone??(11500*(1-wet)+1250*wet);
+      gain.gain.value=slap?.gain??(.72*(1-.35*wet)*Math.min(1,strength)/(1+distance/6)*(1-distance/reach));
       sound.connect(filter).connect(gain).connect(pan).connect(effects);
       sound.onended=()=>{for(const node of [sound,filter,gain,pan])node.disconnect();};
       sound.start();
@@ -1308,7 +1300,7 @@ export function raceAudio(T,shelf){
       console.warn('Sound effect unavailable',file.href,error);
     }
   }
-  const glassCue=new URL('./assets/island/glass-breaking.wav',import.meta.url);
+  const glassCue=new URL('../library/models/Worlds.Ocean.World/audio/glass-breaking.opus',import.meta.url);
   function glassImpact([x,y,z],camera){
     const dx=x-camera.position.x,dy=y-camera.position.y,dz=z-camera.position.z,distance=Math.hypot(dx,dy,dz);
     if(distance>22)return;
@@ -1346,7 +1338,7 @@ export function raceAudio(T,shelf){
       if(audio&&audio.state!=='closed')void audio.close().catch(()=>{});
     }};
   let outputFailed=false;
-  const effectsMethods={update,water,signal,finishGun,thunder,wildlife,imagingHit,motorSound,bilgeSound,droneSound,updateEntityAudio,submarineSound,hoistWater,structureImpact,floodSound,whaleSong,waterSlap,prepareHobieSplash,footstep,glassImpact,playCue};
+  const effectsMethods={update,water,signal,finishGun,thunder,wildlife,imagingHit,motorSound,bilgeSound,droneSound,updateEntityAudio,submarineSound,hoistWater,structureImpact,floodSound,submergedCall,waterSlap,prepareHobieSplash,footstep,glassImpact,playCue};
   for(const [name,mix] of Object.entries(effectsMethods)){
     mixer[name]=(...args)=>{
       if(outputFailed)return;

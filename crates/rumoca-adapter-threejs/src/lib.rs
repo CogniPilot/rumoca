@@ -5,8 +5,9 @@ mod stage;
 
 pub use pipeline::{bind_instances, bind_waterline, depth_image, ocean_dome, terrain_programs};
 pub use stage::{
-    basin_preview, bind_material, bind_preview, city_preview, coastal_stages, harbor_materials,
-    ocean_tiles, submerged_lamp, survey_preview, training_preview,
+    basin_preview, bind_material, bind_ocean_kernel, bind_preview, city_preview, coastal_stages,
+    harbor_materials, marine_materials, ocean_stages, ocean_tiles, submerged_lamp, survey_preview,
+    training_preview,
 };
 
 use anyhow::{Context, Result};
@@ -14,23 +15,8 @@ use std::fmt::Write;
 
 const STAGE: &str = include_str!("../templates/stage.jinja");
 
-// The remaining WebGL bindings are also the migration inventory checked by Lab.
-// Removing an entry from here prevents the old file from coming back unnoticed.
-macro_rules! legacy_bindings {
-    ($($vis:vis $key:ident => $file:literal),+ $(,)?) => {
-        $($vis const $key: &str = include_str!(concat!("../templates/", $file));)+
-
-        pub fn is_template(path: &str) -> bool {
-            matches!(path, "stage.jinja" $(| $file)+)
-        }
-    };
-}
-
-legacy_bindings! {
-    pub MARINE_FINISH => "marine-finish.glsl.jinja",
-    pub OCEAN_FINISH => "ocean-finish.jinja",
-    pub OCEAN_GRID => "ocean-grid.jinja",
-    pub STOCK_FINISH => "stock-finish.mjs.jinja",
+pub fn is_template(path: &str) -> bool {
+    path == "stage.jinja"
 }
 
 /// Bind the packed point-source catalog for both the ocean and terrestrial domes.
@@ -74,6 +60,7 @@ pub fn emit_stages(env: &mut minijinja::Environment<'_>, glsl: &mut String) -> R
     let depth = env.render_str(STAGE, minijinja::context!(part => "volume-depth"))?;
     env.add_global("volumeDepth", depth);
     pipeline::emit(env, glsl)?;
+    glsl.push_str(&env.render_str(STAGE, minijinja::context!(part => "surface-vertex"))?);
     let fragment = env.render_str(STAGE, minijinja::context!(part => "surface"))?;
     writeln!(
         glsl,

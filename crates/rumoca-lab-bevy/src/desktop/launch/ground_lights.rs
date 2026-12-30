@@ -19,7 +19,11 @@ pub(super) fn survey(catalog: &Catalog, name: &str) -> Option<Vec<u8>> {
         .host
         .assets
         .as_ref()
-        .and_then(|root| std::fs::read(root.join(&file)).ok())
+        .and_then(|root| {
+            root.parent()
+                .and_then(|sim| std::fs::read(sim.join(&file)).ok())
+                .or_else(|| std::fs::read(root.join(&file)).ok())
+        })
         .or_else(|| embedded(name).map(<[u8]>::to_vec))
 }
 

@@ -5,9 +5,13 @@ use anyhow::{Context, Result, ensure};
 use minijinja::{Environment, context};
 use std::{collections::BTreeMap, fmt::Write};
 
+mod film;
 mod harbor;
+mod optics;
 mod studio;
-pub use harbor::harbor_materials;
+mod water;
+pub use harbor::{harbor_materials, marine_materials};
+pub use water::{bind_ocean_kernel, ocean_stages};
 
 #[derive(Clone, Copy)]
 enum Source {
@@ -110,9 +114,63 @@ fn layout(model: &str) -> Option<Pass> {
         _ => {
             return surface_layout(model)
                 .or_else(|| light_layout(model))
-                .or_else(|| point_layout(model));
+                .or_else(|| point_layout(model))
+                .or_else(|| finish_layout(model));
         }
     })
+}
+
+fn finish_layout(model: &str) -> Option<Pass> {
+    let mut pass = Pass {
+        export: "BeaconFragment",
+        geometry: "beam",
+        target: "rgba",
+        inputs: &[
+            (Builtin("coord"), "axial side"),
+            (Uniform("strength"), "strength"),
+        ],
+        outputs: "red green blue alpha",
+        sampler: None,
+        display: false,
+        log_depth: false,
+    };
+    match model {
+        "BeaconPaint" => {}
+        "BeaconPoint" => {
+            pass.export = "BeaconVertex";
+            pass.target = "position";
+            pass.inputs = &[
+                (Builtin("uv"), "u v"),
+                (Builtin("modelViewMatrix[3]"), "x y z"),
+                (Builtin("0."), "eyeX"),
+                (Builtin("0."), "eyeY"),
+                (Builtin("0."), "eyeZ"),
+                (Builtin("axis"), "axisX axisY axisZ"),
+            ];
+            pass.outputs = "viewX viewY viewZ axial side";
+        }
+        "WreckLayer" => {
+            pass.export = "WreckFragment";
+            pass.geometry = "quad";
+            pass.target = "alpha";
+            pass.inputs = &[(Uniform("transparency"), "transparency")];
+            pass.outputs = "opacity";
+            pass.sampler = Some("image");
+        }
+        "RegulatorBubble" => {
+            pass.export = "RegulatorBubble";
+            pass.geometry = "material";
+            pass.target = "opacity";
+            pass.inputs = &[
+                (Builtin("diffuseColor"), "_ _ _ opacity"),
+                (Builtin("vViewPosition"), "viewX viewY viewZ"),
+                (Builtin("normal"), "normalX normalY normalZ"),
+            ];
+            pass.outputs = "alpha";
+        }
+        _ => return None,
+    }
+    Some(pass)
 }
 
 fn point_layout(model: &str) -> Option<Pass> {
@@ -334,7 +392,7 @@ fn light_layout(model: &str) -> Option<Pass> {
         "CruiserShadow" => Pass {
             export: "CruiserShadow",
             geometry: "spot",
-            target: "rgb",
+            target: "cookie",
             inputs: &[
                 (Builtin("spotColor"), "r g b a"),
                 (Builtin("spotLight.position"), "x y z"),
@@ -646,12 +704,90 @@ fn projector_interface(symbol: &str) -> Result<Interface> {
 
 fn surface_interface(symbol: &str) -> Option<Interface> {
     Some(match symbol {
+        "earthCityPane" => preview_interface("cityPane").ok()?,
+        "earthFacadeFinish" => sample_ports!(
+            "red green blue"; "vUv" => "u v", "bayDx" => "ux vx", "bayDy" => "uy vy",
+            "viewTime" => "seconds", "sun.y" => "sunUp", "lit" => "litR litG litB"
+        ),
+        "earthWindowLight" => sample_ports!(
+            "red green blue";
+            "viewTime" => "seconds",
+            "site.originX" => "x", "site.originY" => "y", "site.originZ" => "z",
+            "distance_m" => "rangeM", "roughnessFactor" => "rough",
+            "site.widthM" => "widthM", "site.heightM" => "heightM",
+            "texCoord.y" => "v", "site.pixelV" => "pixelV",
+            "lit" => "litR litG litB", "texel" => "roomR roomG roomB", "sky" => "skyR skyG skyB",
+            "ray.viewCos" => "viewCos", "s.facing" => "lightCos", "ray.elevation" => "reflectedUp",
+            "ray.solarCosine" => "reflectedSun", "ray.solarHeight" => "sunUp"
+        ),
+        "earthTreeRange" => sample_ports!(
+            "nearTree gain fadeStart fadeEnd"; "treeEye" => "eyeX eyeY eyeZ",
+            "instanceMatrix[3]" => "originX originY originZ"
+        ),
+        "earthTileCoverage" => sample_ports!(
+            "keepPixel"; "gl_FragCoord" => "pixelX pixelY", "tileCoverage" => "low high"
+        ),
+        "earthTreeMask" => sample_ports!(
+            "keepPixel"; "gl_FragCoord" => "pixelX pixelY",
+            "treeCoverage" => "coverage", "treeDetail" => "detail"
+        ),
+        "earthBladeMotion" => (
+            &[
+                (Builtin("treeTime"), "seconds"),
+                (Builtin("treeWind"), "windEast windNorth"),
+                (Builtin("position"), "x y z"),
+                (Builtin("uv"), "rise stiffness"),
+                (Builtin("treeEye"), "eyeX eyeY eyeZ"),
+                (Uniform("depositState"), "_ pack _ _"),
+                (Uniform("seasonState"), "_ _ winter snowline"),
+            ],
+            "pointX pointY pointZ",
+        ),
+        "earthTreeMotion" => (
+            &[
+                (Uniform("treeTime"), "seconds"),
+                (Uniform("treeWind"), "windEast windNorth"),
+                (Uniform("treeMotion"), "role"),
+                (Builtin("position"), "x y z"),
+                (Builtin("instanceMatrix[3]"), "originX originY originZ"),
+                (Builtin("instanceMatrix[1].y"), "height"),
+                (Builtin("instanceMatrix[0]"), "axisXX _ axisXZ"),
+                (Builtin("instanceMatrix[2]"), "axisZX _ axisZZ"),
+                (Uniform("treeEye"), "eyeX eyeY eyeZ"),
+            ],
+            "pointX pointZ coverage",
+        ),
+        "earthRoomLight" => sample_ports!(
+            "red green blue"; "point" => "x y z", "n" => "nx ny nz",
+            "fixture" => "lightX lightY lightZ radius", "radiance" => "lightR lightG lightB",
+            "lamp" => "r g b"
+        ),
+        "earthRoomGlow" => sample_ports!(
+            "red green blue"; "totalEmissiveRadiance" => "r g b", "sourceENU.z" => "sunUp"
+        ),
+        "earthFilmBlend" => sample_ports!(
+            "red green blue"; "lit" => "r g b", "finish" => "finishR finishG finishB",
+            "s.reflective" => "reflective", "puddle" => "pool"
+        ),
+        "earthSeasonCover" => sample_ports!(
+            "red green blue cover";
+            "world" => "x y z", "surfaceClass" => "exposure", "surfaceEvergreen" => "evergreen",
+            "diffuseColor" => "r g b", "depositState.y" => "pack",
+            "seasonState" => "spring autumn winter snowline"
+        ),
+        "earthDeposit" => sample_ports!(
+            "red green blue roughness metallic normalX normalY normalZ reflection";
+            "world" => "x _ z", "pixel" => "pixel", "n" => "nx ny nz",
+            "diffuseColor" => "r g b", "roughnessFactor" => "rough", "metalnessFactor" => "metal",
+            "surfaceClass" => "exposure", "depositState" => "water _ rain seconds",
+            "seasonal.w" => "pack"
+        ),
         "earthLocalSurface" => sample_ports!(
             "red green blue baseR baseG baseB viewX viewY viewZ facing sunUp path fill haze reflective";
             "0." => "airOverlay",
             "point" => "x y z", "eye" => "eyeX eyeY eyeZ", "waterLevel" => "tide",
             "float(hasWater)" => "water", "n" => "nx ny nz", "sun" => "sunX sunY sunZ",
-            "1." => "visibility", "diffuseColor" => "r g b opacity", "metalnessFactor" => "metal",
+            "getShadowMask()" => "visibility", "diffuseColor" => "r g b opacity", "metalnessFactor" => "metal",
             "roughnessFactor" => "rough", "0." => "emission", "viewTime" => "waveTime",
             "separateLighting" => "separateLighting", "opticalRange" => "opticalRange",
             "fabric" => "fabricOpacity fabricHeight", "ink" => "printRed printGreen printBlue printCoverage"
@@ -717,7 +853,7 @@ fn preview_interface(symbol: &str) -> Result<Interface> {
                 (Builtin("worldDx"), "wxX wxY wxZ"),
                 (Builtin("worldDy"), "wyX wyY wyZ"),
             ],
-            "texU texV originX originY originZ incidence lookY",
+            "texU texV originX originY originZ incidence lookY widthM heightM pixelV",
         ),
         "cityGlass" => (
             &[
@@ -986,8 +1122,18 @@ pub fn bind_material(
     function: String,
 ) -> Result<()> {
     let symbol = format!("earth{model}");
-    if let Some(ports) = surface_interface(&symbol) {
-        return bind_checked(stages, &symbol, inputs, outputs, function, ports);
+    if let Some(ports) = surface_interface(&symbol).or_else(|| harbor::finish_interface(model)) {
+        bind_checked(stages, &symbol, inputs, outputs, function, ports)?;
+        if model == "TreeMotion" {
+            glsl.push_str(&stages.render_str(
+                crate::STAGE,
+                context!(part => "deform", export => model, op => kernel(stages, &symbol)?,
+                         view => kernel(stages, "earthTreeRange")?,
+                         blade => kernel(stages, "earthBladeMotion")?,
+                         mask => kernel(stages, "earthTreeMask")?),
+            )?);
+        }
+        return Ok(());
     }
     bind(stages, glsl, model, inputs, outputs, &function)
         .with_context(|| format!("binding material {model}"))?;
@@ -1024,29 +1170,13 @@ fn bind(
         enabled,
         variant,
     } = pass.bindings(inputs)?;
-    if pass.geometry == "material" {
+    if matches!(pass.geometry, "material" | "spot") {
         out.push_str(&env.render_str(
             crate::STAGE,
             context!(
-                part => pass.target, export => pass.export, model, arguments, function => serde_json::to_string(function)?,
+                part => pass.target, export => pass.export, model, arguments, function,
             ),
         )?);
-        return Ok(());
-    }
-    if pass.geometry == "spot" {
-        let hook = env.render_str(crate::STAGE, context!(part => "cookie", model, arguments))?;
-        writeln!(
-            out,
-            "export const {}Stage = {};",
-            pass.export,
-            serde_json::to_string(function)?
-        )?;
-        writeln!(
-            out,
-            "export const {}Lookup = {};",
-            pass.export,
-            serde_json::to_string(&hook)?
-        )?;
         return Ok(());
     }
     let vertex_kernel = matches!(
@@ -1419,6 +1549,19 @@ mod tests {
         }
         let mut bundle = String::new();
         for model in [
+            "TreeRange",
+            "TileCoverage",
+            "TreeMask",
+            "BladeMotion",
+            "TreeMotion",
+            "SeasonCover",
+            "Deposit",
+            "FilmBlend",
+            "RoomLight",
+            "RoomGlow",
+            "CityPane",
+            "WindowLight",
+            "FacadeFinish",
             "LocalSurface",
             "ReflectionRay",
             "SurfaceFinish",
@@ -1429,6 +1572,7 @@ mod tests {
             let inputs = ports
                 .iter()
                 .flat_map(|(_, group)| group.split_whitespace())
+                .filter(|port| *port != "_")
                 .rev()
                 .collect::<Vec<_>>()
                 .join(" ");
@@ -1455,14 +1599,43 @@ mod tests {
                 format!("kernel_{model}"),
             )?;
         }
+        assert!(bundle.contains("bindTreeMotion(shader,uniforms)"));
+        assert!(bundle.contains("uniform vec2 treeWind;"));
+        assert!(bundle.contains("treeView=earthTreeRange(instanceMatrix[3].z,instanceMatrix[3].y,instanceMatrix[3].x,treeEye.z,treeEye.y,treeEye.x)"));
+        assert!(bundle.contains(concat!(
+            "treeCoverage=treeView.x;\n",
+            "    if(treeDetail>=0.0 && treeView.y>0.0){\n",
+            "      transformed.xz=earthTreeMotion(treeEye.z,treeEye.y,treeEye.x"
+        )));
+        assert!(
+            bundle.contains("earthTreeMask(treeDetail,treeCoverage,gl_FragCoord.y,gl_FragCoord.x)")
+        );
         let stage = env.render_str(crate::STAGE, context!(part => "surface"))?;
-        assert_eq!(stage.matches("kernel_").count(), 5);
+        assert_eq!(stage.matches("kernel_").count(), 14);
+        assert!(
+            stage.contains(
+                "earthSeasonCover(seasonState.w,seasonState.z,seasonState.y,seasonState.x,"
+            )
+        );
+        assert!(stage.contains(
+            "earthDeposit(seasonal.w,depositState.w,depositState.z,depositState.x,surfaceClass,"
+        ));
+        assert!(stage.contains("earthFilmBlend(puddle,s.reflective,"));
+        assert!(stage.contains("earthRoomLight(lamp.z,lamp.y,lamp.x,radiance.z,"));
+        assert!(stage.contains("earthRoomGlow(sourceENU.z,totalEmissiveRadiance.z,"));
+        assert!(stage.contains("earthCityPaneResult site=earthCityPane("));
+        assert!(stage.contains("lit=earthWindowLight("));
+        assert!(stage.contains("lit=earthFacadeFinish("));
+        assert!(stage.contains("site.pixelV,texCoord.y,site.heightM,site.widthM,"));
         assert!(
             stage.contains(
                 "earthLocalSurface(ink.w,ink.z,ink.y,ink.x,fabric.y,fabric.x,opticalRange"
             )
         );
-        assert!(stage.contains("if(s.reflective>0.)"));
+        assert!(stage.contains("if(s.reflective>0. || puddle>0.)"));
+        assert!(stage.contains("#include <shadowmap_pars_fragment>"));
+        assert!(stage.contains("#include <shadowmask_pars_fragment>"));
+        assert!(stage.contains("diffuseColor.x,getShadowMask(),sun.z"));
         assert!(stage.contains("earthSurfaceEmission(s.haze,s.fill,s.path,"));
         assert!(stage.contains("earthAirframeFootprint(clipPoint.y,clipPoint.x)"));
         Ok(())
@@ -1604,6 +1777,10 @@ mod tests {
             "ParcelVertex",
             "ParcelPixel",
             "WindowAlpha",
+            "RegulatorBubble",
+            "WreckLayer",
+            "BeaconPoint",
+            "BeaconPaint",
             "BubblePoint",
             "BubblePixel",
             "SiltPoint",
@@ -1625,8 +1802,12 @@ mod tests {
                 "checkedKernel",
             )?;
         }
-        assert_eq!(bundle.matches("checkedKernel").count(), 20);
-        assert_eq!(bundle.matches("void main()").count(), 22);
+        assert_eq!(bundle.matches("checkedKernel").count(), 24);
+        assert_eq!(bundle.matches("void main()").count(), 25);
+        assert!(bundle.contains("earthRegulatorBubble(diffuseColor.w,vViewPosition.x"));
+        assert!(bundle.contains("earthBeaconPoint(uv.x,uv.y,modelViewMatrix[3].x"));
+        assert!(bundle.contains("earthBeaconPaint(coord.x,coord.y,strength)"));
+        assert!(bundle.contains("earthWreckLayer(transparency)"));
         assert!(bundle.contains("earthWindowAlpha(diffuseColor.w,normal.x,normal.y,normal.z"));
         assert!(bundle.contains("earthSiltPixel(gl_PointCoord.x,gl_PointCoord.y,vertexColor.w)"));
         assert!(bundle.contains("earthBowPixel(coord.x,coord.y,profile.x,profile.y,variantValue"));

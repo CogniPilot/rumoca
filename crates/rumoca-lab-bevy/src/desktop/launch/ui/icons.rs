@@ -1,51 +1,47 @@
-//! Reuse the Modelica tab strokes across dock rebuilds and palette changes.
+//! Reuse the Lab mark and Modelica tab strokes across menu and dock rebuilds.
 use bevy::{
     asset::RenderAssetUsages,
-    image::{CompressedImageFormats, ImageSampler, ImageType},
     prelude::*,
     render::render_resource::{Extent3d, TextureDimension, TextureFormat},
 };
-use rumoca_lab::actions::Id;
+use rumoca_lab::{
+    actions::{Id, Palette},
+    appearance::{LAB_ICON_SIZE, lab_icon},
+};
 use std::collections::{BTreeMap, btree_map::Entry};
 use zeno::{Cap, Join, Mask, Stroke};
 
 const SIZE: u32 = 48;
 
 #[derive(Default)]
-pub(crate) struct TabIcons(BTreeMap<Id, Handle<Image>>);
+pub(crate) struct TabIcons {
+    strokes: BTreeMap<Id, Handle<Image>>,
+    marks: [Option<Handle<Image>>; 2],
+}
 
 impl TabIcons {
+    pub(crate) fn mark(&mut self, images: &mut Assets<Image>, palette: &Palette) -> ImageNode {
+        let daylight = palette.value == "daylight";
+        let handle = self.marks[usize::from(daylight)]
+            .get_or_insert_with(|| images.add(square(LAB_ICON_SIZE, lab_icon(daylight))));
+        ImageNode::new(handle.clone())
+    }
+
     pub(crate) fn image(
         &mut self,
         id: Id,
         images: &mut Assets<Image>,
         color: Color,
     ) -> Option<ImageNode> {
-        let handle = match self.0.entry(id) {
+        let handle = match self.strokes.entry(id) {
             Entry::Occupied(entry) => entry.into_mut(),
             Entry::Vacant(entry) => entry.insert(images.add(raster(id)?)),
         };
-        let tint = if id == Id::DockToggle {
-            Color::WHITE
-        } else {
-            color
-        };
-        Some(ImageNode::new(handle.clone()).with_color(tint))
+        Some(ImageNode::new(handle.clone()).with_color(color))
     }
 }
 
 fn raster(id: Id) -> Option<Image> {
-    if id == Id::DockToggle {
-        return Image::from_buffer(
-            include_bytes!("../../../../../../assets/brand/rumoca.png"),
-            ImageType::Extension("png"),
-            CompressedImageFormats::NONE,
-            true,
-            ImageSampler::default(),
-            RenderAssetUsages::default(),
-        )
-        .ok();
-    }
     if matches!(id, Id::Root | Id::Header) {
         return None;
     }
@@ -59,17 +55,22 @@ fn raster(id: Id) -> Option<Image> {
         .transform(Some(zeno::Transform::scale(scale, scale)))
         .style(Stroke::new(1.8).join(Join::Round).cap(Cap::Round))
         .render();
-    Some(Image::new(
+    let rgba = alpha.into_iter().flat_map(|a| [255, 255, 255, a]).collect();
+    Some(square(SIZE, rgba))
+}
+
+fn square(size: u32, rgba: Vec<u8>) -> Image {
+    Image::new(
         Extent3d {
-            width: SIZE,
-            height: SIZE,
+            width: size,
+            height: size,
             depth_or_array_layers: 1,
         },
         TextureDimension::D2,
-        alpha.into_iter().flat_map(|a| [255, 255, 255, a]).collect(),
+        rgba,
         TextureFormat::Rgba8UnormSrgb,
         RenderAssetUsages::default(),
-    ))
+    )
 }
 
 #[cfg(test)]
@@ -92,11 +93,34 @@ mod tests {
             assert!(pixels.clone().any(|p| p[3] == 255), "{id:?}");
             assert!(pixels.clone().any(|p| p[3] == 0), "{id:?}");
         }
-        let logo = icons
-            .image(Id::DockToggle, &mut images, Color::BLACK)
-            .unwrap();
-        assert_eq!(logo.color, Color::WHITE);
         assert!(icons.image(Id::Pause, &mut images, Color::WHITE).is_none());
-        assert_eq!(images.len(), Id::Root.children().len() + 1);
+        assert_eq!(images.len(), Id::Root.children().len());
+    }
+
+    #[test]
+    fn launcher_and_dock_reuse_two_untinted_lab_marks() {
+        let mut images = Assets::default();
+        let mut icons = TabIcons::default();
+        let palette = |name| {
+            rumoca_lab::actions::PALETTES
+                .iter()
+                .find(|p| p.value == name)
+                .unwrap()
+        };
+        let ocean = icons.mark(&mut images, palette("ocean"));
+        let daylight = icons.mark(&mut images, palette("daylight"));
+        let contrast = icons.mark(&mut images, palette("contrast"));
+        assert_eq!(ocean.image, contrast.image);
+        assert_ne!(ocean.image, daylight.image);
+        assert_eq!(images.len(), 2);
+        for (mark, light) in [(ocean, false), (daylight, true)] {
+            assert_eq!(mark.color, Color::WHITE);
+            let image = images.get(&mark.image).unwrap();
+            assert_eq!(
+                (image.width(), image.height()),
+                (LAB_ICON_SIZE, LAB_ICON_SIZE)
+            );
+            assert_eq!(image.data.as_deref(), Some(lab_icon(light).as_slice()));
+        }
     }
 }

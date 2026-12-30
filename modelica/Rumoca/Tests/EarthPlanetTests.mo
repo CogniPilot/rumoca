@@ -81,6 +81,20 @@ model EarthPlanetTests "Planet textures, cloud integration and catalog star foot
     quality=2,baseM=1000,atlas=0);
   EarthAtmosphere.DeckSpan emptyDeck(baseM=1000,topM=2000,lowCover=0,midCover=0.7,middle=0,count=atlas.count);
   EarthAtmosphere.DeckTap sampleDeck(base=1,top=2,x=1,y=2,z=0,dx=0.6,dy=0,dz=0.8,samples=4,index=0);
+  EarthAtmosphere.FallPlan fall[5](rain={0,18,0,18,18},snow={0,0,2.2,0,0},each hail=0,
+    altitudeM={3,3,3,2500,3},each topM=2300,rangeM={90,90,90,90,0.8},each solarSine=0.6,each quality=1);
+  EarthAtmosphere.FallTap drops[4](each layer=0,eyeE={-1.79125,-1.79125,-1.05125,-1.79125},
+    eyeN={0.05875,0.05875,0.05875,-0.00625},each eyeU=0.08,each dx=1,each dy=0,each dz=0,
+    rangeM={10,1.7,10,10},each angularWidth=0.001,each windE=1,each windN=0,travelE={0,0,1,0},
+    each travelN=0,each seconds=0,each density=1,frozen={0,0,0,1});
+  EarthAtmosphere.SnowCrystal flakes[3](each x=0,each y=0.72,z={0,0.14,0.14},
+    each dx=1,each dy=0,each dz=0,each seconds=0,each grain=0,each blur=0.03,crystal={1,1,0});
+  EarthAtmosphere.FallLight litSnow[3](each dx=0,each dy=0,each dz=1,
+    each sunX=0,each sunY=0,sunZ={1,1,-1},cover={0,1,1},daylight={1,1,0.095},
+    each frozen=1,each grain=0.6,each opacity=0.5,each coverage=0.4);
+  EarthAtmosphere.Shelter shelter[5](east={9,10.1,9,9,30},each north=21,up={191,191,193.1,189,191},
+    each originE=10,each originN=20,each base=190,each u=0,each v=1,each width=8,
+    each depth=4,each height=3);
   EarthAtmosphere.LayerSample blocked(eyeDepth=500,viewZ=-1,entry=1,exitDistance=2,
     clipX=0.5,clipY=-0.5,clipW=1);
   EarthAtmosphere.LayerSample partialLayer(eyeDepth=1500,viewZ=-1,entry=1,exitDistance=2,
@@ -177,6 +191,23 @@ equation
     "Cube corners select the last positive X texel and the first negative X texel");
   assert(abs(star.radiusSquared-5)<1e-10 and star.visible>0.5,
     "Two horizontal pixels and one vertical pixel remain visible in an oblique frame");
+  assert(fall[1].taps<0.5 and fall[2].density>0.99 and fall[3].frozen>0.99
+    and fall[4].taps<0.5 and fall[5].taps<0.5,
+    "Precipitation responds to liquid-equivalent rates, sight distance and the cloud ceiling");
+  assert(drops[1].alpha>0.2 and drops[2].alpha<1e-6 and abs(drops[1].alpha-drops[3].alpha)<1e-6
+    and drops[4].alpha<1e-6,
+    "Rain traces a longer streak than snow, moves with the wind and stops at opaque geometry");
+  assert(flakes[1].coverage>0.95 and flakes[2].coverage<0.15 and flakes[3].coverage>0.99,
+    "Only resolved snow cuts transparent gaps between dendrites");
+  assert(litSnow[1].red>litSnow[2].red and litSnow[2].red>litSnow[3].red
+    and abs(litSnow[1].alpha-0.2)<1e-8 and abs(litSnow[1].alpha-litSnow[3].alpha)<1e-8,
+    "Cloud cover and daylight dim scattered light without changing coverage");
+  assert(shelter[1].inside>0.5 and shelter[2].inside<0.5 and shelter[2].nearby>0.5
+    and shelter[3].inside<0.5 and shelter[4].inside<0.5 and shelter[5].nearby<0.5,
+    "A rotated room excludes indoor samples only, preserving precipitation outside and above");
+  assert(abs(drops[1].sampleE-0.05875)<1e-8 and abs(drops[1].sampleN-0.05875)<1e-8
+    and abs(drops[1].sampleU-0.05875)<1e-8,
+    "A drop is tested at its advected cell center in the survey frame");
   assert(blocked.march<0.5 and blocked.cached<0.5,
     "A surface before cloud entry occludes the entire layer");
   assert(partialLayer.march>0.5 and partialLayer.cached<0.5 and abs(partialLayer.clipDistance-1.5)<1e-10,

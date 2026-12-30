@@ -1,6 +1,24 @@
 {% macro invoke(op) -%}
 {{ op.function }}({{ op.inputs|join(",") }})
 {%- endmacro %}
+{% macro meshKernels(ops) %}{% for op in ops %}{{ op.code }}
+{% endfor %}{% endmacro %}
+{% macro meshBinding(name,channels,sampler="") %}
+export function bind{{ name }}(shader,{{ sampler or "uniforms" }}) {
+{% if sampler %}shader.uniforms.{{ sampler }}={value:{{ sampler }}};
+{% else %}Object.assign(shader.uniforms,uniforms);{% endif %}
+{% if channels %}const channels='{{ channels }}\n';{% endif %}
+{{ caller() }}
+}
+{% endmacro %}
+{% macro meshPoint(input,batches=false) %}vec4 p=vec4({{ input }},1.);
+{% if batches %}#ifdef USE_BATCHING
+p=batchingMatrix*p;
+#endif
+{% endif %}#ifdef USE_INSTANCING
+p=instanceMatrix*p;
+#endif
+p=modelMatrix*p;{% endmacro %}
 {% macro header(stage) -%}
 shader.{{ stage }}Shader=`
 {{ caller() }}
@@ -14,17 +32,23 @@ shader.{{ stage }}Shader=`
 {% if order == "before" %}#include <{{ chunk }}>
 {% endif %}`);
 {%- endmacro %}
-{% if part == "surface" %}
+{% if part == "surface-vertex" %}
+export function bindRoomAnchor(shader) {
+  {% call header("vertex") %}attribute vec3 _room_anchor; varying vec3 roomAnchor;{% endcall %}
+  {% call patch("begin_vertex") %}roomAnchor=_room_anchor;{% endcall %}
+}
+{% elif part == "surface" %}
 // The built-in glTF vertex stage owns skinning, morphs, instancing and UV transforms.
 uniform vec3 diffuse,emissive;
 uniform float opacity,roughness,metalness;
 varying vec3 vViewPosition;
 {% for chunk in [
-  "common", "color_pars_fragment", "uv_pars_fragment",
+  "common", "packing", "color_pars_fragment", "uv_pars_fragment",
   "map_pars_fragment", "alphamap_pars_fragment", "alphatest_pars_fragment",
   "alphahash_pars_fragment", "emissivemap_pars_fragment", "normal_pars_fragment",
   "bumpmap_pars_fragment", "normalmap_pars_fragment", "roughnessmap_pars_fragment",
-  "metalnessmap_pars_fragment", "logdepthbuf_pars_fragment", "clipping_planes_pars_fragment"
+  "metalnessmap_pars_fragment", "logdepthbuf_pars_fragment", "clipping_planes_pars_fragment",
+  "lights_pars_begin", "shadowmap_pars_fragment", "shadowmask_pars_fragment"
 ] %}
 #include <{{ chunk }}>
 {% endfor %}
@@ -39,18 +63,39 @@ uniform sampler2D skyMap;
 {{ DomeAddress }}
 {{ EarthSky }}
 {{ earthReflectionRay.code }}
+#ifdef LAB_SURFACE_WINDOW
+#ifdef LAB_SURFACE_ANCHOR
+varying vec3 roomAnchor;
+#endif
+{{ earthCityPane.code }}
+{{ earthWindowLight.code }}
+#else
 {{ earthSurfaceFinish.code }}
+{{ earthFilmBlend.code }}
+#endif
 #endif
 #ifdef LAB_SURFACE_PAVEMENT
 {{ PavementGrain }}
-#ifndef USE_MAP
 {{ PavementFissures }}
 {{ PavementTint }}
-#endif
 #elif defined(LAB_SURFACE_GRASS)
 {{ GrassTint }}
 #elif defined(LAB_SURFACE_CROWN)
 {{ CrownTint }}
+#endif
+#ifdef LAB_SURFACE_WEATHER
+uniform vec4 depositState;
+uniform vec4 seasonState;
+uniform float surfaceEvergreen;
+uniform float surfaceClass;
+{{ earthSeasonCover.code }}
+{{ earthDeposit.code }}
+#endif
+#ifdef LAB_SURFACE_ROOM
+uniform vec4 roomData[32];
+uniform int roomCount;
+{{ earthRoomLight.code }}
+{{ earthRoomGlow.code }}
 #endif
 #ifdef LAB_SURFACE_AIRFRAME
 uniform sampler2D airMask;
@@ -59,9 +104,7 @@ uniform float airHeight;
 {{ earthAirframeFootprint.code }}
 {{ AirframeTint }}
 #endif
-#ifdef LAB_SURFACE_OCEAN
-#include <lights_pars_begin>
-#else
+#ifndef LAB_SURFACE_OCEAN
 uniform vec3 sourceENU;
 uniform float viewTime,waterLevel,opticalRange;
 uniform bool hasWater;
@@ -81,9 +124,19 @@ vec3 lampSample(vec3 point,vec3 n) {
   return lux;
 }
 #endif
+#ifdef LAB_SURFACE_TILE
+uniform vec2 tileCoverage;
+{{ earthTileCoverage.code }}
+#endif
 {{ earthLocalSurface.code }}
+#ifdef LAB_SURFACE_FACADE
+{{ earthFacadeFinish.code }}
+#endif
 {{ earthSurfaceEmission.code }}
 void main(){
+  #ifdef LAB_SURFACE_TILE
+    if({{ invoke(earthTileCoverage) }}.x<0.5) discard;
+  #endif
   #include <clipping_planes_fragment>
   vec4 diffuseColor=vec4(diffuse,opacity);
   vec3 totalEmissiveRadiance=emissive;
@@ -98,18 +151,18 @@ void main(){
   vec3 world=cameraPosition+(vec4(-vViewPosition,0.)*viewMatrix).xyz;
   vec3 n=inverseTransformDirection(normal,viewMatrix);
   float distance_m=length(vViewPosition);
-  #if defined(LAB_SURFACE_PAVEMENT) || defined(LAB_SURFACE_GRASS)
+  #if defined(LAB_SURFACE_PAVEMENT) || defined(LAB_SURFACE_GRASS) || defined(LAB_SURFACE_WEATHER)
     float pixel=max(length(dFdx(world.xz)),length(dFdy(world.xz)));
   #endif
   #ifdef LAB_SURFACE_PAVEMENT
-    vec2 surfaceGrain=earthPavementGrain(world.x,world.z,pixel).xy;
-    #ifdef USE_MAP
-      diffuseColor.rgb*=surfaceGrain.y;
-    #else
-      vec2 seams=earthPavementFissures(world.x,world.z).xy;
-      diffuseColor.rgb*=earthPavementTint(world.x,world.z,pixel,surfaceGrain.x,
-        seams.x,seams.y,fwidth(seams.x),fwidth(seams.y)).x;
-    #endif
+    vec4 grain=earthPavementGrain(world.x,world.z,pixel,distance_m);
+    diffuseColor.rgb*=grain.rgb;
+    if(grain.a>0.){
+      float seal=earthPavementFissures(world.x,world.z,pixel).x;
+      vec4 wear=earthPavementTint(world.x,world.z,pixel,grain.a,seal,roughnessFactor);
+      diffuseColor.rgb*=wear.rgb;
+      roughnessFactor=wear.a;
+    }
   #elif defined(LAB_SURFACE_GRASS)
     #ifdef USE_MAP
       float baked=1.;
@@ -121,6 +174,19 @@ void main(){
     vec4 canopy=earthCrownTint(world.x,world.z,world.y,dot(normalize(vViewPosition),normal));
     if(canopy.a==0.)discard;
     diffuseColor.rgb*=canopy.rgb;
+  #endif
+  float puddle=0.;
+  #ifdef LAB_SURFACE_WEATHER
+    vec4 seasonal={{ invoke(earthSeasonCover) }};
+    diffuseColor.rgb=seasonal.rgb;
+    if(depositState.x>0. || seasonal.w>0.){
+      earthDepositResult d={{ invoke(earthDeposit) }};
+      diffuseColor.rgb=vec3(d.red,d.green,d.blue);
+      n=vec3(d.normalX,d.normalY,d.normalZ);
+      metalnessFactor=d.metallic;
+      roughnessFactor=d.roughness;
+      puddle=d.reflection;
+    }
   #endif
   vec4 ink=vec4(0.);
   #ifdef LAB_SURFACE_PRINT
@@ -155,19 +221,50 @@ void main(){
   earthLocalSurfaceResult s={{ invoke(earthLocalSurface) }};
   vec3 lit=vec3(s.red,s.green,s.blue);
   #ifdef LAB_SURFACE_COATING
-    if(s.reflective>0.){
+    #ifndef LAB_SURFACE_WINDOW
+    if(s.reflective>0. || puddle>0.){
+    #endif
       earthReflectionRayResult ray={{ invoke(earthReflectionRay) }};
       vec2 uvSky=earthDomeAddress(ray.rx,-ray.rz,ray.ry).xy;
       vec3 sky=hasSky ? textureLod(skyMap,uvSky,0.).rgb :
         earthEarthSky(ray.elevation,ray.solarHeight,ray.solarCosine,ray.lunarCosine,0.).rgb;
+    #ifdef LAB_SURFACE_WINDOW
+      vec2 texCoord=vUv,uvDx=dFdx(texCoord),uvDy=dFdy(texCoord);
+      vec3 worldPoint=world,eyePoint=world-cameraPosition;
+      vec3 worldDx=dFdx(world),worldDy=dFdy(world);
+      vec3 viewDx=worldDx,viewDy=worldDy;
+      earthCityPaneResult site={{ invoke(earthCityPane) }};
+      #ifdef LAB_SURFACE_ANCHOR
+      site.originX=roomAnchor.x;
+      site.originY=roomAnchor.y;
+      site.originZ=roomAnchor.z;
+      #endif
+      vec3 texel=texture2D(emissiveMap,vec2(site.texU,site.texV)).rgb;
+      lit={{ invoke(earthWindowLight) }}.rgb;
+    #else
       vec4 finish={{ invoke(earthSurfaceFinish) }};
-      lit=finish.rgb;
+      lit={{ invoke(earthFilmBlend) }}.rgb;
       diffuseColor.a=finish.a;
     }
+    #endif
+  #endif
+  #ifdef LAB_SURFACE_FACADE
+    vec2 bayDx=dFdx(vUv),bayDy=dFdy(vUv);
+    lit={{ invoke(earthFacadeFinish) }}.rgb;
   #endif
   vec3 lamp=vec3(0.);
   #ifdef LAB_SURFACE_BEAMS
     lamp=lampSample(world,n);
+  #endif
+  #ifdef LAB_SURFACE_ROOM
+    #ifdef USE_COLOR_ALPHA
+      lit*=vColor.a;
+    #endif
+    for(int i=0;i<roomCount;++i){
+      vec4 fixture=roomData[2*i],radiance=roomData[2*i+1];
+      lamp={{ invoke(earthRoomLight) }}.rgb;
+    }
+    totalEmissiveRadiance={{ invoke(earthRoomGlow) }}.rgb;
   #endif
   vec3 outgoingLight={{ invoke(earthSurfaceEmission) }}.rgb;
   #ifdef LAB_SURFACE_AIRFRAME
@@ -187,20 +284,7 @@ void main(){
   #include <premultiplied_alpha_fragment>
 }
 {% elif part == "studio" %}
-{% macro material(name,channels,sampler="") %}
-export function bind{{ name }}(shader,{{ sampler or "uniforms" }}) {
-{% if sampler %}shader.uniforms.{{ sampler }}={value:{{ sampler }}};
-{% else %}Object.assign(shader.uniforms,uniforms);{% endif %}
-const channels='{{ channels }}\n';
-{{ caller() }}
-}
-{% endmacro %}
-{% macro studioPoint(input) %}vec4 p=vec4({{ input }},1.);
-#ifdef USE_INSTANCING
-p=instanceMatrix*p;
-#endif
-p=modelMatrix*p;{% endmacro %}
-{% call material("Carton","centroid varying vec2 sheet,faceUV;flat varying vec2 sheetSize,panel;","printMap") %}
+{% call meshBinding("Carton","centroid varying vec2 sheet,faceUV;flat varying vec2 sheetSize,panel;","printMap") %}
 {% call header("vertex") %}
 attribute float panelIndex; attribute vec4 cartonSpec;
 {{ studioSheet.code }}
@@ -229,10 +313,10 @@ vec4 sealed={{ invoke(studioSeal) }};
 normal=sealed.xyz; material.clearcoat=sealed.w;
 {% endcall %}
 {% endcall %}
-{% call material("Stock","varying vec3 stockPoint;flat varying vec4 deck;") %}
+{% call meshBinding("Stock","varying vec3 stockPoint;flat varying vec4 deck;") %}
 {% call header("vertex") %}${uniforms.finishRow?'uniform':'attribute'} vec4 finishRow;{% endcall %}
 {% call patch("begin_vertex","after","channels") %}
-{{ studioPoint("transformed") }}
+{{ meshPoint("transformed") }}
 stockPoint=vec3(p.x,-p.z,p.y); deck=finishRow;
 {% endcall %}
 {% call header("fragment") %}
@@ -254,7 +338,7 @@ vec2 slope=vec2(dFdx(paint.relief),dFdy(paint.relief));
 normal={{ invoke(studioRelief) }}.xyz;
 {% endcall %}
 {% endcall %}
-{% call material("RobotFinish","varying vec3 panelPoint,panelAxis;","enamel") %}
+{% call meshBinding("RobotFinish","varying vec3 panelPoint,panelAxis;","enamel") %}
 {% call header("vertex") %}{{ studioEnamel.code }}{% endcall %}
 {% call patch("begin_vertex","after","channels") %}panelPoint={{ invoke(studioEnamel) }}.xyz; panelAxis=normal;{% endcall %}
 {% call header("fragment") %}uniform sampler2D enamel;
@@ -268,7 +352,7 @@ vec4 coat={{ invoke(studioTooth) }}; diffuseColor.rgb=coat.rgb;
 {% endcall %}
 export const MovingDepthVertex=`uniform vec2 slope; varying float elevation;
 {{ studioProjection.code }}
-void main(){ {{ studioPoint("position") }}
+void main(){ {{ meshPoint("position") }}
 elevation=p.y; p.xz={{ invoke(studioProjection) }}.xy;
 gl_Position=projectionMatrix*viewMatrix*p;
 }`;
@@ -281,7 +365,7 @@ const tileInputs=`{{ studioFootprint.code }}{{ studioJoint.code }}{{ studioGrout
 float parcelGap(vec4 box){return {{ invoke(studioFootprint) }}.x;}`;
 {% for kind in ["CarryGrid","MovingFloor","MovingStep"] %}
 {% set grid=kind=="CarryGrid" %}{% set floor=kind=="MovingFloor" %}
-{% call material(kind,"varying vec2 gridUV;" if grid else "varying vec3 pointENU;") %}
+{% call meshBinding(kind,"varying vec2 gridUV;" if grid else "varying vec3 pointENU;") %}
 {% call patch("begin_vertex" if grid else "project_vertex","after","channels") %}
 {% if grid %}gridUV=position.xy;
 {% else %}vec3 point=(modelMatrix*vec4(transformed,1.)).xyz; pointENU=vec3(point.x,-point.z,point.y);{% endif %}
@@ -690,6 +774,652 @@ void main(){
     mismatch(p-ivec2(1,0)),mismatch(p+ivec2(1,0)),mismatch(p-ivec2(0,1)),mismatch(p+ivec2(0,1)),
     float(area),float(searchRadius)).rgb,1.);
 }
+{% elif part == "water-grid" %}
+export function bindWaterGrid({bowAtlasLayout,foamPatchNearWidth,foamPatchCurvature,windTextureRange,crestSpeed,windFraction}){
+ const oceanHeightGLSL=`
+{{ meshKernels([baySpectrum,bayTile,bayPeriodicCell,bayWakeWindow,baySwellPhase,bayLocalAxes,
+   bayHarborGain,bayExposure,bayGridElevations,bayHarborWave,bayVesselPatch,baySwimmerTap,
+   baySwimmerSample,bayFinTrace,bayBowFoamTap,bayBowCoverage]) }}
+// Packed high and low bytes need highp samplers even on mobile.
+uniform highp sampler2D tile,spectrumMap,incidentMap,bowMap,swimmerWater;
+uniform float blend,tide,spectrumPeriod,spectrumBlend,wakeAvailable,hullSpectrumOnly;
+uniform float bowAvailable,bowLength,bowFoamSpacing,bowFoamAvailable,swimmerHalfFloat;
+uniform vec4 swell,boat,bowFoamBounds,whalePatch,sharkPatch,whalePatchPrevious,sharkPatchPrevious,swimmerFin;
+uniform vec2 swellCenter,spectrumDrift,swimmerBlend;
+const vec2 bowAtlasSize=vec2(${bowAtlasLayout.width}.,${bowAtlasLayout.height}.);
+vec2 gridUV(vec2 p,float period,float count){return {{ invoke(bayPeriodicCell) }}.zw;}
+vec2 localAxes(vec2 p,vec2 origin,float angle){return {{ invoke(bayLocalAxes) }}.xy;}
+float swellPhase(vec2 p){return {{ invoke(baySwellPhase) }}.x;}
+float harborGain(vec2 p){return {{ invoke(bayHarborGain) }}.x;}
+float swellExposure(vec2 p,vec2 windDirection){return {{ invoke(bayExposure) }}.x;}
+vec4 animalWave(vec2 p,vec4 region){
+  if(region.z<=0.)return vec4(0.);
+  vec3 tap={{ invoke(baySwimmerTap) }}.xyz;
+  if(tap.z<=0.)return vec4(0.);
+  vec4 data=texture2D(swimmerWater,tap.xy);
+  return {{ invoke(baySwimmerSample) }};
+}
+vec4 wildlifeWave(vec2 p){
+  vec4 whale=mix(animalWave(p,whalePatchPrevious),animalWave(p,whalePatch),swimmerBlend.x);
+  if(max(sharkPatch.z,sharkPatchPrevious.z)<=0.)return whale;
+  vec4 trace={{ invoke(bayFinTrace) }};
+  return whale+mix(animalWave(trace.xy,sharkPatchPrevious),animalWave(trace.zw,sharkPatch),swimmerBlend.y);
+}
+float elevationSample(highp sampler2D map,vec2 uv){
+  vec4 pair=texture2D(map,uv);
+  return {{ invoke(baySpectrum) }}.x;
+}
+vec2 sampledHeightsAt(vec2 p){
+  vec4 packedTile=texture2D(tile,gridUV(p,64.,32.));
+  float level={{ invoke(bayTile) }}.x;
+  if(spectrumPeriod<=0.)return vec2(level);
+  vec2 uv=gridUV(p-spectrumDrift,spectrumPeriod,64.);
+  float weight={{ invoke(bayWakeWindow) }}.x;
+  float full=wakeAvailable<=0.||weight>0.?elevationSample(spectrumMap,uv):0.;
+  float incident=wakeAvailable>0.&&hullSpectrumOnly<=0.?elevationSample(incidentMap,uv):0.;
+  return {{ invoke(bayGridElevations) }}.xy;
+}
+vec3 bowPatch(vec2 p,float span){
+#ifdef DISABLE_BOW_FIELD
+  return vec3(0.);
+#else
+  return {{ invoke(bayVesselPatch) }}.xyz;
+#endif
+}
+bool nearBowField(vec2 p,float radius){return bowPatch(p,2.*radius).z>0.;}
+vec2 bowLocal(vec2 p){return localAxes(p,boat.xy,boat.z);}
+float bowElevation(vec2 p){
+  vec3 tap=bowPatch(p,bowLength);
+  if(tap.z<=0.)return 0.;
+  return elevationSample(bowMap,(tap.xy+vec2(${bowAtlasLayout.coarse+.5},1.5))/bowAtlasSize);
+}
+float bowFoamCoverage(vec2 coord){
+  vec3 tap={{ invoke(bayBowFoamTap) }}.xyz;
+  if(tap.z<=0.)return 0.;
+  vec2 foam=texture2D(bowMap,(tap.xy+vec2(${bowAtlasLayout.foam+.5},1.5))/bowAtlasSize).rg;
+  return {{ invoke(bayBowCoverage) }}.x;
+}
+float heightAt(vec2 p){
+  vec2 waves=sampledHeightsAt(p);
+  float localBow=bowElevation(p);
+  return {{ invoke(bayHarborWave) }}.x+wildlifeWave(p).x;
+}`;
+ const foamPatchGLSL=`
+const float foamPatchNearWidth=${foamPatchNearWidth}.,foamPatchCurvature=${foamPatchCurvature}.;
+{{ bayPatchUV.code }}
+vec2 foamPatchUV(vec2 offset){return {{ invoke(bayPatchUV) }}.xy;}`;
+ const field=oceanHeightGLSL+`
+{{ baySurfaceGradient.code }}
+vec2 surfaceSlope(vec2 p){
+  const float h=.48;
+  float spacing=bowLength/32.;
+  vec4 sea=vec4({% for axis in ["h,0","-h,0","0,h","0,-h"] %}sampledHeightsAt(p+vec2({{ axis }})).x{{ "," if not loop.last }}{% endfor %});
+  vec4 patchLevels=vec4(0.);
+  if(nearBowField(p,bowLength*.5+spacing)){
+    patchLevels=vec4({% for axis in ["spacing,0","-spacing,0","0,spacing","0,-spacing"] %}bowElevation(p+vec2({{ axis }})){{ "," if not loop.last }}{% endfor %});
+  }
+  return {{ invoke(baySurfaceGradient) }}.xy;
+}
+#ifdef VERTEX_SLOPE
+varying vec2 resolvedSlope;
+#endif
+`;
+ const shortWaves=hasHullWake=>foamPatchGLSL+pierWater+`
+uniform float tm,bearing,referenceWind;
+uniform vec4 shortModes[12];uniform vec2 shortWaveRange;uniform vec3 meshCenter;
+${CoastalStages.cycle}${CoastalStages.rise}
+{{ meshKernels([bayWindMode,bayWaveDetail,bayLift]) }}
+float windSeaHeight(vec2 point){
+  const float hullWake=${hasHullWake?'1.':'0.'};
+  vec2 offset=abs(point-meshCenter.xy);
+  float detail={{ invoke(bayWaveDetail) }}.x;
+  if(detail<=0.)return 0.;
+  vec2 local=localAxes(point,vec2(0.),bearing);
+  float height=0.;
+  for(int i=0;i<12;i++){
+    vec4 mode=shortModes[i];
+    height+={{ invoke(bayWindMode) }}.x;
+  }
+  float exposure=swellExposure(point,vec2(cos(bearing),sin(bearing)));
+  return {{ invoke(bayLift) }}.x;
+}
+float shortWaveHeight(vec2 point){return windSeaHeight(point)+breakerRise(point);}`;
+ const rainVertex=`
+attribute float tail;
+varying vec4 streak;
+uniform float tm,under,precipitationSnow,precipitationGain;
+uniform vec2 cloudTravel,lightning,rainWind;
+${oceanHeightGLSL}
+{{ meshKernels([bayPrecipitation,bayStreak]) }}
+void main(){
+  vec3 p={{ invoke(bayPrecipitation) }}.xyz;
+  streak={{ invoke(bayStreak) }};
+  gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);
+}`;
+ const rainFragment='varying vec4 streak;void main(){gl_FragColor=streak;}';
+ const whitecaps=contacts=>({
+   vertexShader:'varying vec2 uvPatch;void main(){uvPatch=uv;gl_Position=vec4(position.xy,0.,1.);}',
+   fragmentShader:oceanHeightGLSL+foamPatchGLSL+OceanTileStages.facetNoise+`
+{{ meshKernels([bayPatchSample,bayFoamWind,bayWaveGroup,bayGroupDetail,bayGroupCrossing,
+   bayPacketAt,bayModePhase,bayCompression,bayCrestWindow,bayCrestCurvature,baySpill,
+   bayHistoryUV,bayHistoryWindow,bayHistorySpread,bayPersistence,bayEntryDeposit,bayFilmPixel]) }}
+uniform sampler2D windMap,history;
+uniform vec4 shortModes[12],waveWash[24];
+uniform int waveWashCount;
+uniform float elapsed,hasHistory,windBlend,windPeriod,windFieldActive,referenceWind,bearing,tm;
+uniform vec2 patchCenter,previousCenter,surfaceCurrent;
+const float windRange=${windTextureRange}.,windFraction=${windFraction},crestSpeed=${crestSpeed};
+varying vec2 uvPatch;
+${contacts?`uniform vec4 breakingFeet[2];
+{{ meshKernels([bayContactWindow,bayContactFilm]) }}`:''}
+void main(){
+  vec4 cell={{ invoke(bayPatchSample) }};
+  vec2 world=cell.xy,downwind=cell.zw;
+  vec4 air=texture2D(windMap,gridUV(world,windPeriod,48.));
+  float exposure=swellExposure(world,downwind);
+  vec2 winds={{ invoke(bayFoamWind) }}.xy;
+  vec2 local=localAxes(world,vec2(0.),bearing);
+  vec4 group={{ invoke(bayWaveGroup) }};
+  vec2 packet=facetNoise(group.zw);
+  vec4 samples={{ invoke(bayGroupDetail) }};
+  vec2 detail=facetNoise(samples.xy),crossSea=facetNoise(samples.zw);
+  vec4 warp={{ invoke(bayPacketAt) }};
+  vec2 crossing=facetNoise({{ invoke(bayGroupCrossing) }}.xy);
+  vec3 strain=vec3(0.);
+  vec2 gradient=vec2(0.);
+  float variance=0.;
+  for(int i=0;i<12;i++){
+    vec4 mode=shortModes[i];
+    float phase={{ invoke(bayModePhase) }}.x;
+    bayCompressionResult resolved={{ invoke(bayCompression) }};
+    strain+=vec3(resolved.xx,resolved.yy,resolved.xy);
+    gradient+=vec2(resolved.gx,resolved.gy);
+    variance+=resolved.variance;
+  }
+  vec4 window={{ invoke(bayCrestWindow) }};
+  float center=sampledHeightsAt(world).y,before=sampledHeightsAt(window.xy).y,after=sampledHeightsAt(window.zw).y;
+  float curvature={{ invoke(bayCrestCurvature) }}.x;
+  float source={{ invoke(baySpill) }}.x;
+  vec4 trace={{ invoke(bayHistoryUV) }};
+  vec2 valid={{ invoke(bayHistoryWindow) }}.xy;
+  vec2 state=vec2(source,0.);
+  if(valid.x>0.){
+    vec4 taps={{ invoke(bayHistorySpread) }};
+    vec3 previous=vec3(0.);
+    if(valid.y>0.)previous=vec3({% for offset in ["","+taps.xy","-taps.xy"] %}texture2D(history,trace.zw{{ offset }}).r{{ "," if not loop.last }}{% endfor %});
+    vec3 foam=vec3({% for offset in ["","-taps.zw","+taps.zw"] %}texture2D(history,trace.xy{{ offset }}).g{{ "," if not loop.last }}{% endfor %});
+    state={{ invoke(bayPersistence) }}.xy;
+  }
+  float entrained=0.,deposit=0.;
+  ${contacts?`vec2 region={{ invoke(bayContactWindow) }}.xy;
+  if(region.x>0.){
+    float bowFoam=region.y>0.?bowFoamCoverage(bowLocal(world)):0.;
+    entrained={{ invoke(bayContactFilm) }}.x;
+  }`:''}
+  for(int i=0;i<24;i++){
+    if(i>=waveWashCount)break;
+    vec4 hit=waveWash[i];
+    deposit={{ invoke(bayEntryDeposit) }}.x;
+  }
+  vec2 footprint=fwidth(world);
+  gl_FragColor={{ invoke(bayFilmPixel) }};
+}`});
+ return {field,foamPatchGLSL,oceanHeightGLSL,lightShader:foamPatchGLSL+OceanTileStages.waveLight,shortWaves,rainVertex,rainFragment,whitecaps};
+}
+{% call meshBinding("HarborClouds","","cloudLight") %}
+{% call header("fragment") %}
+uniform vec3 cloudLight;
+{{ bayCloudLight.code }}
+{% endcall %}
+{% call patch("map_fragment") %}
+vec3 source=mat3(viewMatrix)*cloudLight;
+diffuseColor.rgb*={{ invoke(bayCloudLight) }}.x;
+{% endcall %}
+{% endcall %}
+export function bindOpenWater(grid,{hasHullWake,hobieSurface,planing,windTextureRange}){
+ const {field,foamPatchGLSL,oceanHeightGLSL}=grid;
+ const shortWaves=grid.shortWaves(hasHullWake);
+ const breakerShader=OceanTileStages.sunShadow+field+shortWaves;
+ const heightShader=oceanHeightGLSL+shortWaves;
+ return {
+   breakerShader,heightShader,
+   waterline:{vertexShader:WaterlineVertexStage,fragmentShader:[heightShader,WaterlineFragmentStage].join('\n')},
+   vertexShader:OceanTileStages.meshMorph+breakerShader+`
+{{ bayMeshWeight.code }}
+varying vec3 wp;
+varying float breakingLift;
+void main(){
+  wp=vec3(waterVertex(position.xy,meshCenter.xy),tide);
+  vec2 offset=wp.xy-meshCenter.xy;
+  float detail={{ invoke(bayMeshWeight) }}.x;
+  breakingLift=0.;
+#ifdef VERTEX_SLOPE
+  resolvedSlope=vec2(0.);
+#endif
+  if(detail>0.){
+    breakingLift=breakerRise(wp.xy);
+    wp.z=mix(tide,heightAt(wp.xy),detail)+windSeaHeight(wp.xy)+breakingLift;
+    wp.z=pierHeight(wp,tide,bearing,tm);
+#ifdef VERTEX_SLOPE
+    resolvedSlope=surfaceSlope(wp.xy)*detail;
+#endif
+  }
+#if OCEAN_DETAIL >= 2
+  directSun=sunVisibility(wp);
+#else
+  directSun=1.;
+#endif
+  gl_Position=projectionMatrix*viewMatrix*vec4(wp,1.);
+}`,
+   fragmentShader:SkyLookup+field+foamPatchGLSL+pierWater+`
+{{ meshKernels(shading) }}
+#ifdef WIND_SEA
+const float windFold=1.;
+#else
+const float windFold=0.;
+#endif
+#if OCEAN_DETAIL > 0
+const float fullDetail=1.;
+#else
+const float fullDetail=0.;
+#endif
+const float windRange=${windTextureRange}.;
+varying float directSun,breakingLift;
+varying vec3 wp;
+uniform vec4 foamTravel;
+uniform sampler2D windMap,foamTexture,whitecapMap,swimmerFoam,islandBedMap;
+uniform highp sampler2D reflection,reflectionDepth,transmission,transmissionDepth;
+uniform mat4 mirrorMatrix,mirrorInverse,throughMatrix;
+uniform vec4 islandBedBounds,cameraPort;
+uniform vec3 throughEye,whitecapBounds,underwaterFogColor;
+uniform vec2 cameraRange,viewport,reflectionSize,transmissionSize;
+uniform float underwaterFogDensity,airCapture,planarCapture,under,wind,bearing;
+uniform float windFieldActive,windBlend,referenceWind,windPeriod,rippleScale;
+${OceanTileStages.ripples}
+${OceanTileStages.foam}
+${cruiserHullGLSL}
+${OceanTileStages.waterOpticsGLSL}
+#ifndef DISABLE_STERN_FOAM
+uniform sampler2D sternFoamMap;
+uniform vec4 sternFoamRegion;
+ float sternFoam(vec2 p){
+   baySternWindowResult site={{ invoke(baySternWindow) }};
+   if(site.inside<=0.)return 0.;
+   vec4 eddy={{ invoke(baySternEddy) }};
+   float coverage=texture2D(sternFoamMap,eddy.xy).r;
+   vec3 grain={{ invoke(baySternGrain) }}.xyz;
+   if(grain.z<=0.)return 0.;
+   float froth=lace(eddy.zw,coverage),bubbles=texture2D(swimmerFoam,grain.xy).r;
+   return {{ invoke(bayStern) }}.x;
+ }
+#endif
+ float viewDepth(float z){return {{ invoke(bayCaptureDepth) }}.x;}
+ vec4 captureClip(vec2 uv,float depth){return {{ invoke(bayCaptureClip) }};}
+ bayCaptureRayResult captureRay(vec4 clip,vec4 rayDir,float travel){
+   return {{ invoke(bayCaptureRay) }};
+ }
+ bayMirrorPointResult mirrorPoint(vec2 uv,vec3 surface,vec3 ray){
+   float depth=texture2D(reflectionDepth,uv).r;
+   vec4 hit=mirrorInverse*captureClip(uv,depth);
+   return {{ invoke(bayMirrorPoint) }};
+ }
+ vec4 mirrorTap(vec2 uv,vec4 radiance,vec3 surface,vec3 ray){
+   if(radiance.a<=0.)return vec4(0.);
+   bayMirrorPointResult point=mirrorPoint(uv,surface,ray);
+   float level=point.valid>0.?heightAt(vec2(point.east,point.north)):0.;
+   float weight={{ invoke(bayMirrorCoverage) }}.x;
+   return {{ invoke(bayMirrorTap) }};
+ }
+ vec4 reflectionTap(vec2 uv,vec3 surface,vec3 ray){
+   return mirrorTap(uv,textureLod(reflection,uv,0.),surface,ray);
+ }
+ float transmissionScattering(float path,float variance){
+   float vertical={{ invoke(bayCaptureRange) }}.y;
+   return {{ invoke(bayScattering) }}.x;
+ }
+ vec4 throughSample(vec2 uv,float surface,float rayScale,float edgeWidth,vec3 waterColor,vec2 bubbleLayer,float variance){
+   float hit=viewDepth(texture2D(transmissionDepth,uv).r);
+   vec3 cell={{ invoke(bayTransmissionSample) }}.xyz;
+   if(cell.z<=0.)return vec4(0.,0.,0.,cell.y);
+   float scatter=transmissionScattering(cell.x,variance);
+   vec3 radiance=texture2D(transmission,uv).rgb;
+   return {{ invoke(bayTransmissionTap) }};
+ }
+ bayCaptureAxisResult captureAxis(float coordinate,float sizePx,float strength,float wide){
+   return {{ invoke(bayCaptureAxis) }};
+ }
+ vec4 captureLine(bayCaptureAxisResult axis,vec4 a,vec4 b,vec4 c){
+   return {{ invoke(bayCaptureLine) }};
+ }
+{% macro captureFilter(size,sampler,args,wide=false) %}
+{% set taps=[0,1,2] if wide else [0,1] %}
+{% for axis,coord in [['horizontal','x'],['vertical','y']] %}
+   bayCaptureAxisResult {{ axis }}=captureAxis(uv.{{ coord }},{{ size }}.{{ coord }},{% if wide %}strength,1.{% else %}0.,0.{% endif %});
+{% endfor %}
+{% for j in taps %}
+   vec4 row{{ j }}=captureLine(horizontal{% for i in taps %},
+     {{ sampler }}(vec2(horizontal.tap{{ i }},vertical.tap{{ j }}),{{ args }}){% endfor %}{% if not wide %},vec4(0.){% endif %});
+{% endfor %}
+   return captureLine(vertical,row0,row1,{% if wide %}row2{% else %}vec4(0.){% endif %});
+{% endmacro %}
+ vec4 filteredReflection(vec2 uv,vec3 surface,vec3 ray){
+   {{ captureFilter('reflectionSize','reflectionTap','surface,ray') }}
+ }
+{% for fn,wide in [['filteredThrough',false],['distantThrough',true]] %}
+ vec4 {{ fn }}(vec2 uv,float surface,float rayScale,float edgeWidth,vec3 waterColor,vec2 bubbleLayer,float variance{% if wide %},float strength{% endif %}){
+   {{ captureFilter('transmissionSize','throughSample','surface,rayScale,edgeWidth,waterColor,bubbleLayer,variance',wide) }}
+ }
+{% endfor %}
+uniform int subPortCount,whalerCount;
+uniform vec4 subPorts[10];
+uniform vec3 subForwards[10],whalerCenter[5],whalerSections[12];
+uniform mat4 whalerLocal[5];
+uniform float nearHousing;
+vec3 whalerEdge(int i,float z){
+  vec3 top=whalerSections[2*i],chine=whalerSections[2*i+1];
+  return {{ invoke(bayWhalerEdge) }}.xyz;
+}
+bool waterExcluded(vec3 surface){
+  for(int i=0;i<subPortCount;++i){
+    vec3 p=surface-subPorts[i].xyz;
+    if({{ invoke(bayPort) }}.x>.5)return true;
+  }
+  for(int i=0;i<whalerCount;++i){
+    vec3 delta=surface-whalerCenter[i];
+    vec3 p=(whalerLocal[i]*vec4(surface,1.)).xyz;
+    vec3 aft=whalerEdge(0,p.z);
+    if({{ invoke(bayWhalerEnvelope) }}.x<.5)continue;
+    for(int j=1;j<6;j++){
+      vec3 fore=whalerEdge(j,p.z);
+      if(p.x<=fore.x){
+        if({{ invoke(bayWhalerMask) }}.x>.5)return true;
+        break;
+      }
+      aft=fore;
+    }
+  }
+  return false;
+}
+#ifdef ROLLING_SURFACE
+varying vec4 surf;
+varying vec2 flow;
+varying vec3 sectionNormal;
+float aeratedCrest(){
+  vec2 grain=texture2D(foamTexture,flow).rb-.5;
+  bayAerationTapResult tap={{ invoke(bayAerationTap) }};
+  float bubbles=texture2D(swimmerFoam,vec2(tap.bubbleU,tap.bubbleV)).r;
+  float lace=texture2D(swimmerFoam,vec2(tap.laceU,tap.laceV)).r;
+  float pattern=texture2D(swimmerFoam,vec2(tap.patternU,tap.patternV)).r;
+  return {{ invoke(bayAeration) }}.x;
+}
+#endif
+vec3 surfaceColor(vec3 eye,float eyeDistance,float day,inout float opacity){
+  if(cameraPort.w>0.&&distance(wp,cameraPort.xyz)<cameraPort.w)discard;
+  vec3 color;
+  float bendLimit=1.,span=pierSpan(wp.xy),pierDeckZ=pierTop(wp.xy);
+  if(insidePier(wp)||cruiserWaterExcluded(wp,eye,opacity,bendLimit)||waterExcluded(wp))discard;
+  vec4 air=texture2D(windMap,gridUV(wp.xy,windPeriod,48.));
+  vec2 baseDir=vec2(cos(bearing),sin(bearing));
+  float exposure=swellExposure(wp.xy,baseDir);
+  bayWindResult sea={{ invoke(bayWind) }};
+  float rippleWind=sea.ripple,windChop=sea.chop,puff=sea.puff,lull=sea.lull;
+  float breakingWind=sea.breakingWind,roughSea=sea.roughSea,distant=sea.distant;
+  vec2 p=localAxes(wp.xy,vec2(0.),bearing);
+#ifdef VERTEX_SLOPE
+  vec2 d=resolvedSlope;
+#else
+  vec2 d=surfaceSlope(wp.xy);
+#endif
+#ifndef ROLLING_SURFACE
+  vec3 face=vec3(wp.xy,breakingLift);
+  vec3 tilt=cross(dFdx(face),dFdy(face));
+  d-={{ invoke(bayBreakerTilt) }}.xy;
+#endif
+  vec4 swimmer=wildlifeWave(wp.xy);
+  d+=swimmer.zw;
+  vec2 displacementSlope=d;
+  vec4 travel={{ invoke(bayFoamTravel) }};
+  vec2 swirl=vec2(0.);
+#if OCEAN_DETAIL > 0
+  vec3 streak={{ invoke(bayWindStreak) }}.xyz;
+  vec2 facets=windFacets(p,rippleWind);
+  vec4 wrinkleTap={{ invoke(bayWrinkleTap) }};
+  vec2 wrinkles=facetNoise(wrinkleTap.xy);
+  d+=localAxes({{ invoke(bayRippleSlope) }}.xy,vec2(0.),-bearing);
+  swirl=facetNoise(travel.zw);
+#endif
+  vec4 driftTap={{ invoke(bayFoamSwirl) }};
+  vec2 driftCoord=driftTap.xy;
+  vec4 trace=texture2D(foamTexture,driftTap.zw);
+  float scum=trace.b;
+  vec2 atlas=foamPatchUV(wp.xy-whitecapBounds.xy);
+  float atlasWeight={{ invoke(bayCapWindow) }}.x;
+  vec2 whitecap=vec2(0.),seaSlope=vec2(0.);
+  if(whitecapBounds.z>0.&&atlasWeight>0.){
+    vec4 seaFoam=texture2D(whitecapMap,atlas);
+    bayCapSampleResult cap={{ invoke(bayCapSample) }};
+    whitecap=vec2(cap.fresh,cap.residue);
+    seaSlope=vec2(cap.eastSlope,cap.northSlope);
+    d+=seaSlope*cap.tilt;
+  }
+#if OCEAN_DETAIL > 0
+  vec2 ripples=facetNoise({{ invoke(bayCrossTap) }}.xy);
+  d+=localAxes({{ invoke(bayCrossChop) }}.xy,vec2(0.),-bearing);
+#endif
+  vec3 n=normalize(vec3(-d,1.));
+#ifdef ROLLING_SURFACE
+  vec3 rolling={{ invoke(bayRollingFace) }}.xyz;
+  float turn=rolling.x;
+  vec3 fold=normalize(sectionNormal+vec3(rolling.yz,0.));
+  n=normalize(mix(n,faceforward(fold,-eye,fold),turn));
+#endif
+  vec3 ref=reflect(-eye,n);
+  if(under>.5){
+    vec3 ray=normalize(wp-cameraPosition);
+    vec3 skyRay=refract(ray,-n,waterIOR);
+    float incidence=clamp(dot(ray,n),0.,1.);
+    float transmissionGate=1.-dielectricFresnel(incidence,1./waterIOR);
+    vec3 through=skyColor(normalize(skyRay+vec3(0.,0.,.0001)));
+    if(airCapture>.5&&transmissionGate>.001){
+      vec4 surfaceClip=throughMatrix*vec4(wp,1.);
+      vec4 refractedDir=throughMatrix*vec4(skyRay,0.);
+      if(refractedDir.w>.001){
+        vec2 uv=surfaceClip.xy/surfaceClip.w*.5+.5;
+        float depth=texture2D(transmissionDepth,clamp(uv,0.,1.)).r;
+        float distanceToAir={{ invoke(bayAirRay) }}.x;
+        bayCaptureRayResult bent=captureRay(surfaceClip,refractedDir,distanceToAir);
+        if(bent.inside>0.){
+          uv=vec2(bent.u,bent.v);
+          depth=texture2D(transmissionDepth,uv).r;
+          vec3 airHit={{ invoke(bayAirRay) }}.xyz;
+          if(airHit.z>0.){
+            vec3 hit=wp+skyRay*airHit.y;
+            through=mix(through,texture2D(transmission,uv).rgb,{{ invoke(bayDrySurface) }}.x);
+          }
+        }
+      }
+    }
+    color={{ invoke(bayUnderSurface) }}.rgb;
+  }else{
+    vec3 dx=dFdx(n),dy=dFdy(n);
+    bayFacetsResult field={{ invoke(bayFacets) }};
+    float chop=field.chop,footprintSlope=field.footprintSlope,skyVisibility=field.skyVisibility;
+    float subpixel=field.subpixel,slopeVariance=field.slopeVariance,refractionVariance=field.refractionVariance;
+    vec3 skyProbe={{ invoke(baySkyProbe) }}.xyz;
+    float fres=dielectricFresnel(skyProbe.z,waterIOR);
+    vec3 waterColor={{ invoke(bayColumn) }}.rgb;
+    vec3 skyDirection=normalize(vec3(ref.xy,skyProbe.x));
+    float skyLod={{ invoke(baySkyLevel) }}.x;
+    vec3 skyRadiance=textureLod(skyMap,skyUV(skyDirection),skyLod).rgb;
+    vec3 diffuseSky=sampleSky(normalize(vec3(ref.xy,.46))).rgb;
+    vec3 reflectedSky={{ invoke(baySkyReturn) }}.rgb;
+    vec2 bubbleLayer={{ invoke(bayBubbleLayer) }}.xy;
+    vec2 islandUv=(wp.xy-islandBedBounds.xy)/islandBedBounds.zw;
+    float shoreFoam=0.,shoreWeight=0.;
+    if(all(greaterThan(islandUv,vec2(0.)))&&all(lessThan(islandUv,vec2(1.)))){
+      vec2 grid=vec2(textureSize(islandBedMap,0));
+      float bed=texture2D(islandBedMap,(islandUv*(grid-1.)+.5)/grid).r;
+      vec4 paths={{ invoke(bayBottomPaths) }};
+      float depth=paths.x,crest=wp.z-tide;
+      vec4 bottomLayer={{ invoke(bayShallows) }};
+      opacity=min(opacity,bottomLayer.x);
+      shoreWeight=bottomLayer.y;
+      refractionVariance=bottomLayer.z;
+      shoreFoam=bottomLayer.w;
+      waterColor={{ invoke(baySeaBed) }}.rgb;
+#if OCEAN_DETAIL > 0
+      shoreFoam=max(shoreFoam,breakers(depth,crest,breakingWind,wp.xy));
+#endif
+    }
+    vec4 shaded={{ invoke(baySunShadow) }};
+    waterColor=shaded.rgb;
+    float shade=shaded.a;
+    color=mix(waterColor,reflectedSky,fres);
+     #ifndef SIMPLE_SURFACE
+     if(planarCapture>.5){
+       vec4 clip=mirrorMatrix*vec4(wp,1.),rayDir=mirrorMatrix*vec4(ref,0.);
+       vec2 probe={{ invoke(bayMirrorProbe) }}.xy;
+       bayCaptureRayResult projected=captureRay(clip,rayDir,probe.x);
+       if(projected.inside>0.){
+         vec2 probeUV=vec2(projected.u,projected.v);
+         bayMirrorPointResult point=mirrorPoint(probeUV,wp,ref);
+         if(point.valid>0.){
+           float coverage=textureLod(reflection,probeUV,0.).a;
+           projected=captureRay(clip,rayDir,{{ invoke(bayMirrorHit) }}.x);
+         }
+       }
+       vec2 uv=vec2(projected.u,projected.v),mirrorUV=vec2(projected.sampleU,projected.sampleV);
+       vec4 objects=texture2D(reflection,mirrorUV,probe.y),corrected=objects;
+       vec2 mirror={{ invoke(bayMirrorFootprint) }}.xy;
+       if(mirror.y>0.){
+         #ifdef PLANAR_REFRACTION
+         if(planarCapture>1.5)corrected=filteredReflection(mirrorUV,wp,ref);
+         else
+         #endif
+         corrected=mirrorTap(mirrorUV,objects,wp,ref);
+       }
+       vec3 reflected={{ invoke(bayMirrorReturn) }}.rgb;
+       vec4 transmitted=vec4(0.),straight=vec4(0.);
+       float pathWeight=0.;
+       #ifdef PLANAR_REFRACTION
+       if(planarCapture>1.5){
+         vec4 baseClip=throughMatrix*vec4(wp,1.);
+         bayCaptureRayResult baseRay=captureRay(baseClip,vec4(0.),0.);
+         vec2 screen=vec2(baseRay.u,baseRay.v);
+         float surfaceDepth=baseRay.w;
+         float straightDepth=viewDepth(texture2D(transmissionDepth,vec2(baseRay.sampleU,baseRay.sampleV)).r);
+         float range_m={{ invoke(bayCaptureRange) }}.x;
+         vec3 path={{ invoke(bayRefractionPath) }}.xyz;
+         float rayScale=path.x,opticalPath=path.y;
+         pathWeight=path.z;
+         #if OCEAN_DETAIL >= 2
+         vec3 edge={{ invoke(bayWetSample) }}.xyz;
+         shoreFoam=max(shoreFoam,lace(edge.xy,edge.z));
+         #endif
+         float housingCoverage=0.;
+         for(int i=0;i<subPortCount;++i){
+           vec2 port={{ invoke(bayNearBody) }}.xy;
+           opticalPath=port.y;
+           housingCoverage=max(housingCoverage,port.x);
+         }
+         vec4 bend=throughMatrix*vec4({{ invoke(bayRefractionBend) }}.xyz,0.);
+         bayCaptureRayResult bent=captureRay(baseClip,bend,opticalPath);
+         float hitDepth=viewDepth(texture2D(transmissionDepth,vec2(bent.sampleU,bent.sampleV)).r);
+         vec2 hit={{ invoke(bayRefractionHit) }}.xy;
+         bent=captureRay(baseClip,bend,hit.x);
+         vec2 refrUV=vec2(bent.sampleU,bent.sampleV);
+         float edgeWidth=hit.y;
+         #ifndef MOBILE_WATER
+         float centreDepth=viewDepth(texture2D(transmissionDepth,refrUV).r);
+         float blur={{ invoke(bayTransmissionSpread) }}.x;
+         if(blur>0.)transmitted=distantThrough(refrUV,surfaceDepth,rayScale,edgeWidth,waterColor,bubbleLayer,refractionVariance,blur);
+         else
+         #endif
+         transmitted=filteredThrough(refrUV,surfaceDepth,rayScale,edgeWidth,waterColor,bubbleLayer,refractionVariance);
+         if({{ invoke(bayRefillRequest) }}.x>0.)
+           straight=filteredThrough(screen,surfaceDepth,rayScale,edgeWidth,waterColor,bubbleLayer,refractionVariance);
+       }
+       #endif
+       color={{ invoke(bayCaptureBlend) }}.rgb;
+     }
+     #endif
+     vec3 highlight={{ invoke(baySpecular) }}.xyz;
+     float specular=sunReflection(n,eye,highlight.x);
+     float solar=specular>highlight.z?sampleSky(sunDir).a:0.;
+     color={{ invoke(bayLighting) }}.rgb;
+     bayCrestSampleResult lip={{ invoke(bayCrestSample) }};
+     float core=texture2D(foamTexture,vec2(lip.u,lip.v)).g;
+     bayWhiteWaterResult layer={{ invoke(bayWhiteWater) }};
+     #if OCEAN_DETAIL > 0
+     if(layer.showRidge>0.){
+       vec2 lipGrain=texture2D(foamTexture,vec2(lip.grainU,lip.grainV)).rb;
+       vec2 curl=facetNoise({{ invoke(bayCrestCurl) }}.xy);
+       float crestLace=texture2D(swimmerFoam,{{ invoke(bayCrestLace) }}.xy).r;
+       layer.fresh={{ invoke(bayRidge) }}.x;
+     }
+     if(layer.showResidue>0.){
+       vec4 grain={{ invoke(bayResidueGrain) }};
+       float threads=texture2D(swimmerFoam,grain.xy).r,bubbles=texture2D(swimmerFoam,grain.zw).r;
+       layer.residue={{ invoke(bayResidue) }}.x;
+     }
+     #endif
+     const float slender=${hobieSurface?'1.':'0.'},planingHull=${planing?'1.':'0.'};
+     vec3 wash={{ invoke(bayBowWash) }}.xyz;
+     float foam=wash.y;
+     if(wash.x>0.&&nearBowField(wp.xy,wash.z)){
+       vec2 local=bowLocal(wp.xy);
+       vec4 drift={{ invoke(bayBowDrift) }};
+       vec2 sampleShear=texture2D(swimmerFoam,drift.zw).rg;
+       vec4 shear={{ invoke(bayBowShear) }};
+       float coverage=bowFoamCoverage(shear.xy);
+       if(coverage>0.){
+         vec4 grain={{ invoke(bayBowGrain) }};
+         float lace=texture2D(swimmerFoam,grain.xy).r,bubbles=texture2D(swimmerFoam,grain.zw).r;
+         foam={{ invoke(bayBow) }}.x;
+       }
+     }
+     if(swimmer.y>0.){
+       vec4 grain={{ invoke(bayTrailGrain) }};
+       float threads=texture2D(swimmerFoam,grain.xy).r,flecks=texture2D(swimmerFoam,grain.zw).r;
+       foam={{ invoke(bayTrail) }}.x;
+     }
+     foam={{ invoke(bayShoreWash) }}.x;
+     #ifdef ROLLING_SURFACE
+     float aerated=aeratedCrest();
+     vec4 foldLayer={{ invoke(bayFold) }};
+     color=foldLayer.rgb;
+     foam=foldLayer.a;
+     #endif
+     vec3 pierWash={{ invoke(bayPierWash) }}.xyz;
+     float fender=pierWash.y>0.?fenderTransmission(wp,eye):0.;
+     opacity={{ invoke(bayPierOpacity) }}.x;
+     float stern=0.;
+     #ifndef DISABLE_STERN_FOAM
+     stern=sternFoam(wp.xy);
+     #endif
+     vec3 hazeSky=skyColor(normalize(vec3(-eye.xy,.01)));
+     color={{ invoke(bayFoamLight) }}.rgb;
+  }
+  if(cruiserCount>0)color+=lampScatter(wp,day)*{{ invoke(bayLampGlare) }}.x;
+  return color;
+}
+void main(){
+#ifdef ROLLING_SURFACE
+  if(surf.w<.005||under>.5)discard;
+#endif
+  vec3 offset=cameraPosition-wp;
+  float eyeDistance=length(offset);
+  vec3 eye=offset/max(.001,eyeDistance);
+  bayHorizonResult horizon={{ invoke(bayHorizon) }};
+  float day=horizon.day,opacity=1.;
+  vec3 color=horizon.detailed>0.?surfaceColor(eye,eyeDistance,day,opacity):
+      under>.5?vec3(horizon.red,horizon.green,horizon.blue):skyColor(normalize(vec3(-eye.xy,.01)));
+  if(under>.5)color={{ invoke(bayViewFog) }}.rgb;
+  gl_FragColor=vec4(color,opacity);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}`};
+}
 {% elif part == "flow" %}
 varying vec3 local,viewLine;
 varying float slab,viewZ;
@@ -798,26 +1528,74 @@ export function bind{{ export }}(shader) {
 export function bind{{ export }}(shader,uniforms) {
   Object.assign(shader.uniforms,uniforms);
   shader.vertexShader=`
+{% if mask is defined %}
+varying float treeCoverage;
+uniform float treeDetail;
+{{ view.code }}
+{{ blade.code }}
+{% for storage, type, name in blade.declarations %}
+{{ storage }} {{ type }} {{ name }};
+{% endfor %}
+{% endif %}
 {% for storage, type, name in op.declarations %}
 {{ storage }} {{ type }} {{ name }};
 {% endfor %}
 {{ op.code }}
 `+shader.vertexShader.replace('#include <begin_vertex>',`
     #include <begin_vertex>
+{% if mask is defined %}
+    #ifdef USE_INSTANCING
+    vec2 treeView={{ invoke(view) }}.xy;
+    treeCoverage=treeView.x;
+    if(treeDetail>=0.0 && treeView.y>0.0){
+      transformed.xz={{ invoke(op) }}.xy;
+    }
+    #else
+    treeCoverage=1.0;
+    transformed={{ invoke(blade) }}.xyz;
+    #endif
+    `);
+  {% call header("fragment") %}varying float treeCoverage;
+uniform float treeDetail;
+uniform float treeMotion;
+{{ mask.code }}{% endcall %}
+  {% call patch("alphatest_fragment") %}if({{ invoke(mask) }}.x<0.5)discard;{% endcall %}
+  {% call patch("normal_fragment_begin") %}
+    #if defined(DOUBLE_SIDED) && !defined(FLAT_SHADED)
+      if (treeMotion > 2.5) normal *= faceDirection;
+    #endif
+  {% endcall %}
+{% else %}
     transformed.xz={{ invoke(op) }}.xy;`);
+{% endif %}
 }
 {% elif part == "opacity" %}
 export function bind{{ export }}(shader) {
-  const source = {{ function }};
-  const apply = 'diffuseColor.a=earth{{ model }}({{ arguments|join(",") }}).x;';
-  const output = '#include <opaque_fragment>';
-  shader.fragmentShader = source + '\n' + shader.fragmentShader.replace(output, apply + '\n' + output);
+  {% call header("fragment") %}{{ function }}{% endcall %}
+  {% set rim = model == "RegulatorBubble" %}
+  {% call patch("normal_fragment_maps" if rim else "opaque_fragment","after" if rim else "before") %}
+    diffuseColor.a=earth{{ model }}({{ arguments|join(",") }}).x;
+  {% endcall %}
 }
 {% elif part == "cookie" %}
-if(inSpotLightMap){
+export const {{ export }}Stage=`{{ function }}`;
+export const {{ export }}Lookup=`if(inSpotLightMap){
   directLight.color*=earth{{ model }}({{ arguments|join(",") }}).rgb;
+}`;
+export function bindSearchlightDepth(chunks) {
+  // The searchlight map contains deck depth. Replace Three's colour multiplication at the lookup.
+  const slot='directLight.color = inSpotLightMap ? directLight.color * spotColor.rgb : directLight.color;';
+  if(!chunks.lights_fragment_begin.includes(slot))return;
+  chunks.lights_pars_begin={{ export }}Stage+'\n'+chunks.lights_pars_begin;
+  chunks.lights_fragment_begin=chunks.lights_fragment_begin.replace(slot,{{ export }}Lookup);
 }
 {% elif part == "field" %}
+{% if vertex %}
+#include <common>
+#include <logdepthbuf_pars_vertex>
+{% else %}
+#include <logdepthbuf_pars_fragment>
+{% endif %}
 {% if spray %}
 varying vec2 disc;
 varying float opacity;
@@ -843,6 +1621,7 @@ uniform vec3 sourceENU;
 {{ WaterSprayPixel }}
 {% else %}
 uniform vec2 waterWind;
+uniform vec4 waterFlow;
 uniform bool hasSky;
 uniform sampler2D skyMap;
 {% endif %}
@@ -875,7 +1654,9 @@ void main(){
   positionENU=vec3(world.x,-world.z,world.y);
   gl_Position=projectionMatrix*viewMatrix*world;
 {% endif %}
+  #include <logdepthbuf_vertex>
 {% else %}
+  #include <logdepthbuf_fragment>
 {% if spray %}
   gl_FragColor=earthWaterSprayPixel(disc.x,disc.y,opacity,sourceENU.z);
 {% else %}
@@ -1062,6 +1843,11 @@ varying vec3 local;
 {% if not vertex and geometry == "volume" %}
 uniform sampler2D skyBanks;
 uniform mat4 bankProjection;
+uniform vec3 precipitation;
+uniform vec2 precipitationWind;
+uniform int shelterCount;
+uniform vec4 shelters[32];
+uniform float tm;
 {% endif %}
 {% elif geometry in ["patch","lattice","ellipse"] %}
 {% if geometry == "ellipse" %}
@@ -1106,6 +1892,9 @@ flat varying vec3 tint;
 {% if vertex %}
 uniform vec4 {{ instance_buffer }}[{{ slots }}];
 {% endif %}
+{% elif geometry == "beam" %}
+varying vec2 coord;
+{% if vertex %}uniform float pitch;{% endif %}
 {% elif geometry == "sheet" %}
 varying vec2 coord,profile;
 varying vec3 worldPoint;
@@ -1230,7 +2019,7 @@ void main() {
   if({{ enabled }}<=0.) discard;
 {% endif %}
 {% if sampler and target == "alpha" %}
-  vec4 texel=texture2D({{ sampler }},coord);
+  vec4 texel=texture2D({{ sampler }},{{ "tc" if geometry == "quad" else "coord" }});
 {% elif sampler and target == "rgb" %}
   vec4 texel=texture2D({{ sampler }},vec2(.5));
 {% endif %}
@@ -1240,6 +2029,11 @@ void main() {
   parcel=vec3(launch.xy,result.mist);
   tint=vec4(result.red,result.green,result.blue,result.alpha);
   gl_Position=result.visible>0. ? projectionMatrix*vec4(result.right,result.up,result.depth,1.) : vec4(2.,2.,2.,1.);
+{% elif target == "position" and geometry == "beam" %}
+  vec3 axis=mat3(modelViewMatrix)*vec3(1.,0.,pitch);
+  earth{{ model }}Result result=earth{{ model }}({{ arguments|join(",") }});
+  coord=vec2(result.axial,result.side);
+  gl_Position=projectionMatrix*vec4(result.viewX,result.viewY,result.viewZ,1.);
 {% elif target == "position" %}
   earth{{ model }}Result result=earth{{ model }}({{ arguments|join(",") }});
   source=vec3(result.distance_m,result.axisCos,axis.w);
@@ -1385,6 +2179,7 @@ void main() {
 {% endif %}
 {% elif not vertex and geometry == "volume" %}
   vec3 ray=normalize(local),d=vec3(ray.x,-ray.z,ray.y);
+  float footprint=max(length(dFdx(d)),length(dFdy(d)));
   vec2 span=cloudSpan(d);
   vec4 clip=bankProjection*vec4(ray,0.);
   evLayerSampleResult q=evLayerSample(clipToSolid?surfaceDistance():-1.,
@@ -1394,6 +2189,29 @@ void main() {
   else if(q.march>0.) cloud=integrateClouds(d,vec2(span.x,q.clipDistance));
   float beam=q.receiver>0.?bankLighting(evRayPoint(eye.x,eye.y,eye.z,d.x,d.y,d.z,q.limitKm).xyz):1.;
   vec4 air=airShafts(d,q.limitKm);
+  vec4 plan=evFallPlan(precipitation.x,precipitation.y,precipitation.z,cameraPosition.y,
+      cloudLimits.y,1000.*q.limitKm,sunDir.z,detail);
+  for(int i=int(plan.x)-1;i>=0;i--){
+    evFallTapResult tap=evFallTap(float(i),cameraPosition.x,-cameraPosition.z,cameraPosition.y,
+        d.x,d.y,d.z,1000.*q.limitKm,footprint,precipitationWind.x,precipitationWind.y,
+        cloudTravel.x,cloudTravel.y,tm,plan.y,plan.z);
+    if(tap.alpha<=0.)continue;
+    bool sheltered=false;
+    for(int j=0;j<shelterCount;j++){
+      vec4 a=shelters[2*j],b=shelters[2*j+1];
+      if(evShelter(tap.sampleE,tap.sampleN,tap.sampleU,a.x,a.y,a.z,a.w,b.x,b.y,b.z,b.w).x>0.){
+        sheltered=true;
+        break;
+      }
+    }
+    if(sheltered)continue;
+    float shape=1.;
+    if(tap.crystal>0.)shape=evSnowCrystal(tap.flakeX,tap.flakeY,tap.flakeZ,
+        d.x,d.y,d.z,tm,tap.grain,tap.blur,tap.crystal).x;
+    vec4 fleck=evFallLight(d.x,d.y,d.z,sunDir.x,sunDir.y,sunDir.z,layers.x,
+        plan.w,plan.z,tap.grain,tap.alpha,shape);
+    air=evOver(fleck.r,fleck.g,fleck.b,fleck.a,air.r,air.g,air.b,air.a,0.);
+  }
   gl_FragColor=evDisplayLayer(cloud.r,cloud.g,cloud.b,cloud.a,beam,air.r,air.g,air.b,air.a);
   if(gl_FragColor.a<=0.) discard;
   gl_FragDepth=volumeDepth(q.depthM);
@@ -1797,9 +2615,165 @@ float sunVisibility(vec3 point){
 }
 #endif
 {% endif %}
+{% elif part == "marine" %}
+{% call meshBinding("Denticles","","denticles") %}
+  {% call header("fragment") %}uniform sampler2D denticles; {{ earthDenticleColor.code }}{% endcall %}
+  {% call patch("map_fragment") %}
+    vec3 detail=texture2D(denticles,vBumpMapUv).rgb;
+    diffuseColor.rgb={{ invoke(earthDenticleColor) }}.rgb;
+  {% endcall %}
+{% endcall %}
+{% call meshBinding("SailStripe","varying float sailZ;","tapRows") %}
+  {% call patch("begin_vertex","after","channels") %}sailZ=position.z;{% endcall %}
+  {% call header("fragment") %}uniform vec4 tapRows; {{ earthSailStripe.code }}{% endcall %}
+  {% call patch("color_fragment","after","channels") %}diffuseColor.rgb*={{ invoke(earthSailStripe) }}.x;{% endcall %}
+{% endcall %}
+export function bindFlagFabric(shader) {
+  {% call header("fragment") %}{{ earthFlagBacklight.code }}{% endcall %}
+  {% call patch("opaque_fragment","before") %}#if NUM_DIR_LIGHTS > 0
+    outgoingLight+={{ invoke(earthFlagBacklight) }}.rgb;
+  #endif{% endcall %}
+}
+export function bindReveal(shader,uniforms,wire) {
+  if(!shader.vertexShader.includes('#include <project_vertex>')||!shader.fragmentShader.includes('#include <opaque_fragment>'))return;
+  Object.assign(shader.uniforms,uniforms);
+  const channels='varying float spawnLevel;\n';
+  {% call header("vertex") %}uniform vec3 scanAxis; {{ earthMarineScan.code }}{% endcall %}
+  {% call patch("project_vertex","after","channels") %}{
+    {{ meshPoint("transformed",true) }}
+    spawnLevel={{ invoke(earthMarineScan) }}.x;
+  }{% endcall %}
+  {% call header("fragment") %}uniform float scanUpper,scanLower,scanHeight,scanTime;{% endcall %}
+  if(wire){
+    {% call header("fragment") %}{{ earthRevealWire.code }}{% endcall %}
+    {% call patch("opaque_fragment","before","channels") %}
+      vec4 scan={{ invoke(earthRevealWire) }};
+      outgoingLight=scan.rgb; diffuseColor.a=scan.a;
+    {% endcall %}
+  }else{
+    {% call header("fragment") %}{{ earthRevealSurface.code }}{% endcall %}
+    {% call patch("opaque_fragment","before","channels") %}outgoingLight={{ invoke(earthRevealSurface) }}.rgb;{% endcall %}
+  }
+}
+{% call meshBinding("BasinMaterial","varying vec3 wallLightPosition;") %}
+  {% call header("vertex") %}
+    uniform vec3 basinFinish;
+    {{ meshKernels([earthBasinTile,earthBasinUV]) }}
+    vec2 basinUv(vec2 mapUv,vec2 tile){return {{ invoke(earthBasinUV) }}.xy;}
+  {% endcall %}
+  {% call patch("uv_vertex") %}
+    #ifdef USE_INSTANCING
+    mat3 axes=mat3(instanceMatrix);
+    #else
+    mat3 axes=mat3(1.);
+    #endif
+    vec2 tile={{ invoke(earthBasinTile) }}.xy;
+    {% for map in ["vMapUv","vNormalMapUv","vRoughnessMapUv"] %}{{ map }}=basinUv({{ map }},tile);
+    {% endfor %}
+  {% endcall %}
+  {% call patch("project_vertex","after","channels") %}{
+    {{ meshPoint("transformed") }}
+    wallLightPosition=p.xyz;
+  }{% endcall %}
+  {% call header("fragment") %}
+    uniform highp sampler3D wallLighting; uniform vec4 wallOrigin; uniform vec3 wallExtent;
+    {{ meshKernels([earthBasinVolume,earthBasinDiffuse]) }}
+  {% endcall %}
+  {% call patch("lights_fragment_end","before","channels") %}
+    vec3 lightUv={{ invoke(earthBasinVolume) }}.xyz;
+    vec4 wash=texture(wallLighting,lightUv);
+    vec3 fixtureNormal=inverseTransformDirection(normal,viewMatrix),diffuseWash=BRDF_Lambert(diffuseColor.rgb);
+    reflectedLight.directDiffuse+={{ invoke(earthBasinDiffuse) }}.rgb;
+  {% endcall %}
+{% endcall %}
+{% macro shipPoint(channel,source) %}
+  {% call header("vertex") %}varying vec3 {{ channel }}; {{ earthMarineBody.code }}{% endcall %}
+  {% call patch("begin_vertex") %}
+    const float sourceYUp={{ source }};
+    {{ channel }}={{ invoke(earthMarineBody) }}.xyz;
+  {% endcall %}
+{% endmacro %}
+{% macro skyFinish(sampler,op,glass=false,gelcoat=false) %}
+  shader.uniforms.{{ sampler }}=sky;
+  {% call header("fragment") %}
+    uniform sampler2D {{ sampler }};
+    {{ meshKernels([earthMarineView,earthCruiserSky,op]) }}
+  {% endcall %}
+  {% call patch("opaque_fragment","before") %}
+    vec4 marineRay={{ invoke(earthMarineView) }};
+    vec3 skyDir=inverseTransformDirection(marineRay.xyz,viewMatrix);
+    const float isGlass={{ "1." if glass else "0." }},isGelcoat={{ "1." if gelcoat else "0." }};
+    vec3 skyCoord={{ invoke(earthCruiserSky) }}.xyz;
+    vec3 skyLight=textureLod({{ sampler }},skyCoord.xy,skyCoord.z).rgb;
+    {% if glass %}const float hull=${hullWindow?'1.':'0.'};
+    vec4 pane={{ invoke(op) }};
+    outgoingLight=pane.rgb; diffuseColor.a=pane.a;
+    {% else %}outgoingLight+={{ invoke(op) }}.rgb;{% endif %}
+  {% endcall %}
+{% endmacro %}
+export function bindCruiserDeck(shader,sky) {
+  if(!sky)return;
+  {{ skyFinish("deckSky",earthDeckReflection) }}
+}
+export function bindCruiserGlass(shader,sky,hullWindow) {
+  if(!sky)return;
+  {{ skyFinish("windowSky",earthCruiserGlass,true) }}
+}
+export function bindCruiserCabin(shader) {
+  {{ shipPoint("room","1.") }}
+  {% call header("fragment") %}varying vec3 room; {{ meshKernels([earthMarineView,earthCruiserCabin]) }}{% endcall %}
+  {% call patch("opaque_fragment","before") %}
+    vec4 marineRay={{ invoke(earthMarineView) }};
+    outgoingLight+={{ invoke(earthCruiserCabin) }}.rgb;
+  {% endcall %}
+}
+export function bindCruiserPanel(shader,sky,source,uniforms) {
+  Object.assign(shader.uniforms,uniforms);
+  {{ shipPoint("hullPoint","${source?'1.':'0.'}") }}
+  {% call header("fragment") %}
+    varying vec3 hullPoint;
+    uniform float panelCondition,holeRadius,panelIndex; uniform vec2 holeCentre;
+    {{ meshKernels([earthCruiserPanel,earthCruiserWear,earthCruiserFracture,earthCruiserLaminate,earthCruiserRoughness]) }}
+  {% endcall %}
+  {% call patch("color_fragment") %}
+    vec4 wear={{ invoke(earthCruiserWear) }};
+    diffuseColor.rgb=wear.rgb;
+    float roughFibreglass=0.;
+    if(wear.w>0.){
+      float fractureSeed={{ invoke(earthCruiserPanel) }}.x;
+      {{ earthCruiserFracture.function }}Result puncture={{ invoke(earthCruiserFracture) }};
+      if(puncture.cutout>0.)discard;
+      vec4 fibre={{ invoke(earthCruiserLaminate) }};
+      diffuseColor.rgb=fibre.rgb; roughFibreglass=fibre.w;
+    }
+  {% endcall %}
+  {% call patch("roughnessmap_fragment") %}roughnessFactor={{ invoke(earthCruiserRoughness) }}.x;{% endcall %}
+  if(sky){
+    {{ skyFinish("gelcoatSky",earthCruiserGelcoat,false,true) }}
+  }
+}
+export function bindCruiserPool(shader,clock) {
+  shader.uniforms.poolTime=clock;
+  const channels='varying vec4 poolFlow; varying vec3 poolX,poolY;\n';
+  {% call header("vertex") %}attribute float poolDepth,poolSpeed;{% endcall %}
+  {% call patch("begin_vertex","after","channels") %}
+    poolFlow=vec4(position.xy,poolDepth,poolSpeed);
+    poolX=normalMatrix[0]; poolY=normalMatrix[1];
+  {% endcall %}
+  {% call header("fragment") %}uniform float poolTime;
+    {{ meshKernels([earthMarineView,earthPoolNormal,earthCruiserRipple,earthCruiserSheen]) }}
+  {% endcall %}
+  {% call patch("normal_fragment_maps","after","channels") %}
+    vec3 ripple={{ invoke(earthCruiserRipple) }}.xyz;
+    if(ripple.z>0.)discard;
+    normal={{ invoke(earthPoolNormal) }}.xyz;
+  {% endcall %}
+  {% call patch("opaque_fragment","before") %}
+    vec4 marineRay={{ invoke(earthMarineView) }},sheenLight={{ invoke(earthCruiserSheen) }};
+    outgoingLight+=sheenLight.rgb; diffuseColor.a=sheenLight.a;
+  {% endcall %}
+}
 {% elif part == "harbor" %}
-{% macro kernels(ops) %}{% for op in ops %}{{ op.code }}
-{% endfor %}{% endmacro %}
 {% macro resolve(op,name) %}{{ op.function }}Result {{ name }}={{ invoke(op) }};{% endmacro %}
 {% macro substrate(op) %}{{ resolve(op,"surface") }}
   diffuseColor.rgb=vec3(surface.red,surface.green,surface.blue);
@@ -1814,7 +2788,7 @@ float sunVisibility(vec3 point){
 export function bindReefCoral(shader){
   const channels='varying vec3 coralPosition,coralNormal;\n';
   {% call patch("begin_vertex","after","channels") %}coralPosition=position; coralNormal=normal;{% endcall %}
-  {% call header("fragment") %}{{ kernels([reefColony,reefCalix]) }}{% endcall %}
+  {% call header("fragment") %}{{ meshKernels([reefColony,reefCalix]) }}{% endcall %}
   {% call patch("color_fragment","after","channels") %}
     vec3 colony={{ invoke(reefColony) }}.xyz,span=fwidth(colony);
     diffuseColor.rgb={{ invoke(reefCalix) }}.rgb;
@@ -1835,7 +2809,7 @@ export function bindWreckSediment(shader,sediment){
   {% call patch("project_vertex","after","channels") %}wreckWorld=(modelMatrix*vec4(transformed,1.)).xyz; wreckBedClearance=bedClearance;
   {% endcall %}
   {% call header("fragment") %}uniform sampler2D wreckSedimentAlbedo,wreckSedimentRelief; uniform float wreckSedimentTile;
-    {{ kernels([reefSediment,reefWreckTint,reefWreckGrain,reefWreckSlope]) }}
+    {{ meshKernels([reefSediment,reefWreckTint,reefWreckGrain,reefWreckSlope]) }}
   {% endcall %}
   {% call patch("map_fragment","after","channels") %}
     vec3 dx=dFdx(wreckWorld),dy=dFdy(wreckWorld); float front=float(gl_FrontFacing);
@@ -1849,7 +2823,7 @@ export function bindWreckSediment(shader,sediment){
 }
 export const pierWater=`
   uniform float dockLevel;
-  {{ kernels([reefPierDeck,reefPierHeight,reefFenderSite,reefFender]) }}
+  {{ meshKernels([reefPierDeck,reefPierHeight,reefFenderSite,reefFender]) }}
   vec4 deckAt(vec3 p){return {{ invoke(reefPierDeck) }};}
   float pierTop(vec2 p){return deckAt(vec3(p,0.)).x;}
   float pierSpan(vec2 p){return deckAt(vec3(p,0.)).y;}
@@ -1874,7 +2848,7 @@ export function bind{{ "HarborTerrain" if terrain else "SkinLight" }}(shader,{{ 
     uniform sampler2D sandMap,sandSurface,rubbleMap,rubbleSurface,beachSand,beachHeight,wreckDepth;
     uniform vec2 basinCenter; uniform float sandMapsReady; uniform mat4 wreckProjection;
     ${lightField?.glsl??''}
-    {{ kernels([harborBedZone,harborSediment,harborRockPlane,harborDeepBed,harborBeachSite,harborPaleSand,
+    {{ meshKernels([harborBedZone,harborSediment,harborRockPlane,harborDeepBed,harborBeachSite,harborPaleSand,
       harborPavement,harborShoreBlend,harborBedShadow,harborBedFlux,harborLampRefract,harborShoreFluxSite,harborShoreFlux,reefWreckSlope]) }}
     {% else %}{{ harborSkinLight.code }}{% endif %}
   {% endcall %}{% call patch("color_fragment","after","channels") %}{% if not terrain %}
@@ -1960,7 +2934,7 @@ export function bindSchool(shader,swimPhase,memberPhase){
   shader.uniforms.swimPhase=swimPhase;
   {% call header("vertex") %}
     ${memberPhase?'attribute vec3 swimOffset;':''}
-    uniform float swimPhase; {{ kernels([harborSwimPose,harborSwimBlend]) }}
+    uniform float swimPhase; {{ meshKernels([harborSwimPose,harborSwimBlend]) }}
     vec3 blendSwim(vec3 base,vec3 a,vec3 b,vec2 weights){return {{ invoke(harborSwimBlend) }}.xyz;}
   {% endcall %}
   {% call patch("beginnormal_vertex") %}

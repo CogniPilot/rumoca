@@ -1,8 +1,12 @@
 //! A prepared session is a trusted build of one exact placement, never a mutable checkpoint.
+#[cfg(test)]
+mod tests;
+
 use super::{
     Catalog, Picker,
     binding::Binding,
     catalog::{Item, Point},
+    fidelity::Fidelity,
     options::Host,
     placements::Placement,
 };
@@ -15,9 +19,9 @@ use std::{
     process::Command,
 };
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct Manifest {
+pub(super) struct Manifest {
     schema: u32,
     world: String,
     entity: String,
@@ -36,12 +40,30 @@ struct Manifest {
     sha256: String,
 }
 
-fn digest(contents: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(contents))
+#[derive(Deserialize)]
+struct Index {
+    version: String,
+    placements: Vec<Indexed>,
 }
 
-fn entry(folder: &Path, source: &str) -> PathBuf {
-    folder.join(format!("{}.json", digest(source.as_bytes())))
+#[derive(Deserialize)]
+struct Indexed {
+    bytes: u64,
+    #[serde(rename = "browser")]
+    _browser: Option<serde::de::IgnoredAny>,
+    #[serde(flatten)]
+    manifest: Manifest,
+}
+
+fn hex(value: &str, length: usize) -> bool {
+    value.len() == length
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+}
+
+fn digest(contents: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(contents))
 }
 
 fn solver_command(path: &Path) -> Command {
@@ -85,21 +107,20 @@ fn source_command(host: &Host, source: &str, folder: &Path, prepare: bool) -> io
     Ok(solver)
 }
 
-fn selected(world: &Item, point: &Point, item: &Item) -> rumoca_lab_bevy::Result<Vec<Manifest>> {
-    let binding = world
-        .bindings
-        .get(&item.id)
-        .ok_or("No Modelica adapter for this placement")?;
-    if let Binding::Missing(services) = binding {
-        return Err(format!("Missing {}", services.join(", ")).into());
-    }
-    let make = |binding: &Binding, fidelity| -> io::Result<Manifest> {
-        Ok(Manifest {
+impl Manifest {
+    fn new(
+        world: &Item,
+        point: &Point,
+        item: &Item,
+        binding: &Binding,
+        fidelity: Option<&Fidelity>,
+    ) -> io::Result<Self> {
+        Ok(Self {
             schema: 1,
             world: world.model.clone(),
             entity: item.id.clone(),
             spawn: point.id.clone(),
-            fidelity,
+            fidelity: fidelity.map(Fidelity::label),
             position_enu: point.position,
             heading: point.compass(),
             preset: matches!(binding, Binding::Preset { .. }),
@@ -109,10 +130,71 @@ fn selected(world: &Item, point: &Point, item: &Item) -> rumoca_lab_bevy::Result
             scene: point.scene(binding)?,
             sha256: String::new(),
         })
-    };
+    }
+
+    pub(super) fn for_launch(
+        c: &Catalog,
+        p: &Picker,
+        point: &Point,
+        binding: &Binding,
+        fidelity: Option<&Fidelity>,
+    ) -> io::Result<Self> {
+        Self::new(
+            &c.worlds[p.world],
+            point,
+            &c.entities[p.entity],
+            binding,
+            fidelity,
+        )
+    }
+
+    fn key(&self) -> (&str, &str, &str, Option<&str>) {
+        (
+            &self.world,
+            &self.entity,
+            &self.spawn,
+            self.fidelity.as_ref().map(|f| f.id.as_str()),
+        )
+    }
+
+    fn entry(&self, folder: &Path) -> io::Result<PathBuf> {
+        // The browser packer verifies this same compact JSON tuple.
+        let (world, entity, spawn, fidelity) = self.key();
+        let identity = serde_json::to_vec(&(world, entity, spawn, fidelity, &self.scene))?;
+        let path = folder.join(format!("{}.json", digest(&identity)));
+        let legacy = folder.join(format!("{}.json", digest(self.scene.as_bytes())));
+        // Reuse a scene-only filename on rebuild only for its original placement.
+        if !path.try_exists()? && legacy.try_exists()? {
+            let previous: Self = serde_json::from_slice(&fs::read(&legacy)?)?;
+            if previous.key() == self.key() {
+                return Ok(legacy);
+            }
+        }
+        Ok(path)
+    }
+
+    pub(super) fn matches(&self, other: &Self) -> bool {
+        self.key() == other.key()
+            && self.scene == other.scene
+            && self.links == other.links
+            && self.preset == other.preset
+            && self.heading == other.heading
+            && self.position_enu == other.position_enu
+    }
+}
+
+fn selected(world: &Item, point: &Point, item: &Item) -> rumoca_lab_bevy::Result<Vec<Manifest>> {
+    let binding = world
+        .bindings
+        .get(&item.id)
+        .ok_or("No Modelica adapter for this placement")?;
+    if let Binding::Missing(services) = binding {
+        return Err(format!("Missing {}", services.join(", ")).into());
+    }
+    let make = |binding: &Binding, fidelity| Manifest::new(world, point, item, binding, fidelity);
     let mut scenes = vec![make(binding, None)?];
     for choice in world.alternatives(item, point) {
-        scenes.push(make(&choice.binding(binding), Some(choice.label()))?);
+        scenes.push(make(&choice.binding(binding), Some(choice))?);
     }
     Ok(scenes)
 }
@@ -140,19 +222,7 @@ pub(super) fn catalog_sessions(
             Some(_) => scenes.extend(selected(world, &world.spawn_points[p.point], item)?),
         }
     }
-    if scenes.is_empty() {
-        return Err("No compatible Modelica sessions selected".into());
-    }
-    let mut keys = std::collections::BTreeSet::new();
-    for m in &scenes {
-        if !keys.insert(entry(folder, &m.scene)) {
-            return Err(format!(
-                "Duplicate session placement {}/{}/{}",
-                m.world, m.spawn, m.entity
-            )
-            .into());
-        }
-    }
+    validate_placements(&scenes)?;
     fs::create_dir_all(folder)?;
     let total = scenes.len();
     println!(
@@ -162,6 +232,23 @@ pub(super) fn catalog_sessions(
     // Keep the source unit and temporary artifacts bounded on large catalogs.
     for group in scenes.chunks_mut(8) {
         build(&catalog.host, folder, group)?;
+    }
+    Ok(())
+}
+
+fn validate_placements(scenes: &[Manifest]) -> rumoca_lab_bevy::Result<()> {
+    if scenes.is_empty() {
+        return Err("No compatible Modelica sessions selected".into());
+    }
+    let mut keys = std::collections::BTreeSet::new();
+    for m in scenes {
+        if !keys.insert(m.key()) {
+            return Err(format!(
+                "Duplicate session placement {}/{}/{}",
+                m.world, m.spawn, m.entity
+            )
+            .into());
+        }
     }
     Ok(())
 }
@@ -195,7 +282,7 @@ fn build(host: &Host, folder: &Path, group: &mut [Manifest]) -> rumoca_lab_bevy:
 
 fn publish(folder: &Path, artifact: &Path, manifest: &mut Manifest) -> rumoca_lab_bevy::Result<()> {
     manifest.sha256 = digest(&fs::read(artifact)?);
-    let path = entry(folder, &manifest.scene);
+    let path = manifest.entry(folder)?;
     let dest = folder.join(format!("{}.rumsim", manifest.sha256));
     fs::rename(artifact, &dest)?;
     let mut file = tempfile::NamedTempFile::new_in(folder)?;
@@ -216,41 +303,60 @@ fn publish(folder: &Path, artifact: &Path, manifest: &mut Manifest) -> rumoca_la
 pub(super) struct Image {
     path: PathBuf,
     digest: String,
+    length: Option<u64>,
     _owner: Option<tempfile::TempDir>,
 }
 
 impl Image {
-    fn installed(host: &Host, source: &str) -> io::Result<Option<Self>> {
+    fn installed(host: &Host, target: &Manifest) -> io::Result<Option<Self>> {
         let Some(dir) = &host.sessions else {
             return Ok(None);
         };
-        let manifest = entry(dir, source);
-        if !manifest.try_exists()? {
+        let manifest = target.entry(dir)?;
+        let index = dir.join("index.json");
+        let (item, length) = if manifest.try_exists()? {
+            (
+                serde_json::from_slice::<Manifest>(&fs::read(manifest)?)?,
+                None,
+            )
+        } else if index.try_exists()? {
+            let catalog: Index = serde_json::from_slice(&fs::read(index)?)?;
+            if !hex(&catalog.version, 16) {
+                return Err(io::Error::other("Invalid session index version"));
+            }
+            let mut entries = catalog
+                .placements
+                .into_iter()
+                .filter(|p| p.manifest.key() == target.key());
+            let Some(row) = entries.next() else {
+                return Ok(None);
+            };
+            if entries.next().is_some() {
+                return Err(io::Error::other("Duplicate session placement in index"));
+            }
+            (row.manifest, Some(row.bytes))
+        } else {
             return Ok(None);
-        }
-        let item: Manifest = serde_json::from_slice(&fs::read(manifest)?)?;
-        if item.schema != 1
-            || item.scene != source
-            || item.sha256.len() != 64
-            || !item.sha256.bytes().all(|b| b.is_ascii_hexdigit())
-        {
+        };
+        if item.schema != 1 || !item.matches(target) || !hex(&item.sha256, 64) {
             return Err(io::Error::other("Session does not match this placement"));
         }
         Ok(Some(Self {
             path: dir.join(format!("{}.rumsim", item.sha256)),
             digest: item.sha256,
+            length,
             _owner: None,
         }))
     }
 
     /// The optional planning pass consumes the same artifact as the solver.
-    pub(super) fn for_plan(host: &Host, source: &str) -> io::Result<Self> {
-        if let Some(image) = Self::installed(host, source)? {
+    pub(super) fn for_plan(host: &Host, target: &Manifest) -> io::Result<Self> {
+        if let Some(image) = Self::installed(host, target)? {
             return Ok(image);
         }
         let scratch = tempfile::tempdir()?;
         let path = scratch.path().join("PlacementScene.rumsim");
-        let status = source_command(host, source, scratch.path(), true)?
+        let status = source_command(host, &target.scene, scratch.path(), true)?
             .arg("--output")
             .arg(&path)
             .status()?;
@@ -263,13 +369,18 @@ impl Image {
         Ok(Self {
             path,
             digest,
+            length: None,
             _owner: Some(scratch),
         })
     }
 
     pub(super) fn bytes(&self) -> io::Result<Vec<u8>> {
         let bytes = fs::read(&self.path)?;
-        if self.digest != digest(&bytes) {
+        if self
+            .length
+            .is_some_and(|length| length != bytes.len() as u64)
+            || self.digest != digest(&bytes)
+        {
             return Err(io::Error::other("Damaged session image"));
         }
         Ok(bytes)
@@ -285,7 +396,7 @@ impl Image {
 
 pub fn command(
     host: &Host,
-    source: &str,
+    target: &Manifest,
     scratch: &Path,
     binding: &Binding,
     planned: Option<&Image>,
@@ -293,10 +404,10 @@ pub fn command(
     if let Some(image) = planned {
         return image.command(host);
     }
-    if let Some(image) = Image::installed(host, source)? {
+    if let Some(image) = Image::installed(host, target)? {
         return image.command(host);
     }
-    let mut solver = source_command(host, source, scratch, false)?;
+    let mut solver = source_command(host, &target.scene, scratch, false)?;
     if binding.rk4_step().is_none() {
         solver.args(["--solver", "rk-like"]);
     }

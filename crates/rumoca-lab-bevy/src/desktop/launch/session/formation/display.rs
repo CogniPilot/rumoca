@@ -113,6 +113,7 @@ impl Director {
             input_names: initial.then(|| group[0].names.clone()),
             instances: subject.instances.clone(),
             points: subject.points.clone(),
+            boxes: subject.scenery.active().to_vec(),
             team: Some(snapshot),
         })
     }

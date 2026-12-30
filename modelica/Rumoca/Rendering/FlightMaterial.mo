@@ -105,8 +105,10 @@ package FlightMaterial "Image coordinates and color transfer for airborne effect
     edge=min(min(sx,width-sx),min(sy,height-sy));
     blend=min(1,max(0,(edge-1)/9));
     weight=blend^2*(3-2*blend);
-    u=(sx+weight*jet.shiftX)/width;
-    v=(sy+weight*jet.shiftY)/height;
-    visible=noEvent(if jet.coverage<0.001 then 0 else 1);
+    // Linear filtering needs a full texel. Outside the capture leave the
+    // framebuffer untouched even when the projected plume extends past it.
+    u=min(width-0.5,max(0.5,sx+weight*jet.shiftX))/width;
+    v=min(height-0.5,max(0.5,sy+weight*jet.shiftY))/height;
+    visible=noEvent(if edge<=1 or jet.coverage<0.001 then 0 else 1);
   end HeatRegion;
 end FlightMaterial;

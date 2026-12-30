@@ -269,6 +269,8 @@ function threeProjection(T,scene,signal,{surface,tiled},present,projectSurfaceAp
     node.layers.mask=source.layers.mask;
     node.frustumCulled=source.frustumCulled;
     node.renderOrder=source.renderOrder ?? 0;
+    node.castShadow=Boolean(source.castShadow);
+    node.receiveShadow=Boolean(source.receiveShadow);
     node.matrix.fromArray(source.matrix.elements);
     node.matrixWorldNeedsUpdate=true;
     if (source.isMesh || source.isSprite) {

@@ -66,6 +66,8 @@ export const transportKeys = Object.freeze([
   {%- endfor %}
 ]);
 
+export const chartHeading = {{ flat.variables["rose.heading"].binding.Literal.value.String | tojson }};
+
 export const surfaces = Object.freeze([
     {%- for index in range(6) %}
     {%- for name, var in flat.variables | items if name[-13:] == ".displayIndex" and var.binding.Literal.value.Integer == index %}

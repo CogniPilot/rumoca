@@ -22,11 +22,11 @@ impl Chord {
     fn new(key: &Key, shift: bool, alternate: &Key) -> Self {
         let mut keys = Vec::new();
         let mut label = String::new();
-        if shift {
+        if shift || key.shifted() {
             keys.push("ShiftLeft".into());
             label.push_str("Shift+");
         }
-        keys.push(key.0.to_owned());
+        keys.push(key.code().to_owned());
         label.push_str(key.label());
         let pad = match super::gamepad::label(alternate.0) {
             Some(name) if shift && key.0 != "Home" => format!("D-pad ↓ + {name}"),
@@ -39,17 +39,32 @@ impl Chord {
 
 impl Panel {
     pub fn shortcuts(&self) -> Vec<Shortcut> {
+        self.shortcuts_with(self.active_transmitter())
+    }
+
+    pub(crate) fn shortcuts_with(
+        &self,
+        transmitter: Option<crate::gamepad::Transmitter>,
+    ) -> Vec<Shortcut> {
         let mut rows: Vec<Shortcut> = Vec::new();
         for control in &self.controls {
             let shift = matches!(control.gesture, Gesture::Trim);
+            let [positive, negative] = control.keys_for(transmitter);
             let mut buttons: Vec<_> = [
-                (&control.key, &control.alternate),
-                (&control.negative_key, &control.negative_alternate),
+                (&positive, &control.alternate),
+                (&negative, &control.negative_alternate),
             ]
             .into_iter()
             .filter(|(key, _)| !key.0.is_empty())
             .map(|(key, pad)| Chord::new(key, shift, pad))
             .collect();
+            if matches!(control.gesture, Gesture::Select)
+                && let Some(pad) = super::gamepad::label(control.negative_alternate.0)
+                && let Some(button) = buttons.first_mut()
+            {
+                button.pad.push_str(" / ");
+                button.pad.push_str(pad);
+            }
             let face = crate::actions::ControlFace::new(
                 matches!(control.gesture, Gesture::Axis),
                 matches!(control.gesture, Gesture::Lever | Gesture::Ramp),
@@ -120,6 +135,64 @@ impl Panel {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn rdd2_chord_and_selector_match_the_connected_flight_model() {
+        let mut panel = Panel::for_entity("Rdd2").unwrap();
+        let codes: Vec<_> = panel.keys().collect();
+        assert!(!codes.contains(&"Shift+KeyC"));
+        for code in [
+            "ShiftLeft",
+            "ShiftRight",
+            "KeyC",
+            "PadStart",
+            "PadUp",
+            "PadDown",
+            "ArrowUp",
+        ] {
+            assert!(codes.contains(&code));
+        }
+        let rows = panel.shortcuts();
+        let arm = &rows.iter().find(|row| row.id == "arm").unwrap().buttons[0];
+        assert_eq!(arm.label, "Shift+C");
+        assert_eq!(arm.keys, ["ShiftLeft", "KeyC"]);
+        assert_eq!(arm.pad, "Start");
+        assert_eq!(panel.button_bindings()[7], "PadStart");
+        assert_eq!(
+            Panel::for_entity("F16").unwrap().button_bindings()[7],
+            "pause"
+        );
+        assert_eq!(
+            rows.iter().find(|r| r.id == "flightMode").unwrap().buttons[0].pad,
+            "D-pad ↑ / D-pad ↓"
+        );
+        let deck = panel.instruments();
+        let mode = deck
+            .adjustments
+            .iter()
+            .find(|a| a.id == "flightMode")
+            .unwrap();
+        assert_eq!(mode.options, ["Position hold", "Auto level", "Acro"]);
+        panel.set_level("flightMode", 2.).unwrap();
+        assert!(panel.inputs().contains(&("flightMode".into(), 2.)));
+        assert_eq!(
+            panel.active_transmitter().unwrap().axes,
+            ["yaw", "climb", "right", "forward"]
+        );
+        for rows in [&panel.shortcuts(), &deck.transmitter_shortcuts] {
+            let climb = rows.iter().find(|r| r.id == "climb").unwrap();
+            assert!(climb.buttons.iter().any(|key| key.label == "W"));
+        }
+        let legacy = ["arm", "forward", "right", "climb", "yaw"].map(String::from);
+        panel.connect(&legacy).unwrap();
+        assert!(!panel.help().contains("Flight mode"));
+        assert!(panel.transmitter().is_none());
+        assert!(
+            !panel
+                .keys()
+                .any(|key| matches!(key, "PadUp" | "PadDown" | "KeyZ" | "ArrowUp"))
+        );
+    }
+
     #[test]
     fn port_and_haul_are_the_left_endpoints() {
         let panel = Panel::for_entity("Hobie16").unwrap();

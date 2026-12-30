@@ -24,6 +24,7 @@ pub struct Runtime {
     next_links: LinkPoses,
     stores: Triggers,
     pub(super) session: Option<Session>,
+    launch: super::ready::Launch,
     profile: bool,
     panel: Panel,
     link_yaw: f32,
@@ -31,25 +32,52 @@ pub struct Runtime {
     pub(super) groups: Vec<rumoca_lab::instances::Set>,
     pub(super) instances: Vec<f64>,
     pub(super) points: Vec<f32>,
+    pub(super) boxes: Vec<[f64; 7]>,
     pub time: f64,
     pub(super) instruments: Vec<f64>,
     pub(super) audio: Option<rumoca_lab::audio::Output>,
     aftermath: f64,
     previous_view: Option<usize>,
     awaiting_reset: bool,
+    committed_epoch: Option<std::time::Instant>,
     pub motion: rumoca_lab::Tachometers,
     pub(super) environment: rumoca_lab::environment::Environment,
     pub(super) surface: Option<rumoca_lab::water::Surface>,
     last_reset: u32,
     point: Option<(usize, usize)>,
     message: String,
-    elapsed: f64,
+    startup: Option<std::time::Instant>,
     heading: Option<f32>,
     reset: bool,
     pub frame: Option<(Pose, Vec<Pose>)>,
 }
 
 impl Runtime {
+    pub(super) fn street_commit(&self) -> Option<(std::time::Instant, f64)> {
+        self.session.as_ref()?;
+        Some((self.committed_epoch?, self.time))
+    }
+
+    pub(super) fn loading(&self) -> bool {
+        self.startup.is_some()
+    }
+
+    fn status(&self) -> String {
+        use rumoca_lab::actions::{LOADING, PREPARING_FRAME, STARTUP_SECONDS};
+        let Some(start) = self.startup else {
+            return self.message.clone();
+        };
+        let phase = if self.heading.is_some() {
+            PREPARING_FRAME
+        } else {
+            LOADING
+        };
+        format!(
+            "{phase}   ·   {} {STARTUP_SECONDS}",
+            start.elapsed().as_secs()
+        )
+    }
+
     pub(super) fn failed(&self) -> bool {
         self.session.is_none() && !self.message.is_empty()
     }
@@ -91,15 +119,11 @@ impl Runtime {
         (self.session.is_some() && self.heading.is_some()).then_some(&self.panel)
     }
 
-    fn start(
-        &mut self,
-        c: &Catalog,
-        s: &Picker,
-        source: &Binding,
-        point: &Point,
-        item: &Item,
-        world: &Item,
-    ) {
+    pub(super) fn controls_mut(&mut self) -> Option<&mut Panel> {
+        (self.session.is_some() && self.heading.is_some()).then_some(&mut self.panel)
+    }
+
+    fn start(&mut self, c: &Catalog, s: &Picker, source: &Binding, point: &Point, item: &Item) {
         self.link_yaw = item.link_yaw();
         self.link_rotation = item.link_rotation();
         let preset = match source {
@@ -115,11 +139,12 @@ impl Runtime {
         let session = if s.formation.is_some() {
             Session::formation(c, s)
         } else {
-            Session::open(&c.host, source, point, fields, &world.tiles, &s.hardware)
+            Session::open(c, s, source, point, fields)
         };
         match session {
             Ok(session) => {
                 self.session = Some(session);
+                self.startup = Some(std::time::Instant::now());
             }
             Err(e) => self.message = format!("Cannot start Rumoca | {e}"),
         }
@@ -143,8 +168,12 @@ impl Runtime {
         }
         self.instances = frame.instances;
         self.points = frame.points;
+        self.boxes = frame.boxes;
         self.time = frame.time;
         self.surface = frame.surface;
+        if self.awaiting_reset || self.committed_epoch.is_none() {
+            self.committed_epoch = Some(std::time::Instant::now());
+        }
         self.awaiting_reset = false;
         self.aftermath = 0.;
         self.instruments.clear();
@@ -171,8 +200,6 @@ impl Runtime {
             if !look.fixed() {
                 look.yaw += delta.sin().atan2(delta.cos());
             }
-        } else {
-            self.elapsed = 0.;
         }
         self.team = frame.team;
         self.team_changed = true;
@@ -215,32 +242,27 @@ impl Runtime {
         pose: Mut<'_, Transform>,
         links: Mut<'_, LinkPoses>,
         look: &mut Look,
-        keys: &impl rumoca_lab::Buttons,
+        keys: &mut super::pad::Inputs<'_>,
         elapsed: f64,
         speed: f64,
     ) -> Result<(), String> {
-        self.elapsed += elapsed;
         self.team_changed = false;
         if let Some(frame) = self.session.as_ref().and_then(Session::poll) {
             self.present(frame?, pose, links, look)?;
         }
-        if self.session.is_none() || self.awaiting_reset {
+        if self.session.is_none() || self.awaiting_reset || self.heading.is_none() {
             return Ok(());
         }
-        if self.heading.is_none() {
-            self.message = format!("{}  |  {:.0} s", rumoca_lab::actions::LOADING, self.elapsed);
-            return Ok(());
-        }
+        let dt = keys.advance(&self.panel, elapsed, speed);
         if speed > 0. {
-            if let Some(team) = &self.team {
-                if team.arena.armed() && team.planes[0].body.manual {
-                    self.stores.sample(keys);
-                    self.reset |= self.panel.update(&AirframeKeys(keys), elapsed * speed);
-                } else {
-                    self.reset |= self.panel.update(keys, elapsed * speed);
-                }
+            if let Some(team) = &self.team
+                && team.arena.armed()
+                && team.planes[0].body.manual
+            {
+                self.stores.sample(keys);
+                self.reset |= self.panel.update(&AirframeKeys(keys), dt);
             } else {
-                self.reset |= self.panel.update(keys, elapsed * speed);
+                self.reset |= self.panel.update(keys, dt);
             }
         }
         let speed = self.playback_speed(elapsed, speed);
@@ -278,7 +300,8 @@ pub fn drive(
     mut look: ResMut<Look>,
     time: Res<Time>,
     keys: Res<ButtonInput<KeyCode>>,
-    pad: Res<super::pad::Pad>,
+    mut pad: ResMut<super::pad::Pad>,
+    scene: super::ready::Scene,
     mut subjects: Query<(&mut Transform, &mut LinkPoses), With<Subject>>,
     mut text: Query<&mut Text, With<Status>>,
 ) {
@@ -317,7 +340,6 @@ pub fn drive(
             model.as_ref().unwrap_or(source),
             &world.spawn_points[s.point],
             entity,
-            world,
         );
     }
     if s.overlay.reset != state.last_reset {
@@ -325,25 +347,33 @@ pub fn drive(
         state.panel.reset();
         state.reset = true;
     }
+    let local = !s.tuning.active() && benchmark.is_none() && s.formation.is_none();
+    let loading = local
+        && state.session.is_some()
+        && state.launch.waiting(&scene).unwrap_or_else(|error| {
+            state.session = None;
+            state.message = error;
+            false
+        });
     state.profile = s.overlay.timeline || benchmark.is_some();
     let idle;
-    let neutral;
-    let buttons = if s.tuning.active() {
+    let mut neutral;
+    let mut buttons = if s.tuning.active() {
         idle = ButtonInput::default();
         neutral = super::pad::Pad::default();
-        super::pad::Inputs(Keyboard(&idle), &neutral)
+        super::pad::Inputs(Keyboard(&idle), &mut neutral)
     } else {
-        super::pad::Inputs(Keyboard(&keys), &pad)
+        super::pad::Inputs(Keyboard(&keys), &mut pad)
     };
     if let Err(e) = state.update(
         pose,
         links,
         &mut look,
-        &buttons,
+        &mut buttons,
         time.delta_secs_f64(),
         if s.tuning.active() {
             1.
-        } else if s.paused {
+        } else if loading || s.paused {
             0.
         } else {
             s.overlay.speed()
@@ -357,8 +387,11 @@ pub fn drive(
         s.overlay.view = view;
         s.overlay.camera_reset += 1;
     }
+    if state.session.is_none() || (!loading && state.heading.is_some()) {
+        state.startup = None;
+    }
     if let Ok(mut label) = text.single_mut() {
-        let mut message = state.message.clone();
+        let mut message = state.status();
         if s.paused {
             message.push_str("\nPaused   |   P to resume");
         }

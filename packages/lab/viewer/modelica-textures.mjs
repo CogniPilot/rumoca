@@ -190,13 +190,18 @@ export async function displayPass(device,signal,layerTarget) {
     sheets.set(map,data);
     return data;
   }
-  function survey(image) {
-    if(tiles.has(image))return tiles.get(image);
+  function survey({image,revision}) {
+    // Static survey images never change. A live chart reuses its canvas.
+    let tile=tiles.get(image);
+    if(tile && tile.revision===revision)return tile.texture;
     const size=[image.width,image.height];
-    const texture=device.createTexture({size,format,usage:usage|GPUTextureUsage.COPY_DST});
-    device.queue.copyExternalImageToTexture({source:image},{texture},size);
-    tiles.set(image,texture);
-    return texture;
+    if(!tile){
+      tile={texture:device.createTexture({size,format,usage:usage|GPUTextureUsage.COPY_DST})};
+      tiles.set(image,tile);
+    }
+    device.queue.copyExternalImageToTexture({source:image},{texture:tile.texture},size);
+    tile.revision=revision;
+    return tile.texture;
   }
   function blit(pass,sheet,pipeline,tile,index=0) {
     if(!sheet.groups.has(tile))sheet.groups.set(tile,bind(pipeline,[{buffer:sheet.uniform},tile.createView(),sampler]));
@@ -231,7 +236,7 @@ export async function displayPass(device,signal,layerTarget) {
     if(images?.length){
       sheet.rects=upload(sheet.rects,new Float32Array(images.flatMap(item=>item.rect)));
       pass.setVertexBuffer(0,sheet.rects);
-      images.forEach(({image},i)=>blit(pass,sheet,chart,survey(image),i));
+      images.forEach((tile,i)=>blit(pass,sheet,chart,survey(tile),i));
     }
     if(background.labels?.length){
       sheet.labels=upload(sheet.labels,background.labels);

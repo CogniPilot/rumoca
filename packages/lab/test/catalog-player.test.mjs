@@ -8,6 +8,8 @@ import {availablePlacements,bookmarkTarget,launchForm,matchAddress,preferredPoin
 import {cameraAccess, cameraMenu,placementSelection,suggested} from '../viewer/catalog-placements.mjs';
 import {adapterFor,missingServices,systemStatus} from '../viewer/scenario.mjs';
 import {discoverable,displayTags,SceneServices} from '../viewer/gui-launcher.mjs';
+import {geographicWorld,installedCatalog} from '../viewer/catalog-worlds.mjs';
+import earth from '../../../modelica/packs/RumPakCities/Worlds/NeuralEarth/model.json' with {type:'json'};
 import {installedScenario} from '../../model-browser/configure.mjs';
 import fleet from '../viewer/generated/fleet.json' with {type:'json'};
 import hosts from '../viewer/world-hosts.json' with {type:'json'};
@@ -53,6 +55,27 @@ test('launcher lists public worlds and only selectable entity packages', () => {
   assert.equal(discoverable({...boat,libraryOnly:true}),false);
   assert.equal(discoverable({...boat,tags:['Sailboat']}),false);
   assert.deepEqual(displayTags(boat),['Sailboat']);
+});
+
+test('a geographic catalog replaces local maps in both launchers, leaving standalone packs usable', () => {
+  const entry = id => ({kind:'Worlds',id,model:id.startsWith('Worlds.')?'RumPakStd.'+id:id,
+    key:id.split('.').at(-2),tags:[],spawnPoints:[shoreline]});
+  const provider={...entry('RumPakCities.Worlds.NeuralEarth.World'),...earth};
+  const retired=earth.replaces.map(entry);
+  const baked={...entry('Other.Worlds.Survey.World'),preview:{terrainId:'pinned'}};
+  const other=entry('Other.Worlds.McAllisterPark.World');
+  const mixed=[other,...retired,baked,boat,provider];
+  const standalone=mixed.filter(row=>!geographicWorld(row));
+  assert.deepEqual(installedCatalog(standalone),standalone);
+  assert.deepEqual(installedCatalog(mixed),[other,boat,provider]);
+  assert.deepEqual(installedCatalog(installedCatalog(mixed)),[other,boat,provider]);
+  const worlds=availablePlacements(mixed,{catalog:true}).flatMap(w=>w.entry?[w.entry]:[]);
+  assert.deepEqual(worlds,[other,provider]);
+  for(const item of [...retired,baked]){
+    const params=new URLSearchParams({placement:item.id});
+    assert.equal(placementSelection(standalone,params).world,item);
+    assert.throws(()=>placementSelection(mixed,params));
+  }
 });
 
 function catalog(entry=live) {

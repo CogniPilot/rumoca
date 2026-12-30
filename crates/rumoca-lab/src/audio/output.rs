@@ -7,10 +7,18 @@ use super::{
 };
 use crate::{Panel, Readout};
 use cpal::{
-    Device, FromSample, SampleFormat, SizedSample, Stream, StreamConfig,
+    Device, FromSample, SampleFormat, SizedSample, Stream, StreamConfig, StreamError,
     traits::{DeviceTrait, HostTrait, StreamTrait},
 };
-use std::{collections::BTreeMap, path::PathBuf, sync::Arc, thread};
+use std::{
+    collections::BTreeMap,
+    path::PathBuf,
+    sync::{
+        Arc,
+        atomic::{AtomicU32, Ordering},
+    },
+    thread,
+};
 
 struct Channel {
     source: Emitter,
@@ -57,7 +65,7 @@ impl Channel {
                 Mode::Loop => cue.opened && s.attack > 0.,
                 Mode::Once | Mode::Rising => cue.fire,
             };
-        self.control.cabin(mix.cabin);
+        self.control.frequency(mix.frequency);
         self.control
             .set(mix.gain * volume, mix.pan, mix.speed, trigger);
     }
@@ -80,8 +88,7 @@ impl Track {
                 mode: if looping { Mode::Loop } else { Mode::Once },
                 bus: Bus::Effects,
                 attack: 0.,
-                bandpass: 0.,
-                cabin_cutoff: 0.,
+                bandpass: false,
             },
         }
     }
@@ -120,6 +127,7 @@ impl Track {
 /// A session owns one output. Dropping it disconnects the stream, even between simulation ticks.
 pub struct Output {
     channels: Vec<Channel>,
+    master: Arc<AtomicU32>,
     priority: Vec<Arc<Signal>>,
     voice_enabled: bool,
     pub music: playback::Playback,
@@ -145,21 +153,32 @@ impl Output {
         tracks: impl IntoIterator<Item = &'a Track>,
         station: bool,
     ) -> Option<Self> {
+        Self::session_with_receiver(panel, locate, tracks, std::iter::empty(), station)
+    }
+
+    /// Assign loop slots in browser attachment order. The receiver loads
+    /// after the landscape, match and telemetry emitters have been attached.
+    pub fn session_with_receiver<'a>(
+        panel: Option<&Panel>,
+        locate: impl Fn(ClipPath<'_>) -> Option<PathBuf>,
+        tracks: impl IntoIterator<Item = &'a Track>,
+        receiver: impl IntoIterator<Item = &'a Track>,
+        station: bool,
+    ) -> Option<Self> {
         let channels: Vec<_> = panel
             .into_iter()
             .flat_map(|p| p.audio.iter().filter_map(|&s| Channel::bind(s, p.readouts)))
             .collect();
-        let bindings: Vec<_> = channels
-            .iter()
-            .filter_map(|c| {
-                let path = locate(ClipPath::parse(c.source.clip)?)?;
-                Some((Settings::from(c.source), c.control.clone(), path))
-            })
-            .chain(
-                tracks
-                    .into_iter()
-                    .map(|t| (t.settings, t.signal.clone(), t.path.clone())),
-            )
+        let track = |t: &Track| (t.settings, t.signal.clone(), t.path.clone());
+        let telemetry = channels.iter().filter_map(|c| {
+            let path = locate(ClipPath::parse(c.source.clip)?)?;
+            Some((Settings::from(c.source), c.control.clone(), path))
+        });
+        let bindings: Vec<_> = tracks
+            .into_iter()
+            .map(track)
+            .chain(telemetry)
+            .chain(receiver.into_iter().map(track))
             .collect();
         if bindings.is_empty() && !station {
             return None;
@@ -170,9 +189,11 @@ impl Output {
             .map(|(_, signal, _)| signal.clone())
             .collect();
         let (music, worker, bus) = playback::channel();
+        let master = Arc::new(AtomicU32::new(1_f32.to_bits()));
+        let stream_gain = master.clone();
         let task = thread::Builder::new()
             .name("rumoca-audio".into())
-            .spawn(move || match open(bindings, bus, station) {
+            .spawn(move || match open(bindings, bus, station, stream_gain) {
                 Ok((_stream, rate)) => worker.run(rate),
                 Err(error) => eprintln!("Audio output unavailable: {error}"),
             });
@@ -182,6 +203,7 @@ impl Output {
         }
         Some(Self {
             channels,
+            master,
             priority,
             voice_enabled: true,
             music,
@@ -205,6 +227,12 @@ impl Output {
         self.voice_enabled = enabled;
     }
 
+    /// The session effects and priority buses share a fader independent of music.
+    pub fn set_effects_level(&self, gain: f32) {
+        self.master
+            .store(gain.clamp(0., 1.).to_bits(), Ordering::Relaxed);
+    }
+
     pub fn present(&mut self, observations: &[f64], distance: f32, pan: f32, volume: f32) {
         for channel in &mut self.channels {
             let gain = if channel.source.voice && !self.voice_enabled {
@@ -221,6 +249,7 @@ fn open(
     bindings: Vec<(Settings, Arc<Signal>, PathBuf)>,
     bus: playback::Bus,
     station: bool,
+    master: Arc<AtomicU32>,
 ) -> Result<(Stream, u32)> {
     let device = cpal::default_host()
         .default_output_device()
@@ -228,7 +257,7 @@ fn open(
     let config = device.default_output_config()?;
     let mut clips = BTreeMap::new();
     let mut voices = Vec::new();
-    for (source, signal, file) in bindings {
+    for (slot, (source, signal, file)) in bindings.into_iter().enumerate() {
         let clip = clips.entry(file.clone()).or_insert_with(|| {
             Clip::load(&file)
                 .inspect_err(|e| eprintln!("Cannot load {}: {e}", file.display()))
@@ -240,6 +269,7 @@ fn open(
                 source,
                 signal,
                 config.sample_rate(),
+                slot,
             ));
         }
     }
@@ -249,14 +279,31 @@ fn open(
     let format = config.sample_format();
     let config = config.config();
     let output = match format {
-        SampleFormat::F32 => stream::<f32>(&device, &config, voices, bus),
-        SampleFormat::F64 => stream::<f64>(&device, &config, voices, bus),
-        SampleFormat::I16 => stream::<i16>(&device, &config, voices, bus),
-        SampleFormat::U16 => stream::<u16>(&device, &config, voices, bus),
-        SampleFormat::I32 => stream::<i32>(&device, &config, voices, bus),
+        SampleFormat::F32 => stream::<f32>(&device, &config, voices, bus, master),
+        SampleFormat::F64 => stream::<f64>(&device, &config, voices, bus, master),
+        SampleFormat::I16 => stream::<i16>(&device, &config, voices, bus, master),
+        SampleFormat::U16 => stream::<u16>(&device, &config, voices, bus, master),
+        SampleFormat::I32 => stream::<i32>(&device, &config, voices, bus, master),
         _ => Err(format!("Unsupported output format {format:?}").into()),
     }?;
     Ok((output, config.sample_rate))
+}
+
+fn stream_errors(bus: &playback::Bus) -> impl FnMut(StreamError) + Send + 'static {
+    let disconnect = bus.disconnect_handler();
+    let mut warned = false;
+    move |error| {
+        // CPAL can resume callbacks on the same stream after an underrun.
+        if matches!(error, StreamError::BufferUnderrun) {
+            if !warned {
+                eprintln!("Audio buffer underrun. Keeping the output stream open for recovery.");
+                warned = true;
+            }
+            return;
+        }
+        disconnect();
+        eprintln!("Audio output stopped: {error}");
+    }
 }
 
 fn stream<T: SizedSample + FromSample<f32>>(
@@ -264,22 +311,21 @@ fn stream<T: SizedSample + FromSample<f32>>(
     config: &StreamConfig,
     voices: Vec<Voice>,
     mut music: playback::Bus,
+    master: Arc<AtomicU32>,
 ) -> Result<Stream> {
     let channels = usize::from(config.channels);
     let rate = config.sample_rate;
     let mut mixer = Mixer::new(voices, rate);
-    let failed = music.disconnect_handler();
+    let handle_error = stream_errors(&music);
     let output = device.build_output_stream(
         config,
         move |samples: &mut [T], _| {
+            mixer.set_master(f32::from_bits(master.load(Ordering::Relaxed)));
             music.begin();
             render(samples, channels, &mut mixer, Some(&mut music));
             music.finish(rate);
         },
-        move |e| {
-            failed();
-            eprintln!("Audio output stopped: {e}");
-        },
+        handle_error,
         None,
     )?;
     output.play()?;
@@ -315,28 +361,41 @@ mod tests {
     use super::*;
     use std::path::Path;
 
+    #[test]
+    fn underruns_preserve_playback_until_the_device_is_lost() {
+        let (playback, _worker, bus) = playback::channel();
+        let mut report = stream_errors(&bus);
+        report(StreamError::BufferUnderrun);
+        report(StreamError::BufferUnderrun);
+        assert!(!playback.unavailable());
+        report(StreamError::DeviceNotAvailable);
+        assert!(playback.unavailable());
+    }
+
     fn load(entity: &str, name: &str) -> (Channel, Clip, Vec<f64>) {
         let panel = Panel::for_entity(entity).unwrap();
         let source = *panel.audio.iter().find(|s| s.clip.ends_with(name)).unwrap();
         let channel = Channel::bind(source, panel.readouts).unwrap();
         let packs = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../modelica/packs");
-        let path = match ClipPath::parse(source.clip).unwrap() {
-            ClipPath::Entity(file) => packs
-                .join("RumPakStd/Entities")
-                .join(entity)
-                .join("Resources/Audio")
-                .join(file),
-            ClipPath::Shared { package, file } => packs
-                .join(package)
-                .join("Resources/Audio/Effects")
-                .join(file),
-        };
+        let local = packs
+            .join("RumPakStd/Entities")
+            .join(entity)
+            .join("Resources/Audio");
+        let path = ClipPath::parse(source.clip)
+            .unwrap()
+            .resolve(&packs, &local);
         let clip = Clip::load(&path).unwrap();
         (channel, clip, vec![-1.; panel.readouts.len()])
     }
 
     fn voice(channel: &Channel, clip: Clip) -> Voice {
-        Voice::new(clip, channel.source.into(), channel.control.clone(), 48_000)
+        Voice::new(
+            clip,
+            channel.source.into(),
+            channel.control.clone(),
+            48_000,
+            0,
+        )
     }
 
     fn mixer(channel: &Channel, clip: Clip) -> Mixer {
@@ -350,16 +409,110 @@ mod tests {
         [0, 1].map(|i| buf.iter().skip(i).step_by(2).map(|v| v * v).sum())
     }
 
+    fn await_retirement(voices: &mut Mixer) {
+        let [retire] = cues::envelope(0, ["retireAfter"]);
+        energy(voices, (retire * 48_000.).round() as usize);
+    }
+
+    #[test]
+    fn landscape_loops_follow_the_eye_local_height_sun_and_effects_bus() {
+        use crate::actions::effects_level;
+
+        let field: crate::audio::Ambience = serde_json::from_value(serde_json::json!({
+            "outdoor":"modelica://RumPakStd/Resources/Audio/Effects/outdoor-ambiance.opus",
+            "city":"modelica://RumPakStd/Resources/Audio/Effects/city-outside.opus",
+            "wind":"modelica://RumPakStd/Resources/Audio/Effects/wind-whoosh.opus",
+            "crickets":"modelica://RumPakStd/Resources/Audio/Effects/crickets.opus",
+            "width":200, "side":2, "ground":[100,200,100,200], "urban":[0,0,1,1]
+        }))
+        .unwrap();
+        let packs = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../modelica/packs");
+        let tracks: [Track; 4] = field
+            .bind(&packs, Path::new(""))
+            .unwrap()
+            .try_into()
+            .ok()
+            .unwrap();
+        let clips = tracks
+            .each_ref()
+            .map(|track| Clip::load(&track.path).unwrap());
+        let make_mixer = || {
+            let voices = tracks
+                .iter()
+                .zip(&clips)
+                .enumerate()
+                .map(|(slot, (track, clip))| {
+                    assert_eq!(track.settings.mode, Mode::Loop);
+                    assert!(track.settings.bus == Bus::Effects);
+                    Voice::new(
+                        clip.clone(),
+                        track.settings,
+                        track.signal.clone(),
+                        48_000,
+                        slot,
+                    )
+                })
+                .collect();
+            Mixer::new(voices, 48_000)
+        };
+        let mut mixer = make_mixer();
+        let mut listen = |eye, sun, level| {
+            field.present(&tracks, eye, sun, [0.; 2], level);
+            let [left, right] = energy(&mut mixer, 24_000);
+            assert!((left - right).abs() < 1e-5);
+            (tracks.each_ref().map(Track::audible), left)
+        };
+        let garden = Some([100., 202., -100.]);
+        let day = listen(garden, 1., 1.);
+        assert!(day.1 > 0.);
+        assert_eq!(day.0, [true, false, true, false]);
+        assert_eq!(listen(garden, -1., 1.).0, [false, false, true, true]);
+        assert_eq!(
+            listen(Some([300., 202., -200.]), 0., 1.).0,
+            [true, false, true, true]
+        );
+        assert_eq!(
+            listen(Some([100., 202., 100.]), -1., 1.).0,
+            [false, true, true, false]
+        );
+        assert_eq!(
+            listen(Some([0., 152., 0.]), 1., 1.).0,
+            [true, true, true, false]
+        );
+        assert_eq!(
+            listen(Some([-100., 202., -100.]), 1., 1.).0,
+            [false, false, true, false]
+        );
+        for level in [
+            effects_level(false, true, true, 100.),
+            effects_level(true, false, true, 100.),
+            effects_level(true, true, false, 100.),
+            effects_level(true, true, true, 0.),
+        ] {
+            assert_eq!(listen(garden, 1., level.gain).0, [false; 4]);
+        }
+        assert_eq!(listen(None, 1., 1.), ([false; 4], 0.));
+        let half = effects_level(true, true, true, 50.);
+        assert_eq!(listen(garden, 1., half.gain).0, day.0);
+        assert!((energy(&mut make_mixer(), 24_000)[0] / day.1 - 0.25).abs() < 1e-4);
+    }
+
     #[test]
     fn an_event_source_plays_only_the_selected_recording_then_rearms() {
-        let (_, mut clip, _) = load("F16", "/impact.wav");
+        let (_, mut clip, _) = load("F16", "/impact.opus");
         let track = Track::new(PathBuf::new(), false);
         let rate = clip.rate;
         let mut data = vec![0.5_f32; (rate * 2) as usize];
         data[..rate as usize].fill(-0.5);
         clip.samples = data.into();
         let mut voices = Mixer::new(
-            vec![Voice::new(clip, track.settings, track.signal.clone(), rate)],
+            vec![Voice::new(
+                clip,
+                track.settings,
+                track.signal.clone(),
+                rate,
+                0,
+            )],
             rate,
         );
         assert_eq!(energy(&mut voices, 1200), [0.; 2]);
@@ -380,7 +533,7 @@ mod tests {
 
     #[test]
     fn ground_impact_plays_once_then_rearms_after_respawn() {
-        let (mut impact, clip, mut values) = load("F16", "/impact.wav");
+        let (mut impact, clip, mut values) = load("F16", "/impact.opus");
         assert_eq!(clip.samples.len(), 129600);
         let mut voices = mixer(&impact, clip);
         let hit = impact.drive;
@@ -438,7 +591,13 @@ mod tests {
     fn muted_calls_leave_the_speaker_and_do_not_resume_after_retuning() {
         let (mut altitude, alert, mut values) = load("F16", "alert-altitude.opus");
         let radio = Track::new(PathBuf::new(), false).priority(true);
-        let transmission = Voice::new(alert.clone(), radio.settings, radio.signal.clone(), 48_000);
+        let transmission = Voice::new(
+            alert.clone(),
+            radio.settings,
+            radio.signal.clone(),
+            48_000,
+            0,
+        );
         let mut mixer = Mixer::new(vec![voice(&altitude, alert), transmission], 48_000);
         let warning = altitude.control.clone();
         let mut update = |reading, volume| {
@@ -472,25 +631,25 @@ mod tests {
         let radio = Track::new(PathBuf::new(), false).priority(true);
         let voice = |track: &Track, value| {
             let clip = Clip {
-                samples: vec![value; 48_000].into(),
+                samples: vec![value; 96_000].into(),
                 rate: 48_000,
             };
-            Voice::new(clip, track.settings, track.signal.clone(), 48_000)
+            Voice::new(clip, track.settings, track.signal.clone(), 48_000, 0)
         };
         let mut mixer = Mixer::new(
             vec![voice(&engine, 0.5), voice(&tone, 0.5), voice(&radio, 0.)],
             48_000,
         );
         engine.present(1., -1., false);
-        energy(&mut mixer, 12_000);
+        energy(&mut mixer, 24_000);
         let [full, _] = energy(&mut mixer, 480);
-        radio.play_region(0., 1., 1.);
+        radio.play_region(0., 1.5, 1.);
         energy(&mut mixer, 24_000);
         let [reduced, _] = energy(&mut mixer, 480);
         let duck = cues::priority(true)[1];
         assert!(((reduced / full).sqrt() - duck).abs() < 0.001);
         tone.present(1., 1., false);
-        energy(&mut mixer, 12_000);
+        energy(&mut mixer, 24_000);
         assert!(tone.audible() && radio.audible());
         let [_, loud] = energy(&mut mixer, 480);
         assert!((loud / full - 1.).abs() < 0.001);
@@ -531,26 +690,28 @@ mod tests {
         assert_eq!(energy(&mut voices, 4800), [0.; 2]);
         values[idle.gate.unwrap()] = 1.;
         idle.update(&values, 8., -1., 1.);
+        energy(&mut voices, 24_000);
         let [left, right] = energy(&mut voices, 48000);
         assert!(left > 0.01 && right < 0.0001);
         values[idle.mute_after.unwrap()] = 8.;
         idle.update(&values, 0., -1., 1.);
-        energy(&mut voices, 9600);
+        await_retirement(&mut voices);
         assert_eq!(energy(&mut voices, 4800), [0.; 2]);
     }
 
     #[test]
     fn wav_loop_obeys_range_and_master_volume() {
-        let (mut tires, clip, mut values) = load("Defender110", "tire-roll.wav");
+        let (mut tires, clip, mut values) = load("Defender110", "tire-roll.opus");
         let mut voices = mixer(&tires, clip);
         values[tires.drive] = 20.;
         tires.update(&values, 1e6, 1., 1.);
         assert_eq!(energy(&mut voices, 4800), [0.; 2]);
         tires.update(&values, 1., 1., 0.5);
+        energy(&mut voices, 24_000);
         let [left, right] = energy(&mut voices, 4800);
         assert!(right > 0.00001 && left < 0.00001);
         tires.update(&values, 1., 1., 0.);
-        energy(&mut voices, 9600);
+        await_retirement(&mut voices);
         assert_eq!(energy(&mut voices, 4800), [0.; 2]);
     }
 }

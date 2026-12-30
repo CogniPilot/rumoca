@@ -5,20 +5,47 @@ if (useThree) await loadThree();
 export {threeMaterials};
 
 const sharedPrograms = new WeakMap();
+const coverage = new WeakMap();
+export function tileBlend(root, low, high) {
+  let mask=coverage.get(root);
+  if(!mask){
+    mask={value:[low,high]};
+    coverage.set(root,mask);
+    root.traverse(mesh=>{
+      if(!mesh.isMesh)return;
+      for(const material of [mesh.material].flat()){
+        if(!sharedPrograms.has(material)||coverage.get(material)===mask)continue;
+        coverage.set(material,mask);
+        bindProgram(material);
+      }
+    });
+  }
+  mask.value[0]=low;
+  mask.value[1]=high;
+}
 const projectedAppearance = new WeakMap();
 const detailDefines={pavement:'LAB_SURFACE_PAVEMENT',grass:'LAB_SURFACE_GRASS',crown:'LAB_SURFACE_CROWN'};
 
 // Three maintains its standard glTF vertex inputs, textures and UV transforms.
 // Register a complete fragment stage, including any model-provided decals.
 function bindProgram(material) {
-  const {uniforms,coating,detail,shadow}=sharedPrograms.get(material)??{};
+  const {uniforms,coating,detail,shadow,tree,exposure,room}=sharedPrograms.get(material)??{};
   const {wovenFabric,print}=material.userData.surfaceAppearance??{};
   const defines={...material.defines};
   for(const key of Object.keys(defines))if(key.startsWith('LAB_SURFACE_'))delete defines[key];
+  const mask=coverage.get(material);
+  if(mask)defines.LAB_SURFACE_TILE=1;
   if(!uniforms)defines.LAB_SURFACE_OCEAN=1;
   if(uniforms?.lampData)defines.LAB_SURFACE_BEAMS=1;
+  if(room)defines.LAB_SURFACE_ROOM=1;
   if(coating)defines.LAB_SURFACE_COATING=1;
+  if(exposure)defines.LAB_SURFACE_WEATHER=defines.LAB_SURFACE_COATING=1;
+  if(material.userData.closedWindow && material.emissiveMap)
+    defines.USE_UV=defines.LAB_SURFACE_COATING=defines.LAB_SURFACE_WINDOW=1;
+  if(material.userData.facadeGrid)defines.USE_UV=defines.LAB_SURFACE_FACADE=1;
+  if(defines.LAB_SURFACE_WINDOW && material.userData.roomAnchor)defines.LAB_SURFACE_ANCHOR=1;
   if(detail)defines[detailDefines[detail]]=1;
+  if(tree)defines.LAB_SURFACE_TREE=1;
   if(shadow)defines.LAB_SURFACE_AIRFRAME=1;
   if(wovenFabric)defines.LAB_SURFACE_WOVEN=1;
   if(print)defines.USE_UV=defines.LAB_SURFACE_PRINT=1;
@@ -26,7 +53,14 @@ function bindProgram(material) {
   material.toneMapped=false;
   material.onBeforeCompile=shader=>{
     shader.fragmentShader=threeMaterials.SurfaceFragmentStage;
+    if(mask)shader.uniforms.tileCoverage=mask;
+    if(defines.LAB_SURFACE_ANCHOR)threeMaterials.bindRoomAnchor(shader);
     if(uniforms)Object.assign(shader.uniforms,uniforms);
+    if(exposure){
+      shader.uniforms.surfaceClass={value:exposure};
+      shader.uniforms.surfaceEvergreen={value:Number(material.userData.evergreen===true)};
+    }
+    if(tree)threeMaterials.bindTreeMotion(shader,tree);
     if(print){
       shader.uniforms.surfacePrint={value:print.map};
       shader.uniforms.surfacePrintUv={value:print.uv};

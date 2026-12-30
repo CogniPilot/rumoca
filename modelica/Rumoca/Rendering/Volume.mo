@@ -32,6 +32,15 @@ package Volume "Ray integration for body-fixed flows and surface impacts"
     centerNorth=noEvent(floor(north*(rows/48000)))*(48/rows);
   end CloudPass;
 
+  model AtmosphereOrder "Compositing priorities ahead of body-fixed volumes"
+    output Real water,clouds;
+  equation
+    // Translucent water writes its surface depth. Resolve that depth before
+    // the cloud layer integrates the column between the surface and the eye.
+    water=-3;
+    clouds=-2;
+  end AtmosphereOrder;
+
   model Materials "Contiguous material IDs available for constant folding"
     constant Integer count=5 "Exhaust, shock condensation, impact, wing vapor and burner";
   end Materials;

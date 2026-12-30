@@ -149,22 +149,33 @@ fn binary_stl(bytes: &[u8]) -> Result<Mesh> {
 
 // Installed packs take precedence over the desktop build's scenes and charts.
 pub fn scene_bytes(path: &Path) -> io::Result<Cow<'static, [u8]>> {
-    scene_from(&[path])
+    match fs::read(path) {
+        Ok(bytes) => Ok(Cow::Owned(bytes)),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {
+            embedded(path).map(Cow::Borrowed).ok_or(err)
+        }
+        Err(err) => Err(err),
+    }
 }
 
-pub fn scene_from(paths: &[&Path]) -> io::Result<Cow<'static, [u8]>> {
+fn embedded(path: &Path) -> Option<&'static [u8]> {
     const SCENES: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/pack-scenes.rs"));
-    for path in paths {
-        match fs::read(path) {
-            Ok(bytes) => return Ok(Cow::Owned(bytes)),
-            Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
-            Err(err) => return Err(err),
+    SCENES
+        .iter()
+        .find(|(name, _)| path.ends_with(name))
+        .map(|(_, bytes)| *bytes)
+}
+
+pub fn scene_source<'a>(paths: &[&'a Path]) -> io::Result<&'a Path> {
+    for &path in paths {
+        if path.try_exists()? {
+            return Ok(path);
         }
     }
     paths
         .iter()
-        .find_map(|path| SCENES.iter().find(|(name, _)| path.ends_with(name)))
-        .map(|(_, bytes)| Cow::Borrowed(*bytes))
+        .copied()
+        .find(|path| embedded(path).is_some())
         .ok_or_else(|| {
             io::Error::new(
                 io::ErrorKind::NotFound,
@@ -175,7 +186,7 @@ pub fn scene_from(paths: &[&Path]) -> io::Result<Cow<'static, [u8]>> {
 
 // Bevy decodes WebP images through the core texture source field. The sim's
 // GLB declares them through EXT_texture_webp for the browser.
-pub fn native_glb(bytes: &[u8]) -> Result<Vec<u8>> {
+pub fn native_glb(bytes: Cow<'_, [u8]>) -> Result<Vec<u8>> {
     if bytes.get(..8) != Some(b"glTF\x02\0\0\0") || bytes.get(16..20) != Some(b"JSON") {
         return Err(io::Error::other("Expected a glTF 2 binary with a JSON chunk").into());
     }
@@ -205,7 +216,7 @@ pub fn native_glb(bytes: &[u8]) -> Result<Vec<u8>> {
         }
     }
     if !converted {
-        return Ok(bytes.to_vec());
+        return Ok(bytes.into_owned());
     }
     for key in ["extensionsUsed", "extensionsRequired"] {
         if let Some(extensions) = document.get_mut(key).and_then(Value::as_array_mut) {
@@ -255,7 +266,7 @@ mod tests {
         let bytes = fs::read(
             root.join("modelica/packs/RumPakStd/Worlds/City/Resources/Visualization/City.glb"),
         )?;
-        let converted = native_glb(&bytes)?;
+        let converted = native_glb(Cow::Borrowed(&bytes))?;
         let end = |glb: &[u8]| 20 + u32::from_le_bytes(glb[12..16].try_into().unwrap()) as usize;
         let original: Value = serde_json::from_slice(&bytes[20..end(&bytes)])?;
         let native: Value = serde_json::from_slice(&converted[20..end(&converted)])?;

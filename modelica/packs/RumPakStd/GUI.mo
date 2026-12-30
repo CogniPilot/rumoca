@@ -294,7 +294,7 @@ package GUI "Standard world instruments and entity controls"
   end Sailing;
 
   partial model SubmergedAudio "Water passing a moving hull, diver or animal"
-    parameter Rumoca.Audio.Emitter waterFlow(clip="modelica://RumPakStd/Resources/Audio/Effects/swim-flow.wav",
+    parameter Rumoca.Audio.Emitter waterFlow(clip="modelica://RumPakStd/Resources/Audio/Effects/swim-flow.opus",
       drive="speed",referenceDistance=3,maxDistance=24,
       curve=[0,.47,0;.25,.52,.055;1,.66,.16;3,.85,.28;8,1.12,.47]);
   end SubmergedAudio;

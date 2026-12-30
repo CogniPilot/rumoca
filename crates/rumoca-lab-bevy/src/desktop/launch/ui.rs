@@ -2,7 +2,7 @@ pub(super) mod icons;
 
 use super::{Action, Catalog, Panel, Picker, Screen, lobby, menu::placement};
 use bevy::{picking::hover::Hovered, prelude::*};
-use rumoca_lab::actions::{LAYOUT, TIMELINE};
+use rumoca_lab::actions::{LAYOUT, LEGEND, TIMELINE};
 
 use super::skin::rgb;
 use rumoca_lab::actions::PALETTES;
@@ -223,41 +223,73 @@ fn editor(p: &mut ChildSpawnerCommands, s: &Picker) {
 }
 #[derive(Component)]
 pub struct Status;
-pub(super) fn heading(p: &mut ChildSpawnerCommands, s: &Picker, c: &Catalog) {
-    let item = &c.entities[s.entity];
-    use rumoca_lab::actions::Id;
-    p.spawn(row()).with_children(|r| {
-        r.spawn(Node {
-            flex_grow: 3.,
+
+fn launch_card(root: &mut ChildSpawnerCommands, s: &Picker, c: &Catalog) {
+    let world = &c.worlds[s.world];
+    let location = [
+        c.entities[s.entity].name.as_str(),
+        world.name.as_str(),
+        world.spawn_points[s.point].label.as_str(),
+    ]
+    .join(LEGEND.location_separator);
+    root.spawn((
+        BackgroundColor(BASE),
+        Node {
+            position_type: PositionType::Absolute,
+            left: px(0),
+            top: px(0),
+            width: percent(100),
+            height: percent(100),
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Center,
             ..default()
-        })
-        .with_child(label(&item.name, 20., TEXT));
-        let id = Id::Minimize;
-        button(
-            r,
-            &id.caption(s.overlay.compact),
-            Action::Hud(id),
-            FIELD,
-            MINT,
-            30.,
-        );
+        },
+    ))
+    .with_children(|backdrop| {
+        backdrop
+            .spawn((
+                BackgroundColor(CARD),
+                BorderColor::all(EDGE),
+                Node {
+                    width: px(LAYOUT.heading_width),
+                    max_width: percent(100),
+                    flex_direction: FlexDirection::Column,
+                    row_gap: px(LAYOUT.heading_gap),
+                    padding: UiRect::all(px(LAYOUT.panel_inset)),
+                    border: UiRect::all(px(1)),
+                    border_radius: BorderRadius::all(px(LAYOUT.panel_inset)),
+                    ..default()
+                },
+            ))
+            .with_children(|card| {
+                card.spawn((
+                    label(
+                        rumoca_lab::actions::LOADING,
+                        LAYOUT.heading_title_size,
+                        TEXT,
+                    ),
+                    Status,
+                ));
+                card.spawn(label(location, LAYOUT.heading_text_size, MUTED));
+            });
     });
-    if s.overlay.compact {
-        return;
-    }
-    p.spawn(label(
-        format!(
-            "{}   |   {}",
-            c.worlds[s.world].name, c.worlds[s.world].spawn_points[s.point].label
-        ),
-        14.,
-        MUTED,
-    ));
+}
+pub(super) fn telemetry(p: &mut ChildSpawnerCommands, s: &Picker, c: &Catalog) {
+    let item = &c.entities[s.entity];
+    let size = LAYOUT.heading_text_size;
+    p.spawn(label(&item.name, LAYOUT.heading_title_size, TEXT));
+    let world = &c.worlds[s.world];
+    let location = [
+        world.name.as_str(),
+        world.spawn_points[s.point].label.as_str(),
+    ]
+    .join(LEGEND.location_separator);
+    p.spawn(label(location, size, MUTED));
     if let Some(status) = s.optimized_summary() {
-        p.spawn(label(status, 14., MUTED));
+        p.spawn(label(status, size, MUTED));
         if s.hardware.warning() {
             let h = &super::menu::HARDWARE;
-            p.spawn(label(h.warning_label, 14., HIGHLIGHT));
+            p.spawn(label(h.warning_label, size, HIGHLIGHT));
             full(
                 p,
                 h.recalibrate,
@@ -295,11 +327,11 @@ pub(super) fn heading(p: &mut ChildSpawnerCommands, s: &Picker, c: &Catalog) {
             }
         }
     };
-    p.spawn((label(hint, 14., MINT), Status));
+    p.spawn((label(hint, size, MINT), Status));
     if s.fleet.is_some() {
-        p.spawn((label("Connecting to relays", 14., MINT), lobby::Connection));
+        p.spawn((label("Connecting to relays", size, MINT), lobby::Connection));
     }
-    super::instruments::readouts(p, s, c);
+    p.spawn((label("", size, TEXT), super::instruments::Display::Pose));
 }
 #[derive(Clone, Copy, PartialEq)]
 pub(super) struct Viewport {
@@ -343,7 +375,7 @@ pub fn refresh(
     mut icons: Local<icons::TabIcons>,
     mut images: ResMut<Assets<Image>>,
     runtime: Res<super::live::Runtime>,
-    mut previous: Local<Option<(bool, Viewport)>>,
+    mut previous: Local<Option<(bool, bool, bool, Viewport)>>,
     mut scale: ResMut<UiScale>,
     windows: Query<&Window>,
     old: Query<Entity, With<Panel>>,
@@ -380,7 +412,12 @@ pub fn refresh(
     if scale.0 != ratio {
         scale.0 = ratio;
     }
-    let layout = Some((ready, viewport));
+    let sticks = runtime
+        .controls()
+        .and_then(rumoca_lab::Panel::active_transmitter)
+        .is_some();
+    let loading = runtime.loading() && s.formation.is_none() && !s.tuning.active();
+    let layout = Some((ready, sticks, loading, viewport));
     if !s.is_changed()
         && *previous == layout
         && !(s.screen == Screen::Rooms && browser.is_changed())
@@ -415,6 +452,10 @@ pub fn refresh(
             },
         ))
         .with_children(|root| {
+            if run && loading {
+                launch_card(root, &s, &c);
+                return;
+            }
             if run {
                 super::overlay::render(
                     root,
@@ -462,7 +503,10 @@ pub fn refresh(
             ))
             .with_children(|p| match s.screen {
                 Screen::Rooms => lobby::list(p, &s, &c, &browser),
-                Screen::Menu => super::menu::render(p, &s, &c),
+                Screen::Menu => {
+                    let mark = icons.mark(&mut images, super::skin::palette(&s));
+                    super::menu::render(p, &s, &c, mark);
+                }
                 Screen::Hardware => s.hardware.render(p),
                 Screen::Tuning => s.scene_settings(p, &c),
                 Screen::Preparing => s.testing(p, &c),

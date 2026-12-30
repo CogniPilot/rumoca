@@ -1,7 +1,8 @@
 import {graphicsProfile} from './gui-actions.mjs';
-import {cloudPassLayout,volumeVariate} from './generated/scene-projections.mjs';
+import {atmosphereOrder,cloudPassLayout,volumeVariate} from './generated/scene-projections.mjs';
 import {sceneKit,useThree} from './frames.mjs';
 import {threeMaterials} from './surface-appearance.mjs';
+import {shelterFloats,writeShelters} from './modelica-sky.mjs';
 
 const defaultDepth=useThree ? await import('./opaque-depth.mjs') : null;
 
@@ -17,6 +18,10 @@ export function cloudLayer(scene, renderer, uniforms, signal, T=sceneKit, depth=
   uniforms.eye = {value:new T.Vector3()};
   uniforms.detail = {value:1};
   uniforms.rain = {value:0};
+  uniforms.precipitation = {value:new T.Vector3()};
+  uniforms.precipitationWind = {value:new T.Vector2()};
+  uniforms.shelters = {value:new Float32Array(shelterFloats)};
+  uniforms.shelterCount = {value:0};
   uniforms.coverage = {value:.45};
   const pass = new T.Scene(), lens = new T.OrthographicCamera(-1,1,1,-1,0,1);
   const quad = new T.Mesh(new T.PlaneGeometry(2,2),new T.ShaderMaterial({
@@ -38,7 +43,7 @@ export function cloudLayer(scene, renderer, uniforms, signal, T=sceneKit, depth=
     vertexShader:threeMaterials.CloudLayerVertexStage,fragmentShader:threeMaterials.CloudLayerFragmentStage,
   }));
   const releaseDepth=depth.bindOpaqueDepth(scene,layer,T);
-  layer.renderOrder=-2;
+  layer.renderOrder=atmosphereOrder().clouds;
   layer.layers.enable(9);
   scene.add(layer);
   signal.addEventListener('abort',()=>{
@@ -50,13 +55,17 @@ export function cloudLayer(scene, renderer, uniforms, signal, T=sceneKit, depth=
     for(const mesh of [quad,layer]){mesh.geometry.dispose();mesh.material.dispose();}
   },{once:true});
   const size=new T.Vector2(), rotation=new T.Matrix4();
-  return (camera,quality,rain,coverage)=>{
+  return (camera,quality,storm,weather,shelters)=>{
+    const {low:coverage,rain=0,snow=0,hail=0,east=0,north=0}=weather;
+    uniforms.precipitation.value.set(rain,snow,hail);
+    uniforms.precipitationWind.value.set(east,north);
+    uniforms.shelterCount.value=writeShelters(uniforms.shelters.value,camera,weather,shelters);
     layer.position.copy(camera.position);
-    layer.visible=coverage>0||uniforms.layers.value.y>0;
+    layer.visible=coverage>0||uniforms.layers.value.y>0||rain>0||snow>0||hail>0;
     uniforms.coverage.value=coverage;
     const detail=cloudQuality(quality);
     uniforms.detail.value=detail;
-    uniforms.rain.value=rain;
+    uniforms.rain.value=storm;
     uniforms.eye.value.set(camera.position.x,-camera.position.z,camera.position.y).multiplyScalar(.001);
     if(!layer.visible)return;
     rotation.extractRotation(camera.matrixWorld).transpose();

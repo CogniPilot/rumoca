@@ -1,8 +1,48 @@
 import {CloudTravel,conditions,ForecastClock,forecastForm,ForecastMode,HourlyForecast,OverrideTime} from '../viewer/gui-actions.mjs';
 import {numericFields} from '../viewer/gui-form.mjs';
 import test from 'node:test';
+import {readFileSync} from 'node:fs';
 import assert from 'node:assert/strict';
 import {clearWeather, decodeWeather, weatherAt, weatherFields, windSettings} from '../viewer/weather-timeline.mjs';
+import {loadOceanStartupWeather, loadStartupWeather} from '../viewer/weather-provider.mjs';
+
+test('catalog weather replay is opt-in and shares Ocean’s same-origin loader', async t => {
+  const page = new URL('https://example.org/lab/sim/');
+  const path = new URL('../../../crates/rumoca-lab-bevy/tests/weather-replay.json', import.meta.url);
+  const file = readFileSync(path, 'utf8');
+  const signal = new AbortController().signal;
+  const fetch = t.mock.method(globalThis, 'fetch', async (url, options) => {
+    assert.equal(url.href, 'https://example.org/lab/replay.json');
+    assert.equal(options.signal, signal);
+    return new Response(file);
+  });
+  assert.equal(await loadStartupWeather(page, signal), undefined);
+  page.searchParams.set('weather', 'live');
+  assert.equal(await loadOceanStartupWeather(page, signal), undefined);
+  page.searchParams.set('weatherFile', '../replay.json');
+  for (const load of [loadStartupWeather, loadOceanStartupWeather]) {
+    assert.deepEqual(await load(page, signal), decodeWeather(JSON.parse(file)));
+  }
+  page.searchParams.set('weatherFile', 'https://other.example/replay.json');
+  await assert.rejects(loadStartupWeather(page, signal), /alongside/);
+  assert.equal(fetch.mock.callCount(), 2);
+});
+
+test('desktop replay fixture samples the same quick wind, edits and rewind in Lab', () => {
+  const path = new URL('../../../crates/rumoca-lab-bevy/tests/weather-replay.json', import.meta.url);
+  const timeline = decodeWeather(JSON.parse(readFileSync(path, 'utf8')));
+  const quick = values => windSettings(values, '9', 'site');
+  for (const [seconds, east, north, rain, visibility] of [
+    [0, 5.4, 7.2, 0, 24000], [10 - 1e-10, 8, 7.2, 0, 24000], [20, 8, 7.2, 18, 950],
+    [30, -5.4, 7, 5, 950], [45, -5.4, 7, 0, 12000], [0, 5.4, 7.2, 0, 24000],
+  ]) {
+    const {sampleTime} = ForecastClock({utc:timeline.epoch, seconds});
+    const {utc, values} = weatherAt(timeline, sampleTime, clearWeather, quick);
+    assert.equal(utc, 1783011600 + seconds);
+    assert.ok(Math.abs(values.east - east) + Math.abs(values.north - north) < 1e-10);
+    assert.deepEqual([values.rain, values.visibility], [rain, visibility]);
+  }
+});
 
 test('pinned weather replays valid-time changes and timed overrides', () => {
   const snapshot = decodeWeather({version: 1, source: 'Recorded forecast', epoch: 100,

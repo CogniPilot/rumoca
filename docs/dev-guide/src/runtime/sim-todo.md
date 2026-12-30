@@ -156,7 +156,7 @@ Keep a separate result for each host. A checked box requires a result for the st
 - [ ] U09 · **Check**. Present a kid-friendly catalog. Offer controllable entities only, omit Game and internal items from search, categories, placement, and detail links in the browser and native picker. No reveal option.
 - [x] U10 · **Preview** in the browser. Sort and filter the shared music library by genre while preserving playback, track credits, and links.
 
-- [x] U11 · **Preview**. Show FPS and real-time rate is available under Graphics and performance and Instruments. The requested speed has a separate selector. The rendered benchmarks measure the clock advancing across presented frames.
+- [x] U11 · **Preview**. Show FPS in Graphics and performance or Instruments enables a small frame counter. The Performance timeline shows the state update rate and real-time factor. The requested speed has a separate selector. The rendered benchmarks measure the clock advancing across presented frames.
 
 ## Sport Cub S2 and McAllister Park
 

@@ -1,10 +1,11 @@
 import {sceneKit as T} from '../../frames.mjs';
-import {surfaceRoles} from '../../generated/scene-projections.mjs';
+import {surfaceExposure,surfaceRoles} from '../../generated/scene-projections.mjs';
 import {bindSurfaceProgram,threeMaterials} from '../../surface-appearance.mjs';
 
 export function airfieldGround(scene,uniforms,signal,shadow){
   const light={sourceENU:uniforms.sunDir,viewTime:uniforms.tm,opticalRange:uniforms.opticalRange,
-    waterLevel:{value:0},hasWater:{value:false}};
+    waterLevel:{value:0},hasWater:{value:false},depositState:uniforms.depositState,seasonState:uniforms.seasonState,
+    hasSky:{value:false},skyMap:{value:null}};
   const treated=new WeakSet();
   function apply(root) {
     root.traverse(mesh=>{
@@ -27,9 +28,10 @@ export function airfieldGround(scene,uniforms,signal,shadow){
         mesh.renderOrder=1;
         return;
       }
-      if(treated.has(material) || !roles.coated)return;
+      const exposure=surfaceExposure(material);
+      if(treated.has(material) || !(roles.coated||exposure))return;
       treated.add(material);
-      bindSurfaceProgram(material,{uniforms:light,detail:roles.detail,shadow:roles.ground ? shadow : undefined});
+      bindSurfaceProgram(material,{uniforms:light,detail:roles.detail,exposure,shadow:roles.ground ? shadow : undefined});
     });
   }
   apply(scene);

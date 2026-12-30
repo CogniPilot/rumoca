@@ -6,6 +6,30 @@ use toml::{Table, Value};
 
 pub const FIELDS: &[(Id, &str)] = Id::SHARED_PREFERENCES;
 
+pub const LAB_ICON_SIZE: u32 = 96;
+
+/// Straight RGBA from the browser tab's R silhouette and theme colors.
+pub fn lab_icon(daylight: bool) -> Vec<u8> {
+    let svg = include_str!("../../../packages/lab/viewer/rumoca-tab.svg");
+    let doc = roxmltree::Document::parse(svg).expect("Lab icon SVG");
+    let letter = doc
+        .descendants()
+        .find(|n| n.attribute("id") == Some("letter"))
+        .expect("Lab icon letter");
+    let paint = letter
+        .attribute(if daylight { "fill" } else { "color" })
+        .expect("Lab icon paint");
+    let [_, r, g, b] = u32::from_str_radix(&paint[1..], 16)
+        .expect("Lab icon RGB")
+        .to_be_bytes();
+    let scale = LAB_ICON_SIZE as f32 / 64.;
+    let (mask, _) = zeno::Mask::new(letter.attribute("d").expect("Lab icon outline"))
+        .size(LAB_ICON_SIZE, LAB_ICON_SIZE)
+        .transform(Some(zeno::Transform::scale(scale, scale)))
+        .render();
+    mask.into_iter().flat_map(|a| [r, g, b, a]).collect()
+}
+
 fn normalize(mut fields: Table) -> Table {
     for &(id, key) in FIELDS {
         let value = fields.get(key).and_then(Value::as_str);
@@ -117,6 +141,27 @@ mod storage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lab_letter_changes_ink_and_preserves_transparency() {
+        let day = lab_icon(true);
+        let night = lab_icon(false);
+        let size = LAB_ICON_SIZE as usize;
+        assert_eq!(day.len(), size * size * 4);
+        assert_eq!(night.len(), day.len());
+        for (a, b) in day.chunks_exact(4).zip(night.chunks_exact(4)) {
+            assert_eq!(a[3], b[3]);
+            if a[3] > 0 {
+                assert_eq!(a[..3], [26, 56, 79]);
+                assert_eq!(b[..3], [255; 3]);
+            }
+        }
+        let alpha = |x: usize, y: usize| day[(size * y + x) * 4 + 3];
+        assert_eq!(alpha(12, 48), 255); // stem
+        assert_eq!(alpha(40, 30), 0); // counter
+        assert_eq!(alpha(48, 90), 0); // below the letter
+    }
+
     #[test]
     fn obsolete_values_fall_back_independently() {
         let mut fields = Table::new();

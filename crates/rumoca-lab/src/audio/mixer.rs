@@ -1,5 +1,9 @@
+mod filter;
+#[cfg(test)]
+mod tests;
+
 use super::{Emitter, clip::Clip};
-use std::f32::consts::{FRAC_PI_4, TAU};
+use std::f32::consts::FRAC_PI_4;
 use std::sync::{
     Arc,
     atomic::{AtomicBool, AtomicU32, Ordering},
@@ -10,7 +14,7 @@ pub(super) struct Signal {
     gain: AtomicU32,
     pan: AtomicU32,
     speed: AtomicU32,
-    cabin: AtomicU32,
+    frequency: AtomicU32,
     event: AtomicU32,
     finished: AtomicU32,
     audible: AtomicBool,
@@ -32,9 +36,10 @@ impl Signal {
         self.duration.store(duration.to_bits(), Ordering::Relaxed);
     }
 
-    pub fn cabin(&self, mix: f32) {
-        self.cabin.store(mix.to_bits(), Ordering::Relaxed);
+    pub fn frequency(&self, hz: f32) {
+        self.frequency.store(hz.to_bits(), Ordering::Relaxed);
     }
+
     pub fn set(&self, gain: f32, pan: f32, speed: f32, trigger: bool) {
         self.speed.store(speed.to_bits(), Ordering::Relaxed);
         self.gain.store(gain.to_bits(), Ordering::Relaxed);
@@ -45,40 +50,38 @@ impl Signal {
     }
 }
 
-#[derive(Default)]
-struct Biquad {
-    b: f32,
-    b1: f32,
-    b2: f32,
-    a1: f32,
-    a2: f32,
-    z1: f32,
-    z2: f32,
+fn slew(seconds: f64, rate: f64) -> f32 {
+    -(-1. / (seconds * rate)).exp_m1() as f32
 }
 
-impl Biquad {
-    fn new(hz: f32, rate: f32, lowpass: bool, quality: f32) -> Option<Self> {
-        if hz <= 0. || hz >= 0.5 * rate {
-            return None;
-        }
-        let (sin, cos) = (TAU * hz / rate).sin_cos();
-        let alpha = sin / (2. * quality);
-        let b = if lowpass { 0.5 * (1. - cos) } else { alpha } / (1. + alpha);
-        Some(Self {
-            b,
-            b1: if lowpass { 2. * b } else { 0. },
-            b2: if lowpass { b } else { -b },
-            a1: -2. * cos / (1. + alpha),
-            a2: (1. - alpha) / (1. + alpha),
-            ..Self::default()
-        })
-    }
+struct Timing {
+    gain: f32,
+    release: f32,
+    pan: f32,
+    speed: f32,
+    retire: u32,
+}
 
-    fn sample(&mut self, input: f32) -> f32 {
-        let y = self.b * input + self.z1;
-        self.z1 = self.z2 + self.b1 * input - self.a1 * y;
-        self.z2 = self.b2 * input - self.a2 * y;
-        y
+impl Timing {
+    fn new(rate: u32, once: bool) -> Self {
+        let [gain, release, pan, speed, retire] = super::cues::envelope(
+            0,
+            [
+                if once { "eventTime" } else { "loopTime" },
+                "releaseTime",
+                "panTime",
+                "rateTime",
+                "retireAfter",
+            ],
+        );
+        let rate = f64::from(rate);
+        Self {
+            gain: slew(gain, rate),
+            release: slew(release, rate),
+            pan: slew(pan, rate),
+            speed: slew(speed, rate),
+            retire: (retire * rate).round() as u32,
+        }
     }
 }
 
@@ -103,8 +106,7 @@ impl Bus {
 pub(super) struct Settings {
     pub mode: super::Mode,
     pub bus: Bus,
-    pub bandpass: f64,
-    pub cabin_cutoff: f64,
+    pub bandpass: bool,
     pub attack: f64,
 }
 
@@ -117,8 +119,7 @@ impl From<Emitter> for Settings {
             } else {
                 Bus::Effects
             },
-            bandpass: s.bandpass,
-            cabin_cutoff: s.cabin_cutoff,
+            bandpass: s.bandpass > 0.,
             attack: s.attack,
         }
     }
@@ -130,10 +131,9 @@ pub(super) struct Voice {
     once: bool,
     event: u32,
     signal: Arc<Signal>,
-    filter: Option<Biquad>,
-    cabin_filter: Option<Biquad>,
-    cabin: f32,
-    cabin_target: f32,
+    filter: filter::Filter,
+    start: f64,
+    quiet_frames: u32,
     attack_step: f32,
     envelope: f32,
     cursor: f64,
@@ -141,29 +141,40 @@ pub(super) struct Voice {
     ratio: f32,
     step: f32,
     target_step: f32,
-    levels: [f32; 2],
-    targets: [f32; 2],
-    slew: f32,
+    gain: f32,
+    target_gain: f32,
+    pan: f32,
+    target_pan: f32,
+    timing: Timing,
 }
 
 impl Voice {
-    pub fn new(clip: Clip, source: Settings, signal: Arc<Signal>, rate: u32) -> Self {
-        let cursor = if source.mode != super::Mode::Loop {
+    pub fn new(clip: Clip, source: Settings, signal: Arc<Signal>, rate: u32, slot: usize) -> Self {
+        let [phase, quality, full_band, filter_time] =
+            super::cues::envelope(slot, ["phase", "filterQ", "fullBand", "filterTime"]);
+        let once = source.mode != super::Mode::Loop;
+        let start = phase * clip.samples.len() as f64;
+        let cursor = if once {
             clip.samples.len() as f64
         } else {
-            0.
+            start
         };
-        let [quality, master_time] = super::cues::envelope();
+        let timing = Timing::new(rate, once);
         Self {
             bus: source.bus,
-            filter: Biquad::new(source.bandpass as f32, rate as f32, false, quality),
-            cabin_filter: Biquad::new(source.cabin_cutoff as f32, rate as f32, true, quality),
-            cabin: 0.,
-            cabin_target: 0.,
+            filter: filter::Filter::new(
+                rate,
+                source.bandpass,
+                full_band as f32,
+                quality as f32,
+                filter_time,
+            ),
+            start,
+            quiet_frames: timing.retire,
             attack_step: 1. / (source.attack as f32 * rate as f32).max(1.),
             envelope: 1.,
             ratio: clip.rate as f32 / rate as f32,
-            once: source.mode != super::Mode::Loop,
+            once,
             signal,
             event: 0,
             end: clip.samples.len() as f64,
@@ -171,9 +182,11 @@ impl Voice {
             cursor,
             step: 0.,
             target_step: 0.,
-            levels: [0.; 2],
-            targets: [0.; 2],
-            slew: 1. - (-1. / (master_time * rate as f32)).exp(),
+            gain: 0.,
+            target_gain: 0.,
+            pan: 0.,
+            target_pan: 0.,
+            timing,
         }
     }
 
@@ -182,12 +195,20 @@ impl Voice {
         let event = self.signal.event.load(Ordering::Acquire);
         let read = |value: &AtomicU32| f32::from_bits(value.load(Ordering::Relaxed));
         let volume = read(&self.signal.gain);
-        let pan = read(&self.signal.pan);
-        let (right, left) = ((pan + 1.) * FRAC_PI_4).sin_cos();
-        self.targets = [volume * left, volume * right];
-        self.target_step = self.ratio * read(&self.signal.speed);
-        self.cabin_target = read(&self.signal.cabin);
         let restart = self.event != event;
+        self.target_gain = volume;
+        if volume > 0. {
+            self.target_pan = read(&self.signal.pan);
+            self.target_step = self.ratio * read(&self.signal.speed);
+            self.filter.target(read(&self.signal.frequency));
+            if self.quiet_frames >= self.timing.retire || (self.once && restart) {
+                self.pan = 0.;
+                self.step = self.ratio;
+                self.gain = 0.;
+                self.filter.restart();
+            }
+            self.quiet_frames = 0;
+        }
         if restart {
             if self.once {
                 let rate = self.clip.rate as f64;
@@ -204,7 +225,7 @@ impl Voice {
         }
         if self.bus == Bus::Speech && volume <= 0. {
             self.cursor = self.end;
-            self.levels = [0.; 2];
+            self.gain = 0.;
         }
         if self.once && self.cursor >= self.end && self.event != 0 && self.signal.pending() {
             self.signal.finished.store(self.event, Ordering::Release);
@@ -213,9 +234,6 @@ impl Voice {
             self.signal
                 .audible
                 .store(volume > 0. && self.cursor < self.end, Ordering::Release);
-        }
-        if self.step == 0. {
-            self.step = self.target_step;
         }
         restart
     }
@@ -229,16 +247,12 @@ impl Voice {
             .copied()
             .unwrap_or_else(|| if self.once { 0. } else { samples[0] });
         let input = samples[i] + (next - samples[i]) * self.cursor.fract() as f32;
-        self.step += (self.target_step - self.step) * (self.slew * 0.25);
+        self.step += (self.target_step - self.step) * self.timing.speed;
         self.cursor += f64::from(self.step);
         if self.cursor >= samples.len() as f64 && !self.once {
             self.cursor %= samples.len() as f64;
         }
-        let mut value = self.filter.as_mut().map_or(input, |f| f.sample(input));
-        if let Some(f) = &mut self.cabin_filter {
-            self.cabin += self.slew * (self.cabin_target - self.cabin);
-            value += self.cabin * (f.sample(input) - value);
-        }
+        let value = self.filter.sample(input);
         self.envelope = (self.envelope + self.attack_step).min(1.);
         value * self.envelope
     }
@@ -247,17 +261,26 @@ impl Voice {
         if self.cursor >= self.end {
             return;
         }
-        if self.targets == [0.; 2] && self.levels.iter().all(|v| *v < 0.00001) {
-            if self.once {
-                self.cursor = self.clip.samples.len() as f64;
+        let smoothing = if self.target_gain > 0. {
+            self.timing.gain
+        } else {
+            if self.quiet_frames >= self.timing.retire {
+                return;
             }
-            return;
-        }
-        let x = self.sample();
-        for (i, channel) in stereo.iter_mut().enumerate() {
-            self.levels[i] += self.slew * (self.targets[i] - self.levels[i]);
-            *channel += x * self.levels[i];
-        }
+            self.quiet_frames += 1;
+            if self.quiet_frames == self.timing.retire {
+                self.cursor = if self.once { self.end } else { self.start };
+                self.gain = 0.;
+                return;
+            }
+            self.timing.release
+        };
+        self.gain += smoothing * (self.target_gain - self.gain);
+        self.pan += self.timing.pan * (self.target_pan - self.pan);
+        let (right, left) = ((self.pan + 1.) * FRAC_PI_4).sin_cos();
+        let x = self.sample() * self.gain;
+        stereo[0] += x * left;
+        stereo[1] += x * right;
     }
 }
 
@@ -271,6 +294,9 @@ pub(super) struct Mixer {
     remaining: u32,
     gap: u32,
     gain: f32,
+    master: f32,
+    target_master: f32,
+    master_step: f32,
     duck: [(f32, f32); 2],
     priority_playing: bool,
 }
@@ -281,6 +307,7 @@ impl Mixer {
             voices.into_iter().partition(|v| v.bus == Bus::Effects);
         let (priority, speech) = other.into_iter().partition(|v| v.bus == Bus::Priority);
         let curves = [false, true].map(super::cues::priority);
+        let [master_time] = super::cues::envelope(0, ["masterTime"]);
         Self {
             effects,
             priority,
@@ -289,9 +316,16 @@ impl Mixer {
             remaining: 0,
             gap: (curves[0][0] * rate as f32).round() as u32,
             gain: curves[0][1],
+            master: 1.,
+            target_master: 1.,
+            master_step: slew(master_time, f64::from(rate)),
             duck: curves.map(|[_, gain, time]| (gain, 1. - (-1. / (time * rate as f32)).exp())),
             priority_playing: false,
         }
+    }
+
+    pub fn set_master(&mut self, target: f32) {
+        self.target_master = target;
     }
 
     pub fn begin(&mut self) {
@@ -316,12 +350,13 @@ impl Mixer {
         self.speaker = self.speech.iter().position(|v| v.cursor < v.end);
         if let Some(index) = self.speaker {
             let voice = &mut self.speech[index];
-            voice.levels = [0.; 2];
+            voice.gain = 0.;
             voice.signal.audible.store(true, Ordering::Release);
         }
     }
 
-    pub fn mix(&mut self, stereo: &mut [f32; 2]) {
+    pub fn mix(&mut self, output: &mut [f32; 2]) {
+        let mut stereo = [0.; 2];
         let mut background = [0.; 2];
         for voice in &mut self.effects {
             voice.mix(&mut background);
@@ -333,11 +368,11 @@ impl Mixer {
             *sample += self.gain * effect;
         }
         for voice in &mut self.priority {
-            voice.mix(stereo);
+            voice.mix(&mut stereo);
         }
         if let Some(index) = self.speaker {
             let voice = &mut self.speech[index];
-            voice.mix(stereo);
+            voice.mix(&mut stereo);
             if voice.cursor >= voice.end {
                 voice.signal.audible.store(false, Ordering::Release);
                 voice.signal.finished.store(voice.event, Ordering::Release);
@@ -349,6 +384,10 @@ impl Mixer {
             if self.remaining == 0 {
                 self.select();
             }
+        }
+        self.master += self.master_step * (self.target_master - self.master);
+        for (sample, effect) in output.iter_mut().zip(stereo) {
+            *sample += self.master * effect;
         }
     }
 }

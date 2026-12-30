@@ -170,11 +170,8 @@ mod tests {
         ]) {
             assert_eq!(clip.name, name);
             let samples = clip.samples;
-            let wav = super::super::wave(clip.channels, &samples)?;
-            let reader = hound::WavReader::new(std::io::Cursor::new(wav))?;
-            assert_eq!(reader.spec().channels, channels);
-            assert_eq!(reader.spec().sample_rate, 48_000);
-            assert_eq!(reader.duration(), frames);
+            assert_eq!(clip.channels, channels);
+            assert_eq!(samples.len(), frames * usize::from(channels));
             let rms = (samples.iter().map(|x| x * x).sum::<f32>() / samples.len() as f32).sqrt();
             assert!((rms - level).abs() < 0.002, "{name}: {rms}");
             assert!(samples.iter().rev().take(400).all(|x| *x == 0.));

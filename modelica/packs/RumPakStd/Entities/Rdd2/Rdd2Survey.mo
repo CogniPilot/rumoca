@@ -816,6 +816,8 @@ model Rdd2Survey "CogniPilot RDD2 hovering over the wreck survey area"
   input Real flightMode(start=0) "Manual modes: 0 position hold, 1 auto level, 2 acro";
   parameter Real maxBodyRate=4.2,maxYawRate=2.2 "Manual rate limits [rad/s]";
   final parameter Real maxThrust=4*aircraft.thrustCoefficient_N_s2*aircraft.omegaMax^2;
+  final parameter Real mixer[4,4]=Rumoca.Control.Multirotor.Allocation.quadrotorWrenchToThrust(
+    aircraft.rotorGeometry.positionBodyFlu_m,aircraft.rotorGeometry.yawMomentPerThrust_m);
   final parameter Real hoverFraction=aircraft.vehicleMass_kg*9.80665/maxThrust;
   output Real position[3],quaternion[4],rotorSpeed[4];
   output Real rotorAngle[4](each start=0,each fixed=true);
@@ -884,7 +886,7 @@ protected
   Real integralAcceleration[3](each start=0,each fixed=true);
   Real forwardAcceleration,leftAcceleration,upAcceleration;
   Real minimumTargetHeight;
-  Real desired[3],acceleration[3],rollTarget,pitchTarget,collective,holdCollective,contactUnload,torque[3],motorThrust[4];
+  Real desired[3],acceleration[3],rollTarget,pitchTarget,collective,holdCollective,contactUnload,torque[3],motorCommand[4];
 equation
   rendered.pose.r=position;
   rendered.pose.q=Rumoca.LieGroups.SO3.Quat.normalize(quaternion);
@@ -1073,12 +1075,11 @@ equation
     if acro then .23*maxBodyRate*max(-1,min(1,forward)) else .86*(pitchTarget-attitude[2]),
     if positionHold then .42*atan2(sin(yawTarget-attitude[3]),cos(yawTarget-attitude[3])) else .18*maxYawRate*turn}
     -{.23*bodyRate[1],.23*bodyRate[2],.18*bodyRate[3]};
+  motorCommand=FlightControl.mixCommands(collective,torque,mixer,maxThrust/4,
+    Airframe.armedIdleSpeed/aircraft.omegaMax);
   for k in 1:4 loop
-    // The RDD2 effectiveness matrix has orthogonal rows. Use its actual motor order.
-    motorThrust[k]=collective/4+sum(aircraft.rotorEffectiveness[j+1,k]*torque[j]/
-      (aircraft.rotorEffectiveness[j+1,:]*aircraft.rotorEffectiveness[j+1,:]) for j in 1:3);
     aircraft.commands.motor[k]=if motorCut>.5 or immersed>.5 or (landing and landingDwell>.30) or (onCarrier>.5 and not launchRequested) then 0
       elseif onCarrier>.5 then aircraft.hoverRotorSpeed_rad_s/aircraft.omegaMax
-      else sqrt(max(0,min(aircraft.omegaMax^2,motorThrust[k]/aircraft.thrustCoefficient_N_s2)))/aircraft.omegaMax;
+      else motorCommand[k];
   end for;
 end Rdd2Survey;

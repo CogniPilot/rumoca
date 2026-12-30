@@ -125,13 +125,13 @@ package MarineFinish "Surface finishes for marine fabrics, the towing basin and 
     level=x*axisX+y*axisY+z*axisZ;
   end MarineScan;
 
-  model MarineBody "Ship coordinates of a vertex in a Y-up mesh"
-    input Real x,y,z;
+  model MarineBody "Ship coordinates of a Y-up source mesh or a panel already in ship axes"
+    input Real x,y,z,yUp;
     output Real ahead,port,up;
   equation
     ahead=x;
-    port=-z;
-    up=y;
+    port=if noEvent(yUp>0) then -z else y;
+    up=if noEvent(yUp>0) then y else z;
   end MarineBody;
 
   model RegulatorBubble "Transparent center and bright rim of a breath bubble"

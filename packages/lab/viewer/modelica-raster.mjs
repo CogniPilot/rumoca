@@ -522,7 +522,8 @@ export async function createModelicaRaster(canvas, {up = [0, 1, 0], ocean = fals
       else collectMesh(object);
     });
     rasterLamps(frame, sources.records());
-    const rainSeeds = rain?.geometry.attributes.position;
+    // The Earth pass already includes precipitation clipped to scene depth.
+    const rainSeeds = !world.earth && rain?.geometry.attributes.position;
     if (rainSeeds && rainSeeds !== rainGeometry) {
       rainBuffer?.destroy();
       rainGeometry = rainSeeds;

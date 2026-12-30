@@ -229,7 +229,7 @@ async function run() {
       actor.position.set(-4 + .85 * actors.length, 0, -7);
     },
   });
-  const daylight = mountDaylight(scene, renderer.captureRenderer);
+  const daylight = mountDaylight(scene, renderer.captureRenderer, T);
   const camera = new T.PerspectiveCamera(55, 1, 0.3, flight ? 20000 : 600);
 
   if (requested === 'agibot') {
@@ -427,12 +427,7 @@ async function run() {
       document.body.dataset.renderer==='three');
     daylight.follow(r[0], r[2], -r[1], values.subarray(0, layout.names.length));
     if (districts) {
-      const speed = values[scalarAt[flight ? 'airspeed' : 'speed']] ?? 0;
-      const lead = Math.max(-200, Math.min(200, 4 * speed));
-      districts.update(r[0], -r[1], camera.position.x, camera.position.z, {
-        x: r[0] + lead * Math.cos(yaw),
-        z: -r[1] - lead * Math.sin(yaw),
-      }, camera);
+      districts.update(r[0], -r[1], camera.position.x, camera.position.z, session.time(), camera);
     }
     if (room) {
       const now = performance.now(), seen = new Set();

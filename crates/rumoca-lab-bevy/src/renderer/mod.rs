@@ -6,10 +6,18 @@ use std::{io, str::FromStr};
 mod geometry;
 mod hierarchy;
 mod raster;
+pub use raster::{SceneryFade, scenery_gltf};
 mod textures;
 mod viewport;
 pub use textures::TextureLayers;
 pub use viewport::{MeshEdits, shared_layers};
+
+/// Imported mesh roles are available for the first visibility pass of each tile.
+#[derive(SystemSet, Clone, Debug, PartialEq, Eq, Hash)]
+pub struct ScenerySync;
+
+#[derive(Component)]
+pub struct ParkedDetail(pub u8);
 
 #[derive(SystemSet, Clone, Debug, PartialEq, Eq, Hash)]
 pub struct MaterialSync;
@@ -71,6 +79,7 @@ impl Plugin for ModelicaRenderPlugin {
                 camera_view.before(bevy::camera::visibility::VisibilitySystems::CheckVisibility),
             );
         crate::earth::register_earth(app);
+        crate::mipmaps::register(app);
         raster::install(app);
         viewport::install(app);
     }

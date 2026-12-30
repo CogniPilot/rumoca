@@ -9,8 +9,11 @@ use serde_json::Value;
 use std::{collections::BTreeMap, fmt::Write, fs};
 
 const SEA_ABI: &[&str] = &[
+    "Rumoca.Rendering.OceanMesh.WakeWindow",
+    "Rumoca.Rendering.SeaSample.Tile",
     "Rumoca.Rendering.SeaSample.Spectrum",
     "Rumoca.Rendering.SeaSample.VesselPatch",
+    "Rumoca.Rendering.SeaSample.GridElevations",
     "Rumoca.Rendering.SeaSample.HarborWave",
     "Rumoca.Rendering.SeaSample.Bed",
     "Rumoca.Rendering.SeaSample.ShortWeight",
@@ -39,6 +42,7 @@ const SEA_ABI: &[&str] = &[
 ];
 
 const VIEW_ABI: &[&str] = &[
+    "Rumoca.Rendering.CityFinish.PaneFinish",
     "Rumoca.Rendering.ViewSample.PrimaryRay",
     "Rumoca.Rendering.ViewSample.ViewportPixel",
     "Rumoca.Rendering.ViewSample.ProjectedDepth",
@@ -55,16 +59,29 @@ const VIEW_ABI: &[&str] = &[
 ];
 
 const ABI: &[&str] = &[
+    "Rumoca.Rendering.WorldTiles.TileCoverage",
     "Rumoca.Rendering.RasterMaterial.LocalSurface",
     "Rumoca.Rendering.SurfaceDetail.ReflectionRay",
     "Rumoca.Rendering.SurfaceDetail.AirframeFootprint",
     "Rumoca.Rendering.SurfaceDetail.SurfaceEmission",
+    "Rumoca.Rendering.SurfaceDetail.RoomLight",
+    "Rumoca.Rendering.SurfaceDetail.RoomGlow",
     "Rumoca.Rendering.SurfaceDetail.TextureNoise",
     "Rumoca.Rendering.SurfaceDetail.TextureCloud",
     "Rumoca.Rendering.SurfaceDetail.PavementGrain",
     "Rumoca.Rendering.SurfaceDetail.PavementFissures",
     "Rumoca.Rendering.SurfaceDetail.PavementTint",
     "Rumoca.Rendering.SurfaceDetail.GrassTint",
+    "Rumoca.Rendering.SurfaceDetail.SeasonCover",
+    "Rumoca.Rendering.SurfaceDetail.Deposit",
+    "Rumoca.Rendering.SurfaceDetail.FilmBlend",
+    "Rumoca.Rendering.SurfaceDetail.TreeRange",
+    "Rumoca.Rendering.SurfaceDetail.TreeMask",
+    "Rumoca.Rendering.SurfaceDetail.BladeMotion",
+    "Rumoca.Rendering.SurfaceDetail.TreeMotion",
+    "Rumoca.Rendering.CityFinish.CityPane",
+    "Rumoca.Rendering.CityFinish.WindowLight",
+    "Rumoca.Rendering.CityFinish.FacadeFinish",
     "Rumoca.Rendering.SurfaceDetail.CrownTint",
     "Rumoca.Rendering.SurfaceDetail.AirframeTint",
     "Rumoca.Rendering.SurfaceDetail.LampProjection",
@@ -444,7 +461,12 @@ fn earth_stages(
             crate::earth_view::kernels(session, outputs, "planet.wesl")?,
         );
         stages.add_global("materials", materials);
-        for file in ["raster.wesl", "ocean_water.wesl", "planet.wesl"] {
+        for file in [
+            "raster.wesl",
+            "tree.wesl",
+            "ocean_water.wesl",
+            "planet.wesl",
+        ] {
             let source = binding(stages, outputs, file)?;
             outputs.write(&format!("{SHADERS_DIR}/{file}"), source)?;
         }
@@ -539,7 +561,15 @@ fn shader_group(class: &str) -> Option<&'static str> {
         "Rumoca.Rendering.VesselSpray" => Some("VesselSpray"),
         "Rumoca.Rendering.SurveyProjection" => Some("SurveyProjection"),
         "Rumoca.Rendering.FlightMaterial" => Some("FlightMaterial"),
-        "Rumoca.Rendering.SeaSample" => Some("SeaSample"),
+        "Rumoca.Rendering.SurfaceDetail"
+            if matches!(
+                model,
+                "TreeRange" | "TreeMotion" | "TreeDither" | "BladeMotion"
+            ) =>
+        {
+            Some("Trees")
+        }
+        "Rumoca.Rendering.SeaSample" | "Rumoca.Rendering.OceanMesh" => Some("SeaSample"),
         "Rumoca.Rendering.SeaLight" => Some("SeaLight"),
         "Rumoca.Rendering.OceanCloud" if model == "VaporLookup" => Some("OceanVapor"),
         "Rumoca.Rendering.OceanCloud" if model.starts_with("Sky") => Some("SkyField"),
@@ -549,6 +579,8 @@ fn shader_group(class: &str) -> Option<&'static str> {
         "Rumoca.Rendering.RayCaustics" => Some("RayCaustics"),
         "Rumoca.Rendering.RayMaterial" => Some("RayMaterial"),
         "Rumoca.Rendering.RasterMaterial" if model == "RasterBeam" => None,
+        "Rumoca.Rendering.WorldTiles" if model == "TileCoverage" => Some("TileCoverage"),
+        "Rumoca.Rendering.CityFinish" if model == "FacadeFinish" => Some("FacadeFinish"),
         "Rumoca.Rendering.RasterMaterial" if model == "LocalSurface" => Some("LocalSurface"),
         "Rumoca.Rendering.RasterMaterial" if model == "PrintRegion" => Some("PrintRegion"),
         "Rumoca.Rendering.RasterMaterial" => Some("RasterMaterial"),
@@ -677,6 +709,8 @@ pub(crate) fn render(
         ocean_stages(&mut stages, outputs, &mut projections)?;
     }
     earth_stages(&mut stages, session, outputs, wgsl)?;
+    crate::raster_ops::street_rules(outputs, &mut projections)?;
+    crate::raster_ops::exposure_names(session, outputs, &mut projections)?;
     write_bindings(&stages, outputs)?;
     if outputs.includes(Host::WebGpu) {
         crate::earth_view::planet(session, outputs, &stages)?;
@@ -696,6 +730,7 @@ pub(crate) fn render(
         crate::island::render(session, path, &mut stages, &mut glsl)?;
         crate::water_ops::stages(&mut stages, &mut glsl, session, path)?;
         crate::water_ops::material_controls(session, path, &mut projections)?;
+        crate::entity_views::render(session, &outputs.root, path, &mut projections)?;
         outputs.write(
             "packages/lab/viewer/generated/scene-projections.mjs",
             projections,

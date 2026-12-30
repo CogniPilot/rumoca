@@ -55,6 +55,15 @@ const SKY: &[&str] = &["SkyAlignment", "VeilPoint", "SkyRadiance"];
 
 const REFLECTION: &[&str] = &["ReflectionRay", "ReflectionColor"];
 
+const PRECIPITATION: &[&str] = &[
+    "FallPlan",
+    "FallTap",
+    "Shelter",
+    "SnowCrystal",
+    "FallLight",
+    "Over",
+];
+
 const LAYER: &[&str] = &["LayerSample", "DisplayLayer"];
 
 const OPTICS: &[&str] = &[
@@ -76,7 +85,7 @@ pub(crate) fn kernels(session: &mut Session, outputs: &Outputs, file: &str) -> R
     let groups: &[(&str, &[&str])] = match file {
         "EarthView.wgsl" => &[
             ("EarthAtmosphere", CLOUDS),
-            ("EarthAtmosphere", &["Over"]),
+            ("EarthAtmosphere", PRECIPITATION),
             ("EarthOptics", STARS),
             ("EarthOptics", SKY),
             ("EarthOptics", REFLECTION),
@@ -93,7 +102,10 @@ pub(crate) fn kernels(session: &mut Session, outputs: &Outputs, file: &str) -> R
             ("EarthOptics", &["DomeRay", "DomePixel"]),
         ],
         "VolumeDepth.glsl" => &[("ViewSample", &["SurfaceDistance", "VolumeDepth"])],
-        "CloudLayer.glsl" => &[("EarthAtmosphere", LAYER)],
+        "CloudLayer.glsl" => &[
+            ("EarthAtmosphere", LAYER),
+            ("EarthAtmosphere", PRECIPITATION),
+        ],
         "CloudView.glsl" => &[("EarthAtmosphere", CLOUDS), ("EarthAtmosphere", ATLAS)],
         "PlanetView.glsl" | "planet.wesl" => &[("EarthPlanet", PLANET)],
         "PlanetView.wgsl" => &[("EarthPlanet", PLANET), ("EarthPlanet", VOLUME)],

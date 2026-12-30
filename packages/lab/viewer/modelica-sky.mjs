@@ -1,4 +1,20 @@
-import {cloudPass, cloudShift} from './generated/scene-projections.mjs';
+import {cloudPass, cloudShift, precipitationShelter} from './generated/scene-projections.mjs';
+import {sceneToEnu} from './frames.mjs';
+
+export const shelterFloats=16*8;
+
+export function writeShelters(target,camera,weather,shelters) {
+  if(!shelters?.length || !(weather.rain || weather.snow || weather.hail))return 0;
+  const [e,n,h]=sceneToEnu(camera.position), sample={};
+  let count=0;
+  for(const volume of shelters){
+    precipitationShelter(sample,e,n,h,...volume);
+    if(!sample.nearby)continue;
+    if(count<16)target.set(volume,8*count++);
+    else if(sample.inside)target.set(volume,shelterFloats-8);
+  }
+  return count;
+}
 
 export function oceanVaporTexture(device) {
   let source, texture, view;

@@ -144,23 +144,23 @@
   },
   {
     "title": "Rain and thunder",
-    "file": "Effects/dark-rainy-night.mp3",
+    "file": "Effects/dark-rainy-night.opus",
     "tags": ["Weather", "Ambience"],
     "artist": "kindland",
     "license": "CC0-1.0",
     "source": "https://opengameart.org/content/rain-and-thunders",
-    "changes": "Loudness matched, MP3 encoded",
-    "uri": "modelica://RumPakStd/Resources/Audio/Effects/dark-rainy-night.mp3"
+    "changes": "Loudness matched and encoded as Ogg Opus",
+    "uri": "modelica://RumPakStd/Resources/Audio/Effects/dark-rainy-night.opus"
   },
   {
     "title": "Underwater rumble",
-    "file": "Effects/underwater-rumble.flac",
+    "file": "Effects/underwater-rumble.opus",
     "tags": ["Underwater", "Ambience"],
     "artist": "gmason",
     "license": "CC0-1.0",
     "source": "https://opengameart.org/content/underwater-or-space-engine-rumble",
-    "changes": "From the deep rumble recording",
-    "uri": "modelica://RumPakStd/Resources/Audio/Effects/underwater-rumble.flac"
+    "changes": "Deep rumble recording encoded as Ogg Opus",
+    "uri": "modelica://RumPakStd/Resources/Audio/Effects/underwater-rumble.opus"
   },
   {
     "title": "Hull lapping",
@@ -194,13 +194,13 @@
   },
   {
     "title": "Fire Loop (balloon burner)",
-    "file": "Effects/balloon-burner.ogg",
+    "file": "Effects/balloon-burner.opus",
     "tags": ["Aircraft", "Burner"],
     "artist": "qubodup",
     "license": "CC-BY-3.0",
     "source": "https://opengameart.org/content/fire-loop",
-    "changes": "Unmodified recording",
-    "uri": "modelica://RumPakStd/Resources/Audio/Effects/balloon-burner.ogg"
+    "changes": "Encoded as Ogg Opus",
+    "uri": "modelica://RumPakStd/Resources/Audio/Effects/balloon-burner.opus"
   },
   {
     "title": "Mild Wind Background Noise",
@@ -214,13 +214,13 @@
   },
   {
     "title": "Magic Smite",
-    "file": "Effects/magic-smite.mp3",
+    "file": "Effects/magic-smite.opus",
     "tags": ["Impact"],
     "artist": "spookymodem",
     "license": "CC-BY-3.0",
     "source": "https://opengameart.org/content/magic-smite",
-    "changes": "MP3 encoded",
-    "uri": "modelica://RumPakStd/Resources/Audio/Effects/magic-smite.mp3"
+    "changes": "Encoded as Ogg Opus",
+    "uri": "modelica://RumPakStd/Resources/Audio/Effects/magic-smite.opus"
   },
   {
     "title": "Beach Ocean Waves",
@@ -254,103 +254,103 @@
   },
   {
     "title": "Ground impact",
-    "file": "Effects/impact.wav",
+    "file": "Effects/impact.opus",
     "tags": ["Impact"],
     "artist": "Rumoca contributors",
     "license": "Apache-2.0",
     "source": "https://github.com/CogniPilot/rumoca/blob/main/crates/rumoca-lab-codegen/src/audio/impact.rs",
     "changes": "Synthesized pressure pulse, filtered noise and reflections",
-    "uri": "modelica://RumPakStd/Resources/Audio/Effects/impact.wav"
+    "uri": "modelica://RumPakStd/Resources/Audio/Effects/impact.opus"
   },
   {
     "title": "Hydraulic gear pump",
-    "file": "Effects/gear-pump.wav",
+    "file": "Effects/gear-pump.opus",
     "tags": ["Aircraft", "Pump"],
     "artist": "Rumoca contributors",
     "license": "Apache-2.0",
     "source": "https://github.com/CogniPilot/rumoca/blob/main/crates/rumoca-lab-codegen/src/audio/gear.rs",
     "changes": "Synthesized motor harmonics and filtered fluid noise",
-    "uri": "modelica://RumPakStd/Resources/Audio/Effects/gear-pump.wav"
+    "uri": "modelica://RumPakStd/Resources/Audio/Effects/gear-pump.opus"
   },
   {
     "title": "Walking footfall",
-    "file": "Effects/shoe-step.wav",
+    "file": "Effects/shoe-step.opus",
     "tags": ["Footsteps"],
     "artist": "Rumoca contributors",
     "license": "Apache-2.0",
     "source": "https://github.com/CogniPilot/rumoca/blob/main/modelica/packs/RumPakStd/MotionSample.mo",
     "changes": "Heel strike, shoe scuff and toe contact",
-    "uri": "modelica://RumPakStd/Resources/Audio/Effects/shoe-step.wav"
+    "uri": "modelica://RumPakStd/Resources/Audio/Effects/shoe-step.opus"
   },
   {
     "title": "Humanoid footfall",
-    "file": "Effects/robot-step.wav",
+    "file": "Effects/robot-step.opus",
     "tags": ["Robot", "Footsteps"],
     "artist": "Rumoca contributors",
     "license": "Apache-2.0",
     "source": "https://github.com/CogniPilot/rumoca/blob/main/modelica/packs/RumPakStd/MotionSample.mo",
     "changes": "Sole impact and drive resonance",
-    "uri": "modelica://RumPakStd/Resources/Audio/Effects/robot-step.wav"
+    "uri": "modelica://RumPakStd/Resources/Audio/Effects/robot-step.opus"
   },
   {
     "title": "Electric quadrotor",
-    "file": "Effects/multirotor.wav",
+    "file": "Effects/multirotor.opus",
     "tags": ["Aircraft", "Motor"],
     "artist": "Rumoca contributors",
     "license": "Apache-2.0",
     "source": "https://github.com/CogniPilot/rumoca/blob/main/modelica/packs/RumPakStd/MotionSample.mo",
     "changes": "Four propellers with distinct blade passing frequencies",
-    "uri": "modelica://RumPakStd/Resources/Audio/Effects/multirotor.wav"
+    "uri": "modelica://RumPakStd/Resources/Audio/Effects/multirotor.opus"
   },
   {
     "title": "Electric model aircraft",
-    "file": "Effects/propeller.wav",
+    "file": "Effects/propeller.opus",
     "tags": ["Aircraft", "Motor"],
     "artist": "Rumoca contributors",
     "license": "Apache-2.0",
     "source": "https://github.com/CogniPilot/rumoca/blob/main/modelica/packs/RumPakStd/MotionSample.mo",
     "changes": "Two-bladed propeller, motor harmonics and turbulent air",
-    "uri": "modelica://RumPakStd/Resources/Audio/Effects/propeller.wav"
+    "uri": "modelica://RumPakStd/Resources/Audio/Effects/propeller.opus"
   },
   {
     "title": "Head servo",
-    "file": "Effects/servo.wav",
+    "file": "Effects/servo.opus",
     "tags": ["Robot", "Motor"],
     "artist": "Rumoca contributors",
     "license": "Apache-2.0",
     "source": "https://github.com/CogniPilot/rumoca/blob/main/modelica/packs/RumPakStd/MotionSample.mo",
     "changes": "Motor harmonics and gear train modulation",
-    "uri": "modelica://RumPakStd/Resources/Audio/Effects/servo.wav"
+    "uri": "modelica://RumPakStd/Resources/Audio/Effects/servo.opus"
   },
   {
     "title": "Underwater flow",
-    "file": "Effects/swim-flow.wav",
+    "file": "Effects/swim-flow.opus",
     "tags": ["Underwater", "Water"],
     "artist": "Rumoca contributors",
     "license": "Apache-2.0",
     "source": "https://github.com/CogniPilot/rumoca/blob/main/modelica/packs/RumPakStd/MotionSample.mo",
     "changes": "Water movement around a moving body",
-    "uri": "modelica://RumPakStd/Resources/Audio/Effects/swim-flow.wav"
+    "uri": "modelica://RumPakStd/Resources/Audio/Effects/swim-flow.opus"
   },
   {
     "title": "Electric thruster",
-    "file": "Effects/thruster.wav",
+    "file": "Effects/thruster.opus",
     "tags": ["Underwater", "Motor"],
     "artist": "Rumoca contributors",
     "license": "Apache-2.0",
     "source": "https://github.com/CogniPilot/rumoca/blob/main/modelica/packs/RumPakStd/MotionSample.mo",
     "changes": "Ducted motor and underwater flow",
-    "uri": "modelica://RumPakStd/Resources/Audio/Effects/thruster.wav"
+    "uri": "modelica://RumPakStd/Resources/Audio/Effects/thruster.opus"
   },
   {
     "title": "Gear locks",
-    "file": "Effects/gear-lock.wav",
+    "file": "Effects/gear-lock.opus",
     "tags": ["Aircraft", "Mechanism"],
     "artist": "Rumoca contributors",
     "license": "Apache-2.0",
     "source": "https://github.com/CogniPilot/rumoca/blob/main/crates/rumoca-lab-codegen/src/audio/gear.rs",
     "changes": "Synthesized latch transients and mechanical resonance",
-    "uri": "modelica://RumPakStd/Resources/Audio/Effects/gear-lock.wav"
+    "uri": "modelica://RumPakStd/Resources/Audio/Effects/gear-lock.opus"
   },
   {
     "title": "Alert · Terrain",

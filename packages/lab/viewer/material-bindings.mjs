@@ -1,4 +1,4 @@
-import {reflective,surfaceRoles} from './generated/scene-projections.mjs';
+import {atmosphereOrder,nearTree,reflective,roomReceiver,roomSource,surfaceExposure,surfaceRoles,vehicleActor} from './generated/scene-projections.mjs';
 // Bind scene attributes, texture samples and coordinate frames to the generated
 // materials. Keep the same ENU and linear-light interface as the native host.
 import {bindSurfaceProgram,threeMaterials} from './surface-appearance.mjs';
@@ -51,11 +51,50 @@ function bindBeams(T, body, read, lenses, target) {
   };
 }
 
-function bindSurface(material,uniforms,detail) {
+// Project the closest active glTF luminaires into a bounded uniform buffer.
+// A tile release removes its lights even when its neighbouring shell stays.
+function roomLights(uniforms) {
+  const sources=new Map(), ranked=[];
+  const data=new Float32Array(16*8);
+  uniforms.roomData={value:data};
+  uniforms.roomCount={value:0};
+  function attach(root) {
+    const lights=root.userData?.roomLights;
+    if(!lights?.length || sources.has(root))return;
+    sources.set(root,lights.map(values=>({values,shelter:root.userData.roomShelter??0})));
+    const release=()=>{
+      sources.delete(root);
+      root.removeEventListener('removed',release);
+    };
+    root.addEventListener('removed',release);
+  }
+  function update({x,y,z}) {
+    ranked.length=0;
+    for(const group of sources.values())for(const light of group){
+      roomSource(light,x,y,z,...light.values,uniforms.sourceENU.value.z,light.shelter);
+      if(light.radius>0)ranked.push(light);
+    }
+    ranked.sort((a,b)=>a.priority-b.priority);
+    const count=uniforms.roomCount.value=Math.min(ranked.length,data.length/8);
+    for(let i=0;i<count;i++){
+      const src=ranked[i];
+      data.set([src.x,src.y,src.z,src.radius,src.red,src.green,src.blue,0],i*8);
+    }
+  }
+  return {attach,update};
+}
+
+function bindSurface(material,uniforms,detail,tree,room) {
   if(!material.isMeshStandardMaterial)return;
-  const coating=reflective(material);
-  bindSurfaceProgram(material,{uniforms,detail,coating});
-  return coating;
+  const exposure=surfaceExposure(material);
+  // The same Ground node can contain both survey lawn and paved primitives.
+  // A blade already carries its local colour variation in the vertex buffer.
+  if (material.userData.treeMotion===3) detail=undefined;
+  else if (exposure===2) detail='grass';
+  else if (exposure===1 && detail==='grass') detail=undefined;
+  const coating=reflective(material) || Boolean(material.userData.closedWindow && material.emissiveMap);
+  bindSurfaceProgram(material,{uniforms,detail,coating,tree,exposure,room});
+  return coating || exposure;
 }
 
 export function viewMaterials(T, scene, level, signal) {
@@ -65,13 +104,17 @@ export function viewMaterials(T, scene, level, signal) {
   let wake, packed, release, effects;
   const incident = {image:{data:heights,width:32,height:32},version:0};
   const lamps = {count:0,data:new Float32Array(48)};
+  const stands=new Map();
   let updateLamps;
   const uniforms = {
     opticalRange:{value:24000},lampData:{value:lamps.data},lampCount:{value:0},
     tide:{value:new T.Vector2()}, swell:{value:new T.Vector4()},
     sourceENU:{value:new T.Vector3(5,8,4).normalize()},
-    waterWind:{value:new T.Vector2()}, viewTime:{value:0}, waterLevel:{value:level ?? 0}, hasWater:{value:hasWater},
+    waterWind:{value:new T.Vector2()}, treeTime:{value:0}, treeEye:{value:new T.Vector3()},
+    viewTime:{value:0}, waterLevel:{value:level ?? 0}, hasWater:{value:hasWater},
     hasSky:{value:false}, skyMap:{value:null},
+    depositState:{value:new T.Vector4()},
+    seasonState:{value:new T.Vector4(0,0,0,10000)},
   };
   function enableWebGL(three,host,scope=signal) {
     if (scope.aborted || effects?.host === host) return;
@@ -83,20 +126,37 @@ export function viewMaterials(T, scene, level, signal) {
   function apply(root, tiled=false) {
     const target=effects && root instanceof effects.Object3D ? effects : null;
     root.traverse(mesh => {
-      if (mesh.material?.name === 'Water' || mesh.material?.name === 'River surface') {
-        if (target) mesh.material = target.surface;
-        else mesh.material.visible = false;
+      if(mesh.userData?.roomLights)target?.rooms.attach(mesh);
+      const flow=mesh.material?.userData?.waterFlow;
+      if (flow || mesh.material?.name === 'Water' || mesh.material?.name === 'River surface') {
+        if (target) {
+          // A shared shader can cover several different survey masks.
+          mesh.userData.surveyMaterialName ??= mesh.material.name;
+          mesh.material = flow ? target.channel(flow) : target.surface;
+          mesh.renderOrder = atmosphereOrder().water;
+        } else if (!flow) mesh.material.visible = false;
         reflects=true;
+        if (flow) return;
       }
       if (!mesh.isMesh || !mesh.material) return;
       for (const m of [mesh.material].flat()) {
+        const level=m.userData?.treeDetail;
+        const car=m.userData?.carDetail;
+        if (mesh.isInstancedMesh && (level || car!=null) && !stands.has(mesh)) {
+          stands.set(mesh,instanceBatch(mesh,level,car,T.Vector3));
+          const resource=mesh.addEventListener ? mesh : mesh.instanceMatrix;
+          resource.addEventListener('dispose',()=>stands.delete(mesh),{once:true});
+        }
         if (!target) {
           if (m.isMeshStandardMaterial && reflective(m)) coated=true;
           continue;
         }
+        const roles=tiled ? surfaceRoles(mesh,m) : undefined;
+        const motion=(mesh.isInstancedMesh || m.userData.treeMotion===3) && (m.userData.treeMotion ?? roles?.treeMotion);
+        const tree=motion && target.tree(mesh,m,motion);
         if (target.bound.has(m)) continue;
         target.bound.add(m);
-        if (bindSurface(m,target.uniforms,tiled ? surfaceRoles(mesh,m).detail : undefined)) coated=true;
+        if (bindSurface(m,target.uniforms,roles?.detail,tree,roomReceiver(m))) coated=true;
       }
     });
   }
@@ -152,19 +212,81 @@ export function viewMaterials(T, scene, level, signal) {
       effects?.release(release);
     },
     setWeather(earth,map=earth?.astronomy?.skyMap?.value) {
+      const film=earth.astronomy?.depositState?.value;
+      if(film)uniforms.depositState.value.copy(film);
+      else uniforms.depositState.value.set(0,0,0,0);
+      const season=earth.astronomy?.seasonState?.value;
+      if(season)uniforms.seasonState.value.copy(season);
+      else uniforms.seasonState.value.set(0,0,0,10000);
       uniforms.hasSky.value = Boolean(map);
       uniforms.skyMap.value = map ?? null;
       uniforms.waterWind.value.set(earth.weather.east,earth.weather.north);
+      uniforms.treeTime.value=earth.simulationTime ?? 0;
       uniforms.sourceENU.value.set(earth.sun.x,earth.sun.y,earth.sun.z);
       uniforms.opticalRange.value=earth.visibility ?? 24000;
     },
     draw(camera,time,webglActive=true) {
+      if (camera) {
+        uniforms.treeEye.value.copy(camera.position);
+        effects?.rooms.update(camera.position);
+        for (const update of stands.values()) update(camera.position);
+      }
       updateLamps?.();
       effects?.glare(webglActive);
       uniforms.lampCount.value=lamps.count;
-      if (effects) effects.horizon.visible = hasWater && camera.position.y < uniforms.waterLevel.value;
+      if (effects) effects.horizon.visible = Boolean(hasWater && camera && camera.position.y < uniforms.waterLevel.value);
       if (!packed) uniforms.viewTime.value = time;
     }
+  };
+}
+
+// Each level references the same glTF placement accessors. Keep those immutable
+// and repack a batch only on a range crossing, for the visible and shadow passes.
+function instanceBatch(mesh,level,car,Vector3) {
+  const matrices=mesh.instanceMatrix, colors=mesh.instanceColor;
+  mesh.instanceMatrix=matrices.clone();
+  if (colors) mesh.instanceColor=colors.clone();
+  const active=new Uint8Array(mesh.count).fill(1);
+  const source=matrices.array, detailed=level==='near', actor={};
+  // Bound the original roots, not the compacted draw buffer. If even the
+  // closest point is distant, the whole stand keeps its far representation.
+  const low=new Vector3(Infinity,Infinity,Infinity), high=new Vector3(-Infinity,-Infinity,-Infinity);
+  const point=new Vector3();
+  for (let i=0;i<active.length;i++) {
+    point.fromArray(source,i*16+12);
+    low.min(point);
+    high.max(point);
+  }
+  let distant=false;
+  return ({x,y,z})=>{
+    point.set(x,y,z).max(low).min(high);
+    const far=car==null ? nearTree(x,y,z,point.x,point.y,point.z)===0
+      : vehicleActor(actor,0,x,y,z,point.x,point.y,point.z,0,0).level===2;
+    if (far && distant) return;
+    distant=far;
+    let dirty=false;
+    for (let i=0;i<active.length;i++) {
+      const p=i*16+12;
+      const coverage=car==null ? nearTree(x,y,z,source[p],source[p+1],source[p+2]) : null;
+      // A WebGPU crossfade needs each root pose, even for large static batches.
+      const show=car!=null ? Number(vehicleActor(actor,0,x,y,z,source[p],source[p+1],source[p+2],0,0).level===car)
+        : coverage>0 && coverage<1 ? 2 : Number(detailed ? coverage>0 : coverage<1);
+      if (show===active[i]) continue;
+      active[i]=show;
+      dirty=true;
+    }
+    if (!dirty) return;
+    mesh.count=0;
+    if (level) mesh.userData.treeTransition=active.includes(2);
+    for (let i=0;i<active.length;i++) {
+      if (!active[i]) continue;
+      mesh.instanceMatrix.copyAt(mesh.count,matrices,i);
+      if (colors) mesh.instanceColor.copyAt(mesh.count,colors,i);
+      mesh.count++;
+    }
+    mesh.instanceMatrix.needsUpdate=true;
+    if (colors) mesh.instanceColor.needsUpdate=true;
+    mesh.boundingSphere=mesh.boundingBox=null;
   };
 }
 
@@ -176,12 +298,26 @@ function mountWebGL(T,scene,shared,lamps,grid,signal) {
     tracks:{value:new Float32Array(48*4)}, jets:{value:new Float32Array(4*6)}};
   const spray=uniforms.hasWater.value ? bowSpray(T,scene,uniforms,signal) : null;
   const glare = lampGlare(T,scene,lamps,uniforms.sourceENU,signal);
-  const surface = new T.ShaderMaterial({
-    name:'Water', uniforms, side:T.DoubleSide, transparent:true, toneMapped:false,
-    vertexShader:threeMaterials.WaterSurfaceVertexStage,
-    fragmentShader:threeMaterials.WaterSurfaceFragmentStage,
-  });
-  surface.forceSinglePass = true;
+  function sheet(name,bindings){
+    return new T.ShaderMaterial({
+      name,uniforms:bindings,side:T.DoubleSide,transparent:true,toneMapped:false,forceSinglePass:true,
+      vertexShader:threeMaterials.WaterSurfaceVertexStage,
+      fragmentShader:threeMaterials.WaterSurfaceFragmentStage,
+    });
+  }
+  const surface=sheet('Water',{...uniforms,waterFlow:{value:new T.Vector4(0,0,0,0)}});
+  const channels=new Map();
+  function channel(flow){
+    const key=flow.join(',');
+    if(!channels.has(key)){
+      // Survey meshes already have elevations and finite banks. A moving
+      // ocean grid and its hull release must never displace these vertices.
+      channels.set(key,sheet('Channel',{...uniforms,tide:{value:new T.Vector2()},
+        hullBasis:{value:new T.Vector4(0,0,0,0)},waterFlow:{value:new T.Vector4().fromArray(flow)}}));
+      channels.get(key).userData.sharedSurface=true;
+    }
+    return channels.get(key);
+  }
   const horizon = new T.Mesh(new T.PlaneGeometry(2,2),new T.ShaderMaterial({
     uniforms,depthWrite:false,toneMapped:false,
     vertexShader:threeMaterials.WaterHorizonVertexStage,
@@ -196,6 +332,7 @@ function mountWebGL(T,scene,shared,lamps,grid,signal) {
     horizon.material.dispose();
     texture.dispose();
     surface.dispose();
+    for(const material of channels.values())material.dispose();
   },{once:true});
   function release(data) {
     texture.needsUpdate=true;
@@ -213,5 +350,24 @@ function mountWebGL(T,scene,shared,lamps,grid,signal) {
     }
     if (spray) spray.visible=Boolean(data) && uniforms.hullMotion.value.w>0;
   }
-  return {surface,horizon,glare,release,uniforms,host:scene,Object3D:T.Object3D,bound:new WeakSet()};
+  // Both passes use the same per-instance deformation, including leaf cutouts.
+  const forest=new WeakMap();
+  function tree(mesh,material,role) {
+    if (!forest.has(material)) {
+      const detail=material.userData.treeDetail;
+      const pose={treeTime:uniforms.treeTime,treeWind:uniforms.waterWind,treeEye:uniforms.treeEye,
+        seasonState:uniforms.seasonState,depositState:uniforms.depositState,
+        treeMotion:{value:role},treeDetail:{value:detail==='near' ? 1 : detail==='far' ? -1 : 0}};
+      const depth=new T.MeshDepthMaterial({depthPacking:T.RGBADepthPacking,
+        map:material.map,alphaTest:material.alphaTest,side:material.side});
+      depth.onBeforeCompile=shader=>threeMaterials.bindTreeMotion(shader,pose);
+      depth.customProgramCacheKey=()=> 'landscape-tree-depth';
+      material.addEventListener('dispose',()=>depth.dispose());
+      forest.set(material,{depth,pose});
+    }
+    const {depth,pose}=forest.get(material);
+    mesh.customDepthMaterial=depth;
+    return pose;
+  }
+  return {surface,channel,horizon,glare,release,tree,rooms:roomLights(uniforms),uniforms,host:scene,Object3D:T.Object3D,bound:new WeakSet()};
 }

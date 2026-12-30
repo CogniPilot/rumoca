@@ -146,7 +146,7 @@ export function spawnedModels(scene, {clock, occupied, focus, redraw, signal, au
       const meshId = entityMeshId(layout,initial,0);
       if (loadMesh && meshId > 0) await loadMesh(meshId);
       signal?.throwIfAborted();
-      drawn = renderedScene(scene, layout, {visuals: [makeVisual],loadMesh});
+      drawn = renderedScene(scene, layout, {visuals: [makeVisual], loadMesh, shadows: true});
       drawn.update(initial);
       const body = drawn.body(0);
       const model = {session, drawn, body, observation, control, driver, neutral, box, obstacles, lighting: lighting && layout.names.length,

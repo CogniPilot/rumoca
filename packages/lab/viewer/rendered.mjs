@@ -1,5 +1,6 @@
 import {sceneKit as T, poseToScene, placeChild} from './frames.mjs';
 import {renderedEntity} from './render-system.mjs';
+import {bindVehicleShadows} from './vehicle-shadows.mjs';
 import {sceneFallback} from './generated/scene-projections.mjs';
 
 export {entityLinks, entityPose, renderPrefix, renderedLayout, scalarOutputs, yawOf} from './render-system.mjs';
@@ -28,28 +29,20 @@ const linkMaterial = new T.MeshStandardMaterial({color: linkPaint, roughness: li
 export function renderedScene(scene, layout, {loadMesh, visuals = [], color = fallback.bodyPaint, shadows = false} = {}) {
   const inverse = new T.Quaternion();
   const linkPose = new T.Object3D();
-  function lightMeshes(root) {
-    if (!shadows) return;
-    root.traverse(mesh => {
-      if (!mesh.isMesh) return;
-      mesh.receiveShadow = true;
-      mesh.castShadow = [mesh.material].flat().some(material => !material.transparent);
-    });
-  }
   const entities = layout.entities.map(({scale}, index) => {
     const visual = visuals[index]?.();
     const body = new T.Group();
     const placeholder = visual?.body ?? placeholderBody(color);
     visual?.body.scale.setScalar(scale);
     body.add(placeholder);
-    lightMeshes(body);
+    if (shadows && visual?.body) bindVehicleShadows(visual.body);
     scene.add(body);
     const links = Array.from({length: layout.maxLinks}, (_, index) => {
       const link = new T.Group();
       link.add(visual?.links[index] ?? new T.Mesh(linkGeometry, linkMaterial));
       if (visual?.links[index]) link.scale.setScalar(scale);
       link.visible = false;
-      lightMeshes(link);
+      if (shadows && visual?.links[index]) bindVehicleShadows(visual.links[index]);
       scene.add(link);
       return link;
     });
@@ -64,7 +57,7 @@ export function renderedScene(scene, layout, {loadMesh, visuals = [], color = fa
         mounted.body.scale.setScalar(scale);
         body.remove(placeholder);
         body.add(mounted.body);
-        lightMeshes(mounted.body);
+        if (shadows) bindVehicleShadows(mounted.body);
       }, () => {});
     };
     function placeLinks(active) {

@@ -33,6 +33,8 @@ struct EarthFrame {
     fleet_volumes: array<EarthVolume, 14>,
     // Two camera lights can coexist with all four body-mounted emitters.
     extra_lamps: array<EarthLamp, 2>,
+    // Survey corners and spans in pairs. axes[0].w carries the active count.
+    shelters: array<vec4f, 32>,
 }
 @group({{ group }}) @binding({{ first + 0 }}) var<uniform> earth_frame: EarthFrame;
 @group({{ group }}) @binding({{ first + 1 }}) var earth_field: texture_3d<f32>;
@@ -366,6 +368,34 @@ fn earth_view(dir: vec3f, dx: vec3f, dy: vec3f, distance_m: f32, pixel: vec2f) -
     }
     for (var i = 5u; i < count; i++) {
         light = earth_over(earth_volume(earth_frame.fleet_volumes[i-5u],dir,view.x),light);
+    }
+    let fall = earth_frame.precipitation;
+    let plan = evFallPlan(fall.x,fall.y,fall.z,eye.z,earth_frame.limits.y,view.x,
+        earth_frame.sunlight.z,earth_frame.options.w);
+    for (var i = i32(plan.x)-1; i >= 0; i--) {
+        let tap = evFallTap(f32(i),eye.x,eye.y,eye.z,d.x,d.y,d.z,view.x,max(length(dx),length(dy)),
+            earth_frame.weather.y,earth_frame.weather.z,earth_frame.travel.x,earth_frame.travel.y,
+            fall.w,plan.y,plan.z);
+        if tap.alpha <= 0.0 { continue; }
+        var sheltered = false;
+        for (var j = 0u; j < u32(earth_frame.axes[0].w); j++) {
+            let a = earth_frame.shelters[2u*j];
+            let b = earth_frame.shelters[2u*j+1u];
+            if evShelter(tap.sampleE,tap.sampleN,tap.sampleU,a.x,a.y,a.z,a.w,b.x,b.y,b.z,b.w).x > 0.0 {
+                sheltered = true;
+                break;
+            }
+        }
+        if sheltered { continue; }
+        var shape = 1.0;
+        if tap.crystal > 0.0 {
+            shape = evSnowCrystal(tap.flakeX,tap.flakeY,tap.flakeZ,d.x,d.y,d.z,fall.w,
+                tap.grain,tap.blur,tap.crystal).x;
+        }
+        let sun = earth_frame.sunlight.xyz;
+        let fleck = evFallLight(d.x,d.y,d.z,sun.x,sun.y,sun.z,earth_frame.layers.x,
+            plan.w,plan.z,tap.grain,tap.alpha,shape);
+        light = earth_over(fleck,light);
     }
     return light;
 }

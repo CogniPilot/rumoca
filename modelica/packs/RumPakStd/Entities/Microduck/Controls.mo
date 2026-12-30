@@ -19,6 +19,6 @@ model Controls "Operate MicroDuck's head while its legs hold the standing pose"
   parameter Readout lateral(outputName="bearing",label="Yaw",displayUnit="°",factor=57.295779513);
   parameter Readout roll(outputName="tilt",label="Roll",displayUnit="°",factor=57.295779513);
   parameter Readout jaw(outputName="opening",label="Bill",displayUnit="°",factor=57.295779513);
-  parameter Rumoca.Audio.Emitter servo(clip="modelica://RumPakStd/Resources/Audio/Effects/servo.wav",
+  parameter Rumoca.Audio.Emitter servo(clip="modelica://RumPakStd/Resources/Audio/Effects/servo.opus",
     drive="servoSpeed",referenceDistance=.5,maxDistance=8,curve=[0,.7,0;.08,.7,0;.7,.94,.14;4,1.22,.25]);
 end Controls;

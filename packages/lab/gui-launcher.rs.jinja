@@ -119,6 +119,10 @@ pub(crate) const HARDWARE: HardwareSetup = HardwareSetup {
 
 pub(crate) mod wardrobe {
     pub const BODY_NODE: &str = {{ flat.variables["wardrobe.bodyNode"].binding.Literal.value.String | pprint }};
+    pub const SKIN_MATERIAL: &str = {{ flat.variables["wardrobe.skinMaterial"].binding.Literal.value.String | pprint }};
+    pub const BROW_MATERIAL: &str = {{ flat.variables["wardrobe.browMaterial"].binding.Literal.value.String | pprint }};
+    pub const EYE_MATERIAL: &str = {{ flat.variables["wardrobe.eyeMaterial"].binding.Literal.value.String | pprint }};
+    pub const HIDDEN_BROWS: u32 = {{ number(flat.variables["wardrobe.hiddenBrows"].binding) }};
     {%- for id in ["title", "spawn", "back", "outfit", "color", "hair", "skin"] %}
     pub const {{ id | upper }}: &str = {{ flat.variables["wardrobe." ~ id].binding.Literal.value.String | pprint }};
     {%- endfor %}
@@ -129,7 +133,7 @@ pub(crate) mod wardrobe {
         {%- endfor %}
     ];
     {%- endfor %}
-    {%- for key, id in {"SHIRT_COLORS":"shirtColors", "SKIN_COLORS":"skinColors"} | items %}
+    {%- for key, id in {"SHIRT_COLORS":"shirtColors", "SKIN_COLORS":"skinColors", "HAIR_COLORS":"hairColors", "EYE_COLORS":"eyeColors", "HAIR_CHOICES":"hairChoices", "SKIN_CHOICES":"skinChoices", "DEFAULT_HAIR":"defaultHair"} | items %}
     pub const {{ key }}: &[u32] = &[
         {%- for value in flat.variables["wardrobe." ~ id].binding.Array.elements %}
         {{ number(value) }},

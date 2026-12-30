@@ -9,7 +9,7 @@ use super::{
 };
 use frames::Frames;
 use rumoca_core::is_plain_class_path;
-use rumoca_lab::scenery::{Scenery, placement_rows};
+use rumoca_lab::scenery::{Scenery, placement_rows, shore::Shore};
 use rumoca_lab::{
     OutputQuery, Outputs,
     actions::Phase,
@@ -44,6 +44,7 @@ pub struct Frame {
     pub groups: Option<Vec<rumoca_lab::instances::Set>>,
     pub instances: Vec<f64>,
     pub points: Vec<f32>,
+    pub boxes: Vec<[f64; 7]>,
     pub input_names: Option<Vec<String>>,
     pub surface: Option<rumoca_lab::water::Surface>,
 }
@@ -142,17 +143,23 @@ pub struct Session {
 }
 impl Session {
     pub fn open(
-        host: &super::options::Host,
+        catalog: &super::Catalog,
+        picker: &super::Picker,
         binding: &Binding,
         point: &Point,
         outputs: Outputs,
-        tiles: &[Tile],
-        setup: &super::hardware::Setup,
     ) -> io::Result<Self> {
-        let (child, mut port) = Process::spawn(host, binding, point, setup)?;
-        let solids = obstacles(tiles);
+        let (child, mut port) = Process::spawn(
+            catalog,
+            picker,
+            binding,
+            point,
+            picker.selected_fidelity(catalog),
+        )?;
+        let solids = obstacles(&catalog.worlds[picker.world].tiles);
+        let shore = catalog.worlds[picker.world].shore.clone();
         Ok(Self::launch(vec![child], move |rx, output, tx| {
-            port.run(outputs, solids, rx, output, tx)
+            port.run(outputs, solids, shore, rx, output, tx)
         }))
     }
     fn launch(
@@ -222,18 +229,26 @@ struct Process {
 
 impl Process {
     fn spawn(
-        host: &super::options::Host,
+        catalog: &super::Catalog,
+        picker: &super::Picker,
         binding: &Binding,
         point: &Point,
-        setup: &super::hardware::Setup,
+        fidelity: Option<&super::fidelity::Fidelity>,
     ) -> io::Result<(Self, Port)> {
         let source = tempfile::tempdir()?;
-        let scene = point.scene(binding)?;
-        let mut child =
-            super::prepared::command(host, &scene, source.path(), binding, setup.image(&scene))?
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .spawn()?;
+        let scene =
+            super::prepared::Manifest::for_launch(catalog, picker, point, binding, fidelity)?;
+        let setup = &picker.hardware;
+        let mut child = super::prepared::command(
+            &catalog.host,
+            &scene,
+            source.path(),
+            binding,
+            setup.image(&scene),
+        )?
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()?;
         let stdin = child.stdin.take().unwrap();
         let stdout = child.stdout.take().unwrap();
         Ok((
@@ -319,6 +334,12 @@ impl Port {
         let inputs: Vec<String> =
             serde_json::from_value(inputs["names"].clone()).map_err(io::Error::other)?;
         let capacity = placement_rows(inputs.iter().map(String::as_str));
+        let radius = if capacity > 0 {
+            self.samples(&["sceneryRadius".into()])
+                .map_err(io::Error::other)?[0]
+        } else {
+            None
+        };
         let count = if let Some(name) = outputs.link_count_query() {
             writeln!(
                 self.writer,
@@ -333,7 +354,9 @@ impl Port {
             .for_inputs(count, &inputs)
             .map_err(io::Error::other)?;
         Ok((
-            Scenery::build(capacity, solids).map_err(io::Error::other)?,
+            Scenery::build(capacity, solids)
+                .and_then(|page| page.with_radius(radius))
+                .map_err(io::Error::other)?,
             inputs,
             names,
         ))
@@ -350,12 +373,14 @@ impl Port {
         &mut self,
         outputs: Outputs,
         solids: Vec<[f64; 7]>,
+        shore: Shore,
         rx: Receiver<Request>,
         frames: &Mutex<Frames>,
         timings: SyncSender<(Instant, Measurement)>,
     ) -> io::Result<()> {
         let mut water = rumoca_lab::water::Sampler::new(outputs.wake);
-        let (mut scenery, inputs, fields) = self.setup(outputs, solids)?;
+        let (mut scenery, inputs, mut fields) = self.setup(outputs, solids)?;
+        let mut contacts = shore.bind(&inputs, &mut fields).map_err(io::Error::other)?;
         let mut input_names = Some(inputs);
         let mut clock = playback::Playback::default();
         let mut pending: Option<Step> = None;
@@ -364,6 +389,7 @@ impl Port {
             writeln!(self.writer, "{query}")?;
             let (time, row) = self.observe()?;
             let mut values = fields.decode(row).map_err(io::Error::other)?;
+            contacts.observe(&mut values).map_err(io::Error::other)?;
             let instances = fields.split_instances(&mut values);
             let points = fields.split_paths(&mut values).map_err(io::Error::other)?;
             let point = values
@@ -382,6 +408,7 @@ impl Port {
                     groups: input_names.as_ref().map(|_| fields.instances().to_vec()),
                     instances,
                     points,
+                    boxes: scenery.active().to_vec(),
                     input_names: input_names.take(),
                     surface,
                 }),
@@ -397,6 +424,7 @@ impl Port {
                 writeln!(self.writer, "{}", json!({"command":"reset"}))?;
                 self.read("ok")?;
                 scenery.reset();
+                contacts.reset();
                 water.reset();
                 continue;
             }
@@ -405,6 +433,7 @@ impl Port {
             scenery
                 .update(point, &mut inputs)
                 .map_err(io::Error::other)?;
+            contacts.append(&mut inputs);
             if !inputs.is_empty() {
                 writeln!(
                     self.writer,

@@ -41,6 +41,7 @@ pub(super) struct Sample {
     pub taps: BTreeSet<&'static str>,
     pub look: Vec2,
     routing: SessionController,
+    bindings: Option<[&'static str; 14]>,
     previous: [bool; 14],
 }
 
@@ -88,25 +89,25 @@ impl Sample {
             self.buttons.clear();
             self.taps.clear();
             self.sticks.set(&axes);
-            self.sticks.sample(dt.into());
             self.look = Vec2::new(self.routing.yaw() as f32, self.routing.elevation() as f32);
         } else {
             self.clear();
         }
-        for (i, code) in LEGEND
-            .buttons
-            .into_iter()
-            .enumerate()
-            .filter(|(i, _)| down[*i])
-        {
+        let bindings = self.bindings.unwrap_or(LEGEND.buttons);
+        let can_cycle = self.routing.can_cycle()
+            && !bindings
+                .iter()
+                .zip(down)
+                .any(|(code, pressed)| pressed && LEGEND.vertical.contains(code));
+        for (i, code) in bindings.into_iter().enumerate().filter(|(i, _)| down[*i]) {
             let pressed = !last[i];
             match code {
                 "menu" if captured || active => actions[0] |= pressed,
                 "PadB" if captured => actions[0] |= pressed,
                 _ if !active => (),
                 "pause" => actions[1] = pressed,
-                "previousCamera" => actions[2] = pressed && self.routing.can_cycle(),
-                "cycleCamera" => actions[3] = pressed && self.routing.can_cycle(),
+                "previousCamera" => actions[2] = pressed && can_cycle,
+                "cycleCamera" => actions[3] = pressed && can_cycle,
                 _ => {
                     self.buttons.insert(code);
                     if pressed {
@@ -128,6 +129,7 @@ pub(super) fn poll(
     mut picker: ResMut<Picker>,
     mut input: ResMut<Pad>,
     catalog: Res<Catalog>,
+    runtime: Res<super::live::Runtime>,
     window: Query<&Window, With<bevy::window::PrimaryWindow>>,
     time: Res<Time>,
 ) {
@@ -147,6 +149,7 @@ pub(super) fn poll(
         return;
     };
     let captured = picker.overlay.section.is_some() && !picker.overlay.hidden;
+    input.controller.bindings = runtime.controls().map(rumoca_lab::Panel::button_bindings);
     let [menu, pause, previous, next] = input.controller.update(&pad, time.delta_secs(), captured);
     if menu {
         picker.apply(
@@ -166,6 +169,35 @@ pub(super) fn poll(
 mod tests {
     use super::*;
     #[test]
+    fn connected_transmitter_claims_start_and_both_dpad_detents() {
+        let panel = rumoca_lab::Panel::for_entity("Rdd2").unwrap();
+        let mut sample = Sample {
+            bindings: Some(panel.button_bindings()),
+            ..Default::default()
+        };
+        for (button, code) in [
+            (Button::Start, "PadStart"),
+            (Button::DPadUp, "PadUp"),
+            (Button::DPadDown, "PadDown"),
+        ] {
+            let pressed =
+                BUTTONS.map(|b| b == button || b == Button::DPadLeft && button != Button::Start);
+            let actions = sample.dispatch([0.; 4], pressed, [0.; 2], 0.04, false);
+            assert_eq!(actions, [false; 4]);
+            assert!(sample.taps.contains(code));
+            sample.dispatch([0.; 4], pressed, [0.; 2], 0.04, false);
+            assert!(sample.taps.is_empty());
+            sample.dispatch([0.; 4], [false; 14], [0.; 2], 0.04, false);
+        }
+        sample.bindings = None;
+        let start = BUTTONS.map(|b| b == Button::Start);
+        assert_eq!(
+            sample.dispatch([0.; 4], start, [0.; 2], 0.04, false),
+            [false, true, false, false]
+        );
+    }
+
+    #[test]
     fn neutral_sticks_and_common_trigger_response() {
         let mut sample = Sample::default();
         for _ in 0..16 {
@@ -177,6 +209,8 @@ mod tests {
         buttons[0] = true;
         sample.dispatch([-1.; 4], buttons, [0.; 2], 0.05, false);
         assert!(sample.taps.contains("PadA"));
+        assert_eq!(sample.sticks.pressure("PadLeftUp"), 0.);
+        sample.sticks.sample(0.05);
         assert!(sample.sticks.pressure("PadLeftUp") > 0.);
         for captured in [true, false] {
             sample.dispatch([-1.; 4], buttons, [0.; 2], 0.05, captured);

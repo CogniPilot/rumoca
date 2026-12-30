@@ -11,6 +11,7 @@ import {visibleImages, imageRect} from '../viewer/chart-imagery.mjs';
 import {layers, OverlayDensity, MapGesture, MapPinch, style} from '../viewer/gui-charts.mjs';
 import {paintRunways, runwayAxes} from '../viewer/chart-runways.mjs';
 import {drawerTransition, instrumentPanel, mapLayout as layout, moveChart, preferences, section} from '../viewer/session-controls.mjs';
+import {instruments,liveHeading} from '../viewer/session-instruments.mjs';
 import {contacts, formation, FlightPad, pilotInputs} from '../viewer/gui-f16-deck.mjs';
 import {flightControls, flightInputs, flightReadouts, mountVehicleKeys} from '../viewer/worlds/city/flight-controls.mjs';
 import {mountDeckKeys} from '../viewer/worlds/city/flight-deck.mjs';
@@ -667,19 +668,66 @@ test('a missing inspection layer changes the effective choice without overwritin
   }
 });
 
+test('live telemetry separates the vehicle from the launch and restores the preview on disconnect', t => {
+  globalThis.document = {createElement:() => ({})};
+  t.after(() => { delete globalThis.document; });
+  const title = {textContent:'Model preview', replaceChildren(...nodes) { this.nodes = nodes; }};
+  for (const name of ['RDD2','F-16']) {
+    const lifetime = new AbortController();
+    liveHeading(title, {entity:{name},world:{name:'Survey'},point:{label:'Park'}}, lifetime.signal);
+    assert.equal(title.nodes[0],name);
+    assert.equal(title.nodes[1].textContent,'Survey · Park');
+    title.textContent = 'Live';
+    lifetime.abort();
+    assert.equal(title.textContent,'Model preview');
+  }
+});
+
+test('detailed telemetry keeps mode visible independently of position and motors', t => {
+  const createElement = () => Object.assign(new EventTarget(),{
+    style:{setProperty(){}},setAttribute(){},append(){},remove(){},
+  });
+  globalThis.document={createElement,querySelector:createElement};
+  globalThis.ResizeObserver=class {observe(){} disconnect(){}};
+  const lifetime=new AbortController();
+  t.after(()=>{lifetime.abort(); delete globalThis.document; delete globalThis.ResizeObserver;});
+  const body={position:{x:5,y:6,z:-7},quaternion:{x:0,y:0,z:0,w:1}};
+  const nodes=[], header={append:node=>nodes.push(node)};
+  const view=instruments({header,placement:{body,point:{},world:{}},signal:lifetime.signal,runtime});
+  const telemetry=nodes.find(n=>n.className.endsWith('session-telemetry'));
+  view.visible('telemetry',true);
+  view.detail('Flight mode   Acro','Front right 2500 RPM');
+  view.visible('telemetryPosition',true);
+  view.update(0,0);
+  assert.equal(telemetry.textContent,'East 5.0 m   North 7.0 m\nUp 6.0 m   HDG  090°  E\nFlight mode   Acro');
+  view.visible('telemetryPosition',false);
+  view.visible('telemetryMotors',true);
+  view.update(1,0);
+  assert.equal(telemetry.textContent,'HDG  090°  E\nFlight mode   Acro\nFront right 2500 RPM');
+  // A paused reset publishes its own sample before the next scheduled draw.
+  view.detail('Flight mode   Auto level','Front right 0 RPM');
+  view.update(2,0);
+  assert.equal(telemetry.textContent,'HDG  090°  E\nFlight mode   Auto level\nFront right 0 RPM');
+  view.detail('Flight mode   Auto level','');
+  view.update(2+legend.periodMs,0);
+  assert.equal(telemetry.textContent,'HDG  090°  E\nFlight mode   Auto level');
+  assert.equal(widgets.telemetryMotors.requiresService,'tachometers');
+});
+
 test('session switches, aliases and volume follow the same widget declarations on restore', () => {
   const saved = new Map(), storage = {
     getItem:key=>saved.get(key), setItem:(key,v)=>saved.set(key,v), removeItem:key=>saved.delete(key),
   };
   assert.equal(widgets.graphicsStats.mirrors,'stats');
-  assert.ok(widgets.stats.revealHeader);
+  assert.equal(widgets.stats.label,widgets.graphicsStats.label);
+  assert.equal(preferences(storage).display('stats',true).expandHeader,0);
   assert.ok(!widgets.sound.revealHeader);
   const prefs = preferences(storage);
-  for (const id of ['sound','voice']) {
+  for (const id of ['sound','voice','telemetryPosition']) {
     assert.ok(prefs.checked(id));
     prefs.setToggle(id,false);
   }
-  for (const id of ['stats','telemetry']) {
+  for (const id of ['stats','telemetry','telemetryMotors']) {
     assert.equal(prefs.checked(id),false);
     prefs.setToggle(id,true);
   }
@@ -691,12 +739,15 @@ test('session switches, aliases and volume follow the same widget declarations o
   assert.equal(restored.checked('voice'),false);
   assert.equal(restored.checked('stats'),true);
   assert.equal(restored.checked('telemetry'),true);
+  assert.equal(restored.checked('telemetryPosition'),false);
+  assert.equal(restored.checked('telemetryMotors'),true);
   assert.equal(restored.checked('sound'),false);
   assert.equal(restored.checked('bodyAxes'),true);
   restored.reset();
   assert.equal(saved.size,0);
   assert.ok(restored.checked('voice') && restored.checked('sound'));
   assert.ok(!restored.checked('stats') && !restored.checked('telemetry'));
+  assert.ok(restored.checked('telemetryPosition') && !restored.checked('telemetryMotors'));
   assert.equal(restored.value('musicVolume'),widgets.musicVolume.initialValue);
 });
 

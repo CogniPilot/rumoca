@@ -114,6 +114,7 @@ fn scene(focused: bool) -> bevy::prelude::App {
     .insert_resource(catalog())
     .init_resource::<Runtime>()
     .init_resource::<Time<Real>>()
+    .init_resource::<rumoca_lab_bevy::earth::EarthView>()
     .init_resource::<Instruments>()
     .init_resource::<crate::launch::view::Look>()
     .init_resource::<crate::launch::sound::Tower>()

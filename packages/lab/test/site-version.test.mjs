@@ -64,10 +64,11 @@ test('Ocean preloads the shared water recordings without requesting legacy copie
 });
 
 test('the Ocean asset checkout cannot republish modules replaced by Modelica projections', () => {
-  for (const path of ['wreck-cabin-route.mjs', 'wreck-fish.mjs', 'piccard-flood.mjs']) {
+  for (const path of ['wreck-cabin-route.mjs', 'wreck-fish.mjs', 'piccard-flood.mjs', 'whale-camera.mjs', 'whale-effects.mjs',
+    'assets/swimmer-hulls.json', 'assets/audio/humpback-song-1.mp3', 'assets/audio/humpback-song-2.mp3']) {
     assert.equal(published(path), false, path);
   }
-  for (const path of ['wreck-tour.mjs', 'wreck-volume.mjs', 'generated/scene-projections.mjs']) {
+  for (const path of ['wreck-tour.mjs', 'wreck-volume.mjs', 'generated/scene-projections.mjs', 'skin-camera.mjs', 'spray-effects.mjs']) {
     assert.equal(published(path), true, path);
     assert.equal(versioned(path), true, path);
   }

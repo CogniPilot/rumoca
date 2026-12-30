@@ -520,7 +520,7 @@ fn update_bodies(
                 material_handle.0 = material_asset.clone();
             }
             if prior.shadows != active.shadows {
-                set_body_shadows(&mut commands.entity(*entity), active.shadows);
+                set_body_visibility(&mut commands.entity(*entity), active.shadows);
             }
             *prior = active;
             if *pose != transform {
@@ -534,7 +534,7 @@ fn update_bodies(
                 Mesh3d(mesh_asset.clone()),
                 MeshMaterial3d(material_asset.clone()),
             ));
-            set_body_shadows(&mut entity, shadows);
+            set_body_visibility(&mut entity, shadows);
             state.bodies.insert(id, entity.id());
         }
     }
@@ -549,7 +549,12 @@ fn update_bodies(
     });
 }
 
-fn set_body_shadows(entity: &mut EntityCommands<'_>, shadows: u8) {
+fn set_body_visibility(entity: &mut EntityCommands<'_>, shadows: u8) {
+    if shadows & 12 != 0 {
+        entity.insert(crate::earth::tree_visibility(shadows & 4 != 0));
+    } else {
+        entity.remove::<bevy::camera::visibility::VisibilityRange>();
+    }
     if shadows & 1 == 0 {
         entity.insert(NotShadowCaster);
     } else {

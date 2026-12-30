@@ -6,6 +6,7 @@ pub(crate) mod catalog;
 mod deck;
 mod display;
 mod earth_view;
+mod entity_views;
 mod flight;
 mod glb;
 mod ground_lights;
@@ -24,6 +25,8 @@ mod sky;
 mod training;
 mod viewport;
 mod water_ops;
+
+pub use models::rust_ode;
 
 use anyhow::{Context, Result, ensure};
 use std::collections::BTreeSet;
@@ -518,10 +521,14 @@ mod tests {
             "crates/rumoca-adapter-threejs/templates/harbor.jinja",
             "crates/rumoca-adapter-threejs/templates/island.mjs.jinja",
             "crates/rumoca-adapter-threejs/templates/moving-stock.mjs.jinja",
+            "crates/rumoca-adapter-threejs/templates/stock-finish.mjs.jinja",
+            "crates/rumoca-adapter-threejs/templates/marine-finish.glsl.jinja",
             "crates/rumoca-adapter-threejs/templates/submerged-lamp.glsl.jinja",
             "crates/rumoca-adapter-threejs/templates/coast-cycle.glsl.jinja",
             "crates/rumoca-adapter-threejs/templates/coast-crest.glsl.jinja",
             "crates/rumoca-adapter-threejs/templates/coast-wash.glsl.jinja",
+            "crates/rumoca-adapter-threejs/templates/ocean-grid.jinja",
+            "crates/rumoca-adapter-threejs/templates/ocean-finish.jinja",
             "crates/rumoca-adapter-threejs/templates/effect.mjs.jinja",
             "packages/lab/viewer/generated/stale.mjs",
             "packages/lab/generated/old.bin",

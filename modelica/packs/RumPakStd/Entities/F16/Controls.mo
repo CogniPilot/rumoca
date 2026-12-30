@@ -156,11 +156,11 @@ model Controls "Flight commands and readouts for the F-16"
   parameter Rumoca.Audio.Emitter windNoise(clip="modelica://RumPakStd/Resources/Audio/Effects/airspeed.opus", drive="airspeed", muteAfter="crashTime",
     referenceDistance=35, maxDistance=170,
     curve=[0, 0.65, 0; 35, 0.75, 0.06; 120, 1, 0.22; 230, 1.2, 0.39; 420, 1.5, 0.63]);
-  parameter Rumoca.Audio.Emitter pump(clip="modelica://RumPakStd/Resources/Audio/Effects/gear-pump.wav", drive="gearMotion",
+  parameter Rumoca.Audio.Emitter pump(clip="modelica://RumPakStd/Resources/Audio/Effects/gear-pump.opus", drive="gearMotion",
     muteAfter="crashTime", referenceDistance=13, maxDistance=90, curve=[0, 0.65, 0; 0.2, 0.74, 0.09; 1, 1, 0.31]);
-  parameter Rumoca.Audio.Emitter lock(clip="modelica://RumPakStd/Resources/Audio/Effects/gear-lock.wav", drive="gearLocked",
+  parameter Rumoca.Audio.Emitter lock(clip="modelica://RumPakStd/Resources/Audio/Effects/gear-lock.opus", drive="gearLocked",
     mode="rising", muteAfter="crashTime", referenceDistance=15, maxDistance=100, curve=[0, 1, 0.73]);
-  parameter Rumoca.Audio.Emitter impact(clip="modelica://RumPakStd/Resources/Audio/Effects/impact.wav", drive="crashTime", mode="once",
+  parameter Rumoca.Audio.Emitter impact(clip="modelica://RumPakStd/Resources/Audio/Effects/impact.opus", drive="crashTime", mode="once",
     muteAfter="ditchTime", referenceDistance=75, maxDistance=950, curve=[0, 1, 0.94]);
   parameter Rumoca.Audio.Emitter voiceCheck(clip="modelica://RumPakStd/Resources/Audio/Effects/alert-flight-control.opus",
     drive="jetIntensity", mode="rising", voice=true, muteAfter="crashTime", curve=[0, 1, 0.8]);

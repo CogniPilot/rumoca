@@ -30,11 +30,13 @@ mod placements;
 mod planet;
 mod preferences;
 mod prepared;
+mod ready;
 mod rig;
 mod session;
 mod skin;
 mod sound;
 mod teams;
+mod transmitter;
 mod tuning;
 mod ui;
 mod view;
@@ -397,7 +399,7 @@ fn open(args: &[String], city: Option<(&std::path::Path, rig::Setup)>) -> Result
     let dir = tempfile::tempdir()?;
     let mut catalog = Catalog::load(&options.host, dir.path())?;
     if let Some((world, rig)) = city {
-        catalog.override_city(dir.path(), world, rig)?;
+        catalog.override_city(world, rig)?;
     }
     let mut picker = options.picker(&catalog)?;
     if let Some(folder) = &options.prepare_session {
@@ -410,10 +412,20 @@ fn open(args: &[String], city: Option<(&std::path::Path, rig::Setup)>) -> Result
     }
     let out = options.check_placements;
     let mut app = App::new();
+    app.insert_resource(view::activity::clock::Clock::open(
+        options.traffic_host,
+        options.traffic_follow.as_deref(),
+        &catalog,
+        picker.world,
+    )?);
     let verifying = out.is_some();
     options.benchmark.configure(&mut app, &mut picker, boot)?;
     if !verifying && options.benchmark.seconds.is_none() {
         picker.overlay.preferences = preferences::Preferences::load();
+    }
+    if let Some(path) = options.weather_file.as_deref() {
+        app.insert_resource(weather::Pinned::load(path)?);
+        picker.overlay.preferences.use_forecast_clock();
     }
     let mut resolution = (1180, 760);
     if let Some(out) = out {
@@ -429,6 +441,7 @@ fn open(args: &[String], city: Option<(&std::path::Path, rig::Setup)>) -> Result
             .add_systems(Update, check::capture.after(rig::camera));
         resolution = (480, 300);
     }
+    catalog.register_sources(&mut app, dir.path());
     app.insert_resource(picker)
         .insert_resource(catalog)
         .insert_resource(ClearColor(ui::BASE))
@@ -438,6 +451,7 @@ fn open(args: &[String], city: Option<(&std::path::Path, rig::Setup)>) -> Result
         })
         .add_plugins(
             DefaultPlugins
+                .set(rumoca_lab_bevy::renderer::scenery_gltf())
                 .set(bevy::render::RenderPlugin {
                     synchronous_pipeline_compilation: verifying,
                     ..default()
@@ -462,6 +476,8 @@ fn open(args: &[String], city: Option<(&std::path::Path, rig::Setup)>) -> Result
                 }),
         )
         .add_plugins(ModelicaRenderPlugin);
+    ready::register(&mut app);
+    view::turf::register(&mut app);
     options.benchmark.diagnostics(&mut app);
     rumoca_lab_bevy::ocean_water::register_water(&mut app);
     planet::register(&mut app);
@@ -525,12 +541,7 @@ fn open(args: &[String], city: Option<(&std::path::Path, rig::Setup)>) -> Result
                         shadow_maps_enabled: true,
                         ..default()
                     },
-                    bevy::light::CascadeShadowConfigBuilder {
-                        num_cascades: 1,
-                        maximum_distance: 128.,
-                        ..default()
-                    }
-                    .build(),
+                    atmosphere::sun_cascades(),
                     Transform::from_xyz(5., 8., 4.).looking_at(Vec3::ZERO, Vec3::Y),
                 ));
             },
@@ -549,6 +560,7 @@ fn open(args: &[String], city: Option<(&std::path::Path, rig::Setup)>) -> Result
                 view::spawn,
                 live::bind_links,
                 pad::release,
+                transmitter::sample,
                 live::drive.run_if(not(resource_exists::<check::Check>)),
                 view::sync_water,
                 pad::finish,
@@ -566,12 +578,26 @@ fn open(args: &[String], city: Option<(&std::path::Path, rig::Setup)>) -> Result
             Update,
             (hinges::bind, hinges::pose).chain().after(live::move_links),
         )
+        .add_systems(Update, view::tiles::fade.after(view::stream_tiles))
         .add_systems(
             Update,
             tuning::progress.after(keyboard).before(select_renderer),
         )
         .add_systems(Update, skin::apply.after(ui::refresh).before(ui::hover))
         .add_systems(Update, weather::update.after(rig::camera))
+        .add_observer(view::activity::bind)
+        .add_systems(
+            Update,
+            (view::activity::clock::sync, view::activity::update)
+                .chain()
+                .after(weather::update),
+        )
+        .add_systems(
+            PostUpdate,
+            view::activity::parked_detail
+                .after(rumoca_lab_bevy::renderer::ScenerySync)
+                .before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate),
+        )
         .add_systems(
             Update,
             (instances::update, paths::update).after(live::drive),
@@ -598,7 +624,7 @@ fn open(args: &[String], city: Option<(&std::path::Path, rig::Setup)>) -> Result
                 .before(rumoca_lab_bevy::renderer::MaterialSync),
         )
         .add_systems(Update, dashboard::sample.after(live::drive))
-        .add_systems(Update, sound::listen.after(rig::camera))
+        .add_systems(Update, sound::listen.after(weather::update))
         .run();
     if !result.is_success() {
         return Err(io::Error::other("Simulator check or session failed").into());

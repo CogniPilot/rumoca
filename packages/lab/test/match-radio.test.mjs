@@ -234,7 +234,7 @@ test('gun cadence, seeker cues and cockpit routes follow the committed listener 
   };
   const sources=file=>audio.emitters.filter(e=>e.settings.clip.pathname.endsWith('/'+file));
   const heard=file=>sources(file).reduce((sum,e)=>sum+e.sample().trigger,0);
-  const lock=()=>sources('lock.wav')[0].sample().volume;
+  const lock=()=>sources('lock.opus')[0].sample().volume;
   const origin=[0,10,0];
   audio.view('cockpit');
   Object.assign(arena.pilots[0],{flash:1,tone:2});
@@ -243,8 +243,8 @@ test('gun cadence, seeker cues and cockpit routes follow the committed listener 
   frame(0);frame(.679);
   assert.ok(lock()>0);
   assert.equal(heard('cannon.opus'),1);
-  assert.equal(heard('cabin-hit.wav'),1);
-  assert.equal(heard('cabin-launch.wav'),1);
+  assert.equal(heard('cabin-hit.opus'),1);
+  assert.equal(heard('cabin-launch.opus'),1);
   arena.shots.push({id:16777217,missile:true,owner:1,origin});
   frame(.68);
   assert.equal(heard('cannon.opus'),2);

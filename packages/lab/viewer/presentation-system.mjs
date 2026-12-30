@@ -84,7 +84,7 @@ export function presentationQueue(clock = () => performance.timeOrigin + perform
     if (spare) {
       // At a lower refresh rate, carry the sparse panel sample over the
       // discarded frame so gauges and control indications keep updating.
-      for (const field of ['detail', 'levels', 'gauges']) spare[field] ??= next[field];
+      for (const field of ['detail', 'motors', 'levels', 'gauges']) spare[field] ??= next[field];
       next = spare;
     }
     spare = frame;

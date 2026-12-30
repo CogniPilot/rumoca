@@ -1,11 +1,16 @@
+mod publication;
+mod recipe;
+mod sources;
 use super::options::Host;
 use bevy::prelude::*;
 use rumoca_lab_bevy::Result;
 use serde::Deserialize;
+pub(super) use sources::Sources;
 use std::collections::BTreeMap;
 use std::{
     fs,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 #[derive(Clone, Deserialize, Default)]
@@ -52,6 +57,11 @@ pub struct Point {
     pub suggest: Vec<Rule>,
 }
 
+#[derive(Deserialize)]
+pub(super) struct SunCoverage {
+    pub span: f32,
+}
+
 #[derive(Default, Deserialize)]
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct Preview {
@@ -68,6 +78,9 @@ pub struct Preview {
     scene: Option<String>,
     sim_folder: Option<String>,
     tiles: Option<String>,
+    pub(super) terrain_id: Option<String>,
+    pub(super) shadows: Option<SunCoverage>,
+    activity: Option<String>,
     layers: Vec<String>,
 }
 
@@ -118,6 +131,7 @@ pub struct Item {
     #[serde(deserialize_with = "super::sound::Bank::component")]
     pub match_radio: super::sound::Bank,
     pub match_audio: Vec<super::sound::Effect>,
+    pub ambience: Option<rumoca_lab::audio::Ambience>,
     pub match_asset: Option<String>,
     pub damage_parts: Vec<super::combat::DamagePart>,
     pub traffic: Vec<rumoca_lab::traffic::formation::Traffic>,
@@ -129,11 +143,14 @@ pub struct Item {
     pub cameras: Vec<Camera>,
     pub name: String,
     pub tags: Vec<String>,
+    replaces: Vec<String>,
     pub library_only: bool,
     pub spawn_points: Vec<Point>,
     pub scenarios: BTreeMap<String, String>,
     pub fidelities: BTreeMap<String, Vec<super::fidelity::Fidelity>>,
     pub session_model: Option<String>,
+    pub session_environment: Option<String>,
+    pub session_adapters: BTreeMap<String, String>,
     pub session_rk4_step: Option<f64>,
     pub session_fidelities: Vec<super::fidelity::Fidelity>,
     placement_model: Option<String>,
@@ -141,6 +158,8 @@ pub struct Item {
     scenario_adapters: Option<Vec<String>>,
     #[serde(skip)]
     pub model: String,
+    #[serde(skip)]
+    pub(super) site: Option<super::weather::Site>,
     #[serde(skip)]
     pub adapters: Vec<String>,
     #[serde(skip)]
@@ -156,11 +175,19 @@ pub struct Item {
     #[serde(skip)]
     pub files: Vec<String>,
     #[serde(skip)]
+    pub(super) sources: Sources,
+    #[serde(skip)]
     pub charts: Vec<(rumoca_lab::chart::ChartImage, String)>,
     #[serde(skip)]
     pub links: Vec<String>,
     #[serde(skip)]
     pub tiles: Vec<Tile>,
+    #[serde(skip)]
+    pub shore: rumoca_lab::scenery::shore::Shore,
+    #[serde(skip)]
+    pub shelters: Vec<[f32; 8]>,
+    #[serde(skip)]
+    pub activity: Option<super::view::activity::Activity>,
     #[serde(skip)]
     pub streaming: Streaming,
     #[serde(skip)]
@@ -261,16 +288,21 @@ pub struct Catalog {
     pub entities: Vec<Item>,
 }
 
-fn stage(dir: &Path, source: &Path, item: &mut Item) -> Result<()> {
-    let bytes = match crate::assets::scene_bytes(source) {
-        Ok(bytes) => bytes,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+fn register_scene(source: PathBuf, item: &mut Item) -> Result<()> {
+    let name = format!("{}/layer-{}.glb", item.id, item.files.len());
+    match item.sources.add(name, source) {
+        Ok(name) => item.files.push(name),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
         Err(err) => return Err(err.into()),
-    };
-    let name = format!("{}-{}.glb", item.id, item.files.len());
-    fs::write(dir.join(&name), crate::assets::native_glb(&bytes)?)?;
-    item.files.push(name);
+    }
     Ok(())
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum TileLayer {
+    Far,
+    Near,
+    Interior,
 }
 
 #[derive(Deserialize)]
@@ -278,12 +310,26 @@ fn stage(dir: &Path, source: &Path, item: &mut Item) -> Result<()> {
 pub struct Tile {
     pub min_x: f32,
     pub min_z: f32,
+    #[serde(default)]
+    pub min_y: f32,
     pub max_x: f32,
     pub max_z: f32,
+    #[serde(default)]
+    pub max_y: f32,
     near: String,
     far: String,
+    pub(super) interior: Option<String>,
+    pub(super) recipe: Option<String>,
+    #[serde(default)]
+    pub(super) ground: bool,
+    #[serde(skip)]
+    generator: Option<recipe::Recipe>,
+    #[serde(skip)]
+    hashes: Option<Arc<BTreeMap<String, String>>>,
     #[serde(default)]
     pub obstacles: Vec<[f64; 7]>,
+    #[serde(default)]
+    box_count: usize,
     #[serde(skip)]
     source: PathBuf,
     #[serde(skip)]
@@ -291,15 +337,47 @@ pub struct Tile {
 }
 
 impl Tile {
-    pub fn stage(&self, near: bool) -> Result<String> {
-        let path = Path::new(if near { &self.near } else { &self.far });
-        let name = path.file_name().ok_or("Missing tile filename")?;
-        let target = self.target.join(name);
-        if !target.exists() {
-            let data = crate::assets::native_glb(&fs::read(self.source.join(path))?)?;
-            fs::write(target, data)?;
+    pub(super) fn same_shell(&self) -> bool {
+        self.near == self.far
+    }
+
+    pub(super) fn stage(
+        &self,
+        world: &str,
+        index: usize,
+        layer: TileLayer,
+    ) -> impl FnOnce() -> Result<String> + Send + 'static {
+        let generator = self
+            .generator
+            .clone()
+            .filter(|_| layer != TileLayer::Interior);
+        let file = match layer {
+            TileLayer::Near => Some(&self.near),
+            TileLayer::Far => Some(&self.far),
+            TileLayer::Interior => self.interior.as_ref(),
+        };
+        let path = file.map(|name| self.source.join(name));
+        let digest = file.and_then(|name| self.hashes.as_ref()?.get(name).cloned());
+        // Survey worlds reuse tile filenames, including the local grid coordinates.
+        let name = format!("{world}/tile-{index}-{layer:?}.glb");
+        let target = self.target.join(&name);
+        move || {
+            use std::io::Write;
+            if !target.exists() {
+                let bytes = match generator {
+                    Some(recipe) => recipe.generate(layer == TileLayer::Near)?,
+                    None => recipe::read_tile(path.ok_or("Missing interior tile")?, digest)?,
+                };
+                let data = crate::assets::native_glb(bytes.into())?;
+                // A cancelled conversion may still be writing when the camera returns.
+                let parent = target.parent().ok_or("Missing tile directory")?;
+                fs::create_dir_all(parent)?;
+                let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
+                tmp.write_all(&data)?;
+                tmp.persist(target)?;
+            }
+            Ok(name)
         }
-        Ok(name.to_string_lossy().into_owned())
     }
 }
 
@@ -313,8 +391,9 @@ struct RoadSpawn {
     heading: f32,
 }
 #[derive(Default, Deserialize)]
-#[serde(default)]
+#[serde(default, rename_all = "camelCase")]
 pub struct Streaming {
+    pub initial_ground: bool,
     pub near: Option<f32>,
     pub far: Option<f32>,
     pub height: Option<f32>,
@@ -323,22 +402,89 @@ pub struct Streaming {
 
 #[derive(Deserialize)]
 struct District {
+    model: Option<String>,
+    hashes: Option<BTreeMap<String, String>>,
+    #[serde(default, deserialize_with = "declared_layers")]
+    layers: Option<Vec<String>>,
+    #[serde(default, deserialize_with = "declared_layers")]
+    actors: Option<Vec<String>>,
     tiles: Vec<Tile>,
+    contacts: Option<String>,
+    shore: Option<String>,
+    activity: Option<String>,
+    #[serde(default, rename = "waterTriangles")]
+    water_triangles: Vec<[[f64; 2]; 3]>,
+    #[serde(default)]
+    shelters: Vec<[f32; 8]>,
     #[serde(default)]
     streaming: Streaming,
     #[serde(default)]
     spawns: Vec<RoadSpawn>,
 }
 
-fn read_district(dir: &Path, source: &Path, item: &mut Item) -> Result<()> {
+// Only an absent list denotes a legacy publication. A null list is invalid.
+fn declared_layers<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<Option<Vec<String>>, D::Error> {
+    Vec::<String>::deserialize(d).map(Some)
+}
+
+fn district_index(source: &Path, item: &Item) -> Result<Option<District>> {
+    let digest = item.preview.terrain_id.as_deref();
     let Some(index) = &item.preview.tiles else {
-        return Ok(());
+        if digest.is_some() {
+            return Err("Missing tile index for terrainId".into());
+        }
+        return Ok(None);
     };
     let path = source.join(index);
-    if !path.is_file() && item.preview.sim_folder.is_some() {
-        return Ok(());
+    if digest.is_none() && !path.is_file() && item.preview.sim_folder.is_some() {
+        return Ok(None);
     }
-    let district: District = serde_json::from_slice(&fs::read(path)?)?;
+    recipe::read_index(&path, digest).map(Some)
+}
+
+impl District {
+    fn mesh_digest(&self, file: &str) -> Result<&str> {
+        let digest = self
+            .hashes
+            .as_ref()
+            .and_then(|table| table.get(file))
+            .ok_or_else(|| format!("Missing terrain digest for {file}"))?;
+        if digest.len() != 64
+            || !digest
+                .bytes()
+                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+        {
+            return Err(format!("Invalid terrain digest for {file}").into());
+        }
+        Ok(digest)
+    }
+}
+
+fn register_layers(source: &Path, item: &mut Item, index: Option<&District>) -> Result<()> {
+    let Some(map) = index.filter(|map| map.layers.is_some()) else {
+        for file in item.preview.layers.clone() {
+            register_scene(source.join(file), item)?;
+        }
+        return Ok(());
+    };
+    if map.layers.as_ref() != Some(&item.preview.layers) {
+        return Err("Terrain layers do not match preview.layers".into());
+    }
+    for file in &item.preview.layers {
+        if Path::new(file).file_name().and_then(|s| s.to_str()) != Some(file.as_str()) {
+            return Err(format!("Invalid district resource {file}").into());
+        }
+        let digest = map.mesh_digest(file)?;
+        let key = format!("{}/layer-{}.glb", item.id, item.files.len());
+        item.sources.add_layer(&key, source.join(file), digest);
+        item.files.push(key);
+    }
+    Ok(())
+}
+
+fn bind_district(dir: &Path, source: &Path, item: &mut Item, district: District) -> Result<()> {
     if let Some(defaults) = item.district_spawns.take() {
         item.spawn_points = district
             .spawns
@@ -367,16 +513,66 @@ fn read_district(dir: &Path, source: &Path, item: &mut Item) -> Result<()> {
             path.extension().and_then(|s| s.to_str()),
             Some("jpg" | "png" | "jpeg")
         ) {
-            fs::copy(&path, dir.join(path.file_name().unwrap()))?;
+            let filename = path.file_name().unwrap().to_string_lossy();
+            item.sources.add(format!("{}/{filename}", item.id), path)?;
         }
     }
     item.tiles = district.tiles;
+    item.shore = rumoca_lab::scenery::shore::Shore::build(
+        district.water_triangles.as_flattened().as_flattened(),
+    )?;
+    item.shelters = district.shelters;
     item.streaming = district.streaming;
+    let hashes = district.hashes.map(Arc::new);
     for tile in &mut item.tiles {
+        tile.hashes = hashes.clone();
         tile.source = source.to_owned();
         tile.target = dir.to_owned();
     }
     Ok(())
+}
+
+fn register_activity(
+    root: &Path,
+    source: &Path,
+    item: &mut Item,
+    index: Option<&District>,
+    routes: Option<Vec<u8>>,
+) -> Result<()> {
+    let pinned = index.filter(|map| map.actors.is_some());
+    let routes = match (routes, &item.preview.activity) {
+        (Some(verified), _) => verified,
+        (None, _) if pinned.is_some() => return Err("Missing indexed activity for actors".into()),
+        (None, Some(file)) => fs::read(source.join(file))?,
+        (None, None) => return Ok(()),
+    };
+    item.activity = Some(super::view::activity::Activity::read(
+        root,
+        source,
+        &routes,
+        pinned.and_then(|map| map.actors.as_deref()),
+        |dir, file| {
+            let key = format!("{}/{file}", item.id);
+            let path = dir.join(file);
+            let Some(map) = pinned else {
+                return Ok(item.sources.add(key, path)?);
+            };
+            item.sources.add_layer(&key, path, map.mesh_digest(file)?);
+            Ok(key)
+        },
+    )?);
+    Ok(())
+}
+
+fn read_survey(root: &Path, dir: &Path, source: &Path, item: &mut Item) -> Result<()> {
+    let index = district_index(source, item)?;
+    register_layers(source, item, index.as_ref())?;
+    let Some(mut district) = index else {
+        return register_activity(root, source, item, None, None);
+    };
+    let routes = recipe::connect(source, &mut district)?;
+    register_activity(root, source, item, Some(&district), routes)?;
+    bind_district(dir, source, item, district)
 }
 
 fn qualify_models(item: &mut Item, package: &str, path: &Path) -> Result<()> {
@@ -403,6 +599,7 @@ fn qualify_models(item: &mut Item, package: &str, path: &Path) -> Result<()> {
         .values_mut()
         .chain(&mut item.adapters)
         .chain(&mut item.session_model)
+        .chain(item.session_adapters.values_mut())
     {
         let source = path.join(format!("{class}.mo"));
         if !source.is_file() {
@@ -413,10 +610,14 @@ fn qualify_models(item: &mut Item, package: &str, path: &Path) -> Result<()> {
     Ok(())
 }
 
-fn read_item(host: &Host, path: &Path, dir: &Path, package: &str) -> Result<Item> {
-    let root = &host.root;
+fn metadata(path: &Path) -> Result<Item> {
     let mut item: Item = serde_json::from_slice(&fs::read(path.join("model.json"))?)?;
     item.id = path.file_name().unwrap().to_string_lossy().into_owned();
+    Ok(item)
+}
+
+fn read_item(host: &Host, path: &Path, dir: &Path, package: &str, mut item: Item) -> Result<Item> {
+    let root = &host.root;
     if item.id == "AgibotA3Ultra"
         && let Some(root) = &host.agibot
     {
@@ -434,7 +635,7 @@ fn read_item(host: &Host, path: &Path, dir: &Path, package: &str) -> Result<Item
         let panel = super::controls::read(&item.id)?;
         let library = path.parent().ok_or("Missing pack directory")?;
         for &set in panel.instances {
-            super::instances::stage(library, dir, set)?;
+            super::instances::register(library, &mut item.sources, set)?;
         }
         item.panel = Some(panel);
     }
@@ -456,19 +657,25 @@ fn read_item(host: &Host, path: &Path, dir: &Path, package: &str) -> Result<Item
         .unwrap_or_else(|| path.join("Resources/Visualization"));
     if let Some(layer) = rumoca_lab::chart::layer(&item.model) {
         for image in layer.images() {
-            let bytes = match crate::assets::scene_bytes(&visuals.join(image.file)) {
-                Ok(bytes) => bytes,
+            let key = format!("{}/{}", item.id, image.file);
+            match item.sources.add(key, visuals.join(image.file)) {
+                Ok(file) => item.charts.push((image, file)),
                 Err(err) if err.kind() == std::io::ErrorKind::NotFound => continue,
                 Err(err) => return Err(err.into()),
-            };
-            let file = format!("{}-{}", item.id, image.file);
-            fs::write(dir.join(&file), bytes)?;
-            item.charts.push((image, file));
+            }
         }
     }
     let manifest = visuals.join("manifest.json");
     if manifest.is_file() {
-        item.surfaces = serde_json::from_slice(&fs::read(manifest)?)?;
+        #[derive(Deserialize)]
+        struct Manifest {
+            tiles: Option<String>,
+            #[serde(flatten)]
+            surfaces: crate::terrain::Surfaces,
+        }
+        let data: Manifest = serde_json::from_slice(&fs::read(manifest)?)?;
+        item.surfaces = data.surfaces;
+        item.preview.tiles = item.preview.tiles.or(data.tiles);
     }
     let scene = item
         .preview
@@ -481,18 +688,11 @@ fn read_item(host: &Host, path: &Path, dir: &Path, package: &str) -> Result<Item
         if Path::new(&asset).file_name().and_then(|p| p.to_str()) != Some(asset.as_str()) {
             return Err("Invalid equipment asset".into());
         }
-        let name = format!("{}-equipment.glb", item.id);
-        fs::write(
-            dir.join(&name),
-            crate::assets::native_glb(&crate::assets::scene_bytes(&visuals.join(&asset))?)?,
-        )?;
-        item.match_asset = Some(name);
+        let key = format!("{}/equipment.glb", item.id);
+        item.match_asset = Some(item.sources.add(key, visuals.join(asset))?);
     }
-    stage(dir, &visuals.join(scene), &mut item)?;
-    for file in item.preview.layers.clone() {
-        stage(dir, &visuals.join(file), &mut item)?;
-    }
-    read_district(dir, &visuals, &mut item)?;
+    register_scene(visuals.join(scene), &mut item)?;
+    read_survey(root, dir, &visuals, &mut item)?;
     if item.spawn_points.is_empty() {
         item.spawn_points.push(Point {
             id: "origin".into(),
@@ -504,7 +704,8 @@ fn read_item(host: &Host, path: &Path, dir: &Path, package: &str) -> Result<Item
 }
 
 fn read_items(host: &Host, kind: &str, dir: &Path) -> Result<Vec<Item>> {
-    let mut entries = Vec::new();
+    let mut candidates = Vec::new();
+    let mut publication = publication::Publication::default();
     for pack in ["RumPakStd", "RumPakCities"] {
         let library = host.root.join("modelica/packs").join(pack).join(kind);
         if !library.is_dir() {
@@ -512,13 +713,28 @@ fn read_items(host: &Host, kind: &str, dir: &Path) -> Result<Vec<Item>> {
         }
         for entry in fs::read_dir(library)? {
             let path = entry?.path();
-            if path.join("model.json").is_file() && path.join("package.mo").is_file() {
-                let item = read_item(host, &path, dir, &format!("{pack}.{kind}"))
-                    .map_err(|e| format!("{}: {e}", path.display()))?;
-                if super::menu::discoverable(kind, &item.tags, item.library_only) {
-                    entries.push(item);
-                }
+            if !path.join("model.json").is_file() || !path.join("package.mo").is_file() {
+                continue;
             }
+            let mut item = metadata(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+            if !super::menu::discoverable(kind, &item.tags, item.library_only) {
+                continue;
+            }
+            let provider = kind == "Worlds" && item.tags.iter().any(|tag| tag == "Geographic");
+            if provider {
+                publication.install(std::mem::take(&mut item.replaces));
+            }
+            candidates.push((path, format!("{pack}.{kind}"), item, provider));
+        }
+    }
+    let mut entries = Vec::new();
+    for (path, package, item, provider) in candidates {
+        let entry = item.entry.as_deref().unwrap_or("World");
+        let survey = item.preview.terrain_id.is_some();
+        if provider || publication.includes(&package, &item.id, entry, survey) {
+            let item = read_item(host, &path, dir, &package, item)
+                .map_err(|e| format!("{}: {e}", path.display()))?;
+            entries.push(item);
         }
     }
     entries.sort_by_key(|i| (i.id != "Empty", i.name.to_lowercase()));
@@ -526,12 +742,7 @@ fn read_items(host: &Host, kind: &str, dir: &Path) -> Result<Vec<Item>> {
 }
 
 impl Catalog {
-    pub fn override_city(
-        &mut self,
-        dir: &Path,
-        visuals: &Path,
-        rig: super::rig::Setup,
-    ) -> Result<()> {
+    pub fn override_city(&mut self, visuals: &Path, rig: super::rig::Setup) -> Result<()> {
         #[derive(Deserialize)]
         struct WorldManifest {
             scene: String,
@@ -548,7 +759,7 @@ impl Catalog {
         if !source.is_file() {
             return Err(format!("Missing {}", source.display()).into());
         }
-        stage(dir, &source, world)?;
+        register_scene(source, world)?;
         let entity = super::index(&self.entities, "AgibotA3Ultra")?;
         self.entities[entity].rig = Some(rig);
         Ok(())
@@ -556,6 +767,7 @@ impl Catalog {
 
     pub fn load(host: &Host, dir: &Path) -> Result<Self> {
         let mut worlds = read_items(host, "Worlds", dir)?;
+        super::weather::bind_sites(&mut worlds, host.assets.as_deref())?;
         let mut entities = read_items(host, "Entities", dir)?;
         super::binding::load(&host.root, &mut worlds, &entities)?;
         entities.insert(
@@ -572,6 +784,83 @@ impl Catalog {
             entities,
         })
     }
+}
+
+#[test]
+fn geographic_publication_skips_uninstalled_assets_of_retired_maps() -> Result<()> {
+    use super::options::Options;
+    use clap::Parser;
+    let temp = tempfile::tempdir()?;
+    let mut host = Options::try_parse_from(["rumoca-lab-bevy"])?.host;
+    host.root = temp.path().to_owned();
+    let packs = host.root.join("modelica/packs");
+    let add = |name: &str, metadata: &str| -> Result<()> {
+        let dir = packs.join(name);
+        fs::create_dir_all(&dir)?;
+        fs::write(dir.join("package.mo"), "")?;
+        fs::write(dir.join("World.mo"), "")?;
+        fs::write(dir.join("model.json"), metadata)?;
+        Ok(())
+    };
+    add(
+        "RumPakStd/Worlds/Park",
+        r#"{"preview":{"tiles":"gone.json"}}"#,
+    )?;
+    add("RumPakStd/Worlds/Farm", "{}")?;
+    add(
+        "RumPakCities/Worlds/Stream",
+        r#"{"tags":["Geographic"],"replaces":["Worlds.Park.World"]}"#,
+    )?;
+    let items = read_items(&host, "Worlds", temp.path())?;
+    assert_eq!(
+        items.iter().map(|i| i.id.as_str()).collect::<Vec<_>>(),
+        ["Farm", "Stream"]
+    );
+    Ok(())
+}
+
+#[test]
+fn purdue_manifest_binds_banks_buildings_and_compressed_regional_meshes() -> Result<()> {
+    use super::options::Options;
+    use clap::Parser;
+    let host = Options::try_parse_from(["rumoca-lab-bevy"])?.host;
+    let source = host
+        .root
+        .join("modelica/packs/RumPakStd/Worlds/PurdueAirport");
+    let temp = tempfile::tempdir()?;
+    let world = read_item(
+        &host,
+        &source,
+        temp.path(),
+        "RumPakStd.Worlds",
+        metadata(&source)?,
+    )?;
+    assert!(world.tiles.iter().any(|tile| !tile.obstacles.is_empty()));
+    let keys = [1, 2, 3, 4].map(|i| format!("overWater[{i}]"));
+    let mut fields = rumoca_lab::Panel::default().outputs(true, 0).query(None)?;
+    assert!(world.shore.bind(&keys, &mut fields)?.connected());
+    let output = world.tiles[0].stage(&world.id, 0, TileLayer::Far)()?;
+    assert!(fs::read(temp.path().join(output))?.starts_with(b"glTF"));
+    Ok(())
+}
+
+#[test]
+fn district_binds_mapped_water_even_without_any_solid_tiles() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut item = Item::default();
+    item.preview.tiles = Some("district.json".into());
+    fs::write(
+        dir.path().join("district.json"),
+        r#"{"tiles":[],"waterTriangles":[[[0,0],[50,0],[0,100]]]}"#,
+    )
+    .unwrap();
+    read_survey(dir.path(), dir.path(), dir.path(), &mut item).unwrap();
+    let keys = [1, 2, 3, 4].map(|i| format!("overWater[{i}]"));
+    let mut fields = rumoca_lab::Panel::default()
+        .outputs(true, 0)
+        .query(None)
+        .unwrap();
+    assert!(item.shore.bind(&keys, &mut fields).unwrap().connected());
 }
 
 #[test]

@@ -20,6 +20,70 @@ package Inspection "Physics overlay geometry in logical screen pixels"
     cells=max(0,strips-1)*max(0,knots-1);
   end InspectionPath;
 
+  model InspectionSphere "Three great circles of a contact sphere through its current witness"
+    input Real cx,cy,cz,wx,wy,wz,gap,station;
+    output Real x1,y1,z1,x2,y2,z2,x3,y3,z3,count,touching;
+  protected
+    Real radius,angle,a,b;
+  equation
+    count=24;
+    radius=sqrt((wx-cx)^2+(wy-cy)^2+(wz-cz)^2);
+    angle=2*atan2(0,-1)*station/count;
+    a=radius*cos(angle);
+    b=radius*sin(angle);
+    x1=cx+a;
+    y1=cy+b;
+    z1=cz;
+    x2=cx;
+    y2=cy+a;
+    z2=cz+b;
+    x3=cx+b;
+    y3=cy;
+    z3=cz+a;
+    touching=noEvent(if gap<=0 then 1 else 0);
+  end InspectionSphere;
+
+  model InspectionBox "Edges of a placed collision solid in ENU, grouped by local axis"
+    input Real east,north,up,hx,hy,hz,yaw,edge;
+    output Real ax,ay,az,bx,by,bz,count;
+  protected
+    Real face,s,t,x,y,z,dx,dy,dz;
+  equation
+    count=12;
+    face=edge-4*noEvent(floor(edge/4));
+    s=2*(face-2*noEvent(floor(face/2)))-1;
+    t=noEvent(if face<2 then -1 else 1);
+    x=noEvent(if edge<4 then 0 else hx*s);
+    y=noEvent(if edge<4 then hy*s elseif edge<8 then 0 else hy*t);
+    z=noEvent(if edge<8 then hz*t else 0);
+    dx=noEvent(if edge<4 then hx else 0);
+    dy=noEvent(if edge>=4 and edge<8 then hy else 0);
+    dz=noEvent(if edge>=8 then hz else 0);
+    ax=east+cos(yaw)*(x-dx)-sin(yaw)*(y-dy);
+    ay=north+sin(yaw)*(x-dx)+cos(yaw)*(y-dy);
+    az=up+z-dz;
+    bx=east+cos(yaw)*(x+dx)-sin(yaw)*(y+dy);
+    by=north+sin(yaw)*(x+dx)+cos(yaw)*(y+dy);
+    bz=up+z+dz;
+  end InspectionBox;
+
+  model InspectionRegion "Nearest loaded solids around the vehicle for the world overlay"
+    input Real east,north,up,hx,hy,hz,yaw;
+    input Real eyeEast,eyeNorth,eyeUp;
+    output Real squaredDistance,visible,limit;
+  protected
+    Real x,y,dx,dy,dz;
+  equation
+    x=eyeEast-east;
+    y=eyeNorth-north;
+    dx=max(0,abs(cos(yaw)*x+sin(yaw)*y)-hx);
+    dy=max(0,abs(cos(yaw)*y-sin(yaw)*x)-hy);
+    dz=max(0,abs(eyeUp-up)-hz);
+    squaredDistance=dx*dx+dy*dy+dz*dz;
+    visible=noEvent(if squaredDistance<=60^2 then 1 else 0);
+    limit=256;
+  end InspectionRegion;
+
   model InspectionStrip "A vector has one selectable root. Grid interiors mark sail battens."
     input Real row,rows,knots,grid,vectors,water;
     output Real first,last,stations,arrow,stripe,stroke,edge;

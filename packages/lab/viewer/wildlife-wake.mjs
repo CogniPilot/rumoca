@@ -1,3 +1,4 @@
+import {swimmerKinds as wakeKinds} from './swimmer-bindings.mjs';
 // Modified by Rumoca for shared swimmer sampling and hull loads.
 import {loadInstance} from './fmi3/instance.mjs';
 
@@ -8,7 +9,6 @@ import {
 
 export const greatWhiteLength=swimmerLayout.sharkLength;
 const n=swimmerLayout.size,count=n*n;
-const wakeKinds=['whale','shark'];
 function probe({region,field},x,y){
   if(!field||!region.z)return 0;
   const {column,row,dx,dy,gain}=swimmerCell(x,y,region.x,region.y,region.z,n);
@@ -32,7 +32,7 @@ export function wildlifeWater(T,uniforms,load=loadInstance,halfFloat=false){
   uniforms.swimmerFin={value:fin};
   uniforms.swimmerBlend={value:mix};
   const patches=swimmerLayout.cell.map((cell,i)=>{
-    const key=i?'sharkPatch':'whalePatch';
+    const key=wakeKinds[i]+'Patch';
     const frames=[0,1].map(slot=>({region:new T.Vector4(0,0,0,2*i+slot),field:null}));
     const patch={cell,previous:frames[0],current:frames[1],key};
     uniforms[key]={value:patch.current.region};
@@ -106,7 +106,8 @@ export function wildlifeWater(T,uniforms,load=loadInstance,halfFloat=false){
   }
   const heightReaders=patches.map((_,i)=>(x,y)=>patchElevation(i,x,y));
   function inspection(kind,id){
-    const i=kind==='whale'?0:1,p=patches[i];
+    const i=wakeKinds.indexOf(kind),p=patches[i];
+    if(!p)return null;
     if(p.id!==id)return null;
     const a=mix.getComponent(i),current=p.current.inspection,previous=p.previous.inspection;
     if(current?.id!==id)return a<1&&previous?.id===id?previous:null;

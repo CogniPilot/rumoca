@@ -4,7 +4,7 @@ import {startup,readyStep,PlayerSample,PilotSample} from './gui-launcher.mjs';
 import {beginWorkerJob} from './worker-profile.mjs';
 let player, checking, nextDetail = 0, controller, remainder = 0, mounts = 0;
 
-async function start({entry,version,solids,pilot,pilotPeriod,law,weights=[],carried=0,compiled,optimize}) {
+async function start({entry,version,solids,shore,pilot,pilotPeriod,law,weights=[],carried=0,compiled,optimize}) {
   const report=(steps,phase=startup.phases[steps])=>postMessage({phase,steps});
   const createPlayer=await openSession(entry,version,compiled,report,optimize,hardware=>postMessage({hardware}));
   player = createPlayer();
@@ -13,6 +13,7 @@ async function start({entry,version,solids,pilot,pilotPeriod,law,weights=[],carr
   mounts=carried;
   if(mounts)player.observe_carried(mounts);
   if (solids) player.mount_scenery(solids);
+  if (shore) player.mount_water(shore);
   if (pilot) {
     player.fly_circuit(entry.world,pilot.runway);
     controller={period:pilotPeriod,law,weights:new Float64Array(weights)};
@@ -39,6 +40,7 @@ function sendFrame(dt,info,packet,suppliedMs = -1) {
   job?.phase('Modelica step','solve');
   const swept = player.swept_links();
   const detail = refresh ? player.instrument_detail() : undefined;
+  const motors = refresh ? player.motor_detail() : undefined;
   if (detail != null) nextDetail = nextDetailMs;
   const instruments = player.instruments();
   const carried=mounts?player.carried():undefined;
@@ -47,10 +49,12 @@ function sendFrame(dt,info,packet,suppliedMs = -1) {
   const water = player.water_surface();
   const instances = player.instances();
   const points = player.path_points?.() ?? new Float32Array();
-  const frame={poses,info,instances,points,instruments,carried,water,levels,gauges,terminal:player.awaiting_respawn?.(),solveMs,budgetMs,solids:player.active_solids(),
-    time:player.time(),presentationTime:player.presentation_time?.(),status:player.status(),pilotPhase:player.phase(),swept,detail};
+  const solids = player.active_solids();
+  const boxes = solids ? player.active_boxes?.() : undefined;
+  const frame={poses,info,instances,points,instruments,carried,water,levels,gauges,terminal:player.awaiting_respawn?.(),solveMs,budgetMs,solids,boxes,
+    time:player.time(),presentationTime:player.presentation_time?.(),status:player.status(),pilotPhase:player.phase(),swept,detail,motors};
   if(packet)packet.push(frame);
-  else postMessage(frame,[poses.buffer,instruments.buffer,water.buffer,instances.buffer,points.buffer]);
+  else postMessage(frame,[poses.buffer,instruments.buffer,water.buffer,instances.buffer,points.buffer,...(boxes ? [boxes.buffer] : [])]);
   job?.phase('Frame transfer','io');
   job?.finish();
   player.observe(dt,(performance.now() - start) / 1000);
@@ -98,6 +102,10 @@ self.onmessage = async ({data}) => {
     }
     else if (data.environment) player.set_environment(...data.environment);
     else if (data.place) player.place_point(...data.place);
+    else if (data.terrain) {
+      player.terrain_sample(data.terrain);
+      if(data.boxes)player.stream_scenery(data.boxes);
+    }
     else if (data.axes) player.axes(data.axes);
     else if (data.code) player.key(data.code,data.down);
     else if (data.levelId) player.set_level(data.levelId,data.value);

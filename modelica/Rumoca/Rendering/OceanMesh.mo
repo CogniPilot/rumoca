@@ -178,12 +178,30 @@ package OceanMesh "Water surface, weather and exposure at an ocean observation"
     dy=if noEvent(halfFloat>.5) then n else min(255,max(0,noEvent(floor(128.5+127*n))));
   end SwimmerTexel;
 
+  model SwimmerSample "Read an interpolated wake sample from floating point or normalized channels"
+    input Real r,g,b,a,halfFloat,gain;
+    output Real height,foam,dx,dy;
+  equation
+    height=gain*noEvent(if halfFloat>.5 then r else (255*r-128)/254);
+    foam=gain*g;
+    dx=gain*noEvent(if halfFloat>.5 then b else (255*b-128)/127);
+    dy=gain*noEvent(if halfFloat>.5 then a else (255*a-128)/127);
+  end SwimmerSample;
+
   model SwimmerBlend "Sample markers and water on the same simulation clock"
     input Real previous,current,blend;
     output Real value;
   equation
     value=(1-blend)*previous+blend*current;
   end SwimmerBlend;
+
+  model WindSample "Decode the short gust and low-pass wind at one packed grid tap"
+    input Real air0,air1,wave0,wave1,blend,windRange;
+    output Real current,wave;
+  equation
+    current=windRange*((1-blend)*air0+blend*air1);
+    wave=windRange*((1-blend)*wave0+blend*wave1);
+  end WindSample;
 
   model FinTrace "Align consecutive displacement fields near a moving fin"
     input Real east,north,finX,finY,deltaX,deltaY,blend;
@@ -211,6 +229,26 @@ package OceanMesh "Water surface, weather and exposure at an ocean observation"
     gain=edge.fraction;
   end BowMargin;
 
+  model BowFoamTap "Bilinear atlas position and edge weight of the fine hull patch"
+    input Real x,y,xMin,yMin,xMax,yMax,spacing;
+    output Real column,row,gain;
+  protected
+    BowMargin edge(x=x,y=y,xMin=xMin,yMin=yMin,xMax=xMax,yMax=yMax);
+  equation
+    column=(x-xMin)/spacing;
+    row=(y-yMin)/spacing;
+    gain=edge.gain;
+  end BowFoamTap;
+
+  model BowCoverage "Blend consecutive entrainment samples at the patch edge"
+    input Real previous,current,blend,gain;
+    output Real coverage;
+  protected
+    SwimmerBlend sampleValue(previous=previous,current=current,blend=blend);
+  equation
+    coverage=gain*sampleValue.value;
+  end BowCoverage;
+
   model Slope "Central difference of measured and analytic wave components"
     input Real eastDiff,northDiff,stepSize,amplitude,phase,kx,ky;
     output Real dx,dy;
@@ -221,6 +259,18 @@ package OceanMesh "Water surface, weather and exposure at an ocean observation"
     dx=(.5*eastDiff+slope*sin(stepSize*kx))/stepSize;
     dy=(.5*northDiff+slope*sin(stepSize*ky))/stepSize;
   end Slope;
+
+  model SurfaceGradient "Combine the incident grid and local bow differences at their own spacings"
+    input Real east,west,north,south,spacing,amplitude,phase,kx,ky;
+    input Real bowEast,bowWest,bowNorth,bowSouth,bowSpacing;
+    output Real dx,dy;
+  protected
+    Slope sea(eastDiff=east-west,northDiff=north-south,stepSize=spacing,
+      amplitude=amplitude,phase=phase,kx=kx,ky=ky);
+  equation
+    dx=sea.dx+(bowEast-bowWest)/(2*max(1e-6,bowSpacing));
+    dy=sea.dy+(bowNorth-bowSouth)/(2*max(1e-6,bowSpacing));
+  end SurfaceGradient;
 
   model WindMode "Elevation contribution from one short-wave Fourier coefficient"
     input Real along,across,kx,ky,amplitude,phase;

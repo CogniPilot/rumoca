@@ -3,7 +3,10 @@ mod inputs;
 
 use super::{
     Buttons, Panel,
-    scenery::{Scenery, placement_rows},
+    scenery::{
+        Scenery, placement_rows,
+        shore::{Shore, WaterContacts},
+    },
 };
 #[cfg(all(feature = "browser", target_arch = "wasm32"))]
 use crate::timing::{predictor, solve};
@@ -118,6 +121,8 @@ pub struct Player {
     position: Option<[f64; 3]>,
     circuit: Option<crate::traffic::Circuit>,
     scenery: Scenery,
+    ground_patch: Option<[f64; 5]>,
+    water_contacts: WaterContacts,
     environment: crate::environment::Environment,
     sea: crate::water::Sampler,
     component_loss: [f64; 7],
@@ -286,6 +291,8 @@ impl Player {
             position: None,
             circuit: None,
             scenery: Scenery::default(),
+            ground_patch: None,
+            water_contacts: WaterContacts::default(),
             environment,
             sea,
             component_loss: [0.; 7],
@@ -386,6 +393,32 @@ impl Player {
         }
         Ok(())
     }
+    pub fn terrain_sample(&mut self, values: &[f64]) -> Result<(), String> {
+        if !values.iter().all(|x| x.is_finite()) {
+            return Err("Nonfinite ground sample".into());
+        }
+        let patch = values.try_into().map_err(|_| "Expected a ground plane")?;
+        if self.ground_patch.is_none()
+            && !self
+                .session
+                .input_names()
+                .iter()
+                .any(|s| s == "groundPatch[1]")
+        {
+            return Err("This session has no streamed terrain provider".into());
+        }
+        self.ground_patch = Some(patch);
+        Ok(())
+    }
+
+    pub fn stream_scenery(&mut self, values: &[f64]) -> Result<(), String> {
+        let (rows, extra) = values.as_chunks::<7>();
+        if !extra.is_empty() || self.ground_patch.is_none() {
+            return Err("Expected complete obstacle rows and a streamed ground sample".into());
+        }
+        self.scenery.replace_rows(rows)
+    }
+
     pub fn mount_scenery(&mut self, values: &[f64]) -> Result<(), String> {
         if self.position.is_some() {
             return Err("Mount static scenery before the first frame".into());
@@ -395,7 +428,22 @@ impl Player {
             return Err("Incomplete static solid".into());
         }
         let capacity = placement_rows(self.session.input_names().iter().map(String::as_str));
-        self.scenery = Scenery::build(capacity, solids.iter().copied())?;
+        let radius = if capacity > 0 {
+            self.session
+                .selected_values(&["sceneryRadius".into()])
+                .map_err(|e| e.to_string())?[0]
+        } else {
+            None
+        };
+        self.scenery = Scenery::build(capacity, solids.iter().copied())?.with_radius(radius)?;
+        Ok(())
+    }
+    pub fn mount_water(&mut self, values: &[f64]) -> Result<(), String> {
+        if self.position.is_some() || self.water_contacts.connected() {
+            return Err("Mount mapped water once before the first frame".into());
+        }
+        self.water_contacts =
+            Shore::build(values)?.bind(self.session.input_names(), &mut self.outputs)?;
         Ok(())
     }
     pub fn water_surface(&mut self) -> Result<Vec<f32>, String> {
@@ -410,6 +458,9 @@ impl Player {
     }
     pub fn active_solids(&self) -> usize {
         self.scenery.active_count()
+    }
+    pub fn active_boxes(&self) -> Vec<f64> {
+        self.scenery.active().as_flattened().to_vec()
     }
     pub fn outputs(&self) -> Vec<String> {
         self.outputs.names.clone()
@@ -468,6 +519,9 @@ impl Player {
         self.motion.slots()
     }
     pub fn instrument_detail(&self) -> String {
+        self.panel.instrument_detail()
+    }
+    pub fn motor_detail(&self) -> String {
         self.motion.detail()
     }
     pub fn status(&self) -> String {
@@ -527,7 +581,7 @@ impl Player {
         if !(0.0..=super::pacing::MAX_INTERVAL).contains(&dt) {
             return Err("Invalid interactive frame interval".into());
         }
-        self.keys.pad.sample(dt);
+        self.keys.pad.sample_for(&self.panel, dt);
         let reset = self.panel.update(&self.keys, dt);
         self.keys.advance();
         if !reset && let Some(pose) = &self.terminal_pose {
@@ -546,6 +600,7 @@ impl Player {
             }
             self.panel.reset();
             self.scenery.reset();
+            self.water_contacts.reset();
             self.sea.reset();
             self.component_loss = [0.; 7];
             self.damage_dirty = false;
@@ -562,7 +617,13 @@ impl Player {
             if let Some(pilot) = &mut self.circuit {
                 pilot.step(dt, point, &self.panel, &self.instruments, &mut inputs)?;
             }
+            if let Some(patch) = self.ground_patch {
+                for (i, x) in patch.into_iter().enumerate() {
+                    inputs.push((format!("groundPatch[{}]", i + 1), x));
+                }
+            }
             self.scenery.update(point, &mut inputs)?;
+            self.water_contacts.append(&mut inputs);
             if self.damage_dirty {
                 for (i, value) in self.component_loss.iter().enumerate() {
                     inputs.push((format!("hitDamage[{}]", i + 1), *value));
@@ -582,6 +643,7 @@ impl Player {
             result.map_err(|e| e.to_string())?;
         }
         let mut rows = self.values()?;
+        self.water_contacts.observe(&mut rows)?;
         if !self.carried.is_empty() {
             let base = rows.len() - self.carried.len();
             self.carried.copy_from_slice(&rows[base..]);
@@ -604,6 +666,55 @@ impl Player {
         }
         Ok(rows)
     }
+}
+
+#[test]
+fn rdd2_ocean_keys_and_mode_two_sticks_reach_the_same_session_inputs() {
+    let mut panel = Panel::for_entity("Rdd2").unwrap();
+    let mut keys = Keyboard::default();
+    let sample = |panel: &mut Panel, keys: &mut Keyboard| {
+        keys.pad.sample_for(panel, 0.04);
+        panel.update(keys, 0.04);
+        keys.advance();
+        let values: BTreeMap<_, _> = panel.inputs().into_iter().collect();
+        ["arm", "flightMode", "forward", "right", "climb", "yaw"].map(|id| values[id])
+    };
+    let press = |keys: &mut Keyboard, key: &str| {
+        keys.event(key.into(), true);
+        keys.event(key.into(), false);
+    };
+    press(&mut keys, "KeyC");
+    press(&mut keys, "KeyE");
+    assert_eq!(sample(&mut panel, &mut keys), [0.; 6]);
+    keys.event("ShiftRight".into(), true);
+    press(&mut keys, "KeyC");
+    for code in ["KeyW", "KeyE", "KeyR", "KeyA"] {
+        keys.event(code.into(), true);
+    }
+    assert_eq!(sample(&mut panel, &mut keys), [1., 0., 0.5, 0.5, 0.5, 1.]);
+    assert!(panel.inputs().contains(&("cruise".into(), 1.)));
+    keys.event("ShiftRight".into(), false);
+    press(&mut keys, "KeyZ");
+    assert_eq!(sample(&mut panel, &mut keys), [1., 1., 0.5, 0.5, 0.5, 0.5]);
+    keys = Keyboard::default();
+    for code in ["ArrowDown", "ArrowLeft", "KeyS", "KeyD", "PadUp"] {
+        press(&mut keys, code);
+    }
+    assert_eq!(
+        sample(&mut panel, &mut keys),
+        [1., 2., -0.5, -0.5, -0.5, -0.5]
+    );
+    press(&mut keys, "PadUp");
+    keys.pad.set(&[1., -1., 0.5, 1.]);
+    let [armed, mode, pitch, roll, lift, yaw] = sample(&mut panel, &mut keys);
+    assert_eq!([armed, mode, pitch, lift, yaw], [1., 0., -1., 1., -1.]);
+    assert!((roll - 4. / 9.).abs() < 1e-9);
+    keys.pad.set(&[-1., 1., -1., -1.]);
+    assert_eq!(sample(&mut panel, &mut keys), [1., 0., 1., -1., -1., 1.]);
+    keys.pad.set(&[0.; 4]);
+    assert_eq!(sample(&mut panel, &mut keys), [1., 0., 0., 0., 0., 0.]);
+    press(&mut keys, "PadStart");
+    assert_eq!(sample(&mut panel, &mut keys), [0.; 6]);
 }
 
 #[test]

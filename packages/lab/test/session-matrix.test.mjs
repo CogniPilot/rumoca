@@ -49,6 +49,41 @@ test('published browser programs belong to an intact scene and the exact player'
   await assert.rejects(collect(),/Damaged session/);
 });
 
+test('named spawns and fidelities can share one prepared scene', async t => {
+  const folder = mkdtempSync(join(tmpdir(),'rumoca-spawns-'));
+  t.after(()=>rmSync(folder,{recursive:true,force:true}));
+  const put = (name,data) => writeFileSync(join(folder,name),data);
+  put('package.json','{"type":"module"}');
+  put('rumoca_lab.js','export default ()=>{}; export class Player { static precompile(bytes) {return bytes;} }');
+  put('rumoca_lab_bg.wasm','runtime');
+  const sha256 = createHash('sha256').update('image').digest('hex');
+  put(sha256+'.rumsim','image');
+  const world = {model:'Pack.Worlds.City.World'}, entity = {key:'Drone',visualization:{links:['Rotor']}};
+  const scene = 'model PlacementScene\n  extends Pack.Worlds.City.Flight;\nend PlacementScene;\n';
+  const point = id => ({id,positionENU:[0,0,0],heading:0});
+  const placement = (spawn,fidelity) => JSON.stringify({schema:1,scene,sha256,
+    world:world.model,entity:entity.key,spawn,fidelity,positionEnu:[0,0,0],heading:0,preset:false,
+    links:entity.visualization.links});
+  // Filenames shared with the native publisher's fixture.
+  const door = 'c6cf7a6430d74b33ea34272b92f57b9fc1df0ffc1f6cb3c221801ad0fbff86e1.json';
+  put(door,placement('door'));
+  put('58165eaf42cbae3479e0dbb77f7bdf3168546c54d275cd4d07a6c1a4d3f67144.json',placement('stairs'));
+  put('dc24c528e3daa4d173f7a25f35f3f67efb2ca891a4f4d5466a986b21937b1946.json',
+    placement('stairs',{id:'medium',label:'Medium'}));
+  const files = new Map();
+  const collect = () => addSessions((name,file)=>files.set(name,file),folder,folder);
+  await prepareBrowser(folder,folder,'Drone/stairs/medium$');
+  await collect();
+  const index = JSON.parse(files.get('sessions/index.json').text());
+  assert.equal(index.placements.length,3);
+  assert(index.placements.every(entry => entry.browser?.sha256 === index.placements[0].browser.sha256));
+  assert.equal(sessionAt(index,world,entity,point('door')).spawn,'door');
+  assert.equal(sessionAt(index,world,entity,point('stairs')).spawn,'stairs');
+  assert.equal(sessionAt(index,world,entity,point('stairs'),'medium').fidelity.id,'medium');
+  put(door,placement('other'));
+  await assert.rejects(collect(),/Invalid session manifest/);
+});
+
 test('only requested plans inspect the checked browser image and unsupported hosts use the portable player', async t => {
   const directory=mkdtempSync(join(tmpdir(),'rumoca-planning-'));
   t.after(()=>rmSync(directory,{recursive:true,force:true}));
@@ -231,6 +266,9 @@ test('session deployment excludes code specific to the original Ocean viewer', a
   ]);
   const exclusive = [...original].filter(f=>!independent.has(f) && !f.startsWith('vendor/'));
   const deployed = new Set(await sessionFiles(fileURLToPath(viewer)));
+  for (const file of ['district-data.mjs','district-runtime.mjs','district-builder.mjs']) {
+    assert(deployed.has(file), 'Missing district module ' + file);
+  }
   t.diagnostic(exclusive.length + ' scripts reachable only from the original Ocean entry');
   assert(exclusive.length<=139,'Ocean-specific viewer dependencies grew to '+exclusive.length);
   assert.deepEqual(exclusive.filter(path=>deployed.has(path)),[]);

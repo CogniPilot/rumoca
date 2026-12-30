@@ -229,7 +229,7 @@ fn panels(root: &Path, session: &mut Session, filter: Option<&str>) -> Result<Ve
         panels.push(Projection {
             model: format!("RumPakStd.Entities.{entity}.Controls"),
             template: "controls.rs",
-            output: format!("{VIEW}/generated/{}.rs", entity.to_ascii_lowercase()),
+            output: format!("{VIEW}/generated/mod.rs"),
         });
     }
     ensure!(
@@ -237,7 +237,7 @@ fn panels(root: &Path, session: &mut Session, filter: Option<&str>) -> Result<Ve
         "No Controls.mo found for {}",
         filter.unwrap_or("any entity")
     );
-    panels.sort_by(|a, b| a.output.cmp(&b.output));
+    panels.sort_by_key(|p| p.model.to_ascii_lowercase());
     Ok(panels)
 }
 
@@ -275,6 +275,8 @@ fn instrument_panels(
 
 // Native and web controls bind these models by the same declared port names.
 pub(crate) const COMMANDS: &[&str] = &[
+    "ModifierGain",
+    "StickDemand",
     "SwitchStart",
     "ControlPress",
     "ControlGate",
@@ -322,6 +324,9 @@ pub(crate) const CHART: &[&str] = &[
 ];
 
 pub(crate) const INSPECTION: &[&str] = &[
+    "InspectionBox",
+    "InspectionRegion",
+    "InspectionSphere",
     "InspectionArrow",
     "InspectionMarker",
     "InspectionHit",
@@ -388,7 +393,6 @@ fn training_controls() -> impl Iterator<Item = (&'static str, &'static str)> {
         "SwimObservation",
         "SwimScore",
         "MantaTracking",
-        "WhaleTracking",
         "FinCommand",
         "PiccardStart",
         "DroneStart",
@@ -398,7 +402,6 @@ fn training_controls() -> impl Iterator<Item = (&'static str, &'static str)> {
         "SharkStart",
         "GullStart",
         "MantaStart",
-        "WhaleStart",
     ]
     .into_iter()
     .map(|name| ("RumPakStd.Training", name))
@@ -582,6 +585,7 @@ fn flight_controls(
     ));
     load(session, &root.join("modelica/Rumoca/GUI/Instruments.mo"))?;
     let models = [
+        "ChartBearing",
         "PanelAddress",
         "PanelGesture",
         "KeyTravel",
@@ -690,15 +694,14 @@ fn render(root: &Path, session: &mut Session, panel: &Projection) -> Result<Stri
             "EffectsLevel",
             "SceneSurface",
             "AxisCommand",
-            "StickDemand",
             "ReadoutScale",
             "KeyResponse",
-            "ModifierGain",
             "ChoiceChange",
             "DrawerTransition",
             "SwitchDisplay",
             "ChoiceAccess",
             "ChoiceAdvance",
+            "TransmitterStick",
             "Relaunch",
             "WaveScope",
             "InspectionMode",
@@ -715,6 +718,9 @@ fn render(root: &Path, session: &mut Session, panel: &Projection) -> Result<Stri
             .chain(OCEAN_CONTROLS.iter().map(|&name| ("RumPakStd.GUI", name)))
             .chain([
                 ("Rumoca.Weather", "Illumination"),
+                ("Rumoca.Weather.Timeline", "WindSample"),
+                ("Rumoca.Weather.Timeline", "SurfaceStore"),
+                ("Rumoca.Weather.Timeline", "Season"),
                 ("Rumoca.Weather.Timeline", "ForecastSource"),
                 ("Rumoca.Weather.Timeline", "ForecastClock"),
                 ("Rumoca.Weather.Timeline", "ForecastFields"),
@@ -723,6 +729,8 @@ fn render(root: &Path, session: &mut Session, panel: &Projection) -> Result<Stri
                 ("Rumoca.Weather.Timeline", "HourlyForecast"),
             ])
             .chain([
+                ("Rumoca.Audio", "LandscapeCell"),
+                ("Rumoca.Audio", "LandscapeMix"),
                 ("Rumoca.Audio", "CueGate"),
                 ("Rumoca.Audio", "CueCurve"),
                 ("Rumoca.Audio", "CueTransition"),
@@ -752,7 +760,7 @@ fn render(root: &Path, session: &mut Session, panel: &Projection) -> Result<Stri
     Ok(source)
 }
 
-fn registry(root: &Path, panels: &[Projection]) -> Result<String> {
+fn registry(root: &Path, session: &mut Session, panels: &[Projection]) -> Result<String> {
     let source = fs::read_to_string(root.join("packages/lab/gui-panels.rs.jinja"))?;
     let ids: Vec<_> = panels
         .iter()
@@ -763,7 +771,12 @@ fn registry(root: &Path, panels: &[Projection]) -> Result<String> {
                 .context("Expected entity controls")
         })
         .collect::<Result<_>>()?;
-    let rendered = minijinja::Environment::new().render_str(&source, minijinja::context!(ids))?;
+    let bindings = panels
+        .iter()
+        .map(|panel| render(root, session, panel).with_context(|| panel.model.clone()))
+        .collect::<Result<Vec<_>>>()?;
+    let rendered =
+        minijinja::Environment::new().render_str(&source, minijinja::context!(ids, bindings))?;
     Ok(rendered)
 }
 
@@ -828,14 +841,14 @@ pub(crate) fn training_actions(outputs: &Outputs) -> Result<()> {
 pub(crate) fn render_panels(outputs: &Outputs, filter: Option<&str>) -> Result<()> {
     let root = outputs.root.as_path();
     let mut session = gui_session(root)?;
-    let mut targets = panels(root, &mut session, filter)?;
-    if outputs.includes(Host::View) && filter.is_none() {
-        outputs.write(
-            &format!("{VIEW}/generated/mod.rs"),
-            registry(root, &targets)?,
-        )?;
+    let panels = panels(root, &mut session, filter)?;
+    if outputs.includes(Host::View) || filter.is_some() {
+        let source = registry(root, &mut session, &panels)?;
+        if filter.is_none() {
+            outputs.write(&format!("{VIEW}/generated/mod.rs"), source)?;
+        }
     }
-    targets.extend(instrument_panels(root, &mut session, &targets)?);
+    let mut targets = instrument_panels(root, &mut session, &panels)?;
     if filter.is_none() {
         charts(root, &mut session)?;
         targets.extend(shared());

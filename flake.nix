@@ -498,6 +498,7 @@
         docsShell = mkDevShell (
           [
             pkgs.binaryen
+            pkgs.cmake
             pkgs.mdbook
             pkgs.curl
             pkgs.ffmpeg-headless
@@ -584,6 +585,7 @@
         # through named shells, and the packaged compiler remains an explicit
         # `nix build .#rumoca` operation.
         devShells.default = mkDevShell [ ];
+        devShells.terrain = mkDevShell [ pkgs.proj ];
         devShells.benchmarks = templateRuntimeShell (
           [ pkgs.git ]
           ++ pkgs.lib.optionals pkgs.stdenv.isLinux [

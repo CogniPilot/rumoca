@@ -303,6 +303,7 @@ type Objects<'w, 's> = Query<
         &'static GlobalTransform,
         &'static InheritedVisibility,
         Option<&'static RenderLayers>,
+        Option<&'static bevy::mesh::MeshTag>,
     ),
 >;
 
@@ -314,14 +315,19 @@ fn collect(
     images: &Assets<Image>,
 ) {
     cache.objects.clear();
-    for (mesh, key, pose, visible, layers) in objects {
+    for (mesh, key, pose, visible, layers, tag) in objects {
         if !visible.get() || layers.is_some_and(|l| !l.intersects(&RenderLayers::default())) {
             continue;
         }
         let Some(material) = materials.get(key.id()) else {
             continue;
         };
-        let tint = material.base_color.to_linear().to_f32_array();
+        let mut tint = material.base_color.to_linear().to_f32_array();
+        if let Some([r, g, b, 255]) = tag.map(|t| t.value.to_le_bytes()) {
+            for (channel, multiplier) in tint.iter_mut().zip([r, g, b]) {
+                *channel *= f32::from(multiplier) / 255.;
+            }
+        }
         if tint[3] < 0.02 {
             continue;
         }

@@ -43,6 +43,10 @@ pub mod radio;
 #[cfg(all(feature = "audio", not(target_arch = "wasm32")))]
 mod clip;
 #[cfg(all(feature = "audio", not(target_arch = "wasm32")))]
+mod landscape;
+#[cfg(all(feature = "audio", not(target_arch = "wasm32")))]
+pub use landscape::Ambience;
+#[cfg(all(feature = "audio", not(target_arch = "wasm32")))]
 mod mixer;
 #[cfg(all(feature = "audio", not(target_arch = "wasm32")))]
 mod output;
@@ -54,7 +58,7 @@ pub use output::{Output, Track};
 // Native binaries can open a source-only pack without writing audio back into it.
 #[cfg(any(test, all(feature = "audio", not(target_arch = "wasm32"))))]
 fn embedded_clip(path: &std::path::Path) -> Option<&'static [u8]> {
-    const WAVES: &[(&str, &[u8])] = include!(concat!(
+    const EFFECTS: &[(&str, &[u8])] = include!(concat!(
         env!("OUT_DIR"),
         "/crates/rumoca-lab/src/audio/generated.rs"
     ));
@@ -65,7 +69,7 @@ fn embedded_clip(path: &std::path::Path) -> Option<&'static [u8]> {
     ));
     #[cfg(not(feature = "audio"))]
     const RECORDINGS: &[(&str, &[u8])] = &[];
-    WAVES
+    EFFECTS
         .iter()
         .chain(RECORDINGS)
         .find_map(|(suffix, bytes)| path.ends_with(suffix).then_some(*bytes))
@@ -79,6 +83,18 @@ pub enum ClipPath<'a> {
 }
 
 impl<'a> ClipPath<'a> {
+    /// Resolve a validated URI against the active pack tree and its owning model.
+    #[cfg(any(test, all(feature = "audio", not(target_arch = "wasm32"))))]
+    pub fn resolve(self, packs: &std::path::Path, local: &std::path::Path) -> std::path::PathBuf {
+        match self {
+            Self::Entity(file) => local.join(file),
+            Self::Shared { package, file } => packs
+                .join(package)
+                .join("Resources/Audio/Effects")
+                .join(file),
+        }
+    }
+
     pub fn parse(clip: &'a str) -> Option<Self> {
         let valid = |file: &str| {
             file.split('/').all(|part| {
@@ -204,23 +220,22 @@ mod tests {
             env!("OUT_DIR"),
             "/crates/rumoca-lab/src/audio/generated/recording_paths.rs"
         ));
+        let effects: &[&str] = include!(concat!(
+            env!("OUT_DIR"),
+            "/crates/rumoca-lab/src/audio/generated/effect_paths.rs"
+        ));
         for &id in crate::generated::ENTITIES {
             let panel = crate::Panel::for_entity(id).unwrap();
             for sound in panel.audio {
-                let file = match ClipPath::parse(sound.clip).unwrap() {
-                    ClipPath::Shared { package, file } => root
-                        .join(package)
-                        .join("Resources/Audio/Effects")
-                        .join(file),
-                    ClipPath::Entity(file) => root
-                        .join("RumPakStd/Entities")
-                        .join(id)
-                        .join("Resources/Audio")
-                        .join(file),
-                };
+                let local = root
+                    .join("RumPakStd/Entities")
+                    .join(id)
+                    .join("Resources/Audio");
+                let file = ClipPath::parse(sound.clip).unwrap().resolve(&root, &local);
                 let source_only = !cfg!(feature = "audio")
                     && declared
                         .iter()
+                        .chain(effects)
                         .any(|path| file == root.join("RumPakStd").join(path));
                 assert!(
                     file.is_file() || super::embedded_clip(&file).is_some() || source_only,
@@ -256,24 +271,28 @@ mod tests {
     #[test]
     fn footfalls_are_distinct_non_silent_one_shots() {
         for (id, file) in [
-            ("Actor", "shoe-step.wav"),
-            ("UnitreeG1", "robot-step.wav"),
-            ("AgibotA3Ultra", "robot-step.wav"),
+            ("Actor", "shoe-step.opus"),
+            ("UnitreeG1", "robot-step.opus"),
+            ("AgibotA3Ultra", "robot-step.opus"),
         ] {
             let panel = crate::Panel::for_entity(id).unwrap();
             let foot = panel.audio.iter().find(|s| s.output == "steps").unwrap();
             assert_eq!(foot.mode, super::Mode::Once);
             assert!(foot.clip.ends_with(file));
-            let path = std::path::Path::new("RumPakStd/Resources/Audio/Effects").join(file);
-            let wave = super::embedded_clip(&path).unwrap();
-            assert_eq!(&wave[..4], b"RIFF");
-            assert!(wave[44..].iter().any(|&value| value != 0));
-            let frames = (wave.len() - 44) / 2;
-            assert!(
-                frames < 48_000 / 6,
-                "contact must finish before the next stride"
-            );
-            assert!(wave.ends_with(&[0, 0]), "missing contact fade");
+            #[cfg(all(feature = "audio", not(target_arch = "wasm32")))]
+            {
+                let path = std::path::Path::new("RumPakStd/Resources/Audio/Effects").join(file);
+                let clip = super::clip::Clip::load(&path).unwrap();
+                assert!(clip.samples.iter().any(|x| x.abs() > 0.01));
+                assert!(
+                    clip.samples.len() < 48_000 / 6,
+                    "contact must finish before the next stride"
+                );
+                assert!(
+                    clip.samples.last().unwrap().abs() < 0.02,
+                    "missing contact fade"
+                );
+            }
         }
     }
 
@@ -314,8 +333,8 @@ mod tests {
         assert!(ClipPath::parse("file:///secret.wav").is_none());
         assert!(ClipPath::parse("modelica://../Resources/Audio/Effects/clip.wav").is_none());
         assert_eq!(
-            ClipPath::parse("audio/tire-roll.wav"),
-            Some(ClipPath::Entity("tire-roll.wav"))
+            ClipPath::parse("audio/tire-roll.opus"),
+            Some(ClipPath::Entity("tire-roll.opus"))
         );
         assert_eq!(
             ClipPath::parse(&format!("{base}alerts/test.opus")),

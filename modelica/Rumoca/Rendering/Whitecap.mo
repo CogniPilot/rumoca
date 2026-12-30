@@ -2,6 +2,7 @@
 within Rumoca.Rendering;
 package Whitecap "Short-wave compression, fresh breakers and drifting foam history"
   import Rumoca.Rendering.SurfaceDetail.Ramp;
+  constant Real crestStep=2 "Downwind spacing of the incident elevation samples in metres";
 
   model PatchUV "Invert the near-field mesh spacing to sample the history"
     input Real east,north,width,curvature;
@@ -24,9 +25,11 @@ package Whitecap "Short-wave compression, fresh breakers and drifting foam histo
   model FoamWind "Distinguish sheltered surface wind from the forcing of wave slopes"
     input Real air0,air1,wave0,wave1,blend,referenceWind,windRange,active,exposure;
     output Real wind10,waveWind;
+  protected
+    OceanMesh.WindSample field(air0=air0,air1=air1,wave0=wave0,wave1=wave1,blend=blend,windRange=windRange);
   equation
-    wind10=((1-active)*referenceWind+active*windRange*((1-blend)*air0+blend*air1))*exposure;
-    waveWind=(1-active)*referenceWind+active*windRange*((1-blend)*wave0+blend*wave1);
+    wind10=((1-active)*referenceWind+active*field.current)*exposure;
+    waveWind=(1-active)*referenceWind+active*field.wave;
   end FoamWind;
 
   model WaveGroup "Travel along the dominant axis at half the phase speed"
@@ -73,6 +76,27 @@ package Whitecap "Short-wave compression, fresh breakers and drifting foam histo
     coverage=entrainment*innerEdge.fraction*(1-outerEdge.fraction)*entry.fraction*(1-release.fraction);
   end Sheet;
 
+  model ContactWindow "Limit entrainment to the vicinity of the bow"
+    input Real east,north,boatX,boatY,bowAvailable;
+    output Real contact,bow;
+  equation
+    contact=noEvent(if (east-boatX)^2+(north-boatY)^2<8^2 then 1 else 0);
+    bow=noEvent(if contact>.5 and bowAvailable>.5 then 1 else 0);
+  end ContactWindow;
+
+  model ContactFilm "Combine the two outward-facing sheet contacts with measured bow foam"
+    input Real east,north,heading,portX,portY,portBeam,portLoad;
+    input Real starboardX,starboardY,starboardBeam,starboardLoad,bowFoam;
+    output Real entrained;
+  protected
+    OceanMesh.LocalAxes port(east=east,north=north,originEast=portX,originNorth=portY,heading=heading);
+    OceanMesh.LocalAxes starboard(east=east,north=north,originEast=starboardX,originNorth=starboardY,heading=heading);
+    Sheet left(aft=-port.along,across=port.across,beam=portBeam,entrainment=portLoad);
+    Sheet right(aft=-starboard.along,across=-starboard.across,beam=starboardBeam,entrainment=starboardLoad);
+  equation
+    entrained=max(max(left.coverage,right.coverage),bowFoam);
+  end ContactFilm;
+
   model Packet "Suppress phase scatter near the observer and decorrelate distant groups"
     input Real distance_m,packetX,packetY,detailX,detailY;
     output Real bendX,bendY,spread,distant;
@@ -85,6 +109,26 @@ package Whitecap "Short-wave compression, fresh breakers and drifting foam histo
     bendX=spread*(.92*packetX+.51*detailX)+distant*(1.23*packetX+.31*detailX);
     bendY=spread*(.92*packetY+.51*detailY)+distant*(1.23*packetY+.31*detailY);
   end Packet;
+
+  model PacketAt "Resolve the scatter of a wave packet relative to the moving patch"
+    input Real east,north,centerX,centerY,packetX,packetY,detailX,detailY;
+    output Real bendX,bendY,spread,distant;
+  protected
+    Packet warp(distance_m=sqrt((east-centerX)^2+(north-centerY)^2),
+      packetX=packetX,packetY=packetY,detailX=detailX,detailY=detailY);
+  equation
+    bendX=warp.bendX;
+    bendY=warp.bendY;
+    spread=warp.spread;
+    distant=warp.distant;
+  end PacketAt;
+
+  model ModePhase "Unwrapped short-wave phase for the local pixel footprint"
+    input Real along,across,kx,ky,offset;
+    output Real phase;
+  equation
+    phase=along*kx+across*ky+offset;
+  end ModePhase;
 
   model Compression "One resolved Fourier mode of the horizontal orbital map"
     input Real kx,ky,amplitude,phase,footprint,bendX,bendY,spread,crossX,crossY,detailX,crossingY,packetY;
@@ -108,6 +152,23 @@ package Whitecap "Short-wave compression, fresh breakers and drifting foam histo
     gy=gradient*y;
     variance=.5*steepness*steepness;
   end Compression;
+
+  model CrestWindow "Sample the incident sea on either side of the crest"
+    input Real east,north,dx,dy;
+    output Real beforeX,beforeY,afterX,afterY;
+  equation
+    beforeX=east-crestStep*dx;
+    beforeY=north-crestStep*dy;
+    afterX=east+crestStep*dx;
+    afterY=north+crestStep*dy;
+  end CrestWindow;
+
+  model CrestCurvature "Downwind curvature, positive at an incident wave crest"
+    input Real center,before,after;
+    output Real curvature;
+  equation
+    curvature=(2*center-before-after)/(crestStep*crestStep);
+  end CrestCurvature;
 
   model Spill "Resolve a breaking ridge at its downwind shoulder"
     input Real wind,xx,yy,xy,variance,curvature,gx,gy,footprint,packetY,detailX,distant;
@@ -144,6 +205,32 @@ package Whitecap "Short-wave compression, fresh breakers and drifting foam histo
     crestX=elapsed*(currentX+crestSpeed*dx);
     crestY=elapsed*(currentY+crestSpeed*dy);
   end Advection;
+
+  model HistoryUV "Trace bubbles and active crests into the previous moving patch"
+    input Real east,north,previousX,previousY,width,curvature,elapsed,dx,dy;
+    input Real currentX,currentY,wind,windFraction,crestSpeed,xx,xy;
+    output Real backU,backV,crestU,crestV;
+  protected
+    Advection travel(elapsed=elapsed,dx=dx,dy=dy,currentX=currentX,currentY=currentY,
+      wind=wind,windFraction=windFraction,crestSpeed=crestSpeed,xx=xx,xy=xy);
+    PatchUV bubbles(east=east-travel.traceX-previousX,north=north-travel.traceY-previousY,
+      width=width,curvature=curvature);
+    PatchUV crest(east=east-travel.crestX-previousX,north=north-travel.crestY-previousY,
+      width=width,curvature=curvature);
+  equation
+    backU=bubbles.u;
+    backV=bubbles.v;
+    crestU=crest.u;
+    crestV=crest.v;
+  end HistoryUV;
+
+  model HistoryWindow "Discard off-patch history without wrapping foam onto the opposite edge"
+    input Real active,backU,backV,crestU,crestV;
+    output Real film,lip;
+  equation
+    film=noEvent(if active>.5 and min(backU,backV)>0 and max(backU,backV)<1 then 1 else 0);
+    lip=noEvent(if film>.5 and min(crestU,crestV)>0 and max(crestU,crestV)<1 then 1 else 0);
+  end HistoryWindow;
 
   model HistorySpread "Anisotropic diffusion in the nonuniform history grid"
     input Real crestU,crestV,backU,backV,dx,dy,width,curvature,elapsed;
@@ -183,6 +270,15 @@ package Whitecap "Short-wave compression, fresh breakers and drifting foam histo
     added=load*(1-edge.fraction);
   end Deposit;
 
+  model EntryDeposit "Keep the strongest contribution from overlapping water entries"
+    input Real east,north,x,y,load,previous;
+    output Real added;
+  protected
+    Deposit hit(distanceSquared=(east-x)^2+(north-y)^2,load=load);
+  equation
+    added=max(previous,hit.added);
+  end EntryDeposit;
+
   model Coverage "Combine independent foam layers before quantization"
     input Real oldFilm,source,entrained,deposit,elapsed;
     output Real total;
@@ -219,4 +315,20 @@ package Whitecap "Short-wave compression, fresh breakers and drifting foam histo
     east=min(1,max(0,128/255+.8*((gx*dx-gy*dy)*scale)));
     north=min(1,max(0,128/255+.8*((gx*dy+gy*dx)*scale)));
   end FilmTexel;
+
+  model FilmPixel "Merge residual foam and record the filtered optical slope in world axes"
+    input Real fresh,residual,source,entrained,deposit,elapsed,pixelX,pixelY,clock;
+    input Real gx,gy,dx,dy,wind,exposure,spanX,spanY,distant;
+    output Real crest,film,east,north;
+  protected
+    Coverage layer(oldFilm=residual,source=source,entrained=entrained,deposit=deposit,elapsed=elapsed);
+    Gradient slope(wind=wind,exposure=exposure,cellSize=max(spanX,spanY),distant=distant);
+    FilmTexel pixel(fresh=fresh,residual=layer.total,pixelX=pixelX,pixelY=pixelY,clock=clock,
+      gx=gx,gy=gy,dx=dx,dy=dy,scale=slope.scale);
+  equation
+    crest=pixel.crest;
+    film=pixel.film;
+    east=pixel.east;
+    north=pixel.north;
+  end FilmPixel;
 end Whitecap;

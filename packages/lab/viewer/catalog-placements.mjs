@@ -3,6 +3,7 @@
 import {discoverable, placementText, catalogLinks, characterTag, TagRule, CameraAccess, CameraMenu,
   HostChoice, CatalogLink, PilotLink, PilotLaunch, PilotAccess} from './gui-launcher.mjs';
 import worlds from './world-hosts.json' with {type:'json'};
+import {installedCatalog} from './catalog-worlds.mjs';
 import {hostKey,placementWorld,variant,noEntity} from './scenario.mjs';
 
 const entityKeys = new Map(catalogLinks.entityKeys);
@@ -99,7 +100,7 @@ export function placementAddress(here,world,entity,spawn){
 }
 
 export function placementSelection(catalog,params){
-  const world=placementWorld(catalog,params.get('placement'));
+  const world=placementWorld(installedCatalog(catalog),params.get('placement'));
   const requested=params.get('entity');
   const visible=catalog.filter(m=>m.kind==='Entities'&&discoverable(m));
   const exact=catalog.find(m=>m.id===requested);

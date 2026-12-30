@@ -6,6 +6,8 @@ use serde::{Deserialize, Serialize};
 
 pub const FIDELITY_ORDER: &[&str] = &[{% for id in flat.variables.fidelityOrder.binding.Array.elements %}{{ id.Literal.value.String | pprint }}, {% endfor %}];
 pub const LOADING: &str = {{ flat.variables["startup.phases"].binding.Array.elements[0].Literal.value.String | pprint }};
+pub const PREPARING_FRAME: &str = {{ flat.variables["startup.phases"].binding.Array.elements[5].Literal.value.String | pprint }};
+pub const STARTUP_SECONDS: &str = {{ flat.variables["startup.seconds"].binding.Literal.value.String | pprint }};
 pub const LOADING_RIG: &str = {{ flat.variables["startup.rig"].binding.Literal.value.String | pprint }};
 
 pub const LEGEND: SessionLegend = SessionLegend {
@@ -17,8 +19,9 @@ pub const LEGEND: SessionLegend = SessionLegend {
     period_ms: {{ flat.variables["legend.periodMs"].binding.Literal.value.Integer }},
     precision: {{ flat.variables["legend.precision"].binding.Literal.value.Integer }},
     heading: {{ flat.variables["legend.heading"].binding.Literal.value.String | pprint }},
+    location_separator: {{ flat.variables["legend.locationSeparator"].binding.Literal.value.String | pprint }},
     unit: {{ flat.variables["legend.unitLabel"].binding.Literal.value.String | pprint }},
-    {%- for name in ["coordinates","directions","buttons","cameras"] %}
+    {%- for name in ["coordinates","directions","buttons","overrides","vertical","cameras"] %}
     {{ name }}: [{% for t in flat.variables["legend." ~ name].binding.Array.elements %}{{ t.Literal.value.String | pprint }}, {% endfor %}],
     {%- endfor %}
 };
@@ -94,7 +97,8 @@ pub const WAVE_KEY: WaveLegend = WaveLegend {
 };
 
 pub const LAYOUT: SessionLayout = SessionLayout {
-    {%- for field, rust in [["headingWidth","heading_width"],["dockWidth","dock_width"],["margin","margin"],["dockHeight","dock_height"],["panelInset","panel_inset"],["tabHeight","tab_height"],["tabGap","tab_gap"],["compactControlsHeight","compact_controls_height"],["minMapHeight","min_map_height"],["minTimelineHeight","min_timeline_height"]] %}
+    {%- for field, rust in [["headingWidth","heading_width"],["headingTitleSize","heading_title_size"],["headingTextSize","heading_text_size"],["headingGap","heading_gap"],
+        ["dockWidth","dock_width"],["margin","margin"],["dockHeight","dock_height"],["panelInset","panel_inset"],["tabHeight","tab_height"],["tabGap","tab_gap"],["compactControlsHeight","compact_controls_height"],["minMapHeight","min_map_height"],["minTimelineHeight","min_timeline_height"]] %}
     {{ rust }}: {{ flat.variables["layout." ~ field].binding.Literal.value.Integer }}.0,
     {%- endfor %}
 };

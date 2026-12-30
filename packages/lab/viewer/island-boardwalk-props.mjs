@@ -1,7 +1,7 @@
 import {ReefFlameVertex,ReefFlameFragment} from './generated/earth-materials.mjs';
 import {registerModelContacts,visitNearbyModelContacts} from './model-contacts.mjs';
 import {towelOrigin,towelRise,towelWidth,towelLength,towelColumns,towelRows,towelPositions,towelYaw} from './boardwalk-towel.mjs';
-import {mistCloud} from './whale-effects.mjs';
+import {mistCloud} from './spray-effects.mjs';
 import {showInLowWaterCapture} from './render-layers.mjs';
 import {loadCocktail,cocktailScale} from './microduck-cocktail.mjs';
 

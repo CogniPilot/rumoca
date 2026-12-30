@@ -35,6 +35,48 @@ package OceanFinish "Radiance and coverage of the observed water surface"
     amplitude=scale*fade*exposure*(1-.42*lull);
   end WindStreak;
 
+  model WrinkleTap "Perturb a wind streak with the resolved facet gradient"
+    input Real u,v,amplitude,along,across;
+    output Real x,y,dx,dy;
+  equation
+    dx=along*amplitude;
+    dy=across*amplitude;
+    x=u+3*dx;
+    y=v+3*dy;
+  end WrinkleTap;
+
+  model FoamTravel "Advect residual bubbles through the ambient current"
+    input Real east,north,driftE,driftN,clock;
+    output Real x,y,u,v;
+  equation
+    x=east-driftE;
+    y=north-driftN;
+    u=.26*x-.18*y+.17*clock;
+    v=.18*x+.26*y-.12*clock;
+  end FoamTravel;
+
+  model FoamSwirl "Distort the residual film in world coordinates before sampling its texture"
+    input Real x,y,swirlX,swirlY,slopeE,slopeN,detail;
+    output Real east,north,u,v;
+  equation
+    east=x+detail*(.63*swirlX+.24*slopeE);
+    north=y+detail*(.63*swirlY+.24*slopeN);
+    u=.18*east+.11*north;
+    v=-.11*east+.18*north;
+  end FoamSwirl;
+
+  model CrossTap "Oblique short waves in advected wind coordinates"
+    input Real along,across,clock;
+    output Real u,v;
+  protected
+    Real x,y;
+  equation
+    x=along-.64*clock;
+    y=across-.08*clock;
+    u=1.34*(.87*x-.49*y);
+    v=1.06*(.49*x+.87*y);
+  end CrossTap;
+
   model RippleSlope "Suppress unresolved capillary waves at the pixel footprint"
     input Real footprint,chop,fade,scale,facetU,facetV,wrinkleU,wrinkleV;
     output Real along,across;
@@ -105,6 +147,13 @@ package OceanFinish "Radiance and coverage of the observed water surface"
     cosine=min(1,sqrt(min(1,max(0,incidence))^2+roughness^2));
   end SkyProbe;
 
+  model SkyLevel "Choose the reflection mip from the direction footprint before azimuth wrapping"
+    input Real resolution,footprint,broadening;
+    output Real level;
+  equation
+    level=log(max(1,.22*resolution*(footprint+broadening)))/log(2);
+  end SkyLevel;
+
   model SkyReturn "Mix direct and diffuse radiance behind the wave silhouette"
     input Real wr,wg,wb,sr,sg,sb,dr,dg,db,roughSea,visibility;
     output Real red,green,blue;
@@ -144,9 +193,10 @@ package OceanFinish "Radiance and coverage of the observed water surface"
   end Horizon;
 
   model Wind "Resolve recent gusts and the slower response of the short waves"
-    input Real wind,referenceWind,active,current,wave,exposure,range_m;
+    input Real wind,referenceWind,active,air0,air1,wave0,wave1,blend,windRange,exposure,range_m;
     output Real ripple,chop,puff,lull,fade,breakingWind,roughSea,distant;
   protected
+    OceanMesh.WindSample field(air0=air0,air1=air1,wave0=wave0,wave1=wave1,blend=blend,windRange=windRange);
     Real delta;
     Ramp rough(value=ripple,lower=3.5,upper=13);
     Ramp gust(value=delta,lower=.015,upper=.18);
@@ -155,16 +205,81 @@ package OceanFinish "Radiance and coverage of the observed water surface"
     Ramp breaking(value=breakingWind,lower=3,upper=13);
     Ramp haze(value=range_m,lower=24,upper=98);
   equation
-    ripple=(wind+(wave-wind)*active)*exposure;
+    ripple=(wind+(field.wave-wind)*active)*exposure;
     chop=rough.fraction;
-    delta=(.65*current+.35*ripple-referenceWind)/max(3,referenceWind);
+    delta=(.65*field.current+.35*ripple-referenceWind)/max(3,referenceWind);
     puff=gust.fraction*active;
     lull=sheltered.fraction*active;
     fade=1-farField.fraction;
-    breakingWind=wind+(current-wind)*active;
+    breakingWind=wind+(field.current-wind)*active;
     roughSea=breaking.fraction;
     distant=haze.fraction;
   end Wind;
+
+  model CaptureDepth "Forward distance from a near-zero to far-one perspective depth sample"
+    input Real depth,nearPlane,farPlane;
+    output Real distance_m;
+  equation
+    distance_m=nearPlane*farPlane/(farPlane-depth*(farPlane-nearPlane));
+  end CaptureDepth;
+
+  model CaptureRay "Project a ray in the capture camera, preserving the unclipped footprint"
+    input Real originX,originY,originW,stepX,stepY,stepW,travel;
+    output Real u,v,w,inside,sampleU,sampleV;
+  equation
+    w=originW+travel*stepW;
+    u=.5*(originX+travel*stepX)/max(.001,w)+.5;
+    v=.5*(originY+travel*stepY)/max(.001,w)+.5;
+    inside=noEvent(if w>.001 and min(u,v)>0 and max(u,v)<1 then 1 else 0);
+    sampleU=min(.999,max(.001,u));
+    sampleV=min(.999,max(.001,v));
+  end CaptureRay;
+
+  model CaptureClip "Lift texture coordinates and a depth sample to homogeneous clip space"
+    input Real u,v,depth;
+    output Real x,y,z,w;
+  equation
+    x=2*u-1;
+    y=2*v-1;
+    z=2*depth-1;
+    w=1;
+  end CaptureClip;
+
+  model CaptureRange "Distance and elevation of the camera that observed the seabed"
+    input Real eyeE,eyeN,eyeU,east,north,up;
+    output Real distance_m,vertical;
+  equation
+    distance_m=sqrt((eyeE-east)^2+(eyeN-north)^2+(eyeU-up)^2);
+    vertical=(eyeU-up)/max(1e-8,distance_m);
+  end CaptureRange;
+
+  model CaptureAxis "Texel centres and weights for a linear pair or broadened quadratic triplet"
+    input Real coordinate,sizePx,strength,wide;
+    output Real tap0,tap1,tap2,weight0,weight1,weight2;
+  protected
+    Real pixel,centre;
+    TransmissionKernel kernel(offset=pixel-centre,strength=strength);
+  equation
+    pixel=coordinate*sizePx-.5;
+    centre=noEvent(floor(pixel+.5*wide));
+    tap0=(centre-wide+.5)/sizePx;
+    tap1=(centre-wide+1.5)/sizePx;
+    tap2=(centre-wide+2.5)/sizePx;
+    weight0=noEvent(if wide>0 then kernel.before else kernel.centre);
+    weight1=noEvent(if wide>0 then kernel.centre else kernel.after);
+    weight2=wide*kernel.after;
+  end CaptureAxis;
+
+  model CaptureLine "Filter premultiplied radiance after testing the depth of each texel"
+    input Real aR,aG,aB,aCoverage,bR,bG,bB,bCoverage,cR,cG,cB,cCoverage;
+    input Real weight0,weight1,weight2;
+    output Real red,green,blue,coverage;
+  equation
+    red=weight0*aR+weight1*bR+weight2*cR;
+    green=weight0*aG+weight1*bG+weight2*cG;
+    blue=weight0*aB+weight1*bB+weight2*cB;
+    coverage=weight0*aCoverage+weight1*bCoverage+weight2*cCoverage;
+  end CaptureLine;
 
   model Scattering "Unresolved slopes obscure submerged objects at grazing angles"
     input Real path,variance,vertical;
@@ -193,6 +308,20 @@ package OceanFinish "Radiance and coverage of the observed water surface"
     blue=scale*exp(-.055*path-depth);
   end Transmission;
 
+  model TransmissionTap "Contribution of a wet texel relative to the mean water radiance"
+    input Real path,behind,extinction,thickness,scatter;
+    input Real sampleR,sampleG,sampleB,waterR,waterG,waterB;
+    output Real red,green,blue,coverage;
+  protected
+    Transmission light(path=path,coverage=behind,thickness=thickness,
+      extinction=extinction,scatter=scatter);
+  equation
+    red=light.red*(sampleR-waterR);
+    green=light.green*(sampleG-waterG);
+    blue=light.blue*(sampleB-waterB);
+    coverage=behind;
+  end TransmissionTap;
+
   model MirrorProbe "Choose the reflected ray length and unresolved ripple blur at this distance"
     input Real range_m,chop,roughSea,subpixel,lull;
     output Real probe,blur;
@@ -202,6 +331,20 @@ package OceanFinish "Radiance and coverage of the observed water surface"
     probe=min(2,max(.2,.16*range_m));
     blur=2.8*chop+farField.fraction*(.65+1.4*roughSea*subpixel)*(1-.78*lull);
   end MirrorProbe;
+
+  model MirrorPoint "Recover the world point and travel along the reflected ray"
+    input Real depth,x,y,z,w,surfaceE,surfaceN,surfaceU,rayE,rayN,rayU;
+    output Real east,north,up,travel,valid;
+  protected
+    Real scale;
+  equation
+    valid=noEvent(if depth<1 and abs(w)>.00001 then 1 else 0);
+    scale=noEvent(if valid>0 then 1/w else 0);
+    east=x*scale;
+    north=y*scale;
+    up=z*scale;
+    travel=(east-surfaceE)*rayE+(north-surfaceN)*rayN+(up-surfaceU)*rayU;
+  end MirrorPoint;
 
   model MirrorHit "Fade the depth correction at a hull silhouette to meet the original probe"
     input Real probe,travel,coverage;
@@ -213,13 +356,14 @@ package OceanFinish "Radiance and coverage of the observed water surface"
   end MirrorHit;
 
   model MirrorCoverage "Reject underwater hits and geometry behind the reflecting face"
-    input Real height,travel;
+    input Real up,level,travel,valid;
     output Real weight;
   protected
-    Ramp dry(value=height,lower=-.015,upper=.015);
+    Ramp dry(value=up-level,lower=-.015,upper=.015);
     Ramp visible(value=travel,lower=-.045,upper=-.005);
   equation
-    weight=dry.fraction*visible.fraction;
+    // A resolved silhouette may carry coverage even when the depth sample misses.
+    weight=noEvent(if valid>0 then dry.fraction*visible.fraction else 1);
   end MirrorCoverage;
 
   model MirrorFilter "Resolve silhouettes while each captured texel still has one useful depth"
@@ -232,6 +376,45 @@ package OceanFinish "Radiance and coverage of the observed water surface"
     visibility=noEvent(if w>=.001 then edges.fraction*(1-.90*chop) else 0);
     filtered=1-broad.fraction;
   end MirrorFilter;
+
+  model MirrorTap "Scale premultiplied reflection colour and coverage together"
+    input Real r,g,b,alpha,weight;
+    output Real red,green,blue,coverage;
+  protected
+    Real gain;
+  equation
+    gain=noEvent(if alpha>.001 then weight else 0);
+    red=r*gain;
+    green=g*gain;
+    blue=b*gain;
+    coverage=alpha*gain;
+  end MirrorTap;
+
+  model MirrorFootprint "Project the pixel derivatives into the selected reflection mip level"
+    input Real u,v,w,duDx,dvDx,duDy,dvDy,width,height,blur,chop,alpha;
+    output Real visibility,filtered;
+  protected
+    Real pixels;
+    MirrorFilter quality(u=u,v=v,w=w,footprint=pixels,chop=chop);
+  equation
+    pixels=max(max(abs(duDx),abs(duDy))*width,max(abs(dvDx),abs(dvDy))*height)*2^blur;
+    visibility=quality.visibility;
+    filtered=noEvent(if alpha>.001 and quality.filtered>.001 then quality.filtered else 0);
+  end MirrorFootprint;
+
+  model MirrorReturn "Combine depth-filtered geometry with the sky behind its silhouette"
+    input Real r,g,b,alpha,edgeR,edgeG,edgeB,edgeAlpha,visibility,filtered,skyR,skyG,skyB;
+    output Real red,green,blue;
+  protected
+    Real base,edge,clear;
+  equation
+    base=visibility*(1-filtered);
+    edge=visibility*filtered;
+    clear=1-base*alpha-edge*edgeAlpha;
+    red=clear*skyR+base*r+edge*edgeR;
+    green=clear*skyG+base*g+edge*edgeG;
+    blue=clear*skyB+base*b+edge*edgeB;
+  end MirrorReturn;
 
   model TransmissionSample "Keep each captured depth on its own side of the waterline"
     input Real hit,surface,rayScale,edgeWidth;
@@ -318,6 +501,17 @@ package OceanFinish "Radiance and coverage of the observed water surface"
     drift=.12*seconds;
   end WetEdge;
 
+  model WetSample "Advect lace along a submerged edge in the direction of the wind"
+    input Real shore,surface,straight,path,east,north,up,tide,seconds,windE,windN;
+    output Real x,y,coverage;
+  protected
+    WetEdge wet(shore=shore,surface=surface,straight=straight,path=path,crest=up-tide,seconds=seconds);
+  equation
+    x=east+wet.drift*windE;
+    y=north+wet.drift*windN;
+    coverage=wet.coverage;
+  end WetSample;
+
   model RefractionSlope "Blend short ripples toward resolved hull displacement along deep paths"
     input Real slopeE,slopeN,resolvedE,resolvedN,path,platformLimit;
     output Real east,north,bend;
@@ -331,6 +525,25 @@ package OceanFinish "Radiance and coverage of the observed water surface"
     bend=.60*platformLimit;
   end RefractionSlope;
 
+  model RefractionBend "Change in the transmitted ray relative to a level air-water interface"
+    input Real slopeE,slopeN,resolvedE,resolvedN,path,platformLimit,eyeE,eyeN,eyeU,ior;
+    output Real east,north,up;
+  protected
+    RefractionSlope slope(slopeE=slopeE,slopeN=slopeN,resolvedE=resolvedE,resolvedN=resolvedN,
+      path=path,platformLimit=platformLimit);
+    Real nz,cosine,ratio,normal,level;
+  equation
+    nz=1/sqrt(1+slope.east^2+slope.north^2);
+    cosine=nz*(eyeU-slope.east*eyeE-slope.north*eyeN);
+    // The incident term is identical in both Snell rays and cancels.
+    ratio=1/ior;
+    normal=ratio*cosine-sqrt(max(0,1-ratio^2*(1-cosine^2)));
+    level=ratio*eyeU-sqrt(max(0,1-ratio^2*(1-eyeU^2)));
+    east=-slope.bend*normal*nz*slope.east;
+    north=-slope.bend*normal*nz*slope.north;
+    up=slope.bend*(normal*nz-level);
+  end RefractionBend;
+
   model RefractionHit "A nearby hull shortens the path before the silhouette is sampled again"
     input Real hit,surface,rayScale,path,pixelDepth;
     output Real distance_m,edgeWidth;
@@ -339,12 +552,31 @@ package OceanFinish "Radiance and coverage of the observed water surface"
     edgeWidth=max(.008,.5*pixelDepth);
   end RefractionHit;
 
+  model RefillRequest "Skip straight-ray reconstruction when the bent footprint is covered"
+    input Real coverage;
+    output Real needed;
+  equation
+    needed=noEvent(if coverage<.995 then 1 else 0);
+  end RefillRequest;
+
   model Refill "Replace missing coverage of a bent ray that landed on a dry hull"
     input Real straight,bent;
     output Real fraction;
   equation
     fraction=max(0,straight-bent)/max(.001,straight);
   end Refill;
+
+  model CaptureBlend "Fresnel blend of reflection, water radiance and the refilled submerged image"
+    input Real waterR,waterG,waterB,mirrorR,mirrorG,mirrorB,fresnel,visibility;
+    input Real bentR,bentG,bentB,bentA,straightR,straightG,straightB,straightA;
+    output Real red,green,blue;
+  protected
+    Refill fill(straight=straightA,bent=bentA);
+  equation
+    red=(1-fresnel)*(waterR+visibility*(bentR+straightR*fill.fraction))+fresnel*mirrorR;
+    green=(1-fresnel)*(waterG+visibility*(bentG+straightG*fill.fraction))+fresnel*mirrorG;
+    blue=(1-fresnel)*(waterB+visibility*(bentB+straightB*fill.fraction))+fresnel*mirrorB;
+  end CaptureBlend;
 
   model LampGlare "A windward face scatters more of a cruiser searchlight"
     input Real slope;
@@ -412,6 +644,17 @@ package OceanFinish "Radiance and coverage of the observed water surface"
       max(chop*nearPath.fraction,.8*housing*(1-pixels.fraction)));
   end TransmissionBlur;
 
+  model TransmissionSpread "Select a broader reconstruction only for resolvable blur"
+    input Real eyeDistance,hit,surface,rayScale,duDx,dvDx,duDy,dvDy,width,height,chop,housing;
+    output Real strength;
+  protected
+    TransmissionBlur blur(eyeDistance=eyeDistance,path=max(0,(hit-surface)*rayScale),
+      footprint=sqrt(max((duDx*width)^2+(dvDx*height)^2,(duDy*width)^2+(dvDy*height)^2)),
+      chop=chop,housing=housing);
+  equation
+    strength=noEvent(if blur.amount>.025 then blur.amount else 0);
+  end TransmissionSpread;
+
   model NearBody "Limit the water path where a neighbouring depth texel missed the pressure housing"
     input Real portE,portN,portU,radius,axisE,axisN,axisU;
     input Real east,north,up,eyeE,eyeN,eyeU,path;
@@ -431,6 +674,18 @@ package OceanFinish "Radiance and coverage of the observed water surface"
     coverage=noEvent(if radius>0 then (1-side.fraction)*front.fraction else 0);
     limited=path+coverage*(min(path,max(.04*scale,along+.25*scale))-path);
   end NearBody;
+
+  model AerationTap "Texture taps follow the moving lip in material coordinates"
+    input Real flowX,flowY,grainX,grainY,windSea,crest,u,age;
+    output Real bubbleU,bubbleV,laceU,laceV,patternU,patternV;
+  equation
+    bubbleU=flowX+.105*grainX;
+    bubbleV=flowY+.105*grainY;
+    laceU=3*bubbleU+.13*grainY;
+    laceV=3*bubbleV+.13*grainX;
+    patternU=noEvent(if windSea>0 then .39*flowX+.18*grainX else 1.93*flowX+.19*grainY);
+    patternV=noEvent(if windSea>0 then .76*flowY+.18*grainY else 2.6*crest-u+age+.19*grainX);
+  end AerationTap;
 
   model Aeration "Bubble coverage along a rolling lip"
     input Real u,age,strength,grainX,grainY,bubbles,lace,pattern,windSea;

@@ -50,32 +50,50 @@ package SeaSample "Sample the incident sea, a moving vessel patch and local capi
     height=level.height;
   end Spectrum;
 
-  model VesselPatch "Crossfade the periodic spectrum and locate the finer bow patch"
-    input Real east,north,heading,span,period,patchEnabled;
-    output Real blend,u,v,inside;
-  protected
-    Real distance_m,t,x,y;
-  equation
-    distance_m=sqrt(east^2+north^2);
-    t=min(1,max(0,(distance_m/period-0.35)/0.14));
-    blend=t^2*(3-2*t);
-    x=(east*cos(heading)+north*sin(heading))/max(1e-6,span);
-    y=(north*cos(heading)-east*sin(heading))/max(1e-6,span);
-    u=32*(x-noEvent(floor(x)));
-    v=32*(y-noEvent(floor(y)));
-    inside=noEvent(if patchEnabled>0 and distance_m<0.5*span then 1 else 0);
-  end VesselPatch;
-
-  model HarborWave "Combine incident waves, long swell and the vessel response inside the breakwater"
-    input Real east,north,ready,incident,amplitude,phase,centerE,centerN,kE,kN,vessel;
+  model PackedSample "Bilinear sampling of two packed time slices at a fractional grid index"
+    input Real sw,se,nw,ne,column,row,tile;
     output Real height;
   protected
-    Real t,harbor,swell;
+    BasinView.Pair pair(a=sw,b=se,c=nw,d=ne,x=column-noEvent(floor(column)),y=row-noEvent(floor(row)));
+    Decode level(word=pair.value,tile=tile);
   equation
-    t=min(1,max(0,(sqrt(((east-46)/27)^2+((north-17)/16)^2)-0.45)/0.65));
-    harbor=0.32+0.68*t^2*(3-2*t);
-    swell=amplitude*sin(phase+(east-centerE)*kE+(north-centerN)*kN);
-    height=harbor*(ready*((8192*incident+32768)*16/65535-8)+swell+vessel);
+    height=level.height;
+  end PackedSample;
+
+  model VesselPatch "Locate the periodic bow field in the moving hull frame"
+    input Real east,north,originEast,originNorth,heading,span,patchEnabled;
+    output Real column,row,inside;
+  protected
+    OceanMesh.LocalAxes body(east=east,north=north,originEast=originEast,originNorth=originNorth,heading=heading);
+    WaterQuery.PeriodicCell cell(east=body.along,north=body.across,period=span,count=32);
+  equation
+    column=cell.column;
+    row=cell.row;
+    inside=noEvent(if patchEnabled>0 and span>0 and (east-originEast)^2+(north-originNorth)^2<.25*span^2 then 1 else 0);
+  end VesselPatch;
+
+  model GridElevations "Total long waves for geometry and incident waves alone for breaking"
+    input Real tile,full,incident,wakeAvailable,hullOnly,weight;
+    output Real total,ambient;
+  protected
+    Real base;
+  equation
+    base=noEvent(if wakeAvailable<=0 then full elseif hullOnly>0 then 0 else incident);
+    ambient=tile+base;
+    total=ambient+weight*(full-base);
+    annotation(Documentation(info="<html><p>The incident tile and spectrum may be delivered together or separately. In hull-only mode the tile already carries the incident sea. Only the hull contribution fades towards the periodic seam. Use the ambient output to test for wind-driven whitecaps.</p></html>"));
+  end GridElevations;
+
+  model HarborWave "Shelter the ambient sea and add local bow displacement in metres"
+    input Real east,north,tide,spectralHeight,amplitude,phase,centerE,centerN,kE,kN,bow;
+    output Real height;
+  protected
+    OceanMesh.HarborGain shelter(east=east,north=north);
+    OceanMesh.SwellPhase swell(east=east,north=north,originEast=centerE,originNorth=centerN,phase=phase,kx=kE,ky=kN);
+    OceanMesh.SurfaceLevel sea(tide=tide,gain=shelter.gain,amplitude=amplitude,phase=swell.angle,spectralHeight=spectralHeight);
+  equation
+    height=sea.height+bow;
+    annotation(Documentation(info="<html><p>The breakwater attenuates swell and the long-wave spectrum. The bow patch records displacement generated locally at the hull and retains its full amplitude. Pass zero tide for a height relative to the mean surface.</p></html>"));
   end HarborWave;
 
   model Bed "Water column above the local surveyed sea floor"

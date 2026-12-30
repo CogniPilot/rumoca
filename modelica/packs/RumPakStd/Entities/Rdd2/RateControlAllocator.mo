@@ -52,7 +52,7 @@ algorithm
       inputSignal.angularVelocityCommandFlu_rad_s,
       inputSignal.angularVelocityMeasuredFlu_rad_s, inputSignal.thrust_N,
       wrenchToRotorThrust, inertia, rateGain, maximumBodyMoment_Nm,
-      thrustCoefficient, maxMotorSpeed);
+      thrustCoefficient, maxMotorSpeed, Airframe.armedIdleSpeed);
   end when;
 
   annotation(Documentation(info = "<html>

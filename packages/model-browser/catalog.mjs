@@ -1,5 +1,6 @@
 import {discover,mountTraining} from './training.mjs';
 import {discoverable, displayTags} from './gui-launcher.mjs';
+import {installedCatalog} from './catalog-worlds.mjs';
 import {browserWidgets as gui, browserChoices} from './gui-browser.mjs';
 import {buildConfiguration,groupNames,typeOf} from './configure.mjs';
 import {classUrl,mountDocumentation} from './reference-sources.mjs';
@@ -69,7 +70,8 @@ function resources(item) {
     ...[...item.components,...item.resources].sort((a,b)=>a.name.localeCompare(b.name)).map(r=>[r.name,r.url]),
   ]);
   const credits=disclosure(gui.modelCredits.label,[
-    ...(item.notices??[]).map(n=>[n.name,n.url]),[gui.modelCredits.label,item.credits],
+    ...(item.notices??[]).map(n=>[n.name,n.url]),...(Array.isArray(item.credits)
+      ?item.credits.map(row=>[row.text,row.url]):[[gui.modelCredits.label,item.credits]]),
     [gui.notices.label,gui.notices.href],[gui.license.label,gui.license.href],
   ]);
   return [source,credits];
@@ -113,7 +115,7 @@ function details(item) {
   body.replaceChildren(identity);
   if (item.thumbnail) body.append(thumbnail(item));
   config?.mount(body,item);
-  body.append(documentation(item));
+  if(!item.tags.includes('Geographic'))body.append(documentation(item));
   const footer=element('div','','related');
   footer.append(element('code',item.model),...resources(item));
   body.append(footer);
@@ -226,8 +228,9 @@ function selectTab() {
   if (dialog.open) dialog.close();
   tab=tabs.find(t=>location.hash==='#'+t.id)??tabs[0];
   for(const t of tabs) {
-    if(t===tab) $(t.id).setAttribute('aria-current','page');
-    else $(t.id).removeAttribute('aria-current');
+    const link=$('nav-'+t.id);
+    if(t===tab) link.setAttribute('aria-current','page');
+    else link.removeAttribute('aria-current');
   }
   $('heading').textContent=tab.label;
   $('types').hidden=tab.id!==gui.types.section;
@@ -244,7 +247,7 @@ async function init() {
   $('browser').querySelector('section').setAttribute('aria-label',gui.cards.label);
   const response=await fetch('./catalog.json');
   if (!response.ok) throw Error('The catalog could not be loaded.');
-  items=(await response.json()).filter(discoverable);
+  items=installedCatalog((await response.json()).filter(discoverable));
   if(training) tasks=await discover();
   const core=await fetch('./documentation/catalog.json');
   if (core.ok) items.push(...await core.json());
@@ -263,7 +266,11 @@ async function init() {
   const owner=selected && tabs.find(t=>t.choiceSource===selected.kind);
   if (owner) history.replaceState(null,'','#'+owner.id);
   selectTab();
-  window.addEventListener('hashchange',selectTab);
+  // Render before the browser restores the previous scroll position on Back or Forward.
+  window.addEventListener('popstate',()=>{
+    selectTab();
+    window.scrollTo(0,0);
+  });
   if (selected) details(selected);
 }
 init().catch(error=>{ $('count').textContent=error.message;console.error(error); });

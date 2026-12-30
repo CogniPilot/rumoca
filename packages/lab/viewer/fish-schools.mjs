@@ -1,4 +1,5 @@
 import {sharkExtents} from './shark-contact.mjs';
+import {entityViews} from './generated/scene-projections.mjs';
 import {fishBodyShape,baitfishScale} from './fish-body.mjs';
 import {loadInstance} from './fmi3/instance.mjs';
 
@@ -8,9 +9,13 @@ const swimming=(state,k)=>state[k+3]**2+state[k+4]**2>.07**2;
 // Conservative finite body envelopes (half axes in metres, plus the alert range).
 const clearance={
   sub:[.58,.39,.32,3.3],motorboat:[5.25,1.94,1.38,5.8],boat:[3.5,2.05,.92,4.5],
-  sloop:[5.8,2.1,2.4,6.0],whale:[5.50,2.9,1.6,8.0],shark:[...sharkExtents,6.2],
+  sloop:[5.8,2.1,2.4,6.0],
   diver:[1.14,.31,.30,2.1],manta:[3.75,3.14,.66,5.4],gull:[.49,1,.35,1.6],drone:[.45,.45,.30,1.5]
 };
+for(const {settings} of Object.values(entityViews)){
+  if(settings.fishEnvelope)clearance[settings.kind]=settings.fishEnvelope;
+  else if(settings.fishAlert)clearance[settings.kind]=[...sharkExtents,settings.fishAlert];
+}
 function actorBody(a){
   return a.kind==='hobie'?clearance.boat:a.hull===2?clearance.sloop:clearance[a.kind]??(a.hull===3?clearance.motorboat:a.hull===1?clearance.boat:null);
 }
@@ -29,11 +34,12 @@ export function schoolObstacles(actors,x,y,z,predators){
   nearest.sort((a,b)=>a.distance-b.distance||String(a.actor.id).localeCompare(String(b.actor.id)));
   const rows=new Float64Array(8*13);
   nearest.slice(0,8).forEach(({actor:a,axes},j)=>{
-    if(predators)predators[j]=Number(a.kind==='shark'||a.kind==='whale'||a.kind==='gull');
+    const settings=entityViews[a.kind]?.settings;
+    if(predators)predators[j]=Number(settings?.mouthCut>0||a.kind==='gull');
     // The tail projects farther aft than the head. During intake the lips
     // stay open for the FeedingGround mouth-volume test.
-    const mouthCut=(a.gape??0)>.3?(a.kind==='whale'?1.05:a.kind==='shark'?.55:0):0;
-    const shift=(a.kind==='whale'?-1.3:0)-mouthCut/2;
+    const mouthCut=(a.gape??0)>.3?settings?.mouthCut??0:0;
+    const shift=(settings?.fishOffset??0)-mouthCut/2;
     const yaw=a.yaw??0,pitch=a.pitch??0,h=shift*Math.cos(pitch);
     rows.set([a.x+h*Math.cos(yaw),a.y+h*Math.sin(yaw),a.z-shift*Math.sin(pitch),
       a.ve??0,a.vn??0,a.vu??a.vz??0,yaw,pitch,a.heel??0,axes[0]-mouthCut/2,axes[1],axes[2],axes[3]],13*j);

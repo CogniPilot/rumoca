@@ -325,6 +325,7 @@ fn mime_for_path(path: &Path) -> &'static str {
         "js" | "mjs" => "application/javascript",
         "json" => "application/json",
         "wasm" => "application/wasm",
+        "opus" => "audio/ogg",
         "css" => "text/css",
         "svg" => "image/svg+xml",
         "png" => "image/png",

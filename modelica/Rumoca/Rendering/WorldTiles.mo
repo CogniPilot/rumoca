@@ -11,15 +11,61 @@ package WorldTiles "Catalog placement and scenery residency in the east/up/south
     anisotropy=4;
   end Profile;
 
+  model SunShadow "Orthographic sun coverage and receiver offsets in the survey frame"
+    input Real span "Ground coverage [m]";
+    input Real size "Selected shadow map resolution, zero disables shadows";
+    input Real sunUp "Vertical component of the unit light direction";
+    output Real enabled,texel,recenter,nearPlane,farPlane,lightDistance;
+    output Real normalTexels,normalBias,depthOffset,bias;
+    output Real nearSplit,farSplit "Camera cascade boundaries [m]";
+    output Real nearSpan,nearSize,nearDepthOffset "Local coverage, resolution and light-axis offset";
+  equation
+    enabled=noEvent(if span>0 and size>0 and sunUp>0 then 1 else 0);
+    texel=max(0,span)/max(1,size);
+    recenter=span/24;
+    // The subject pass follows the vehicle. Restrict its depth as well as
+    // its width so it does not redraw the ground far below an aircraft.
+    lightDistance=noEvent(if span<=nearSpan then nearSpan else max(190,0.6*span));
+    nearPlane=1;
+    farPlane=noEvent(if span<=nearSpan then 2*lightDistance else 2*lightDistance+40);
+    // Cover the filter footprint at grazing incidence. Keep the light-axis
+    // offset small so wheels and skids meet their shadows.
+    normalTexels=1.15+0.35*(1-min(1,max(0,sunUp)));
+    normalBias=normalTexels*texel;
+    depthOffset=min(0.04,0.2*texel);
+    bias=-depthOffset/(farPlane-nearPlane);
+    // A 350 m survey map at 2048 samples cannot resolve a 20 mm skid.
+    // Use a second fit around the subject, retaining the scene-wide map.
+    nearSplit=6;
+    farSplit=128;
+    nearSpan=2*nearSplit;
+    nearSize=noEvent(if span>nearSpan then min(2048,max(0,size)) else 0);
+    nearDepthOffset=0.2*nearSpan/max(1,size);
+  end SunShadow;
+
+  model ShadowSample "Bound the age of the district shadow in an aerial view"
+    input Real eye,subject,terrain,farSplit "Elevations and far cascade range [m]";
+    input Real seconds,previous "Simulation time and last district sample [s]";
+    input Real sunChange "Distance between the current and sampled unit sun directions";
+    input Real size "Width of the district shadow map in texels";
+    output Real refresh;
+  equation
+    // A nearby receiver or a changed sun needs a current map. At altitude,
+    // refresh distant actors at 8 Hz. The subject pass still runs every frame.
+    refresh=noEvent(if min(eye,subject)<=terrain+farSplit or seconds<previous
+      or seconds-previous>=0.125 or sunChange*size>=0.5 then 1 else 0);
+  end ShadowSample;
+
   model Envelope "Conservative scenery extents for the renderer's frustum test"
     input Real minX,maxX,minZ,maxZ;
+    input Real minY,maxY "Tile elevations in the scene datum. Older catalogs supply a zero-width range";
     output Real lowX,lowY,lowZ,highX,highY,highZ;
   equation
     lowX=minX-100;
-    lowY=-100;
+    lowY=noEvent(if maxY>minY then minY-100 else -600);
     lowZ=minZ-100;
     highX=maxX+100;
-    highY=240;
+    highY=noEvent(if maxY>minY then maxY+240 else 9200);
     highZ=maxZ+100;
   end Envelope;
 
@@ -35,6 +81,96 @@ package WorldTiles "Catalog placement and scenery residency in the east/up/south
     nearby=noEvent(if max(dx,dz)<=120 then 1 else 0);
   end Footprint;
 
+  model Launch "Static layers needed under a new subject before the first local step"
+    input Real distance(unit="m") "Horizontal separation from the closed tile footprint";
+    input Real initialGround,hasLayers,generated,hasRooms;
+    input Real up(unit="m"),base(unit="m"),top(unit="m") "Spawn and terrain elevations in the same datum";
+    output Real surface,rooms;
+  equation
+    // Include both sides of a seam, including roundoff in single-precision coordinates.
+    // Generated building exteriors have no ground. The route ahead streams independently.
+    surface=noEvent(if (initialGround>0 or hasLayers<=0) and generated<=0
+      and distance<=0.01 then 1 else 0);
+    rooms=noEvent(if surface>0 and hasRooms>0 and (top<=base or up<=top+12) then 1 else 0);
+  end Launch;
+
+  model Travel "Bounded tile prefetch along the subject's horizontal ground track"
+    input Real x,z,seconds,priorX,priorZ,priorSeconds,leadX,leadZ;
+    output Real aheadX,aheadZ;
+  protected
+    Real dt,dx,dz,run,scale,repeatSample;
+  equation
+    dt=seconds-priorSeconds;
+    dx=x-priorX;
+    dz=z-priorZ;
+    run=sqrt(dx^2+dz^2);
+    // Keep the prediction across redraws. A seek, reset or teleport starts a fresh track.
+    repeatSample=noEvent(if dt<=0 and dt>=0 and run<=0 then 1 else 0);
+    scale=noEvent(if dt>0 and dt<=1 and run<=450*dt then min(4/max(dt,1e-6),200/max(run,1e-6)) else 0);
+    aheadX=x+scale*dx+repeatSample*leadX;
+    aheadZ=z+scale*dz+repeatSample*leadZ;
+  end Travel;
+
+  model FlightTravel "Predict coarse scenery demand from the motion of the aircraft"
+    input Real x,z,seconds,priorX,priorZ,priorSeconds,leadX,leadZ;
+    output Real aheadX,aheadZ;
+  protected
+    Real dt,dx,dz,distance,speed,lead,hold;
+  equation
+    dt=seconds-priorSeconds;
+    dx=x-priorX;
+    dz=z-priorZ;
+    distance=sqrt(dx^2+dz^2);
+    speed=distance/max(1e-6,dt);
+    hold=noEvent(if dt<=0 and dt>=0 and distance<=0 then 1 else 0);
+    lead=noEvent(if dt>0 and dt<=2 and speed<=650 then
+      min(4100,max(4*speed,16*speed-360))/max(distance,1e-6) else 0);
+    aheadX=x+lead*dx+hold*leadX;
+    aheadZ=z+lead*dz+hold*leadZ;
+  end FlightTravel;
+
+  model FlightDetail "Reduce high-resolution work when crossing a district at speed"
+    input Real aboveGround,lookahead;
+    output Real coarseOnly,roadRange,detailRadius,roadDetail,districtRange,roadJobs,districtJobs;
+    output Real roadBytes,structureBytes,districtBytes "Resident geometry and texture budgets including LOD overlap";
+  equation
+    coarseOnly=noEvent(if aboveGround>420 or lookahead>1100 then 1 else 0);
+    // Keep continuous streets under the larger building silhouettes. Fine
+    // markings, sidewalks and actors follow low flight in a smaller ring.
+    districtRange=2120;
+    roadRange=2580;
+    roadDetail=460;
+    roadJobs=3;
+    districtJobs=4;
+    roadBytes=72*1024*1024;
+    structureBytes=56*1024*1024;
+    districtBytes=144*1024*1024;
+    detailRadius=min(185,max(90,185-lookahead*.12));
+  end FlightDetail;
+
+  model Transition "Smooth the handoff only after replacement geometry is ready"
+    input Real elapsed(unit="s");
+    output Real mix,done;
+  protected
+    Real phase;
+  equation
+    phase=min(1,max(0,elapsed/1.2));
+    mix=phase*phase*(3-2*phase);
+    done=noEvent(if phase>=1 then 1 else 0);
+  end Transition;
+
+  model TileCoverage "Complementary half-open masks at the same sample on both surfaces"
+    input Real pixelX,pixelY,low,high;
+    output Real keepPixel;
+  protected
+    Real p,q,t;
+  equation
+    p=noEvent(floor(pixelX))*0.06711056+noEvent(floor(pixelY))*0.00583715;
+    q=52.982*(p-noEvent(floor(p)));
+    t=q-noEvent(floor(q));
+    keepPixel=noEvent(if t>=low and t<high then 1 else 0);
+  end TileCoverage;
+
   model Choice "Visibility and detail hysteresis followed by subject, eye and travel priority"
     input Real focus,eye,route,nearRange,farRange,active,wasNear,resident,high;
     output Real visible,detailed,priority;
@@ -47,6 +183,15 @@ package WorldTiles "Catalog placement and scenery residency in the east/up/south
     ahead=route+noEvent(if min(focus,eye)<=reach then 125 else 725);
     priority=min(focus,min(eye+25,ahead))+30*resident;
   end Choice;
+
+  model Interior "Load rooms only near a detailed shell, with a wider exit distance"
+    input Real eye(unit="m") "Horizontal camera distance from the tile footprint";
+    input Real detailed,nearReady,active;
+    output Real visible,priority;
+  equation
+    visible=noEvent(if detailed>0 and nearReady>0 and eye<=42+18*active then 1 else 0);
+    priority=eye+75 "Load the closest street and shell tiles first";
+  end Interior;
 
   model Queue "Available requests and retry deadline in update ticks"
     input Real frame,busy,concurrency;

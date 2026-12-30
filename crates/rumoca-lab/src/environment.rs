@@ -10,7 +10,9 @@ pub struct Environment {
 
 impl Environment {
     pub fn connect(&mut self, names: &[String]) {
-        self.connected = INPUTS.iter().all(|field| names.iter().any(|name| name == field));
+        self.connected = INPUTS
+            .iter()
+            .all(|field| names.iter().any(|name| name == field));
     }
 
     pub fn update(&mut self, east: f64, north: f64, sea_state: f64) {
@@ -19,8 +21,16 @@ impl Environment {
         }
     }
 
+    pub fn wind(&self) -> [f64; 2] {
+        self.conditions
+            .map(|[east, north, _]| [east, north])
+            .unwrap_or_default()
+    }
+
     pub fn append(&self, commands: &mut Vec<(String, f64)>) {
-        if self.connected && let Some(conditions) = self.conditions {
+        if self.connected
+            && let Some(conditions) = self.conditions
+        {
             commands.extend(INPUTS.into_iter().map(str::to_owned).zip(conditions));
         }
     }
@@ -43,6 +53,9 @@ mod tests {
         field.update(f64::NAN, 2., 0.);
         field.update(0., 0., 1.1);
         field.append(&mut sent);
-        assert_eq!(sent, names.into_iter().zip([3., -2., 0.75]).collect::<Vec<_>>());
+        assert_eq!(
+            sent,
+            names.into_iter().zip([3., -2., 0.75]).collect::<Vec<_>>()
+        );
     }
 }

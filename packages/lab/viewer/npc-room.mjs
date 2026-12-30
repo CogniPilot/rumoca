@@ -1,3 +1,5 @@
+import {entityViews} from './generated/scene-projections.mjs';
+import {swimmers,swimmerKinds,jointPose,individualSwimmer} from './swimmer-bindings.mjs';
 import {validLoads} from './wildlife-loads.mjs';
 import {validSchoolSnapshot,packHarborSchool,unpackHarborSchool} from './fish-schools.mjs';
 import {racerFrameSize} from './npc-sailing-frame.mjs';
@@ -186,7 +188,7 @@ export function npcRoom(){
       a.seat=who;revision++;
     }
     if(a.seat!==who)return;
-    if(msg.type==='feed'&&!individualSwimmer(a.kind)&&last?.frame&&(a.feedAt==null||last.frame[0]-a.feedAt>(a.kind==='whale'?3.2:1.2)))a.feedAt=last.frame[0];
+    if(msg.type==='feed'&&!individualSwimmer(a.kind)&&last?.frame&&(a.feedAt==null||last.frame[0]-a.feedAt>entityViews[a.kind].settings.feedingInterval))a.feedAt=last.frame[0];
     if(msg.type==='diverMode'&&a.kind==='diver'&&msg.learned===true&&validPolicy(msg.weights)){
       a.swimWeights=msg.weights; a.policyRevision=(a.policyRevision??0)+1;
     }
@@ -650,7 +652,7 @@ export function npcRoom(){
         next.set(id,{kind,id,seat:null,spawn:individualSwimmer(kind)?undefined:[-88+17*index+randomBetween(-3,3),26+randomBetween(-8,8)]});
         index++;
       }
-      if(!next.get('whale')?.seat&&!next.get('shark')?.seat)last=undefined;
+      if(!swimmerKinds.some(kind=>next.get(kind)?.seat))last=undefined;
       animals=next;
       flights.clear();flightSent.clear();surfacePatrols.clear();surfacePatrolSent.clear();
       vesselFrames.clear();vesselForestays.clear();vesselMastRotations.clear();vesselRigContacts.clear();
@@ -760,17 +762,16 @@ export function npcRoom(){
   };
 }
 
-// World contacts reserve the first two slots for the original whale and shark.
-export function individualSwimmer(kind){return kind==='manta'||kind==='diver';}
+// The shared solver owns the first contact slots. Free slots may be reused by clones.
+export {individualSwimmer};
 
 export function writeAnimalContacts(roster,current,animals,joints){
   animals.fill(0);joints?.fill(0);
-  const slots=Array.from({length:8},(_,i)=>i+2);
-  if(!roster.has('whale'))slots.push(0);
-  if(!roster.has('shark'))slots.push(1);
+  const slots=Array.from({length:10-swimmers.length},(_,i)=>i+swimmers.length);
+  for(const {settings} of swimmers)if(!roster.has(settings.kind))slots.push(settings.slot);
   for(const a of roster.values()){
     if(a.kind==='diver')continue;
-    const whale=a.kind==='whale',slot=a.id==='whale'?0:a.id==='shark'?1:slots.shift();
+    const slot=entityViews[a.id]?.settings.slot??slots.shift();
     if(slot===undefined)continue;
     if(a.kind==='manta'){
       const row=a.frame;
@@ -789,12 +790,18 @@ export function writeAnimalContacts(roster,current,animals,joints){
     }
     const row=a.frame??(a.id===a.kind?current:null);
     if(!row||slot>=10)continue;
-    const k=whale?17:9,yaw=row[k+3],c=Math.cos(yaw),s=Math.sin(yaw);
-    const surge=row[whale?27:65]??0,sway=row[whale?38:74]??0;
-    if(joints)joints.set(whale?[(row[31]??0)-(row[29]??0),row[39]??0,row[40]??0,row[41]??0]:
-      [row[202]??0,row[70]??0,row[72]??0,row[201]??0],4*slot);
-    animals.set([whale?1:2,row[k],row[k+1],row[k+2],yaw,row[whale?21:67]??0,
-      surge*c-sway*s,surge*s+sway*c,row[whale?35:203]??0],9*slot);
+    const view=entityViews[a.kind],cfg=view.settings,k=cfg.poseColumn;
+    const yaw=row[cfg.yawColumn],c=Math.cos(yaw),s=Math.sin(yaw);
+    const surge=row[cfg.surgeColumn]??0,sway=row[cfg.swayColumn]??0;
+    if(joints&&view.motion?.articulation){
+      const pose=jointPose(view,row);
+      joints.set([pose.bend,pose.fluke,pose.port,pose.starboard],4*slot);
+    }else if(joints){
+      const [head,peduncle,tail]=cfg.contactJoints;
+      joints.set([row[head]??0,row[peduncle]??0,row[tail]??0,row[cfg.flexFallback]??0],4*slot);
+    }
+    animals.set([cfg.contactType,row[k],row[k+1],row[k+2],yaw,row[cfg.pitchColumn]??0,
+      surge*c-sway*s,surge*s+sway*c,row[cfg.rollColumn]??0],9*slot);
   }
   return animals;
 }

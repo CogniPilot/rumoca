@@ -19,6 +19,15 @@ canvas[hidden], .renderer-status[hidden] { display: none; }
   text-shadow: 0 1px 4px black;
   pointer-events: none;
 }
+.chart-credit {
+  pointer-events: auto;
+  background: #081423cf;
+  border-radius: .3rem;
+  padding: .2rem .45rem;
+}
+@media (max-width: 56rem) {
+  .chart-credit { bottom: 6rem; right: .65rem; }
+}
 .scene-inspection {
   position: absolute;
   z-index: 1;
@@ -51,6 +60,7 @@ canvas:focus-visible { outline: 2px solid #8dd3c6; outline-offset: -3px; }
   border-radius: .5rem;
 }
 .heading div, .camera p { font-size: .875rem; color: #b5c7c8; }
+.heading img { vertical-align: middle; margin-right: .5rem; }
 h1 { margin: .2rem 0 0; font-size: 1.35rem; font-weight: 600; }
 .camera p { margin: 0; }
 .camera .vehicle-light-control { pointer-events: auto; background: #172326; border-radius: .5rem; padding: .65rem; }
@@ -111,6 +121,26 @@ body[data-core-only] #worldPicker { display: none; }
   background: #193d47;
 }
 .session-controls button.held, .camera button[aria-expanded=true] { background: #97dbce; color: #122a31; }
+.transmitter-pads:not([hidden]) {
+  position: absolute; z-index: 1; pointer-events: none;
+  inset: auto 4vw max(6.5rem, env(safe-area-inset-bottom)) 4vw;
+  display: flex; justify-content: space-between; user-select: none;
+}
+.hide-interface .transmitter-pads { display: none; }
+.stick-face {
+  position: relative; cursor: crosshair; pointer-events: auto; touch-action: none;
+  width: clamp(6rem, min(24vw, 32dvh), 10.5rem); aspect-ratio: 1;
+  border-radius: 50%; border: 1px solid #effafba8;
+  background: linear-gradient(#effafb60,#effafb60) center / 1px 100% no-repeat,
+    linear-gradient(#effafb60,#effafb60) center / 100% 1px no-repeat, #0e2b3877;
+  color: white; text-align: center; font: 600 .76rem/1.4 system-ui;
+  text-shadow: 0 1px 3px #001; text-indent: 0; white-space: nowrap;
+}
+.stick-face i {
+  position: absolute; left: 50%; top: 50%; transform: translate(-50%,-50%);
+  width: 20%; aspect-ratio: 1; border-radius: 50%; pointer-events: none;
+  background: var(--accent); box-shadow: 0 1px 5px #0e2b38;
+}
 @media (max-height: 520px), (max-width: 700px) {
   .toolbar {
     inset: max(.5rem, env(safe-area-inset-top)) max(.65rem, env(safe-area-inset-right)) auto max(.65rem, env(safe-area-inset-left));
@@ -191,15 +221,15 @@ main:has(.session-dock) .heading {
 main:has(.session-dock) .heading > div { display: none; }
 main:has(.session-dock) .heading h1 { margin: 0 6rem 0 0; font-size: 1.2rem; }
 main:has(.session-dock) #worldPicker { display: none; }
-.heading #cameraHelp, .session-stats {
+.heading #cameraHelp, .session-readout {
   display: block; margin: .55rem 0 0;
   color: var(--accent);
   font: .89rem/1.45 ui-monospace,monospace;
   white-space: pre-line;
 }
 .heading .session-action { position: absolute; top: .4rem; right: .6rem; font-size: .84rem; padding: .45rem; }
-.heading .session-stats { color: #b8cfd4; }
-.heading.compact :is(#cameraHelp,.session-stats), .session-stats[hidden] { display: none; }
+.heading .session-readout { color: var(--gui-muted, #b8cfd4); }
+.heading.compact :is(#cameraHelp,.session-readout), .session-readout[hidden] { display: none; }
 .camera.session-dock { width: min(var(--dockWidth), 100% - 2*var(--margin)); }
 .session-dock .session-tabs { display: flex; gap: var(--tabGap); width: 100%; padding: .3rem; }
 .session-tabs button { flex: 1 1 auto; min-height: max(var(--tabHeight), 2.6rem); padding: .45rem; font-size: .92rem; border: 0; background: transparent; }
@@ -232,7 +262,7 @@ main:has(.session-dock) #worldPicker { display: none; }
   .session-drawer { max-height: calc(100dvh - 5.5rem); }
   main:has(.session-dock) .heading { width: min(25.25rem, 100%); }
   main:has(.session-dock) .heading h1 { font-size: 1rem; }
-  .heading #cameraHelp, .heading .session-stats { font-size: .75rem; }
+  .heading #cameraHelp, .heading .session-readout { font-size: .75rem; }
   main:has(.session-dock) .scene-panels { top: 9rem; }
   main:has(.session-drawer:not([hidden])) .scene-panels { visibility: hidden; }
   main:has(.session-drawer:not([hidden])) .heading { visibility: hidden; }
@@ -471,7 +501,44 @@ main:has(.session-map:not([hidden])) .scene-panels { top: 26rem; }
   }
 }
 
-.heading.live:not(:has(.session-stats:not([hidden]))) { display: none; }
+.heading.live:not(:has(.session-readout:not([hidden]):not(:empty))) { display: none; }
+.heading.live .session-action { display: none; }
+main:has(.session-dock) .heading.live {
+  padding: var(--panelInset);
+  width: min(calc(var(--headingWidth) * var(--text-scale)), 100%);
+}
+main:has(.session-dock) .heading.live h1 {
+  margin: 0;
+  font-size: calc(var(--headingTitleSize) * var(--text-scale));
+}
+.heading.live:has(.session-telemetry:not([hidden])) :is(.session-location,#cameraHelp,.session-readout) {
+  margin: var(--headingGap) 0 0;
+  font: 400 calc(var(--headingTextSize) * var(--text-scale))/1.25 system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.heading.live .session-location {
+  display: block;
+  color: var(--gui-muted);
+  white-space: normal;
+  text-wrap: balance;
+}
+.heading.live .session-telemetry { color: var(--gui-text); }
+main[data-theme] .heading.live:not(:has(.session-telemetry:not([hidden]))) {
+  width: fit-content;
+  padding: .18rem .45rem;
+  border: 0;
+  border-radius: .35rem;
+  box-shadow: none;
+  pointer-events: none;
+}
+.heading.live:not(:has(.session-telemetry:not([hidden]))) :is(h1,#cameraHelp) { display: none; }
+.heading.live:not(:has(.session-telemetry:not([hidden]))) .session-readout {
+  margin: 0;
+  color: var(--gui-text);
+  font-size: calc(.75rem * var(--text-scale));
+  font-variant-numeric: tabular-nums;
+}
 .session-tabs [data-action=dockToggle] { flex: none; padding: .2rem; line-height: 0; }
 .session-tabs [data-action=dockToggle] img { width: 2.1rem; height: 2.1rem; }
 .session-dock.folded { width: auto; right: auto; }
@@ -629,6 +696,17 @@ main[data-theme] :is(.session-tabs, .session-drawer, .session-map, .hud-panel, .
 main[data-theme] .session-dock {
   color: var(--gui-text);
   font-size: calc(1rem * var(--text-scale));
+}
+@media (width > 700px) and (height > 520px) {
+  main:has(.session-dock) .toolbar {
+    left: var(--margin);
+    top: var(--margin);
+  }
+  .camera.session-dock:not(.folded) {
+    left: var(--margin);
+    bottom: var(--margin);
+    width: min(calc(var(--dockWidth) * var(--text-scale)), 100% - 2*var(--margin));
+  }
 }
 .session-dock :is(button, a, summary, input, select):focus-visible {
   outline: 3px solid var(--gui-highlight);
@@ -791,10 +869,10 @@ main[data-theme] .session-dock {
 .session-drawer .session-controls :is(button.held, button[aria-pressed=true]) { color: var(--gui-onAccent); background: var(--accent); }
 .control-owner { color: var(--gui-muted); font-size: .8em; }
 .session-drawer .session-hint, .session-drawer .session-credit { color: var(--gui-muted); font-size: .82em; }
-@container (max-width: 390px) {
+@container (max-width: 24.375em) {
   .session-dock .session-tabs button { font-size: .75em; padding: .32rem .15rem; }
 }
-@container (max-width: 330px) {
+@container (max-width: 20.625em) {
   .session-dock .session-tabs button span { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
 }
 @media (max-width: 44rem) {
@@ -804,5 +882,7 @@ main[data-theme] .session-dock {
 }
 @media (max-height: 520px) {
   .session-drawer { max-height: calc(100dvh - 6.25rem); }
-  .session-dock .session-tabs svg { display: none; }
+  @container (width > 20.625em) {
+    .session-dock .session-tabs svg { display: none; }
+  }
 }

@@ -74,18 +74,32 @@ enum Gesture {
     Trim,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Copy)]
 struct Key(&'static str);
 
 impl Key {
+    fn code(&self) -> &'static str {
+        self.0.strip_prefix("Shift+").unwrap_or(self.0)
+    }
+    fn shifted(&self) -> bool {
+        self.0.starts_with("Shift+")
+    }
+    fn enabled(&self, keys: &impl Buttons) -> bool {
+        !self.0.is_empty() && (!self.shifted() || Self::shift_down(keys))
+    }
+    fn shift_down(keys: &impl Buttons) -> bool {
+        ["ShiftLeft", "ShiftRight"]
+            .iter()
+            .any(|key| keys.held(key) || keys.tapped(key))
+    }
     fn held(&self, keys: &impl Buttons) -> bool {
-        !self.0.is_empty() && (keys.held(self.0) || keys.tapped(self.0))
+        self.enabled(keys) && (keys.held(self.code()) || keys.tapped(self.code()))
     }
     fn tapped(&self, keys: &impl Buttons) -> bool {
-        !self.0.is_empty() && keys.tapped(self.0)
+        self.enabled(keys) && keys.tapped(self.code())
     }
     fn label(&self) -> &str {
-        match self.0 {
+        match self.code() {
             "ShiftLeft" | "ShiftRight" => "Shift",
             key => key
                 .strip_prefix("Key")
@@ -104,6 +118,7 @@ struct Control {
     optional: bool,
     gesture: Gesture,
     bank: &'static str,
+    show_in_telemetry: bool,
     options: &'static [&'static str],
     override_axis: Option<f64>,
     key: Key,
@@ -120,6 +135,8 @@ struct Control {
     confirmed_by: &'static str,
     display_unit: &'static str,
     gain: f64,
+    shift_boost: bool,
+    key_gain: f64,
     limit: f64,
     neutral: f64,
     initial_readout: &'static str,
@@ -136,19 +153,43 @@ impl Control {
         self.held_for = 0.;
         self.value = if self.parked { 1. } else { self.neutral };
     }
-    fn sample(&mut self, keys: &impl Buttons, shift: bool, dt: f64) {
-        let positive = self.key.held(keys) || self.alternate.held(keys);
+    fn keys_for(&self, transmitter: Option<gamepad::Transmitter>) -> [Key; 2] {
+        if let Some(t) = transmitter
+            && let Some(i) = t.axes.iter().position(|axis| *axis == self.id)
+        {
+            return [Key(t.positive[i]), Key(t.negative[i])];
+        }
+        [self.key, self.negative_key]
+    }
+
+    fn select(&mut self, keys: &impl Buttons) {
+        let advance = self.key.tapped(keys) || self.alternate.tapped(keys);
+        let reverse = self.negative_key.tapped(keys) || self.negative_alternate.tapped(keys);
+        if advance || reverse {
+            self.value = actions::selector_step(self.value, self.options.len(), advance, reverse);
+        }
+    }
+
+    fn sample(
+        &mut self,
+        keys: &impl Buttons,
+        shift: bool,
+        pad_trim: bool,
+        transmitter: Option<gamepad::Transmitter>,
+        dt: f64,
+    ) {
+        let [key, negative_key] = self.keys_for(transmitter);
+        let positive = key.held(keys) || self.alternate.held(keys);
         let direction = f64::from(positive)
-            - f64::from(self.negative_key.held(keys) || self.negative_alternate.held(keys));
+            - f64::from(negative_key.held(keys) || self.negative_alternate.held(keys));
         let analog = keys.pressure(self.alternate.0) - keys.pressure(self.negative_alternate.0);
-        let pad_trim = keys.held("PadDown") || keys.tapped("PadDown");
         let axis = if pad_trim && self.alternate.0.starts_with("PadRight") {
             0.
         } else {
             analog
         };
-        let direction = (direction + axis).clamp(-1., 1.);
-        let tap = self.key.tapped(keys) || self.alternate.tapped(keys);
+        let direction = self.demand(direction, axis, keys);
+        let tap = key.tapped(keys) || self.alternate.tapped(keys);
         self.value = match self.gesture {
             Gesture::Toggle | Gesture::Count if tap => self.press(false),
             Gesture::Hold => {
@@ -162,7 +203,6 @@ impl Control {
             Gesture::Lever => {
                 (self.value + direction * self.gain * dt).clamp(-self.limit, self.limit)
             }
-            Gesture::Select if tap => (self.value + 1.) % self.options.len() as f64,
             Gesture::Axis => self.override_axis.unwrap_or_else(|| {
                 instruments::axis_command(
                     if shift { 0. } else { direction },
@@ -232,6 +272,7 @@ pub struct Readout {
 
 #[derive(Default, Clone)]
 pub struct Panel {
+    transmitter: Option<gamepad::Transmitter>,
     plot: chart::Plot,
     points: &'static [chart::Point],
     pub instances: &'static [instances::Set],
@@ -333,8 +374,16 @@ impl Panel {
                     &c.pad_latch,
                 ]
             })
-            .map(|k| k.0)
+            .flat_map(|key| match key.shifted() {
+                true => [key.code(), "ShiftLeft", "ShiftRight"],
+                false => [key.code(), "", ""],
+            })
             .chain(self.manual_axes.iter().map(|a| a.maximum_key))
+            .chain(
+                self.transmitter()
+                    .into_iter()
+                    .flat_map(|t| t.positive.into_iter().chain(t.negative)),
+            )
             .filter(|code| !code.is_empty())
     }
     /// Seed each launch once. A reset restores that same configuration.
@@ -397,21 +446,33 @@ impl Panel {
         self.controls.iter().any(|c| c.id == id && c.value != 0.)
     }
     pub fn update(&mut self, keys: &impl Buttons, dt: f64) -> bool {
-        let shift = ["ShiftLeft", "ShiftRight"]
+        let trim = self
+            .controls
             .iter()
-            .any(|key| keys.held(key) || keys.tapped(key))
-            && self
-                .controls
-                .iter()
-                .any(|c| matches!(c.gesture, Gesture::Trim));
+            .any(|c| matches!(c.gesture, Gesture::Trim));
+        let shift = trim && Key::shift_down(keys);
+        let pad_trim = trim && (keys.held("PadDown") || keys.tapped("PadDown"));
         if !shift && keys.tapped("Home") {
             self.reset();
             return true;
         }
         self.guard.advance(dt);
-        for c in &mut self.controls {
+        // Adopt a newly selected layout in the same sample as the selector tap.
+        for c in self
+            .controls
+            .iter_mut()
+            .filter(|c| matches!(c.gesture, Gesture::Select))
+        {
+            c.select(keys);
+        }
+        let transmitter = self.active_transmitter();
+        for c in self
+            .controls
+            .iter_mut()
+            .filter(|c| !matches!(c.gesture, Gesture::Select))
+        {
             let old = c.value;
-            c.sample(keys, shift, dt);
+            c.sample(keys, shift, pad_trim, transmitter, dt);
             if matches!(c.gesture, Gesture::Toggle)
                 && c.value != old
                 && self.guard.reject(c.id, c.value > 0.5)
@@ -648,7 +709,7 @@ mod tests {
                 for key in [&control.key, &control.alternate] {
                     if !key.0.is_empty() {
                         assert_eq!(
-                            panel.keys().filter(|code| *code == key.0).count(),
+                            panel.keys().filter(|code| *code == key.code()).count(),
                             1,
                             "{id}.{} shares {}",
                             control.id,
@@ -802,11 +863,19 @@ mod tests {
         assert!(panel.set_switch("throttle", true).is_err());
     }
 
+    fn rdd2_panel_frame(panel: &Panel) -> (Vec<String>, Vec<f64>) {
+        let outputs = panel.outputs(true, 0).query(None).unwrap();
+        let mut values = vec![0.; outputs.names.len()];
+        outputs.split_instances(&mut values);
+        outputs.split_paths(&mut values).unwrap();
+        assert!(panel.sample(&values).unwrap().links.is_empty());
+        (outputs.names, values)
+    }
+
     #[test]
     fn rdd2_shows_battery_fraction_as_percent() {
         let panel = Panel::for_entity("Rdd2").unwrap();
-        let outputs = panel.outputs(true, 0).bind(None).unwrap();
-        let mut values = vec![0.; outputs.len()];
+        let (outputs, mut values) = rdd2_panel_frame(&panel);
         let index = |name| outputs.iter().position(|id| id == name).unwrap();
         values[index("impactTime")] = -1.;
         for (fraction, text) in [(1., "100.0%"), (0.625, "62.5%"), (0., "0.0%")] {
@@ -821,8 +890,7 @@ mod tests {
     #[test]
     fn rdd2_flight_gauges_read_voltage_and_received_power() {
         let panel = Panel::for_entity("Rdd2").unwrap();
-        let outputs = panel.outputs(true, 0).bind(None).unwrap();
-        let mut values = vec![0.; outputs.len()];
+        let (outputs, mut values) = rdd2_panel_frame(&panel);
         let index = |name| outputs.iter().position(|id| id == name).unwrap();
         values[index("batteryVoltage")] = 16.786;
         values[index("baseStationRssi")] = -43.7;
@@ -850,7 +918,7 @@ mod tests {
                 .unwrap();
             values[7 + arm] = start;
             panel.initialize(&values).unwrap();
-            panel.update(&QuickTap(&["KeyE"]), 0.02);
+            panel.update(&QuickTap(&["ShiftLeft", "KeyC"]), 0.02);
             assert_eq!(panel.active("arm"), start == 0.);
             panel.reset();
             assert_eq!(panel.active("arm"), start == 1.);

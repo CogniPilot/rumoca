@@ -8,6 +8,74 @@ pub fn harbor_materials(env: &Environment<'_>, out: &mut String) -> Result<()> {
     Ok(())
 }
 
+pub fn marine_materials(env: &Environment<'_>, out: &mut String) -> Result<()> {
+    out.push_str(&env.render_str(crate::STAGE, context!(part => "marine"))?);
+    Ok(())
+}
+
+pub(super) fn finish_interface(model: &str) -> Option<Interface> {
+    Some(match model {
+        "MarineScan" => sample_ports!("level"; "p" => "x y z", "scanAxis" => "axisX axisY axisZ"),
+        "RevealWire" => sample_ports!("red green blue alpha";
+            "spawnLevel" => "level", "scanUpper" => "upper", "scanLower" => "lower",
+            "scanHeight" => "height", "scanTime" => "seconds"),
+        "RevealSurface" => sample_ports!("red green blue";
+            "spawnLevel" => "level", "scanLower" => "lower", "scanHeight" => "height",
+            "outgoingLight" => "r g b"),
+        "DenticleColor" => sample_ports!("red green blue";
+            "diffuseColor" => "baseR baseG baseB", "detail" => "detailR detailG detailB"),
+        "SailStripe" => sample_ports!("reflectance";
+            "sailZ" => "z", "tapRows" => "row1 row2 row3 row4"),
+        "FlagBacklight" => sample_ports!("red green blue";
+            "vMapUv" => "u v", "normal" => "nx ny nz",
+            "directionalLights[0].direction" => "sunX sunY sunZ", "metalnessFactor" => "metalness",
+            "directionalLights[0].color" => "sunR sunG sunB", "diffuseColor" => "clothR clothG clothB"),
+        "BasinTile" => sample_ports!("repeatU repeatV";
+            "basinFinish" => "pitch box tube", "normal" => "normalX normalY",
+            "axes[0]" => "xx xy xz", "axes[1]" => "yx yy yz", "axes[2]" => "zx zy zz"),
+        "BasinUV" => sample_ports!("x y"; "mapUv" => "u v", "tile" => "repeatU repeatV"),
+        "BasinVolume" => sample_ports!("u v w"; "wallLightPosition" => "x y z",
+            "wallOrigin" => "minX minY minZ", "wallExtent" => "rangeX rangeY rangeZ"),
+        "BasinDiffuse" => sample_ports!("r g b"; "lightUv.y" => "v",
+            "wash" => "red green blue alpha", "wallOrigin.w" => "peak",
+            "fixtureNormal" => "normalX normalY normalZ", "diffuseWash" => "diffuseR diffuseG diffuseB"),
+        "MarineView" => sample_ports!("x y z facing"; "vViewPosition" => "viewX viewY viewZ",
+            "normal" => "nx ny nz"),
+        "MarineBody" => sample_ports!("ahead port up"; "position" => "x y z", "sourceYUp" => "yUp"),
+        "CruiserSky" => sample_ports!("u v mip"; "skyDir" => "east north up",
+            "isGlass" => "glass", "isGelcoat" => "gelcoat"),
+        "DeckReflection" => sample_ports!("red green blue"; "skyDir.z" => "up",
+            "marineRay.w" => "facing", "metalnessFactor" => "metal", "skyLight" => "skyR skyG skyB"),
+        "CruiserGlass" => sample_ports!("red green blue opacity"; "skyDir.z" => "up",
+            "marineRay.w" => "facing", "hull" => "hull", "float(gl_FrontFacing)" => "front",
+            "outgoingLight" => "r g b", "diffuseColor.a" => "a", "skyLight" => "skyR skyG skyB"),
+        "CruiserCabin" => sample_ports!("red green blue"; "room" => "x y z",
+            "marineRay.w" => "facing", "metalnessFactor" => "metal", "diffuseColor" => "r g b"),
+        "CruiserGelcoat" => sample_ports!("red green blue"; "skyDir.z" => "up",
+            "marineRay.w" => "facing", "roughFibreglass" => "rough", "skyLight" => "skyR skyG skyB"),
+        "CruiserWear" => sample_ports!("red green blue damaged"; "panelCondition" => "health",
+            "diffuseColor" => "r g b", "hullPoint" => "x _ z",
+            "holeCentre" => "centerX centerZ", "holeRadius" => "radius"),
+        "CruiserPanel" => sample_ports!("seed"; "panelIndex" => "panel"),
+        "CruiserFracture" => sample_ports!("lip angle width tooth cutout"; "hullPoint" => "x _ z",
+            "holeCentre" => "centerX centerZ", "holeRadius" => "radius", "fractureSeed" => "seed"),
+        "CruiserLaminate" => sample_ports!("red green blue rough";
+            "hullPoint" => "x _ z", "fractureSeed" => "seed", "puncture.lip" => "lip",
+            "puncture.angle" => "angle", "puncture.width" => "width", "puncture.tooth" => "tooth",
+            "wear" => "r g b"),
+        "CruiserRoughness" => sample_ports!("result";
+            "roughnessFactor" => "initialRoughness", "roughFibreglass" => "rough"),
+        "CruiserRipple" => {
+            sample_ports!("dx dy dry"; "poolFlow" => "x y depth speed", "poolTime" => "clock_s")
+        }
+        "PoolNormal" => sample_ports!("x y z"; "normal" => "nx ny nz", "ripple" => "dx dy",
+            "poolX" => "xx xy xz", "poolY" => "yx yy yz"),
+        "CruiserSheen" => sample_ports!("red green blue opacity";
+            "marineRay.w" => "facing", "diffuseColor.a" => "a"),
+        _ => return None,
+    })
+}
+
 pub(super) fn interface(symbol: &str) -> Result<Interface> {
     Ok(match symbol {
         "reefColony" => sample_ports!(
@@ -209,4 +277,82 @@ fn terrain(symbol: &str) -> Result<Interface> {
         ),
         _ => anyhow::bail!("unknown harbor kernel {symbol}"),
     })
+}
+
+#[test]
+fn marine_bindings_follow_compiled_ports_and_require_cutout() -> Result<()> {
+    let mut env = Environment::new();
+    env.set_undefined_behavior(minijinja::UndefinedBehavior::Strict);
+    env.add_global("kernels", "planetKernels");
+    let mut bundle = String::new();
+    assert!(marine_materials(&env, &mut bundle).is_err());
+    for model in [
+        "BasinTile",
+        "BasinUV",
+        "BasinVolume",
+        "BasinDiffuse",
+        "FlagBacklight",
+        "SailStripe",
+        "DenticleColor",
+        "MarineScan",
+        "RevealWire",
+        "RevealSurface",
+        "MarineBody",
+        "MarineView",
+        "CruiserSky",
+        "DeckReflection",
+        "CruiserGlass",
+        "CruiserCabin",
+        "CruiserGelcoat",
+        "CruiserWear",
+        "CruiserPanel",
+        "CruiserFracture",
+        "CruiserLaminate",
+        "CruiserRoughness",
+        "CruiserRipple",
+        "PoolNormal",
+        "CruiserSheen",
+    ] {
+        let (ports, fields) = finish_interface(model).unwrap();
+        let inputs = ports
+            .iter()
+            .flat_map(|(_, group)| group.split_whitespace())
+            .rev()
+            .filter(|p| *p != "_")
+            .collect::<Vec<_>>()
+            .join(" ");
+        if model == "CruiserFracture" {
+            assert!(
+                crate::bind_material(
+                    &mut env,
+                    &mut bundle,
+                    model,
+                    &inputs,
+                    "lip angle width tooth",
+                    String::new()
+                )
+                .is_err()
+            );
+        }
+        crate::bind_material(&mut env, &mut bundle, model, &inputs, fields, String::new())?;
+    }
+    marine_materials(&env, &mut bundle)?;
+    assert!(!bundle.contains("planetKernels"));
+    assert!(crate::render(&env, "PlanetView.glsl")?.contains("planetKernels"));
+    assert_eq!(
+        bundle
+            .matches("earthMarineBody(sourceYUp,position.z,position.y,position.x)")
+            .count(),
+        2
+    );
+    assert_eq!(
+        bundle
+            .matches("earthCruiserSky(isGelcoat,isGlass,skyDir.z,skyDir.y,skyDir.x)")
+            .count(),
+        3
+    );
+    assert!(bundle.contains("earthBasinUV(tile.y,tile.x,mapUv.y,mapUv.x)"));
+    assert!(bundle.contains("earthCruiserLaminate(wear.z,wear.y,wear.x,puncture.tooth"));
+    assert!(bundle.contains("if(puncture.cutout>0.)discard;"));
+    Ok(())
 }

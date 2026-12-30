@@ -4,9 +4,13 @@ use bevy::prelude::*;
 use rumoca_adapter_bevy::EntityPose;
 use rumoca_lab::instances::Set;
 use rumoca_lab_bevy::Result;
-use std::{fs, path::Path};
+use std::path::Path;
 
-pub(super) fn stage(library: &Path, dir: &Path, set: Set) -> Result<()> {
+pub(super) fn register(
+    library: &Path,
+    sources: &mut super::catalog::Sources,
+    set: Set,
+) -> Result<()> {
     let model = set.package()?;
     let resource = library
         .join("Resources/Visualization")
@@ -16,8 +20,7 @@ pub(super) fn stage(library: &Path, dir: &Path, set: Set) -> Result<()> {
         .join(model)
         .join("Resources/Visualization")
         .join(set.asset);
-    let bytes = crate::assets::scene_from(&[&local, &resource])?;
-    fs::write(dir.join(set.filename()), crate::assets::native_glb(&bytes)?)?;
+    sources.add_first(set.filename(), &[&local, &resource])?;
     Ok(())
 }
 
@@ -37,8 +40,11 @@ fn secondary_entities_load_embedded_meshes_from_both_pack_layouts() -> Result<()
             count: 1,
             show_with: "",
         };
-        stage(&library, dir.path(), set)?;
-        assert!(fs::read(dir.path().join(set.filename()))?.starts_with(b"glTF"));
+        let mut sources = super::catalog::Sources::default();
+        register(&library, &mut sources, set)?;
+        let key = set.filename();
+        assert!(!dir.path().join(&key).exists());
+        assert!(sources.read(Path::new(&key))?.is_some());
     }
     Ok(())
 }

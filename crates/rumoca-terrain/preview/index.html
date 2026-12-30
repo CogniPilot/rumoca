@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Terrain · Rumoca Lab</title>
+<link rel="icon" href="../../sim/rumoca-tab.svg">
+<style>
+*{box-sizing:border-box}
+body{margin:0;color:#f3fafc;background:#112f3f;font:14px/1.4 Inter,system-ui,sans-serif}
+canvas{display:block;width:100vw;height:100dvh;touch-action:none;cursor:grab}
+canvas:active{cursor:grabbing}
+nav,aside,footer,.group{display:flex;align-items:center;gap:4px}
+nav,aside,footer,#error{position:fixed;z-index:1;border:1px solid #ffffff27;background:#0c2635ed;box-shadow:0 3px 16px #05192526;border-radius:16px;padding:6px}
+nav{top:18px;left:18px}
+nav img{width:30px;margin:0 5px 0 8px;filter:brightness(0) invert()}
+nav strong{margin:0 12px 0 0;font-size:15px}
+button,a{appearance:none;background:none;text-decoration:none;color:inherit;font:inherit;font-weight:550;border:0;border-radius:10px;min-height:38px;min-width:38px;display:grid;place-content:center;padding:0 11px;cursor:pointer}
+button:hover,a:hover{background:#30505e}
+button:focus-visible,a:focus-visible{outline:3px solid #ffcc79}
+[aria-current],button[aria-pressed=true]{background:#80e1ce;color:#06242b}
+aside{right:18px;top:18px;flex-direction:column;align-items:flex-end;padding:11px 16px;gap:0}
+#state{font-weight:650;color:#89ebd6}
+#stats{color:#d2e2eb;font-size:13px;font-variant-numeric:tabular-nums}
+footer{bottom:27px;left:50%;transform:translateX(-50%);white-space:nowrap;gap:10px}
+footer .group+.group{border-left:1px solid #ffffff38;padding-left:9px}
+footer span{padding-left:10px;font-size:12px;color:#c5dfe7;letter-spacing:1px}
+#further,#closer{font-size:22px;padding:0}
+small{position:fixed;bottom:3px;left:12px;color:white;text-shadow:0 1px 4px black;background:#0c2434a8;border-radius:4px;padding:1px 6px}
+small a{display:inline;min-height:0;padding:0;text-decoration:underline}
+#error{top:45%;left:50%;transform:translate(-50%,-50%);padding:14px}
+#error:empty{display:none}
+@media(max-width:830px){
+nav{top:8px;left:8px}nav strong,footer span{display:none}
+aside{top:72px;left:8px;right:auto;text-align:left;align-items:flex-start}
+footer{flex-wrap:wrap;justify-content:center;gap:1px;width:fit-content;min-width:320px;bottom:32px}
+footer .group+.group{border:none;padding:0}
+small{font-size:10px;left:4px}
+}
+</style>
+<canvas id="view" aria-label="3D terrain. Drag to orbit. Shift-drag or use arrow keys to pan. Scroll or pinch to zoom."></canvas>
+<nav aria-label="Survey area"><img src="../../sim/rumoca-tab.svg" alt=""><strong>Rumoca Lab</strong>
+<a id="indianapolis" href="?site=indianapolis">Indianapolis</a><a id="lafayette" href="?site=lafayette">Lafayette</a></nav>
+<aside><div id="state">Loading terrain</div><div id="stats">Indiana · Aerial survey</div></aside>
+<div id="error" role="alert"></div>
+<footer>
+<div class="group" role="group" aria-label="Camera">
+<button id="reset" title="Return to the starting block (R)">Block</button>
+<a id="street" href="?view=street" title="Explore at eye level with WASD or arrow keys">Street</a>
+<button id="overview" title="Show the whole survey">Overview</button>
+<button id="further" aria-label="Zoom out">−</button><button id="closer" aria-label="Zoom in">+</button>
+</div>
+<div class="group" role="group" aria-label="Level of detail">
+<span>LOD</span>
+<button id="mode-1">Auto</button>
+<button id="mode0" title="Whole region">0</button><button id="mode1" title="Aerial imagery">1</button>
+<button id="mode2" title="Building shapes">2</button><button id="mode3" title="Detailed geometry and materials">3</button>
+</div>
+</footer>
+<small>Drag to orbit · WASD to move · Scroll to zoom &nbsp; | &nbsp; Indiana GIO · IndyGIS · US Census · <a href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a></small>
+<script type="module">
+import * as THREE from "../../sim/vendor/three.module.mjs";
+import {GLTFLoader} from "../../sim/vendor/gltf-loader.mjs";
+import {bindCoverage} from "./coverage.mjs";
+import init, {start} from "./terrain.js";
+await init();
+await start(THREE, GLTFLoader, bindCoverage);
+</script>
+</html>

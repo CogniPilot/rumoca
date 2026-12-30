@@ -143,7 +143,7 @@ export function connectFlightDeck({radio,placement,scene,camera,canvas,renderer,
   const {body,world} = placement;
   const pilot={toggle:tapKey};
   const displays = mountCockpitDisplays(body, body, read, signal, scene, renderer,
-    {value:'high'}, {world, redraw, layer:0, viewport});
+    {value:'high'}, {world, redraw, layer:0, viewport, district:placement.district});
   placement.displayPass=displays.displayPass;
   placement.visor=()=>displays.visor;
   signal.addEventListener('abort',()=>{

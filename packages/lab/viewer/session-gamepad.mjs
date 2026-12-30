@@ -21,10 +21,9 @@ export function readPad(pad) {
   return {axes,buttons,left,right};
 }
 
-export function bindGamepad({signal,codes=new Set(),change,worker,hud}) {
+export function bindGamepad({signal,codes=new Set(),change,worker,hud,bindings=legend.buttons}) {
   if (signal.aborted || !navigator.getGamepads) return;
   const controller=new hud.runtime.SessionController();
-  const bindings=legend.buttons;
   let frame, index, previous, time=0, back=false;
   const release=()=>{
     if(!previous) return;
@@ -56,7 +55,7 @@ export function bindGamepad({signal,codes=new Set(),change,worker,hud}) {
     const pad=pads[index] ?? Array.from(pads).find(p=>readPad(p));
     const sample=readPad(pad);
     if(!sample || (index!==undefined && index!==pad.index)) return reset();
-    if(index===undefined)hud.gamepad?.(true);
+    if(index===undefined)hud.gamepad?.(true,bindings);
     index=pad.index;
     const {axes,buttons,left,right}=sample;
     const modal=!!document.querySelector('dialog[open],[aria-modal="true"]:not(dialog,[hidden])');
@@ -73,10 +72,11 @@ export function bindGamepad({signal,codes=new Set(),change,worker,hud}) {
     if(!previous || axes.some((v,i)=>v!==previous.axes[i])) worker?.postMessage({axes});
     const prior=previous;
     previous={axes,buttons,yaw,pitch};
+    const canCycle=controller.can_cycle() && !legend.vertical.some(code=>buttons[bindings.indexOf(code)]);
     for(const [i,code] of bindings.entries()){
       if(buttons[i]===!!prior?.buttons[i])continue;
       if(codes.has(code)) change('pad',[code],buttons[i]);
-      else if(buttons[i] && !code.startsWith('Pad') && (!code.endsWith('Camera') || controller.can_cycle())) hud.activate(code);
+      else if(buttons[i] && !code.startsWith('Pad') && (!code.endsWith('Camera') || canCycle)) hud.activate(code);
       if(!previous)break;
     }
   },error=>{

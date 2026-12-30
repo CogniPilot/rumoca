@@ -21,8 +21,8 @@ web = ["hud", "bevy/bevy_log", "bevy/bevy_winit", "bevy/webgpu", "dep:wasm-bindg
 web-pbr = ["bevy/bevy_log", "bevy/bevy_pbr", "bevy/bevy_winit", "bevy/webgpu", "dep:wasm-bindgen"]
 web-scene = ["web-pbr", "dep:rumoca-lab"]
 web-ocean = ["hud", "web-pbr", "bevy/bevy_gltf", "bevy/png", "bevy/reflect_auto_register"]
-multiplayer = ["dep:tryst", "dep:tokio", "dep:http"]
-desktop = ["dep:bytemuck", "dep:zeno", "rumoca-lab-codegen/charts", "rumoca-lab-codegen/recordings", "dep:rumoca-sim", "rumoca-lab/solve-graph", "dep:num_cpus", "dep:sysctl", "dep:gilrs", "rumoca-lab/audio", "rumoca-lab/display-store", "dep:rumoca-core", "dep:dirs", "dep:toml", "dep:sha2", "dep:clap", "native-fmi", "multiplayer", "camera", "bevy/bevy_pbr", "hud", "bevy/bevy_gltf", "bevy/bevy_log", "bevy/bevy_winit", "bevy/mesh_picking", "bevy/png", "bevy/reflect_auto_register", "bevy/webp", "bevy/jpeg", "bevy/multi_threaded", "bevy/x11"]
+multiplayer = ["dep:tryst", "dep:tokio", "dep:http", "dep:tokio-tungstenite", "dep:futures-util"]
+desktop = ["dep:rumoca-terrain", "dep:flate2", "dep:bytemuck", "dep:zeno", "rumoca-lab-codegen/charts", "rumoca-lab-codegen/recordings", "dep:rumoca-sim", "rumoca-lab/solve-graph", "dep:num_cpus", "dep:sysctl", "dep:gilrs", "rumoca-lab/audio", "rumoca-lab/display-store", "dep:rumoca-core", "dep:dirs", "dep:toml", "dep:sha2", "dep:clap", "native-fmi", "multiplayer", "camera", "bevy/bevy_pbr", "hud", "bevy/bevy_gltf", "bevy/bevy_log", "bevy/bevy_winit", "bevy/mesh_picking", "bevy/png", "bevy/reflect_auto_register", "bevy/webp", "bevy/jpeg", "bevy/multi_threaded", "bevy/x11"]
 
 [[bin]]
 name = "rumoca-lab-bevy"
@@ -56,13 +56,17 @@ num_cpus = { optional = true, version = "1.17" }
 sysctl = { optional = true, version = "0.6" }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+rumoca-terrain = { path = "../rumoca-terrain", optional = true, default-features = false, features = ["native-runtime"] }
+flate2 = { version = "1", optional = true }
 gilrs = { optional = true, version = "0.11.2" }
 toml = { version = "0.8", optional = true }
 dirs = { optional = true, version = "6" }
 clap = { optional = true, version = "4.6", features = ["derive"] }
 http = { optional = true, version = "1" }
 tryst = { optional = true, version = "=0.1.0" }
-tokio = { optional = true, version = "1.53", features = ["rt", "sync", "time", "macros"] }
+tokio = { optional = true, version = "1.53", features = ["rt", "sync", "time", "macros", "net"] }
+tokio-tungstenite = { optional = true, version = "0.30", features = ["rustls-tls-webpki-roots"] }
+futures-util = { optional = true, version = "0.3", features = ["sink"] }
 fmi = { optional = true, version = "=0.8.0", default-features = false, features = ["fmi3"] }
 roxmltree = { optional = true, version = "0.21" }
 tempfile = { optional = true, version = "3" }

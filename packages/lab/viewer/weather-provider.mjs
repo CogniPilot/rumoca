@@ -3,11 +3,15 @@ import {decodeWeather, windComponents} from './weather-timeline.mjs';
 
 const oceanStartupForecast = new URL('./assets/weather/ocean-noaa-gfs-20261224T1500Z.json', import.meta.url);
 
-export async function loadOceanStartupWeather(address, signal) {
+export function loadOceanStartupWeather(address, signal) {
+  return loadStartupWeather(address, signal, oceanStartupForecast);
+}
+
+export async function loadStartupWeather(address, signal, fallback) {
   const file = address.searchParams.get('weatherFile');
   const mode = address.searchParams.get('weather');
-  if (!file && (mode === 'manual' || mode === 'live')) return;
-  const source = file ? new URL(file, address) : oceanStartupForecast;
+  if (!file && (!fallback || mode === 'manual' || mode === 'live')) return;
+  const source = file ? new URL(file, address) : fallback;
   if (source.origin !== address.origin) throw new Error('Preloaded weather must be served alongside the simulation.');
   const response = await fetch(source, {signal});
   if (!response.ok) throw new Error('Could not load pinned weather (HTTP ' + response.status + ').');

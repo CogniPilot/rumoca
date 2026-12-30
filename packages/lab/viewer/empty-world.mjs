@@ -22,8 +22,28 @@ async function emptyViewport(canvas, signal, redraw, ocean) {
   return viewport;
 }
 
-export async function openEmptyWorld(canvas, reset) {
+// Streaming resources may be live while the HUD and controls are still loading.
+export async function mountPageScene(page, mount) {
+  const lifetime = new AbortController();
+  const {signal} = lifetime;
+  page.addEventListener('pagehide', event => {
+    if (!event.persisted) lifetime.abort();
+  }, {signal});
+  try {
+    await mount(signal);
+  } catch (error) {
+    lifetime.abort();
+    throw error;
+  }
+}
+
+export function openEmptyWorld(canvas, reset) {
+  return mountPageScene(window, signal => mountEmptyWorld(canvas, reset, signal));
+}
+
+async function mountEmptyWorld(canvas, reset, signal) {
   const [views, runtime] = await Promise.all([emptyWorldCameraViews(), T.native ?? labRuntime()]);
+  signal.throwIfAborted();
   const scene = new T.Scene();
   const preview = tilePreview(devicePixelRatio);
   const lighting = {sun: new T.Vector3(preview.sunX, preview.sunY, preview.sunZ).normalize(), yUp: true};
@@ -38,17 +58,20 @@ export async function openEmptyWorld(canvas, reset) {
     scene.add(grid);
   }
   const camera = new T.PerspectiveCamera(preview.fov, 1, preview.nearPlane, preview.farPlane);
-  const lifetime = new AbortController();
-  const {signal} = lifetime;
   const params = new URLSearchParams(location.search);
   const placement = !document.body.hasAttribute('data-core-only') && params.has('placement')
     ? await (await import('./catalog-view.mjs')).catalogPlacement(scene, params, signal)
     : undefined;
+  signal.throwIfAborted();
   // A cockpit near plane of a few centimetres and a 20 km landscape
   // must still resolve the centimetres between water, paint and terrain.
   const renderer = useThree ? new T.WebGLRenderer({
-    canvas, antialias: true, logarithmicDepthBuffer: Boolean(placement?.world.preview?.tiles)
+    canvas, antialias: true, logarithmicDepthBuffer: Boolean(placement?.district)
   }) : {domElement:canvas};
+  signal.addEventListener('abort', () => {
+    grid?.dispose();
+    renderer.dispose?.();
+  }, {once:true});
   const worldLabel = placement?.world.name ?? labels.empty;
   const services = (names=[], audio=[]) => SceneServices({
     catalog:+!!placement, hasEntity:+!!placement?.entity, grid:+!!placement?.grid,
@@ -95,9 +118,10 @@ export async function openEmptyWorld(canvas, reset) {
     Number(Number.isFinite(heightAboveGround)), placement?.waterLevel ?? 0).altitude;
   const environment = placement && await (await import('./catalog-view.mjs')).displaySettings(
     scene, placement, surface, signal, renderer, redraw);
+  signal.throwIfAborted();
   viewport?.projectToWebGL({
     lighting: environment?.lighting, surface, tiled:Boolean(placement?.district), redraw,
-    logarithmicDepthBuffer:Boolean(placement?.world.preview?.tiles),
+    logarithmicDepthBuffer:Boolean(placement?.district),
   });
   const planet = environment?.lighting.site?.orbitalZoom
     ? (await import('./scene-planet.mjs')).scenePlanet(canvas, camera, environment.lighting, signal, redraw)
@@ -115,14 +139,15 @@ export async function openEmptyWorld(canvas, reset) {
   const cockpitLights = sceneAccess.panelLights
     ? (await import('./worlds/city/flight-lights.mjs')).deckLights(scene, signal)
     : undefined;
+  signal.throwIfAborted();
   let instruments, updateAudio;
-  function connectInstruments({instruments:names = [], audio}, signal, tapKey) {
+  function connectInstruments({instruments:names = [], audio = []}, signal, tapKey) {
     const access = services(names,audio);
     const slots = new Map(names.map((name, i) => [name, i]));
     let values;
     const read = name => values?.[slots.get(name)];
     surface.bindLights(placement,read,signal,redraw);
-    if (audio?.length) {
+    if (audio?.length || placement.world.ambience || placement.district?.ambience) {
       const effects = media.mountAudioEffects(signal,hud.radio);
       const atc=access.receiver && hud.tower(signal);
       let tower;
@@ -131,17 +156,19 @@ export async function openEmptyWorld(canvas, reset) {
         tower=towerAudio(file=>library.modelAssetUrl(placement.world.id,file),read,()=>Number(canvas.dataset.time??0),atc,()=>!placement.matchAudio?.teamChannel);
         effects.attach(tower);
       });
-      const level = hud.enableAudio(signal,audio);
+      const landscape = media.mountLandscape(effects,placement,signal);
+      const level = hud.enableAudio(signal,audio ?? []);
       const clip = file => library.modelAssetUrl(placement.entity.id,file);
       if (placement.matchAudio) {
         placement.matchAudio.voiceEnabled(hud.voiceEnabled);
         effects.attach(placement.matchAudio);
       }
-      effects.attach(media.telemetryAudio(audio,clip,placement.body,read,hud.voiceEnabled));
+      if (audio?.length) effects.attach(media.telemetryAudio(audio,clip,placement.body,read,hud.voiceEnabled));
       updateAudio = () => {
         if (tower) atc.display(tower.message());
         const {gain,playing} = level();
         effects.setVolume(gain);
+        landscape?.update(camera.position,environment.lighting.sun.z,environment.lighting.weather);
         effects.update(camera,!!playing);
       };
       signal.addEventListener('abort',() => { updateAudio = undefined; },{once:true});
@@ -258,8 +285,11 @@ export async function openEmptyWorld(canvas, reset) {
 
   drawFrame = guardedFrame(draw);
   function redraw() {
-    if (drawFrame) frame ??= requestAnimationFrame(drawFrame);
+    if (drawFrame && !signal.aborted) frame ??= requestAnimationFrame(drawFrame);
   }
+  signal.addEventListener('abort', () => {
+    if (frame !== undefined) cancelAnimationFrame(frame);
+  }, {once:true});
 
   reset.addEventListener('click', cameraPane.reset, {signal});
   const editing = event => event.target.closest?.('dialog, input, select, textarea, [contenteditable]');
@@ -354,15 +384,9 @@ export async function openEmptyWorld(canvas, reset) {
     bindGamepad({signal,hud});
   }
 
+  signal.throwIfAborted();
   const observer = new ResizeObserver(redraw);
+  signal.addEventListener('abort', () => observer.disconnect(), {once:true});
   observer.observe(canvas);
-  addEventListener('pagehide', event => {
-    if (event.persisted) return;
-    lifetime.abort();
-    observer.disconnect();
-    if (frame !== undefined) cancelAnimationFrame(frame);
-    grid?.dispose();
-    renderer.dispose?.();
-  }, {signal});
   redraw();
 }

@@ -74,13 +74,16 @@ impl Setup {
         self.profile = profile;
     }
 
-    pub(super) fn image(&self, source: &str) -> Option<&super::prepared::Image> {
+    pub(super) fn image(
+        &self,
+        source: &super::prepared::Manifest,
+    ) -> Option<&super::prepared::Image> {
         self.optimized
             .then(|| self.forecast.image(source))
             .flatten()
     }
 
-    pub(super) fn watch(&self, source: &str) -> Option<Watch> {
+    pub(super) fn watch(&self, source: &super::prepared::Manifest) -> Option<Watch> {
         self.optimized
             .then(|| self.forecast.watch(source))
             .flatten()

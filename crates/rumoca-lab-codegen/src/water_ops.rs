@@ -3,6 +3,7 @@ pub(crate) const ABI: &[&str] = &[
     "Rumoca.Rendering.OceanCloud.VaporLookup",
     "Rumoca.Rendering.OceanCloud.CloudSample",
     "Rumoca.Rendering.OceanCloud.CloudOctaves",
+    "Rumoca.Rendering.WaterQuery.PeriodicCell",
     "Rumoca.Rendering.WaterQuery.WaterCell",
     "Rumoca.Rendering.WaterQuery.WaterSprayPoint",
     "Rumoca.Rendering.WaterQuery.WaterOffset",
@@ -163,7 +164,7 @@ pub(crate) fn stages(
     rumoca_adapter_threejs::ocean_dome(env, glsl)?;
     rumoca_adapter_threejs::bind_waterline(env, glsl)?;
     cruiser(env, glsl, session)?;
-    finishes(env, glsl)?;
+    rumoca_adapter_threejs::marine_materials(env, glsl)?;
     rumoca_adapter_threejs::ocean_tiles(env, glsl)?;
     let layout = crate::flight::recording_table(session, "Rumoca.Rendering.SubmergedLamp.Layout")?;
     rumoca_adapter_threejs::submerged_lamp(env, glsl, layout)
@@ -284,6 +285,7 @@ const CONTROLS: &[(&str, &str)] = &[
     ("SprayRelease.ShoulderDrop", "shoulderDrop"),
     ("Volume.Variate", "volumeVariate"),
     ("Volume.CloudPass", "cloudPassLayout"),
+    ("Volume.AtmosphereOrder", "atmosphereOrder"),
     ("ReflectionBudget.Tier", "reflectionTier"),
     ("ReflectionBudget.Preset", "reflectionPreset"),
     ("ReflectionBudget.Frame", "reflectionFrame"),
@@ -462,9 +464,17 @@ const CONTROLS: &[(&str, &str)] = &[
     ("GeographicView.Arc", "geoArc"),
     ("GeographicView.Support", "geoSupport"),
     ("WorldTiles.Profile", "tileProfile"),
+    ("WorldTiles.SunShadow", "sunShadow"),
+    ("WorldTiles.ShadowSample", "shadowSample"),
     ("WorldTiles.Envelope", "tileEnvelope"),
     ("WorldTiles.Footprint", "tileFootprint"),
+    ("WorldTiles.Launch", "tileLaunch"),
+    ("WorldTiles.Travel", "tileTravel"),
+    ("WorldTiles.FlightTravel", "tileFlightTravel"),
+    ("WorldTiles.FlightDetail", "tileFlightDetail"),
+    ("WorldTiles.Transition", "tileTransition"),
     ("WorldTiles.Choice", "tileChoice"),
+    ("WorldTiles.Interior", "tileInterior"),
     ("WorldTiles.Queue", "tileQueue"),
     ("WorldTiles.Obstacle", "tileObstacle"),
     ("WorldTiles.ShoreBounds", "shoreBounds"),
@@ -508,6 +518,16 @@ const CONTROLS: &[(&str, &str)] = &[
 
 // These bindings return a scalar or write into a caller-owned buffer in hot loops.
 const BUFFERED_CONTROLS: &[(&str, &str)] = &[
+    ("SurfaceDetail.RoomSource", "roomSource"),
+    ("EarthAtmosphere.Shelter", "precipitationShelter"),
+    ("StreetView.Admission", "streetAdmission"),
+    ("StreetView.Clock", "streetClock"),
+    ("StreetView.Progress", "streetProgress"),
+    ("StreetView.Pose", "streetPose"),
+    ("StreetView.WalkerJoint", "streetWalkerJoint"),
+    ("StreetView.WalkerLook", "streetWalkerLook"),
+    ("StreetView.WalkerFabric", "streetWalkerFabric"),
+    ("VehicleFleet.Actor", "vehicleActor"),
     ("SubmergedLamp.Capture", "lampCapture"),
     ("SubmergedLamp.Projector", "lampProjector"),
     ("SubseaParticles.ParticleLayout", "particleLayout"),
@@ -534,6 +554,10 @@ pub(crate) fn material_controls(
             "battenCaps",
         ),
         ("RumPakStd.Worlds.Ocean.Harbor.Cavern.Survey", "caveSurvey"),
+        (
+            "RumPakStd.Worlds.Ocean.Harbor.SwimmerFrame.Packet",
+            "swimmerPacket",
+        ),
         (
             "RumPakStd.Worlds.Ocean.Harbor.SwimmerFrame.WakeLayout",
             "swimmerLayout",
@@ -636,74 +660,4 @@ pub(crate) fn control(
         .collect::<Vec<_>>();
     writeln!(glsl, "  return {{{}}};\n}}", properties.join(","))?;
     Ok(())
-}
-
-fn finishes(env: &minijinja::Environment<'_>, glsl: &mut String) -> anyhow::Result<()> {
-    use std::fmt::Write;
-    let hooks = finish_hooks(
-        env,
-        &[
-            "bubble",
-            "bubbleAlpha",
-            "basinVertex",
-            "basinTile",
-            "basinPoint",
-            "basinFragment",
-            "basinDiffuse",
-            "flagBacklight",
-            "sailVertex",
-            "sailFragment",
-            "sailColor",
-            "denticleColor",
-            "beaconVertex",
-            "beaconFragment",
-            "wreckFragment",
-            "revealVertex",
-            "revealWire",
-            "revealSurface",
-            "deck",
-            "deckColor",
-            "glass",
-            "glassColor",
-            "acrylic",
-            "cabin",
-            "cabinVertex",
-            "cabinPoint",
-            "cabinColor",
-            "gelcoat",
-            "gelcoatColor",
-            "panel",
-            "panelPoint",
-            "meshPoint",
-            "panelVertex",
-            "panelColor",
-            "panelRoughness",
-            "pool",
-            "poolVertex",
-            "poolPoint",
-            "poolNormal",
-            "poolColor",
-        ],
-    )?;
-    let binder = rumoca_adapter_threejs::STOCK_FINISH;
-    let source = env.render_str(binder, minijinja::context!(hooks))?;
-    writeln!(glsl, "{source}")?;
-    Ok(())
-}
-
-fn finish_hooks(
-    env: &minijinja::Environment<'_>,
-    stages: &[&'static str],
-) -> anyhow::Result<std::collections::BTreeMap<&'static str, String>> {
-    let source = rumoca_adapter_threejs::MARINE_FINISH;
-    let mut hooks = std::collections::BTreeMap::new();
-    for &stage in stages {
-        let binding = env.render_str(source, minijinja::context!(stage))?;
-        anyhow::ensure!(
-            !binding.trim().is_empty(),
-            "missing marine material binding {stage}"
-        );
-        hooks.insert(stage, binding);
-    }
-    Ok(hooks)
 }

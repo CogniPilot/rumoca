@@ -5,6 +5,7 @@ import {createRequire} from 'node:module';
 async function measure(logarithmicDepthBuffer) {
   const T=await import('./vendor/three.module.mjs');
   const {cloudLayer,cloudField}=await import('./earth-clouds.mjs');
+  const {viewMaterials}=await import('./material-bindings.mjs');
   const scene=new T.Scene(), stop=new AbortController();
   const renderer=new T.WebGLRenderer({logarithmicDepthBuffer});
   renderer.setSize(192,108);
@@ -28,7 +29,7 @@ async function measure(logarithmicDepthBuffer) {
     panel.position.copy(camera.position);
     panel.position.z-=distance;
     panel.scale.setScalar(distance);
-    draw(camera,'low',0,1);
+    draw(camera,'low',0,{low:1});
     renderer.render(scene,camera);
     gl.readPixels(96,54,1,1,gl.RGBA,gl.UNSIGNED_BYTE,pixel);
     readings.push(pixel[1]);
@@ -45,7 +46,7 @@ async function measure(logarithmicDepthBuffer) {
   panel.material.color.set(0xffffff);
   function surface(travel) {
     uniforms.cloudTravel.value.set(travel,travel*.32);
-    draw(camera,'high',0,.45);
+    draw(camera,'high',0,{low:.45});
     renderer.render(scene,camera);
     const frame=new Uint8Array(192*108*4);
     gl.readPixels(0,0,192,108,gl.RGBA,gl.UNSIGNED_BYTE,frame);
@@ -55,6 +56,29 @@ async function measure(logarithmicDepthBuffer) {
   const changed=wind.filter((value,i)=>Math.abs(value-first[i])>8).length;
   const shadow={min:Math.min(...first),max:Math.max(...first),moving:changed/first.length,
     stable:still.every((value,i)=>value===first[i])};
+  // Above an opaque cloud deck, swapping the land below for a flowing
+  // channel should not trace the river shape across the cloud tops.
+  const materials=viewMaterials(T,scene,undefined,stop.signal);
+  const channel=new T.Mesh(panel.geometry,new T.MeshStandardMaterial({name:'Reach'}));
+  channel.material.userData.waterFlow=[.1,-.8,0,.9];
+  channel.scale.copy(panel.scale);
+  channel.rotation.copy(panel.rotation);
+  channel.position.y=160;
+  scene.add(channel);
+  materials.apply(channel,true);
+  camera.position.set(0,2800,0);
+  camera.lookAt(0,0,-800);
+  camera.updateMatrixWorld();
+  uniforms.vaporField.value=vapor;
+  function above(visible,cover) {
+    channel.visible=visible;
+    uniforms.layers.value.x=cover;
+    draw(camera,'low',0,{low:cover});
+    renderer.render(scene,camera);
+    gl.readPixels(96,54,1,1,gl.RGBA,gl.UNSIGNED_BYTE,pixel);
+    return pixel[0];
+  }
+  const aerial={clear:above(true,0),river:above(true,1),land:above(false,1)};
   stop.abort();
   moving.dispose();
   vapor.dispose();
@@ -62,7 +86,7 @@ async function measure(logarithmicDepthBuffer) {
   panel.material.dispose();
   const error=gl.getError();
   renderer.dispose();
-  return {readings,shadow,error};
+  return {readings,shadow,aerial,error};
 }
 
 const {chromium}=createRequire(import.meta.url)(process.env.PLAYWRIGHT_MODULE??'playwright-core');
@@ -76,8 +100,10 @@ try{
   await page.route(entry.href,route=>route.fulfill({contentType:'text/html',body:'<!doctype html>'}));
   await page.goto(entry.href);
   for(const logDepth of [true,false]){
-    const {readings,shadow,error}=await page.evaluate(measure,logDepth);
-    console.log({logDepth,readings,shadow});
+    const {readings,shadow,aerial,error}=await page.evaluate(measure,logDepth);
+    console.log({logDepth,readings,shadow,aerial});
+    assert.ok(Math.abs(aerial.land-aerial.clear)>40,'water must be distinct in clear weather');
+    assert.ok(Math.abs(aerial.land-aerial.river)<12,'clouds must cover both land and water');
     assert.ok(shadow.stable,'a paused cloud field must stay still');
     assert.ok(shadow.max-shadow.min>24,'a broken cloud deck must cast visible shadows');
     assert.ok(shadow.moving>.05,'wind must advect the shadows');

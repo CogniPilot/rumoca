@@ -2,6 +2,7 @@
 import {discoverable, catalogLinks, placementText, Bookmark, HostSupply, SessionOffer,
   LaunchChoice, LaunchForm, LaunchTarget} from './gui-launcher.mjs';
 import {formationFor, isCharacter, placementAddress, placementCatalog, suggested} from './catalog-placements.mjs';
+import {installedCatalog} from './catalog-worlds.mjs';
 import {fetchSessionIndex, sessionAt} from './session-index.mjs';
 import {emptyScenario, simWorlds} from './scenario.mjs';
 import {launchAddress, noEntity, pageWorld, stagedCoastalWorld, worlds} from './worlds.mjs';
@@ -21,7 +22,7 @@ export {rendererMenu, sessionBuild} from './renderer-choice.mjs';
 export {noEntity};
 
 export function availablePlacements(catalog, features, index) {
-  catalog = catalog.filter(discoverable);
+  catalog = installedCatalog(catalog.filter(discoverable));
   const live = [];
   let drive;
   for (const entry of simWorlds(catalog)) {

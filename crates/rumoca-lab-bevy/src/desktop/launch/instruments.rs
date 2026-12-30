@@ -4,7 +4,7 @@ use super::{
     Action, Picker, Screen,
     live::Runtime,
     overlay::card,
-    ui::{FIELD, MINT, MUTED, TEXT, button, label, row},
+    ui::{CARD, FIELD, MINT, MUTED, TEXT, button, label, row},
     view::Subject,
 };
 use bevy::prelude::*;
@@ -22,13 +22,27 @@ pub(super) enum Display {
     Breakdown(usize),
 }
 
-pub(super) fn readouts(p: &mut ChildSpawnerCommands, s: &Picker, catalog: &super::Catalog) {
-    if s.active(Id::Telemetry) && s.supports(catalog, Id::Telemetry, None) {
-        p.spawn((label("", 14., TEXT), Display::Pose));
+fn fps_label(rate: Option<f64>) -> String {
+    match rate {
+        Some(fps) => format!("{fps:.0} {}", TIMELINE.fps),
+        None => format!("— {}", TIMELINE.fps),
     }
-    if s.active(Id::Stats) {
-        p.spawn((label("", 14., MUTED), Display::Stats));
-    }
+}
+
+pub(super) fn fps(root: &mut ChildSpawnerCommands) {
+    root.spawn((
+        label(fps_label(None), 13., TEXT),
+        Display::Stats,
+        TextLayout::default().with_no_wrap(),
+        Pickable::IGNORE,
+        Node {
+            padding: UiRect::axes(px(6), px(3)),
+            margin: UiRect::right(px(6)),
+            border_radius: BorderRadius::all(px(5)),
+            ..default()
+        },
+        BackgroundColor(CARD.with_alpha(0.9)),
+    ));
 }
 
 fn range_controls(p: &mut ChildSpawnerCommands, s: &Picker) {
@@ -180,10 +194,14 @@ pub(super) fn timeline(root: &mut ChildSpawnerCommands, s: &Picker) {
         });
 }
 
-fn telemetry(pose: &Transform, yaw: f32) -> String {
+fn telemetry(pose: &Transform, yaw: f32, position: bool) -> String {
+    let heading = super::navigation::compass(pose, yaw);
+    if !position {
+        return heading;
+    }
     let p = pose.translation;
     let position = rumoca_lab::instruments::position_text(p.x.into(), (-p.z).into(), p.y.into());
-    format!("{position}   {}", super::navigation::compass(pose, yaw))
+    format!("{position}   {heading}")
 }
 
 pub(super) fn refresh(
@@ -199,18 +217,21 @@ pub(super) fn refresh(
     }
     for (what, mut text, mut color) in &mut displays {
         let next = match *what {
-            Display::Stats => meter.status.clone(),
+            Display::Stats => fps_label(meter.fps),
             Display::Pose => {
-                let mut detail = poses.single().map_or_else(
+                let yaw = catalog.entities[s.entity].link_yaw();
+                let pose = poses.single().map_or_else(
                     |_| String::from("—"),
-                    |pose| telemetry(pose, catalog.entities[s.entity].link_yaw()),
+                    |pose| telemetry(pose, yaw, s.active(Id::TelemetryPosition)),
                 );
-                let rpm = runtime.motion.detail();
-                if !rpm.is_empty() {
-                    detail.push('\n');
-                    detail.push_str(&rpm);
-                }
-                detail
+                let mode = runtime.controls().map(|panel| panel.instrument_detail());
+                let rpm = s.active(Id::TelemetryMotors).then(|| runtime.motion.detail());
+                [Some(pose), mode, rpm]
+                    .into_iter()
+                    .flatten()
+                    .filter(|line| !line.is_empty())
+                    .collect::<Vec<_>>()
+                    .join("\n")
             }
             Display::Summary => format!(
                 "{}  |  {} {} {}",

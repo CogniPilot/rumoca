@@ -1,3 +1,4 @@
+import {geographicForm} from './geographic.mjs';
 import {browserWidgets as gui, browserChoices} from './gui-browser.mjs';
 
 export const groupNames = new Map(browserChoices.filter(c=>c.owner==='types').map(c=>[c.value,c.label]));
@@ -137,6 +138,8 @@ export function buildConfiguration(sim, catalog, address) {
     const available=options.get(item);
     if (!available?.length) return;
     const entityFirst=item.kind==='Entities';
+    if(!entityFirst && item.tags.includes('Geographic'))
+      return geographicForm(parent,available[0],sim,address.searchParams.get('selected'));
     const controls=sim.launcher;
     const form=node('form');
     form.className='configuration';
@@ -223,6 +226,13 @@ export function buildConfiguration(sim, catalog, address) {
     form.onsubmit=event=>{
       event.preventDefault();
       const {world,key}=selected();
+      if(entityFirst && world.entry.tags?.includes('Geographic')){
+        const url=new URL(address);
+        url.searchParams.set('model',world.entry.id);
+        url.searchParams.set('selected',key);
+        url.hash='worlds';
+        return location.assign(url);
+      }
       location.assign(withMode(sim.startAddress(world,key,spawn.value,renderer.value)));
     };
     setPoints(!entityFirst || address.searchParams.get('choose')===selector.value ? address.searchParams.get('spawn') : undefined);

@@ -5,6 +5,8 @@ package Airframe "Nominal mass, propulsion and dimensions in body FLU relative t
   constant Real gravity = 9.80665;
   constant Real thrustCoefficient = 8.54858e-6;
   constant Real maximumSpeed = 1100;
+  constant Real armedIdleSpeed(unit="rad/s") = 1000*2*Modelica.Constants.pi/60
+    "Armed ESC idle of 1000 rpm, about 1.9 percent of hover thrust";
   constant Real inertia[3] = {0.02166666666666667, 0.02166666666666667, 0.04000000000000001};
   constant Real parkedAngles[4] = {0.25,0.85,-0.43,0.61};
   constant Real hubHeight = 0.060;
@@ -25,7 +27,7 @@ package Airframe "Nominal mass, propulsion and dimensions in body FLU relative t
     Real radial[3];
   algorithm
     centres[1:4,:]:=Rumoca.RigidBody.Flight.Quadrotor.legOffsets(
-      skidHalfLength/2,skidOffset,skidRadius-skidDrop);
+      skidHalfLength-skidRadius,skidOffset,skidRadius-skidDrop);
     centres[5,:]:={0,0,.026};
     centres[6:9,:]:=hubs;
     for i in 1:4 loop

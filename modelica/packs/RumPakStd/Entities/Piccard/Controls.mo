@@ -3,7 +3,7 @@ model Controls "Pilot and monitor the survey submarine"
   import Rumoca.GUI.Control;
   import Rumoca.GUI.Readout;
   extends RumPakStd.GUI.SubmergedAudio;
-  parameter Rumoca.Audio.Emitter drives(clip="modelica://RumPakStd/Resources/Audio/Effects/thruster.wav",
+  parameter Rumoca.Audio.Emitter drives(clip="modelica://RumPakStd/Resources/Audio/Effects/thruster.opus",
     drive="thrusterRPM",referenceDistance=4,maxDistance=44,
     curve=[0,.36,0;300,.4,.06;900,.6,.14;2100,.86,.26;4500,1.32,.43]);
   parameter Control forward(id="surge",label="Ahead or astern",bank="Pilot",gesture="axis",key="KeyW",negativeKey="KeyS",inhibitedBy="route");

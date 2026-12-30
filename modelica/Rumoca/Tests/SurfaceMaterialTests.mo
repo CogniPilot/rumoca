@@ -23,7 +23,20 @@ model SurfaceMaterialTests "Lighting across water, fabric, decals and clouded ai
     each nx=0,each ny=1,each nz=0,front={1,0},each sunX=0,each sunY=1,each sunZ=0,
     each upX=0,each upY=1,each upZ=0);
   SurfaceDetail.AirframeFootprint shadow[3](clipX={0,-1,0},clipY={0,0,1});
+  SurfaceDetail.TextureNoise seam[4](
+    x={-4616.000001,-4616,-4615.999999,-4616+6144},each y=558.625);
+  SurfaceDetail.SeasonCover hillside[5](each x=0,y={2750,3600,2750,2750,2750},each z=0,
+    exposure={2,2,2,4,4},evergreen={0,0,0,0,1},each r=.1,each g=.4,each b=.1,
+    pack={0,0,.75,0,0},each spring=0,each autumn=1,each winter=0,each snowline=3200);
 equation
+  assert(abs(seam[1].amplitude-seam[2].amplitude)<1e-9 and
+    abs(seam[3].amplitude-seam[2].amplitude)<1e-9 and
+    seam[2].amplitude==seam[4].amplitude and seam[2].amplitude>=0 and seam[2].amplitude<1,
+    "A weather patch stays continuous at negative grid edges and repeats at the lattice period");
+  assert(hillside[1].cover<1e-9 and hillside[2].cover>.85 and abs(hillside[3].cover-.75)<1e-9,
+    "The autumn snow line separates alpine peaks from the valley and preserves fresh snow");
+  assert(hillside[4].red>hillside[5].red and abs(hillside[5].green-.4)<1e-9,
+    "Autumn leaves turn gold while conifers keep their green");
   assert(sampleColor[1].reflective>0.5 and sampleColor[2].reflective<0.5 and
     abs(sampleColor[2].path-2.5)<1e-9,"A metal finish sees the sky only on a dry ray");
   assert(abs(2*sampleColor[3].red-sampleColor[1].red)<1e-9 and

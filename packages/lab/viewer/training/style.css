@@ -3,7 +3,7 @@
 body,h1,h2,p{margin:0}header,header a,nav,#actions{display:flex;align-items:center;gap:12px}
 header{padding:0 1.6rem;height:54px;border-bottom:1px solid var(--line)}
 header a{text-decoration:none;font-size:1.2rem;letter-spacing:-.05em;color:inherit;font-weight:700}
-header img{width:30px;height:30px;filter:brightness(1.2)}
+header img{width:36px;height:36px}
 h1{font-size:1rem;font-weight:500;margin-left:10px;border-left:1px solid var(--line);padding-left:22px}
 #phase{margin-left:auto;color:var(--mint);text-transform:capitalize}
 main{display:grid;grid-template-columns:1fr 330px;height:calc(100dvh - 54px);grid-template-rows:minmax(0,1fr)}

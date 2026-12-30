@@ -420,6 +420,152 @@ package EarthAtmosphere "Spatial sampling, visibility and transport for local at
     alpha=fade*shaft.opacity;
   end ShaftLight;
 
+  model FallPlan "Visible precipitation samples in front of the nearest opaque surface"
+    input Real rain,snow,hail "Liquid equivalent in millimetres per hour";
+    input Real altitudeM,topM,rangeM,solarSine,quality;
+    output Real taps,density,frozen,light;
+  protected
+    Real rate,fade;
+  equation
+    // A millimetre of liquid equivalent occupies more volume as snow.
+    rate = max(0,rain) + 8*max(0,snow) + 3*max(0,hail);
+    frozen = 8*max(0,snow)/max(1e-6,rate);
+    fade = min(1,max(0,(topM-altitudeM)/200));
+    density = fade*min(1,sqrt(rate/18));
+    taps = noEvent(if density<=0 or rangeM<1 then 0 elseif quality<0.5 then 3
+      elseif quality<1.5 then 4 else 5);
+    light = 0.095 + 0.905*min(1,max(0,3*(solarSine+0.1)));
+  end FallPlan;
+
+  model FallTap "Project one advected ENU cell onto a finite sight line"
+    input Real layer,eyeE,eyeN,eyeU,dx,dy,dz,rangeM,angularWidth;
+    input Real windE,windN,travelE,travelN,seconds,density,frozen;
+    output Real alpha,grain,blur,crystal,flakeX,flakeY,flakeZ,sampleE,sampleN,sampleU;
+  protected
+    Real distance,pitch,speed,windGain,phase,x,y,z,i,j,k,key,seed,rx,ry,rz;
+    Real east,north,up,along,offset,weight,vx,vy,vz,ax,ay,az,shutter,exposure;
+    Real sx,sy,sz,miss,pixel,radius,water,ice,footprint,ink;
+  equation
+    // Sample staggered shells. Moving the observer changes the sampled world
+    // cells, without carrying a screen-space pattern along with the camera.
+    distance = 1.85 + layer*(2.2 + 0.38*layer);
+    pitch = 0.235 + 0.048*layer;
+    speed = (1-frozen)*(8.4+0.9*layer) + frozen*(0.82+0.13*layer);
+    windGain = 0.74 + 0.055*layer;
+    phase = 1.7*layer + seconds*(1.35+0.13*layer);
+    x = (eyeE+distance*dx-windGain*travelE+0.085*frozen*sin(phase))/pitch;
+    y = (eyeN+distance*dy-windGain*travelN+0.065*frozen*cos(phase))/pitch;
+    z = (eyeU+distance*dz+speed*seconds)/pitch;
+    i = noEvent(floor(x));
+    j = noEvent(floor(y));
+    k = noEvent(floor(z));
+    // Integer-valued hash within binary32's exact range, periodic in 256 cells.
+    key = 73*(i-noEvent(floor(i/256))*256) + 151*(j-noEvent(floor(j/256))*256)
+      + 97*(k-noEvent(floor(k/256))*256);
+    seed = key - 1024*noEvent(floor(key/1024));
+    rx = seed*(seed+11)/1024;
+    ry = seed*(seed+433)/1024;
+    rz = seed*(seed+829)/1024;
+    east = pitch*(0.25+0.5*(rx-noEvent(floor(rx)))-(x-i));
+    north = pitch*(0.25+0.5*(ry-noEvent(floor(ry)))-(y-j));
+    up = pitch*(0.25+0.5*(rz-noEvent(floor(rz)))-(z-k));
+    sampleE = eyeE + distance*dx + east;
+    sampleN = eyeN + distance*dy + north;
+    sampleU = eyeU + distance*dz + up;
+    offset = east*dx + north*dy + up*dz;
+    weight = min(1,max(0,2-8*abs(offset)/pitch))*min(1,max(0,6*(rangeM-distance-offset)));
+    // Short exposure along the projected velocity produces a streak, including
+    // when the observer is tilted. Flakes have a much smaller shutter interval.
+    vx = windGain*windE;
+    vy = windGain*windN;
+    vz = -speed;
+    along = vx*dx+vy*dy+vz*dz;
+    ax = vx-along*dx;
+    ay = vy-along*dy;
+    az = vz-along*dz;
+    grain = seed/1024;
+    shutter = (0.0055-0.0052*frozen)*(0.7+0.6*grain);
+    exposure = min(shutter,max(-shutter,(east*ax+north*ay+up*az)/max(1e-6,ax*ax+ay*ay+az*az)));
+    sx = east-offset*dx-exposure*ax;
+    sy = north-offset*dy-exposure*ay;
+    sz = up-offset*dz-exposure*az;
+    miss = sqrt(sx*sx+sy*sy+sz*sz);
+    pixel = max(0.0001,distance*angularWidth);
+    water = min(1,max(0,0.5+(max(0.38*pixel,0.0011+0.0015*grain)-miss)/pixel));
+    // The projected radius, not the observer altitude, controls resolution.
+    // Preserve subpixel coverage without inflating each fleck into a solid disc.
+    radius = 0.0018+0.0076*grain*grain;
+    blur = pixel/radius;
+    footprint = miss/(radius+0.75*pixel);
+    ice = max(0,1-footprint*footprint);
+    crystal = frozen*min(1,max(0,(radius/pixel-1.25)/2));
+    flakeX = sx/radius;
+    flakeY = sy/radius;
+    flakeZ = sz/radius;
+    ink = (1-frozen)*water*(0.39-0.11*abs(exposure)/shutter)
+      + frozen*0.72*min(1,0.14+radius/pixel)*ice*(crystal+(1-crystal)*ice);
+    alpha = density*weight*ink*(0.74+0.26*grain);
+  end FallTap;
+
+  model Shelter "Precipitation exclusion at a world sample, including through an open facade"
+    input Real east,north,up;
+    input Real originE,originN,base,u,v,width,depth,height "Survey corner, facade axis and spans";
+    output Real inside,nearby;
+  protected
+    Real x,y,z,gap;
+  equation
+    x = (east-originE)*u + (north-originN)*v;
+    y = (north-originN)*u - (east-originE)*v;
+    z = up-base;
+    gap = max(max(max(-x,x-width),max(-y,y-depth)),max(-z,z-height));
+    inside = noEvent(if gap<=0 then 1 else 0);
+    // The outermost FallTap samples a 16.73 m shell with sub-metre cell jitter.
+    nearby = noEvent(if gap<=18 then 1 else 0);
+  end Shelter;
+
+  model SnowCrystal "A tumbling hexagonal plate with a central core and paired dendrites"
+    input Real x,y,z,dx,dy,dz,seconds,grain,blur,crystal;
+    output Real coverage;
+  protected
+    Real horizontal,across,vertical,spin,c,s,tilt,u,v,along,side;
+    Real rib,twig,tip,outline,edge;
+  equation
+    // Project the ray miss into a tangent frame before folding six sectors.
+    horizontal=sqrt(dx*dx+dy*dy);
+    across=noEvent(if horizontal<0.001 then x else (dx*y-dy*x)/max(0.001,horizontal));
+    vertical=noEvent(if horizontal<0.001 then y else z*horizontal-dz*(dx*x+dy*y)/max(0.001,horizontal));
+    spin=grain*53.2+seconds*(2.4*grain-1.2);
+    c=cos(spin);
+    s=sin(spin);
+    tilt=0.44+0.56*abs(sin(grain*91.3+seconds*(0.9+grain)));
+    u=abs(c*across+s*vertical);
+    v=abs(c*vertical-s*across)/tilt;
+    along=max(u,0.5*u+0.8660254*v);
+    side=noEvent(if v<=0.57735027*u then v else abs(0.5*v-0.8660254*u));
+    rib=max(along-1,side-0.092+0.052*along);
+    twig=max(side-0.29,abs(0.8*(along-0.34)-0.6*side)-0.05);
+    tip=max(side-0.18,abs(0.8*(along-0.64)-0.6*side)-0.04);
+    outline=min(min(rib,along-0.205),min(twig,tip));
+    edge=min(1,max(0,0.5-outline/max(0.04,blur)));
+    coverage=1-crystal+crystal*(0.09+0.91*edge);
+  end SnowCrystal;
+
+  model FallLight "Premultiplied skylight and directional forward scattering from rain and ice"
+    input Real dx,dy,dz,sunX,sunY,sunZ,cover,daylight,frozen,grain,opacity,coverage;
+    output Real red,green,blue,alpha;
+  protected
+    Real facing,beam,ambient,warm;
+  equation
+    facing=max(0,dx*sunX+dy*sunY+dz*sunZ);
+    beam=(0.23+0.77*facing^4)*min(1,max(0,4*sunZ))*(1-0.82*cover)*(0.7+0.3*grain);
+    ambient=daylight*(0.60+0.13*max(0,-dz)-0.14*cover);
+    warm=1-min(1,max(0,3*sunZ));
+    alpha=opacity*coverage;
+    red=alpha*((0.61+0.24*frozen)*ambient+beam);
+    green=alpha*((0.79+0.14*frozen)*ambient+(1-0.18*warm)*beam);
+    blue=alpha*(ambient+(1-0.42*warm)*beam);
+  end FallLight;
+
   model RayLimit "Nearest opaque object or open space along a view ray"
     input Real eyeDepth,viewZ,entry,exitDistance;
     output Real limitKm,clipDistance,depthM,receiver;

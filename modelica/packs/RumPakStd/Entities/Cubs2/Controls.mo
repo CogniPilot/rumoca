@@ -10,7 +10,7 @@ model Controls "Sport Cub flight controls"
   parameter Readout speed(outputName="airspeed", label="Airspeed", displayUnit="m/s", precision=1);
   parameter Readout height(outputName="height", label="Height", displayUnit="m", precision=1);
   parameter Readout power(outputName="throttle", label="Throttle", factor=100, displayUnit="%");
-  parameter Rumoca.Audio.Emitter motor(clip="modelica://RumPakStd/Resources/Audio/Effects/propeller.wav",
+  parameter Rumoca.Audio.Emitter motor(clip="modelica://RumPakStd/Resources/Audio/Effects/propeller.opus",
     drive="throttle",referenceDistance=6,maxDistance=72,
     curve=[0,.35,0;.05,.4,.06;.25,.58,.22;.50,.82,.38;1,1.17,.58]);
   parameter Rumoca.Audio.Emitter airflow(clip="modelica://RumPakStd/Resources/Audio/Effects/airspeed.opus",

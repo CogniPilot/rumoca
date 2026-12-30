@@ -1,5 +1,6 @@
-import {rollout,SharkStart,GullStart,MantaStart,WhaleStart,GullTracking,GullScore,
-  SwimObservation,SwimScore,MantaTracking,WhaleTracking,FinCommand} from './gui-charts.mjs';
+import {rollout,SharkStart,GullStart,MantaStart,GullTracking,GullScore,
+  SwimObservation,SwimScore,MantaTracking,FinCommand} from './gui-charts.mjs';
+import {entityViews} from './generated/scene-projections.mjs';
 
 function drawEight(draw){
   return {a:draw(),b:draw(),c:draw(),d:draw(),e:draw(),f:draw(),g:draw(),h:draw()};
@@ -12,14 +13,6 @@ function manta(m,{speed,turn,pitch,roll,current:[currentE,currentN]}){
   const x=m.get('state');
   const {speed:forward}=MantaTracking({east:x[3],north:x[4],currentE,currentN,heading:x[6]});
   return {speed,turn,pitch,roll,forward,yawRate:x[9],elevation:x[7],bank:x[8],pitchRate:x[10],rollRate:x[11],phase:x[12]};
-}
-function stroke(x,m){
-  return WhaleTracking({oscillator:x[13],clockSeconds:m.time,pitch:x[5],tail:x[7]});
-}
-function whale(m,{speed,turn,pitch,roll}){
-  const x=m.get('swimmerState');
-  return {speed,turn,pitch,roll,forward:x[3],yawRate:x[10],elevation:x[5],bank:x[11],
-    pitchRate:x[6],rollRate:x[12],phase:stroke(x,m).phase};
 }
 
 export const sharkTask={
@@ -86,26 +79,45 @@ export const mantaTask={
     const {cadence,amplitude}=FinCommand({rate,sizeCommand});
     m.set('finActions',[cadence,amplitude,...rest]);
   },
-  reward:(m,s)=>SwimScore({...manta(m,s),power:m.get('musclePower'),whale:0}).reward,
+  reward:(m,s)=>SwimScore({...manta(m,s),power:m.get('musclePower')}).reward,
+  directInput:'directDrive',
+  target({pilot:[,turn,pitch,effort,roll],currentVelocity}){
+    return {speed:3.5*Math.max(0,effort),turn,pitch:.5*pitch,roll:.6*roll,current:currentVelocity};
+  },
   rigPose:m=>m.get('wingJoints').slice(0,2),
   pose(m){const x=m.get('state');return [...x.slice(0,3),...x.slice(6,9)];}
 };
 
-export const whaleTask={
-  applicationHint:'Active while you pilot the whale in ordinary cruise as the wildlife host.',
-  id:'whale',label:'Humpback whale',plant:'HarborTrafficOpenWater',
-  summary:'Track cruise, turn, pitch and bank commands with five independent fin, fluke and sculling controls.',
-  featureNames:['Bias','Speed command','Turn command','Pitch command','Bank command','Forward speed','Yaw rate','Pitch','Bank','Pitch rate','Roll rate','Stroke sine','Stroke cosine'],
-  actionNames:['Port fin','Starboard fin','Peduncle','Fluke feather','Lateral scull'],outputs:['swimmerState','tailPower'],dt:rollout.dt,ticksPerDecision:rollout.whaleSteps,
-  scenario(draw){
-    const r=WhaleStart({...drawEight(draw),i:draw()});
-    return {speed:r.speed,turn:r.turn,pitch:r.pitch,roll:r.roll,inputs:{
-      initialSwimmer:[...rollout.whaleSpawn,r.surge,0,0,0,0,0,r.yaw,0,0,0,r.phase,0,0,0,0],
-      currentVelocity:[r.currentE,r.currentN],whalePilot:[...rollout.whalePilot],whaleDirect:1}};
-  },
-  observe:(m,s)=>Object.values(SwimObservation(whale(m,s))),
-  act:(m,s,a)=>m.set('whaleActuators',a),
-  reward:(m,s)=>SwimScore({...whale(m,s),power:m.get('tailPower'),whale:1}).reward,
-  rigPose(m){const x=m.get('swimmerState');return [stroke(x,m).flex,x[15],x[16],x[17]];},
-  pose(m){const x=m.get('swimmerState');return [...x.slice(0,3),x[9],x[5],x[11]];}
-};
+function swimmerTask(id){
+  const {training,settings:{label,restartInput}}=entityViews[id],cfg=training.settings;
+  const {plant,applicationHint,summary,featureNames,actionNames,ticksPerDecision,directInput}=cfg;
+  const named=(fields,values)=>Object.fromEntries(fields.map((key,i)=>[key,values[i]]));
+  const select=(fields,values)=>fields.map(key=>values[key]);
+  function frame(m){
+    const state=named(cfg.stateFields,m.get(cfg.stateOutput));
+    return Object.assign(state,training.tracking({...state,clockSeconds:m.time}));
+  }
+  return {
+    id,label,plant,applicationHint,summary,featureNames,actionNames,ticksPerDecision,directInput,
+    outputs:[cfg.stateOutput,cfg.powerOutput],dt:rollout.dt,
+    scenario(draw){
+      const r=training.start(Object.fromEntries(cfg.draws.map(key=>[key,draw()])));
+      return {speed:r.speed,turn:r.turn,pitch:r.pitch,roll:r.roll,inputs:{
+        [restartInput]:select(cfg.stateFields,r),[cfg.currentInput]:[r.currentE,r.currentN],
+        [cfg.pilotInput]:[...cfg.pilot],[directInput]:1}};
+    },
+    target(inputs){
+      return training.target({...named(cfg.pilotFields,inputs[cfg.pilotInput]),
+        turnInput:inputs[cfg.turnInput],bankInput:inputs[cfg.bankInput]});
+    },
+    observe:(m,s)=>Object.values(training.observation({...frame(m),...s})),
+    act:(m,s,a)=>m.set(cfg.actionInput,a),
+    reward:(m,s)=>training.score({...frame(m),...s,power:m.get(cfg.powerOutput)}).reward,
+    rigPose:m=>select(cfg.rigFields,frame(m)),
+    pose:m=>select(cfg.poseFields,frame(m))
+  };
+}
+
+export const swimmerTasks=Object.values(entityViews)
+  .filter(view=>view.training?.settings.rigChannels)
+  .map(view=>swimmerTask(view.settings.kind));

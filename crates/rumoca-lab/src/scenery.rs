@@ -3,6 +3,9 @@ use std::cmp::Ordering;
 
 #[cfg(any(feature = "scene", not(target_arch = "wasm32")))]
 pub mod ground;
+pub mod shore;
+#[cfg(any(feature = "scene", not(target_arch = "wasm32")))]
+pub mod turf;
 
 type Row = [f64; 7];
 type Point = [f64; 3];
@@ -74,20 +77,20 @@ impl Node {
         }
     }
 
-    fn query(&self, rows: &[Row], point: Point, dst: &mut Vec<Row>) {
+    fn query(&self, rows: &[Row], point: Point, range2: f64, dst: &mut Vec<Row>) {
         let delta = std::array::from_fn(|i| point[i] - self.center[i]);
-        if outside(delta, self.extent) > RADIUS * RADIUS {
+        if outside(delta, self.extent) > range2 {
             return;
         }
         if let Some(children) = &self.children {
             let (left, right) = rows.split_at(rows.len() / 2);
-            children[0].query(left, point, dst);
-            children[1].query(right, point, dst);
+            children[0].query(left, point, range2, dst);
+            children[1].query(right, point, range2, dst);
         } else {
             dst.extend(
                 rows.iter()
                     .copied()
-                    .filter(|r| gap_squared(point, *r) <= RADIUS * RADIUS),
+                    .filter(|r| gap_squared(point, *r) <= range2),
             );
         }
     }
@@ -95,6 +98,7 @@ impl Node {
 
 #[derive(Default)]
 pub struct Scenery {
+    radius: f64,
     capacity: usize,
     rows: Vec<Row>,
     root: Option<Node>,
@@ -118,6 +122,7 @@ impl Scenery {
         rows.dedup();
         let root = (!rows.is_empty()).then(|| Node::build(&mut rows));
         Ok(Self {
+            radius: RADIUS,
             capacity,
             rows,
             root,
@@ -125,8 +130,32 @@ impl Scenery {
         })
     }
 
+    pub fn with_radius(mut self, radius: Option<f64>) -> Result<Self, String> {
+        if let Some(r) = radius {
+            if !r.is_finite() || r <= REFRESH {
+                return Err("Invalid scenery radius".into());
+            }
+            self.radius = r;
+        }
+        Ok(self)
+    }
+
+    /// Keep the last published page until the next update has cleared stale rows.
+    pub fn replace_rows(&mut self, rows: &[Row]) -> Result<(), String> {
+        let next = Self::build(self.capacity, rows.iter().copied())?;
+        self.rows = next.rows;
+        self.root = next.root;
+        self.last = None;
+        Ok(())
+    }
+
     pub fn active_count(&self) -> usize {
         self.active.len()
+    }
+
+    /// Exactly the rows sent to placedObstacles, including the sub-metre refresh hysteresis.
+    pub fn active(&self) -> &[[f64; 7]] {
+        &self.active
     }
 
     pub fn reset(&mut self) {
@@ -135,6 +164,9 @@ impl Scenery {
 
     pub fn update(&mut self, point: Point, inputs: &mut Vec<(String, f64)>) -> Result<(), String> {
         let Some(root) = &self.root else {
+            self.pending.clear();
+            self.write_changes(inputs);
+            self.active.clear();
             return Ok(());
         };
         if point.iter().any(|v| !v.is_finite()) {
@@ -146,7 +178,12 @@ impl Scenery {
             return Ok(());
         }
         self.pending.clear();
-        root.query(&self.rows, point, &mut self.pending);
+        root.query(
+            &self.rows,
+            point,
+            self.radius * self.radius,
+            &mut self.pending,
+        );
         if self.pending.len() > self.capacity {
             return Err(format!(
                 "{} nearby solids need more than {} placedObstacles rows",
@@ -251,6 +288,20 @@ mod tests {
         index.update([0., 99., 0.], &mut inputs).unwrap();
         assert_eq!(inputs.len(), first.len());
         assert!(inputs.iter().all(|(_, x)| *x == 0.));
+    }
+
+    #[test]
+    fn smaller_page_for_a_compact_body_preserves_contact_candidates() {
+        let mut adjacent = GATE;
+        adjacent[0] = 5.;
+        let mut page = Scenery::build(1, [GATE, adjacent])
+            .unwrap()
+            .with_radius(Some(1.4))
+            .unwrap();
+        page.update([0.; 3], &mut Vec::new()).unwrap();
+        assert_eq!(page.active, [GATE]);
+        page.update([5., 0., 0.], &mut Vec::new()).unwrap();
+        assert_eq!(page.active, [adjacent]);
     }
 
     #[test]

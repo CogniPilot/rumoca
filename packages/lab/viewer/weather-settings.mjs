@@ -1,6 +1,6 @@
 import {conditions,ForecastClock,forecastForm,ForecastMode,forecastText as text,OverrideTime} from './gui-actions.mjs';
 import {mountFields,numericFields} from './gui-form.mjs';
-import {clearWeather, decodeWeather, forecastEdit, weatherAt, windSettings} from './weather-timeline.mjs';
+import {clearWeather, decodeWeather, forecastEdit, sampleWind, weatherAt, windSettings} from './weather-timeline.mjs';
 import {fetchWeather} from './weather-provider.mjs';
 import {loadWeatherModel} from './weather-model.mjs';
 import {clockInputValue, utcFromClockInput} from './weather-clock.mjs';
@@ -43,13 +43,16 @@ export function mountWeatherSettings(root, {origin, signal, clock, model, preset
     redraw();
     status(text.scheduled, {time:time.toFixed(text.delayPrecision)});
   }
-  const applyAt = (time, base = preset(), observer) => {
+  const applyAt = (time, base = preset(), observer, fluctuate = true) => {
     const {sampleTime} = ForecastClock({utc:timeline.epoch,seconds:time});
     const sample = weatherAt(timeline, sampleTime, base, overrides);
+    if (fluctuate && origin?.gustiness) {
+      Object.assign(sample.values,sampleWind(sample.values,time,origin.gustiness));
+    }
     sample.derived = evaluate?.(sample.values, sample.utc, origin, night(), observer);
     return sample;
   };
-  const current = () => applyAt(clock());
+  const current = () => applyAt(clock(),preset(),undefined,false);
   async function refresh() {
     request?.abort();
     const controller = new AbortController();

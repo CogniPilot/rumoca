@@ -58,9 +58,9 @@ const basinAsset = /^assets\/onrt\/(materials\/|geometry\.bin$|parts\.json$|wake
 // A sound the library publishes too, which a module of the viewer loads from
 // the library. /sim does not publish the checkout's copy.
 export const librarySounds = Object.freeze([
-  {file: 'dark-rainy-night.mp3', library: 'audio/Effects/dark-rainy-night.mp3', module: 'regatta.mjs'},
-  {file: 'underwater-rumble.flac', library: 'audio/Effects/underwater-rumble.flac', module: 'regatta.mjs'},
-  ...['hull-lapping','hull-wash','hull-rush'].map(name => ({
+  {file: 'magic-smite.mp3', library: 'audio/Effects/magic-smite.opus', module: 'model-spawn.mjs', converted: true},
+  {file: 'underwater-rumble.flac', library: 'audio/Effects/underwater-rumble.opus', module: 'regatta.mjs', converted: true},
+  ...['dark-rainy-night','hull-lapping','hull-wash','hull-rush'].map(name => ({
     file: name+'.mp3', library: 'audio/Effects/'+name+'.opus', module: 'regatta.mjs', converted: true,
   })),
 ]);
@@ -70,12 +70,14 @@ export const librarySounds = Object.freeze([
 // the notices of the 0.10.4 compiler distribution, which /sim does not ship,
 // and any workshop file that is not redistributed (withheld-data.mjs).
 const unpublished = [withheldPath, path => Object.hasOwn(provenance.contactData, path) || path === 'bathymetry.js',
-  /^(?:wreck-cabin-route|wreck-current|wreck-fish|piccard-flood)\.mjs$/,
+  /^(?:wreck-cabin-route|wreck-current|wreck-fish|piccard-flood|whale-camera|whale-effects)\.mjs$/,
+  /^assets\/swimmer-hulls\.json$/, /^assets\/audio\/humpback-song-[12]\.mp3$/,
   /(^|\/)\./, path => path.startsWith('assets/onrt/') && !basinAsset.test(path), /^assets\/yru-tunnel\//,
   // Ocean's pinned checkout also carries per-model loaders. The shared FMI
   // host needs only each model's metadata and WebAssembly.
   /^fmi3\/[A-Z][^/]*\.mjs$/,
   /^assets\/hobie-hulls\.glb$/,
+  /^assets\/island\/glass-breaking\.wav$/,
   /^onrt-propeller\.html$/, /^yru-tunnel\.html$/, /^(?:generated\/)?yru-[^/]+\.mjs$/, /^board\/THIRD-PARTY-NOTICES\.txt$/,
   path => replacedMusic.has(path) || librarySounds.some(sound => path === 'assets/audio/' + sound.file)];
 export const published = path => !unpublished.some(rule => typeof rule === 'function' ? rule(path) : rule.test(path));
@@ -119,7 +121,7 @@ function replaceOnce(text, from, to, what) {
   return text.replace(from, () => to);
 }
 
-export const simIcon = join(packageDir, '../../assets/brand/rumoca.svg');
+export const simIcon = join(packageDir, 'viewer/rumoca-tab.svg');
 export const starterFiles = Object.freeze(['rumoca-tab.svg', 'starter.css', 'performance-timeline.css', 'starter.mjs', 'catalog-landing.mjs', 'empty-world.mjs', 'frame-errors.mjs', 'ground-grid.mjs', 'gui-actions.mjs', 'gui-launcher.mjs', 'gui-charts.mjs',
   'scene-camera.mjs', 'camera-system.mjs', 'presentation-system.mjs', 'generated/earth-materials.mjs',
   'browser-viewport.mjs', 'modelica-raster.mjs', 'modelica-rays.mjs', 'modelica-gltf.mjs',

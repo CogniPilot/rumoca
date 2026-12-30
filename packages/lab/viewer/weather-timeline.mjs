@@ -1,9 +1,9 @@
-import {ForecastEdit,ForecastFields,ForecastFrame,ForecastSource,WindSetting} from './gui-actions.mjs';
+import {ForecastEdit,ForecastFields,ForecastFrame,ForecastSource,WindSample,WindSetting} from './gui-actions.mjs';
 
 // File observations use SI except precipitation, in millimetres of water per hour.
-function siteAt(epoch, seconds, {east=0,north=0,low=0,visibility=0,...preset} = {}) {
+export function siteAt(epoch, seconds, {east=0,north=0,low=0,visibility=0,altitudeDatum=0,...preset} = {}) {
   const {utc,...values} = ForecastSource({epoch,seconds,siteEast:east,siteNorth:north,
-    siteCover:low,siteVisibility:visibility});
+    siteCover:low,siteVisibility:visibility,altitudeDatum});
   return {utc,values:{...values,...preset}};
 }
 
@@ -80,6 +80,11 @@ export function weatherAt(timeline, time, base, settings) {
     Object.assign(values, event.values);
   }
   return {values, next, clouds: current?.clouds, validUtc: current?.utc, utc};
+}
+
+export function sampleWind({east,north}, seconds, gustiness) {
+  const {windEast,windNorth}=WindSample({east,north,seconds,gustiness});
+  return {east:windEast,north:windNorth};
 }
 
 export function windComponents(speed, fromDegrees) {

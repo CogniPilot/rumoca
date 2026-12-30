@@ -1,3 +1,5 @@
+import {entityViews} from './generated/scene-projections.mjs';
+import {swimmers} from './swimmer-bindings.mjs';
 import {addSpawnedModel} from './model-spawn.mjs';
 import {waterStreaks} from './water-spray.mjs';
 import {harborSchools} from './fish-schools.mjs';
@@ -61,10 +63,12 @@ export function feedingHarbor(T,scene,room,playSound,gullEnvironment,sampleSurfa
     if(school.has('useSchool')){school.set('useSchool',Number(!!swimmers));if(swimmers)school.set('swimmers',swimmers);}
   }
   function observer(a,row,time){
-    const whale=a.kind==='whale',manta=a.kind==='manta',i=manta?1:whale?17:9;
-    school.set('clock',time);setSchool(time);school.set('whale',Number(whale));
+    const settings=entityViews[a.kind]?.settings,manta=a.kind==='manta',i=settings?.poseColumn;
+    school.set('clock',time);setSchool(time);
+    for(const {settings:s} of swimmers)if(s.feedInput)school.set(s.feedInput,Number(s.kind===a.kind));
     school.set('manta',Number(manta));
-    school.set('pose',manta?[...row.slice(1,4),...row.slice(7,10)]:[row[i],row[i+1],row[i+2],row[i+3],row[whale?21:67]??0,whale?row[35]:0]);
+    school.set('pose',manta?[...row.slice(1,4),...row.slice(7,10)]:
+      [row[i],row[i+1],row[i+2],row[settings.yawColumn],row[settings.pitchColumn]??0,settings.feedInput?row[settings.rollColumn]:0]);
     school.set('feedAge',a.feedAt==null?-1:time-a.feedAt);
   }
   function stopGulls(){
@@ -144,22 +148,26 @@ export function feedingHarbor(T,scene,room,playSound,gullEnvironment,sampleSurfa
       room.sound('gull',t,h.gulls[index].slice(0,3),called!=null?1:.8);
     for(const a of room.animals.values()){
       const manta=a.kind==='manta';
-      if(a.kind!=='shark'&&a.kind!=='whale'&&!manta)continue;
+      if(!entityViews[a.kind]?.settings.feedingInterval&&!manta)continue;
       const frame=manta?a.frame:a.frame??row;
       if(!frame||a.id!==a.kind&&!a.frame)continue;
       const old=lastAnimalFrames.get(a.id)??(a.id===a.kind?previous:null);
-      if(a.kind==='whale'&&old){
-        if(frame[0]>old[0]&&frame[22]>=0&&(old[22]<0||frame[22]<old[22])){
-          const [east,north]=frame.slice(17,19);
-          room.sound('spout',t,[east,north,sampleSurface(east,north)],1);
+      const view=entityViews[a.kind];
+      if(view?.vocals?.events&&old){
+        const {impactChannel:i,breathChannel:b}=view.presentation.settings;
+        const {exhale,impact}=view.vocals.events({timeStep:frame[0]-old[0],breath:frame[b],previousBreath:old[b],
+          entryStep:frame[i]-old[i],entrySpeed:frame[i+4]});
+        if(exhale){
+          const k=view.settings.poseColumn,east=frame[k],north=frame[k+1];
+          room.sound(view.vocals.settings.exhale,t,[east,north,sampleSurface(east,north)],exhale);
         }
-        if(frame[60]>old[60]&&frame[64]>1.2)room.sound('impact',t,frame.slice(61,64),Math.min(1.5,frame[64]/3));
+        if(impact)room.sound(view.vocals.settings.entry,t,frame.slice(i+1,i+4),impact);
       }
       // Extra animals have independent simulation clocks. Keep the prior event
       // sample locally, outside the roster that is sent over the network.
       lastAnimalFrames.set(a.id,frame);
       const attempt=a.feedingAttempt;
-      if(!a.seat&&attempt&&(a.feedAt==null||animalTime-a.feedAt>(a.kind==='whale'?5:3)))a.feedAt=animalTime;
+      if(!a.seat&&attempt&&(a.feedAt==null||animalTime-a.feedAt>(view?.settings.autoFeedingInterval??3)))a.feedAt=animalTime;
       if(manta){
         if(old?.[0]===frame[0]||!mantaFiltering(frame))continue;
       }else if(a.feedAt==null){a.gape=0;continue;}
@@ -206,14 +214,14 @@ export function feedingHarbor(T,scene,room,playSound,gullEnvironment,sampleSurfa
     return {positions,strokes:fishSchools.baitStrokes,restock:room.habitat.restock,time};
   }
   function prey(a,frame,time){
-    if(a.kind!=='shark'&&a.kind!=='whale')return [0,0,0,0,0];
+    if(!entityViews[a.kind]?.settings.feedingInterval)return [0,0,0,0,0];
     if(!school){loadSchool();return [0,0,0,0,0];}
     observer(a,frame,time);
     school.set('restock',room.habitat.restock);
     return school.get('prey');
   }
   function ping(a,frame,time){
-    if(!school||!frame||(a.kind!=='shark'&&a.kind!=='whale'))return;
+    if(!school||!frame||(!entityViews[a.kind]?.settings.feedingInterval))return;
     observer(a,frame,time);
     return school.get('returns');
   }
@@ -228,7 +236,7 @@ export function gullEscape(actors,id,row,level,memory,dt){
   for(const a of actors){
     if(a.id===id||!Number.isFinite(a.x)||!Number.isFinite(a.y)||!Number.isFinite(a.z))continue;
     const dx=row[0]-a.x-.4*(a.ve??0),dy=row[1]-a.y-.4*(a.vn??0),dz=row[2]-a.z;
-    const range=a.kind==='gull'?2.4:a.kind==='drone'?7:a.kind==='whale'?11:7;
+    const range=a.kind==='gull'?2.4:(entityViews[a.kind]?.settings.pingRange??7);
     const score=Math.hypot(dx,dy,1.4*dz)/range;
     if(score<1&&score<best){nearest={dx,dy};best=score;}
   }

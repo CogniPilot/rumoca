@@ -4,7 +4,7 @@ import {
   style,MapScope,MapBounds,MapFrame,MapMotion,MapScreen,MapSize,MapWorld,
 } from './gui-charts.mjs';
 import widgets, {
-  ChoiceAccess, ChoiceChange, ControlFace, controlState, DrawerTransition, InspectionMode, SwitchDisplay, legend,
+  ChoiceAccess, ChoiceChange, ControlFace, controlState, DrawerTransition, InspectionMode, SwitchDisplay, TransmitterStick, legend,
 } from './gui-actions.mjs';
 
 export const section = name => Object.entries(widgets)
@@ -299,9 +299,82 @@ function updateBinding(binding, state, labels, readings) {
   }
 }
 
-export function instrumentPanel(list, dashboard, setLevel, release, signal, mount) {
+function stickFace(parent, label, x, y, setLevel, signal) {
+  const face = document.createElement('div'), thumb = document.createElement('i');
+  face.className = 'stick-face';
+  face.setAttribute('role', 'group');
+  face.setAttribute('aria-label', label);
+  face.append(label, thumb);
+  parent.append(face);
+  const positiveLeft = Number(x.positive_left);
+  let owner;
+  function paint(horizontal, vertical) {
+    const view = TransmitterStick({pointerX:0,pointerY:0,left:0,top:0,width:1,height:1,
+      positiveLeft,horizontal,vertical});
+    thumb.style.left = view.thumbLeft + '%';
+    thumb.style.top = view.thumbTop + '%';
+  }
+  function send(horizontal, vertical) {
+    setLevel(x.id, horizontal);
+    setLevel(y.id, vertical);
+    paint(horizontal, vertical);
+  }
+  function move(event) {
+    if (owner !== event.pointerId) return;
+    const {left, top, width, height} = face.getBoundingClientRect();
+    const stick = TransmitterStick({pointerX:event.clientX,pointerY:event.clientY,
+      left,top,width,height,positiveLeft,horizontal:0,vertical:0});
+    send(stick.commandX, stick.commandY);
+  }
+  function release() {
+    if (owner === undefined) return;
+    const id = owner;
+    owner = undefined;
+    if (face.hasPointerCapture(id)) face.releasePointerCapture(id);
+    send(x.neutral, y.neutral);
+  }
+  face.addEventListener('pointerdown', event => {
+    if (owner !== undefined || event.button !== 0) return;
+    event.preventDefault();
+    face.setPointerCapture(event.pointerId);
+    owner = event.pointerId;
+    move(event);
+  }, {signal});
+  face.addEventListener('pointermove', move, {signal});
+  face.addEventListener('lostpointercapture', event => {
+    if (owner === event.pointerId) release();
+  }, {signal});
+  addEventListener('blur', release, {signal});
+  return (active, state) => {
+    if (!active) release();
+    else if (owner === undefined) paint(state.get(x.id), state.get(y.id));
+  };
+}
+
+export function transmitterPads(parent, dashboard, setLevel, signal, changeKeys) {
+  const layout = dashboard?.transmitter;
+  if (!layout) return;
+  const pads = document.createElement('div');
+  pads.className = 'transmitter-pads';
+  pads.hidden = true;
+  const [lx,ly,rx,ry] = layout.axes.map(id => dashboard.adjustments.find(a => a.id === id));
+  const left = stickFace(pads, layout.labels[0], lx, ly, setLevel, signal);
+  const right = stickFace(pads, layout.labels[1], rx, ry, setLevel, signal);
+  parent.append(pads);
+  signal.addEventListener('abort', () => pads.remove(), {once:true});
+  return state => {
+    const active = state.get(layout.selector) === layout.detent;
+    if (pads.hidden === active) changeKeys(active);
+    pads.hidden = !active;
+    left(active, state);
+    right(active, state);
+  };
+}
+
+export function instrumentPanel(list, dashboard, setLevel, release, signal, mount, changeKeys) {
   if (!dashboard?.adjustments?.length && !dashboard?.gauges?.length) return;
   const groups = new Map(), rows = new Map(), indicators = [], labels = new Map();
+  const pads = dashboard.transmitter && transmitterPads(list.closest('main'), dashboard, setLevel, signal, changeKeys);
   const state = new Map(), counts = new Map();
   function bank(name) {
     if (!groups.has(name)) {
@@ -335,6 +408,7 @@ export function instrumentPanel(list, dashboard, setLevel, release, signal, moun
   return (values, gauges, readings) => {
     if (values) {
       dashboard.adjustments.forEach(({id},i) => state.set(id, values[i]));
+      pads?.(state);
       for (const binding of bindings) updateBinding(binding, state, labels, readings);
     }
     if (!gauges) return;

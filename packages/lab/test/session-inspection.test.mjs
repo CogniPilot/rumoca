@@ -4,13 +4,60 @@ import {
   InspectionArrow, InspectionMarker, InspectionHit, InspectionPoint, InspectionStrip, InspectionTip,
   InspectionWake, OverlayDensity,
 } from '../viewer/gui-charts.mjs';
-import {inspectionSets,inspectionCaption, inspectionOptions, pickPart, waterLayers} from '../viewer/scene-inspection.mjs';
+import {inspectionLayer, inspectionSets,inspectionCaption, inspectionOptions, pickPart, waterLayers} from '../viewer/scene-inspection.mjs';
+import {Group,PerspectiveCamera} from '../viewer/frames.mjs';
 import {inspectionMode} from '../viewer/session-controls.mjs';
 import widgets, {inspectionLayers} from '../viewer/gui-actions.mjs';
 
 const base={knots:2, strips:2, layout:'vectors', color:0xff0000, alternate:0x00ff00};
 const set={...base, names:'Port,Starboard', caption:'Load', readings:'system.strength', displayUnit:'N', layer:'showLoads'};
 const hulls={...base, layer:'pontoons', caption:'Hull', names:'Port water,Starboard water', layout:'strips', knots:12};
+
+test('body probes and world collision shapes can be inspected independently', t=>{
+  const strokes=[];
+  const ink={setTransform(){},clearRect(){},beginPath(){},moveTo(){},lineTo(){},arc(){},fill(){},
+    stroke(){strokes.push(this.strokeStyle);}};
+  const overlay={dataset:{},setAttribute(){},getContext:()=>ink,remove(){}};
+  const canvas={clientWidth:600,clientHeight:600,after(){},addEventListener(){}};
+  const life=new AbortController();
+  globalThis.document={createElement:()=>overlay};
+  globalThis.devicePixelRatio=1;
+  t.after(()=>{life.abort();delete globalThis.document;delete globalThis.devicePixelRatio;});
+  const view=inspectionLayer(canvas,new Group(),()=>{},life.signal,1);
+  const camera=new PerspectiveCamera(55,1,.05,100);
+  camera.position.z=4;
+  const route={...set,layer:'collisionShapes',knots:3,strips:1,names:'Skid',displayUnit:'mm'};
+  const sample=view.bind([route],life.signal);
+  const points=new Float32Array([0,0,0, 0,0,-.01, 0,0,-.01, 0]);
+  sample(points,new Float64Array([0,0,0,.8,.5,.5,1.3]));
+  view.configure(new Set(['collisionShapes']),'auto');
+  view.draw(camera,{}, {});
+  assert.equal(strokes.length,0);
+  view.configure(new Set(['physics','collisionShapes']),'auto');
+  view.draw(camera,{}, {});
+  assert.equal(overlay.dataset.probes,'1');
+  assert.equal(overlay.dataset.collisionBoxes,undefined);
+  assert.equal(strokes.filter(color=>color==='#ff8f32').length,3);
+  const rows=new Float64Array([0,0,0,.8,.5,.5,1.3,1,0,0,.5,.5,.5,0,1000,0,0,1,1,1,0]);
+  view.configure(new Set(['physics','worldCollisionShapes']),'auto');
+  view.draw(camera,{}, {},rows);
+  assert.equal(overlay.dataset.probes,undefined);
+  assert.equal(overlay.dataset.collisionBoxes,'1');
+  assert.equal(overlay.dataset.nearbyBoxes,'1');
+  assert.equal(strokes.filter(color=>color==='#ffdc69').length,12);
+  assert.equal(strokes.filter(color=>color==='#64dcef99').length,12);
+  view.configure(new Set(['physics','worldCollisionShapes','collisionShapes']),'auto');
+  view.draw(camera,{}, {},new Float64Array());
+  assert.equal(overlay.dataset.nearbyBoxes,'0');
+  assert.equal(overlay.dataset.probes,'1');
+  sample(points);
+  view.draw(camera,{}, {});
+  assert.equal(overlay.dataset.collisionBoxes,'0');
+  view.configure(new Set(['physics']),'auto');
+  view.draw(camera,{}, {});
+  assert.equal(overlay.dataset.probes,undefined);
+  assert.equal(overlay.dataset.collisionBoxes,undefined);
+});
 
 test('the Modelica path controls reveal measured layers and preserve hidden offsets',()=>{
   assert.deepEqual(inspectionLayers.get('pontoons'),{toggle:'waterGrid',sampleMode:'pontoons'});

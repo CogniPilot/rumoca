@@ -1,5 +1,6 @@
 import {createAudioSystem} from './audio-system.mjs';
-import {CueCurve, CueEnvelope, CueGate} from './gui-actions.mjs';
+import {cell} from './earth-grid.mjs';
+import {CueCurve, CueEnvelope, CueGate, LandscapeCell, LandscapeMix} from './gui-actions.mjs';
 
 function playback(curve, magnitude) {
   const index = curve.findIndex(([input]) => input >= magnitude);
@@ -40,6 +41,84 @@ export function telemetryAudio(definitions, clipUrl, transform, read, voiceEnabl
         return sample;
       },
     })),
+  };
+}
+
+function checkLandscape({ground, urban, width, side}) {
+  if (!Number.isInteger(side) || side < 2 || !(width > 0) ||
+      ground?.length !== side * side || urban?.length !== ground.length) {
+    throw Error('Invalid landscape audio grid');
+  }
+}
+
+// The map and sun use the same axes as the Earth renderer. Both hosts
+// gather the four surrounding observations for the shared Modelica mix.
+export function landscapeAudio(map) {
+  checkLandscape(map);
+  let mix;
+  const emitters = ['outdoor', 'city', 'wind', 'crickets', 'gale'].filter(id => map[id]).map(id => ({
+    settings: {clip: soundAddress(map[id], file => file), spatial: false, mode: 'loop'},
+    sample: () => ({volume: mix?.[id] ?? 0}),
+  }));
+  return {
+    emitters,
+    update({x,y,z}, sunUp, weather, {ground,urban,width,side} = map) {
+      const {first:a,second:b,third:c,fourth:d,u,v} = LandscapeCell({x,z,width,side});
+      mix = LandscapeMix({
+        altitude:y, u, v, sunUp,
+        windEast:map.gale ? weather?.east ?? 0 : 0, windNorth:map.gale ? weather?.north ?? 0 : 0,
+        ground1:ground[a], ground2:ground[b], ground3:ground[c], ground4:ground[d],
+        urban1:urban[a], urban2:urban[b], urban3:urban[c], urban4:urban[d],
+      });
+    },
+  };
+}
+
+// Keep the same loops and phase when crossing between pages. While the next
+// observation loads, LandscapeCell clamps to the last available edge.
+export function mountLandscape(effects, {world,district}, signal) {
+  if (!district?.ambience) {
+    if (!world.ambience) return;
+    const sound = landscapeAudio(world.ambience);
+    effects.attach(sound);
+    return sound;
+  }
+  const {frame,origin:{blockSpan},ambience} = district;
+  const pages = new Map();
+  let sound, current, pending = false, retryAfter = 0;
+  async function load(tile) {
+    pending = true;
+    try {
+      const map = await ambience(tile,signal);
+      if (signal.aborted) return;
+      checkLandscape(map);
+      if (!sound) {
+        sound = landscapeAudio(map);
+        effects.attach(sound);
+      }
+      pages.set(tile.id,{tile,map});
+      if (pages.size > 4) pages.delete(pages.keys().next().value);
+    } catch (error) {
+      if (!signal.aborted) {
+        retryAfter = performance.now() + 5000;
+        console.warn('Landscape audio unavailable',tile.id,error);
+      }
+    } finally {
+      pending = false;
+    }
+  }
+  return {
+    update(position,sunUp,weather) {
+      if (signal.aborted) return;
+      const {x,z} = frame.scene(position.x,position.z);
+      const tile = cell(x,z,blockSpan);
+      const page = pages.get(tile.id);
+      if (page) current = page;
+      else if (!pending && performance.now() >= retryAfter) void load(tile);
+      if (!current) return;
+      const {tile:{minX,minZ},map} = current;
+      sound.update({x:x-minX-blockSpan/2, y:position.y+frame.base, z:z-minZ-blockSpan/2},sunUp,weather,map);
+    },
   };
 }
 

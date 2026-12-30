@@ -10,14 +10,16 @@ model PilotSystem "Fixed-step manual flight with continuously sampled rotor link
   extends AirVehicle(hubs=geometry.positionBodyFlu_m, surface(lookAhead=.12));
 
   parameter Real initialGroundClearance_m(unit="m") = 0.02;
-  input Real stick[3], collective;
+  input Real stick[3], collective, flightMode;
   input Boolean armed;
-  output Real velocity[3];
+  input Real cruise;
   output Real rotorSpeed[4];
   output Real charge;
 protected
+  discrete Real boost(start=0,fixed=true);
   final parameter Integer ticks = 4 "Pilot releases per exchange with the environment";
-  final parameter ManualSettings pilot = ManualSettings();
+  final parameter ManualSettings pilot = ManualSettings(stickDeadband=0,stickExpo=0,horizontalSpeed_m_s=20)
+    "The shared input panel already shapes analog sticks. Keep digital half travel linear";
   final parameter Real period = ticks * pilot.samplePeriod;
   final parameter RotorGeometry geometry = RotorGeometry();
   final parameter Quad.Setup setup(mass=Airframe.mass, gravity=Airframe.gravity,
@@ -27,10 +29,10 @@ protected
     response=Quad.Response());
   final parameter Real mixer[4,4] = Allocation.quadrotorWrenchToThrust(
     geometry.positionBodyFlu_m, geometry.yawMomentPerThrust_m);
-  final parameter Real seed[40] = PilotStep.initialState(
+  final parameter Real seed[PilotStep.stateSize] = PilotStep.initialState(
     spawn.positionENU + {0,0,Airframe.skidDrop+initialGroundClearance_m}, spawn.orientation);
-  discrete Real first[40](start=seed, each fixed=true);
-  discrete Real last[40](start=seed, each fixed=true);
+  discrete Real first[PilotStep.stateSize](start=seed, each fixed=true);
+  discrete Real last[PilotStep.stateSize](start=seed, each fixed=true);
   discrete Real release(start=0, fixed=true);
   Real fraction=noEvent(min(1,max(0,(time-release)/period)));
   Real attitude[4] = first[7:10]+fraction*(last[7:10]-first[7:10]);
@@ -45,13 +47,17 @@ algorithm
   when sample(0,period) then
     first := pre(last);
     release := time;
-    last := PilotStep.advance(first, armed, stick, collective,
-      pre(planes), probes, inertia, pre(air[1,:]), ticks, pilot, setup, mixer);
+    boost := if armed and flightMode<0.5 and cruise>0.5 then min(1,pre(boost)+period/3) else 0;
+    last := PilotStep.advance(first, armed, stick, collective, flightMode,
+      pre(planes), probes, inertia, pre(air[1,:]), ticks,
+      PilotStep.cruiseLimits(pilot,collective,boost,first[3]-Airframe.skidDrop-pre(supportHeight)),
+      setup, mixer, boost);
   end when;
 equation
   (sites[1,:], velocity) = Ode.hermiteSample(first[1:3], last[1:3],
     startVelocity, endVelocity, period, fraction);
   rendered.pose.q = Quat.normalize(attitude);
+  angularVelocity = rotation*(first[11:13]+fraction*(last[11:13]-first[11:13]));
   for i in 1:Airframe.probeCount loop
     planes[i,:] = cat(1,{surface.centres[i,:]*surface.witnesses[i,2:4]-surface.gap[i]},
       surface.witnesses[i,2:4],surface.supportVelocity[i,:]);
