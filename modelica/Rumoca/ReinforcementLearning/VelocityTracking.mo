@@ -10,6 +10,26 @@ package VelocityTracking "Common command convention for walking tasks"
     trackingError := {bodyVelocity[1],bodyVelocity[2],bodyAngularVelocity[3]} - command;
   end error;
 
+  function flatScore "Gaussian walk command and balance rewards over a control interval"
+    input Real speedErrorSquared, yawError;
+    input Real uprightness;
+    input Real angularSpeedSquared;
+    input Real actionChangeSquared;
+    input Real controlStep(unit="s");
+    input Boolean fallen;
+    output Real score;
+  protected
+    Real speedScore, yawScore, uprightScore, angularMotionPenalty, actionChangePenalty;
+  algorithm
+    speedScore := 2*exp(-speedErrorSquared/0.1);
+    yawScore := 2*exp(-yawError^2/0.5);
+    uprightScore := 2*exp(-(1-uprightness)^2/0.05);
+    angularMotionPenalty := 0.05*angularSpeedSquared;
+    actionChangePenalty := 0.1*actionChangeSquared;
+    score := controlStep*(speedScore+yawScore+uprightScore-angularMotionPenalty-actionChangePenalty)
+      - (if fallen then 1 else 0);
+  end flatScore;
+
   function broadTracking "Bounded velocity guidance with a slowly decaying gradient"
     input Real normalizedError[:] "Velocity residual divided by the error at half maximum";
     output Real score(min=0,max=1);

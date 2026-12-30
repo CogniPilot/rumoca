@@ -30,6 +30,39 @@ package BamServos "BAM m6 position servos with supply current limits"
     Real frictionScale;
   end Supply;
 
+  function loadMagnitude "Magnitude with a symmetric zero subgradient for an unloaded transmission"
+    input Real load;
+    input Boolean symmetric;
+    output Real magnitude;
+  algorithm
+    magnitude := if symmetric and load <= 0 and load >= 0 then 0.0 else abs(load);
+  end loadMagnitude;
+
+  function frictionBudget "M6 dry friction limit from the previous motor and external torques"
+    input Motor motor;
+    input Real velocity(unit="rad/s");
+    input Real previousAppliedTorque(unit="N.m");
+    input Real externalTorque(unit="N.m");
+    input Boolean symmetricAtRest = false "Select the zero subgradient at a load reversal";
+    output Real limit(unit="N.m");
+  protected
+    Real stribeck;
+    Real externalMagnitude;
+    Real appliedMagnitude;
+    Real quadraticLoad;
+  algorithm
+    stribeck := exp(-((abs(velocity) / motor.stribeckSpeed)^motor.stribeckExponent));
+    externalMagnitude := abs(externalTorque);
+    appliedMagnitude := abs(previousAppliedTorque);
+    quadraticLoad := if appliedMagnitude > externalMagnitude then
+      motor.quadraticExternal * externalMagnitude^2 else motor.quadraticMotor * appliedMagnitude^2;
+    limit := motor.coulomb + stribeck * motor.stribeckFriction
+      + loadMagnitude(externalTorque * motor.loadExternal - previousAppliedTorque * motor.loadMotor,symmetricAtRest)
+      + stribeck * loadMagnitude(externalTorque * motor.stribeckLoadExternal
+        - previousAppliedTorque * motor.stribeckLoadMotor,symmetricAtRest)
+      + stribeck * quadraticLoad;
+  end frictionBudget;
+
   function evaluateMotor
     input Motor motor;
     input Supply supply;
@@ -45,10 +78,6 @@ package BamServos "BAM m6 position servos with supply current limits"
     Real backEmf;
     Real currentWindow;
     Real duty;
-    Real stribeck;
-    Real externalMagnitude;
-    Real appliedMagnitude;
-    Real quadraticLoad;
   algorithm
     scaledVelocity := velocity * supply.kdScale;
     backEmf := motor.torqueConstant * scaledVelocity;
@@ -60,17 +89,8 @@ package BamServos "BAM m6 position servos with supply current limits"
     torque := motor.torqueConstant * (voltage * duty) / motor.resistance
       - motor.torqueConstant^2 * scaledVelocity / motor.resistance;
 
-    stribeck := exp(-((abs(velocity) / motor.stribeckSpeed)^motor.stribeckExponent));
-    externalMagnitude := abs(externalTorque);
-    appliedMagnitude := abs(previousAppliedTorque);
-    quadraticLoad := if appliedMagnitude > externalMagnitude then
-      motor.quadraticExternal * externalMagnitude^2 else motor.quadraticMotor * appliedMagnitude^2;
-    dryFrictionLimit := supply.frictionScale * (
-      motor.coulomb + stribeck * motor.stribeckFriction
-      + abs(externalTorque * motor.loadExternal - previousAppliedTorque * motor.loadMotor)
-      + stribeck * abs(externalTorque * motor.stribeckLoadExternal
-        - previousAppliedTorque * motor.stribeckLoadMotor)
-      + stribeck * quadraticLoad);
+    dryFrictionLimit := supply.frictionScale * frictionBudget(
+      motor,velocity,previousAppliedTorque,externalTorque);
   end evaluateMotor;
 
   function evaluate
