@@ -148,21 +148,13 @@ fn non_state_y_loads(
     row: &[solve::LinearOp],
     state_count: usize,
     solver_count: usize,
-) -> Vec<usize> {
-    let mut loads = row
-        .iter()
-        .filter_map(|operation| match *operation {
-            solve::LinearOp::LoadY { index, .. }
-                if index >= state_count && index < solver_count =>
-            {
-                Some(index)
-            }
-            _ => None,
-        })
-        .collect::<Vec<_>>();
-    loads.sort_unstable();
-    loads.dedup();
-    loads
+) -> BTreeSet<usize> {
+    row.iter()
+        .filter_map(solve::LinearOp::storage_run)
+        .filter(|run| run.input == solve::TensorInputKind::Y)
+        .flat_map(|run| run.first..run.first.saturating_add(run.count))
+        .filter(|index| (state_count..solver_count).contains(index))
+        .collect()
 }
 
 fn coordinate_name(model: &solve::SolveModel, index: usize) -> String {
@@ -276,5 +268,52 @@ mod tests {
                 "the rejection must state that no implicit fallback remains: {reason}"
             );
         }
+    }
+
+    /// x0' = a1 and x1' = a2, read by one load of both coordinates.
+    #[test]
+    fn a_coordinate_read_by_a_packed_load_needs_a_producer_too() {
+        use solve::LinearOp::{LoadY, StoreOutput, StoreOutputRange, TensorLoad};
+        let mut model = solve::SolveModel::default();
+        model.problem.solve_layout.state_scalar_count = 2;
+        model.problem.solve_layout.algebraic_scalar_count = 2;
+        let names = ["x0", "x1", "a1", "a2"].map(str::to_owned).into();
+        model.problem.layout =
+            crate::fixture_layout::named_y_layout(model.problem.layout.clone(), names);
+        model.initial_y = vec![0.0; 4].into();
+        let continuous = &mut model.problem.continuous;
+        continuous.derivative_rhs = block(vec![vec![
+            TensorLoad {
+                dst_start: 0,
+                input: solve::TensorInputKind::Y,
+                input_start: 2,
+                count: 2,
+                seed_start: None,
+                lanes: 1,
+            },
+            StoreOutputRange {
+                start: 0,
+                count: 2,
+                stride: 1,
+            },
+        ]]);
+        let zero = |index| vec![LoadY { dst: 0, index }, StoreOutput { src: 0 }];
+        continuous.implicit_rhs = block(vec![zero(2), zero(3)]);
+        let blocks = [0, 1].map(|row| solve::AlgebraicProjectionBlock {
+            rows: vec![row],
+            y_indices: vec![row + 2],
+            ..Default::default()
+        });
+        continuous.algebraic_projection_plan.blocks = blocks.to_vec().into();
+        validate_explicit_solve_model(&model).unwrap();
+
+        let plan = &mut model.problem.continuous.algebraic_projection_plan;
+        plan.blocks = blocks[..1].to_vec().into();
+        let error = validate_explicit_solve_model(&model)
+            .expect_err("a coordinate without a producer must be rejected");
+        assert!(
+            matches!(&error, MeError::UnsupportedModel { reason } if reason.contains("'a2' (y[3])")),
+            "the rejection must name the missing coordinate: {error:?}"
+        );
     }
 }
