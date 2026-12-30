@@ -24,6 +24,11 @@ const EXAMPLES: &[(&str, &str, Option<DemoLibrary>)] = &[
     ("BouncingBall.mo", "BouncingBall.Comparison", None),
     ("CantileverBuckling.mo", "CantileverBuckling", None),
     ("Circuit.mo", "Circuit.Test", None),
+    (
+        "ContactSensitivity.mo",
+        "ContactSensitivity.Comparison",
+        Some(DemoLibrary::Rumoca),
+    ),
     ("FmiTensorDecay.mo", "FmiTensorDecay", None),
     ("GalecCounter.mo", "GalecCounter", None),
     ("KalmanFilter.mo", "KalmanFilter", Some(DemoLibrary::Rumoca)),
@@ -108,8 +113,8 @@ fn every_tracked_shared_model_demo_compiles_with_its_authored_defaults() {
         actual, expected,
         "new files require explicit demo expectations"
     );
-    assert_eq!(expected.len(), 19);
-    assert_eq!(EXAMPLES.len(), 22);
+    assert_eq!(expected.len(), 20);
+    assert_eq!(EXAMPLES.len(), 23);
     let mut failures = Vec::new();
     for &(_, name, _) in EXAMPLES {
         match compile(name) {

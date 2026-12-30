@@ -55,6 +55,8 @@ fn gravity_alias_fixture() -> GravityAliasFixture {
     let mut standard_gravity_type =
         component("gravityType", "Integer", rumoca_core::DefId::new(90));
     standard_gravity_type.def_id = Some(standard_gravity_type_def);
+    // As in MSL's standardGravityAcceleration: the alias binds an input, so
+    // it supplies a call argument and is not a body of its own (MLS 12.4).
     standard_gravity_type.causality = rumoca_core::Causality::Input(token("input"));
     standard
         .components
