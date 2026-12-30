@@ -132,6 +132,29 @@ fn undefined_actual_point_still_reports_its_assertion() {
     );
 }
 
+#[test]
+fn an_interior_start_reaches_the_actual_equilibrium() -> Result<(), Box<dyn std::error::Error>> {
+    // p is negative until lambda reaches 2/3. At lambda = 1 the
+    // derivative of z^3 vanishes at the start value, but an interior
+    // point above 2/3 has both a real residual and a regular Jacobian.
+    let source = r#"model Equilibrium
+  Real p(start = 1);
+  Real z(start = 0, fixed = false);
+initial equation
+  der(z) = 0;
+equation
+  0 = homotopy(p - 1, p + 2);
+  der(z) = sqrt(p) - homotopy(z^3, z);
+  assert(p > 0, "pressure must be positive");
+end Equilibrium;"#;
+    let sim = simulate(source, "Equilibrium", 0.1)?;
+    for name in ["p", "z"] {
+        assert_close(first(&sim, name), 1.0, 1e-6, name);
+        assert_close(last(&sim, name), 1.0, 1e-6, name);
+    }
+    Ok(())
+}
+
 // At the simplified endpoint the two algebraic rows have dependent
 // gradients in (a, z). The actual block is regular exactly when gain != 1.
 fn feedback_loop(gain: f64) -> String {

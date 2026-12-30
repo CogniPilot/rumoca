@@ -90,30 +90,33 @@ where
         continuation::array_limits().expect("continuation limits");
     let original_y = y.to_vec();
     let original_p = p.to_vec();
-    p[lambda_index] = 0.0;
-    if let Err(source) = solve_at_lambda(y, p, None) {
-        y.copy_from_slice(&original_y);
-        p.copy_from_slice(&original_p);
-        if matches!(&source, RuntimeSolveError::CompiledExecution { .. }) {
-            return Err(source);
-        }
-        let steady = model.steady_state_projection();
-        if can_start_at_actual(&source, steady.is_some()) {
-            tracing::debug!(target: "rumoca_solver::projection", %source, pseudo_time = steady.is_some(),
-                "simplified endpoint rejected, solving the actual system from the initial values");
-            p[lambda_index] = 1.0;
-            return solve_at_lambda(y, p, steady).inspect_err(|_| {
+    let mut trials = 0..attempts;
+    let steady = model.steady_state_projection();
+    let mut accepted_lambda = initial_point(
+        initial_step,
+        minimum,
+        &mut trials,
+        steady.is_some(),
+        |lambda| {
+            p[lambda_index] = lambda;
+            let equilibrium = if lambda == 1.0 { steady } else { None };
+            solve_at_lambda(y, p, equilibrium).inspect_err(|_| {
                 y.copy_from_slice(&original_y);
                 p.copy_from_slice(&original_p);
-            });
-        }
-        return Err(continuation_error(0.0, initial_step, source));
+            })
+        },
+    )?;
+    if accepted_lambda == 1.0 {
+        return Ok(());
     }
 
-    let mut accepted_lambda = 0.0;
-    let mut step = initial_step;
-    let mut endpoint_rejected = false;
-    for _ in 0..attempts {
+    let mut endpoint_rejected = accepted_lambda != 0.0;
+    let mut step = if endpoint_rejected {
+        continuation::array_advance(accepted_lambda, initial_step, true, minimum)
+    } else {
+        initial_step
+    };
+    for _ in trials {
         let candidate_lambda = continuation::array_propose(accepted_lambda, step);
         let checkpoint = y.to_vec();
         let checkpoint_p = p.to_vec();
@@ -156,14 +159,65 @@ where
     )))
 }
 
-fn can_start_at_actual(error: &RuntimeSolveError, has_equilibrium: bool) -> bool {
-    match error {
-        RuntimeSolveError::SingularProjectionSensitivity { .. } => true,
-        RuntimeSolveError::ProjectionNotConverged { non_finite, .. } => {
-            *non_finite || has_equilibrium
+/// Each trial starts from the entry snapshot. If a dependent equation is
+/// undefined at zero and the actual projection stalls on a finite residual,
+/// look between them for a regular starting point. An interior point only
+/// seeds continuation. It cannot discharge the actual equations.
+fn initial_point(
+    initial_step: f64,
+    minimum: f64,
+    trials: &mut std::ops::Range<i64>,
+    has_equilibrium: bool,
+    mut solve: impl FnMut(f64) -> Result<(), RuntimeSolveError>,
+) -> Result<f64, RuntimeSolveError> {
+    let Err(source) = solve(0.0) else {
+        return Ok(0.0);
+    };
+    let undefined = match &source {
+        RuntimeSolveError::CompiledExecution { .. } => return Err(source),
+        RuntimeSolveError::SingularProjectionSensitivity { .. } => false,
+        RuntimeSolveError::ProjectionNotConverged { non_finite, .. }
+            if *non_finite || has_equilibrium =>
+        {
+            *non_finite
         }
-        _ => false,
+        _ => return Err(continuation_error(0.0, initial_step, source)),
+    };
+    tracing::debug!(target: "rumoca_solver::projection", %source, pseudo_time = has_equilibrium,
+        "simplified endpoint rejected, solving the actual system from the initial values");
+    let Err(actual) = solve(1.0) else {
+        return Ok(1.0);
+    };
+    if !undefined
+        || !matches!(
+            actual,
+            RuntimeSolveError::ProjectionNotConverged {
+                non_finite: false,
+                ..
+            }
+        )
+    {
+        return Err(actual);
     }
+
+    let (mut lower, mut upper) = (0.0, 1.0);
+    for _ in trials {
+        let (candidate, exhausted) = continuation::array_interior_start(lower, upper, minimum);
+        if exhausted {
+            break;
+        }
+        match solve(candidate) {
+            Ok(()) => return Ok(candidate),
+            Err(RuntimeSolveError::ProjectionNotConverged {
+                non_finite: true, ..
+            }) => lower = candidate,
+            Err(RuntimeSolveError::ProjectionNotConverged {
+                non_finite: false, ..
+            }) => upper = candidate,
+            Err(error) => return Err(error),
+        }
+    }
+    Err(actual)
 }
 
 /// Alternate `project` with the discrete assignments `dependents` until the
@@ -569,6 +623,17 @@ mod tests {
 
     fn rejected_endpoint_attempts(failure: RuntimeSolveError) -> (Vec<f64>, String) {
         let mut simplified = Some(failure);
+        rejected_starts(|lambda| {
+            if lambda == 1.0 {
+                return RuntimeSolveError::solve_ir("actual fault");
+            }
+            simplified
+                .take()
+                .expect("one attempt at the simplified endpoint")
+        })
+    }
+
+    fn rejected_starts(mut failure: impl FnMut(f64) -> RuntimeSolveError) -> (Vec<f64>, String) {
         let model = StepLimitedModel {
             max_step: 1.0,
             ..StepLimitedModel::new()
@@ -594,17 +659,40 @@ mod tests {
                 assert_eq!(p[1].to_bits(), entry.1[1]);
                 y[1] = 8.0;
                 p[1] = 9.0;
-                if p[0] == 1.0 {
-                    return Err(RuntimeSolveError::solve_ir("actual fault"));
-                }
-                Err(simplified
-                    .take()
-                    .expect("one attempt at the simplified endpoint"))
+                Err(failure(p[0]))
             },
         )
         .unwrap_err();
         assert_eq!((y.map(f64::to_bits), p.map(f64::to_bits)), entry);
         (endpoints, error.to_string())
+    }
+
+    fn stalled_start(lambda: f64) -> RuntimeSolveError {
+        RuntimeSolveError::ProjectionNotConverged {
+            message: format!("stall at lambda={lambda}"),
+            non_finite: lambda < 0.6,
+        }
+    }
+
+    #[test]
+    fn rejected_interior_starts_restore_entry_and_preserve_the_actual_failure() {
+        let (attempts, error) = rejected_starts(stalled_start);
+        assert_eq!(&attempts[..5], &[0.0, 1.0, 0.5, 0.75, 0.625]);
+        assert!(error.ends_with("stall at lambda=1"), "{error}");
+        let (_, minimum, _) = continuation::array_limits().unwrap();
+        assert!((attempts.last().unwrap() - 0.6).abs() <= minimum);
+    }
+
+    #[test]
+    fn an_execution_failure_stops_the_start_search_immediately() {
+        let (attempts, error) = rejected_starts(|lambda| {
+            if lambda == 0.75 {
+                return RuntimeSolveError::from("execution fault");
+            }
+            stalled_start(lambda)
+        });
+        assert_eq!(attempts, [0.0, 1.0, 0.5, 0.75]);
+        assert!(error.contains("execution fault"), "{error}");
     }
 
     #[test]

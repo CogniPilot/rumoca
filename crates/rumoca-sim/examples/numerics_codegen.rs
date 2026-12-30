@@ -1012,6 +1012,10 @@ fn update_array_modules(compiler: &mut Session, root: &Path, write: bool) {
                     "advance",
                 ),
                 ("Rumoca.DifferentialEquations.Continuation.retry", "retry"),
+                (
+                    "Rumoca.DifferentialEquations.Continuation.interiorStart",
+                    "interior_start",
+                ),
             ][..],
             &[][..],
         ),

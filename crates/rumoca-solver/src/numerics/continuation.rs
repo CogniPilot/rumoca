@@ -71,3 +71,20 @@ pub(crate) fn array_retry(
     v3 = (v2 < v1);
     (v2, v3)
 }
+
+#[allow(unused_parens, unused_mut, unused_variables)]
+#[inline]
+pub(crate) fn array_interior_start(
+    v0: f64,
+    v1: f64,
+    v2: f64,
+) -> (f64, bool) {
+    let mut v3: f64;
+    let mut v4: bool;
+    let mut v5: f64;
+    let a0 = (v1 - v0);
+    let a1 = v2;
+    (v5, v4) = array_retry(a0, a1);
+    v3 = array_propose(v0, v5);
+    (v3, v4)
+}
