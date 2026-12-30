@@ -59,6 +59,10 @@ def recipe(args):
         metadata.update(reset_seed=config.agent.seed + 1, learner="frozen-rsl-rl", updates=0,
                         physics="rumoca-cuda" if args.evaluation_plant else "mujoco-warp",
                         evaluation_steps=args.evaluation_steps)
+        if args.straight_walk:
+            metadata["command_profile"] = "forward-0.25-neutral-v1"
+        if args.curriculum_step is not None:
+            metadata["curriculum_step"] = args.curriculum_step
     (args.output / "run.json").write_text(json.dumps(metadata, indent=2) + "\n")
     return config
 
@@ -226,7 +230,13 @@ def main():
     parser.add_argument("--evaluate", type=Path)
     parser.add_argument("--evaluation-plant", nargs=2, type=Path)
     parser.add_argument("--evaluation-steps", type=int, default=250)
+    parser.add_argument("--straight-walk", action="store_true")
+    parser.add_argument("--curriculum-step", type=int)
     args = parser.parse_args()
+    if args.curriculum_step is not None and (not args.evaluate or not 0 <= args.curriculum_step <= 240000):
+        parser.error("--curriculum-step requires --evaluate and a step within the 10,000 updates")
+    if args.straight_walk and not args.evaluate:
+        parser.error("--straight-walk requires --evaluate")
     if args.evaluate and (args.rumoca_ppo or args.capture or args.record_worlds):
         parser.error("frozen evaluation is separate from training and capture")
     if args.evaluation_plant and not args.evaluate:

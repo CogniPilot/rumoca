@@ -30,8 +30,15 @@ CUDA_VISIBLE_DEVICES="" OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 \
 "$POLLEN_PYTHON" -B "$transfer/test_distill.py"
 ```
 
+By default the teacher is the published checkpoint. To use a local
+teacher, add `--teacher-run "$BUILD/pair/native"` or
+`--teacher-run "$BUILD/pair/stock"` and choose a fresh output directory.
+Use the output of a [paired Velocity2 run](../README.md). The adapter
+verifies both runs, the common evaluation and checkpoint digests before
+loading the requested actor. It records the selected arm and digest.
+
 Use a trusted local build as the host library. The adapter checks the
-published checkpoint, both robots' commanded joint names, axes, actuator
+selected checkpoint, both robots' commanded joint names, axes, actuator
 order and the initial BAM pose. It evaluates the teacher on the BAM model
 with a one-decision lag on joint velocity and neutral head and body
 requests. The 61-channel teacher reads its own previous output. The

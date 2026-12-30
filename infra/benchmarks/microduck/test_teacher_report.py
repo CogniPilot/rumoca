@@ -92,7 +92,7 @@ class TeacherReportTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "interval"):
             compare(self.native, self.stock)
 
-    def test_held_out_policies_bound_to_training_runs(self):
+    def trained_policies(self):
         scores = []
         for train in (self.native, self.stock):
             weights = train.name.encode()
@@ -108,6 +108,13 @@ class TeacherReportTest(unittest.TestCase):
                           seconds=2.0, worlds=4, survivors=3, survivors_with_two_transfers=2,
                           valid_samples=328, moving_samples=175)
             (score / "evaluation.json").write_text(json.dumps(record))
+        return scores
+
+    def test_held_out_policies_bound_to_training_runs(self):
+        scores = self.trained_policies()
+        score = scores[-1]
+        spec = json.loads((score / "run.json").read_text())
+        record = json.loads((score / "evaluation.json").read_text())
         result = compare_policies(self.native, self.stock, *scores)
         self.assertEqual(result["held_out"]["rumoca"]["survivors"], 3)
         with self.assertRaisesRegex(ValueError, "final checkpoint"):
@@ -119,6 +126,43 @@ class TeacherReportTest(unittest.TestCase):
                 compare_policies(self.native, self.stock, *scores)
         (score / "run.json").write_text(json.dumps(dict(spec, physics="rumoca-cuda")))
         with self.assertRaisesRegex(ValueError, "held-out Warp"):
+            compare_policies(self.native, self.stock, *scores)
+
+    def test_evaluation_curriculum_matches_across_policies(self):
+        scores = self.trained_policies()
+        for i, directory in enumerate(scores):
+            settings = directory / "run.json"
+            result = directory / "evaluation.json"
+            settings.write_text(json.dumps(dict(json.loads(settings.read_text()), curriculum_step=0)))
+            if i == 0:
+                with self.assertRaisesRegex(ValueError, "held-out Warp"):
+                    compare_policies(self.native, self.stock, *scores)
+            record = dict(json.loads(result.read_text()), checkpoint_step=72, curriculum_step=0)
+            result.write_text(json.dumps(record))
+        pair = compare_policies(self.native, self.stock, *scores)
+        self.assertEqual(pair["held_out"]["protocol"]["curriculum_step"], 0)
+        for key in ("checkpoint_step", "curriculum_step"):
+            result.write_text(json.dumps({**record, key: 1}))
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, "curriculum step"):
+                compare_policies(self.native, self.stock, *scores)
+
+    def test_straight_check_requires_matching_commands_for_both_policies(self):
+        scores = self.trained_policies()
+        name = "forward-0.25-neutral-v1"
+        for i, score in enumerate(scores):
+            spec = json.loads((score / "run.json").read_text())
+            (score / "run.json").write_text(json.dumps(dict(spec, command_profile=name)))
+            if i == 0:
+                with self.assertRaisesRegex(ValueError, "held-out Warp"):
+                    compare_policies(self.native, self.stock, *scores)
+            record = json.loads((score / "evaluation.json").read_text())
+            record.update(commanded_m_s=.25, moving_samples=record["valid_samples"])
+            (score / "evaluation.json").write_text(json.dumps(record))
+        report = compare_policies(self.native, self.stock, *scores)
+        self.assertEqual(report["held_out"]["protocol"]["command_profile"], name)
+        record["moving_samples"] -= 1
+        (score / "evaluation.json").write_text(json.dumps(record))
+        with self.assertRaisesRegex(ValueError, "uninterrupted"):
             compare_policies(self.native, self.stock, *scores)
 
     def test_frozen_rejects_mismatched_policy_or_initial_conditions(self):
@@ -133,6 +177,15 @@ class TeacherReportTest(unittest.TestCase):
             (folder / "run.json").write_text(json.dumps(dict(spec, physics=plant)))
             (folder / "evaluation.json").write_text(json.dumps(record))
         self.assertEqual(compare_frozen(self.native, self.stock)["warp"]["survivors"], 3)
+        for folder, plant in ((self.native, "rumoca-cuda"), (self.stock, "mujoco-warp")):
+            straight = dict(spec, physics=plant, command_profile="forward-0.25-neutral-v1")
+            (folder / "run.json").write_text(json.dumps(straight))
+        with self.assertRaisesRegex(ValueError, "0.25 m/s"):
+            compare_frozen(self.native, self.stock)
+        record.update(commanded_m_s=.25, moving_samples=328)
+        for folder in (self.native, self.stock):
+            (folder / "evaluation.json").write_text(json.dumps(record))
+        self.assertEqual(compare_frozen(self.native, self.stock)["command_profile"], "forward-0.25-neutral-v1")
         for key in ("initial_sha256", "checkpoint_sha256", "iteration"):
             (self.native / "evaluation.json").write_text(json.dumps({**record, key: None}))
             with self.assertRaisesRegex(ValueError, "Frozen policy mismatch"):

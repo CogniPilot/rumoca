@@ -290,6 +290,28 @@ onto the requested direction when the command magnitude is at least
 0.1 m/s. Read it alongside survival, transfers and velocity error.
 Velocity2 includes standing and turn-in-place commands.
 
+For a five-second straight walking check use `--evaluation-steps 250`
+and add `--straight-walk` to both frozen commands, with fresh output
+directories. This issues a continuous body-frame 0.25 m/s forward
+command with zero lateral speed, yaw rate and head and body offsets.
+The original terrain, sensing and randomization remain active. The
+evaluator checks the actor's initial command and all velocity requests.
+Training and paired random-command scoring keep the release sampler.
+Both `--frozen` and `--scores` reject mixed command profiles. To compare
+the policies learned in a pair, evaluate each on Warp with the same
+command profile. Pass both evaluation directories to `--scores`.
+
+A frozen evaluation normally restores the checkpoint's curriculum.
+Velocity2 changes the command distribution, randomization and action
+penalty after 12,000 decisions per world. For a comparison across
+training budgets, supply the same `--curriculum-step` to every frozen
+run. For example, `--curriculum-step 6024` starts the evaluation at the
+stage reached after 251 updates of 24 decisions. The counter advances
+normally during evaluation. Check the recorded `checkpoint_step`,
+`curriculum_step` and initial command and observation hashes. This
+option cannot alter training. Compare the frozen scores separately
+when the training budgets differ.
+
 ## Flat task frozen policy protocol
 
 Run one frozen [Pollen flat-walking policy](https://github.com/pollen-robotics/microduck_rl/tree/5cb94acc14fdaeca0e0e2b20e076b18761db0aaf)

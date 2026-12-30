@@ -3,6 +3,8 @@
 """CPU-only contract tests. Run with the Pollen interpreter."""
 
 import unittest
+from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import numpy as np
@@ -12,6 +14,22 @@ import distill as d
 
 
 class TransferTest(unittest.TestCase):
+    def test_teacher_source_selects_the_evaluated_arm(self):
+        bundle = Path("release")
+        self.assertEqual(d.select_teacher(bundle, None)[0], bundle / "model_3750.pt")
+        with self.assertRaisesRegex(ValueError, "native or stock"):
+            d.select_teacher(bundle, Path("pair/other"))
+
+        def compare(*paths):
+            self.assertEqual([p.name for p in paths], ["native", "stock", "score-native", "score-stock"])
+            scores = {k: dict(iteration=250, checkpoint_sha256=k) for k in ("rumoca", "rsl_rl")}
+            return dict(held_out=scores)
+
+        with patch.dict("sys.modules", teacher_report=SimpleNamespace(compare_policies=compare)):
+            for arm, key in (("native", "rumoca"), ("stock", "rsl_rl")):
+                run = Path("pair") / arm
+                self.assertEqual(d.select_teacher(bundle, run), (run / "model_250.pt", key))
+
     def test_joint_target_preserves_offsets_until_saturation(self):
         neutral = d.HOME + .00004
         a = np.linspace(-1., 1., d.MOTORS, dtype=np.float32)

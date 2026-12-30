@@ -4,6 +4,8 @@
 
 import hashlib
 import json
+from contextlib import contextmanager
+from unittest.mock import patch
 
 import numpy as np
 import torch
@@ -47,6 +49,25 @@ def score(command, velocity, contacts, done, dt):
 
 def digest(value):
     return hashlib.sha256(value.detach().cpu().contiguous().numpy().tobytes()).hexdigest()
+
+
+@contextmanager
+def command_profile(manager, straight):
+    """Keep Pollen's reset and sampling sequence, including mid-episode resampling."""
+    if not straight:
+        yield
+        return
+    original = manager.compute
+
+    def compute(dt):
+        original(dt=dt)
+        manager.get_command("twist").zero_()[:, 0].fill_(.25)
+        manager.get_command("head_pose").zero_()
+        manager.get_command("body_pose").zero_()
+        manager.get_term("twist").is_standing_env.zero_()
+
+    with patch.object(manager, "compute", compute):
+        yield
 
 
 class Evaluation:
@@ -94,16 +115,29 @@ class Evaluation:
 
 @torch.inference_mode()
 def evaluate(args, runner):
+    with command_profile(runner.env.unwrapped.command_manager, args.straight_walk):
+        evaluate_policy(args, runner)
+
+
+def evaluate_policy(args, runner):
     from train import execute, library
     from teacher_plant import Velocity2Plant
 
     checkpoint = torch.load(args.evaluate, map_location="cpu", weights_only=True)
     runner.alg.actor.load_state_dict(checkpoint["actor_state_dict"], strict=True)
-    runner.env.unwrapped.common_step_counter = checkpoint["infos"]["env_state"]["common_step_counter"]
+    saved_step = checkpoint["infos"]["env_state"]["common_step_counter"]
+    start = args.curriculum_step if args.curriculum_step is not None else saved_step
+    runner.env.unwrapped.common_step_counter = start
     # Terrain generation changes the number of boxes and hence the robot's
     # geometry IDs. Keep the release scene and vary only episode resets.
     runner.env.unwrapped.reset(seed=args.seed + 1)
+    if runner.env.unwrapped.common_step_counter != start:
+        raise RuntimeError("Unexpected curriculum step after reset")
     run = Evaluation(runner)
+    if args.straight_walk:
+        requested = torch.zeros_like(run.obs["actor"][:, 48:61])
+        requested[:, 0] = .25
+        torch.testing.assert_close(run.obs["actor"][:, 48:61], requested, rtol=0, atol=0)
     if args.evaluation_plant:
         bridge, build = args.evaluation_plant
         run.lib = library(bridge)
@@ -117,7 +151,11 @@ def evaluate(args, runner):
     if run.steps != args.evaluation_steps:
         raise RuntimeError("Incomplete frozen evaluation")
     arrays = [torch.stack(rows).cpu().numpy() for rows in zip(*run.rows, strict=True)]
+    if args.straight_walk and not np.all(arrays[0] == [.25, 0., 0.]):
+        raise ValueError("The forward command changed during evaluation")
     result = score(*arrays, run.base.step_dt)
+    if args.curriculum_step is not None:
+        result.update(checkpoint_step=saved_step, curriculum_step=start)
     result.update(initial_sha256=run.initial, checkpoint_sha256=hashlib.sha256(
         args.evaluate.read_bytes()).hexdigest(), iteration=checkpoint["iter"])
     text = json.dumps(result, indent=2, allow_nan=False)

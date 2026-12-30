@@ -189,6 +189,12 @@ pub(crate) struct TeacherArgs {
     evaluation_plant: Vec<PathBuf>,
     #[arg(long, requires = "evaluate", default_value_t = 250, value_parser = clap::value_parser!(u32).range(1..=1000))]
     evaluation_steps: u32,
+    /// Score a fixed 0.25 m/s forward command with neutral head and body targets.
+    #[arg(long, requires = "evaluate")]
+    straight_walk: bool,
+    /// Start frozen evaluation at this curriculum step per world instead of the checkpoint's.
+    #[arg(long, requires = "evaluate", value_parser = clap::value_parser!(u32).range(0..=240000))]
+    curriculum_step: Option<u32>,
     /// Capture one fresh RSL-RL update for a CUDA replay check.
     #[arg(long, conflicts_with = "rumoca_ppo")]
     capture: bool,
@@ -257,6 +263,12 @@ fn run_teacher(root: &Path, args: &TeacherArgs, gpu: Option<&str>) -> Result<()>
             .arg(checkpoint.canonicalize()?)
             .arg("--evaluation-steps")
             .arg(args.evaluation_steps.to_string());
+        if args.straight_walk {
+            run.arg("--straight-walk");
+        }
+        if let Some(step) = args.curriculum_step {
+            run.arg("--curriculum-step").arg(step.to_string());
+        }
         if !args.evaluation_plant.is_empty() {
             run.arg("--evaluation-plant");
             for path in &args.evaluation_plant {
@@ -438,6 +450,12 @@ mod tests {
         let frozen = base[..8].iter().copied().chain(["--evaluate", "model.pt"]);
         let native = ["--evaluation-plant", "bridge", "stages"];
         assert!(crate::Cli::try_parse_from(frozen.clone()).is_ok());
+        let straight = ["--straight-walk"];
+        let stage = ["--curriculum-step", "6024"];
+        assert!(crate::Cli::try_parse_from(frozen.clone().chain(stage)).is_ok());
+        assert!(crate::Cli::try_parse_from(base[..8].iter().copied().chain(stage)).is_err());
+        assert!(crate::Cli::try_parse_from(frozen.clone().chain(straight)).is_ok());
+        assert!(crate::Cli::try_parse_from(base[..8].iter().copied().chain(straight)).is_err());
         assert!(crate::Cli::try_parse_from(frozen.clone().chain(native)).is_ok());
         assert!(crate::Cli::try_parse_from(frozen.chain(["--through", "3"])).is_err());
         assert!(crate::Cli::try_parse_from(base[..8].iter().copied().chain(native)).is_err());

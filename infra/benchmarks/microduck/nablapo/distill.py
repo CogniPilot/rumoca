@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import sys
 import xml.etree.ElementTree as ET
 
 import numpy as np
@@ -35,14 +36,32 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def select_teacher(bundle, run):
+    """Default to the published actor. Local actors must belong to a scored pair."""
+    if run is None:
+        return (bundle / "model_3750.pt",
+                "702c01bd02aeda1d7869390342e00298193e7071d475f3776e0a6eedfc5c8209")
+    if run.name not in ("native", "stock"):
+        raise ValueError("Expected a native or stock directory from microduck-teacher --paired")
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    try:
+        from teacher_report import compare_policies
+    finally:
+        sys.path.pop(0)
+    pair = run.parent
+    report = compare_policies(pair/"native", pair/"stock", pair/"score-native", pair/"score-stock")
+    score = report["held_out"]["rumoca" if run.name == "native" else "rsl_rl"]
+    return run / f"model_{score['iteration']}.pt", score["checkpoint_sha256"]
+
+
 def sources(args):
     # Release 441tzs6d_3750 and the 4-sphere-per-foot model in NablaEngine ac6f419.
-    checkpoint = args.bundle / "model_3750.pt"
+    checkpoint, expected = select_teacher(args.bundle, args.teacher_run)
     pollen = args.pollen / "src/mjlab_microduck/robot/microduck/robot_walk_backlash.xml"
     plant = args.engine / "fixtures/robots/microduck/microduck_spheres4.xml"
     pins = {
         args.bundle / "bundle.json": "603199affa8937ff765e63e64c4dbba3fd94df1b0917bac1193ffdb02cffdb36",
-        checkpoint: "702c01bd02aeda1d7869390342e00298193e7071d475f3776e0a6eedfc5c8209",
+        checkpoint: expected,
         pollen: "43686e85bf0fa0c77c89673d546c483d4a22d06a9c81fff3a673bfe9aae36d0d",
         plant: "b4dcf7a3d889e9ba8d02d3e4be5b479621313ba6cdd8d5f6219c047779b66f39",
         plant.with_suffix(".json"): "0660b058aa1260f9545d70d4ac2160cecd82339ef7596fe41a7f9ad78aae876e",
@@ -185,6 +204,8 @@ def fit(weights, samples, targets):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--teacher-run", type=Path, metavar="PAIR/ARM",
+                        help="Use the scored native or stock actor from a paired Velocity2 run")
     for name in ("pollen", "bundle", "engine", "walk", "out"):
         parser.add_argument("--" + name, type=Path, required=True)
     args = parser.parse_args()
@@ -204,6 +225,8 @@ def main():
                    torch=torch.__version__, numpy=np.__version__, worlds=WORLDS, steps=STEPS,
                    optimizer_steps=UPDATES, control_rmse_rad=rmse, command=[.25, 0, 0], seed=0,
                    raw_bound=BOUND, openblas_threads=os.getenv("OPENBLAS_NUM_THREADS"))
+    if args.teacher_run is not None:
+        receipt["paired_teacher"] = args.teacher_run.name
     (args.out / "distillation.json").write_text(json.dumps(receipt, indent=2, allow_nan=False) + "\n")
     print(f"wrote {path}, {len(samples)} examples, control RMSE {rmse:.5f} rad")
 

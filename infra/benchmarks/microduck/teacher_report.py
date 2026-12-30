@@ -158,7 +158,18 @@ def compare(rumoca, stock):
 
 
 def validate_evaluations(a, x, y):
+    profile = a.get("command_profile")
+    if "command_profile" in a and profile != "forward-0.25-neutral-v1":
+        raise ValueError("Unknown evaluation command profile")
     for row in (x, y):
+        if "curriculum_step" in a or "curriculum_step" in row:
+            step = a.get("curriculum_step")
+            if (type(step) is not int or not 0 <= step <= 240000 or row.get("curriculum_step") != step
+                    or row.get("checkpoint_step") != (row["iteration"] + 1) * 24):
+                raise ValueError("Unexpected frozen evaluation curriculum step")
+        if profile and (row.get("commanded_m_s") != .25 or row["moving_samples"] != row["valid_samples"]
+                        or not row["valid_samples"]):
+            raise ValueError("Expected uninterrupted 0.25 m/s commands")
         if (row["worlds"] != a["worlds"]
                 or not math.isclose(row["seconds"], a["evaluation_steps"] * 0.02)
                 or not 0 <= row["survivors_with_two_transfers"] <= row["survivors"] <= a["worlds"]
@@ -180,7 +191,12 @@ def compare_frozen(rumoca, stock):
         if x[key] != y[key]:
             raise ValueError(f"Frozen policy mismatch in {key}")
     validate_evaluations(a, x, y)
-    return dict(scope="Frozen policy response on rough terrain", rumoca=x, warp=y)
+    report = dict(scope="Frozen policy response on rough terrain", rumoca=x, warp=y)
+    if "command_profile" in a:
+        report["command_profile"] = a["command_profile"]
+    if "curriculum_step" in a:
+        report["curriculum_step"] = a["curriculum_step"]
+    return report
 
 
 def compare_policies(rumoca, stock, native_score, stock_score):
@@ -190,6 +206,10 @@ def compare_policies(rumoca, stock, native_score, stock_score):
     a, b = map(checked_run, (native_score, stock_score))
     expected = dict(recipe, learner="frozen-rsl-rl", worlds=a["worlds"], updates=0,
                     evaluation_steps=a["evaluation_steps"], reset_seed=43)
+    if "command_profile" in a:
+        expected["command_profile"] = a["command_profile"]
+    if "curriculum_step" in a:
+        expected["curriculum_step"] = a["curriculum_step"]
     if a != expected or b != expected or a["worlds"] <= 0 or not 0 < a["evaluation_steps"] <= 1000:
         raise ValueError("Both learned policies require the same held-out Warp evaluation")
     x, y = [read(run / "evaluation.json") for run in (native_score, stock_score)]
