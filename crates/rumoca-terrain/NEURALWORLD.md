@@ -81,10 +81,9 @@ meshes require no extra tile files and do not affect collision or traffic.
 
 `SurfaceDetail.BladeMotion` bends the blades in the local wind. Blades
 retract into the grass texture with distance and snow cover, reaching zero
-height at 6 m. The native and WebAssembly mesh comparison in
-`scenery::turf::tests` uses a sloping plot and a driveway loaded in opposite
-orders. Set `RUMOCA_LAB_SITE` to the assembled site's directory and include
-ignored tests to run the browser comparison.
+height at 6 m. The `turf_parity` example of `rumoca-lab` compares the native
+and WebAssembly meshes of a sloping plot and a driveway loaded in opposite
+orders. Pass the assembled site's directory as its only argument.
 
 At launch, `WorldTiles.Launch` selects every tile under the vehicle, including
 both sides of a seam, overlapping street sectors and nearby interior detail

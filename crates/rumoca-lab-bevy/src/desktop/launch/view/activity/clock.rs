@@ -10,8 +10,10 @@ use rumoca_lab_bevy::{
 use serde::{Deserialize, Serialize};
 use std::{net::SocketAddr, time::Instant};
 
+mod check;
 #[cfg(test)]
 mod tests;
+pub(in crate::launch) use check::check;
 
 camera!(
     street_clock,
@@ -118,6 +120,15 @@ struct Host {
 }
 
 impl Host {
+    fn bind(address: SocketAddr) -> Result<Self> {
+        Ok(Self {
+            publisher: Publisher::bind(address)?,
+            epoch: None,
+            generation: 0,
+            period: street_clock::project(0., 0., 0., 0., 0.).period,
+        })
+    }
+
     fn update(
         &mut self,
         line: &mut Timeline,
@@ -265,17 +276,12 @@ impl Clock {
             })
             .ok_or("A traffic clock requires a verified survey with active routes")?;
         clock.mode = if let Some(addr) = host {
-            let publisher = Publisher::bind(addr)?;
+            let host = Host::bind(addr)?;
             println!(
                 "Survey traffic clock listening at ws://{}/traffic",
-                publisher.address()
+                host.publisher.address()
             );
-            Mode::Publish(Host {
-                publisher,
-                epoch: None,
-                generation: 0,
-                period: street_clock::project(0., 0., 0., 0., 0.).period,
-            })
+            Mode::Publish(host)
         } else {
             Mode::Follow(Client {
                 subscriber: Subscriber::connect(follow.unwrap())?,

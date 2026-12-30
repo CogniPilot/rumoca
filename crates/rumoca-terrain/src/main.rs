@@ -105,6 +105,16 @@ enum Action {
     },
     /// Project mapped buildings and airfield access to an on-demand district recipe.
     Parcels(preview::corridor::parcels::Options),
+    /// Compare street activity with a staged Lab site's browser projections. Requires Node.
+    CheckActivity {
+        #[arg(long)]
+        site: PathBuf,
+    },
+    /// Check bridge clearance and road grades on a baked Indianapolis survey.
+    CheckGrades {
+        #[arg(long)]
+        manifest: PathBuf,
+    },
     /// Drape an OpenMapTiles road page on its corresponding elevation grid.
     Streets(preview::streets::page::Options),
     /// Generate airport pavement GLB and runway departures JSON from an Overpass out geom response.
@@ -323,6 +333,8 @@ fn main() -> Result<()> {
         Action::Textures { output } => preview::landscape::textures(&output),
         Action::Parcels(options) => options.write(),
         Action::Streets(options) => options.write(),
+        Action::CheckActivity { site } => preview::streets::activity::replay::check(&site),
+        Action::CheckGrades { manifest } => preview::streets::grade::survey::check(&manifest),
         Action::Aerodrome {
             input,
             latitude,

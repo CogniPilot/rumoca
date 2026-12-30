@@ -207,11 +207,9 @@ To compare native output against both reference levels in reverse tile order,
 run the following after installing the corridor.
 
 ```sh
-export RUMOCA_TERRAIN_TILES="$lab_root/modelica/packs/RumPakCities/Worlds/TapawingoSurvey/Resources/Visualization"
-export RUMOCA_TERRAIN_REFERENCE="$river/tapawingo"
-cargo test --locked --manifest-path crates/rumoca-lab-bevy/Cargo.toml \
-  --features desktop --bin rumoca-lab-bevy native_districts_match_offline_meshes \
-  -- --ignored --nocapture
+cargo lab-bevy --check-meshes \
+  "$lab_root/modelica/packs/RumPakCities/Worlds/TapawingoSurvey/Resources/Visualization" \
+  "$river/tapawingo"
 ```
 
 With the matching vehicle sessions installed, start the native player with

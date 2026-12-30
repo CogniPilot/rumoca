@@ -94,12 +94,7 @@ fn legacy_actor_metadata_cannot_opt_itself_into_a_shared_clock() -> Result<()> {
 
 #[test]
 fn publisher_throttles_pause_and_restarts_even_at_same_time() -> Result<()> {
-    let mut host = Host {
-        publisher: Publisher::bind("127.0.0.1:0".parse()?)?,
-        epoch: None,
-        generation: 0,
-        period: street_clock::project(0., 0., 0., 0., 0.).period,
-    };
+    let mut host = Host::bind("127.0.0.1:0".parse()?)?;
     let terrain = "ab".repeat(32);
     let mut line = Timeline::default();
     let at = Instant::now();
@@ -115,76 +110,5 @@ fn publisher_throttles_pause_and_restarts_even_at_same_time() -> Result<()> {
     assert_eq!(line.sample(later), None);
     host.update(&mut line, &terrain, Some((later, 0.)), 0.25, later);
     assert_eq!(line.accepted.as_ref().unwrap().generation, 3);
-    Ok(())
-}
-
-#[test]
-#[ignore = "requires Node 24 and a paired indexed survey in RUMOCA_LAB_SITE and RUMOCA_TERRAIN_TILES"]
-fn staged_observer_matches_native_at_twilight() -> Result<()> {
-    use flate2::read::GzDecoder;
-    use sha2::{Digest, Sha256};
-    use std::{fs, io::Read, path::PathBuf, process::Command};
-
-    let root = PathBuf::from(std::env::var("RUMOCA_TERRAIN_TILES")?);
-    let index = fs::read(root.join("tiles.json"))?;
-    let terrain = format!("{:x}", Sha256::digest(&index));
-    let map: serde_json::Value = serde_json::from_slice(&index)?;
-    let file = map["activity"].as_str().ok_or("missing activity")?;
-    let mut routes = fs::read(root.join(file))?;
-    if file.ends_with(".gz") {
-        let mut decoded = Vec::new();
-        GzDecoder::new(routes.as_slice()).read_to_end(&mut decoded)?;
-        routes = decoded;
-    }
-    let activity: Activity = serde_json::from_slice(&routes)?;
-    let mut host = Host {
-        publisher: Publisher::bind("127.0.0.1:0".parse()?)?,
-        epoch: None,
-        generation: 0,
-        period: street_clock::project(0., 0., 0., 0., 0.).period,
-    };
-    let mut line = Timeline::default();
-    let at = Instant::now();
-    host.update(
-        &mut line,
-        &terrain,
-        Some((at, 125.58093123735827)),
-        0.013,
-        at,
-    );
-    let address = format!("ws://{}/traffic", host.publisher.address());
-    let output = Command::new("node")
-        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/traffic-observer.mjs"))
-        .arg(address)
-        .arg(terrain)
-        .output()?;
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let rows: Vec<(u32, bool, f64)> = serde_json::from_slice(&output.stdout)?;
-    assert_eq!(rows.len(), activity.routes.len());
-    let (time, sun) = line.sample(at).unwrap();
-    let active = rows.iter().filter(|row| row.1).count();
-    assert!(active > 0 && active < rows.len());
-    eprintln!(
-        "Twilight observer matched {active} active of {} routes",
-        rows.len()
-    );
-    for ((id, visible, station), r) in rows.into_iter().zip(activity.routes) {
-        let progress = super::super::street_progress::project(
-            time,
-            r.speed,
-            r.offset,
-            r.points.last().unwrap()[3],
-            sun,
-            r.activity[0],
-            r.activity[1],
-            r.threshold,
-        );
-        assert_eq!((id, visible), (r.id, progress.active > 0.));
-        assert!((station - progress.station).abs() < 1e-9, "route {id}");
-    }
     Ok(())
 }

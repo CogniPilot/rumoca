@@ -84,31 +84,29 @@ It checks the shared Modelica projections in one Rust process. It does not
 assert pixel equality or bitwise identity across rendering backends.
 
 The staged replay also compares the generated JavaScript and Rust projections
-on real survey routes. Set `RUMOCA_LAB_SITE` to the staged directory containing
-`library/models` and `sim`. Use the same checkout to generate both sets of
-projections.
+on real survey routes. Pass the staged directory containing `library/models`
+and `sim`. Use the same checkout to generate both sets of projections.
 
 ```sh
-cargo test --release --manifest-path crates/rumoca-terrain/Cargo.toml \
-  --bin rumoca-terrain activity::replay:: -- --include-ignored --nocapture
+cargo terrain check-activity --site "$web_root"
 ```
 
-The test reads the indexed route file, including compressed exports.
+The command reads the indexed route file, including compressed exports.
 It samples eight times, including a rewind, and checks the segment cursor,
 world pose, pedestrian joints, wardrobe selection, and vehicle detail, wheel
 travel and lights. It compares numeric rendering inputs, independent of GPU
 output.
 
-For a live connection test with Node 24, set `RUMOCA_TERRAIN_TILES` to
-the native Tapawingo visualization directory from the build instructions
-and `RUMOCA_LAB_SITE` to the matching web directory. This test starts a
+For a live connection check with Node 24, pass the native Tapawingo
+visualization directory from the build instructions and the matching web
+directory. This command starts a
 loopback publisher on an ephemeral port, joins it from the staged browser
 code and compares every route's occupancy and station at twilight.
 
 ```sh
-cargo test --locked --manifest-path crates/rumoca-lab-bevy/Cargo.toml \
-  --features desktop --bin rumoca-lab-bevy staged_observer_matches_native_at_twilight \
-  -- --ignored --nocapture
+cargo lab-bevy --check-traffic \
+  "$lab_root/modelica/packs/RumPakCities/Worlds/TapawingoSurvey/Resources/Visualization" \
+  "$web_root"
 ```
 
 The three Indiana reference surveys have 360 pedestrian routes and 340

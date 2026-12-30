@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// RUMOCA_LAB_SITE=/path/to/site cargo test --release --manifest-path crates/rumoca-terrain/Cargo.toml \
-//   --bin rumoca-terrain staged_activity_matches -- --ignored --nocapture
+// Run by `rumoca-terrain check-activity --site SITE`.
 import {readFileSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
 import {gunzipSync} from 'node:zlib';

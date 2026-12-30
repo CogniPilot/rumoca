@@ -71,6 +71,12 @@ pub struct Options {
     /// Build every supported session, optionally filtered by world, spawn and entity.
     #[arg(long,value_name="DIR",conflicts_with_all=["prepare_session","check_placements","fleet","multiplayer","sessions"])]
     pub prepare_catalog: Option<PathBuf>,
+    /// Compare each generated district mesh with its offline reference and exit
+    #[arg(long, num_args = 2, value_names = ["TILES", "REFERENCE"], exclusive = true)]
+    check_meshes: Option<Vec<PathBuf>>,
+    /// Compare a staged site's traffic observer with the native clock and exit. Requires Node 24.
+    #[arg(long, num_args = 2, value_names = ["TILES", "SITE"], exclusive = true)]
+    check_traffic: Option<Vec<PathBuf>>,
 }
 
 pub const WORKSPACE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
@@ -107,6 +113,17 @@ pub struct Host {
 }
 
 impl Options {
+    /// Run a requested survey check, which needs neither a catalog nor a window.
+    pub fn check_survey(&self) -> Option<Result<()>> {
+        if let Some([tiles, reference]) = self.check_meshes.as_deref() {
+            return Some(super::catalog::check_meshes(tiles, reference));
+        }
+        if let Some([tiles, site]) = self.check_traffic.as_deref() {
+            return Some(super::view::activity::clock::check(tiles, site));
+        }
+        None
+    }
+
     pub fn picker(&self, catalog: &Catalog) -> Result<Picker> {
         let mut p = Picker {
             renderer: self.renderer,
@@ -227,6 +244,18 @@ mod tests {
         assert!(opts.picker(&catalog).is_err());
         catalog.worlds[0].preview.terrain_id = Some(hash);
         assert!(opts.picker(&catalog).is_ok());
+    }
+
+    #[test]
+    fn survey_checks_take_two_directories_and_run_alone() {
+        let name = "rumoca-lab-bevy";
+        assert!(Options::parse_from([name]).check_survey().is_none());
+        for flag in ["--check-meshes", "--check-traffic"] {
+            assert!(Options::try_parse_from([name, flag, "tiles"]).is_err());
+            assert!(Options::try_parse_from([name, flag, "a", "b", "--fullscreen"]).is_err());
+            let missing = Options::parse_from([name, flag, "no-tiles", "no-reference"]);
+            assert!(missing.check_survey().is_some_and(|result| result.is_err()));
+        }
     }
 
     #[test]

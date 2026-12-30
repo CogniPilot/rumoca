@@ -1,8 +1,8 @@
 //! Street appearance from survey centerlines and deck profiles. Widths, lane
 //! markings and walks are estimates, not a source of collision or route data.
-mod activity;
+pub(crate) mod activity;
 mod clearance;
-mod grade;
+pub(crate) mod grade;
 mod hardware;
 pub(crate) mod page;
 mod tiles;

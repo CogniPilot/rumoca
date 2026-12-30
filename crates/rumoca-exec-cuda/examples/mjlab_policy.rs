@@ -5,16 +5,37 @@
 
 mod mjlab_learner;
 
+use clap::Parser;
 use rumoca_exec_cuda::CudaDriver;
 use std::{error::Error, path::PathBuf};
 
+#[derive(Parser)]
+struct Options {
+    /// Directory of generated modules.
+    build: PathBuf,
+    /// Recorded MJLab rollout.
+    capture: PathBuf,
+    /// cuBLASLt library.
+    library: PathBuf,
+    /// Drive the recording through the resident learner of a native plant.
+    #[arg(long)]
+    resident: bool,
+    /// Save the updated resident learner here and check the restored copy.
+    #[arg(long, value_name = "DIR", requires = "resident")]
+    save: Option<PathBuf>,
+}
+
 fn main() -> Result<(), Box<dyn Error>> {
-    let [build, capture, library]: [PathBuf; 3] = std::env::args_os()
-        .skip(1)
-        .map(PathBuf::from)
-        .collect::<Vec<_>>()
-        .try_into()
-        .map_err(|_| "expected generated modules, MJLab capture and cuBLASLt library")?;
+    let Options {
+        build,
+        capture,
+        library,
+        resident,
+        save,
+    } = Options::parse();
+    if resident {
+        return mjlab_learner::resident::replay::first_update(build, capture, library, save);
+    }
     mjlab_learner::run(
         &CudaDriver::new()?,
         &[build, capture, library],

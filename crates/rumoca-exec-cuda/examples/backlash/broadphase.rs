@@ -10,7 +10,7 @@ use std::path::Path;
 
 const THREADS: u32 = 256;
 const STATIC: usize = 1777;
-const MOVING: usize = 75;
+pub(crate) const MOVING: usize = 75;
 const GEOMS: usize = STATIC + MOVING;
 const PAIRS: usize = 3558;
 const CAPACITY: usize = 200;
@@ -47,7 +47,11 @@ pub(crate) struct Broadphase {
     publish: Option<Launch>,
 }
 
-fn cache_launches(driver: &CudaDriver, module: CUmodule, b: &Bindings) -> Result<(Launch, Launch)> {
+pub(crate) fn cache_launches(
+    driver: &CudaDriver,
+    module: CUmodule,
+    b: &Bindings,
+) -> Result<(Launch, Launch)> {
     use Arg::{Address, Unsigned};
     let n = b.worlds;
     let words = n
@@ -170,71 +174,7 @@ impl Broadphase {
 
 #[cfg(test)]
 mod tests {
-    use super::super::bindings::Array;
     use super::*;
-    use rumoca_exec_cuda::CUstream;
-
-    fn test_storage(driver: &CudaDriver) -> Result<Bindings> {
-        let mut b = Bindings {
-            worlds: 1,
-            model: Default::default(),
-            data: Default::default(),
-        };
-        for (key, dtype, shape) in [
-            ("geometry_cache", "i32", vec![4]),
-            ("ncollision", "i32", vec![1]),
-            ("nacon", "i32", vec![1]),
-            ("geom_xpos", "f32", vec![1, MOVING, 3]),
-            ("geom_xmat", "f32", vec![1, MOVING, 3, 3]),
-        ] {
-            let bytes = 4 * shape.iter().product::<usize>();
-            let addr = driver.alloc_bytes(bytes)?;
-            driver.copy_bytes_h2d(addr, &vec![0; bytes])?;
-            b.data.insert(
-                key.to_owned(),
-                Array {
-                    addr,
-                    dtype: dtype.into(),
-                    shape,
-                },
-            );
-        }
-        Ok(b)
-    }
-
-    #[test]
-    #[ignore = "requires CUDA and RUMOCA_BROADPHASE_CUBIN"]
-    fn cache_invalidation_checks_positions_rotations_and_partial_warps() -> Result<()> {
-        let driver = CudaDriver::new()?;
-        let module = driver.load_cubin(Path::new(&std::env::var("RUMOCA_BROADPHASE_CUBIN")?))?;
-        let b = test_storage(&driver)?;
-        let (compare, publish) = cache_launches(&driver, module, &b)?;
-        // SAFETY: all allocations and kernel arguments are owned for this graph's lifetime.
-        let graph = unsafe { driver.build_graph(&[compare.stage(&[]), publish.stage(&[0])])? };
-        let check = |value: i32, expected: i32| -> Result<()> {
-            for field in ["ncollision", "nacon"] {
-                driver.copy_bytes_h2d(b.data[field].addr, &value.to_ne_bytes())?;
-            }
-            // SAFETY: all transfers and graph nodes are ordered on the default stream.
-            unsafe { graph.enqueue(CUstream::null())? };
-            driver.stream_synchronize(CUstream::null())?;
-            for field in ["ncollision", "nacon"] {
-                let mut actual = [0; 4];
-                driver.copy_bytes_d2h(&mut actual, b.data[field].addr)?;
-                assert_eq!(i32::from_ne_bytes(actual), expected);
-            }
-            Ok(())
-        };
-        check(7, 7)?;
-        check(0, 7)?;
-        driver.copy_bytes_h2d(b.data["geom_xpos"].addr + 4 * 19, &(-0_f32).to_ne_bytes())?;
-        check(9, 9)?;
-        check(0, 9)?;
-        let last = (MOVING * 9 - 1) as u64;
-        driver.copy_bytes_h2d(b.data["geom_xmat"].addr + 4 * last, &1u32.to_ne_bytes())?;
-        check(11, 11)?;
-        check(0, 11)
-    }
 
     #[test]
     fn candidate_order_requires_unique_pairs_with_a_moving_endpoint() {
