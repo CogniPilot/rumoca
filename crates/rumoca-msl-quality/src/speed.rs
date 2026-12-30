@@ -218,6 +218,12 @@ impl SpeedGauge {
         Self { ratios }
     }
 
+    /// Only an unsharded run calibrates runner zero. One surviving numbered
+    /// shard does not identify the runner of a row with no shard recorded.
+    pub(crate) fn is_unsharded(&self) -> bool {
+        self.ratios.len() == 1 && self.ratios.contains_key(&0)
+    }
+
     /// `k_s(model)` for `model` on `shard`, leaving the model's own timing
     /// out, or why the gauge cannot be trusted.
     pub fn speed_for(&self, model: &str, shard: u32) -> Result<f64, String> {

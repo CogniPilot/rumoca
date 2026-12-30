@@ -113,8 +113,21 @@ fn load_shard_summaries(dir: &Path) -> Result<Vec<MslSummary>, String> {
         let file = shard_dir.join("msl_results.json");
         let raw = fs::read_to_string(&file)
             .map_err(|e| format!("merge-shards: cannot read {}: {e}", file.display()))?;
-        let summary: MslSummary = serde_json::from_str(&raw)
+        let mut summary: MslSummary = serde_json::from_str(&raw)
             .map_err(|e| format!("merge-shards: invalid {}: {e}", file.display()))?;
+        let shard = shard_index(&shard_dir)?;
+        for row in &mut summary.model_results {
+            if let Some(recorded) = row.compile_shard
+                && recorded != shard
+            {
+                return Err(format!(
+                    "merge-shards: {} records shard {recorded} in {}",
+                    row.model_name,
+                    file.display()
+                ));
+            }
+            row.compile_shard = Some(shard);
+        }
         println!(
             "Loaded {} ({} model results)",
             shard_dir.display(),
@@ -1216,12 +1229,13 @@ fn merged_remeasurements(shard_dirs: &[PathBuf]) -> Result<Value, String> {
     Ok(Value::Object(merged))
 }
 
-fn shard_index(shard_dir: &Path) -> Result<u64, String> {
+fn shard_index(shard_dir: &Path) -> Result<u32, String> {
     shard_dir
         .file_name()
         .and_then(|name| name.to_str())
         .and_then(|name| name.strip_prefix("shard-"))
-        .and_then(|index| index.parse::<u64>().ok())
+        .and_then(|index| index.parse::<u32>().ok())
+        .filter(|&index| index != 0)
         .ok_or_else(|| format!("merge-shards: {} is not shard-<n>", shard_dir.display()))
 }
 
@@ -1229,7 +1243,7 @@ fn shard_index(shard_dir: &Path) -> Result<u64, String> {
 /// (OMC's start less rumoca's finish; negative when they overlap): rule B's
 /// gauge reads OMC's minutes and judges rumoca's, so the report says how far
 /// apart they were.
-fn shard_timing_windows(shards: &[(u64, Option<&Value>, Option<&Value>)]) -> Value {
+fn shard_timing_windows(shards: &[(u32, Option<&Value>, Option<&Value>)]) -> Value {
     let at = |window: Option<&Value>, key: &str| window.and_then(|w| w.get(key)?.as_f64());
     Value::Array(
         shards
@@ -1577,6 +1591,31 @@ fn shard_summary(name: &str) -> MslSummary {
     summary.sim_target_models = vec![name.to_string()];
     summary.model_results = vec![model_result(name)];
     summary
+}
+
+#[test]
+fn compiler_only_rows_keep_their_origin_when_shard_summaries_merge() {
+    let root = tempdir().unwrap();
+    let dir = root.path().join("shard-7");
+    fs::create_dir(&dir).unwrap();
+    let path = dir.join("msl_results.json");
+    let mut summary = shard_summary("Component");
+    summary.sim_target_models.clear();
+    summary.model_results[0].sim_status = None;
+    summary.model_results[0].ic_status = None;
+    let original = serde_json::to_value(&summary).unwrap();
+    assert!(original["model_results"][0].get("compile_shard").is_none());
+    write_json_fixture(&path, &original);
+    let shards = load_shard_summaries(root.path()).unwrap();
+    let merged = merge_shard_summaries(shards).unwrap();
+    assert!(merged.sim_target_models.is_empty());
+    let report = serde_json::to_value(&merged).unwrap();
+    assert_eq!(report["model_results"][0]["compile_shard"], 7);
+
+    summary.model_results[0].compile_shard = Some(3);
+    write_json_fixture(&path, &serde_json::to_value(&summary).unwrap());
+    let error = load_shard_summaries(root.path()).unwrap_err();
+    assert!(error.contains("Component records shard 3"), "{error}");
 }
 
 fn write_json_fixture(path: &Path, payload: &Value) {

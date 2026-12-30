@@ -100,8 +100,8 @@ mod tests {
 
     /// A downloaded run with no MSL: shard 1's runner is twice as slow as the
     /// frame the baseline stores, `Slow` takes 36 s raw (18 s normalized),
-    /// `Fast` 1 s, `Stray` has no shard, `Failed` never compiled; the
-    /// committed table lists only `Retired`.
+    /// `Component` only compiles (24 s raw), `Fast` 1 s, `Stray` has no shard,
+    /// `Failed` never compiled. The committed table lists only `Retired`.
     fn downloaded_run(dir: &Path) -> RecordMslArgs {
         let calibration: serde_json::Map<String, Value> = CALIBRATION_MODELS
             .iter()
@@ -122,6 +122,8 @@ mod tests {
         write(
             &args.results,
             &json!({ "model_results": [
+                { "model_name": "Component", "phase_reached": "Success",
+                  "compile_shard": 1, "compile_seconds": 24.0 },
                 { "model_name": "Slow", "phase_reached": "Success",
                   "compile_seconds": 30.0, "sim_build_seconds": 6.0,
                   "ic_status": "ic_ok", "sim_status": "sim_ok" },
@@ -168,7 +170,9 @@ mod tests {
             line_seconds: 10.0,
             regression_factor: 1.5,
             removable_fraction: 0.5,
-            models: [("Slow".to_string(), 18.0)].into_iter().collect(),
+            models: [("Slow".to_string(), 18.0), ("Component".to_string(), 12.0)]
+                .into_iter()
+                .collect(),
         };
         assert_eq!(recorded, expected);
         assert_eq!(inconclusive, ["Stray: no shard recorded for this model"]);

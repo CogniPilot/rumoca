@@ -385,6 +385,9 @@ fn extract_undefined_var(error: &str) -> Option<String> {
 #[serde(deny_unknown_fields)]
 struct MslModelResult {
     model_name: String,
+    /// Filled at fan-in, including for classes that have no OMC run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    compile_shard: Option<u32>,
     phase_reached: String,
     error: Option<String>,
     error_code: Option<String>,

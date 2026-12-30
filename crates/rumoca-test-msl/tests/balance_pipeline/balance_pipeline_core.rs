@@ -515,6 +515,7 @@ pub(super) fn set_harness_failure_classification(
 fn worker_model_result_to_msl(result: WorkerModelResult) -> MslModelResult {
     MslModelResult {
         model_name: result.model_name,
+        compile_shard: None,
         phase_reached: result.phase_reached,
         error: result.error,
         error_code: result.error_code,
