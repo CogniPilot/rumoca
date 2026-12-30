@@ -38,6 +38,7 @@ mod tensor_linear_map;
 mod tensor_state_blocks;
 mod value_identities;
 
+pub(super) use materialized_witnesses::definition_chain;
 pub(super) use reconstruction_failures::independent_constraint_model;
 
 use rumoca_core::{SourceMap, Span, TypeId, VarName};
