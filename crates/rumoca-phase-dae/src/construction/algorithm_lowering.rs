@@ -7,7 +7,7 @@ pub(super) struct AlgorithmEnvironment<'scope, 'shape, 'dae> {
     pub(super) tensor_loops: Option<&'scope HashMap<Span, ModelEventTensorLoopPlan>>,
     pub(super) function_calls: Option<&'scope HashMap<Span, ModelEventFunctionCallPlan>>,
     pub(super) when_writes: Option<&'scope analysis::WhenWrites>,
-    /// Original section seeds, for guards evaluated again after the event settles.
+    /// Original section seeds for action operands evaluated after settlement.
     pub(super) entry_values: Option<&'scope HashMap<VarName, dae::ExprId<'dae>>>,
     pub(super) transaction_steps: Option<&'scope RefCell<Vec<dae::ModelEventStep<'dae>>>>,
     /// See [`AlgorithmStatementContext::deferred_reals`].
@@ -256,7 +256,7 @@ fn lower_algorithm_plan<'dae>(
                 algorithm.span,
             )?;
             let transaction_steps = RefCell::new(Vec::new());
-            let entry_values = has_guarded_action(&algorithm.statements, function_calls, false)
+            let entry_values = needs_action_entry(&algorithm.statements, function_calls, false)
                 .then(|| values.clone());
             let environment = AlgorithmEnvironment {
                 entry_values: entry_values.as_ref(),
@@ -310,9 +310,9 @@ fn lower_algorithm_plan<'dae>(
     Ok(())
 }
 
-/// Only a model action beneath an `if` can re-evaluate a sequential guard
-/// after commit. Other algorithms need no additional retained history.
-fn has_guarded_action(
+/// A sampled print reads its arguments at the statement, even outside an
+/// `if`. Guarded actions also need the values used to select their branch.
+fn needs_action_entry(
     statements: &[rumoca_core::Statement],
     calls: &HashMap<Span, ModelEventFunctionCallPlan>,
     guarded: bool,
@@ -320,10 +320,10 @@ fn has_guarded_action(
     use rumoca_core::Statement;
     statements.iter().any(|statement| match statement {
         Statement::Assert { .. } => guarded,
-        Statement::FunctionCall { span, .. } => guarded && calls[span].terminal_print,
+        Statement::FunctionCall { span, .. } => calls[span].terminal_print,
         Statement::When { blocks, .. } => blocks
             .iter()
-            .any(|block| has_guarded_action(&block.stmts, calls, guarded)),
+            .any(|block| needs_action_entry(&block.stmts, calls, guarded)),
         Statement::If {
             cond_blocks,
             else_block,
@@ -331,10 +331,10 @@ fn has_guarded_action(
         } => {
             cond_blocks
                 .iter()
-                .any(|block| has_guarded_action(&block.stmts, calls, true))
+                .any(|block| needs_action_entry(&block.stmts, calls, true))
                 || else_block
                     .as_ref()
-                    .is_some_and(|block| has_guarded_action(block, calls, true))
+                    .is_some_and(|block| needs_action_entry(block, calls, true))
         }
         _ => false,
     })
@@ -1475,13 +1475,19 @@ fn lower_algorithm_print<'dae>(
             span: call.span,
         });
     };
-    let message = lower_expression(
-        construction,
-        context.coordinates,
-        context.functions,
-        message,
-        None,
-    )?;
+    // Only a sampled update has retained tick-entry history. Its message
+    // uses the same reaching definitions as any other call at this statement.
+    let message = if context.sampled_entry.is_some() {
+        algorithm::lower_algorithm_expression(construction, context, message)?
+    } else {
+        lower_expression(
+            construction,
+            context.coordinates,
+            context.functions,
+            message,
+            None,
+        )?
+    };
     let provenance = dae::DaeProvenance::source(call.span)?;
     construction.events(|events| {
         events.print(

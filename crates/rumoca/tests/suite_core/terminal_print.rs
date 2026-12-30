@@ -129,7 +129,11 @@ end Messages;
 }
 
 fn reports(model: &str) -> Vec<(f64, String)> {
-    simulate(model)
+    printed_messages(&simulate(model))
+}
+
+fn printed_messages(result: &SimResult) -> Vec<(f64, String)> {
+    result
         .diagnostics
         .iter()
         .filter(|diagnostic| diagnostic.code == "WX002")
@@ -148,6 +152,38 @@ fn at(entries: &[(f64, &str)]) -> Vec<(f64, String)> {
         .iter()
         .map(|(time, message)| (*time, (*message).to_string()))
         .collect()
+}
+
+#[test]
+fn sampled_messages_see_the_definition_at_each_statement() {
+    let result = simulate(
+        r#"
+model Messages
+  Integer n(start=2, fixed=true);
+algorithm
+  when sample(0.25, 0.5) then
+    Streams.print("before=" + String(n));
+    n := pre(n) + 1;
+    Streams.print("previous=" + String(pre(n)) + " mid=" + String(n));
+    n := n * 2;
+    Streams.print("after=" + String(n));
+  end when;
+end Messages;
+"#,
+    );
+    assert_eq!(
+        printed_messages(&result),
+        at(&[
+            (0.25, "before=2"),
+            (0.25, "previous=2 mid=3"),
+            (0.25, "after=6"),
+            (0.75, "before=6"),
+            (0.75, "previous=6 mid=7"),
+            (0.75, "after=14"),
+        ])
+    );
+    let n = result.names.iter().position(|name| name == "n").unwrap();
+    assert_eq!(result.data[n].last(), Some(&14.0));
 }
 
 #[test]

@@ -434,7 +434,7 @@ pub(super) fn lower_algorithm_tensor_loop<'dae>(
     Ok(updates)
 }
 
-fn lower_algorithm_expression<'dae>(
+pub(super) fn lower_algorithm_expression<'dae>(
     construction: &mut dae::DaeConstruction<'dae>,
     context: AlgorithmStatementContext<'_, '_, 'dae>,
     expression: &Expression,
