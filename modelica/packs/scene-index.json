@@ -60,6 +60,38 @@
         "water field"
       ]
     },
+    "RumPakCities.Worlds.NeuralEarth.World": {
+      "RumPakStd.Entities.BostonWhaler190.System": [
+        "water field"
+      ],
+      "RumPakStd.Entities.GreatWhite.System": [
+        "water field"
+      ],
+      "RumPakStd.Entities.HerringGull.System": [
+        "water field"
+      ],
+      "RumPakStd.Entities.Hobie16.System": [
+        "water field"
+      ],
+      "RumPakStd.Entities.Humpback.System": [
+        "water field"
+      ],
+      "RumPakStd.Entities.MantaRay.System": [
+        "water field"
+      ],
+      "RumPakStd.Entities.Piccard.System": [
+        "water field"
+      ],
+      "RumPakStd.Entities.PilothouseSloop.System": [
+        "water field"
+      ],
+      "RumPakStd.Entities.ScubaDiver.System": [
+        "water field"
+      ],
+      "RumPakStd.Entities.SeaRaySundancer320.System": [
+        "water field"
+      ]
+    },
     "RumPakStd.Worlds.AucklandTwistedWindTunnel.TestSection": {
       "RumPakStd.Entities.BostonWhaler190.System": [
         "water field"
