@@ -21,6 +21,28 @@ fn selection_collects_facts_once_for_each_distinct_reduction_source() {
 }
 
 #[test]
+fn closure_query_agrees_with_full_reduction_after_excluding_defining_owners() {
+    let model = super::equalities::independent_holonomic_model();
+    ReductionSource::new(&model).inspect(|view, facts| {
+        let candidates = constraints::index_reduction_constraints(view, facts);
+        let owners = candidates
+            .iter()
+            .filter(|row| row.lifted_algebraic.is_none() && row.proof.maximum_order == 2)
+            .map(|row| row.owner)
+            .collect::<Vec<_>>();
+        assert_eq!(owners.len(), 2);
+        assert_ne!(owners[0], owners[1]);
+        for excluded in [vec![], vec![owners[0]], vec![owners[1]], owners.clone()] {
+            let defining = excluded.into_iter().collect();
+            assert_eq!(
+                constraints::has_redundant_loop_closure(view, facts, &defining),
+                owners.iter().any(|owner| !defining.contains(owner))
+            );
+        }
+    });
+}
+
+#[test]
 fn candidate_reconstructions_share_facts_only_within_their_source_round() {
     let model = independent_constraint_model(false);
     let error = structural_analysis(&model).err().unwrap();

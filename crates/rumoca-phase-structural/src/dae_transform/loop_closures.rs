@@ -25,14 +25,8 @@ impl super::SourceStructuralAnalysis<'_> {
                 .iter()
                 .chain(&direct.conditional)
                 .map(|constraint| constraint.owner)
-                .collect::<Vec<_>>();
-            constraints::index_reduction_constraints(view, facts)
-                .iter()
-                .any(|constraint| {
-                    constraint.lifted_algebraic.is_none()
-                        && constraint.proof.maximum_order == 2
-                        && !defining.contains(&constraint.owner)
-                })
+                .collect::<rustc_hash::FxHashSet<_>>();
+            constraints::has_redundant_loop_closure(view, facts, &defining)
         })
     }
 }

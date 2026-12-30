@@ -25,12 +25,14 @@ mod direct_derivative;
 mod holonomic_walk;
 pub(super) mod lifted_values;
 mod materialization;
+mod rows;
 mod state_derivative;
 mod value_identity;
 
 use direct_derivative::DirectDerivatives;
 use holonomic_walk::HolonomicProofWalk;
 use lifted_values::{AdditiveValueSearch, LiftedDefinition};
+pub(super) use rows::{has_redundant_loop_closure, index_reduction_constraints};
 use state_derivative::has_state_only_first_derivative;
 
 use materialization::can_materialize_holonomic_value;
@@ -488,28 +490,8 @@ pub(super) fn direct_state_constraints(
     facts: &DifferentiationFacts,
 ) -> StateDemotionCandidates {
     let mut proofs = DirectDerivatives::new(view, facts);
-    let mut constraints = view
-        .continuous_owners()
-        .flat_map(|owner| match owner {
-            dae::ContinuousOwnerView::Residual { equation, .. } => {
-                direct_state_constraint(&mut proofs, equation.residual(), equation.provenance())
-                    .into_iter()
-                    .collect::<Vec<_>>()
-            }
-            dae::ContinuousOwnerView::Structured { family, .. }
-                if family.scalar_view()
-                    == rumoca_core::ComprehensionScalarView::RowMajorProjection =>
-            {
-                family
-                    .bodies()
-                    .iter()
-                    .filter_map(|body| {
-                        direct_state_constraint(&mut proofs, body, family.provenance())
-                    })
-                    .collect()
-            }
-            dae::ContinuousOwnerView::Structured { .. } => Vec::new(),
-        })
+    let mut constraints = rows::continuous_rows(view)
+        .filter_map(|row| direct_state_constraint(&mut proofs, row.residual, row.owner))
         .collect::<Vec<_>>();
     constraints.extend(redundant_state_constraints(view, facts));
     let direct_states = constraints
@@ -1040,76 +1022,6 @@ impl<'facts> HolonomicProofBatch<'facts> {
             smooth_order: None,
         }
     }
-}
-
-pub(super) fn index_reduction_constraints(
-    view: dae::DaeView<'_>,
-    facts: &DifferentiationFacts,
-) -> Vec<HolonomicConstraint> {
-    let mut batch = HolonomicProofBatch::new(facts, view.expression_count());
-    view.continuous_owners()
-        .enumerate()
-        .flat_map(|(owner_ordinal, owner)| {
-            let (owner, residuals): (_, Box<dyn Iterator<Item = _>>) = match owner {
-                dae::ContinuousOwnerView::Residual { equation, .. } => (
-                    equation.provenance(),
-                    Box::new(std::iter::once((None, equation.residual()))),
-                ),
-                dae::ContinuousOwnerView::Structured { family, .. }
-                    if family.scalar_view()
-                        == rumoca_core::ComprehensionScalarView::RowMajorProjection =>
-                {
-                    (
-                        family.provenance(),
-                        Box::new(
-                            family
-                                .bodies()
-                                .iter()
-                                .enumerate()
-                                .map(|(body, residual)| (Some(body), residual)),
-                        ),
-                    )
-                }
-                dae::ContinuousOwnerView::Structured { .. } => {
-                    return Vec::new().into_iter();
-                }
-            };
-            residuals
-                .flat_map(|(body_ordinal, residual)| {
-                    let ordinary = holonomic_differentiation_proofs(view, &mut batch, residual)
-                        .into_iter()
-                        .map(move |proof| HolonomicConstraint {
-                            owner_ordinal,
-                            body_ordinal,
-                            residual: residual.index(),
-                            owner,
-                            proof,
-                            lifted_algebraic: None,
-                        });
-                    let lifted = causal_definition(view, facts, residual).and_then(
-                        |(algebraic, definition)| {
-                            let proof = prove_algebraic_lift_differentiation(
-                                view,
-                                &mut batch,
-                                definition,
-                                (residual.index(), algebraic.index()),
-                            );
-                            proof.map(|proof| HolonomicConstraint {
-                                owner_ordinal,
-                                body_ordinal,
-                                residual: residual.index(),
-                                owner,
-                                proof,
-                                lifted_algebraic: Some(algebraic.index()),
-                            })
-                        },
-                    );
-                    ordinary.chain(lifted)
-                })
-                .collect::<Vec<_>>()
-                .into_iter()
-        })
-        .collect()
 }
 
 /// Prove that one unstructured residual is a state-manifold constraint whose

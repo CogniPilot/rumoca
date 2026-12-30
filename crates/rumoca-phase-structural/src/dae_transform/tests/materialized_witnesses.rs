@@ -289,6 +289,17 @@ fn shared_zero_tests_follow_a_product_chain_once_and_resume_from_the_changed_lin
 }
 
 #[test]
+fn loop_closure_does_not_prove_first_order_algebraic_lifts() {
+    let (model, _) = product_chain(10);
+    let source = SourceStructuralAnalysis::of(&model);
+    assert!(source.is_singular());
+    let _ = source.reduction();
+    let before = constraints::witness_proofs();
+    assert!(!source.holds_redundant_loop_closure());
+    assert_eq!(constraints::witness_proofs(), before);
+}
+
+#[test]
 fn index_reduction_shares_value_proofs_across_lifted_definitions() {
     const LENGTH: usize = 10;
     let (model, _) = product_chain(LENGTH);
