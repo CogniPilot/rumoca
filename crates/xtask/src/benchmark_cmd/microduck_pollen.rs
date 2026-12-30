@@ -220,7 +220,7 @@ pub(crate) fn teacher(root: &Path, args: &TeacherArgs) -> Result<()> {
 fn run_teacher(root: &Path, args: &TeacherArgs, gpu: Option<&str>) -> Result<()> {
     let src = args.pollen.canonicalize()?.join("src");
     let bench = absolute(root)?.join("examples/benchmarks");
-    let script = absolute(root)?.join("infra/benchmarks/microduck/teacher.py");
+    let script = absolute(root)?.join("examples/benchmarks/microduck/teacher.py");
     let output = absolute(&args.output)?;
     let mut run = Command::new(absolute(&args.python)?);
     run.current_dir(&output)
@@ -380,7 +380,7 @@ fn paired_teacher(root: &Path, args: &TeacherArgs) -> Result<()> {
     );
     let report = Command::new(absolute(&args.python)?)
         .arg("-I")
-        .arg(absolute(root)?.join("infra/benchmarks/microduck/teacher_report.py"))
+        .arg(absolute(root)?.join("examples/benchmarks/microduck/teacher_report.py"))
         .arg(native.output)
         .arg(stock.output)
         .arg("--scores")

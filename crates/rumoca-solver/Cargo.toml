@@ -40,7 +40,7 @@ rumoca-ir-solve = { workspace = true, features = ["pattern-fixtures"] }
 
 [[example]]
 name = "rumoca-bdf-benchmark"
-path = "../../infra/benchmarks/solvers/runtime.rs"
+path = "../../examples/benchmarks/solvers/runtime.rs"
 
 [lints]
 workspace = true

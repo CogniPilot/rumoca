@@ -68,7 +68,7 @@ pins before building a native executable.
 ## Native sources
 
 Stable-release replays use PX4 **v1.17.0** and ArduPilot **Copter-4.7.1**.
-The [benchmark manifest](../../../benchmarks/estimation/revisions.json) pins their exact commits. From the Rumoca checkout, prepare both in a separate directory:
+The [benchmark manifest](../../../../examples/benchmarks/estimation/revisions.json) pins their exact commits. From the Rumoca checkout, prepare both in a separate directory:
 
 ```sh
 cargo xtask verify estimator-sources "$HOME/scratch/estimator-sources"

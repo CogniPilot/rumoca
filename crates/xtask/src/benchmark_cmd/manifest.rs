@@ -62,7 +62,7 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<()> {
         "flake.nix",
         "flake.lock",
         "infra/modelica_models/tools/ci.py",
-        "infra/benchmarks/estimation/revisions.json",
+        "examples/benchmarks/estimation/revisions.json",
         "crates/xtask/src/benchmark_cmd/manifest.rs",
     ] {
         record(&mut sources, root, &root.join(path))?;
@@ -80,7 +80,7 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<()> {
         captures.extend(collect(&args.data_root, &dir, 1, |_| true)?);
     }
     let pins: BTreeMap<String, Source> = serde_json::from_str(include_str!(
-        "../../../../infra/benchmarks/estimation/revisions.json"
+        "../../../../examples/benchmarks/estimation/revisions.json"
     ))?;
     let outputs = |dir: &Path| collect(dir, dir, 1, |p| suffix(p, "csv"));
     let result = json!({"date":"2026-10-07","rumoca_release":"v0.10.2","rumoca_commit":"276e82bd0fd48960ac201e782918d28bf19cf7ce",

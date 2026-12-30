@@ -47,7 +47,7 @@ fn tolerance(value: &str) -> Result<String, String> {
 }
 
 pub(crate) fn run(root: &Path, args: &Args) -> Result<()> {
-    let source = root.join("infra/benchmarks/solvers");
+    let source = root.join("examples/benchmarks/solvers");
     let target = cargo_target_dir(root);
     let work = target.join("bench/solvers");
     if args.elementary {

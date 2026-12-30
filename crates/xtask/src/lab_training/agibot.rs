@@ -37,7 +37,7 @@ pub(super) fn prepare(
                 "--locked",
                 "--release",
                 "--manifest-path",
-                "infra/benchmarks/agibot/Cargo.toml",
+                "examples/benchmarks/agibot/Cargo.toml",
                 "--",
             ])
             .arg(mjcf)

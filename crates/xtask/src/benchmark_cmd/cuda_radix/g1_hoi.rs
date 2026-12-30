@@ -303,7 +303,7 @@ fn artifacts(task: &Path, physics: &Path) -> Result<String> {
 fn retarget(root: &Path, args: &Args, raw: &Path, mjcf: &Path) -> Result<()> {
     let mut cmd = Command::new("cargo");
     cmd.args(["run", "--quiet", "--locked", "--release", "--manifest-path"])
-        .arg(root.join("infra/benchmarks/agibot/Cargo.toml"))
+        .arg(root.join("examples/benchmarks/agibot/Cargo.toml"))
         .arg("--")
         .arg(mjcf)
         .arg(&args.output)

@@ -42,7 +42,7 @@ impl<'a> Fixture<'a> {
                 .context("MJLab requires --ppo-learner-nvcc from CUDA 12.9.86")?;
         }
         let mut cmd = ctx.command("bash");
-        cmd.arg("infra/benchmarks/robot-ppo.sh")
+        cmd.arg("examples/benchmarks/robot-ppo.sh")
             .arg(&refs)
             .arg(if ctx.offline { "offline" } else { "online" })
             .arg(if robot == Robot::Microduck {

@@ -219,7 +219,7 @@ fn checkout(parent: &Path, name: &str, source: &Source) -> Result<()> {
 
 pub(crate) fn estimator_sources(destination: &Path) -> Result<()> {
     let pins: BTreeMap<String, Source> = serde_json::from_str(include_str!(
-        "../../../infra/benchmarks/estimation/revisions.json"
+        "../../../examples/benchmarks/estimation/revisions.json"
     ))?;
     fs::create_dir_all(destination)?;
     for (name, source) in pins {

@@ -28,7 +28,7 @@ serde_json = { workspace = true }
 
 [[example]]
 name = "elementary-benchmark"
-path = "../../infra/benchmarks/solvers/elementary/main.rs"
+path = "../../examples/benchmarks/solvers/elementary/main.rs"
 
 [lints]
 workspace = true

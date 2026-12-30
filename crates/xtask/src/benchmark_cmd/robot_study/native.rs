@@ -93,7 +93,7 @@ fn carry(ctx: &Context, dir: &Path, robot: Robot) -> Result<()> {
                     "--locked",
                     "--release",
                     "--manifest-path",
-                    "infra/benchmarks/agibot/Cargo.toml",
+                    "examples/benchmarks/agibot/Cargo.toml",
                     "--",
                 ])
                 .arg(&model)

@@ -6,7 +6,7 @@ The repository's `.#julia` and `.#full` shells provide Julia 1.11. The full shel
 
 ```sh
 nix develop .#julia --command julia --compiled-modules=existing \
-  --project=infra/benchmarks/ephemeris -e 'using Pkg; Pkg.instantiate(; allow_autoprecomp=false)'
+  --project=examples/benchmarks/ephemeris -e 'using Pkg; Pkg.instantiate(; allow_autoprecomp=false)'
 nix develop .#full --command cargo xtask verify ephemeris-benchmark
 ```
 

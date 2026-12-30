@@ -8,12 +8,12 @@ and multiple checkpoints. This benchmark measures flat PPO from scratch.
 It cannot establish the time needed to reproduce VelStand. The original
 [walking teacher](https://huggingface.co/pollen-robotics/microduck-training/blob/f6514b130383bca68e1ff456e398e0915849364f/bundles/velocity2/441tzs6d_3750/bundle.json)
 also has a distinct 14-action rough-terrain environment. See the
-[checkpoint replay walkthrough](../../../examples/benchmarks/robot-rl.md)
+[checkpoint replay walkthrough](../robot-rl.md)
 for that version. The following checks cover training the original teacher.
 
 ## Velocity2 walking teacher
 
-Use the [reference checkout, locked environment and release bundle](../../../examples/benchmarks/rl-reference-setup.md).
+Use the [reference checkout, locked environment and release bundle](../rl-reference-setup.md).
 Run the commands from the repository root with the original MuJoCo Warp
 3.8.1 environment. Keep the optional 4.1 overlay off `PYTHONPATH`.
 Set `RUMOCA`, `MSL_ROOT` and `CUDA` as described below. Select the installed
@@ -51,7 +51,7 @@ cargo xtask verify microduck-teacher "$POLLEN" "$BUNDLE" "$BUILD/stock" \
 cargo xtask verify microduck-teacher "$POLLEN" "$BUNDLE" "$BUILD/shared" \
   --python "$POLLEN_PYTHON" --through 5 \
   --rumoca-ppo "$BUILD/learner" "$LIB" "$POLLEN_BLAS/libcublasLt.so.12"
-"$POLLEN_PYTHON" infra/benchmarks/microduck/teacher_report.py "$BUILD/shared" "$BUILD/stock"
+"$POLLEN_PYTHON" examples/benchmarks/microduck/teacher_report.py "$BUILD/shared" "$BUILD/stock"
 ```
 
 `--through 5` selects six updates, each with 4,096 worlds and 24 control
@@ -276,7 +276,7 @@ cargo xtask verify microduck-teacher "$POLLEN" "$BUNDLE" "$BUILD/native" \
   --python "$POLLEN_PYTHON" --through 5 \
   --rumoca-ppo "$BUILD/learner" "$LIB" "$POLLEN_BLAS/libcublasLt.so.12" \
   --rumoca-physics "$BUILD/stages"
-"$POLLEN_PYTHON" infra/benchmarks/microduck/teacher_report.py "$BUILD/native" "$BUILD/stock"
+"$POLLEN_PYTHON" examples/benchmarks/microduck/teacher_report.py "$BUILD/native" "$BUILD/stock"
 ```
 
 ### Score the policies from the two training runs
@@ -296,7 +296,7 @@ do
     --python "$POLLEN_PYTHON" --worlds 128 --evaluation-steps 250 \
     --evaluate "$BUILD/$arm/model_$LAST.pt"
 done
-"$POLLEN_PYTHON" infra/benchmarks/microduck/teacher_report.py \
+"$POLLEN_PYTHON" examples/benchmarks/microduck/teacher_report.py \
   "$BUILD/native" "$BUILD/stock" --scores "$BUILD/score-native" "$BUILD/score-stock"
 ```
 
@@ -315,7 +315,7 @@ cargo xtask verify microduck-teacher "$POLLEN" "$BUNDLE" "$BUILD/frozen-stock" \
 cargo xtask verify microduck-teacher "$POLLEN" "$BUNDLE" "$BUILD/frozen-native" \
   --python "$POLLEN_PYTHON" --worlds 128 --evaluation-steps 128 --evaluate "$POLICY" \
   --evaluation-plant "$LIB" "$BUILD/stages"
-"$POLLEN_PYTHON" infra/benchmarks/microduck/teacher_report.py --frozen \
+"$POLLEN_PYTHON" examples/benchmarks/microduck/teacher_report.py --frozen \
   "$BUILD/frozen-native" "$BUILD/frozen-stock"
 ```
 
@@ -365,7 +365,7 @@ physics tick. Use it to evaluate transfer and stability, not training speed.
 
 ## Run from the repository root
 
-Use the [reference setup](../../../examples/benchmarks/microduck_training/README.md#run-the-mujoco-warp-reference)
+Use the [reference setup](../microduck_training/README.md#run-the-mujoco-warp-reference)
 and its Python 3.12 environment. The tested lock uses mjlab 1.3.0,
 rsl-rl-lib 5.0.1, MuJoCo 3.10.0, warp-lang 1.12.0 and mujoco-warp 3.8.1.
 For frozen policy evaluation, set `CHECKPOINT` to a trusted `Mjlab-Velocity-Flat-MicroDuck` checkpoint.
@@ -380,7 +380,7 @@ containing `cub/`. Use a fresh output directory and the architecture of
 the installed GPU. The example uses an RTX 3090.
 
 ```sh
-B=infra/benchmarks/microduck
+B=examples/benchmarks/microduck
 BUILD="$PWD/target/duck-physics"
 PY="$PWD/target/microduck-training/upstream/.venv/bin/python"
 export PYTHONPATH="$PWD/examples/benchmarks/microduck_training${PYTHONPATH:+:$PYTHONPATH}"

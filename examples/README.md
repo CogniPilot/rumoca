@@ -5,7 +5,7 @@ Examples are organized by workflow:
 - `models/`: shared Modelica models used by multiple examples.
 - `simulation/`: batch simulation scenarios that produce plots or reports.
 - `interactive/`: browser or input-driven simulations with scene assets.
-- `benchmarks/`: reproducible cross-runtime comparisons for selected models.
+- [Benchmarks](benchmarks/README.md) compare robot training, solvers, neural networks and physics across runtimes. Each comparison includes reproduction instructions.
 - `codegen/`: code generation scenarios and custom target bundles.
 - `codegen/custom_checked_variables.jinja`: direct raw-template checked-DAE
   codegen example.

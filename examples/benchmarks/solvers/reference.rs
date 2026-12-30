@@ -1,4 +1,4 @@
-//! diffsol on the benchmark problems of `infra/benchmarks/solvers/SolverBench.mo`, with
+//! diffsol on the benchmark problems of `examples/benchmarks/solvers/SolverBench.mo`, with
 //! the same right-hand sides, start values and end times.
 //!
 //! Built only by `cargo xtask verify solver-benchmark`. The runner supplies

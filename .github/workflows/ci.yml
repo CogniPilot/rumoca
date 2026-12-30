@@ -166,7 +166,7 @@ jobs:
       contents: read
     env:
       REPORT_DIR: target/bench/solvers/linear-algebra
-      BENCH_MANIFEST: infra/benchmarks/solvers/linear-algebra/Cargo.toml
+      BENCH_MANIFEST: examples/benchmarks/solvers/linear-algebra/Cargo.toml
     steps:
       - uses: actions/checkout@v5
         with:
@@ -189,7 +189,7 @@ jobs:
           shared-key: linear-algebra
           workspaces: |
             . -> target
-            infra/benchmarks/solvers/linear-algebra -> ../../../../target/bench/solvers/linear-algebra/build
+            examples/benchmarks/solvers/linear-algebra -> ../../../../target/bench/solvers/linear-algebra/build
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Check the independent benchmark

@@ -128,7 +128,7 @@ def methods(args, problem, program):
     for method in references:
         yield [str(args.diffsol.resolve()), problem, method], f"Diffsol {method}", f"diffsol {method}", 60
     if args.julia:
-        infra = Path(__file__).resolve().parents[2]
+        infra = Path(__file__).resolve().parents[3] / "infra"
         upstream = Path(__file__).with_name("tsit5_upstream.jl").resolve()
         yield [args.julia, "--startup-file=no", f"--project={infra / 'julia'}",
                str(upstream), problem], "OrdinaryDiffEq Tsit5", None, 600

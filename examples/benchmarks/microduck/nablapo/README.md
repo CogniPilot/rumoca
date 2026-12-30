@@ -8,17 +8,17 @@ robot study and Pollen's 15-motor PPO benchmark.
 
 ## Generate on CPU
 
-From the repository root, follow the [Pollen setup](../../../../examples/benchmarks/rl-reference-setup.md)
+From the repository root, follow the [Pollen setup](../../rl-reference-setup.md)
 to set `POLLEN`, `BUNDLE` and `POLLEN_PYTHON`. Follow the
-[∇PO reference setup](../../../../examples/benchmarks/microduck_training/first_order/reference/README.md)
+[∇PO reference setup](../../microduck_training/first_order/reference/README.md)
 to set `cache`, `engine`, `python`, `ref` and the CUDA variables for evaluation.
 Use a fresh output and the generated `walk.so` from the
-[native walker build](../../../../examples/benchmarks/microduck_training/first_order/README.md).
+[native walker build](../../microduck_training/first_order/README.md).
 The following command also builds that host library without CUDA.
 
 ```bash
 set -eu
-transfer=infra/benchmarks/microduck/nablapo
+transfer=examples/benchmarks/microduck/nablapo
 pilot=$(mktemp -d)
 cargo build --locked --profile msl-fast -p rumoca --bin rumoca
 cargo run --locked --profile msl-fast -p rumoca-exec-cuda --example microduck_first_order -- \

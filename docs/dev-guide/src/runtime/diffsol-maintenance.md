@@ -21,7 +21,7 @@ can produce different errors at the same tolerance.
 
 ## Keeping the reference separate
 
-Only the reference executable under `infra/benchmarks/solvers/diffsol` uses Diffsol.
+Only the reference executable under `examples/benchmarks/solvers/diffsol` uses Diffsol.
 It has its own Cargo workspace template and lockfile. The first comparison
 fetches the pinned Git source and registry packages. Each run extracts a
 private snapshot and enables just the dense nalgebra backend. The compiler,
@@ -29,7 +29,7 @@ bindings, MSL workers and xtask stay independent of the reference libraries.
 
 For direct matrix comparisons, use
 `cargo xtask verify solver-benchmark --linear-algebra`. This selects a separate
-locked benchmark under `infra/benchmarks/solvers/linear-algebra` with Faer and
+locked benchmark under `examples/benchmarks/solvers/linear-algebra` with Faer and
 nalgebra. It runs on pull requests and pushes to main and skips the Diffsol
 build entirely.
 

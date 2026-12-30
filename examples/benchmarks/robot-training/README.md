@@ -24,7 +24,7 @@ explains the workload, controls and lower-level commands.
 The PPO comparisons share the learner within each pair. The carry tests
 compare training implementations and evaluate checkpoints independently.
 The MicroDuck tests use different tasks. Read the separate
-[Velocity2 teacher instructions](../../../infra/benchmarks/microduck/README.md#velocity2-walking-teacher)
+[Velocity2 teacher instructions](../microduck/README.md#velocity2-walking-teacher)
 to reproduce Pollen's walking curriculum.
 
 ## Check results without a GPU

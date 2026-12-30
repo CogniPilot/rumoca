@@ -95,7 +95,7 @@ Regenerate the kernels with
 ### Reading the report
 
 Only this benchmark builds the Diffsol reference. The workspace template and
-lockfile live in `infra/benchmarks/solvers/diffsol`. The first comparison fetches
+lockfile live in `examples/benchmarks/solvers/diffsol`. The first comparison fetches
 the pinned commit into the benchmark target directory. Each run applies the
 feature gates in `optional-faer.patch` to a private snapshot before Cargo
 resolves the nalgebra-only build. The patch leaves all integrator code intact.
@@ -153,7 +153,7 @@ configuration including ARKODE. Build the Rumoca and upstream comparison
 executable on Linux with the same C toolchain.
 
 ```bash
-infra/benchmarks/solvers/build-ark-bench.sh /path/to/sundials /path/to/sundials-build /tmp/solver-ark
+examples/benchmarks/solvers/build-ark-bench.sh /path/to/sundials /path/to/sundials-build /tmp/solver-ark
 /tmp/solver-ark/ark_upstream 7 ARKODE_ARK436L2SA_ERK_6_3_4 ARKODE_ARK436L2SA_DIRK_6_3_4 1e-6 11
 ```
 
