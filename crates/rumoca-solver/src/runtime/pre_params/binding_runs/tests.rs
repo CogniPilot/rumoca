@@ -8,10 +8,14 @@ fn ordinary(dest_p_index: usize, source: solve::PreParamSource) -> solve::PrePar
     }
 }
 
-fn scheduled(dest_p_index: usize, y_index: usize, period: f64) -> solve::PreParamBinding {
+fn scheduled(
+    dest_p_index: usize,
+    source: solve::PreParamSource,
+    period: f64,
+) -> solve::PreParamBinding {
     solve::PreParamBinding {
         dest_p_index,
-        source: solve::PreParamSource::Y { index: y_index },
+        source,
         clock_schedule: Some(
             solve::PeriodicEventSchedule::new(
                 rumoca_core::ClockLattice::from_seconds(period, 0.0).unwrap(),
@@ -43,7 +47,7 @@ fn mixed() -> solve::SolveModel {
         ordinary(5, y(1)),
         ordinary(6, y(2)),
         ordinary(8, y(3)),
-        scheduled(7, 4, 0.1),
+        scheduled(7, y(4), 0.1),
         ordinary(10, p(0)),
         ordinary(11, p(1)),
         ordinary(12, p(2)),
@@ -55,7 +59,7 @@ fn bindings(model: &solve::SolveModel) -> &[solve::PreParamBinding] {
 }
 
 #[test]
-fn runs_group_contiguous_lanes_and_keep_scheduled_ones_apart() {
+fn runs_keep_ordinary_and_clocked_history_separate() {
     let model = mixed();
     let plan = PreBindingPlan::new(bindings(&model));
     let shape = plan
@@ -195,4 +199,59 @@ fn bulk_commit_copies_unchanged_lanes_and_preserves_the_change_test() {
 
     let mut no_destinations = [0.0, 1.0];
     assert!(!plan.commit_after_event_at(&model, &y, &mut no_destinations, None, 0.0));
+}
+
+#[test]
+fn scheduled_runs_share_one_tick_check_only_within_their_exact_schedule() {
+    let mut entries = (0..8).map(|i| scheduled(i, y(i), 1.0)).collect::<Vec<_>>();
+    entries[2] = scheduled(2, y(2), 2.0);
+    entries[3].clock_schedule = Some(solve::PeriodicEventSchedule::from_seconds(2.0, 0.5).unwrap());
+    let lattice = rumoca_core::ClockLattice::from_seconds(1.0, 0.0).unwrap();
+    let relative = rumoca_core::PeriodicClockSchedule::simulation_start_relative(lattice).unwrap();
+    entries[5].clock_schedule =
+        Some(solve::PeriodicEventSchedule::from_schedule(relative).unwrap());
+    // Rounding the period to seconds would conflate these last two schedules.
+    let scale = 1_i128 << 60;
+    let period = rumoca_core::ClockRational::new(scale + 1, scale).unwrap();
+    let near = rumoca_core::ClockLattice::new(period, lattice.phase()).unwrap();
+    assert_eq!(near.period_seconds(), lattice.period_seconds());
+    entries[7].clock_schedule = Some(solve::PeriodicEventSchedule::new(near).unwrap());
+    entries.extend([
+        ordinary(8, y(8)),
+        ordinary(9, y(9)),
+        scheduled(10, y(10), 1.0),
+    ]);
+    let plan = PreBindingPlan::new(&entries);
+    let lengths = plan.runs.iter().map(|run| run.len).collect::<Vec<_>>();
+    assert_eq!(lengths, [2, 1, 1, 1, 1, 1, 1, 2, 1]);
+}
+
+#[test]
+fn clocked_array_commit_matches_scalar_history_on_and_between_ticks() {
+    let mut entries = (0..128)
+        .map(|i| scheduled(i + 128, p(i), 0.125))
+        .collect::<Vec<_>>();
+    entries.extend([scheduled(256, y(0), 0.25), scheduled(257, y(1), 0.25)]);
+    let model = model(entries);
+    let plan = PreBindingPlan::new(bindings(&model));
+    assert_eq!(plan.runs.len(), 2);
+    let mut start = [0.0; 258];
+    start[0] = -0.0;
+    start[127] = 0.25;
+    let y = [0.0, 2.0];
+    let mut seed = start;
+    plan.seed_event_entry(&[], &[], &mut seed).unwrap();
+    assert_eq!(seed.map(f64::to_bits), start.map(f64::to_bits));
+    for time in [None, Some(0.125), Some(0.2), Some(0.25)] {
+        for tol in [0.0, 0.5] {
+            let mut expected = start;
+            let mut actual = start;
+            let changed = commit_pre_params_after_event_at(&model, &y, &mut expected, time, tol);
+            assert_eq!(
+                plan.commit_after_event_at(&model, &y, &mut actual, time, tol),
+                changed
+            );
+            assert_eq!(actual.map(f64::to_bits), expected.map(f64::to_bits));
+        }
+    }
 }

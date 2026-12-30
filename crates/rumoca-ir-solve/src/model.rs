@@ -1688,7 +1688,7 @@ impl DiscreteRowRole {
     }
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct PeriodicEventSchedule {
     lattice: rumoca_core::ClockLattice,
     anchor: rumoca_core::ClockPhaseAnchor,
