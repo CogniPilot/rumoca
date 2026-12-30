@@ -579,6 +579,7 @@ end Writer;"#,
         let message = error.to_string();
         assert!(message.contains("ModelicaIO_writeRealMatrix"), "{message}");
         assert_eq!(message.contains("ordered MAT write"), checked, "{message}");
+        assert_eq!(message.contains("in-memory MAT v4"), checked, "{message}");
         let span = error.source_span().unwrap();
         assert!(source[span.start.0..span.end.0].starts_with("store("));
         if existing {

@@ -49,10 +49,17 @@ rumoca sim my_model.mo \
 
 ## Export a matrix
 
-An FFT call computes amplitudes and phases without writing a file. A model
-that explicitly calls `realFFTwriteToFile` can publish a matrix in memory.
-The name in the model is a label within that simulation. To save the final
-matrix as a new MAT v4 file, choose a destination on the command line.
+Use `realFFT` alone to compute amplitudes and phases. It prepares no export
+matrix and writes no file.
+
+To publish a spectrum, call `realFFTwriteToFile` as a separate statement at
+a sample or terminal event. Rumoca keeps the latest matrix in memory under
+the label supplied by the model. The label grants no access to host files.
+This form supports MAT v4 replacement and requires leaving the Boolean
+return value unassigned.
+
+To save the final matrix as a new MAT v4 file, choose a destination on the
+command line.
 
 ```bash
 rumoca sim Spectrum.mo -o analysis.mat
