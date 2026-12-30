@@ -77,9 +77,10 @@ impl RowLowerCtx<'_, '_> {
         if let LinearOp::StoreOutputRange {
             start,
             count,
-            stride: 1,
+            stride,
         } = *op
-            && let Some(next) = self.copy_taped_output_range(start, count, out_ptr, out_idx)?
+            && let Some(next) =
+                self.copy_taped_output_range(start, count, stride, out_ptr, out_idx)?
         {
             crate::expansion::path("row-tape-range");
             return Ok(next);

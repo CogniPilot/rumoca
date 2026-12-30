@@ -196,28 +196,24 @@ fn measure_row(n: u32, stride: usize) -> ExpansionReport {
 }
 
 #[test]
-fn contiguous_output_uses_bounded_code_and_strided_output_is_still_reported() {
-    let mut large = Vec::new();
-    for n in [16, 17, 64, 128] {
-        let report = measure_row(n, 1);
-        let output = operation(&report, "StoreOutputRange", u64::from(n));
-        assert_eq!(output.path, "row-tape-range");
-        assert!(output.copies.iter().any(|copy| copy.cells == u64::from(n)));
-        if n >= 64 {
-            large.push(output.instructions);
+fn contiguous_and_strided_outputs_both_use_bounded_code() {
+    for (stride, name) in [(1, "contiguous"), (2, "strided")] {
+        let mut large = Vec::new();
+        for n in [16, 17, 64, 128] {
+            let report = measure_row(n, stride);
+            let output = operation(&report, "StoreOutputRange", u64::from(n));
+            assert_eq!(output.path, "row-tape-range");
+            assert!(output.copies.iter().any(|copy| copy.cells == u64::from(n)));
+            if n >= 64 {
+                large.push(output.instructions);
+            }
+            retain(&format!("row-{name}-{n}"), &report);
         }
-        retain(&format!("row-contiguous-{n}"), &report);
-        let strided = measure_row(n, 2);
         assert_eq!(
-            operation(&strided, "StoreOutputRange", u64::from(n)).path,
-            "row-scalar-range"
+            large[0], large[1],
+            "doubling the {name} output must preserve the counted loop size"
         );
-        retain(&format!("row-strided-{n}"), &strided);
     }
-    assert_eq!(
-        large[0], large[1],
-        "64->128 cells must not expand the counted output loop"
-    );
 }
 
 #[test]

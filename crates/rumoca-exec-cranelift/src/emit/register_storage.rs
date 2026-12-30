@@ -66,7 +66,10 @@ fn operation_can_use_direct_registers(operation: &LinearOp) -> bool {
         LinearOp::TensorIntegerPower { .. } => {
             operation.dst_register_count() <= MAX_DIRECT_REGISTER_WORK
         }
-        LinearOp::TensorBinary { .. }
+        // A conditional returns an entire range even when its parent row
+        // has no tensor operations of its own.
+        LinearOp::FunctionConditional { .. }
+        | LinearOp::TensorBinary { .. }
         | LinearOp::TensorTranspose { .. }
         | LinearOp::TensorConcatenate { .. }
         | LinearOp::TensorFill { .. }

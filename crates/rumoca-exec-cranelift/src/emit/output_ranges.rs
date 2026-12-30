@@ -1,4 +1,4 @@
-//! Preserve contiguous output transfers over the native register tape.
+//! Preserve output ranges over the native register tape.
 
 use super::*;
 
@@ -85,6 +85,7 @@ impl RowLowerCtx<'_, '_> {
         &mut self,
         start: u32,
         count: usize,
+        stride: usize,
         output: cranelift_codegen::ir::Value,
         output_index: i32,
     ) -> Result<Option<i32>, CompileError> {
@@ -100,18 +101,103 @@ impl RowLowerCtx<'_, '_> {
             .checked_add(count_i32)
             .filter(|next| (next - 1).checked_mul(8).is_some())
             .ok_or_else(|| CompileError::Backend("output range byte offset exceeds i32".into()))?;
-        let source_offset = register_byte_offset(start)?;
-        let last = checked_strided_register(start, count - 1, 1, "output range")?;
-        register_byte_offset(last)?;
         let destination_offset = output_index
             .checked_mul(8)
             .ok_or_else(|| CompileError::Backend("output range byte offset exceeds i32".into()))?;
-        let source = self.fb.ins().iadd_imm(tape, i64::from(source_offset));
         let destination = self
             .fb
             .ins()
             .iadd_imm(output, i64::from(destination_offset));
-        self.copy_pointer_range(source, destination, count)?;
+        self.copy_register_range(tape, start, count, stride, destination)?;
         Ok(Some(next))
+    }
+
+    /// The endpoints bound every address of a nonnegative-stride range.
+    /// The destination is dense even when only one tangent lane is selected.
+    pub(super) fn copy_register_range(
+        &mut self,
+        tape: cranelift_codegen::ir::Value,
+        start: u32,
+        count: usize,
+        stride: usize,
+        destination: cranelift_codegen::ir::Value,
+    ) -> Result<(), CompileError> {
+        if count == 0 {
+            return Ok(());
+        }
+        let source_offset = register_byte_offset(start)?;
+        let last = checked_strided_register(start, count - 1, stride, "output range")?;
+        register_byte_offset(last)?;
+        let source = self.fb.ins().iadd_imm(tape, i64::from(source_offset));
+        let stride = i64::try_from(if count == 1 { 1 } else { stride })
+            .map_err(|_| CompileError::Backend("output stride exceeds i64".into()))?;
+        self.copy_strided_pointer_range(source, destination, count, stride)
+    }
+
+    pub(super) fn copy_pointer_range(
+        &mut self,
+        source: cranelift_codegen::ir::Value,
+        destination: cranelift_codegen::ir::Value,
+        count: usize,
+    ) -> Result<(), CompileError> {
+        self.copy_strided_pointer_range(source, destination, count, 1)
+    }
+
+    fn copy_strided_pointer_range(
+        &mut self,
+        source: cranelift_codegen::ir::Value,
+        destination: cranelift_codegen::ir::Value,
+        count: usize,
+        stride: i64,
+    ) -> Result<(), CompileError> {
+        crate::expansion::moved(
+            count as u64,
+            "row-pointer-loop",
+            std::ptr::from_ref(&*self.fb.func) as usize,
+        );
+        if count == 0 {
+            return Ok(());
+        }
+        let count = i64::try_from(count)
+            .map_err(|_| CompileError::Backend("pointer range count exceeds i64".to_string()))?;
+        let header = self.fb.create_block();
+        let body = self.fb.create_block();
+        let exit = self.fb.create_block();
+        self.fb.append_block_param(header, types::I64);
+        let zero = self.fb.ins().iconst(types::I64, 0);
+        self.fb.ins().jump(header, &[zero.into()]);
+        self.fb.switch_to_block(header);
+        let ordinal = self.fb.block_params(header)[0];
+        let in_range = self
+            .fb
+            .ins()
+            .icmp_imm(IntCC::UnsignedLessThan, ordinal, count);
+        self.fb.ins().brif(in_range, body, &[], exit, &[]);
+        self.fb.switch_to_block(body);
+        self.fb.seal_block(body);
+        let byte_offset = self
+            .fb
+            .ins()
+            .imul_imm(ordinal, std::mem::size_of::<f64>() as i64);
+        let source_offset = if stride == 1 {
+            byte_offset
+        } else {
+            self.fb.ins().imul_imm(byte_offset, stride)
+        };
+        let source_address = self.fb.ins().iadd(source, source_offset);
+        let value = self
+            .fb
+            .ins()
+            .load(types::F64, self.flags, source_address, 0);
+        let destination_address = self.fb.ins().iadd(destination, byte_offset);
+        self.fb
+            .ins()
+            .store(self.flags, value, destination_address, 0);
+        let next = self.fb.ins().iadd_imm(ordinal, 1);
+        self.fb.ins().jump(header, &[next.into()]);
+        self.fb.seal_block(header);
+        self.fb.switch_to_block(exit);
+        self.fb.seal_block(exit);
+        Ok(())
     }
 }

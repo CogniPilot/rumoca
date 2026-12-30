@@ -219,6 +219,74 @@ fn full_width_tapes_execute_assignments_residual_batches_and_jvp_on_default_stac
 }
 
 #[test]
+fn wide_conditional_transfers_keep_the_same_code_size_when_width_doubles() {
+    for (arm_stride, output_stride) in [(1, 1), (1, 2), (2, 1)] {
+        let small = conditional_transfer_instructions(192, arm_stride, output_stride);
+        let large = conditional_transfer_instructions(384, arm_stride, output_stride);
+        assert_eq!(small, large, "strides {arm_stride} and {output_stride}");
+    }
+}
+
+fn conditional_transfer_instructions(width: usize, arm_stride: usize, output_stride: usize) -> u64 {
+    let input_width = width * arm_stride;
+    let condition = vec![
+        LinearOp::LoadP { dst: 0, index: 0 },
+        LinearOp::StoreOutput { src: 0 },
+    ];
+    let arm = |input_start| {
+        vec![
+            LinearOp::TensorLoad {
+                dst_start: 0,
+                input: rumoca_ir_solve::TensorInputKind::P,
+                input_start,
+                count: input_width,
+                seed_start: None,
+                lanes: 1,
+            },
+            LinearOp::StoreOutputRange {
+                start: (arm_stride - 1) as u32,
+                count: width,
+                stride: arm_stride,
+            },
+        ]
+    };
+    let program = rumoca_ir_solve::FunctionConditionalProgram::checked(
+        0,
+        [width],
+        [(condition, arm(1))],
+        arm(1 + input_width),
+    )
+    .unwrap();
+    let row = vec![
+        LinearOp::FunctionConditional {
+            dst_start: 0,
+            capture_start: 0,
+            program: program.into(),
+        },
+        LinearOp::StoreOutputRange {
+            start: (output_stride - 1) as u32,
+            count: width / output_stride,
+            stride: output_stride,
+        },
+    ];
+    let (compiled, report) =
+        crate::record_expansion_report(|| compile_residual_rows(&[row]).unwrap());
+    let mut p: Vec<_> = (0..=2 * input_width).map(|i| i as f64).collect();
+    p[input_width] = -0.0;
+    let mut out = vec![f64::NAN; width / output_stride];
+    for (guard, base) in [(0.0, input_width), (1.0, 0)] {
+        p[0] = guard;
+        compiled.call(&[], &p, 0.0, &mut out).unwrap();
+        for (i, value) in out.iter().enumerate() {
+            let source = base + (i + 1) * output_stride * arm_stride;
+            assert_eq!(value.to_bits(), p[source].to_bits(), "cell {i}");
+        }
+    }
+    assert!(report.complete && !report.entries.is_empty());
+    report.entries.iter().map(|entry| entry.instructions).sum()
+}
+
+#[test]
 fn large_contiguous_output_ranges_compile_and_preserve_batch_offsets_and_bits() {
     let count = 270_347;
     let row = vec![
