@@ -63,7 +63,7 @@ valid LOC reductions.
 
 | Trigger | Threshold | Acknowledged ceiling | Reduction owner |
 |---|---|---|---|
-| `dae-core-loc` | 11,000 | 23,000 | Retain checked conditional/tensor/loop-region, selected coordinate ownership, initialization parameter identity and MAT interface evidence. The `rumoca-ir-dae::model::external_functions` owner can consolidate native and MAT argument role and value-type lookup while preserving their separate extent checks. Retire downstream recovery during Solve Algorithm Block cutover. |
+| `dae-core-loc` | 11,000 | 23,250 | Retain checked conditional/tensor/loop-region, selected coordinate ownership, initialization parameter identity and I/O interface evidence. The `rumoca-ir-dae::model::external_functions` owner can consolidate native and MAT argument role and value-type lookup while preserving their separate extent checks. Retire downstream recovery during Solve Algorithm Block cutover. |
 | `dae-wire-loc` | 3,250 | 6,750 | Operation-shaped replay; consolidate correlation replay after construction coverage lands |
 | `dae-total-loc` | 14,250 | 29,750 | Both items above. The total follows their sum |
 
@@ -72,6 +72,15 @@ The gate makes exceedance loud without blocking a landing: any measured value is
 legal once its ledger row records it, and only crossing a 250-line step forces
 the row to be rewritten. Measured, checked, and stated as an acceptance contract
 in `crates/rumoca/tests/suite_gates/dae_loc_trigger_test.rs`.
+
+**2026-12-30 external I/O declarations**
+
+Against `9ce62ab8d`, the scanner and file declaration checks add 124 core
+lines, bringing core to 23,078. Wire remains at 6,667, for 29,745 total.
+Construction and replay share the checks for direct inputs and ordered
+scalar outputs, including the distinction between a returned value and an
+output argument. Only the rounded core ceiling changes. Module review
+remains required.
 
 **2026-12-30 discarded call review**
 

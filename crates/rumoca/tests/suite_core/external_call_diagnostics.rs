@@ -212,6 +212,48 @@ end Writer;"#,
 }
 
 #[test]
+fn reading_only_the_text_still_requires_the_complete_line_reader() {
+    for (number, checked) in [("lineNumber", true), ("lineNumber + 1", false)] {
+        let source = format!(
+            r#"model Lines
+  impure function fetch
+    input String path;
+    input Integer lineNumber;
+    output String text;
+    output Boolean done;
+    external "C" text = ModelicaInternal_readLine(path, {number}, done);
+  end fetch;
+  function receive
+    input String text;
+    output Boolean accepted;
+  algorithm
+    accepted := true;
+  end receive;
+  Real x(start=0, fixed=true);
+equation
+  der(x) = 1;
+algorithm
+  when initial() then
+    receive(fetch("no-input.txt", 1));
+  end when;
+end Lines;"#
+        );
+        let compiled = Compiler::new()
+            .model("Lines")
+            .compile_str(&source, "lines.mo")
+            .expect("the mixed external return and output are legal");
+        let error = simulate_dae_with_diagnostics(&compiled.dae, &SimOptions::default())
+            .expect_err("declaring an interface cannot execute a file read");
+        assert_eq!(error.diagnostic_code(), "EL001", "{error}");
+        let message = error.to_string();
+        assert!(message.contains("ModelicaInternal_readLine"), "{message}");
+        assert_eq!(message.contains("numbered line read"), checked, "{message}");
+        let span = error.source_span().unwrap();
+        assert!(source[span.start.0..span.end.0].starts_with("fetch("));
+    }
+}
+
+#[test]
 fn integer_scanner_requires_direct_inputs_and_ordered_outputs() {
     for (index, outputs, checked) in [
         ("start", "next, value", true),

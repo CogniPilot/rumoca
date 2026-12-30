@@ -1,5 +1,5 @@
 mod mat_writer;
-mod scanners;
+mod scalar_io;
 
 use super::*;
 

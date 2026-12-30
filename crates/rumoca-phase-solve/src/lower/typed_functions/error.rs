@@ -84,6 +84,15 @@ impl std::fmt::Display for CallLoweringError {
                     Some(IoInterface::ReadMatrix(_)) => {
                         "which requires a runtime MAT read unavailable in Solve"
                     }
+                    Some(IoInterface::ReadLine) => {
+                        "which requires a numbered line read unavailable in Solve"
+                    }
+                    Some(IoInterface::CloseFile) => {
+                        "which requires an ordered file close unavailable in Solve"
+                    }
+                    Some(IoInterface::RemoveFile) => {
+                        "which requires an ordered file removal unavailable in Solve"
+                    }
                     Some(
                         IoInterface::ScanInteger
                         | IoInterface::ScanReal

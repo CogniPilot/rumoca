@@ -8,6 +8,9 @@ use rumoca_core::foreign_read::MatRead;
 pub enum IoInterface {
     ReadMatrix(MatRead),
     WriteRealMatrix,
+    ReadLine,
+    CloseFile,
+    RemoveFile,
     SkipWhiteSpace,
     ScanInteger,
     ScanReal,
@@ -28,14 +31,14 @@ pub(super) fn proven_interface(
         return (result.is_none() && mat::reader_matches(storage, function, read, arguments))
             .then_some(IoInterface::ReadMatrix(read));
     }
-    if symbol.as_str() == "ModelicaIO_writeRealMatrix" && purity == FunctionPurity::Impure {
-        return mat::writer_matches(storage, function, result?, arguments)
-            .then_some(IoInterface::WriteRealMatrix);
+    match purity {
+        FunctionPurity::Impure if symbol.as_str() == "ModelicaIO_writeRealMatrix" => {
+            mat::writer_matches(storage, function, result?, arguments)
+                .then_some(IoInterface::WriteRealMatrix)
+        }
+        FunctionPurity::Impure => file(storage, function, symbol.as_str(), result, arguments),
+        FunctionPurity::Pure => scanner(storage, function, symbol.as_str(), result, arguments),
     }
-    if !purity.is_pure() {
-        return None;
-    }
-    scanner(storage, function, symbol.as_str(), result, arguments)
 }
 
 /// Require the actual parameter at each position. An arbitrary expression
@@ -56,6 +59,57 @@ pub(super) fn direct_inputs(
         })
 }
 
+/// Match every declared output in Modelica order, including any supplied
+/// through the external return form. A caller can omit a receiver.
+pub(super) fn scalar_outputs(
+    storage: &Storage,
+    function: FunctionId<'_>,
+    outputs: &[(u32, ScalarType)],
+) -> bool {
+    let entry = &storage.functions[function.index() as usize];
+    entry.output_values.len() == outputs.len()
+        && entry
+            .output_values
+            .iter()
+            .zip(outputs)
+            .all(|(&ordinal, &(value, kind))| {
+                let ty = &storage.value_types[entry.values[ordinal as usize].value_type as usize];
+                ordinal == value && ty.is_scalar() && ty.scalar_type() == kind
+            })
+}
+
+fn file(
+    storage: &Storage,
+    function: FunctionId<'_>,
+    symbol: &str,
+    result: Option<u32>,
+    arguments: &[ExternalArgumentEntry],
+) -> Option<IoInterface> {
+    use ExternalArgumentEntry::{Input, Output};
+    use ScalarType::{Boolean, Integer, String};
+    match (symbol, result, arguments) {
+        ("ModelicaInternal_readLine", Some(text), [Input(path), Input(line), Output(eof)]) => {
+            (direct_inputs(
+                storage,
+                function,
+                &[(*path, String, 0), (*line, Integer, 0)],
+            ) && scalar_outputs(storage, function, &[(text, String), (*eof, Boolean)]))
+            .then_some(IoInterface::ReadLine)
+        }
+        (_, None, [Input(path)]) => {
+            let operation = match symbol {
+                "ModelicaStreams_closeFile" => IoInterface::CloseFile,
+                "ModelicaInternal_removeFile" => IoInterface::RemoveFile,
+                _ => return None,
+            };
+            (direct_inputs(storage, function, &[(*path, String, 0)])
+                && scalar_outputs(storage, function, &[]))
+            .then_some(operation)
+        }
+        _ => None,
+    }
+}
+
 fn scanner(
     storage: &Storage,
     function: FunctionId<'_>,
@@ -68,18 +122,12 @@ fn scanner(
     let [Input(text), Input(start), tail @ ..] = arguments else {
         return None;
     };
-    let entry = &storage.functions[function.index() as usize];
     let inputs = [(*text, String, 0), (*start, Integer, 0)];
-    let scalar = |ordinal: u32, kind| {
-        let ty = &storage.value_types[entry.values[ordinal as usize].value_type as usize];
-        ty.is_scalar() && ty.scalar_type() == kind
-    };
     let (kind, token) = match symbol {
         "ModelicaStrings_skipWhiteSpace" => {
             let next = result?;
             return (tail.is_empty()
-                && entry.output_values.as_slice() == [next]
-                && scalar(next, Integer)
+                && scalar_outputs(storage, function, &[(next, Integer)])
                 && direct_inputs(storage, function, &inputs))
             .then_some(IoInterface::SkipWhiteSpace);
         }
@@ -107,9 +155,6 @@ fn scanner(
         }
         _ => return None,
     };
-    (result.is_none()
-        && entry.output_values.as_slice() == [next, value]
-        && scalar(next, Integer)
-        && scalar(value, token))
-    .then_some(kind)
+    (result.is_none() && scalar_outputs(storage, function, &[(next, Integer), (value, token)]))
+        .then_some(kind)
 }

@@ -14,7 +14,6 @@ pub(super) fn writer_matches(
     use ExternalArgumentEntry::Input;
     use ScalarType::{Boolean, Real, String};
 
-    let entry = &storage.functions[function.index() as usize];
     let [
         Input(path),
         Input(name),
@@ -27,10 +26,6 @@ pub(super) fn writer_matches(
     else {
         return false;
     };
-    if entry.output_values.as_slice() != [result] {
-        return false;
-    }
-    let success = &storage.value_types[entry.values[result as usize].value_type as usize];
     let inputs = [
         (*path, String, 0),
         (*name, String, 0),
@@ -38,8 +33,7 @@ pub(super) fn writer_matches(
         (*append, Boolean, 0),
         (*format, String, 0),
     ];
-    success.is_scalar()
-        && success.scalar_type() == Boolean
+    io::scalar_outputs(storage, function, &[(result, Boolean)])
         && io::direct_inputs(storage, function, &inputs)
         && extent_matches(storage, *data, *rows, 0)
         && extent_matches(storage, *data, *cols, 1)
