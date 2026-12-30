@@ -597,7 +597,8 @@ impl From<crate::runtime::solve_ops::RuntimeSolveError> for MeError {
                 message: singular.to_string(),
             },
             Runtime::NonFiniteDerivative { state_name } => Self::NonFiniteDerivative { state_name },
-            Runtime::DirectionalDerivativeUnavailable { reason } => {
+            Runtime::DirectionalDerivativeUnavailable { reason }
+            | Runtime::SingularProjectionSensitivity { reason } => {
                 Self::DirectionalDerivativeUnavailable { reason }
             }
             non_finite @ Runtime::NonFiniteValue { .. } => Self::NonFiniteValue {

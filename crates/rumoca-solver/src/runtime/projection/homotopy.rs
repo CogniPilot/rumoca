@@ -32,10 +32,11 @@ use crate::numerics::continuation;
 /// validates the model against.
 ///
 /// Start with the simplified equations so a feasible homotopy still selects
-/// its intended root. If a dependent residual is undefined there, no point
-/// has been accepted yet. Solve the actual system from the original seeds
-/// (MLS 3.7 §3.7.4.2). A certified equilibrium also admits continuation in
-/// the actual dynamics' pseudo-time when the simplified projection stalls.
+/// its intended root. If a dependent residual is undefined or its projection
+/// is singular there, no point has been accepted yet. Solve the actual
+/// system from the original seeds (MLS 3.7 §3.7.4.2). A certified
+/// equilibrium also admits continuation in the actual dynamics' pseudo-time
+/// when the simplified projection stalls.
 /// The seed value of `p[λ]` has no bearing on this choice.
 pub(super) fn project_initial_variables_with_homotopy<M, F>(
     system: super::InitialHomotopySystem<'_, M>,
@@ -97,9 +98,7 @@ where
             return Err(source);
         }
         let steady = model.steady_state_projection();
-        if let RuntimeSolveError::ProjectionNotConverged { non_finite, .. } = &source
-            && (*non_finite || steady.is_some())
-        {
+        if can_start_at_actual(&source, steady.is_some()) {
             tracing::debug!(target: "rumoca_solver::projection", %source, pseudo_time = steady.is_some(),
                 "simplified endpoint rejected, solving the actual system from the initial values");
             p[lambda_index] = 1.0;
@@ -155,6 +154,16 @@ where
         "initial homotopy continuation exceeded {attempts} attempts at \
          lambda={accepted_lambda:.9} step={step:.3e}"
     )))
+}
+
+fn can_start_at_actual(error: &RuntimeSolveError, has_equilibrium: bool) -> bool {
+    match error {
+        RuntimeSolveError::SingularProjectionSensitivity { .. } => true,
+        RuntimeSolveError::ProjectionNotConverged { non_finite, .. } => {
+            *non_finite || has_equilibrium
+        }
+        _ => false,
+    }
 }
 
 /// Alternate `project` with the discrete assignments `dependents` until the
@@ -558,7 +567,8 @@ mod tests {
         assert!((y[0] - 1.0).abs() <= 1e-10);
     }
 
-    fn rejected_endpoint_attempts(non_finite: bool) -> (Vec<f64>, String) {
+    fn rejected_endpoint_attempts(failure: RuntimeSolveError) -> (Vec<f64>, String) {
+        let mut simplified = Some(failure);
         let model = StepLimitedModel {
             max_step: 1.0,
             ..StepLimitedModel::new()
@@ -587,10 +597,9 @@ mod tests {
                 if p[0] == 1.0 {
                     return Err(RuntimeSolveError::solve_ir("actual fault"));
                 }
-                Err(RuntimeSolveError::ProjectionNotConverged {
-                    message: "simplified fault".into(),
-                    non_finite,
-                })
+                Err(simplified
+                    .take()
+                    .expect("one attempt at the simplified endpoint"))
             },
         )
         .unwrap_err();
@@ -599,14 +608,42 @@ mod tests {
     }
 
     #[test]
-    fn only_an_undefined_start_retries_from_the_entry_snapshot() {
-        let (endpoints, error) = rejected_endpoint_attempts(false);
-        assert_eq!(endpoints, [0.0]);
-        assert!(error.contains("simplified fault"), "{error}");
+    fn undefined_and_singular_starts_retry_from_the_entry_snapshot() {
+        for failure in [
+            RuntimeSolveError::ProjectionNotConverged {
+                message: "undefined residual".into(),
+                non_finite: true,
+            },
+            RuntimeSolveError::SingularProjectionSensitivity {
+                reason: "dependent rows".into(),
+            },
+        ] {
+            let (endpoints, error) = rejected_endpoint_attempts(failure);
+            assert_eq!(endpoints, [0.0, 1.0]);
+            assert!(error.contains("actual fault"), "{error}");
+        }
+    }
 
-        let (endpoints, error) = rejected_endpoint_attempts(true);
-        assert_eq!(endpoints, [0.0, 1.0]);
-        assert!(error.contains("actual fault"), "{error}");
+    #[test]
+    fn a_finite_stall_without_equilibrium_or_a_contract_failure_stops_at_zero() {
+        for failure in [
+            RuntimeSolveError::ProjectionNotConverged {
+                message: "finite stall".into(),
+                non_finite: false,
+            },
+            RuntimeSolveError::DirectionalDerivativeUnavailable {
+                reason: "derivative missing".into(),
+            },
+            RuntimeSolveError::SingularActiveMode {
+                unknowns: "x, z".into(),
+                mode: "open".into(),
+            },
+        ] {
+            let diagnostic = failure.to_string();
+            let (endpoints, error) = rejected_endpoint_attempts(failure);
+            assert_eq!(endpoints, [0.0]);
+            assert!(error.contains(&diagnostic), "{error}");
+        }
     }
 
     #[test]

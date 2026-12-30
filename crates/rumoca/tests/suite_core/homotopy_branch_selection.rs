@@ -132,6 +132,46 @@ fn undefined_actual_point_still_reports_its_assertion() {
     );
 }
 
+// At the simplified endpoint the two algebraic rows have dependent
+// gradients in (a, z). The actual block is regular exactly when gain != 1.
+fn feedback_loop(gain: f64) -> String {
+    format!(
+        r#"model FeedbackLoop
+  parameter Real gain = {gain};
+  Real x(start = 0, fixed = false);
+  Real z(start = 0);
+  Real a(start = 0);
+initial equation
+  der(x) = 0;
+equation
+  der(x) = 2 - z;
+  a = z - x;
+  z = homotopy(actual = gain*a + 2*(1 - gain), simplified = a);
+end FeedbackLoop;"#
+    )
+}
+
+#[test]
+fn singular_simplified_sensitivity_still_solves_regular_actual_equations()
+-> Result<(), Box<dyn std::error::Error>> {
+    let sim = simulate(&feedback_loop(0.5), "FeedbackLoop", 0.1)?;
+    for (name, value) in [("x", 0.0), ("z", 2.0), ("a", 2.0)] {
+        assert_close(first(&sim, name), value, 1e-6, name);
+        assert_close(last(&sim, name), value, 1e-6, name);
+    }
+    Ok(())
+}
+
+#[test]
+fn singular_actual_sensitivity_still_fails_initialization() {
+    let error = simulate(&feedback_loop(1.0), "FeedbackLoop", 0.1)
+        .expect_err("the actual algebraic block also lacks a unique solution");
+    assert!(
+        error.to_string().contains("sensitivity matrix is singular"),
+        "{error}"
+    );
+}
+
 #[test]
 fn branch_selection_follows_the_simplified_operand() -> Result<(), Box<dyn std::error::Error>> {
     let sim = simulate(&bistable_loop("-15.0"), "BistableLoop", 0.1)?;

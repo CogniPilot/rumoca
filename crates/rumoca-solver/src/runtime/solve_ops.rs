@@ -63,6 +63,11 @@ pub enum RuntimeSolveError {
     #[error("algebraic directional derivative is unavailable: {reason}")]
     DirectionalDerivativeUnavailable { reason: String },
 
+    /// The derivative was evaluated, but the projection matrix at this
+    /// point is singular. A named active mode has its own EX004 failure.
+    #[error("algebraic directional derivative is unavailable: {reason}")]
+    SingularProjectionSensitivity { reason: String },
+
     #[error(
         "non-finite ({kind}) value computed for `{name}`{}",
         span_suffix(*.span)

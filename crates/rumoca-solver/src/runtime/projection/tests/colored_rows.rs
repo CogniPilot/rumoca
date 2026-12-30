@@ -291,6 +291,7 @@ fn singular_seed_projection_without_a_named_mode_reports_the_singular_matrix() {
     let mut model = ColoredRows::new();
     model.vanishing_row = Some(3);
     let mut seed = [0.0, 8.0, 9.0, 0.0, 0.0, 0.0];
+    let original = seed;
     let error = project_algebraic_seed_with_plan(
         &model,
         &model.plan,
@@ -307,10 +308,11 @@ fn singular_seed_projection_without_a_named_mode_reports_the_singular_matrix() {
         &mut seed,
     )
     .expect_err("a vanishing row leaves the block singular");
+    assert_eq!(seed, original, "failed projection restores unknown seeds");
     assert!(
         matches!(
             error,
-            RuntimeSolveError::DirectionalDerivativeUnavailable { ref reason }
+            RuntimeSolveError::SingularProjectionSensitivity { ref reason }
                 if reason.contains("singular")
         ),
         "{error}"
