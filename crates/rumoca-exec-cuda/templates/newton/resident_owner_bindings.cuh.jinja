@@ -1,4 +1,4 @@
-{%- set resident = namespace(ids=[], pullbacks=[], pullback_names=[]) %}
+{%- set resident = namespace(ids=[], pullbacks=[], pullback_names=[], bindings=[]) %}
 {%- for name, kinds, shapes, kind, shape, predicates in signatures %}
   {%- set found = namespace(owners=[]) %}
   {%- set operator = (scalar_binary_operators|default({}))[name]|default(none) %}
@@ -51,13 +51,23 @@
     {%- endif %}
   {%- endfor %}
 #define {{ prefix }}_{{ name }} rumoca_pure_{{ owner.id }}
+  {%- if name in private_results|default({}) %}
+    {%- set resident.bindings = resident.bindings + [(owner.id, private_results[name])] %}
+    {%- if private_results[name] %}
+#define {{ prefix }}_{{ name }}_PRIVATE rumoca_pure_{{ owner.id }}<true>
+    {%- endif %}
+  {%- endif %}
   {%- if name in reverse_operators|default([]) %}
-    {%- set reverse = typed_pullback_call(owner.id) %}
+    {%- set private_bars = (private_pullbacks|default({}))[name]|default(none) %}
+    {%- set reverse = typed_pullback_call(owner.id, private_bars) %}
     {%- if reverse is none %}{{ fail("No checked pullback program for " ~ name) }}{% endif %}
     {%- set resident.pullbacks = resident.pullbacks + [reverse] %}
     {%- set resident.pullback_names = resident.pullback_names + [name] %}
 // {{ name }} VJP uses {{ reverse.ad_mode }} mode, {{ reverse.ad_sweeps }} seed direction(s).
-#define {{ prefix }}_{{ name }}_VJP rumoca_pure_reverse_{{ owner.id }}
+#define {{ prefix }}_{{ name }}_VJP rumoca_pure_reverse_{{ owner.id }}{{ "<false>" if private_bars else "" }}
+    {%- if private_bars %}
+#define {{ prefix }}_{{ name }}_VJP_PRIVATE rumoca_pure_reverse_{{ owner.id }}<true>
+    {%- endif %}
     {%- if name in directional_operators|default([]) %}
       {%- if reverse.ad_mode != "forward" or owner.id not in reverse.directions|map(attribute="id")|list or predicates
           or result_count != 1 or kind != "real" or kinds|reject("equalto", "real")|list|length %}
@@ -130,7 +140,7 @@ extern "C" __global__ void {{ model_name }}{% if cells %}_warp{% endif %}_batch(
         "cuda_inline_copy_bytes": typed_pure_calls.cuda_inline_copy_bytes|default(0),
         "cuda_copy_unroll": typed_pure_calls.cuda_copy_unroll|default(1),
         "cuda_scalarize_extent": typed_pure_calls.cuda_scalarize_extent|default(0),
-        "owners": primal_closure(typed_pure_calls.owners, resident.ids),
+        "owners": typed_device_closure(resident.ids, resident.bindings) if resident.bindings else primal_closure(typed_pure_calls.owners, resident.ids),
         "forwards_assertions": typed_pure_calls.forwards_assertions,
         "observes_assertions": typed_pure_calls.observes_assertions,
         "cooperative_scratch_cells": typed_pure_calls.cooperative_scratch_cells,

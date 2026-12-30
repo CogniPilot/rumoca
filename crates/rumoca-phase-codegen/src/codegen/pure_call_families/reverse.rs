@@ -34,9 +34,16 @@ impl PureCallFamilies {
     fn product_lookup(&self, model: Arc<solve::SolveModel>, choice: Option<Choice>) -> Value {
         let symbols = self.symbols.clone();
         let budget = self.local_budget;
-        Value::from_function(move |id: u32| {
-            product_entry(&model.pure_calls, &symbols, budget, id, choice.as_ref())
-                .map_err(|err| Error::new(ErrorKind::InvalidOperation, err.to_string()))
+        Value::from_function(move |id: u32, private: Option<Vec<usize>>| {
+            product_entry(
+                &model.pure_calls,
+                &symbols,
+                budget,
+                id,
+                choice.as_ref(),
+                private,
+            )
+            .map_err(|err| Error::new(ErrorKind::InvalidOperation, err.to_string()))
         })
     }
 }
@@ -47,6 +54,7 @@ fn product_entry(
     budget: u64,
     id: u32,
     choice: Option<&Choice>,
+    private: Option<Vec<usize>>,
 ) -> Result<Value, CodegenError> {
     let owner = table
         .owners()
@@ -60,7 +68,7 @@ fn product_entry(
                 .forward_pullback(owner.id())
                 .map_err(|e| CodegenError::template(e.to_string()))?
             {
-                let mut entry = entry_json(owner, &forward, budget)?;
+                let mut entry = entry_json(owner, &forward, budget, private)?;
                 entry["ad_mode"] = "forward".into();
                 entry["ad_sweeps"] = plan.sweeps.into();
                 entry["directions"] = Json::Array(directions(
@@ -80,7 +88,7 @@ fn product_entry(
     let Some(reverse) = owner.reverse() else {
         return Ok(Value::from(()));
     };
-    let mut entry = entry_json(owner, reverse, budget)?;
+    let mut entry = entry_json(owner, reverse, budget, private)?;
     rename_calls(&mut entry, &mut |_| {
         Err(CodegenError::template(
             "unlinked callee in a typed reverse owner",
@@ -95,6 +103,7 @@ fn entry_json(
     owner: &solve::SolvePureCallOwner,
     product: &solve::SolvePureCallReverseOwner,
     budget: u64,
+    private: Option<Vec<usize>>,
 ) -> Result<Json, CodegenError> {
     prepare_typed_body(product.body(), budget)?;
     let mut entry = serde_json::to_value(OwnerView {
@@ -106,6 +115,9 @@ fn entry_json(
     })
     .map_err(|err| CodegenError::template(err.to_string()))?;
     entry["typed_only"] = true.into();
+    if let Some(private) = private {
+        super::device::bind(&mut entry, product.body(), product.outputs(), private)?;
+    }
     Ok(entry)
 }
 

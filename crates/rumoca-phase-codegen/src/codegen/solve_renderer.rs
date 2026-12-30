@@ -40,6 +40,7 @@ fn typed_call_context(
         typed_directional_calls => pure_calls.directional_value(),
         typed_reverse_call => pure_calls.reverse_lookup(model.clone()),
         typed_pullback_call => pure_calls.pullback_lookup(model.clone(), calls.differentiation)?,
+        typed_device_closure => pure_calls.device_closure(model.clone()),
         pure_call_symbols => pure_calls.symbols_value(),
         pure_call_variants => pure_calls.variants_value(),
         lane_call_entry => pure_calls.lane_call_entries(),

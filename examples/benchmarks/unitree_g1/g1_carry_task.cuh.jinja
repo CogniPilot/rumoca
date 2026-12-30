@@ -21,3 +21,7 @@
    ("ADMIT", ["real","real","real"], [[35],[35],[66]], "real", [3], false)
 ] %}
 {%- set reverse_operators = ["CONTROL","OBS","GAPS","COST"] %}
+{# The private entries write only fresh, disjoint per-thread arrays.
+   The table and all other callers keep staged, nullable publication. #}
+{%- set private_results = {"BODIES":[0], "OBS":[0], "RAISE":[]} %}
+{%- set private_pullbacks = {"COST":[1,2], "OBS":[1,2], "GAPS":[2]} %}

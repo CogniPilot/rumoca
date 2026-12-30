@@ -23,6 +23,7 @@ fn render_with_policy(
         .get_template("request")?
         .render(minijinja::context! {
             typed_pullback_call => families.pullback_lookup(model.clone(), policy).unwrap(),
+            typed_device_closure => families.device_closure(model.clone()),
             typed_reverse_call => families.reverse_lookup(model)
         })
 }
@@ -127,6 +128,50 @@ fn composed() -> solve::SolvePureCallTable {
         Ok(())
     })
     .unwrap()
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn private_cotangents_preserve_nullable_calls_in_both_modes() {
+    for mode in [Mode::Forward, Mode::Reverse] {
+        let policy = Policy {
+            mode,
+            ..Default::default()
+        };
+        let result = render_with_policy(
+            composed(),
+            "{{ typed_pullback_call(0,[2]) }}",
+            Some(&policy),
+        );
+        assert!(result.is_err());
+        let code = render_with_policy(
+            composed(),
+            r#"
+{% from "fmi-typed-functions.jinja" import function_prototypes, functions, pullbacks %}
+{% set table={"owners":typed_device_closure([0],[]), "forwards_assertions":false, "observes_assertions":false} %}
+{{ function_prototypes(table,device=true) }}
+{{ functions(table,device=true) }}
+{{ pullbacks([typed_pullback_call(0,[1])],device=true) }}
+int main() {
+    double x[]={2,4,-6}, seed[]={8,-16,12}, result[]={0,0,0}, grad[]={0,0,0};
+    const void* in[]={x,seed};
+    void* out[]={result,grad};
+    assert(rumoca_pure_reverse_0<true>(in,out,nullptr)==0);
+    for (int i=0; i<3; ++i) {
+        assert(result[i]==-x[i]);
+        assert(grad[i]==-seed[i]);
+    }
+    out[0]=nullptr;
+    assert(rumoca_pure_reverse_0<true>(in,out,nullptr)==0);
+    out[1]=nullptr;
+    assert(rumoca_pure_reverse_0<true>(in,out,nullptr)!=0);
+    assert(rumoca_pure_reverse_0<false>(in,out,nullptr)==0);
+}
+"#,
+            Some(&policy),
+        ).unwrap();
+        super::device::run_device_code(&code);
+    }
 }
 
 #[test]

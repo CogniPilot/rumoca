@@ -43,7 +43,7 @@ fn invalid(detail: impl Into<String>) -> Error {
     Error::new(ErrorKind::InvalidOperation, detail.into())
 }
 
-fn closure(entries: &[Json], roots: Vec<u32>) -> Result<BTreeSet<usize>, Error> {
+pub(super) fn closure(entries: &[Json], roots: Vec<u32>) -> Result<BTreeSet<usize>, Error> {
     let mut index = BTreeMap::new();
     for (i, entry) in entries.iter().enumerate() {
         let symbol = definition_symbol(entry).ok_or_else(|| invalid("Missing primal symbol"))?;
