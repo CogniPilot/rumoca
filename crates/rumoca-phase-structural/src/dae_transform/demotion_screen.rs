@@ -58,6 +58,10 @@
 //! replaced system is then no larger than the base one, whatever the replaced
 //! rows read, and the residue cannot fall.
 
+mod sortability;
+#[cfg(test)]
+mod tests;
+
 use rumoca_ir_dae as dae;
 
 use super::demotion_bounds::DemotionRowBounds;
@@ -67,17 +71,20 @@ use super::{
     ReductionEvent, ReductionObserver, StateDefinition,
 };
 use crate::incidence::ReusableIncidence;
-use crate::incidence::rows::IncidenceRowsBuilder;
+use crate::incidence::rows::{IncidenceRows, IncidenceRowsBuilder};
+use crate::matching::{MaximumMatching, grow_maximum_matching};
 
 /// The residue bound of one round's demotion candidates.
 pub(super) struct DemotionScreen<'a> {
     base: &'a ReusableIncidence,
     bounds: &'a DemotionRowBounds,
     /// A maximum matching of the base rows, built on the first bound.
-    base_matching: std::cell::OnceCell<Vec<Option<usize>>>,
+    base_matching: std::cell::OnceCell<MaximumMatching>,
     /// The base rows and columns of the over-determined part; `None` if the
     /// matching it was searched from proved not maximum.
     overdetermined: std::cell::OnceCell<Option<OverdeterminedPart>>,
+    /// Columns from which an alternating path reaches an unmatched column.
+    underdetermined: std::cell::OnceCell<Option<Vec<bool>>>,
 }
 
 impl<'a> DemotionScreen<'a> {
@@ -87,6 +94,7 @@ impl<'a> DemotionScreen<'a> {
             bounds,
             base_matching: std::cell::OnceCell::new(),
             overdetermined: std::cell::OnceCell::new(),
+            underdetermined: std::cell::OnceCell::new(),
         }
     }
 
@@ -145,6 +153,16 @@ impl<'a> DemotionScreen<'a> {
         {
             return None;
         }
+        if state_columns.len() == 1
+            && let Some(bound) = self.scalar_demotion_residue(
+                touched,
+                state_columns.start,
+                derivative_rows,
+                &derivative_columns,
+            )
+        {
+            return Some(bound);
+        }
         let mut rows = IncidenceRowsBuilder::with_row_capacity(n_eq);
         let mut owner = 0;
         let mut owner_end = self.base.owner_rows(0).map_or(n_eq, |range| range.end);
@@ -174,6 +192,47 @@ impl<'a> DemotionScreen<'a> {
             );
         }
         Some(self.superset_residue(&rows.finish()))
+    }
+
+    /// In the scalar superset every touched row gains column x and every
+    /// original reader of x gains the closure. An augmenting path must first
+    /// reach a touched row, then leave the new edges through x or a closure
+    /// column that can reach a free column. This also suffices. If x is
+    /// matched, its partner is a reader and can go to any closure column.
+    ///
+    /// Unless x was already reachable, the first new edge must enter x.
+    /// Otherwise x cannot reach a free column in the base, so the last new
+    /// edge must go from a reader to a viable closure column. One reader or
+    /// one viable exit then limits the gain to one disjoint augmenting path.
+    /// Leave larger possible gains to the full matching.
+    fn scalar_demotion_residue(
+        &self,
+        touched: &[usize],
+        state: usize,
+        derivative_rows: usize,
+        closure: &[usize],
+    ) -> Option<usize> {
+        let reached = self.overdetermined_part()?;
+        let residue = self.base_residue();
+        let mut touched_rows = touched
+            .iter()
+            .flat_map(|&owner| self.base.owner_rows(owner))
+            .flatten();
+        if !touched_rows.any(|row| reached.rows[row]) {
+            return Some(residue);
+        }
+        let exits = self.underdetermined_columns()?;
+        if exits[state] {
+            return residue.checked_sub(2);
+        }
+        let mut viable = closure.iter().filter(|&&column| exits[column]);
+        if viable.next().is_none() {
+            return Some(residue);
+        }
+        if reached.columns[state] && derivative_rows > 1 && viable.next().is_some() {
+            return None;
+        }
+        residue.checked_sub(2)
     }
 
     /// The residue lower bound of replacing holonomic `constraint` by its first
@@ -245,6 +304,9 @@ impl<'a> DemotionScreen<'a> {
         {
             return None;
         }
+        if replaced.len() == 1 {
+            return self.single_row_residue(replaced.start, &derivative_columns);
+        }
         let mut rows = IncidenceRowsBuilder::with_row_capacity(n_eq);
         for row in 0..n_eq {
             let columns = self.base.rows().row(row);
@@ -255,6 +317,19 @@ impl<'a> DemotionScreen<'a> {
             }
         }
         Some(self.superset_residue(&rows.finish()))
+    }
+
+    /// Every new edge leaves the same row, so at most one augmenting
+    /// path can use one. Its prefix and suffix are paths in the base.
+    fn single_row_residue(&self, row: usize, additions: &[usize]) -> Option<usize> {
+        let residue = self.base_residue();
+        if self.overdetermined_part()?.rows[row] {
+            let exits = self.underdetermined_columns()?;
+            if additions.iter().any(|&column| exits[column]) {
+                return residue.checked_sub(2);
+            }
+        }
+        Some(residue)
     }
 
     /// A sufficient matching for the original owner, in scalar order.
@@ -287,10 +362,7 @@ impl<'a> DemotionScreen<'a> {
     }
 
     fn base_residue(&self) -> usize {
-        let n_eq = self.base.rows().len();
-        let n_var = self.bounds.unknown_count();
-        let matched = self.base_matching().iter().flatten().count();
-        (n_eq - matched) + (n_var - matched)
+        self.base_matching().residue()
     }
 
     /// The variables with an unknown column in the over-determined part.
@@ -303,35 +375,42 @@ impl<'a> DemotionScreen<'a> {
     fn overdetermined_part(&self) -> Option<&OverdeterminedPart> {
         self.overdetermined
             .get_or_init(|| {
-                let part = overdetermined_part(
-                    self.bounds.unknown_count(),
-                    self.base.rows(),
-                    self.base_matching(),
-                );
+                let matching = self.base_matching();
+                let part =
+                    overdetermined_part(self.base.rows(), matching.by_row(), matching.by_column());
                 debug_assert!(part.is_some(), "the base matching is maximum");
                 part
             })
             .as_ref()
     }
 
+    /// Run the same search from unmatched columns in the transposed
+    /// graph. Only the terminal flags live past this first query.
+    fn underdetermined_columns(&self) -> Option<&[bool]> {
+        self.underdetermined
+            .get_or_init(|| {
+                let matching = self.base_matching();
+                let rows = self.base.rows().transpose(matching.by_column().len());
+                let part = overdetermined_part(&rows, matching.by_column(), matching.by_row());
+                debug_assert!(part.is_some(), "the transposed matching is maximum");
+                part.map(|part| part.rows)
+            })
+            .as_deref()
+    }
+
     /// A maximum matching of the base rows, built once.
-    fn base_matching(&self) -> &[Option<usize>] {
+    fn base_matching(&self) -> &MaximumMatching {
         self.base_matching.get_or_init(|| {
-            let n_eq = self.base.rows().len();
-            let n_var = self.bounds.unknown_count();
-            crate::matching::grow_maximum_matching(n_var, self.base.rows(), vec![None; n_eq]).0
+            let rows = self.base.rows();
+            grow_maximum_matching(self.bounds.unknown_count(), rows, vec![None; rows.len()])
         })
     }
 
-    /// The residue `E + U - 2M` of a superset of the base rows.
-    fn superset_residue(&self, rows: &crate::incidence::rows::IncidenceRows) -> usize {
-        let n_eq = self.base.rows().len();
-        let n_var = self.bounds.unknown_count();
-        // Every superset row contains its base row, so the base system's
-        // maximum matching stays valid and only grows by augmentation.
-        let seed = self.base_matching().to_vec();
-        let (_, matched) = crate::matching::grow_maximum_matching(n_var, rows, seed);
-        (n_eq - matched) + (n_var - matched)
+    /// Every superset row contains its base row, so the base system's
+    /// maximum matching stays valid and only grows by augmentation.
+    fn superset_residue(&self, rows: &IncidenceRows) -> usize {
+        let seed = self.base_matching().by_row().to_vec();
+        grow_maximum_matching(self.bounds.unknown_count(), rows, seed).residue()
     }
 }
 
@@ -689,18 +768,12 @@ pub(super) struct OverdeterminedPart {
 /// unmatched, an augmenting path, which proves `matching` is not maximum
 /// (Berge) and the part would be too small.
 pub(super) fn overdetermined_part(
-    n_var: usize,
-    rows: &crate::incidence::rows::IncidenceRows,
+    rows: &IncidenceRows,
     matching: &[Option<usize>],
+    row_of: &[Option<usize>],
 ) -> Option<OverdeterminedPart> {
-    let mut row_of = vec![None; n_var];
-    for (row, column) in matching.iter().enumerate() {
-        if let Some(column) = column {
-            row_of[*column] = Some(row);
-        }
-    }
     let mut reached = vec![false; matching.len()];
-    let mut seen = vec![false; n_var];
+    let mut seen = vec![false; row_of.len()];
     let mut pending: Vec<usize> = (0..matching.len())
         .filter(|row| matching[*row].is_none())
         .collect();

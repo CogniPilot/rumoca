@@ -51,9 +51,15 @@ fn grown_matchings_are_maximum_on_every_small_graph() {
             })
             .collect();
         for seed in [vec![None; 4], greedy] {
-            let (matching, size) = grow_maximum_matching(4, &rows, seed);
-            assert_eq!(size, expected, "graph {encoded}");
-            assert_eq!(valid_matching_size(&rows, &matching), size);
+            let matching = grow_maximum_matching(4, &rows, seed);
+            assert_eq!(matching.size(), expected, "graph {encoded}");
+            assert_eq!(valid_matching_size(&rows, matching.by_row()), expected);
+            for (column, &row) in matching.by_column().iter().enumerate() {
+                assert_eq!(
+                    row,
+                    matching.by_row().iter().position(|&c| c == Some(column))
+                );
+            }
         }
     }
 }

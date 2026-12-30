@@ -29,8 +29,33 @@ mod tests;
 
 use crate::incidence::rows::IncidenceRows;
 
-/// A maximum matching of `eq_vars` (equation to variable) and its size, grown
-/// from `seed`, a matching valid in these rows.
+/// Both directions and the cardinality of one completed matching.
+/// Keeping the inverse permits alternating searches from either side.
+pub(crate) struct MaximumMatching {
+    by_row: Vec<Option<usize>>,
+    by_column: Vec<Option<usize>>,
+    size: usize,
+}
+
+impl MaximumMatching {
+    pub(crate) fn by_row(&self) -> &[Option<usize>] {
+        &self.by_row
+    }
+
+    pub(crate) fn by_column(&self) -> &[Option<usize>] {
+        &self.by_column
+    }
+
+    pub(crate) fn size(&self) -> usize {
+        self.size
+    }
+
+    pub(crate) fn residue(&self) -> usize {
+        (self.by_row.len() - self.size) + (self.by_column.len() - self.size)
+    }
+}
+
+/// A maximum matching of `eq_vars` grown from a valid matching `seed`.
 ///
 /// Hopcroft-Karp phases: a breadth-first layering from every unmatched
 /// equation, then depth-first augmentation along strictly increasing layers,
@@ -41,7 +66,7 @@ pub(crate) fn grow_maximum_matching(
     n_var: usize,
     eq_vars: &IncidenceRows,
     seed: Vec<Option<usize>>,
-) -> (Vec<Option<usize>>, usize) {
+) -> MaximumMatching {
     let mut match_eq = seed;
     let mut match_var: Vec<Option<usize>> = vec![None; n_var];
     for (eq, var) in match_eq.iter().enumerate() {
@@ -72,7 +97,11 @@ pub(crate) fn grow_maximum_matching(
             }
         }
     }
-    (match_eq, matched)
+    MaximumMatching {
+        by_row: match_eq,
+        by_column: match_var,
+        size: matched,
+    }
 }
 
 /// One depth-first search from the equation on `stack` along strictly
