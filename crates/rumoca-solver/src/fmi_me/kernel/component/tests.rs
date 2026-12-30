@@ -671,8 +671,7 @@ fn a_deadline_read_completes_the_checked_remainder_of_a_partial_derivative_view(
     assert!((indicators[0] - (ALGEBRAIC_SLOPE * time - time)).abs() < 1e-6);
 }
 
-#[test]
-fn certified_algebraic_delay_history_uses_the_owned_values_after_a_warm_guess_changes() {
+fn kernel_with_algebraic_delay() -> (SolveMeKernel, Vec<f64>) {
     let mut model = steep_algebraic_time_event_model();
     let duration = block(
         vec![vec![
@@ -717,6 +716,34 @@ fn certified_algebraic_delay_history_uses_the_owned_values_after_a_warm_guess_ch
     kernel.cache_algebraic_coordinate(kernel.time, &kernel.states, &kernel.params, &complete);
     kernel.solver_y_guess.borrow_mut()[1] = -123.0;
     kernel.commit_delay_point().unwrap();
+    (kernel, complete)
+}
+
+#[test]
+fn delay_snapshot_retains_history_independently_of_evaluation_storage() {
+    let (mut kernel, complete) = kernel_with_algebraic_delay();
+    let saved = kernel
+        .with_delay_params_unseeded(0.75, &kernel.states, |p| {
+            assert_eq!(p[0].to_bits(), complete[1].to_bits());
+            kernel.fmu_state().unwrap()
+        })
+        .unwrap();
+    kernel.delay_params_scratch.borrow_mut().fill(f64::NAN);
+    kernel.delay_solver_y_scratch.borrow_mut().fill(f64::NAN);
+    kernel.solver_y_guess.borrow_mut()[1] = 123.0;
+    kernel.reset_to_fmu_state(&saved).unwrap();
+    assert!(kernel.verification_matches_snapshot(&saved));
+    assert!(kernel.delay_params_scratch.borrow()[0].is_nan());
+    assert!(kernel.delay_solver_y_scratch.borrow()[1].is_nan());
+    let value = kernel
+        .with_delay_params_unseeded(0.75, &kernel.states, |p| p[0])
+        .unwrap();
+    assert_eq!(value.to_bits(), complete[1].to_bits());
+}
+
+#[test]
+fn certified_algebraic_delay_history_uses_the_owned_values_after_a_warm_guess_changes() {
+    let (kernel, complete) = kernel_with_algebraic_delay();
     let mut queried = kernel.params.as_ref().clone();
     kernel
         .runtime

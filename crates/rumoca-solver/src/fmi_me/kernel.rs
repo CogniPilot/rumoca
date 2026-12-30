@@ -254,6 +254,8 @@ pub struct SolveMeKernel {
     indicator_deadline_scratch: RefCell<Vec<f64>>,
     indicator_value_scratch: Vec<f64>,
     indicator_domain_scratch: Vec<bool>,
+    // Each delay query replaces both buffers from the live inputs before
+    // reading them. The runtime snapshot owns the committed delay history.
     delay_params_scratch: RefCell<Vec<f64>>,
     delay_solver_y_scratch: RefCell<Vec<f64>>,
     derivative_cache: RefCell<Option<CachedDerivative>>,
@@ -302,8 +304,6 @@ pub(crate) struct MeKernelSnapshot {
     boundary_event_pre_p: Option<SharedCoordinates>,
     solver_y_guess: Vec<f64>,
     committed_seed: committed_seed::CommittedSeed,
-    delay_params_scratch: Vec<f64>,
-    delay_solver_y_scratch: Vec<f64>,
     derivative_cache: Option<CachedDerivative>,
     root_cache: Option<CachedRootConditions>,
     continuous_linearization_cache: Option<CachedContinuousLinearization>,
@@ -1348,8 +1348,6 @@ impl SolveMeKernel {
                 boundary_event_pre_p: self.boundary_event_pre_p.clone(),
                 solver_y_guess: snapshot_values(&self.solver_y_guess.borrow())?,
                 committed_seed: self.committed_seed.borrow().clone(),
-                delay_params_scratch: snapshot_values(&self.delay_params_scratch.borrow())?,
-                delay_solver_y_scratch: snapshot_values(&self.delay_solver_y_scratch.borrow())?,
                 derivative_cache: self.derivative_cache.borrow().clone(),
                 root_cache: self.root_cache.borrow().clone(),
                 continuous_linearization_cache: self.snapshot_settled_coordinate(),
@@ -1423,12 +1421,6 @@ impl SolveMeKernel {
         self.committed_seed
             .borrow_mut()
             .clone_from(&state.committed_seed);
-        self.delay_params_scratch
-            .borrow_mut()
-            .clone_from(&state.delay_params_scratch);
-        self.delay_solver_y_scratch
-            .borrow_mut()
-            .clone_from(&state.delay_solver_y_scratch);
         self.derivative_cache
             .borrow_mut()
             .clone_from(&state.derivative_cache);
