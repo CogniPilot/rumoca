@@ -380,12 +380,20 @@ fn flatten_when(
     Ok(flattened)
 }
 
+/// Ordinary equations can define whole discrete variables. Initial
+/// equations constrain the initialization problem (MLS §8.6).
+pub(crate) enum EquationSection<'a> {
+    Ordinary(&'a flat::Model),
+    Initial,
+}
+
 /// Flatten an equation with optional def-map canonicalization for function references.
 pub(crate) fn flatten_equation_with_def_map(
     ctx: &Context,
     inst_eq: &ast::InstanceEquation,
     prefix: &ast::QualifiedName,
     def_map: Option<&crate::ResolveDefMap>,
+    section: EquationSection<'_>,
 ) -> Result<FlattenedEquations, FlattenError> {
     let span = inst_eq.span;
     let origin = rumoca_ir_flat::EquationOrigin::ComponentEquation {
@@ -427,6 +435,7 @@ pub(crate) fn flatten_equation_with_def_map(
 
             // MLS §10.4.1: Preserve array-comprehension equations by expanding
             // structural ranges before AST->Flat conversion.
+            let source_rhs = rhs;
             let lhs = expand_array_comprehensions_in_expression(ctx, lhs, prefix, span)?;
             let rhs = expand_array_comprehensions_in_expression(ctx, rhs, prefix, span)?;
             let lhs = simplify_zero_sized_reductions(ctx, &lhs, prefix);
@@ -445,8 +454,16 @@ pub(crate) fn flatten_equation_with_def_map(
             } else {
                 flat::Equation::new_array(residual, span, origin, scalar_count)
             };
-            let structured_equations =
-                simple_equation_families(ctx, &lhs, &rhs, prefix, &equation)?;
+            let structured_equations = if array_family::explicit_discrete_constructor(
+                section,
+                source_rhs,
+                ctx.predefined_intrinsics,
+                &equation,
+            ) {
+                Vec::new()
+            } else {
+                simple_equation_families(ctx, &lhs, &rhs, prefix, &equation)?
+            };
             Ok(FlattenedEquations {
                 equations: vec![equation],
                 structured_equations,

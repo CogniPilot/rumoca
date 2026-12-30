@@ -5,7 +5,7 @@
 //! `split[i].set = e[i]`.
 
 use rumoca::Compiler;
-use rumoca_sim::{SimOptions, simulate_dae_with_diagnostics};
+use rumoca_sim::{SimOptions, lower_dae_for_simulation, simulate_dae_with_diagnostics};
 
 const SOURCE: &str = r#"
 connector C
@@ -106,4 +106,111 @@ fn a_for_equation_over_component_array_fields_defines_each_field() {
     assert_eq!(at("s.inPort[2].occupied", 0), 0.0);
     assert_eq!(at("s.inPort[2].occupied", last), 1.0);
     assert_eq!(at("single.inPort[1].occupied", last), 1.0);
+}
+
+#[test]
+fn explicit_discrete_vectors_keep_their_distinct_element_expressions() {
+    let source = r#"
+model Bus
+  type L = enumeration(low, high, floating);
+  L pins[2];
+  Integer digits[3];
+  Boolean enabled[2];
+equation
+  pins = {if time < 0.25 then L.low elseif time < 0.75 then L.high else L.floating,
+          if time < 0.5 then L.low else L.high};
+  digits = {10, 20, if pins[1] == L.floating then 30 else 40};
+  for i in 1:2 loop
+    enabled[i] = pins[i] == L.high;
+  end for;
+end Bus;
+"#;
+    let model = Compiler::new()
+        .model("Bus")
+        .compile_str(source, "Bus.mo")
+        .unwrap();
+    assert_eq!(
+        model.flat.structured_equations.len(),
+        1,
+        "only the for-loop"
+    );
+    let result = simulate_dae_with_diagnostics(
+        &model.dae,
+        &SimOptions {
+            t_end: 1.0,
+            dt: Some(0.125),
+            ..SimOptions::default()
+        },
+    )
+    .unwrap();
+    for (t, expected) in [
+        (0.125, [1., 1., 40., 0., 0.]),
+        (0.375, [2., 1., 40., 1., 0.]),
+        (0.625, [2., 2., 40., 1., 1.]),
+        (0.875, [3., 2., 30., 0., 1.]),
+    ] {
+        let row = result.times.iter().position(|&time| time == t).unwrap();
+        for (name, value) in [
+            "pins[1]",
+            "pins[2]",
+            "digits[3]",
+            "enabled[1]",
+            "enabled[2]",
+        ]
+        .into_iter()
+        .zip(expected)
+        {
+            let column = result.names.iter().position(|n| n == name).unwrap();
+            assert_eq!(result.data[column][row], value, "{name} at t={t}");
+        }
+    }
+}
+
+#[test]
+fn explicit_literals_keep_their_shape_alongside_mapped_equations() {
+    let source = r#"
+model Aggregate
+  Integer literal[3];
+  Integer table[2,2];
+  Integer seq[4];
+  Integer copy[4];
+  Integer filled[6];
+  Real live[2];
+equation
+  literal = array(10, 20, 10);
+  table = [1, 2; 3, 9];
+  seq = {i for i in 1:4};
+  copy = seq;
+  filled = fill(if time < 0.25 then 1 else 2, 6);
+  live = {time, 2 * time};
+end Aggregate;
+"#;
+    let model = Compiler::new()
+        .model("Aggregate")
+        .compile_str(source, "Aggregate.mo")
+        .unwrap();
+    let opts = SimOptions {
+        t_end: 0.5,
+        dt: Some(0.125),
+        ..SimOptions::default()
+    };
+    // The comprehension, copy, fill and continuous equation retain domains.
+    assert_eq!(model.flat.structured_equations.len(), 4);
+    let solved = lower_dae_for_simulation(&model.dae, &opts).unwrap();
+    assert_eq!(solved.problem.discrete.structured_updates.len(), 3);
+    let result = simulate_dae_with_diagnostics(&model.dae, &opts).unwrap();
+    for (name, expected) in [
+        ("literal[2]", 20.),
+        ("literal[3]", 10.),
+        ("table[1,2]", 2.),
+        ("table[2,1]", 3.),
+        ("table[2,2]", 9.),
+        ("seq[4]", 4.),
+        ("copy[4]", 4.),
+        ("filled[6]", 2.),
+        ("live[2]", 1.),
+    ] {
+        let column = result.names.iter().position(|n| n == name).unwrap();
+        assert_eq!(result.data[column].last(), Some(&expected), "{name}");
+    }
 }
