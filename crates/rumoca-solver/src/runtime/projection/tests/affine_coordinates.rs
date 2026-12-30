@@ -46,11 +46,12 @@ impl ImplicitProjectionModel for OffsetPortVoltages {
         &self,
         _block: usize,
         system: ScaledNewtonSystem<'_>,
-    ) -> Option<Vec<f64>> {
+        out: &mut Vec<f64>,
+    ) -> Option<()> {
         self.conditioning
             .borrow_mut()
             .push((system.row_scales.to_vec(), system.variable_scales.to_vec()));
-        scaled_newton_delta(system)
+        system.solve_into(None, out)
     }
 }
 

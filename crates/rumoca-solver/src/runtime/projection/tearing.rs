@@ -100,6 +100,8 @@ pub(super) struct TornWorkspace {
     trial: SweepPoint,
     variable_scales: Vec<f64>,
     row_scales: Vec<f64>,
+    delta: Vec<f64>,
+    chord_delta: Vec<f64>,
 }
 
 /// An accepted residual must travel with the values used to produce it.
@@ -290,14 +292,19 @@ fn advance_torn_newton<M: ImplicitProjectionModel>(
         structure: None,
         tolerance: tol,
     };
-    let delta = model.solve_algebraic_newton_delta(block.index, system);
-    let Some(delta) = delta.filter(|delta| delta.iter().all(|value| value.is_finite())) else {
+    let delta = &mut work.delta;
+    if model
+        .solve_algebraic_newton_delta(block.index, system, delta)
+        .is_none()
+        || !all_finite(delta)
+    {
         return Ok(TornStep::Decline);
-    };
+    }
     let mut step = LineSearchStep {
         trial,
         chord: (certify_coordinates && !converged && delta.len() > 1)
             .then_some((block.index, system)),
+        chord_delta: &mut work.chord_delta,
         base,
         delta: delta.as_slice(),
         row_scales,
@@ -312,8 +319,7 @@ fn advance_torn_newton<M: ImplicitProjectionModel>(
         return Ok(TornStep::Settled);
     }
     // A significant converged correction is applied (`converged_correction`).
-    if converged && let Some(correction) = ConvergedCorrection::check(&delta, variable_scales, tol)
-    {
+    if converged && let Some(correction) = ConvergedCorrection::check(delta, variable_scales, tol) {
         let keep = correction.significant();
         if recovered_correction_converged(
             model,
@@ -613,6 +619,7 @@ fn line_search<M: ImplicitProjectionModel>(
 struct LineSearchStep<'a> {
     trial: &'a mut Vec<f64>,
     chord: Option<(usize, ScaledNewtonSystem<'a>)>,
+    chord_delta: &'a mut Vec<f64>,
     base: &'a TornValues,
     delta: &'a [f64],
     row_scales: &'a [f64],
@@ -649,22 +656,23 @@ impl LineSearchStep<'_> {
     /// Compare both residuals in the same coordinates, using the Jacobian
     /// and scales at the base point. This test only advances the iteration.
     /// The next point still needs its own Jacobian and recovery checks.
-    fn chord_decreased(&self, model: &impl ImplicitProjectionModel) -> bool {
+    fn chord_decreased(&mut self, model: &impl ImplicitProjectionModel) -> bool {
         let Some((block, system)) = self.chord.filter(|_| self.alpha == 1.0) else {
             return false;
         };
-        let Some(next) = model.solve_algebraic_newton_delta(
+        let Some(()) = model.solve_algebraic_newton_delta(
             block,
             ScaledNewtonSystem {
                 residual: self.trial,
                 ..system
             },
+            self.chord_delta,
         ) else {
             return false;
         };
         self.sufficient_decrease(
             scaled_residual_norm(self.delta, system.variable_scales),
-            scaled_residual_norm(next.as_slice(), system.variable_scales),
+            scaled_residual_norm(self.chord_delta, system.variable_scales),
         )
     }
 }

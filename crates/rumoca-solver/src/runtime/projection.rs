@@ -337,8 +337,9 @@ pub(crate) trait ImplicitProjectionModel {
         &self,
         block_index: usize,
         system: ScaledNewtonSystem<'_>,
-    ) -> Option<Vec<f64>> {
-        system.solve(self.algebraic_newton_cache(block_index))
+        delta: &mut Vec<f64>,
+    ) -> Option<()> {
+        system.solve_into(self.algebraic_newton_cache(block_index), delta)
     }
 
     /// On success overwrite every entry in the block's correction vector.
@@ -1120,7 +1121,8 @@ fn project_algebraic_residual_block<M: ImplicitProjectionModel>(
         });
     }
     let before_norm = scaled_residual_norm(residual, row_scales);
-    let delta = model.solve_algebraic_newton_delta(
+    let delta = &mut work.delta;
+    let solved = model.solve_algebraic_newton_delta(
         block_index,
         ScaledNewtonSystem {
             revision: None,
@@ -1131,10 +1133,11 @@ fn project_algebraic_residual_block<M: ImplicitProjectionModel>(
             structure: pattern,
             tolerance: tol,
         },
+        delta,
     );
-    let update = if let Some(delta) = delta {
+    let update = if solved.is_some() {
         if residual_converged
-            && let Some(correction) = ConvergedCorrection::check(&delta, variable_scales, tol)
+            && let Some(correction) = ConvergedCorrection::check(delta, variable_scales, tol)
         {
             return correction.apply(y, block, changed);
         }
@@ -1602,6 +1605,7 @@ struct ProjectionBlockUpdate {
 #[derive(Default)]
 struct ResidualBlockWork {
     residual: Vec<f64>,
+    delta: Vec<f64>,
     jacobian: Option<BlockJacobian>,
     scales: scaling::BlockScales,
 }
@@ -1724,8 +1728,10 @@ impl<M: AlgebraicProjectionModel> ImplicitProjectionModel
         &self,
         block_index: usize,
         system: ScaledNewtonSystem<'_>,
-    ) -> Option<Vec<f64>> {
-        self.model.solve_algebraic_newton_delta(block_index, system)
+        delta: &mut Vec<f64>,
+    ) -> Option<()> {
+        self.model
+            .solve_algebraic_newton_delta(block_index, system, delta)
     }
 
     fn implicit_target_assignment_is_exact(&self, row_idx: usize, target_y_index: usize) -> bool {

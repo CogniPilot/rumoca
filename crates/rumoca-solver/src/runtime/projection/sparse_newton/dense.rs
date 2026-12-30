@@ -25,27 +25,17 @@ pub(super) struct DenseNewtonFactor {
 }
 
 impl DenseNewtonFactor {
-    /// Solve the scaled square system for `rhs`, falling back to the
-    /// rank-deficient least-squares solve exactly as a fresh factorization.
+    /// Overwrite the scaled right-hand side with the square LU solution.
+    /// The caller owns fallback for a rejected factor or solve.
     pub(super) fn solve(
         &mut self,
         source: &BlockJacobian,
-        rhs: &[f64],
-        scales: (&[f64], &[f64]),
-        tolerance: f64,
-        allow_rank_deficient_fallback: bool,
-    ) -> Option<Vec<f64>> {
-        let (row_scales, variable_scales) = scales;
-        if source.is_square() {
-            self.prepare(source, row_scales, variable_scales);
-            if let Some(solution) = self.lu.as_ref()?.solve(rhs) {
-                return Some(solution);
-            }
-        }
-        // Only a rectangular or rejected system needs the unfactored matrix.
-        allow_rank_deficient_fallback
-            .then(|| scaled_jacobian(source, row_scales, variable_scales))
-            .and_then(|scaled| scaled.least_squares(rhs, tolerance))
+        rhs: &mut [f64],
+        (rows, columns): (&[f64], &[f64]),
+    ) -> bool {
+        debug_assert!(source.is_square());
+        self.prepare(source, rows, columns);
+        self.lu.as_ref().is_some_and(|lu| lu.solve_mut(rhs))
     }
 
     fn prepare(&mut self, source: &BlockJacobian, rows: &[f64], columns: &[f64]) {

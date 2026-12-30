@@ -635,18 +635,18 @@ impl<M: ImplicitProjectionModel> AffineBlockSystem<'_, M> {
             self.used_torn.set(true);
             return true;
         }
-        let Some(full) = self
+        if self
             .model
-            .solve_algebraic_newton_delta(self.block_index, system)
-            .filter(|v| finite(v))
-        else {
+            .solve_algebraic_newton_delta(self.block_index, system, delta)
+            .is_none()
+            || !finite(delta)
+        {
             super::note_block_fallback(
                 self.model.projection_site(self.block_index),
                 ProjectionFallback::JacobianDeclined,
             );
             return false;
-        };
-        *delta = full;
+        }
         true
     }
 

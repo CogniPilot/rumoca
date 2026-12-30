@@ -817,9 +817,13 @@ impl ImplicitProjectionModel for RefreshProjectionModel<'_> {
         &self,
         block_index: usize,
         system: ScaledNewtonSystem<'_>,
-    ) -> Option<Vec<f64>> {
+        delta: &mut Vec<f64>,
+    ) -> Option<()> {
         let block_index = self.block_indices.get(block_index).copied()?;
-        system.solve(self.runtime.scalar.algebraic_newton_caches.get(block_index))
+        system.solve_into(
+            self.runtime.scalar.algebraic_newton_caches.get(block_index),
+            delta,
+        )
     }
 
     fn eval_implicit_target_value(

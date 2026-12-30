@@ -89,18 +89,10 @@ impl SparseNewtonCache {
     pub(super) fn solve_dense_scaled(
         &mut self,
         source: &super::BlockJacobian,
-        rhs: &[f64],
+        rhs: &mut [f64],
         scales: (&[f64], &[f64]),
-        tolerance: f64,
-        allow_rank_deficient_fallback: bool,
-    ) -> Option<Vec<f64>> {
-        self.dense.solve(
-            source,
-            rhs,
-            scales,
-            tolerance,
-            allow_rank_deficient_fallback,
-        )
+    ) -> bool {
+        self.dense.solve(source, rhs, scales)
     }
 
     pub(super) fn solve_torn_scaled(

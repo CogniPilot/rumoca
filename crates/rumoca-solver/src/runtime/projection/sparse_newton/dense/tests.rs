@@ -17,8 +17,9 @@ fn compact_keys_keep_only_stored_values_and_distinguish_their_placements() {
     let scales = (&[1.0; 2][..], &[1.0; 2][..]);
     for (columns, expected) in [([0, 1], [2.0, 3.0]), ([1, 0], [3.0, 2.0])] {
         let source = packed(columns, [2.0, 4.0]);
-        let result = cache.solve(&source, &[4.0, 12.0], scales, 1e-10, false);
-        assert_eq!(result.as_deref(), Some(&expected[..]));
+        let mut result = [4.0, 12.0];
+        assert!(cache.solve(&source, &mut result, scales));
+        assert_eq!(result, expected);
         // Two extents, two stored entries and both scale vectors.
         assert_eq!(cache.key.len(), 8);
     }
@@ -36,7 +37,10 @@ fn a_factor_can_change_storage_and_size_between_blocks() {
         let rhs = &[4.0, 12.0][..source.nrows()];
         let scale = &[1.0, 1.0][..source.nrows()];
         let solve = |factor: &mut DenseNewtonFactor| {
-            factor.solve(source, rhs, (scale, scale), 1e-10, false)
+            let mut result = rhs.to_vec();
+            factor
+                .solve(source, &mut result, (scale, scale))
+                .then_some(result)
         };
         let fresh = solve(&mut DenseNewtonFactor::default()).unwrap();
         assert_eq!(solve(&mut cache).unwrap(), fresh);
@@ -54,15 +58,16 @@ fn changed_systems_and_failed_refactors_match_fresh_solves() {
         ([5.0, 3.0], [4.0, 1.0], [1.0, 2.0]),
     ] {
         let source = packed([0, 1], values);
-        for fallback in [false, true] {
-            let solve = |factor: &mut DenseNewtonFactor| {
-                factor.solve(&source, &[4.0, 12.0], (&rows, &vars), 1e-10, fallback)
-            };
-            let fresh = solve(&mut DenseNewtonFactor::default());
-            assert_eq!(solve(&mut cache), fresh);
-            if values[0] == 0.0 && !fallback {
-                assert!(fresh.is_none());
-            }
+        let solve = |factor: &mut DenseNewtonFactor| {
+            let mut result = [4.0, 12.0];
+            factor
+                .solve(&source, &mut result, (&rows, &vars))
+                .then_some(result)
+        };
+        let fresh = solve(&mut DenseNewtonFactor::default());
+        assert_eq!(solve(&mut cache), fresh);
+        if values[0] == 0.0 {
+            assert!(fresh.is_none());
         }
     }
 }

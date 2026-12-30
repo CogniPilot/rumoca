@@ -465,17 +465,73 @@ pub(crate) struct ScaledNewtonSystem<'a> {
 }
 
 impl ScaledNewtonSystem<'_> {
-    pub(crate) fn solve(
+    fn dimensions_agree(self) -> bool {
+        self.jacobian.shape() == (self.residual.len(), self.variable_scales.len())
+            && self.row_scales.len() == self.residual.len()
+    }
+
+    /// The scaled right-hand side and its dense correction share the caller's
+    /// storage. Only a successful solve publishes a correction.
+    pub(crate) fn solve_into(
         self,
         cache: Option<&std::cell::RefCell<SparseNewtonCache>>,
-    ) -> Option<Vec<f64>> {
+        delta: &mut Vec<f64>,
+    ) -> Option<()> {
+        if !self.dimensions_agree() {
+            return None;
+        }
         let mut cache = cache.map(std::cell::RefCell::borrow_mut);
-        scaled_newton_delta_impl(self, cache.as_deref_mut(), true)
+        scaled_newton_rhs(self.residual, self.row_scales, delta)?;
+        if let Some(sparse) = self.try_sparse(delta, cache.as_deref_mut()) {
+            *delta = sparse;
+        } else if !self.solve_square(delta, cache.as_deref_mut()) {
+            // A rejected in-place solve may have overwritten its right-hand
+            // side. Least squares always starts from the original residual.
+            scaled_newton_rhs(self.residual, self.row_scales, delta)?;
+            *delta = scaled_jacobian(self.jacobian, self.row_scales, self.variable_scales)
+                .least_squares(delta, self.tolerance)?;
+        }
+        unscale_newton_delta(delta, self.variable_scales)
+    }
+
+    fn try_sparse(self, rhs: &[f64], cache: Option<&mut SparseNewtonCache>) -> Option<Vec<f64>> {
+        let pattern = self.structure?;
+        if select_linear_solve_kernel(self.jacobian.nrows(), pattern).ok()?
+            != LinearSolveKernel::SparseCandidate
+        {
+            return None;
+        }
+        sparse_scaled_newton_delta(
+            self.jacobian,
+            rhs,
+            self.row_scales,
+            self.variable_scales,
+            pattern,
+            cache,
+        )
+    }
+
+    fn solve_square(self, rhs: &mut [f64], cache: Option<&mut SparseNewtonCache>) -> bool {
+        if !self.jacobian.is_square() {
+            return false;
+        }
+        if let Some(cache) = cache {
+            return cache.solve_dense_scaled(
+                self.jacobian,
+                rhs,
+                (self.row_scales, self.variable_scales),
+            );
+        }
+        scaled_jacobian(self.jacobian, self.row_scales, self.variable_scales)
+            .lu()
+            .solve_mut(rhs)
     }
 }
 
 pub(crate) fn scaled_newton_delta(system: ScaledNewtonSystem<'_>) -> Option<Vec<f64>> {
-    system.solve(None)
+    let mut delta = Vec::new();
+    system.solve_into(None, &mut delta)?;
+    Some(delta)
 }
 
 pub(crate) fn scaled_newton_delta_with_tearing(
@@ -484,22 +540,22 @@ pub(crate) fn scaled_newton_delta_with_tearing(
     layout: &solve::AffineEliminationLayout,
 ) -> Option<Vec<f64>> {
     if system.structure != Some(layout.pattern())
-        || system.jacobian.nrows() != system.residual.len()
-        || system.jacobian.nrows() != system.row_scales.len()
-        || system.jacobian.ncols() != system.variable_scales.len()
+        || !system.dimensions_agree()
         || rumoca_eval_solve::projection_policy::affine_elimination_capacity(layout).is_none()
     {
         return None;
     }
-    let rhs = scaled_newton_rhs(system.residual, system.row_scales)?;
-    let delta = cache.solve_torn_scaled(
+    let mut rhs = Vec::new();
+    scaled_newton_rhs(system.residual, system.row_scales, &mut rhs)?;
+    let mut delta = cache.solve_torn_scaled(
         system.jacobian,
         &rhs,
         (system.row_scales, system.variable_scales),
         layout,
         system.revision,
     )?;
-    unscale_newton_delta(delta, system.variable_scales)
+    unscale_newton_delta(&mut delta, system.variable_scales)?;
+    Some(delta)
 }
 
 /// [`scaled_newton_delta_with_tearing`] through the block's torn system
@@ -519,81 +575,9 @@ pub(crate) fn scaled_newton_delta_issued_torn(
     )
 }
 
-fn scaled_newton_rhs(residual: &[f64], row_scales: &[f64]) -> Option<Vec<f64>> {
-    let mut rhs = vec![0.0; residual.len()];
-    kernels::array_scale_residual(rhs.len(), residual, row_scales, &mut rhs)?;
-    Some(rhs)
-}
-
-fn scaled_newton_delta_impl(
-    system: ScaledNewtonSystem<'_>,
-    mut cache: Option<&mut SparseNewtonCache>,
-    allow_rank_deficient_fallback: bool,
-) -> Option<Vec<f64>> {
-    let ScaledNewtonSystem {
-        jacobian,
-        residual,
-        row_scales,
-        variable_scales,
-        structure,
-        tolerance,
-        revision: _,
-    } = system;
-    if jacobian.nrows() != residual.len()
-        || jacobian.nrows() != row_scales.len()
-        || jacobian.ncols() != variable_scales.len()
-    {
-        return None;
-    }
-    let rhs = scaled_newton_rhs(residual, row_scales)?;
-    let sparse = structure.and_then(|pattern| {
-        matches!(
-            select_linear_solve_kernel(jacobian.nrows(), pattern).ok(),
-            Some(LinearSolveKernel::SparseCandidate)
-        )
-        .then(|| {
-            sparse_scaled_newton_delta(
-                jacobian,
-                &rhs,
-                row_scales,
-                variable_scales,
-                pattern,
-                cache.as_deref_mut(),
-            )
-        })
-        .flatten()
-    });
-    if let Some(scaled_delta) = sparse {
-        return unscale_newton_delta(scaled_delta, variable_scales);
-    }
-    if let Some(cache) = cache {
-        // The block cache keys its dense factorization on the exact Jacobian
-        // and scale bits, so a fixed system (the affine solve and its
-        // refinement) factors once and solves every residual bit-identically.
-        let scaled_delta = cache.solve_dense_scaled(
-            jacobian,
-            &rhs,
-            (row_scales, variable_scales),
-            tolerance,
-            allow_rank_deficient_fallback,
-        )?;
-        return unscale_newton_delta(scaled_delta, variable_scales);
-    }
-    let scaled_jacobian = scaled_jacobian(jacobian, row_scales, variable_scales);
-    let direct = solve_square_newton_system(&scaled_jacobian, &rhs);
-    let scaled_delta = if allow_rank_deficient_fallback {
-        direct.or_else(|| scaled_jacobian.least_squares(&rhs, tolerance))?
-    } else {
-        direct?
-    };
-    unscale_newton_delta(scaled_delta, variable_scales)
-}
-
-fn solve_square_newton_system(matrix: &DenseMatrix, rhs: &[f64]) -> Option<Vec<f64>> {
-    if matrix.nrows() != matrix.ncols() {
-        return None;
-    }
-    matrix.clone().lu().solve(rhs)
+fn scaled_newton_rhs(residual: &[f64], row_scales: &[f64], rhs: &mut Vec<f64>) -> Option<()> {
+    rhs.resize(residual.len(), 0.0);
+    kernels::array_scale_residual(rhs.len(), residual, row_scales, rhs)
 }
 
 pub(super) fn scaled_jacobian(
@@ -622,9 +606,8 @@ pub(super) fn scaled_entries<'a>(
     }
 }
 
-fn unscale_newton_delta(mut delta: Vec<f64>, variable_scales: &[f64]) -> Option<Vec<f64>> {
-    kernels::array_unscale(delta.len(), &mut delta, variable_scales)?;
-    Some(delta)
+fn unscale_newton_delta(delta: &mut [f64], variable_scales: &[f64]) -> Option<()> {
+    kernels::array_unscale(delta.len(), delta, variable_scales)
 }
 
 fn sparse_scaled_newton_delta(
