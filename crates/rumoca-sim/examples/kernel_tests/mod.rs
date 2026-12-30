@@ -31,6 +31,24 @@ fn flat(source: &str) -> FlatModel {
 }
 
 #[test]
+fn library_calls_retain_the_declared_inlining_request() {
+    let template = builtin_template_source("rust-ode", "model_ode.rs.jinja").unwrap();
+    for (annotation, hint) in [
+        ("", "inline"),
+        ("annotation(Inline=true);", "inline(always)"),
+        ("annotation(LateInline=true);", "inline(always)"),
+        ("annotation(Inline=false);", "inline(never)"),
+        ("annotation(InlineAfterIndexReduction=true);", "inline"),
+    ] {
+        let model = compile(&format!("b := a; {annotation}"));
+        let code = render_library_functions(&model, &[("transform", "copy")], &[], template)
+            .expect("checked library function");
+        let declaration = format!("#[{hint}]\npub(crate) fn array_copy(");
+        assert!(code.contains(&declaration), "{annotation}\n{code}");
+    }
+}
+
+#[test]
 fn literal_lookup_tables_are_shared_only_until_a_write_is_possible() {
     let source = "function pair
        input Real x; output Real a[2]; output Real b;

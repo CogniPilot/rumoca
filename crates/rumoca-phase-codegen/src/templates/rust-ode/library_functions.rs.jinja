@@ -269,7 +269,13 @@ pub(crate) struct {{ f.workspace }} {
 
 {% endif -%}
 #[allow(unused_parens, unused_mut, unused_variables)]
+{% if f.inline == "Requested" -%}
+#[inline(always)]
+{% elif f.inline == "Never" -%}
+#[inline(never)]
+{% else -%}
 #[inline]
+{% endif -%}
 {% if f.export %}pub(crate) {% endif %}fn {{ name(f) }}(
 {%- if f.dimensions == 1 %}
     d0: usize,

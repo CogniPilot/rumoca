@@ -229,7 +229,7 @@ fn operation_11(
 }
 
 #[allow(unused_parens, unused_mut, unused_variables)]
-#[inline]
+#[inline(always)]
 fn operation_12(
     v0: f64,
     v1: i64,
