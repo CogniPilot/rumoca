@@ -412,8 +412,9 @@ impl MeTraceRecorder {
     /// Copy the staged rows into the columns, column by column.
     fn flush(&mut self) {
         let width = self.columns.len();
+        debug_assert_eq!(self.staged.len(), width * self.staged_rows);
         for (index, column) in self.columns.iter_mut().enumerate() {
-            column.extend(self.staged.iter().skip(index).step_by(width).copied());
+            column.extend(self.staged.chunks_exact(width).map(|row| row[index]));
         }
         self.staged.clear();
         self.staged_rows = 0;
@@ -654,6 +655,40 @@ mod tests {
         let result = trace.finish(None, Vec::new());
         assert_eq!(result.times, expected[0]);
         assert_eq!(result.data, expected);
+    }
+
+    #[test]
+    fn flushing_preserves_selected_bits_and_accepts_an_empty_selection() {
+        use TraceObservationRole::{EventLeft, Settled};
+        let values = [-0.0, f64::NAN, f64::from_bits(1), f64::MAX];
+        for selection in [vec![], vec![3], vec![3, 0, 2]] {
+            let names = selection.iter().map(|index| format!("v{index}")).collect();
+            let mut trace = MeTraceRecorder::new(
+                names,
+                Vec::new(),
+                0,
+                STAGED_ROWS,
+                Some(selection.clone()),
+                4,
+            )
+            .unwrap();
+            for step in 0..=STAGED_ROWS {
+                let time = f64::from(u32::try_from(step).unwrap());
+                assert!(trace.record_slice(EventLeft, time, &[1.0; 4]).unwrap());
+                assert!(trace.record_slice(Settled, time, &values).unwrap());
+            }
+            let result = trace.finish(None, Vec::new());
+            assert_eq!(result.times.len(), STAGED_ROWS + 1);
+            assert_eq!(result.data.len(), selection.len());
+            for (column, index) in result.data.iter().zip(selection) {
+                assert_eq!(column.len(), result.times.len());
+                assert!(
+                    column
+                        .iter()
+                        .all(|v| v.to_bits() == values[index].to_bits())
+                );
+            }
+        }
     }
 
     #[test]
