@@ -32,7 +32,7 @@ const MODELICA_TEST_TARGETS_FILE_REL: &str = "tests/msl_tests/modelica_test_targ
 /// The Buildings semantic gate's committed target list (models that compile and simulate today).
 #[cfg(test)]
 const BUILDINGS_TARGETS_FILE_REL: &str = "tests/msl_tests/buildings_targets_ci.json";
-const GENERATED_SIM_TARGETS_FILE_REL: &str = "msl_simulation_targets.json";
+pub(super) const GENERATED_SIM_TARGETS_FILE_REL: &str = "msl_simulation_targets.json";
 const PRIOR_RESULTS_FILE_REL: &str = "msl_results.json";
 const MIN_PRIOR_COMPLEXITY_RANKED_MODELS: usize = 32;
 const MIN_PRIOR_COMPLEXITY_COVERAGE_RATIO: f64 = 0.10;

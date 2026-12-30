@@ -36,7 +36,7 @@ impl RenderSimSetup {
         let total_sim_targets = sim_target_models.len();
         if run_simulation {
             println!(
-                "Target standalone models for simulation: {}",
+                "Selected parity targets including diagnostics: {}",
                 total_sim_targets
             );
         }
@@ -77,7 +77,7 @@ impl RenderSimSetup {
     pub(super) fn print_summary(&self, run_simulation: bool) {
         if run_simulation {
             println!(
-                "Simulated {} standalone selected models (target={})",
+                "Attempted {} simulations across {} parity targets",
                 self.sim_attempted.load(Ordering::Relaxed),
                 self.total_sim_targets,
             );

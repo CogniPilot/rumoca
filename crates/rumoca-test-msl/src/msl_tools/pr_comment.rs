@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 mod soundness;
 mod speed;
+mod standalone_summary;
 
 use soundness::{render_outcomes_section, render_soundness_section};
 
@@ -1044,7 +1045,7 @@ mod tests {
             "| Verified: strict-high trace parity with OMC | 299 |",
             "| Excepted: typed trace exception (reference_failure 30, model_issue 7, comparator_limitation 22) | 59 |",
             "| Unclassified: soundness roster below, target 0 | 1 |",
-            "| Compiled, not simulated: failed or timed out after compiling | 80 |",
+            "| Compiled without a completed run, including diagnostic targets | 80 |",
             "_Verified + excepted + unclassified = simulated (299 + 59 + 1 = 359)._",
             "- `Modelica.Clocked.Examples.Elementary.ClockSignals.LogicalSample`: absent (reference_missing",
         ] {

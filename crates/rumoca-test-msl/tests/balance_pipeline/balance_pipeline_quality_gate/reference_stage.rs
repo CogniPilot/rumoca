@@ -8,10 +8,10 @@
 use super::*;
 
 fn load_sim_parity_targets() -> io::Result<(PathBuf, Vec<String>)> {
-    let sim_targets_path = msl_simulation_targets_path();
+    let sim_targets_path = msl_parity_targets_path();
     let sim_targets = load_target_model_names(&sim_targets_path).map_err(|error| {
         io::Error::other(format!(
-            "failed to load simulation targets '{}': {}",
+            "failed to load parity targets '{}': {}",
             sim_targets_path.display(),
             error
         ))

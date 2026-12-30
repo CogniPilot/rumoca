@@ -4,6 +4,7 @@ use rumoca_sim::sim_trace_compare::{
     MODEL_MINOR_MAX_DEVIATION_CHANNEL_SHARE, MODEL_MINOR_MIN_HIGH_PLUS_MINOR_CHANNEL_SHARE,
     ModelDeviationMetric, classify_trace_metric_channel_distribution,
 };
+use rumoca_test_msl::standalone::{self, Exclusion};
 use std::collections::{BTreeMap, HashSet};
 
 mod report_tables;
@@ -26,6 +27,8 @@ struct MslTargetModelList<'a> {
     model_names: &'a [String],
     #[serde(skip_serializing_if = "Vec::is_empty")]
     records: Vec<MslTargetModelRecord<'a>>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    standalone_exclusions: BTreeMap<String, Exclusion>,
 }
 
 #[derive(Serialize)]
@@ -928,6 +931,49 @@ pub(super) fn write_msl_package_trace_accuracy_report(summary: &MslSummary) -> i
     Ok(true)
 }
 
+fn write_target_lists(results_dir: &Path, summary: &MslSummary) -> io::Result<()> {
+    let lookup = compile_target_lookup(summary);
+    let standalone = standalone::select(
+        &summary.msl_version,
+        summary.sim_target_models.iter().map(String::as_str),
+        &summary.partial_model_names,
+    )?;
+    let write = |file, selection, names: &[String], lanes, exclusions| {
+        let list = MslTargetModelList {
+            git_commit: &summary.git_commit,
+            msl_version: &summary.msl_version,
+            selection_kind: selection,
+            model_count: names.len(),
+            model_names: names,
+            records: build_target_records(names, lanes, &lookup),
+            standalone_exclusions: exclusions,
+        };
+        write_target_model_list(results_dir, file, &list)
+    };
+    write(
+        "msl_compile_targets.json",
+        "all_models_except_nonsim",
+        &collect_compile_target_models(summary),
+        msl_stage_parallelism().max(1),
+        BTreeMap::new(),
+    )?;
+    let lanes = simulation_parallelism().max(1);
+    write(
+        MSL_PARITY_TARGETS_FILE_REL,
+        "parity_roster_including_diagnostics",
+        &summary.sim_target_models,
+        lanes,
+        standalone.exclusions,
+    )?;
+    write(
+        GENERATED_SIM_TARGETS_FILE_REL,
+        "standalone_examples",
+        &standalone.model_names,
+        lanes,
+        BTreeMap::new(),
+    )
+}
+
 /// Write MSL test results to a JSON file.
 pub(super) fn write_msl_results(summary: &MslSummary) -> io::Result<()> {
     let results_dir = msl_results_dir();
@@ -936,38 +982,7 @@ pub(super) fn write_msl_results(summary: &MslSummary) -> io::Result<()> {
     let json = serde_json::to_string_pretty(summary)?;
     let mut file = File::create(results_dir.join("msl_results.json"))?;
     file.write_all(json.as_bytes())?;
-    let compile_target_models = collect_compile_target_models(summary);
-    let compile_target_lookup = compile_target_lookup(summary);
-    let compile_target_lane_count = msl_stage_parallelism().max(1);
-    let compile_target_records = build_target_records(
-        &compile_target_models,
-        compile_target_lane_count,
-        &compile_target_lookup,
-    );
-    let compile_targets = MslTargetModelList {
-        git_commit: &summary.git_commit,
-        msl_version: &summary.msl_version,
-        selection_kind: "all_models_except_nonsim",
-        model_count: compile_target_models.len(),
-        model_names: &compile_target_models,
-        records: compile_target_records,
-    };
-    let sim_target_lane_count = simulation_parallelism().max(1);
-    let sim_target_records = build_target_records(
-        &summary.sim_target_models,
-        sim_target_lane_count,
-        &compile_target_lookup,
-    );
-    let sim_targets = MslTargetModelList {
-        git_commit: &summary.git_commit,
-        msl_version: &summary.msl_version,
-        selection_kind: "standalone_root_examples_without_unbound_inputs_or_unbound_fixed_parameters",
-        model_count: summary.sim_target_models.len(),
-        model_names: &summary.sim_target_models,
-        records: sim_target_records,
-    };
-    write_target_model_list(&results_dir, "msl_compile_targets.json", &compile_targets)?;
-    write_target_model_list(&results_dir, "msl_simulation_targets.json", &sim_targets)?;
+    write_target_lists(&results_dir, summary)?;
     let package_report = build_msl_package_pass_rate_report(summary);
     write_msl_package_pass_rate_report(&results_dir, &package_report, summary.sim_attempted == 0)?;
     let contract_report = build_mls_contract_coverage_report(summary);
@@ -1046,6 +1061,48 @@ pub(super) fn print_msl_balance_summary(summary: &MslSummary) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn standalone_list_and_records_are_filtered_together_without_narrowing_parity() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut summary = empty_summary(0, 0);
+        summary.msl_version = "v4.1.0".into();
+        let component = "Modelica.Media.Examples.TwoPhaseWater.BaseProperties";
+        let example = "Modelica.Media.Examples.TwoPhaseWater.TestTwoPhaseStates";
+        summary.partial_model_names.insert("Partial".into());
+        summary.sim_target_models = ["Partial", example, component, "Failed"]
+            .map(String::from)
+            .to_vec();
+        write_target_lists(dir.path(), &summary).unwrap();
+        let parity = dir.path().join(MSL_PARITY_TARGETS_FILE_REL);
+        let standalone = dir.path().join(GENERATED_SIM_TARGETS_FILE_REL);
+        assert_eq!(
+            load_target_model_names(&parity).unwrap(),
+            summary.sim_target_models
+        );
+        assert_eq!(
+            load_target_model_names(&standalone).unwrap(),
+            [example, "Failed"]
+        );
+        let load =
+            |path| serde_json::from_slice::<serde_json::Value>(&fs::read(path).unwrap()).unwrap();
+        let parity = load(parity);
+        assert_eq!(
+            parity["standalone_exclusions"][component]["example"],
+            example
+        );
+        assert_eq!(
+            parity["standalone_exclusions"]["Partial"]["reason"],
+            "partial"
+        );
+        let standalone = load(standalone);
+        assert_eq!(standalone["model_count"], 2);
+        let records = standalone["records"].as_array().unwrap();
+        assert_eq!(records.len(), 2);
+        assert_eq!(records[0]["model_name"], example);
+        assert_eq!(records[1]["model_name"], "Failed");
+        assert_eq!(records[1]["scheduled_index"], 1);
+    }
 
     fn summary_with_artifact_maps(reverse: bool) -> MslSummary {
         let mut summary = empty_summary(0, 0);

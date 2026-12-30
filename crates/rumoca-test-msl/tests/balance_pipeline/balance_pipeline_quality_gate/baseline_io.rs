@@ -16,8 +16,8 @@ pub(in super::super) fn msl_quality_current_path() -> PathBuf {
     msl_results_dir().join(MSL_QUALITY_CURRENT_FILE_REL)
 }
 
-pub(in super::super) fn msl_simulation_targets_path() -> PathBuf {
-    msl_results_dir().join(MSL_SIM_TARGETS_FILE_REL)
+pub(in super::super) fn msl_parity_targets_path() -> PathBuf {
+    msl_results_dir().join(MSL_PARITY_TARGETS_FILE_REL)
 }
 
 pub(in super::super) fn omc_parity_cache_dir() -> PathBuf {

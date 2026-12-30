@@ -468,7 +468,7 @@ struct MslSummary {
     /// Total per-model wall/system time including process overhead.
     #[serde(default)]
     total_sim_wall_seconds: f64,
-    /// Standalone root MSL example models selected as simulation targets.
+    /// Fixed parity roster, including diagnostic targets that need an enclosing model.
     #[serde(default)]
     sim_target_models: Vec<String>,
     /// Models whose Solve lowering emitted a tensor-preservation report.

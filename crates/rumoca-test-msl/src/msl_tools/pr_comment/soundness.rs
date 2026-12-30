@@ -26,17 +26,18 @@ pub(super) fn render_outcomes_section(results_dir: &Path, quality: &Value) -> Re
     let target = json_u64(quality, "sim_target_models").unwrap_or(0);
     let compiled = json_u64(quality, "compiled_models").unwrap_or(0);
     let path = band_table::band_table_path(results_dir);
-    let outcomes = if path.is_file() {
-        Some(band_table::load_band_table(&path)?.simulation_outcomes())
-    } else {
-        None
-    };
-    Ok(render_outcomes(
+    if !path.is_file() {
+        return Ok(render_outcomes(simulated, target, compiled, None));
+    }
+    let table = band_table::load_band_table(&path)?;
+    let mut text = render_outcomes(
         simulated,
         target,
         compiled,
-        outcomes.as_ref(),
-    ))
+        Some(&table.simulation_outcomes()),
+    );
+    text.push_str(&super::standalone_summary::render(&table, quality)?);
+    Ok(text)
 }
 
 fn render_outcomes(
@@ -47,8 +48,8 @@ fn render_outcomes(
 ) -> String {
     let mut text = String::from(
         "#### Simulation Outcomes\n\n\
-         _Target: every compiled model simulates, and every simulation is verified or carries a \
-         typed trace exception._\n\n\
+         _The fixed roster includes diagnostic targets. Each completed simulation should \
+         have a verified trace or a typed trace exception._\n\n\
          | Outcome | Models |\n|---|---:|\n",
     );
     text.push_str(&format!(
@@ -56,7 +57,7 @@ fn render_outcomes(
     ));
     let Some(outcomes) = outcomes else {
         text.push_str(&format!(
-            "| Compiled, not simulated: failed or timed out after compiling | {} |\n\n\
+            "| Compiled without a completed run, including diagnostic targets | {} |\n\n\
              _No band table was produced in this run, so completions are not split into \
              verified, excepted, and unclassified._\n",
             compiled.saturating_sub(simulated)
@@ -68,7 +69,7 @@ fn render_outcomes(
         "| Verified: strict-high trace parity with OMC | {} |\n\
          | Excepted: typed trace exception ({}) | {excepted} |\n\
          | Unclassified: soundness roster below, target 0 | {} |\n\
-         | Compiled, not simulated: failed or timed out after compiling | {} |\n\n",
+         | Compiled without a completed run, including diagnostic targets | {} |\n\n",
         outcomes.verified,
         excepted_kinds(outcomes),
         outcomes.unclassified,
@@ -259,7 +260,9 @@ mod tests {
         ));
         assert!(text.contains("| Unclassified: soundness roster below, target 0 | 1 |"));
         assert!(
-            text.contains("| Compiled, not simulated: failed or timed out after compiling | 80 |")
+            text.contains(
+                "| Compiled without a completed run, including diagnostic targets | 80 |"
+            )
         );
         assert!(text.contains("(299 + 59 + 1 = 359)"));
 

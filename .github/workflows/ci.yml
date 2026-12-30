@@ -2582,6 +2582,8 @@ jobs:
           name: msl-compatibility-report
           path: |
             target/msl/results/msl_results.json
+            target/msl/results/msl_parity_targets.json
+            target/msl/results/msl_simulation_targets.json
             target/msl/results/omc_simulation_reference.json
             target/msl/results/sim_trace_comparison.json
             target/msl/results/msl_quality_current.json
