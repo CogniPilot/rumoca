@@ -57,8 +57,8 @@ pub(super) struct Run {
     updates: u32,
     #[arg(long, default_value_t = 0)]
     seed: u32,
-    /// Match the native carry reset distribution over all admissible frames.
-    #[arg(long, conflicts_with_all = ["capture_controls", "replay_with", "score_native"])]
+    /// Train with uniform valid-frame resets or verify this recipe when scoring an EMA.
+    #[arg(long, conflicts_with_all = ["capture_controls", "replay_with"])]
     uniform_frame_resets: bool,
     /// Replay the final actor from a completed run. Supply the Rumoca CLI executable.
     #[arg(long, value_name = "RUMOCA")]
@@ -438,17 +438,22 @@ mod tests {
         };
         let legacy = parse(&[]).unwrap().run;
         let matched = parse(&["--uniform-frame-resets"]).unwrap().run;
-        assert!(parse(&["--uniform-frame-resets", "--score-native", "ema"]).is_err());
+        let scoring = parse(&["--uniform-frame-resets", "--score-native", "ema"])
+            .unwrap()
+            .run;
         let mut cfg = serde_json::json!({
             "sampler.reset": "std", "sampler.uniform_over": "bins", "sampler.draw": "frames",
             "sampler.start": "uniform", "sampler.probe_share": 0.0, "sampler.exams.frac": []
         });
         legacy.validate_resets(&cfg).unwrap();
+        assert!(scoring.validate_resets(&cfg).is_err());
         assert!(matched.validate_resets(&cfg).is_err());
         cfg["sampler.reset"] = "uniform".into();
+        assert!(scoring.validate_resets(&cfg).is_err());
         assert!(matched.validate_resets(&cfg).is_err());
         cfg["sampler.uniform_over"] = "frames".into();
         matched.validate_resets(&cfg).unwrap();
+        scoring.validate_resets(&cfg).unwrap();
         assert!(legacy.validate_resets(&cfg).is_err());
         cfg["sampler.probe_share"] = 0.1.into();
         assert!(matched.validate_resets(&cfg).is_err());

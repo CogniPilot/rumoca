@@ -239,7 +239,7 @@ pub(super) fn evaluator_files(
                 updates: SMOKE,
             };
             ctx.exec(
-                &mut env.train(ctx, &run, probe)?,
+                &mut env.carry_run(ctx, &run, probe)?,
                 "nabla-evaluator-setup.log",
             )?;
             env.provenance(ctx, &run, probe)?;
