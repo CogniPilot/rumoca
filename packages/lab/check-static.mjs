@@ -463,7 +463,10 @@ try {
     const page = await context.newPage();
     await page.goto(origin + prefix + 'library/#worlds');
     await page.locator('#cards button', {has: page.locator('strong', {hasText: /^City$/})}).click();
-    const [download] = await Promise.all([page.waitForEvent('download'), page.locator('#details a', {hasText: /^City\.glb$/}).click()]);
+    const model = page.locator('a', {hasText: /^City\.glb$/});
+    const resources = page.locator('#details details', {has: model});
+    await resources.locator('summary').click();
+    const [download] = await Promise.all([page.waitForEvent('download'), resources.locator(model).click()]);
     assert.equal(download.suggestedFilename(), 'City.glb', 'the library page saves a model under its own name');
     assert.equal((await readFile(await download.path())).subarray(0, 4).toString('latin1'), 'glTF', 'the library page saves a model unpacked');
     await context.close();
