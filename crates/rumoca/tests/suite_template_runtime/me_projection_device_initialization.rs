@@ -15,7 +15,7 @@ use std::process::Command;
 
 use rumoca_solver::runtime::solve_runtime::SolveRuntime;
 
-use crate::me_projection_device::device_unit;
+use crate::me_projection_device::{DEVICE_AS_HOST_CXX, device_unit};
 
 /// The start guesses each comparison initializes from: the model's own, then
 /// every solver coordinate scaled.
@@ -320,7 +320,7 @@ fn device_lanes(
             "-Werror",
             "-Wno-unused-function",
         ])
-        .args(["-D__device__=", "-D__host__="])
+        .args(DEVICE_AS_HOST_CXX)
         .arg(&harness)
         .arg("-lm")
         .arg("-o")

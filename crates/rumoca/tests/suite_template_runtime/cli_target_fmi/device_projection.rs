@@ -14,7 +14,9 @@
 //! settles no parameter binding.
 
 use super::*;
-use crate::me_projection_device::{POINTS, device_unit, lane_harness, models, solve_device_unit};
+use crate::me_projection_device::{
+    DEVICE_AS_HOST_CXX, POINTS, device_unit, lane_harness, models, solve_device_unit,
+};
 
 const FMI_DRIVER: &str = r#"
 #include <stdio.h>
@@ -139,7 +141,7 @@ fn device_points(work: &Path, unit: &str, start: &str, states: usize) -> String 
             "-Wextra",
             "-Werror",
         ])
-        .args(["-D__device__=", "-D__host__="])
+        .args(DEVICE_AS_HOST_CXX)
         .arg(&harness)
         .arg("-lm")
         .arg("-o")
@@ -506,7 +508,7 @@ int main(void) {
                 "-Werror",
                 "-ffp-contract=off",
             ])
-            .args(["-D__device__=", "-D__host__="])
+            .args(DEVICE_AS_HOST_CXX)
             .arg(&source)
             .arg("-o")
             .arg(&binary),
@@ -535,7 +537,7 @@ fn a_device_unit_defines_no_external_symbol() {
         checked_output(
             Command::new("c++")
                 .args(["-std=c++17", "-Wall", "-Wextra", "-Werror", "-c"])
-                .args(["-D__device__=", "-D__host__="])
+                .args(DEVICE_AS_HOST_CXX)
                 .arg(&source)
                 .arg("-o")
                 .arg(&object),
@@ -659,7 +661,7 @@ int main() {
     checked_output(
         Command::new("c++")
             .args(["-std=c++17", "-O2", "-Wall", "-Wextra", "-Werror"])
-            .args(["-D__device__=", "-D__host__="])
+            .args(DEVICE_AS_HOST_CXX)
             .arg(&harness)
             .arg("-lm")
             .arg("-o")

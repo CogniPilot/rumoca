@@ -768,7 +768,7 @@ fn device_reports(compiled: &rumoca::CompilationResult, fmi: &str, work: &Path) 
             "-Wextra",
             "-Werror",
         ])
-        .args(["-D__device__=", "-D__host__="])
+        .args(crate::me_projection_device::DEVICE_AS_HOST_CXX)
         .arg(&harness)
         .arg("-lm")
         .arg("-o")
