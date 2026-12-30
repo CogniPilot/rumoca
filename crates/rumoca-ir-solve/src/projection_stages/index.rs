@@ -123,6 +123,18 @@ impl StageIndex {
         let offset = index - first;
         (offset < count).then_some((stage, offset))
     }
+
+    /// The logical block ordinals of each declaration run, in stage order.
+    pub(super) fn declaration_runs<'a>(
+        &'a self,
+        stages: &'a [ProjectionStage],
+    ) -> impl Iterator<Item = Range<usize>> + 'a {
+        self.blocks.iter().filter_map(|&(first, stage)| {
+            let stage = stages.get(stage)?;
+            matches!(stage, ProjectionStage::SingletonDeclarationRun { .. })
+                .then(|| first..first.saturating_add(stage_block_count(stage)))
+        })
+    }
 }
 
 fn merge_adjacent_targets(claimed: impl Iterator<Item = RowSegment>) -> Box<[RowSegment]> {
@@ -362,6 +374,11 @@ mod tests {
         let blocks = ProjectionBlocks::from_stages(vec![stage.clone()]).unwrap();
         let targets = ImplicitRowTargets::from_projection(&blocks);
         assert!(targets.affine_target(2..5).is_some());
+        assert_eq!(
+            blocks.declaration_runs().count(),
+            0,
+            "an affine run is no declaration run"
+        );
         for (ordinal, (row, index)) in [(2, 8), (3, 6), (4, 4)].into_iter().enumerate() {
             let receipt = &blocks.scalar_blocks()[ordinal];
             assert_eq!(receipt.rows, [row]);
@@ -414,5 +431,20 @@ mod tests {
             assert_eq!(blocks.scalar_block_at(ordinal).as_deref(), Some(expected));
         }
         assert!(blocks.scalar_block_at(reference.len()).is_none());
+        assert_eq!(
+            blocks.declaration_runs().collect::<Vec<_>>(),
+            [1..6, 7..15, 16..19],
+            "each run that owns a block, by its logical blocks"
+        );
+        for run in blocks.declaration_runs() {
+            assert!(
+                run.clone()
+                    .all(|ordinal| reference[ordinal].rows.len() == 1)
+            );
+            assert!(
+                run.clone()
+                    .all(|ordinal| blocks.explicit_block_at(ordinal).is_none())
+            );
+        }
     }
 }

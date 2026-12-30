@@ -256,6 +256,12 @@ impl ProjectionBlocks {
         }
     }
 
+    /// The logical blocks of each declaration run, in stage order: the
+    /// singleton blocks one source program issues together.
+    pub(crate) fn declaration_runs(&self) -> impl Iterator<Item = std::ops::Range<usize>> + '_ {
+        self.data.index.declaration_runs(self.stages())
+    }
+
     pub fn map_explicit_blocks<E>(
         &self,
         mut transform: impl FnMut(&mut AlgebraicProjectionBlock) -> Result<(), E>,

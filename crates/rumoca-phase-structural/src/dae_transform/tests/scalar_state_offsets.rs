@@ -274,3 +274,251 @@ fn offset_rows<'dae>(
         .map(|(lhs, rhs)| e.at(at).binary(dae::BinaryOperator::Subtract, lhs, rhs))
         .collect()
 }
+
+/// The residue a demotion by `candidate` really rebuilds.
+pub(super) fn rebuilt_residue(
+    source: &ReductionSource<'_>,
+    candidate: DirectStateConstraint,
+) -> usize {
+    let (rebuilt, _) = rebuild_with_state_demotion_and_manifold(source, candidate, &[]).unwrap();
+    match structural_analysis(&rebuilt) {
+        Ok(_) => 0,
+        Err(error) => unmatched_residue(&error).expect("an ordinary singularity"),
+    }
+}
+
+/// A definition up to a constant offset is rebuilt as an exact one is, so the
+/// structural residue bound answers for it and never exceeds the residue of
+/// the system its demotion rebuilds.
+#[test]
+fn a_derivative_only_definition_has_a_sound_residue_bound() {
+    for opposite in [false, true] {
+        for shape in [vec![], vec![1], vec![3], vec![3, 3]] {
+            let model = offset_model(&shape, Form::Indirect, opposite);
+            let (_, reusable) = structural_analysis_capturing(&model, None, None);
+            let reusable = reusable.expect("the fixture builds its incidence");
+            let source = ReductionSource::new(&model);
+            let candidates = source.inspect(direct_state_constraints);
+            let candidate = *candidates
+                .admissible
+                .iter()
+                .find(|candidate| matches!(candidate.rhs, StateDefinition::DerivativeExpression(_)))
+                .expect("the offset relation defines q up to a constant");
+            let screen = demotion_screen::DemotionScreen::new(&reusable, &source.demotion_rows);
+            let bound = source
+                .inspect(|view, facts| screen.residue_bound(view, facts, &candidate))
+                .expect("a derivative-only definition is bounded");
+            let actual = rebuilt_residue(&source, candidate);
+            assert!(
+                bound <= actual,
+                "bound {bound} exceeds rebuilt residue {actual} for shape {shape:?}"
+            );
+        }
+    }
+}
+
+/// `length = q + offset` ties `length` to state `q` up to a constant, so
+/// `length = sqrt(s*s + 1)` defines `q` up to that constant. Demoting `q`
+/// turns `der(q) = wq` into an equation between states, a row without an
+/// unknown, where the second `length` row was unmatched before: the residue
+/// holds at 4. The block pinned by `a = p` is independent of it, and demoting
+/// `a` lowers the residue to 2. `q` is declared first, so its candidate
+/// stands before the one that reduces.
+fn coupled_offset_beside_a_pinned_block(opposite: bool) -> dae::Dae {
+    let text = "parameter Real p, offset=0.25; Real q, wq, s, ws, a, length, tau, va; equation \
+        der(q)=wq; der(wq)=tau; length=q+offset; length=sqrt(s*s+1); der(s)=ws; \
+        der(ws)=-tau; a=p; der(a)=va;";
+    let mut sources = SourceMap::new();
+    let source = sources.add("coupled_offset.mo", text);
+    let at = source_provenance(source, text, text);
+    dae::Dae::construct(sources, |model| {
+        let real = model.types(|t| t.derived(dae::ValueType::scalar(dae::ScalarType::Real), at))?;
+        let quarter = model.expressions(|e| e.at(at).literal(dae::DaeLiteral::Real(0.25)))?;
+        let variables = model.variables(|v| {
+            let mut state = |name: &str| v.state(VarName::new(name), real, at, Default::default());
+            let states = [
+                state("q")?,
+                state("wq")?,
+                state("s")?,
+                state("ws")?,
+                state("a")?,
+            ];
+            let mut algebraic =
+                |name: &str| v.algebraic(VarName::new(name), real, at, Default::default());
+            let algebraics = [algebraic("length")?, algebraic("tau")?, algebraic("va")?];
+            let p = v.parameter(VarName::new("p"), real, at, Default::default())?;
+            let bound = dae::VariableAttributes {
+                binding: Some(quarter),
+                ..Default::default()
+            };
+            let offset = v.parameter(VarName::new("offset"), real, at, bound)?;
+            Ok((states, algebraics, [p, offset]))
+        })?;
+        let rows = model.expressions(|e| coupled_offset_rows(e, variables, opposite, at))?;
+        model.continuous(|c| {
+            for row in rows {
+                c.value_equation(at, row)?;
+            }
+            Ok(())
+        })
+    })
+    .unwrap()
+}
+
+type CoupledVariables<'dae> = (
+    [dae::StateId<'dae>; 5],
+    [dae::AlgebraicId<'dae>; 3],
+    [dae::ParameterId<'dae>; 2],
+);
+
+fn coupled_offset_rows<'dae>(
+    e: &mut dae::Expressions<'_, 'dae>,
+    (states, algebraics, parameters): CoupledVariables<'dae>,
+    opposite: bool,
+    at: dae::DaeProvenance,
+) -> Result<Vec<dae::ExprId<'dae>>, dae::DaeConstructionError> {
+    let [q, wq, s, ws, a] = states;
+    let [length, tau, va] = algebraics;
+    let [p, offset] = parameters;
+    let mut read = |input| e.at(at).coordinate(input);
+    let dq = read(dae::CoordinateInput::Derivative(q))?;
+    let dwq = read(dae::CoordinateInput::Derivative(wq))?;
+    let ds = read(dae::CoordinateInput::Derivative(s))?;
+    let dws = read(dae::CoordinateInput::Derivative(ws))?;
+    let da = read(dae::CoordinateInput::Derivative(a))?;
+    let q = read(dae::CoordinateInput::State(q))?;
+    let wq = read(dae::CoordinateInput::State(wq))?;
+    let s = read(dae::CoordinateInput::State(s))?;
+    let ws = read(dae::CoordinateInput::State(ws))?;
+    let a = read(dae::CoordinateInput::State(a))?;
+    let length = read(dae::CoordinateInput::Algebraic(length))?;
+    let tau = read(dae::CoordinateInput::Algebraic(tau))?;
+    let va = read(dae::CoordinateInput::Algebraic(va))?;
+    let p = read(dae::CoordinateInput::Parameter(p))?;
+    let offset = read(dae::CoordinateInput::Parameter(offset))?;
+    let signed_q = if opposite {
+        e.at(at).unary(dae::UnaryOperator::Negate, q)?
+    } else {
+        q
+    };
+    let shifted = e
+        .at(at)
+        .binary(dae::BinaryOperator::Add, signed_q, offset)?;
+    let one = e.at(at).literal(dae::DaeLiteral::Real(1.0))?;
+    let square = e.at(at).binary(dae::BinaryOperator::Multiply, s, s)?;
+    let sum = e.at(at).binary(dae::BinaryOperator::Add, square, one)?;
+    let norm = e.at(at).builtin(dae::PureBuiltin::Sqrt, [sum])?;
+    let reaction = e.at(at).unary(dae::UnaryOperator::Negate, tau)?;
+    [
+        (dq, wq),
+        (dwq, tau),
+        (length, shifted),
+        (length, norm),
+        (ds, ws),
+        (dws, reaction),
+        (a, p),
+        (da, va),
+    ]
+    .into_iter()
+    .map(|(lhs, rhs)| e.at(at).binary(dae::BinaryOperator::Subtract, lhs, rhs))
+    .collect()
+}
+
+/// The derivative-only candidate of the coupled fixture and the candidates
+/// of the round, in pass order.
+fn coupled_offset_candidates(
+    source: &ReductionSource<'_>,
+) -> (DirectStateConstraint, Vec<DirectStateConstraint>) {
+    let candidates = source.inspect(direct_state_constraints);
+    assert!(candidates.conditional.is_empty());
+    let offset = candidates.admissible[0];
+    assert_eq!(offset.state, 0, "q's candidate stands first");
+    assert!(matches!(
+        offset.rhs,
+        StateDefinition::DerivativeExpression(_)
+    ));
+    assert!(
+        candidates.admissible[1..]
+            .iter()
+            .all(|candidate| candidate.state == 4),
+        "the other candidates demote the pinned state"
+    );
+    (offset, candidates.admissible)
+}
+
+/// The bound of a derivative-only definition that cannot reduce is the residue
+/// its demotion really rebuilds.
+#[test]
+fn a_derivative_only_definition_that_holds_the_residue_is_bounded_by_it() {
+    for opposite in [false, true] {
+        let model = coupled_offset_beside_a_pinned_block(opposite);
+        let (analysis, reusable) = structural_analysis_capturing(&model, None, None);
+        let residue = unmatched_residue(&analysis.err().expect("the fixture is singular"));
+        assert_eq!(residue, Some(4));
+        let reusable = reusable.expect("the fixture builds its incidence");
+        let source = ReductionSource::new(&model);
+        let (offset, _) = coupled_offset_candidates(&source);
+        let screen = demotion_screen::DemotionScreen::new(&reusable, &source.demotion_rows);
+        let bound = source.inspect(|view, facts| screen.residue_bound(view, facts, &offset));
+        assert_eq!(
+            bound,
+            Some(4),
+            "the bound answers for the offset definition"
+        );
+        assert_eq!(rebuilt_residue(&source, offset), 4, "its demotion holds");
+    }
+}
+
+/// A pass does not rebuild a derivative-only definition its residue bound
+/// excludes, and takes the candidate it takes when every candidate is
+/// rebuilt.
+#[test]
+fn a_pass_defers_a_derivative_only_definition_that_cannot_reduce() {
+    for opposite in [false, true] {
+        let model = coupled_offset_beside_a_pinned_block(opposite);
+        let (_, reusable) = structural_analysis_capturing(&model, None, None);
+        let reusable = reusable.expect("the fixture builds its incidence");
+        let source = ReductionSource::new(&model);
+        let (_, candidates) = coupled_offset_candidates(&source);
+        let pass = |reuse, observer: &mut ReductionRecorder| {
+            let policy = DemotionPassPolicy {
+                group: CandidateGroup::DirectAdmissible,
+                allow_held: true,
+                reuse,
+            };
+            let round =
+                demotion_pass_with_observer(&source, 4, &[], &candidates, &[], policy, observer)
+                    .unwrap();
+            let Some(DemotionStep::Reduced { dae, residue, .. }) = round.step else {
+                panic!("demoting the pinned state reduces the residue");
+            };
+            assert_eq!(residue, 2);
+            serde_json::to_vec(&dae).unwrap()
+        };
+        let mut screened = ReductionRecorder::default();
+        let taken = pass(Some(&reusable), &mut screened);
+        // Without a prior incidence the pass has no screen and rebuilds all.
+        let every = pass(None, &mut ReductionRecorder::default());
+        assert_eq!(taken, every, "the screen leaves the choice unchanged");
+        let offset_outcomes: Vec<_> = screened
+            .finish(false)
+            .records
+            .into_iter()
+            .filter_map(|record| match record {
+                ReductionRecord::Attempt {
+                    identity: ReductionIdentity::DerivativeDefinition { .. },
+                    outcome,
+                    ..
+                } => Some(outcome),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            matches!(
+                offset_outcomes.as_slice(),
+                [ReductionOutcome::CannotReduce { bound: 4 }]
+            ),
+            "the offset definition is excluded, not rebuilt: {offset_outcomes:?}"
+        );
+    }
+}

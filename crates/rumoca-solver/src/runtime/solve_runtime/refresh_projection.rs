@@ -430,6 +430,20 @@ impl ImplicitProjectionModel for RefreshProjectionModel<'_> {
         self.issued_seed_inputs(block_index)
     }
 
+    fn projection_run(&self, block_index: usize) -> Option<usize> {
+        self.issued_run(block_index)
+    }
+
+    fn eval_run_jacobian_v(
+        &self,
+        blocks: std::ops::Range<usize>,
+        point: (&[f64], &[f64], f64),
+        seed: &[f64],
+        out: &mut [f64],
+    ) -> Result<(), RuntimeSolveError> {
+        self.eval_issued_run_jacobian_v(blocks, point, seed, out)
+    }
+
     fn eval_implicit_jacobian_v_outputs(
         &self,
         selection: &solve::ProjectionJacobianOutputs,

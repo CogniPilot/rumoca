@@ -638,6 +638,7 @@ impl SolveRuntime {
             seed_projection_cache: RefCell::new(SeedProjectionCache::default()),
             projection_rollback: RefCell::default(),
             algebraic_seed_inputs: std::cell::OnceCell::new(),
+            algebraic_run_tangents: std::cell::OnceCell::new(),
             algebraic_refresh,
             settled_read_cones,
             settled_execution_read_cones,

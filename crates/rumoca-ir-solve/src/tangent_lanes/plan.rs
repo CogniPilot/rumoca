@@ -1,14 +1,16 @@
 //! Certificates that evaluate a projection block's Jacobian from tangent
 //! lanes: the reduced tear Jacobian of a torn block and the colored Jacobian
-//! of a block solved whole.
+//! of a block solved whole. Beside them, the rows of a projection plan that
+//! one evaluation of a directional program answers.
 
 use super::{TangentLaneError, TangentLaneProgram};
 use crate::linear_op::{program_effects::success_can_be_reused, seed_invariance::SeedReads};
 use crate::{
-    BlockTearing, LinearOp, MAX_TENSOR_LANES, ProjectionJacobianApplication, ScalarProgramBlock,
-    StructuralPattern,
+    AlgebraicProjectionBlock, AlgebraicProjectionPlan, BlockTearing, LinearOp, MAX_TENSOR_LANES,
+    ProgramOutputCatalog, ProjectionJacobianApplication, ScalarProgramBlock, StructuralPattern,
 };
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
 use std::sync::Arc;
 
 /// Where one row's tangents come from: output `output` of lane program
@@ -89,33 +91,74 @@ fn output_positions(block: &ScalarProgramBlock) -> BTreeMap<usize, (usize, usize
     positions
 }
 
-/// Group consecutive causal steps of one program whose outputs depend on no
-/// other group member's target. One evaluation then answers the group: the
-/// coefficient lane seeds every member's target and each member's output
-/// reads only its own, and no member's tangent reaches another member's
-/// output, so each member's lanes equal its own evaluation's bit for bit.
-fn group_steps(steps: &mut [TornTangentStep], dependencies: &[Option<BTreeSet<usize>>]) {
-    let mut start = 0;
-    while start < steps.len() {
-        let mut end = start + 1;
-        while end < steps.len()
-            && steps[end].source.program == steps[start].source.program
-            && (start..end).all(|member| {
-                let independent = |reader: usize, target: usize| {
-                    dependencies[reader]
-                        .as_ref()
-                        .is_some_and(|reads| !reads.contains(&target))
-                };
-                independent(end, steps[member].target) && independent(member, steps[end].target)
-            })
-        {
-            end += 1;
+/// A row of a sweep: an output of `program` that the sweep assigns to
+/// `target`, with the seeds the output depends on, `None` where they are not
+/// known.
+#[derive(Clone, Copy)]
+pub(super) struct SweepRow<'a> {
+    pub(super) program: usize,
+    pub(super) target: usize,
+    pub(super) reads: Option<&'a BTreeSet<usize>>,
+}
+
+/// The groups of consecutive rows that one evaluation answers, as the number
+/// of rows of each group in order.
+///
+/// A row joins the rows before it when its program is theirs, its output
+/// depends on none of their targets, and none of their outputs depends on
+/// its target. Each row of a group then reads from one evaluation exactly
+/// what its own evaluation reads at its turn: the sweep writes, between the
+/// first row and it, only targets that it does not read. A row whose
+/// dependencies are not known is a group of its own.
+pub(super) fn sweep_groups<'a>(rows: impl IntoIterator<Item = SweepRow<'a>>) -> Vec<usize> {
+    let mut groups = Vec::new();
+    // The program of the last group while every row of it has known
+    // dependencies, with the targets and the dependencies of its rows.
+    let mut open = None;
+    let mut targets = BTreeSet::new();
+    let mut reads = BTreeSet::new();
+    for row in rows {
+        let joins = open == Some(row.program)
+            && row.reads.is_some_and(|own| {
+                !reads.contains(&row.target) && own.iter().all(|read| !targets.contains(read))
+            });
+        match groups.last_mut() {
+            Some(group) if joins => *group += 1,
+            _ => {
+                groups.push(1);
+                targets.clear();
+                reads.clear();
+            }
         }
-        steps[start].group = end - start;
-        for step in &mut steps[start + 1..end] {
+        open = row.reads.map(|_| row.program);
+        targets.insert(row.target);
+        reads.extend(row.reads.into_iter().flatten().copied());
+    }
+    groups
+}
+
+/// Group consecutive causal steps of one program whose outputs depend on no
+/// other group member's target ([`sweep_groups`]). One evaluation then
+/// answers the group: the coefficient lane seeds every member's target and
+/// each member's output reads only its own, and no member's tangent reaches
+/// another member's output, so each member's lanes equal its own
+/// evaluation's bit for bit.
+fn group_steps(steps: &mut [TornTangentStep], dependencies: &[Option<BTreeSet<usize>>]) {
+    let rows = steps
+        .iter()
+        .zip(dependencies)
+        .map(|(step, reads)| SweepRow {
+            program: step.source.program,
+            target: step.target,
+            reads: reads.as_ref(),
+        });
+    let mut start = 0;
+    for group in sweep_groups(rows) {
+        steps[start].group = group;
+        for step in &mut steps[start + 1..start + group] {
             step.group = 0;
         }
-        start = end;
+        start += group;
     }
 }
 
@@ -184,6 +227,37 @@ fn collect_seed_reads(program: &[LinearOp], reads: &mut Vec<usize>) {
     }
 }
 
+/// The exact per-output seed dependencies of the programs of a JVP block,
+/// derived once for each program that is asked for.
+struct OutputDependencies<'a> {
+    jvp: &'a ScalarProgramBlock,
+    /// `None` for a program whose dependencies are not derivable.
+    derived: BTreeMap<usize, Option<Vec<BTreeSet<usize>>>>,
+}
+
+impl<'a> OutputDependencies<'a> {
+    fn new(jvp: &'a ScalarProgramBlock) -> Self {
+        Self {
+            jvp,
+            derived: BTreeMap::new(),
+        }
+    }
+
+    /// The seeds output `output` of JVP program `program` depends on; `None`
+    /// when not derivable.
+    fn of(&mut self, program: usize, output: usize) -> Option<BTreeSet<usize>> {
+        let jvp = self.jvp;
+        self.derived
+            .entry(program)
+            .or_insert_with(|| {
+                let ops = jvp.program(program)?;
+                StructuralPattern::derive_output_seed_index_dependencies(ops, None).ok()
+            })
+            .as_ref()
+            .and_then(|outputs| outputs.get(output).cloned())
+    }
+}
+
 /// Lane programs built on demand, one per distinct source program; with
 /// `directional`, the sources name the JVP programs themselves.
 struct LanePrograms<'a> {
@@ -193,29 +267,10 @@ struct LanePrograms<'a> {
     positions: BTreeMap<usize, (usize, usize)>,
     built: BTreeMap<usize, usize>,
     programs: Vec<TangentLaneProgram>,
-    /// Per-output seed dependencies of each JVP program read so far; `None`
-    /// when the program's dependencies are not derivable.
-    dependencies: BTreeMap<usize, Option<Vec<BTreeSet<usize>>>>,
+    dependencies: OutputDependencies<'a>,
 }
 
 impl LanePrograms<'_> {
-    /// The seeds output `output` of JVP program `program` depends on; `None`
-    /// when not derivable.
-    fn output_dependencies(&mut self, program: usize, output: usize) -> Option<BTreeSet<usize>> {
-        let jvp = self.jvp;
-        self.dependencies
-            .entry(program)
-            .or_insert_with(|| {
-                StructuralPattern::derive_output_seed_index_dependencies(
-                    &jvp.programs()[program],
-                    None,
-                )
-                .ok()
-            })
-            .as_ref()
-            .and_then(|outputs| outputs.get(output).cloned())
-    }
-
     /// The tangent source of implicit row `row` and the seeds its program
     /// reads; a row without a JVP program, or whose program does not widen,
     /// declines the plan.
@@ -298,7 +353,7 @@ impl TornTangentPlan {
             positions: output_positions(jvp),
             built: BTreeMap::new(),
             programs: Vec::new(),
-            dependencies: BTreeMap::new(),
+            dependencies: OutputDependencies::new(jvp),
         };
         let mut reached_by: BTreeMap<usize, Vec<usize>> = tearing
             .tear_y_indices
@@ -328,7 +383,7 @@ impl TornTangentPlan {
                 .positions
                 .get(&step.row)
                 .ok_or(TangentLaneError::NoTangent { row: step.row })?;
-            dependencies.push(builder.output_dependencies(program, output));
+            dependencies.push(builder.dependencies.of(program, output));
             steps.push(TornTangentStep {
                 row: step.row,
                 target: step.y_index,
@@ -392,6 +447,152 @@ impl TornTangentPlan {
     #[must_use]
     pub fn residuals(&self) -> &[TornTangentResidual] {
         &self.residuals
+    }
+}
+
+/// Consecutive blocks of a declaration run whose directional rows one
+/// evaluation of a JVP program answers.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RunTangentGroup {
+    blocks: Range<usize>,
+    program: usize,
+    outputs: Box<[usize]>,
+}
+
+impl RunTangentGroup {
+    /// The JVP program whose one evaluation answers the group.
+    #[must_use]
+    pub const fn program(&self) -> usize {
+        self.program
+    }
+
+    /// The output of [`Self::program`] that is the tangent of the row of
+    /// issued block `block`; `None` for a block outside the group.
+    #[must_use]
+    pub fn output(&self, block: usize) -> Option<usize> {
+        let member = block.checked_sub(self.blocks.start)?;
+        self.outputs.get(member).copied()
+    }
+}
+
+/// The directional rows of a projection plan's declaration runs from one
+/// evaluation for each group of their blocks.
+///
+/// A declaration run issues one singleton block for each element of a
+/// declaration, and a pass of a direction over the plan visits them in order:
+/// it evaluates a block's row along the direction and then writes the
+/// block's unknown into it. Consecutive blocks of a run form a group by the
+/// rule of a torn block's causal steps ([`sweep_groups`]), a block's
+/// row being the step's row and its unknown the step's target. One
+/// evaluation of the group's program, when the pass reaches the group's
+/// first block, then gives each block the bits its own evaluation gives at
+/// its turn. A pass over some of the plan's blocks keeps the groups: what
+/// holds for each pair of a group holds for the blocks the pass keeps.
+///
+/// A block joins a group only with one row and one unknown, and with a row
+/// that exactly one output of the JVP rows answers, of a program whose
+/// success stands for a repetition at the same inputs: a program that draws
+/// at random or may warn again does so once for each of its evaluations.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RunTangentPlan {
+    groups: Vec<RunTangentGroup>,
+    /// The group of each issued block, aligned with the plan's blocks.
+    group_of: Box<[Option<usize>]>,
+}
+
+/// A declaration run's block as a row of [`sweep_groups`].
+struct RunRow {
+    source: TangentRowSource,
+    target: usize,
+    /// The seeds the row's output depends on.
+    reads: BTreeSet<usize>,
+}
+
+impl RunRow {
+    /// The row of `block`; `None` for a block of several rows or unknowns,
+    /// for a row that no single reusable output of the JVP rows answers,
+    /// and for an output whose dependencies are not derivable.
+    fn of(
+        block: &AlgebraicProjectionBlock,
+        outputs: &ProgramOutputCatalog,
+        dependencies: &mut OutputDependencies<'_>,
+    ) -> Option<Self> {
+        let ([row], [target]) = (block.rows.as_slice(), block.y_indices.as_slice()) else {
+            return None;
+        };
+        let (program, output, _) = outputs.output(*row)?;
+        Some(Self {
+            source: TangentRowSource { program, output },
+            target: *target,
+            reads: dependencies.of(program, output)?,
+        })
+    }
+}
+
+impl RunTangentPlan {
+    /// Build the plan of `plan`'s declaration runs over the JVP rows `jvp`,
+    /// whose output `i` is the tangent of implicit row `i`.
+    #[must_use]
+    pub fn derive(plan: &AlgebraicProjectionPlan, jvp: &ScalarProgramBlock) -> Self {
+        let issued = plan.blocks.scalar_blocks();
+        let outputs = ProgramOutputCatalog::with_effect_check(jvp, success_can_be_reused);
+        let mut dependencies = OutputDependencies::new(jvp);
+        let mut derived = Self {
+            groups: Vec::new(),
+            group_of: vec![None; issued.len()].into(),
+        };
+        for run in plan.blocks.declaration_runs() {
+            // A block that is no row of the rule divides the run.
+            let mut first = run.start;
+            let rows = run
+                .map(|block| RunRow::of(issued.get(block)?, &outputs, &mut dependencies))
+                .collect::<Vec<_>>();
+            for rows in rows.split(Option::is_none) {
+                derived.group_rows(first, rows);
+                first += rows.len() + 1;
+            }
+        }
+        derived
+    }
+
+    /// Add the groups of `rows`, the rows of consecutive blocks from issued
+    /// block `first`. A group of one block leaves it to its own evaluation.
+    fn group_rows(&mut self, first: usize, rows: &[Option<RunRow>]) {
+        let rows = rows.iter().flatten().collect::<Vec<_>>();
+        let sweep = rows.iter().map(|row| SweepRow {
+            program: row.source.program,
+            target: row.target,
+            reads: Some(&row.reads),
+        });
+        let mut start = 0;
+        for group in sweep_groups(sweep) {
+            let members = &rows[start..start + group];
+            let blocks = first + start..first + start + group;
+            start += group;
+            let ([member, _, ..], Some(slots)) = (members, self.group_of.get_mut(blocks.clone()))
+            else {
+                continue;
+            };
+            slots.fill(Some(self.groups.len()));
+            self.groups.push(RunTangentGroup {
+                blocks,
+                program: member.source.program,
+                outputs: members.iter().map(|row| row.source.output).collect(),
+            });
+        }
+    }
+
+    /// The group of issued block `block` among [`Self::groups`]; `None` for
+    /// a block that keeps its own evaluation.
+    #[must_use]
+    pub fn group_of(&self, block: usize) -> Option<usize> {
+        *self.group_of.get(block)?
+    }
+
+    /// The groups, in plan order.
+    #[must_use]
+    pub fn groups(&self) -> &[RunTangentGroup] {
+        &self.groups
     }
 }
 

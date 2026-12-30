@@ -1,5 +1,7 @@
 //! Fixed-coordinate algebraic sensitivities share their matrix, never a seed.
 
+mod run_direction;
+
 use super::*;
 use std::cell::Cell;
 

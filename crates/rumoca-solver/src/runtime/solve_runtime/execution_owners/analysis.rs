@@ -4,7 +4,7 @@ use rumoca_eval_solve::{
     EvalSolveError, PreparedScalarProgramBlock, PreparedTargetValuePlan, PreparedTornSweep,
     RowInputRequirements, TornSweepComposite,
 };
-use rumoca_ir_solve::{LinearOp, RefreshPlan};
+use rumoca_ir_solve::{AlgebraicProjectionPlan, LinearOp, RefreshPlan, RunTangentPlan};
 use std::collections::BTreeSet;
 
 #[derive(Clone, Copy)]
@@ -116,6 +116,15 @@ impl<'source> ProgramAnalysis<'source> {
     ) -> Option<Vec<usize>> {
         let (program, _) = self.source.row_output_position(row)?;
         self.source.block().reusable_seed_reads(program)
+    }
+
+    /// The plan of `plan`'s declaration runs over the programs this owner
+    /// executes.
+    pub(in crate::runtime::solve_runtime) fn run_tangents(
+        &self,
+        plan: &AlgebraicProjectionPlan,
+    ) -> RunTangentPlan {
+        RunTangentPlan::derive(plan, self.source.block())
     }
 
     pub(in crate::runtime::solve_runtime) fn row_output_count(&self, row: usize) -> Option<usize> {

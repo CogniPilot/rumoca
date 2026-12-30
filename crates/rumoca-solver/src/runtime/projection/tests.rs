@@ -12,6 +12,7 @@ mod failed_trials;
 mod manifold;
 mod order_robustness;
 mod row_scoped_initial_residual;
+mod run_direction;
 mod saturation;
 mod scaled_systems;
 mod sensitivity_roundoff;
