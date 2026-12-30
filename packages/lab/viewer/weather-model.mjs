@@ -1,6 +1,7 @@
 import {clearWeather} from './weather-timeline.mjs';
 import {adapterName} from "./frame-queue.mjs";
 import controls,{Illumination,SkyStyle,skyChoices} from './gui-actions.mjs';
+import {recordedBytes} from './wreck-field-bytes.mjs';
 
 const defaultSky=skyChoices[controls.sky.initialValue];
 const byWire=new Map(Object.values(skyChoices).map(choice=>[choice.wire,choice]));
@@ -68,7 +69,8 @@ export async function loadWeatherModel(signal, dirty=()=>{}, warning=console.war
   }
   async function planets() {
     try {
-      const kernel = await load('astronomy/de440s.bsp', signal);
+      // A host of the site refuses a file as large as the kernel, so the site publishes it in parts.
+      const kernel = await recordedBytes('de440s.json', address('astronomy/'), signal);
       const pointer = model.kernel_buffer(kernel.byteLength);
       new Uint8Array(model.memory.buffer, pointer, kernel.byteLength).set(new Uint8Array(kernel));
       if (!model.install_kernel()) throw new Error('Invalid DE440s ephemeris');

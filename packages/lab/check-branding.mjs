@@ -6,10 +6,10 @@ if (!trial) throw new Error('Usage: node packages/lab/check-branding.mjs SIM_URL
 const base = new URL(trial);
 const pages = ['.', 'index.html', 'ocean.html', 'onrt.html', 'wreck-mesh.html', 'wreck-volume.html', 'fw/index.html', 'sitl/index.html'];
 // The model basin's page is part of /sim with the files it loads. Its propeller page, that page's flow
-// fields and the wind tunnel are not.
-const basin = ['assets/onrt/geometry.bin', 'assets/onrt/parts.json', 'assets/onrt/wake.json', 'assets/onrt/Case3.12-000_EFD.dat',
-  'assets/onrt/ONRT_1.1-2_EFD.dat', 'assets/onrt/materials/epoxy-diff.webp', 'assets/onrt/rumoca-logo-color.svg'];
-const unpublished = ['onrt-propeller.html', 'yru-tunnel.html', 'yru-tunnel.mjs', 'generated/yru-geometry.mjs', 'assets/onrt/open-water.json', 'assets/onrt/port-surface.bin.gz',
+// fields, the measured trial records and the wind tunnel are not.
+const basin = ['assets/onrt/geometry.bin', 'assets/onrt/parts.json', 'assets/onrt/wake.json',
+  'assets/onrt/materials/epoxy-diff.webp', 'assets/onrt/rumoca-logo-color.svg'];
+const unpublished = ['assets/onrt/Case3.12-000_EFD.dat', 'assets/onrt/ONRT_1.1-2_EFD.dat', 'onrt-propeller.html', 'yru-tunnel.html', 'yru-tunnel.mjs', 'generated/yru-geometry.mjs', 'assets/onrt/open-water.json', 'assets/onrt/port-surface.bin.gz',
   'assets/onrt/startup-rumoca/turn-velocity.bin.gz', 'assets/onrt/blade-normal/turn-velocity.bin', 'assets/yru-tunnel/'];
 const modules = ['ocean-entry.mjs', 'wreck-volume.mjs', 'fleet-repository-catalog.mjs', 'setup.mjs'];
 

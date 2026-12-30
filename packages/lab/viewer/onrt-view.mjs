@@ -5,14 +5,14 @@ import T from './vendor/three-browser.mjs';
 import {createMusicRadio} from './music-radio.mjs';
 import {getAppliedPolicy} from './live-training-tasks.mjs';
 import {loadInstance} from './fmi3/instance.mjs';
-import {sampleTrial,bowGaugeComparison,createWakePlayback} from './onrt-trial.mjs';
+import {createWakePlayback} from './onrt-trial.mjs';
 import {installOrbit} from './onrt-orbit.mjs';
 import {guardedFrame,showPageError} from './frame-errors.mjs';
 import {keyboardAxisKey,preferredKeyboardLayout,saveKeyboardLayout} from './keyboard-sticks.mjs';
 import {period,wakeStep,waveCutCsv} from './onrt-basin.mjs';
 import {
   BasinSettings,BasinDrive,BasinAdvance,TurnGuide,TurnCrossing,PlungerProgram,TrainReadout,
-  TrialFrame,TrialValue,ReplayGap,GaugeScale,GaugePoint
+  TrialFrame,TrialValue
 } from './gui-charts.mjs';
 import {
   basinLayout,basinHeightCode,basinViewport,basinPreset,basinLook,basinFly,basinOrbit,cameraReflection
@@ -90,24 +90,6 @@ async function start() {
   capture.dispose();pmrem.dispose();
   const {ship,meshes,rudders,props}=await loadBasinShip(T,finishes.material);addSpawnedModel(scene,ship);
   const propellerMidpoint=props[0].parent.position.clone().lerp(props[1].parent.position,.5);
-  const ghost=new T.Group();
-  // A depth prepass keeps the technical overlay at one opacity through overlapping
-  // hull sections. Exclude the overlay from the physical water reflection.
-  const ghostDepth=new T.MeshBasicMaterial({transparent:true,colorWrite:false,depthWrite:true,side:T.DoubleSide});
-  const ghostSkin=new T.MeshBasicMaterial({color:0x44e8fc,transparent:true,opacity:.52,depthWrite:false,side:T.DoubleSide});
-  ghostDepth.forceSinglePass=ghostSkin.forceSinglePass=true;
-  for(const part of ['topsides','house','bottom']){
-    const geometry=meshes[part].geometry;
-    const depth=new T.Mesh(geometry,ghostDepth),skin=new T.Mesh(geometry,ghostSkin);
-    depth.renderOrder=2;skin.renderOrder=3;
-    ghost.add(depth,skin);
-  }
-  const ghostProps=props.map(source=>{
-    const mount=source.parent.clone(false),blade=source.clone();
-    blade.material=new T.MeshBasicMaterial({color:0x92f5ff,side:T.DoubleSide});
-    mount.add(blade);ghost.add(mount);return blade;
-  });
-  ghost.visible=false;scene.add(ghost);
 
   const grid=basinLayout();
   const surface=new T.PlaneGeometry(grid.length,grid.width,grid.columns,grid.rows);
@@ -193,10 +175,9 @@ async function start() {
   installOrbit(canvas,camera,pan,()=>radius,(dx,dy)=>look(dx,dy,1),factor=>look(0,0,factor),()=>{});
   let worker,ready=false,busy=false,state,tile,playback,uploadedLeft,uploadedRight,accum=0,last=performance.now(),failed=false;
   const {startSeconds}=BasinSettings({});
-  let generatorStart=startSeconds,program={},trial,gauge,readoutTick=-1;
-  const replayMode=()=>$('mode').value==='iihr';
+  let generatorStart=startSeconds,program={};
   const requestedRun=new URLSearchParams(location.search).get('run');
-  $('mode').value=Array.from($('mode').options).some(o=>o.value===requestedRun)?requestedRun:'iihr';
+  $('mode').value=Array.from($('mode').options).some(o=>o.value===requestedRun)?requestedRun:'drive';
   $('generate').onclick=()=>{
     if(!ready||!state)return;
     for(const id of ['frequency','stroke','cycles','ramp'])if(!$(id).reportValidity())return;
@@ -227,16 +208,12 @@ async function start() {
   document.addEventListener('visibilitychange',()=>{rateStart=undefined;rateText='';});
   function fail(message){failed=true;ready=false;$('readout').textContent='Basin stopped · '+message;worker?.terminate();}
   function reset(){
-    const replay=replayMode(),turn=$('mode').value==='turn';
+    const turn=$('mode').value==='turn';
     if(turn&&!turnGuide.visible&&activeView==='hall')recenter();
     previousTurn=undefined;turnGuide.visible=turn;$('turnPanel').hidden=!turn;
     for(const id of ['advance','transfer','tactical'])$(id).textContent='—';
-    trial=gauge=undefined;readoutTick=-1;
-    for(const id of ['gaugeTrace','simTrace'])$(id).removeAttribute('points');
-    for(const id of ['measuredValue','computedValue','gaugeRange','gaugeError'])$(id).textContent='';
-    ship.visible=false;ghost.visible=false;uniforms.amp.value=0;
-    $('comparison').hidden=!replay;$('manual').hidden=replay||turn;$('generatorControl').hidden=replay||turn;
-    $('trackGap').textContent=$('heaveGap').textContent=$('rpmHistory').textContent='';
+    ship.visible=false;uniforms.amp.value=0;
+    $('manual').hidden=turn;$('generatorControl').hidden=turn;
     worker?.terminate();ready=busy=failed=false;state=tile=uploadedLeft=uploadedRight=null;accum=0;playback=createWakePlayback(wakeStep);
     rateStart=undefined;rateText='';
     generatorStart=startSeconds;program={};$('stopTrain').disabled=true;
@@ -253,15 +230,10 @@ async function start() {
       if(data.error){fail(data.error);return;}
       if(turn&&data.frames)for(const {state} of data.frames)recordTurn(state);
       if(data.ready){
-        if(data.trial){
-          gauge=bowGaugeComparison(data.trial.rows);
-          gauge.append(data.first.state);
-        }
-        trial=data.trial;playback.append([data.first]);ready=true;last=performance.now();return;
+        playback.append([data.first]);ready=true;last=performance.now();return;
       }
       busy=false;
       if(!data.frames.every(frame=>Number.isFinite(frame.state.surge))){fail('Non-finite state');return;}
-      if(gauge)for(const {state} of data.frames)gauge.append(state);
       playback.append(data.frames);
       ({state,tile}=data.frames.at(-1));
       $('save').disabled=false;
@@ -280,11 +252,10 @@ async function start() {
         rateText='  ·  '+((state.time-rateTime)*1000/(now-rateStart)).toFixed(2)+'× realtime';
         rateStart=now;rateTime=state.time;
       }
-      if(trial)return;
       $('readout').textContent=state.surge.toFixed(2)+' m/s  ·  '+state.rpm.toFixed(0)+' rpm  ·  '+state.time.toFixed(1)+' s'+rateText+'\n'+
         'E '+state.east.toFixed(2)+' m  ·  N '+state.north.toFixed(2)+' m  ·  '+bearing+'°T';
     };
-    worker.postMessage({type:'init',trial:replay,inputs:turn?{...inputs(),initialNorth,initialSurge,initialRpm}:inputs()});
+    worker.postMessage({type:'init',inputs:turn?{...inputs(),initialNorth,initialSurge,initialRpm}:inputs()});
   }
 
   $('mode').onchange=()=>{
@@ -318,33 +289,12 @@ async function start() {
     e.preventDefault();keys.add(e.code);
   });
   window.addEventListener('keyup',e=>keys.delete(e.code));window.addEventListener('blur',()=>keys.clear());
-  function drawGauge(time,measured,computed){
-    const rows=trial.rows,samples=gauge.samples;
-    const {cutoff,cursor}=GaugeScale({peak:0,seconds:time,stopSeconds:trial.end});
-    let count=samples.length;
-    while(count && samples[count-1].time>cutoff)count--;
-    const shown=samples.slice(0,count);
-    const peak=Math.max(...rows.map(r=>Math.abs(r.gauge)),...shown.map(r=>Math.abs(r.value)));
-    const {span}=GaugeScale({peak,seconds:time,stopSeconds:trial.end});
-    function point(seconds,height){
-      const {x,y}=GaugePoint({seconds,stopSeconds:trial.end,height,span});
-      return x.toFixed(2)+','+y.toFixed(2);
-    }
-    $('gaugeTrace').setAttribute('points',rows.map(r=>point(r.time,r.gauge)).join(' '));
-    $('simTrace').setAttribute('points',shown.map(r=>point(r.time,r.value)).join(' '));
-    for(const attr of ['x1','x2'])$('gaugeCursor').setAttribute(attr,cursor);
-    $('measuredValue').textContent='IIHR '+(1000*measured).toFixed(1)+' mm';
-    $('computedValue').textContent='Sim '+(1000*computed).toFixed(1)+' mm';
-    $('gaugeRange').textContent='±'+span+' mm · 0–'+trial.end.toFixed(2)+' s';
-    $('gaugeError').textContent=count?'RMSE '+(1000*shown.at(-1).rmse).toFixed(1)+' mm · '+count+' samples':'';
-  }
-  $('comparison').ontoggle=()=>{readoutTick=-1;};
   const frames=frameQueue(renderer.getContext());
   function frame(now){timing.draw(()=>drawFrame(now));}
   function drawFrame(now) {
     const {dt,steps,remainder,shaftDelta,helmDelta}=BasinAdvance({elapsed:(now-last)*.001,
-      prior:accum,ready:+(ready&&!failed),busy:+busy,replay:+!!(trial&&state),
-      seconds:state?.time??0,stopSeconds:trial?.end??0});
+      prior:accum,ready:+(ready&&!failed),busy:+busy,replay:0,
+      seconds:state?.time??0,stopSeconds:0});
     last=now;accum=remainder;
     const viewport=basinViewport(innerWidth,innerHeight,renderer.getPixelRatio());
     if(canvas.width!==viewport.columns||canvas.height!==viewport.rows){
@@ -362,7 +312,7 @@ async function start() {
       }
       busy=true;worker.postMessage({type:'step',steps,inputs:inputs(),policy:drive?getAppliedPolicy('onrt'):null});
     }
-    const sample=playback.sample(dt,trial?.end);
+    const sample=playback.sample(dt);
     if(sample){
       ship.visible=true;
       const {left,right,mix}=sample;
@@ -379,8 +329,8 @@ async function start() {
       const s=right.state;
       const at=k=>TrialValue({a:left.state[k],b:s[k],mix}).value;
       ship.position.set(at('east'),at('heave'),-at('north'));
-      const wave=trial?.initial??inputs(),time=at('time');
-      const pose=TrialFrame({replay:+!!trial,seconds:time,plungerTravel:at('plungerTravel'),
+      const wave=inputs(),time=at('time');
+      const pose=TrialFrame({replay:0,seconds:time,plungerTravel:at('plungerTravel'),
         rudder:at('rudder'),propAngle:at('propAngle'),waveAmplitude:wave.waveAmplitude,waveDirection:wave.waveDirection,
         waveNumber:s.waveNumber,waveOmega:s.waveOmega,initialPhase:wave.initialPhase??0});
       facility.update(ship.position.x,ship.position.z,pose.travel);
@@ -389,24 +339,6 @@ async function start() {
       props[0].rotation.x=pose.port;props[1].rotation.x=pose.starboard;
       ship.updateWorldMatrix(true,false);
       uniforms.worldToHull.value.copy(ship.matrixWorld).invert();
-      if(trial){
-        const measured=sampleTrial(trial.rows,time);
-        ghost.visible=true;
-        ghostProps[0].rotation.x=measured('portAngle');ghostProps[1].rotation.x=-measured('starboardAngle');
-        ghost.position.set(measured('east'),measured('heave'),-measured('north')-Number($('ghostOffset').value));
-        ghost.rotation.set(measured('roll'),measured('heading'),measured('pitch'),'YZX');
-        const {finished,tick,separation,heaveMM}=ReplayGap({seconds:time,stopSeconds:trial.end,
-          east:at('east'),north:at('north'),heave:at('heave'),measuredEast:measured('east'),
-          measuredNorth:measured('north'),measuredHeave:measured('heave')});
-        if(tick!==readoutTick){
-          readoutTick=tick;
-          $('readout').textContent=(finished?'Replay complete · ':'')+time.toFixed(2)+' / '+trial.end.toFixed(2)+' s · '+initialRpm+' rpm · head seas';
-          $('trackGap').textContent='Track separation '+separation.toFixed(2)+' m';
-          $('heaveGap').textContent='Heave Δ '+(heaveMM>=0?'+':'')+heaveMM.toFixed(0)+' mm';
-          if($('comparison').open)drawGauge(time,measured('gauge'),at('bowGauge'));
-          $('rpmHistory').textContent='Recorded shafts (P/S) '+Math.round(measured('portRpm'))+' / '+Math.round(measured('starboardRpm'))+' rpm';
-        }
-      }
       uniforms.time.value=time;uniforms.amp.value=wave.waveAmplitude;
       uniforms.wave.value.set(pose.ke,pose.kn,s.waveOmega,wave.initialPhase??0);
     }
@@ -425,9 +357,9 @@ async function start() {
       target.set(fly.lookX,fly.lookY,fly.lookZ).add(flyEye);
     }else{
       if(view==='props')ship.localToWorld(target.copy(propellerMidpoint));
-      const orbit=basinOrbit(+(view==='ship'),+(view==='props'),+(view==='generator'),+ghost.visible,
+      const orbit=basinOrbit(+(view==='ship'),+(view==='props'),+(view==='generator'),0,
         azimuth,elevation,radius,pan.x,pan.y,pan.z,ship.position.x,ship.position.z,
-        ghost.position.x,ghost.position.y,ghost.position.z,target.x,target.y,target.z);
+        0,0,0,target.x,target.y,target.z);
       target.set(orbit.targetX,orbit.targetY,orbit.targetZ);
       camera.position.set(orbit.eyeX,orbit.eyeY,orbit.eyeZ);
     }
@@ -446,8 +378,8 @@ async function start() {
       mirror.up.y=reflected.vertical;
       mirror.lookAt(sight);mirror.updateMatrixWorld();
       mirrorMatrix.multiplyMatrices(mirror.projectionMatrix,mirror.matrixWorldInverse);
-      const showGhost=ghost.visible,showGuide=turnGuide.visible;ghost.visible=false;turnGuide.visible=false;water.visible=false;renderer.clippingPlanes=clipWater;renderer.setRenderTarget(reflection);
-      renderer.render(scene,mirror);renderer.setRenderTarget(null);renderer.clippingPlanes=[];water.visible=true;ghost.visible=showGhost;turnGuide.visible=showGuide;
+      const showGuide=turnGuide.visible;turnGuide.visible=false;water.visible=false;renderer.clippingPlanes=clipWater;renderer.setRenderTarget(reflection);
+      renderer.render(scene,mirror);renderer.setRenderTarget(null);renderer.clippingPlanes=[];water.visible=true;turnGuide.visible=showGuide;
     }
     drawSpawnEffects(now);
     renderer.render(scene,camera);
