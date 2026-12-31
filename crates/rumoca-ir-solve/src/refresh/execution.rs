@@ -257,13 +257,23 @@ impl ContinuousRefreshOwners {
         &mut self,
         source: &ComputeBlock,
     ) -> Result<(), ContinuousRefreshConstructionError> {
+        let mut changed = false;
         for plan in self.plans_mut() {
+            let causal = plan.causal_solution_certified;
+            let refusal = plan.execution_order_refusal.take();
             plan.check_execution_order(|owner| {
                 scalar_source_program(source, owner)
                     .ok()
                     .flatten()
                     .map(|(program, _)| program)
             });
+            changed |=
+                causal != plan.causal_solution_certified || refusal != plan.execution_order_refusal;
+        }
+        // The checked plans already issued their remainders. Reuse them
+        // only if every source check reproduced both execution facts.
+        if !changed && self.is_issued() {
+            return Ok(());
         }
         // A compact source recipe keeps its block inventory without scalar
         // rows or canonical block identities and issues no value remainder:

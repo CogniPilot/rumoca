@@ -1228,11 +1228,11 @@ impl ContinuousRefreshOwners {
     }
 }
 
-fn validate_refresh_sources(
+fn validate_refresh_sources<'source>(
     label: &str,
-    plan: &RefreshPlan,
+    plan: &'source RefreshPlan,
     outputs: &source_outputs::SourceOutputs<'_>,
-    queries: &mut SourceCertificateQueries<'_>,
+    queries: &mut SourceCertificateQueries<'source>,
 ) -> Result<(), ContinuousRefreshConstructionError> {
     execution::validate_order(plan, queries.source())?;
     // Each row is checked on its own, so rows are visited grouped by source:
@@ -1252,31 +1252,7 @@ fn validate_refresh_sources(
                 row.equation_index
             ));
         }
-        validate_refresh_assignment_certificate(label, row, queries)?;
-    }
-    Ok(())
-}
-
-fn validate_refresh_assignment_certificate(
-    label: &str,
-    row: &AlgebraicRefreshRow,
-    queries: &mut SourceCertificateQueries<'_>,
-) -> Result<(), ContinuousRefreshConstructionError> {
-    let (derived, causal) = queries.derive(row, label)?;
-    if row.assignment_shape != derived {
-        return refresh_error(format!(
-            "{label} refresh row assignment certificate disagrees with its canonical source"
-        ));
-    }
-    let exact = derived.is_some() && causal;
-    let direct = exact
-        && derived
-            .as_ref()
-            .is_some_and(TargetAssignmentShape::is_direct);
-    if row.exact_assignment_certified != exact || row.direct_assignment_certified != direct {
-        return refresh_error(format!(
-            "{label} refresh row exact/direct certificate disagrees with its canonical source"
-        ));
+        queries.validate_assignment(label, row)?;
     }
     Ok(())
 }
