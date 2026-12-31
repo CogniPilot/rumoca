@@ -494,15 +494,16 @@ impl TangentStorage {
         let tearing = block.tearing;
         let tears = tearing.tear_y_indices.len();
         let steps = tearing.causal_steps.len();
-        let residual = match &mut self.residual {
-            Some(m) if m.shape() == (tears, tears) => m,
-            _ => self
-                .residual
-                .insert(super::BlockJacobian::zeros(tears, tears)),
-        };
-        let mut recovered = certify_coordinates.then(|| match &mut self.recovered {
-            Some(m) if m.shape() == (steps, tears) => m,
-            _ => self.recovered.insert(DenseMatrix::zeros(steps, tears)),
+        let kept = self.residual.take();
+        let kept = kept.filter(|m| m.shape() == (tears, tears));
+        let residual = self
+            .residual
+            .insert(kept.unwrap_or_else(|| super::BlockJacobian::zeros(tears, tears)));
+        let mut recovered = certify_coordinates.then(|| {
+            let kept = self.recovered.take();
+            let kept = kept.filter(|m| m.shape() == (steps, tears));
+            self.recovered
+                .insert(kept.unwrap_or_else(|| DenseMatrix::zeros(steps, tears)))
         });
         let mut output = TornTangentMut {
             residual: residual.storage_mut(),
