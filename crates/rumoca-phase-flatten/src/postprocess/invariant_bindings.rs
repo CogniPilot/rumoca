@@ -3,6 +3,7 @@
 mod initial_algorithms;
 
 use std::borrow::Cow;
+use std::cell::OnceCell;
 
 use rumoca_core::{
     BuiltinFunction, Expression, ExpressionRewriter, ExpressionVisitor, FallibleExpressionRewriter,
@@ -13,7 +14,7 @@ use rumoca_eval_flat::constant::TranslationInventory;
 use rumoca_eval_flat::constant::{DeferredParameterSource, EvalEnvironment, Value, eval_expr};
 use rumoca_ir_flat as flat;
 use rumoca_ir_flat::visitor::StatementVisitor;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::Context;
 
@@ -24,7 +25,7 @@ pub(crate) fn fold_invariant_bindings(
 ) -> Result<(), crate::FlattenError> {
     let mut evaluator = BindingEvaluator::new(flat, ctx);
     for variable in flat.variables.values() {
-        evaluator.value(variable.instance_id);
+        evaluator.value(variable.instance_id, BindingUse::Definition);
     }
     let initial = flat
         .initial_equations
@@ -184,6 +185,12 @@ impl ExpressionRewriter for CachedStrings<'_, '_> {
     }
 }
 
+#[derive(Clone, Copy)]
+enum BindingUse {
+    Definition,
+    Operand,
+}
+
 struct BindingEvaluator<'a> {
     flat: &'a flat::Model,
     variables: FxHashMap<InstanceId, Option<&'a flat::Variable>>,
@@ -195,7 +202,8 @@ struct BindingEvaluator<'a> {
     specialized: FxHashMap<InstanceId, Expression>,
     /// Non-String parameters evaluated here only because their binding reads
     /// a String's value.
-    string_bound: rustc_hash::FxHashSet<InstanceId>,
+    string_bound: FxHashSet<InstanceId>,
+    dimension_inputs: OnceCell<FxHashSet<InstanceId>>,
 }
 
 impl<'a> BindingEvaluator<'a> {
@@ -213,21 +221,37 @@ impl<'a> BindingEvaluator<'a> {
             functions: FunctionInventory::new(flat, ctx),
             values: FxHashMap::default(),
             specialized: FxHashMap::default(),
-            string_bound: rustc_hash::FxHashSet::default(),
+            string_bound: FxHashSet::default(),
+            dimension_inputs: OnceCell::new(),
         }
     }
 
-    fn value(&mut self, id: InstanceId) -> Option<Value> {
+    // An already selected dimension fixes its inputs (DAE-C22). Use them
+    // on demand without rewriting their bindings or changing Evaluate.
+    fn dimension_input(&self, variable: &flat::Variable) -> bool {
+        matches!(variable.variability, Variability::Parameter(_))
+            && !variable.evaluate_refused
+            && variable.dims.is_empty()
+            && self
+                .dimension_inputs
+                .get_or_init(|| {
+                    self.flat
+                        .parameter_branch_selections
+                        .iter()
+                        .filter(|selection| {
+                            selection.kind == flat::StructuralParameterUse::ArrayDimension
+                        })
+                        .flat_map(|selection| selection.declared_references(self.flat))
+                        .map(|name| self.flat.variables[&name].instance_id)
+                        .collect()
+                })
+                .contains(&variable.instance_id)
+    }
+
+    fn value(&mut self, id: InstanceId, usage: BindingUse) -> Option<Value> {
         if let Some(value) = self.values.get(&id) {
             return value.clone();
         }
-        self.values.insert(id, None);
-        let value = self.evaluate_binding(id);
-        self.values.insert(id, value.clone());
-        value
-    }
-
-    fn evaluate_binding(&mut self, id: InstanceId) -> Option<Value> {
         let variable = self.variables.get(&id).copied().flatten()?;
         // The runtime owns no String storage (SPEC_0022 ALG-015), so a
         // String parameter is its declared value, and a parameter whose
@@ -238,17 +262,32 @@ impl<'a> BindingEvaluator<'a> {
                 .binding
                 .as_ref()
                 .is_some_and(|binding| self.reads_string_value(binding));
-        let string_bound = reads_string_value && !variable.evaluate;
         let invariant = match variable.variability {
             Variability::Constant(_) => true,
             Variability::Parameter(_) => {
-                variable.evaluate || self.is_string(variable) || string_bound
+                variable.evaluate || self.is_string(variable) || reads_string_value
             }
             _ => false,
         };
-        if !invariant || variable.fixed_uniform() == Some(false) {
+        if variable.fixed_uniform() == Some(false)
+            || !(invariant
+                || matches!(usage, BindingUse::Operand) && self.dimension_input(variable))
+        {
             return None;
         }
+        self.values.insert(id, None);
+        let value = self.evaluate_binding(variable, invariant, reads_string_value);
+        self.values.insert(id, value.clone());
+        value
+    }
+
+    fn evaluate_binding(
+        &mut self,
+        variable: &flat::Variable,
+        specialize: bool,
+        reads_string_value: bool,
+    ) -> Option<Value> {
+        let id = variable.instance_id;
         let binding = variable.binding.as_ref()?;
         // An array binding stays symbolic unless it reads a String: Solve
         // owns no String storage, so only translation can evaluate it.
@@ -262,11 +301,14 @@ impl<'a> BindingEvaluator<'a> {
             return None;
         };
         let value = eval_expr(&closed, &self.functions).ok()?;
+        if !specialize {
+            return Some(value);
+        }
         let replacement =
             self.functions
                 .binding(&value, binding.span()?, variable.dims.is_empty())?;
         self.specialized.insert(id, replacement);
-        if string_bound {
+        if reads_string_value && !variable.evaluate {
             self.string_bound.insert(id);
         }
         Some(value)
@@ -440,7 +482,7 @@ impl<'a> BindingEvaluator<'a> {
 
     /// The value of a proven reference, selected by its literal subscripts.
     fn reference_value(&mut self, id: InstanceId, subscripts: &[Subscript]) -> Option<Value> {
-        let mut value = self.value(id)?;
+        let mut value = self.value(id, BindingUse::Operand)?;
         for subscript in subscripts {
             let index = match subscript {
                 Subscript::Index { value, .. } => *value,
