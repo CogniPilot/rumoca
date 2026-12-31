@@ -123,10 +123,10 @@ fn every_field_reads_one_entry() {
     to_dae(&flat).expect("model reaches DAE");
 }
 
-#[test]
-fn an_assertion_fixes_the_string_it_reads_from_a_shared_call() {
-    let flat = flatten(
-        r#"
+fn asserted_table(text: &str) -> Flattened {
+    flatten(
+        &format!(
+            r#"
         record Table
           String name;
           Integer sizeHint;
@@ -141,18 +141,38 @@ fn an_assertion_fixes_the_string_it_reads_from_a_shared_call() {
 
         model M
           parameter Boolean onFile = false;
-          parameter Table table = makeTable("named");
+          parameter Table table = makeTable(given);
+          parameter String given = {text};
         equation
           assert(not onFile or table.name == "named", "missing table name");
         end M;
-        "#,
+        "#
+        ),
         "P.M",
     )
-    .expect("model flattens");
+    .expect("model flattens")
+}
+
+#[test]
+fn an_assertion_fixes_the_string_it_reads_from_a_shared_call() {
+    let flat = asserted_table(r#""named""#);
     assert_eq!(flat.call_results.len(), 1, "the record binding is shared");
+    assert!(matches!(
+        binding(&flat, "table.name"),
+        Expression::Literal { value: rumoca_core::Literal::String(text), .. } if text == "named"
+    ));
     assert!(flat.variables[&VarName::new("table.name")].evaluate);
+    assert!(flat.variables[&VarName::new("given")].evaluate);
     assert!(!flat.variables[&VarName::new("onFile")].evaluate);
     to_dae(&flat).expect("the assertion has no runtime String comparison");
+}
+
+#[test]
+fn a_shared_call_keeps_an_argument_that_depends_on_a_tunable_parameter() {
+    let flat = asserted_table(r#"if onFile then "named" else "other""#);
+    assert!(!flat.variables[&VarName::new("onFile")].evaluate);
+    assert!(!flat.variables[&VarName::new("table.name")].evaluate);
+    assert_eq!(read_calls(binding(&flat, "table.name")), [CallResultId(0)]);
 }
 
 #[test]

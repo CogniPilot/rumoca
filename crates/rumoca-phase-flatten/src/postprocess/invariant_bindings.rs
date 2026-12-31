@@ -7,7 +7,7 @@ use std::borrow::Cow;
 use std::cell::OnceCell;
 
 use rumoca_core::{
-    BuiltinFunction, DefId, Expression, ExpressionRewriter, ExpressionVisitor,
+    BuiltinFunction, CallResultId, DefId, Expression, ExpressionRewriter, ExpressionVisitor,
     FallibleExpressionRewriter, Function, IndexBinderProvenance, InstanceId, Literal, Reference,
     Span, Statement, StatementRewriter, Subscript, Variability,
 };
@@ -82,10 +82,7 @@ pub(crate) fn fold_invariant_bindings(
         flat.initial_assert_equations[fixed.index].condition = fixed.condition;
     }
     let pure = ctx.translation.without_files();
-    let inventory = FunctionInventory {
-        flat,
-        translation: &pure,
-    };
+    let inventory = FunctionInventory::new(flat, &pure);
     let decided = initial_algorithms::decide_string_initial_algorithms(flat, &inventory)?;
     // A fully decidable initial algorithm needs the original String reads
     // as evidence. Its complete result supersedes any partial rewrite.
@@ -224,7 +221,7 @@ impl<'a> BindingEvaluator<'a> {
         Self {
             flat,
             variables,
-            functions: FunctionInventory::new(flat, ctx),
+            functions: FunctionInventory::new(flat, &ctx.translation),
             values: FxHashMap::default(),
             specialized: FxHashMap::default(),
             string_bound: FxHashSet::default(),
@@ -589,16 +586,27 @@ impl FallibleExpressionRewriter for BindingEvaluator<'_> {
         result
     }
 
-    /// The read of a shared call keeps pointing at its entry: function
-    /// bodies never hold one, and a model pass rewrites each entry once with
-    /// the model (`flat.call_results`), never once per field (MLS §7.2.3).
+    /// Close the arguments once per shared call (MLS §7.2.3). Keep the
+    /// original entry for dependency walks and any fields that stay symbolic.
     fn rewrite_call_result(
         &mut self,
-        id: rumoca_core::CallResultId,
-        span: rumoca_core::Span,
-    ) -> Result<rumoca_core::Expression, Self::Error> {
-        Ok(rumoca_core::Expression::CallResult { id, span })
+        id: CallResultId,
+        span: Span,
+    ) -> Result<Expression, Self::Error> {
+        if let Some(closed) = self.functions.closed_calls.get(&id) {
+            closed.as_ref().ok_or(())?;
+        } else {
+            let call = &self.flat.call_results.get(id).ok_or(())?.call;
+            self.functions.closed_calls.to_mut().insert(id, None);
+            let closed = self.rewrite_expression(call)?;
+            self.functions
+                .closed_calls
+                .to_mut()
+                .insert(id, Some(closed));
+        }
+        Ok(Expression::CallResult { id, span })
     }
+
     type Error = ();
 
     fn rewrite_var_ref_expression(
@@ -631,13 +639,16 @@ impl FallibleExpressionRewriter for BindingEvaluator<'_> {
 struct FunctionInventory<'a> {
     flat: &'a flat::Model,
     translation: &'a TranslationInventory,
+    // None marks an in-progress or unprovable call, as for binding values.
+    closed_calls: Cow<'a, FxHashMap<CallResultId, Option<Expression>>>,
 }
 
 impl<'a> FunctionInventory<'a> {
-    fn new(flat: &'a flat::Model, ctx: &'a Context) -> Self {
+    fn new(flat: &'a flat::Model, translation: &'a TranslationInventory) -> Self {
         Self {
             flat,
-            translation: &ctx.translation,
+            translation,
+            closed_calls: Cow::Owned(FxHashMap::default()),
         }
     }
 
@@ -646,6 +657,7 @@ impl<'a> FunctionInventory<'a> {
         let inventory = FunctionInventory {
             flat: self.flat,
             translation: &translation,
+            closed_calls: Cow::Borrowed(&self.closed_calls),
         };
         eval_expr(expression, &inventory).ok()
     }
@@ -659,8 +671,11 @@ impl<'a> FunctionInventory<'a> {
 }
 
 impl EvalEnvironment for FunctionInventory<'_> {
-    fn call_result(&self, id: rumoca_core::CallResultId) -> Option<&Expression> {
-        rumoca_core::CallResultTable::call_result(self.flat, id)
+    fn call_result(&self, id: CallResultId) -> Option<&Expression> {
+        match self.closed_calls.get(&id) {
+            Some(closed) => closed.as_ref(),
+            None => rumoca_core::CallResultTable::call_result(self.flat, id),
+        }
     }
 
     fn get_value(&self, _name: &str) -> Option<Cow<'_, Value>> {
