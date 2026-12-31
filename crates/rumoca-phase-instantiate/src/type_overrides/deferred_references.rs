@@ -7,7 +7,7 @@
 
 pub(crate) use super::occurrence_selections::SelectedComponentTypes;
 use super::override_map::TypeOverrideMap;
-use super::selected_class_members::resolve_member_reference_in_class;
+use super::selected_class_members::SelectedClassMembers;
 use crate::{InstantiateError, InstantiateResult};
 use rumoca_ir_ast as ast;
 use rumoca_ir_ast::visitor::ExpressionTransformer;
@@ -26,28 +26,6 @@ pub(crate) fn resolve_dynamic_expression_targets(
     let mut batch = DynamicExpressionTargetBatch::new(tree, overrides, selected_component_types);
     let expression = batch.transform_expression(expression);
     batch.finish(expression)
-}
-
-pub(crate) fn resolve_dynamic_equation_targets(
-    tree: &ast::ClassTree,
-    overrides: &TypeOverrideMap,
-    selected_component_types: &SelectedComponentTypes<'_>,
-    equation: ast::Equation,
-) -> InstantiateResult<ast::Equation> {
-    let mut batch = DynamicExpressionTargetBatch::new(tree, overrides, selected_component_types);
-    let equation = batch.transform_equation(equation);
-    batch.finish(equation)
-}
-
-pub(crate) fn resolve_dynamic_statement_targets(
-    tree: &ast::ClassTree,
-    overrides: &TypeOverrideMap,
-    selected_component_types: &SelectedComponentTypes<'_>,
-    statement: ast::Statement,
-) -> InstantiateResult<ast::Statement> {
-    let mut batch = DynamicExpressionTargetBatch::new(tree, overrides, selected_component_types);
-    let statement = batch.transform_statement(statement);
-    batch.finish(statement)
 }
 
 /// One exact-selection resolver shared by all expression surfaces that belong
@@ -110,7 +88,7 @@ impl<'a> DynamicExpressionTargetBatch<'a> {
 }
 
 struct DynamicExpressionTargetResolver<'a> {
-    tree: &'a ast::ClassTree,
+    members: SelectedClassMembers<'a>,
     overrides: &'a TypeOverrideMap,
     selected_component_types: &'a SelectedComponentTypes<'a>,
     error: Option<Box<InstantiateError>>,
@@ -168,8 +146,7 @@ impl ExpressionTransformer for DynamicExpressionTargetResolver<'_> {
             rooted.extend_from_slice(path);
             selected_component_types.selected_at_path(&rooted, reference.span)
         };
-        match resolve_member_reference_in_class(
-            self.tree,
+        match self.members.resolve(
             target_class_def_id,
             &reference,
             1,
@@ -193,7 +170,7 @@ impl DynamicExpressionTargetResolver<'_> {
         selected_component_types: &'a SelectedComponentTypes<'a>,
     ) -> DynamicExpressionTargetResolver<'a> {
         DynamicExpressionTargetResolver {
-            tree,
+            members: SelectedClassMembers::new(tree),
             overrides,
             selected_component_types,
             error: None,

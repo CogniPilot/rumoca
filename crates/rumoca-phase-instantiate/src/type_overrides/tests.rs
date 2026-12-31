@@ -865,6 +865,57 @@ end Test;
 }
 
 #[test]
+fn shared_class_members_follow_each_occurrences_selected_type() {
+    let tree = resolved_tree(
+        r"
+record A Real x; end A;
+record B Real x; end B;
+model Holder
+  replaceable A innerValue;
+end Holder;
+model Test
+  replaceable Holder left;
+  replaceable Holder right(redeclare B innerValue);
+  Real a;
+  Real b;
+equation
+  a = left.innerValue.x;
+  b = right.innerValue.x;
+initial equation
+  left.innerValue.x = right.innerValue.x;
+end Test;
+",
+    );
+    let member = |name: &str| {
+        tree.get_class_by_qualified_name(name).unwrap().components["x"]
+            .def_id
+            .unwrap()
+    };
+    let (a, b) = (member("A"), member("B"));
+    assert_ne!(a, b);
+    let overlay = crate::instantiate_model(&tree, "Test").unwrap();
+    let root = overlay
+        .classes
+        .values()
+        .find(|class| class.qualified_name.to_flat_string().is_empty())
+        .unwrap();
+    for (equation, name, expected) in [
+        (&root.equations[0], "left.innerValue.x", a),
+        (&root.equations[1], "right.innerValue.x", b),
+    ] {
+        let ast::Equation::Simple { rhs, .. } = &equation.equation else {
+            panic!("expected a member reference")
+        };
+        assert_reference_target(rhs, name, expected);
+    }
+    let ast::Equation::Simple { lhs, rhs } = &root.initial_equations[0].equation else {
+        panic!("expected an initial equation")
+    };
+    assert_reference_target(lhs, "left.innerValue.x", a);
+    assert_reference_target(rhs, "right.innerValue.x", b);
+}
+
+#[test]
 fn selected_media_components_reprove_multihop_record_members() {
     let source = r"
 record StateBase
