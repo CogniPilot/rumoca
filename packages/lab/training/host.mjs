@@ -19,14 +19,14 @@ function trainingFiles(views){
   const generated=['level-of-detail.mjs','generated/moving-materials.mjs','generated/training-tasks.json'];
   if(!generated.every(name=>existsSync(join(views,name))))runCodegen(['--training-only','--output',views]);
   const files=new Map([['/library/training.mjs',join(lab,'../model-browser/training.mjs')],
-    ['/training/',join(viewer,'training/index.html')],
+    ['/library/rumoca.svg',join(viewer,'rumoca-tab.svg')],
     ['/training/meshopt.mjs',join(lab,'node_modules/meshoptimizer/meshopt_simplifier.module.js')]]);
   function add(dir,names){
     for(const name of names)files.set('/training/'+name,join(dir,name));
   }
   add(viewer,['vendor/three.module.mjs','vendor/gltf-loader.mjs','training-asset.mjs','render-instances.mjs',
     'training-studio.mjs','planar-reflection.mjs']);
-  add(join(viewer,'training'),['style.css','reward.mjs','start.mjs','monitor.mjs','articulation.mjs','sizing.mjs','policies.mjs']);
+  add(join(viewer,'training'),['panel.html','style.css','reward.mjs','start.mjs','monitor.mjs','articulation.mjs','sizing.mjs','policies.mjs']);
   add(views,generated);
   return files;
 }
@@ -147,9 +147,19 @@ export function serveLab({site,output,tasks=[],recordings=[],views=viewer,port=4
     }else if(!['GET','HEAD'].includes(req.method))return send(405,'Unsupported method');
     try{
       const url=new URL(req.url,'http://'+base),path=decodeURIComponent(url.pathname);
+      if(path==='/training/'||path==='/training'||path==='/training/index.html'){
+        const params=new URLSearchParams({sim:'1'});
+        const task=url.searchParams.get('task');
+        if(task)params.set('train',task);
+        res.writeHead(302,{Location:'/library/?'+params+'#entities'});
+        return res.end();
+      }
       if(['/api/training/tasks','/library/training-tasks.json'].includes(path)&&req.method==='GET'){
         const items=Array.from(sessions.values(),s=>s.info());
-        for(const service of special.values())items.push(service.info());
+        for(const service of special.values()){
+          const info=service.info();
+          items.push(recordings.includes(service)?{...info,replayOnly:true}:info);
+        }
         for(const task of items)task.available=true;
         for(const task of declarations.values())items.push({...task,phase:'Unavailable',available:false,
           reason:'Install the local trainer and model assets to run this task.'});

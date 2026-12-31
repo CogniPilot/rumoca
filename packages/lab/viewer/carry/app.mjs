@@ -7,7 +7,7 @@ import {automatic,budget,displayPlan,primary,probeProgress,review,watching} from
 const get=id=>document.getElementById(id);
 const fmt=n=>Number(n).toLocaleString('en-US',{maximumFractionDigits:0});
 const endpoint='/api/training/'+encodeURIComponent(document.body.dataset.training??'carry')+'/';
-const nav=document.querySelector('nav');
+const nav=document.querySelector('#stage nav');
 let plan,lastRows;
 const bar=document.querySelector('progress');
 const rewardChart=rewards(get('chart'));

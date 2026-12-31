@@ -1,7 +1,9 @@
 # Training in Rumoca Lab
 
-Use one local library and one training screen for all installed tasks. The
-[Modelica declarations](../../../modelica/packs/RumPakStd/TrainingTasks.mo)
+In **Entities**, choose a robot and click **Train** beside **Start simulation**.
+Choose the task in the Lab workspace. **Watch training** opens a live run
+and **Watch replay** opens a recording. Older links to `/training/?task=…`
+redirect here. The [Modelica declarations](../../../modelica/packs/RumPakStd/TrainingTasks.mo)
 describe what each robot can learn. The local installation supplies the
 trainer, CUDA products, resources and permitted sizes.
 
@@ -16,8 +18,8 @@ cargo xtask web train
 
 Open [Rumoca Lab](http://127.0.0.1:48652/) on the same machine. This command
 builds just the training cards and generated views. Without local trainers
-you can still browse the Modelica tasks. The button reads **Trainer
-unavailable**. Use `--site PATH` for an existing full Lab build containing
+you can still browse the Modelica tasks. **Train** is disabled until you
+install a trainer. Use `--site PATH` for an existing full Lab build containing
 `library/index.html`. Use `--port` to change the loopback port.
 
 To enable a native task, point `--study` at your local
@@ -47,8 +49,8 @@ cargo xtask web train --study "$STUDY" --cublas "$CUBLAS" \
   --agibot-mjcf "$A3_MJCF" --pollen "$POLLEN_RL" --output target/lab-training
 ```
 
-1. Choose an entity, then its world and training task. In the full library,
-   **Set up training** switches from the simulation settings.
+1. Choose an entity. To pick a specific task before opening the workspace,
+   select a training world in **World** and choose **Training task**.
 2. Click **Train**. Select a budget in learner updates. **Live view** records
    the poses. **Benchmark** omits recording. Select a fixed world count for
    an immediate run or **Auto** and **Auto size worlds** to measure first.

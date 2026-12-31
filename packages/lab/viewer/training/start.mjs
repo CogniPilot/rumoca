@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CogniPilot Foundation.
 
+import {taskLabel,trainingUrl} from '/library/training.mjs';
+
 const el=id=>document.getElementById(id);
 
 // A library image may stand in for a cold viewer until actual poses arrive.
@@ -23,7 +25,7 @@ try{
   if(!response.ok)throw Error('Training host is unavailable.');
   const tasks=await response.json();
   tasks.sort((a,b)=>Number(!!a.reference)-Number(!!b.reference));
-  const id=new URL(location.href).searchParams.get('task')??tasks[0]?.id;
+  const id=new URL(location.href).searchParams.get('train');
   const active=tasks.find(task=>task.id===id);
   if(!active||active.available===false)throw Error('This training task is not installed.');
   const {model,method,engine,description,world}=active;
@@ -32,23 +34,25 @@ try{
   const link=new URL('/library/?sim=1#entities',location.origin);
   link.searchParams.set('model',model.replace(/^RumPakStd\./,''));
   link.searchParams.set('choose',id);
-  document.querySelector('header a').href=link;
-  document.querySelector('h1').textContent=world;
-  document.querySelector('aside h2').textContent=active.name??label;
+  const back=el('returnToEntity');
+  back.href=link;
+  back.textContent='‹ '+(active.name??label);
+  back.setAttribute('aria-label','Return to '+(active.name??label)+' setup');
+  el('trainingTitle').textContent=world;
+  el('inspector').querySelector('h2').textContent=active.name??label;
   document.title=(active.name??label)+' · '+method+' · Rumoca Lab';
   el('method').textContent=(active.reference?'Reference · ':'')+method+'  /  '+engine;
   el('description').textContent=description;
   const choices=tasks.filter(t=>t.model===model);
   if(choices.length>1){
     el('choice').hidden=false;
-    const distinct=new Set(choices.map(t=>t.title)).size>1;
     el('task').replaceChildren(...choices.map(t=>{
-      const option=new Option((distinct?t.title+' · ':'')+t.method+' · '+t.engine+(t.reference?' (reference)':''),t.id);
+      const option=new Option(taskLabel(t),t.id);
       option.disabled=t.available===false;
       return option;
     }));
     el('task').value=id;
-    el('task').onchange=()=>location.assign('/training/?task='+encodeURIComponent(el('task').value));
+    el('task').onchange=()=>location.assign(trainingUrl(el('task').value));
   }
   if(active.renderer==='carry'){
     if(active.phase==='idle')void poster(model).catch(()=>{});
