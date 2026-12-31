@@ -173,9 +173,13 @@ impl MeTraceRecorder {
         }
         let mut columns: Vec<Vec<f64>> = Vec::new();
         try_reserve(&mut columns, names.len(), "trace columns")?;
+        // A few off-grid events can otherwise relocate every full column at
+        // the end of a run. Allow up to one staging block beyond the grid.
+        let event_room = (capacity / 8).min(STAGED_ROWS);
+        let column_capacity = capacity.saturating_add(event_room);
         for _ in 0..names.len() {
             let mut column = Vec::new();
-            try_reserve(&mut column, capacity, "trace column samples")?;
+            try_reserve(&mut column, column_capacity, "trace column samples")?;
             columns.push(column);
         }
         let mut staged = Vec::new();
@@ -549,11 +553,10 @@ mod tests {
         trace.record_with(role, time, |_| Ok(values.to_vec()))
     }
 
-    /// One sample past the reserved estimate (an initial or event point beyond
-    /// the output grid) grows each column by a bounded step, not to twice its
-    /// samples.
+    /// Off-grid events near the end of a long run must not force every
+    /// column to move just as the recorder reaches its peak size.
     #[test]
-    fn one_sample_past_the_estimate_does_not_double_the_columns() {
+    fn a_few_extra_rows_fit_the_initial_column_reservation() {
         let estimate = 1000;
         let mut trace = MeTraceRecorder::new(
             vec!["a".to_string(), "b".to_string()],
@@ -564,27 +567,21 @@ mod tests {
             2,
         )
         .expect("fixture channels are unique");
-        for step in 0..=estimate {
+        let initial_capacity = trace.columns[0].capacity();
+        for step in 0..estimate + STAGED_ROWS {
             let time = f64::from(u32::try_from(step).unwrap());
-            assert!(
-                record(
-                    &mut trace,
-                    TraceObservationRole::Nominal,
-                    time,
-                    [time, -time]
-                )
-                .unwrap()
-            );
+            let role = if step < estimate {
+                TraceObservationRole::Nominal
+            } else {
+                TraceObservationRole::Settled
+            };
+            assert!(record(&mut trace, role, time, [time, -time]).unwrap());
         }
-        assert_eq!(trace.times.len(), estimate + 1);
+        assert_eq!(trace.times.len(), estimate + STAGED_ROWS);
         for column in columns(&mut trace) {
-            assert_eq!(column.len(), estimate + 1);
-            assert!(
-                column.capacity() <= estimate + 1 + estimate / 8,
-                "capacity {} for {} samples",
-                column.capacity(),
-                column.len()
-            );
+            assert_eq!(column.len(), estimate + STAGED_ROWS);
+            assert_eq!(column.capacity(), initial_capacity);
+            assert!(column.capacity() <= estimate + estimate / 8);
         }
     }
 
