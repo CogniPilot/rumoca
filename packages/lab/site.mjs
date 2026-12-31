@@ -68,10 +68,13 @@ export const librarySounds = Object.freeze([
 // Not published: the basin's propeller page and the wind tunnel, with their
 // data, the recordings and sounds the library publishes, any hidden file, and
 // the notices of the 0.10.4 compiler distribution, which /sim does not ship,
-// and any workshop file that is not redistributed (withheld-data.mjs).
+// and any workshop file that is not redistributed (withheld-data.mjs). Nor is
+// the training page: only the local trainer serves it (training/host.mjs), at
+// /training/ and with the modules it imports beside it.
 const unpublished = [withheldPath, path => Object.hasOwn(provenance.contactData, path) || path === 'bathymetry.js',
   /^(?:wreck-cabin-route|wreck-current|wreck-fish|piccard-flood|whale-camera|whale-effects)\.mjs$/,
   /^assets\/swimmer-hulls\.json$/, /^assets\/audio\/humpback-song-[12]\.mp3$/,
+  /^training\//,
   /(^|\/)\./, path => path.startsWith('assets/onrt/') && !basinAsset.test(path), /^assets\/yru-tunnel\//,
   // Ocean's pinned checkout also carries per-model loaders. The shared FMI
   // host needs only each model's metadata and WebAssembly.
@@ -213,7 +216,7 @@ const ownWorker = path => /^(fw|sitl)\//.test(path);
 
 // The worker's script, first in the page: after <head>, or where the head
 // begins when the page leaves out its tag.
-function withSiteWorker(path, page) {
+export function withSiteWorker(path, page) {
   const start = /<head\b[^>]*>/i.exec(page) ?? /<html\b[^>]*>/i.exec(page) ?? /<!doctype\b[^>]*>/i.exec(page);
   if (!start) throw new Error(path + ' has no head, html or doctype to register the site worker from.');
   const address = '../'.repeat(path.split('/').length) + siteWorker;
