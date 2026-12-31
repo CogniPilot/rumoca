@@ -612,7 +612,11 @@ fn finite_floor_to_i64(value: f64, table_id: u64, time: f64) -> Result<i64, Tabl
 
 #[cfg(test)]
 mod tests {
-    use super::{ExternalTableData, eval_table_lookup_slope_value_in, eval_table_lookup_value_in};
+    use super::{
+        ExternalTableData, TableAxis, TableClock, TableQuantity, TableRuntimeError,
+        eval_table_lookup_slope_value_in, eval_table_lookup_value_in,
+        eval_time_table_next_event_at,
+    };
 
     /// A single-column 1D table with the given knots and the given smoothness
     /// and extrapolation runtime codes.
@@ -643,6 +647,34 @@ mod tests {
     const LAST_TWO_POINTS: i64 = 2;
     const HOLD_LAST_POINT: i64 = 1;
     const CONSTANT_SEGMENTS: i64 = 3;
+
+    #[test]
+    fn values_and_events_reject_missing_extra_or_nonfinite_clock_parameters() {
+        let mut tables = table_1d(&[(0., 1.), (1., 2.)], 1, HOLD_LAST_POINT);
+        let clock = |start, shift| Some(TableClock { start, shift });
+        let fixed = TableAxis::Time {
+            start: 0.,
+            shift: 0.,
+        };
+        for (axis, supplied) in [
+            (TableAxis::Abscissa, clock(0., 0.)),
+            (fixed, clock(0., 0.)),
+            (TableAxis::TimeParameters, None),
+            (TableAxis::TimeParameters, clock(f64::NAN, 0.)),
+            (TableAxis::TimeParameters, clock(0., f64::INFINITY)),
+        ] {
+            tables[0].axis = axis;
+            for result in [
+                TableQuantity::Value.evaluate_at(1., 1., 0.5, supplied, &tables),
+                eval_time_table_next_event_at(1., 0.5, supplied, &tables),
+            ] {
+                assert!(matches!(
+                    result,
+                    Err(TableRuntimeError::InvalidDataShape { table_id: 1, .. })
+                ));
+            }
+        }
+    }
 
     #[test]
     fn a_table_with_one_abscissa_steps_there() {

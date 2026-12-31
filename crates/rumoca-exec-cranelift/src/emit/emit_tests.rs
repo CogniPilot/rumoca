@@ -1351,7 +1351,7 @@ fn a_long_assignment_schedule_is_cut_between_segments_and_keeps_commit_order() {
 fn table_clock_is_read_at_each_call_and_selects_the_scheduled_float() {
     use rumoca_core::table_runtime::{TableClock, TableQuantity};
 
-    let tables = [ExternalTableData {
+    let mut tables = [ExternalTableData {
         id: 1,
         data: vec![vec![0., 2.], vec![0.5, 2.], vec![0.5, 5.], vec![1., 5.]].into(),
         columns: vec![2],
@@ -1360,54 +1360,64 @@ fn table_clock_is_read_at_each_call_and_selects_the_scheduled_float() {
         axis: rumoca_core::TableAxis::TimeParameters,
     }];
     let clock = Some(TableClock { start: 2, shift: 3 });
+    let lookup = |dst, quantity| LinearOp::TableLookup {
+        clock,
+        quantity,
+        dst,
+        table_id: 0,
+        column: 0,
+        input: 1,
+    };
     let row = vec![
         LinearOp::Const { dst: 0, value: 1. },
         LinearOp::LoadY { dst: 1, index: 0 },
         LinearOp::LoadP { dst: 2, index: 0 },
         LinearOp::LoadP { dst: 3, index: 1 },
-        LinearOp::TableLookup {
-            clock,
-            quantity: TableQuantity::Value,
-            dst: 4,
-            table_id: 0,
-            column: 0,
-            input: 1,
-        },
+        lookup(4, TableQuantity::Value),
+        lookup(5, TableQuantity::Slope),
+        lookup(6, TableQuantity::Curvature),
         LinearOp::TableNextEvent {
             clock,
-            dst: 5,
+            dst: 7,
             table_id: 0,
             time: 1,
         },
         LinearOp::StoreOutputRange {
             start: 4,
-            count: 2,
+            count: 4,
             stride: 1,
         },
     ];
     let plan = plan_row(&row).unwrap();
     let compiled = compile_residual_rows(&[row]).unwrap();
-    for (time, start, expected) in [
-        (0.2, 0.3, [0., 0.3]),
-        (0.2, 0.2, [2., 0.7]),
-        (0.7_f64.next_down(), 0.2, [2., 1.2]),
-        (0.7, 0.2, [5., 1.2]),
-    ] {
-        let mut out = [0.; 2];
-        let p = [start, 0.2];
+    let check = |tables: &[ExternalTableData], time, p: [f64; 2], expected: [f64; 4]| {
+        let mut out = [f64::NAN; 4];
         compiled
-            .call_with_external_tables(&[time], &p, 0., &tables, &mut out)
+            .call_with_external_tables(&[time], &p, 0., tables, &mut out)
             .unwrap();
         assert_eq!(out, expected);
-        let mut interpreted = [0.; 2];
+        let mut interpreted = [f64::NAN; 4];
         execute_row(
             &plan,
             &mut Vec::new(),
-            row_inputs(&[time], &p, 0., None, &tables),
+            row_inputs(&[time], &p, 0., None, tables),
             &mut interpreted,
         )
         .unwrap();
         assert_eq!(interpreted, expected);
-    }
-    assert_eq!(compiled.jit_call_count(), 4);
+    };
+    check(&tables, 0.2, [0.3, 0.2], [0., 0., 0., 0.3]);
+    check(&tables, 0.2, [0.2, 0.2], [2., 0., 0., 0.7]);
+    check(&tables, 0.7_f64.next_down(), [0.2, 0.2], [2., 0., 0., 1.2]);
+    check(&tables, 0.7, [0.2, 0.2], [5., 0., 0., 1.2]);
+
+    // Akima reproduces this quadratic. All three quantities follow the
+    // shifted origin and remain zero before the independent activation.
+    tables[0].smoothness = 2;
+    tables[0].data = (0..5)
+        .map(|i| vec![f64::from(i), f64::from(i * i)])
+        .collect();
+    check(&tables, 2.25, [2.5, 1.], [0., 0., 0., 2.5]);
+    check(&tables, 2.25, [2., 1.], [1.5625, 2.5, 2., 3.]);
+    assert_eq!(compiled.jit_call_count(), 6);
 }
