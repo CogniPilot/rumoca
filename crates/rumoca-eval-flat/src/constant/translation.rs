@@ -19,6 +19,7 @@ use crate::translation_reads::TextFiles;
 pub struct TranslationInventory {
     pub(crate) files: Option<ParameterFiles>,
     predefined: PredefinedTypeIds,
+    pub(super) predefined_string: Option<DefId>,
     declarations: Arc<Declarations>,
 }
 
@@ -38,6 +39,7 @@ impl TranslationInventory {
     pub fn new(
         resources: ResourceRoots,
         predefined: PredefinedTypeIds,
+        predefined_string: Option<DefId>,
         enumerations: IndexMap<DefId, EnumerationDeclaration>,
     ) -> Self {
         let mut literals = FxHashMap::default();
@@ -55,6 +57,7 @@ impl TranslationInventory {
                 text: TextFiles::default(),
             }),
             predefined,
+            predefined_string,
             declarations: Arc::new(Declarations {
                 enumerations,
                 literals,
@@ -68,6 +71,7 @@ impl TranslationInventory {
         Self {
             files: None,
             predefined: self.predefined,
+            predefined_string: self.predefined_string,
             declarations: Arc::clone(&self.declarations),
         }
     }

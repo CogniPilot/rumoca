@@ -76,10 +76,8 @@ pub(super) fn translation_read<'a>(
     if let (Some(output), Some(element)) = (&external.output_name, row.returns()) {
         call.push(destination(func, ctx, output, element, 0)?)?;
     }
-    if matches!(
-        row,
-        TranslationRead::ScanInteger | TranslationRead::SkipWhiteSpace | TranslationRead::ReadLine
-    ) && !call.text_signature(func, ctx)
+    if matches!(row, TranslationRead::Scan(_) | TranslationRead::ReadLine)
+        && !call.text_signature(func, ctx)
     {
         return None;
     }

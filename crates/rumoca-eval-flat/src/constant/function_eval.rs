@@ -1016,9 +1016,13 @@ fn eval_expr_in_function(
         }
         Expression::Binary { op, lhs, rhs, .. } => eval_binary(op, lhs, rhs, env, eval),
         Expression::Unary { op, rhs, .. } => eval_unary(op, rhs, env, eval),
-        Expression::StringConversion { .. } => Err(EvalError::UnsupportedExpression {
-            kind: "predefined String conversion".to_string(),
-            span: eval.span,
+        Expression::StringConversion {
+            declaration,
+            value,
+            format,
+            ..
+        } => super::builtins::predefined_string(*declaration, format, eval.ctx, eval.span, || {
+            eval_expr_in_function(value, env, eval)
         }),
         Expression::BuiltinCall { function, args, .. } => {
             let arg_values: Vec<Value> = args

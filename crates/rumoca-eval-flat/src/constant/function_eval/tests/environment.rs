@@ -1,7 +1,11 @@
 //! Translation-time environment reads made from user functions.
 
 use super::*;
-use crate::constant::TranslationInventory;
+use crate::constant::{TranslationInventory, eval_expr};
+
+fn predefined_string_id() -> rumoca_core::DefId {
+    rumoca_core::DefId::new(410)
+}
 
 /// `fullName = ModelicaInternal_fullPathName(name)` (SPEC_0040 FLAT-C06).
 fn full_path_name_function() -> Function {
@@ -66,8 +70,49 @@ fn translation() -> TranslationEnvironment {
             super::declared_types::typed_context()
                 .predefined_types()
                 .unwrap(),
+            Some(predefined_string_id()),
             Default::default(),
         ),
+    }
+}
+
+#[test]
+fn default_string_requires_the_exact_predefined_declaration_and_scalar_type() {
+    let ctx = translation();
+    let conversion = |declaration, literal, minimum_length| Expression::StringConversion {
+        declaration,
+        value: Box::new(Expression::Literal {
+            value: literal,
+            span: test_span(),
+        }),
+        format: rumoca_core::StringConversionFormat::Options {
+            minimum_length,
+            left_justified: None,
+            significant_digits: None,
+        },
+        span: test_span(),
+    };
+    let value = conversion(predefined_string_id(), Literal::Integer(-17), None);
+    assert_eq!(
+        eval_expr(&value, &ctx).unwrap(),
+        Value::String("-17".into())
+    );
+    assert!(eval_expr(&value, &ctx.values).is_err());
+    let length = Box::new(Expression::Literal {
+        value: Literal::Integer(4),
+        span: test_span(),
+    });
+    for unsupported in [
+        conversion(rumoca_core::DefId::new(411), Literal::Integer(1), None),
+        conversion(predefined_string_id(), Literal::Integer(1), Some(length)),
+        conversion(predefined_string_id(), Literal::Real(1.23456789), None),
+        conversion(
+            predefined_string_id(),
+            Literal::String("input".into()),
+            None,
+        ),
+    ] {
+        assert!(eval_expr(&unsupported, &ctx).is_err());
     }
 }
 

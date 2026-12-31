@@ -1,0 +1,2 @@
+scale 2.3
+"bias_ref" -1.5e-2

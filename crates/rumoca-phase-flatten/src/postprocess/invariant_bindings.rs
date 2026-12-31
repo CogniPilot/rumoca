@@ -340,13 +340,11 @@ impl<'a> BindingEvaluator<'a> {
             .enumerate()
             .filter_map(|(index, algorithm)| {
                 let mut reads = self.string_reads(true);
-                for statement in &algorithm.statements {
+                let needs_rewrite = algorithm.statements.iter().any(|statement| {
                     reads.visit_statement(statement);
-                    if reads.found {
-                        break;
-                    }
-                }
-                if !reads.found {
+                    reads.found
+                });
+                if !needs_rewrite {
                     return None;
                 }
                 let mut operations = FixedStringOperations {

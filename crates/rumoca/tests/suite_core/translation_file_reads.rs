@@ -199,6 +199,25 @@ fn a_parameter_reader_can_select_text_or_both_outputs_of_a_numbered_line() {
 }
 
 #[test]
+fn parameter_reader_scans_named_fields_into_record_members() {
+    let path =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/ParameterFields/package.mo");
+    let compiled = Compiler::new()
+        .model("ParameterFields.Data")
+        .compile_file(&path.to_string_lossy())
+        .expect("evaluate both named parameters");
+    let options = SimOptions {
+        t_end: 1.,
+        dt: Some(0.125),
+        ..SimOptions::default()
+    };
+    let result = simulate_dae(&compiled.dae, &options).unwrap();
+    let y = result.names.iter().position(|n| n == "y").unwrap();
+    assert!((result.data[y][0] + 0.015).abs() < 1e-12);
+    assert!((result.data[y].last().unwrap() - 2.285).abs() < 1e-12);
+}
+
+#[test]
 fn a_text_array_can_be_the_only_fixed_input_of_an_initializer() {
     let compiled = Compiler::new()
         .model("Lib.FixedRows")

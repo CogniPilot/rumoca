@@ -69,8 +69,11 @@ fn catalog_rows_are_identified_by_language_and_entry_point() {
         TranslationRead::StringsCompare,
         TranslationRead::StringsLength,
         TranslationRead::StringsSubstring,
-        TranslationRead::ScanInteger,
-        TranslationRead::SkipWhiteSpace,
+        TranslationRead::Scan(TextScan::Integer),
+        TranslationRead::Scan(TextScan::Real),
+        TranslationRead::Scan(TextScan::Identifier),
+        TranslationRead::Scan(TextScan::String),
+        TranslationRead::Scan(TextScan::SkipWhiteSpace),
     ] {
         assert_eq!(
             TranslationRead::from_external("C", read.entry_point()),
@@ -86,7 +89,10 @@ fn catalog_rows_are_identified_by_language_and_entry_point() {
             .filter(|argument| matches!(argument, ReadArgument::Output(..)))
             .count();
         let expected = match read {
-            TranslationRead::ScanInteger | TranslationRead::ReadLine => 2,
+            TranslationRead::Scan(
+                TextScan::Integer | TextScan::Real | TextScan::Identifier | TextScan::String,
+            )
+            | TranslationRead::ReadLine => 2,
             _ => 1,
         };
         assert_eq!(outputs + usize::from(read.returns().is_some()), expected);
@@ -359,10 +365,59 @@ fn string_comparison_orders_bytes_as_strcmp_does() {
 }
 
 #[test]
+fn text_scanners_return_byte_positions_and_original_spelling() {
+    use TextScan::{Identifier, String as Quoted};
+    for (kind, source, start, next, text) in [
+        (Identifier, "é A9_z[", 3, 8, "A9_z"),
+        (Identifier, " _abc", 1, 1, ""),
+        (Identifier, " é", 3, 3, ""),
+        (Identifier, "a\0b", 1, 2, "a"),
+        (Quoted, " \"é\"", 1, 6, "é"),
+        (Quoted, r#" "a\"b","#, 1, 8, r#"a\"b"#),
+        (Quoted, " \"\"", 1, 1, ""),
+        (Quoted, "  \"abc", 2, 2, ""),
+    ] {
+        let result = TranslationRead::Scan(kind)
+            .evaluate_with_files(&[string(source), Value::Integer(start)], None);
+        assert_eq!(
+            result,
+            Ok(vec![Value::Integer(next), string(text)]),
+            "{source:?}"
+        );
+    }
+}
+
+#[test]
+fn real_scanner_preserves_c_output_order_and_rounds_to_binary64() {
+    let scan = |s, unsigned| {
+        TranslationRead::Scan(TextScan::Real)
+            .evaluate_with_files(&[string(s), Value::Integer(1), Value::Bool(unsigned)], None)
+    };
+    for (source, unsigned, next, expected) in [
+        (" -1.5E-2;", false, 9, -0.015_f64),
+        (" +4", true, 1, 0.0),
+        (" 1e+", false, 1, 0.0),
+        ("-0.", false, 4, -0.0),
+        (".25\0e3", false, 4, 0.25),
+        ("5e-324", false, 7, f64::from_bits(1)),
+        ("9007199254740993", true, 17, 9007199254740992.0),
+        ("1.7976931348623157e308", false, 23, f64::MAX),
+    ] {
+        let result = scan(source, unsigned).unwrap();
+        let [Value::Integer(index), Value::Real(value)] = result.as_slice() else {
+            panic!("{source}: unexpected output {result:?}");
+        };
+        assert_eq!(*index, next, "{source}");
+        assert_eq!(value.to_bits(), expected.to_bits(), "{source}");
+    }
+    assert!(scan("1.7976931348623159e308", false).is_err());
+}
+
+#[test]
 fn integer_scanner_consumes_a_complete_token_or_nothing() {
     let roots = ResourceRoots::new();
     let scan = |s: &str, start, unsigned| {
-        TranslationRead::ScanInteger.evaluate(
+        TranslationRead::Scan(TextScan::Integer).evaluate(
             &[string(s), Value::Integer(start), Value::Bool(unsigned)],
             &roots,
         )
@@ -396,7 +451,7 @@ fn integer_scanner_consumes_a_complete_token_or_nothing() {
         assert!(scan(text, start, false).is_err());
     }
     assert_eq!(
-        TranslationRead::SkipWhiteSpace
+        TranslationRead::Scan(TextScan::SkipWhiteSpace)
             .evaluate(&[string("\t\n\x0b\x0c\r \0"), Value::Integer(1)], &roots),
         Ok(vec![Value::Integer(7)])
     );
