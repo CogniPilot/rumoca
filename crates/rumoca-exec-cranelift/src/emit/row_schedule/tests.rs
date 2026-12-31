@@ -38,7 +38,9 @@ fn interleaved_chains(width: u32, depth: u32) -> Vec<LinearOp> {
 fn store_slots(function: &Function) -> Vec<usize> {
     let block = function.layout.entry_block().unwrap();
     let params = function.dfg.block_params(block);
-    let output = params[params.len() - 2];
+    let [.., output, _offsets, _scratch] = *params else {
+        panic!("missing scalar program arguments");
+    };
     function
         .layout
         .blocks()
@@ -59,7 +61,9 @@ fn input_flags(function: &Function) -> Vec<MemFlags> {
     let params = function
         .dfg
         .block_params(function.layout.entry_block().unwrap());
-    let inputs = &params[..params.len() - 2];
+    let [inputs @ .., _output, _offsets, _scratch] = params else {
+        panic!("missing scalar program arguments");
+    };
     function
         .layout
         .blocks()
@@ -82,7 +86,13 @@ fn large_jacobian_groups_stores_by_chain_without_changing_slots() {
     let row = interleaved_chains(width, depth);
     let mut emitter = CraneliftEmitter::new(None).unwrap();
     let id = emitter
-        .compile_row(&row, &plan_row(&row).unwrap(), RowKind::JacobianV, "chains")
+        .compile_row(
+            &row,
+            &plan_row(&row).unwrap(),
+            RowKind::JacobianV,
+            "chains",
+            false,
+        )
         .unwrap();
     let function = emitter.module.queued_body(id);
     let loads = input_flags(function);
@@ -145,7 +155,7 @@ fn missing_input_proof_or_output_mismatch_preserves_the_original_emission() {
         let mut emitter = CraneliftEmitter::new(None).unwrap();
         let other = plan_row(&source).unwrap();
         let id = emitter
-            .compile_row(&row, &other, RowKind::JacobianV, "unproven")
+            .compile_row(&row, &other, RowKind::JacobianV, "unproven", false)
             .unwrap();
         // Inspect only. The deliberately inconsistent plans cannot authorize a call.
         let function = emitter.module.queued_body(id);
@@ -172,7 +182,13 @@ fn late_fault_keeps_even_the_first_input_load_ordered_and_the_public_buffer_unto
     row.push(LinearOp::StoreOutput { src: 0 });
     let mut emitter = CraneliftEmitter::new(None).unwrap();
     let id = emitter
-        .compile_row(&row, &plan_row(&row).unwrap(), RowKind::JacobianV, "fault")
+        .compile_row(
+            &row,
+            &plan_row(&row).unwrap(),
+            RowKind::JacobianV,
+            "fault",
+            false,
+        )
         .unwrap();
     let function = emitter.module.queued_body(id);
     assert!(!input_flags(function)[0].readonly());

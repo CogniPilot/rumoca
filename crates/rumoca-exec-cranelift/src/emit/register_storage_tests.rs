@@ -509,8 +509,8 @@ fn only_programs_without_scratch_lose_their_frame() {
     let compiled = compile_jacobian_rows(&[small.clone(), taped.clone(), small]).unwrap();
     assert_eq!(
         super::scratch::elided_frames_on_this_thread() - before,
-        3,
-        "the two small programs and the whole-call batch lose their frame; the tape program keeps it"
+        2,
+        "the shared small body and whole-call batch lose their frames, the tape program keeps its frame"
     );
     let y: Vec<f64> = (0..4000).map(|i| i as f64 - 7.5).collect();
     let seed: Vec<f64> = (0..4000).map(|i| 0.5 + i as f64).collect();
@@ -523,4 +523,6 @@ fn only_programs_without_scratch_lose_their_frame() {
         assert_eq!(value.to_bits(), selected.to_bits(), "program {program}");
     }
     assert_eq!(whole[0].to_bits(), seed[0].to_bits());
+    assert_eq!(whole[1].to_bits(), seed[3999].to_bits());
+    assert_eq!(whole[2].to_bits(), seed[0].to_bits());
 }

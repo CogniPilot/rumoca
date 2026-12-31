@@ -44,6 +44,7 @@ mod register_storage;
 #[cfg(test)]
 mod register_storage_tests;
 mod row_schedule;
+mod row_templates;
 mod scratch;
 #[cfg(test)]
 pub(crate) use scratch::{
@@ -77,6 +78,7 @@ use interpreter::execute_row;
 use native_entry_trace::EntryUse;
 use owned_jit_module::{OwnedJitModule, declare_far_call_in_func};
 pub(crate) use projection_batch::SharedProjectionModule;
+use row_templates::{JacobianProgramFn, ResidualProgramFn, RowEntry, RowTemplates};
 #[cfg(test)]
 use rumoca_ir_solve::resolve_indexed_slot;
 pub(crate) use scratch::NativeScratch;
@@ -135,7 +137,7 @@ struct CompiledResidualJit {
 }
 
 enum ResidualJit {
-    Whole(ResidualRowFn),
+    Whole(RowEntry<ResidualProgramFn>),
     Chunked(Box<[ResidualChunkFn]>),
 }
 
@@ -158,7 +160,7 @@ enum LoweredConditionalOutput {
 struct CompiledJacobianRow {
     usage: EntryUse,
     plan: RowPlan,
-    jit: JacobianRowFn,
+    jit: RowEntry<JacobianProgramFn>,
     scratch: scratch::ScratchOwner,
     #[cfg(test)]
     interpreter_supported: bool,
@@ -169,7 +171,7 @@ struct CompiledJacobianRow {
 enum JacobianWholeEntry {
     Batch {
         usage: EntryUse,
-        jit: JacobianRowFn,
+        jit: RowEntry<JacobianProgramFn>,
         scratch: scratch::ScratchOwner,
         rows: std::ops::Range<usize>,
         output_start: usize,
@@ -504,15 +506,16 @@ impl CompiledJacobianRows {
                     usage.record("jacobian_batch");
                     let output = &mut out[*output_start..*output_start + *output_count];
                     // SAFETY: compile_call_batch declared this function with the
-                    // JacobianRowFn ABI, prevalidation bounds every y/p/seed
+                    // JacobianProgramFn ABI, prevalidation bounds every y/p/seed
                     // read, and `output` holds exactly these programs' outputs.
                     let status = scratch.invoke(|arena| unsafe {
-                        jit(
+                        (jit.function)(
                             ctx.y.as_ptr(),
                             ctx.p.as_ptr(),
                             ctx.t,
                             ctx.v.as_ptr(),
                             output.as_mut_ptr(),
+                            jit.offsets.as_ptr(),
                             arena,
                         )
                     });
@@ -597,7 +600,7 @@ pub(crate) enum RowKind {
 
 #[derive(Clone)]
 enum ResidualFuncIds {
-    Whole(FuncId),
+    Whole(RowEntry),
     Chunked(Vec<FuncId>),
 }
 
@@ -749,6 +752,11 @@ fn compile_residual_functions(
     plans: &[RowPlan],
     selectable: bool,
 ) -> Result<Vec<PendingResidual>, CompileError> {
+    let mut templates = if selectable {
+        RowTemplates::repeated(rows)
+    } else {
+        RowTemplates::default()
+    };
     let mut pending = Vec::new();
     let mut row_start = 0usize;
     let mut output_start = 0usize;
@@ -757,7 +765,7 @@ fn compile_residual_functions(
         let output_count = plans.iter().map(RowPlan::output_count).sum();
         let func_id = emitter.compile_residual_batch(rows, plans)?;
         pending.push((
-            ResidualFuncIds::Whole(func_id),
+            ResidualFuncIds::Whole(RowEntry::plain(func_id)),
             0,
             output_start,
             output_count,
@@ -770,7 +778,12 @@ fn compile_residual_functions(
         if selectable || residual_program_cost(&rows[row_start]) > RESIDUAL_CHUNK_THRESHOLD {
             let output_count = plans[row_start].output_count();
             pending.push((
-                emitter.compile_residual_program(&rows[row_start], &plans[row_start], row_start)?,
+                emitter.compile_residual_program(
+                    &rows[row_start],
+                    &plans[row_start],
+                    row_start,
+                    &mut templates,
+                )?,
                 plans[row_start].register_count(),
                 output_start,
                 output_count,
@@ -799,7 +812,7 @@ fn compile_residual_functions(
         let func_id = emitter
             .compile_residual_batch(&rows[row_start..row_end], &plans[row_start..row_end])?;
         pending.push((
-            ResidualFuncIds::Whole(func_id),
+            ResidualFuncIds::Whole(RowEntry::plain(func_id)),
             0,
             output_start,
             output_count,
@@ -833,9 +846,7 @@ fn finalize_residual_jits(
     let mut jits = checked_vec_with_capacity(pending.len(), "compiled residual batches")?;
     for (func_ids, register_count, output_start, output_count, frame_cells) in pending {
         let jit = match func_ids {
-            ResidualFuncIds::Whole(func_id) => {
-                ResidualJit::Whole(finalized_residual_fn(module, func_id)?)
-            }
+            ResidualFuncIds::Whole(entry) => ResidualJit::Whole(entry.residual(module)?),
             ResidualFuncIds::Chunked(func_ids) => ResidualJit::Chunked(
                 func_ids
                     .into_iter()
@@ -876,23 +887,26 @@ fn compile_jacobian_rows_attached(
 ) -> Result<CompiledJacobianRows, CompileError> {
     let mut emitter = CraneliftEmitter::new(pure_calls.clone())?;
     let plans = plan_rows(rows)?;
+    let mut templates = RowTemplates::repeated(rows);
     let mut func_ids = checked_vec_with_capacity(rows.len(), "Jacobian row function ids")?;
     for (index, row) in rows.iter().enumerate() {
         validate_row_supported_by_jit(row, RowKind::JacobianV)?;
-        let name = match projection {
-            Some(block) => format!("rumoca_projection_{block}_jacobian_row_{index}"),
-            None => format!("rumoca_jacobian_row_{index}"),
-        };
-        let func_id = emitter.compile_row(row, &plans[index], RowKind::JacobianV, &name)?;
-        func_ids.push(func_id);
+        let plan = &plans[index];
+        func_ids.push(templates.compile(row, |indexed| {
+            let name = match projection {
+                Some(block) => format!("rumoca_projection_{block}_jacobian_row_{index}"),
+                None => format!("rumoca_jacobian_row_{index}"),
+            };
+            emitter.compile_row(row, plan, RowKind::JacobianV, &name, indexed)
+        })?);
     }
-    let whole_ids = compile_jacobian_whole(&mut emitter, rows, &func_ids)?;
+    let whole_ids = call_batch::compile_jacobian_whole(&mut emitter, rows, &func_ids)?;
     finalize_jit_module(&mut emitter.module)?;
     let input_requirements = input_requirements_for_plans(&plans);
     let reservation = calls_reservation(emitter.pure_calls.as_deref());
     let mut compiled_rows = checked_vec_with_capacity(rows.len(), "compiled Jacobian rows")?;
-    for ((plan, func_id), source) in plans.into_iter().zip(func_ids).zip(rows) {
-        let jit = finalized_jacobian_fn(&emitter.module, func_id)?;
+    for ((plan, entry), source) in plans.into_iter().zip(func_ids).zip(rows) {
+        let jit = entry.jacobian(&emitter.module)?;
         compiled_rows.push(CompiledJacobianRow {
             usage: Default::default(),
             plan,
@@ -917,7 +931,7 @@ fn compile_jacobian_rows_attached(
         whole.push(match func_id {
             Some(func_id) => JacobianWholeEntry::Batch {
                 usage: Default::default(),
-                jit: finalized_jacobian_fn(&emitter.module, func_id)?,
+                jit: func_id.jacobian(&emitter.module)?,
                 scratch: scratch::ScratchOwner::with_first_chunk(entry_frame_cells(
                     &sources[rows.clone()],
                     RowKind::JacobianV,
@@ -950,48 +964,6 @@ fn compile_jacobian_rows_attached(
     })
 }
 
-/// Consecutive programs of a whole-set Jacobian call, and their batch function
-/// when there is more than one.
-type JacobianWholeGroup = (std::ops::Range<usize>, Option<FuncId>);
-
-/// Group consecutive Jacobian programs for whole-set calls, as residual
-/// batches are grouped: at most `RESIDUAL_BATCH_OPS` of work each, and a
-/// program over `RESIDUAL_CHUNK_THRESHOLD` on its own. A group of one keeps
-/// its per-program function (`None`); larger groups are compiled as one.
-fn compile_jacobian_whole(
-    emitter: &mut CraneliftEmitter,
-    rows: &[Vec<LinearOp>],
-    row_functions: &[FuncId],
-) -> Result<Vec<JacobianWholeGroup>, CompileError> {
-    let mut groups = Vec::new();
-    let mut start = 0usize;
-    while start < rows.len() {
-        let mut end = start;
-        let mut operation_count = 0usize;
-        while end < rows.len() && residual_program_cost(&rows[end]) <= RESIDUAL_CHUNK_THRESHOLD {
-            let next = operation_count.saturating_add(residual_program_cost(&rows[end]));
-            if end > start && next > RESIDUAL_BATCH_OPS {
-                break;
-            }
-            operation_count = next;
-            end += 1;
-        }
-        let end = end.max(start + 1);
-        let func_id = if end - start > 1 {
-            Some(emitter.compile_call_batch(
-                &rows[start..end],
-                &row_functions[start..end],
-                RowKind::JacobianV,
-            )?)
-        } else {
-            None
-        };
-        groups.push((start..end, func_id));
-        start = end;
-    }
-    Ok(groups)
-}
-
 fn plan_rows<R: AsRef<[LinearOp]>>(rows: &[R]) -> Result<Vec<RowPlan>, CompileError> {
     let mut plans = checked_vec_with_capacity(rows.len(), "row plans")?;
     for row in rows {
@@ -1021,7 +993,7 @@ fn finalized_residual_fn(
             "Cranelift returned a null residual function pointer".to_string(),
         ));
     }
-    // SAFETY: Both the row emitter and call batch use the ResidualRowFn
+    // SAFETY: The residual tensor kernel uses the ResidualRowFn
     // signature with a separate output slice, scratch pointer and u8 status.
     // The compiled owner keeps the module alive for every call.
     Ok(unsafe { std::mem::transmute::<*const u8, ResidualRowFn>(ptr) })
@@ -1037,7 +1009,7 @@ fn finalized_jacobian_fn(
             "Cranelift returned a null Jacobian function pointer".to_string(),
         ));
     }
-    // SAFETY: Both the row emitter and call batch use the JacobianRowFn
+    // SAFETY: The directional tensor and projection kernels use the JacobianRowFn
     // signature with a seed, separate output slice, scratch pointer and u8
     // status. The compiled owner keeps the module alive for every call.
     Ok(unsafe { std::mem::transmute::<*const u8, JacobianRowFn>(ptr) })
@@ -1067,11 +1039,19 @@ unsafe fn call_residual_jit(
     out: &mut [f64],
 ) -> u8 {
     match &compiled.jit {
-        ResidualJit::Whole(jit) => {
-            // SAFETY: prevalidation proves all input/output accesses.
-            compiled
-                .scratch
-                .invoke(|arena| unsafe { jit(y.as_ptr(), p.as_ptr(), t, out.as_mut_ptr(), arena) })
+        ResidualJit::Whole(entry) => {
+            // SAFETY: prevalidation bounds all accesses. Each entry carries
+            // exactly the static slot offsets its program reads.
+            compiled.scratch.invoke(|arena| unsafe {
+                (entry.function)(
+                    y.as_ptr(),
+                    p.as_ptr(),
+                    t,
+                    out.as_mut_ptr(),
+                    entry.offsets.as_ptr(),
+                    arena,
+                )
+            })
         }
         ResidualJit::Chunked(chunks) => {
             // Chunk functions exchange compiler registers through this tape.
@@ -1108,15 +1088,16 @@ unsafe fn call_jacobian_jit(
     out: &mut [f64],
 ) -> u8 {
     // SAFETY: the caller guarantees the function pointer came from
-    // finalized_jacobian_fn, prevalidation ensures any loaded y/p/seed indices
+    // RowEntry::jacobian, prevalidation ensures any loaded y/p/seed indices
     // are in bounds, and `out` has room for this program's outputs.
     row.scratch.invoke(|arena| unsafe {
-        (row.jit)(
+        (row.jit.function)(
             y.as_ptr(),
             p.as_ptr(),
             t,
             v.as_ptr(),
             out.as_mut_ptr(),
+            row.jit.offsets.as_ptr(),
             arena,
         )
     })
@@ -1615,8 +1596,9 @@ impl CraneliftEmitter {
         plan: &RowPlan,
         kind: RowKind,
         name: &str,
+        indexed: bool,
     ) -> Result<FuncId, CompileError> {
-        self.compile_row_function(&[row], std::slice::from_ref(plan), kind, name)
+        self.compile_row_function(&[row], std::slice::from_ref(plan), kind, name, indexed)
     }
 
     fn compile_residual_program(
@@ -1624,16 +1606,20 @@ impl CraneliftEmitter {
         row: &[LinearOp],
         plan: &RowPlan,
         row_index: usize,
+        templates: &mut RowTemplates,
     ) -> Result<ResidualFuncIds, CompileError> {
         let profile_id = NEXT_RESIDUAL_KERNEL_ID.fetch_add(1, Ordering::Relaxed);
         if row.len() <= RESIDUAL_CHUNK_THRESHOLD || !row.iter().cloned().all(chunkable_op) {
-            return self
-                .compile_row(
-                    row,
-                    plan,
-                    RowKind::Residual,
-                    &format!("rumoca_residual_program_{profile_id}_row_{row_index}"),
-                )
+            return templates
+                .compile(row, |indexed| {
+                    self.compile_row(
+                        row,
+                        plan,
+                        RowKind::Residual,
+                        &format!("rumoca_residual_program_{profile_id}_row_{row_index}"),
+                        indexed,
+                    )
+                })
                 .map(ResidualFuncIds::Whole);
         }
         let mut output_base = 0usize;
@@ -1666,7 +1652,7 @@ impl CraneliftEmitter {
     ) -> Result<FuncId, CompileError> {
         let profile_id = NEXT_RESIDUAL_KERNEL_ID.fetch_add(1, Ordering::Relaxed);
         let name = format!("rumoca_residual_batch_{profile_id}");
-        self.compile_row_function(rows, plans, RowKind::Residual, &name)
+        self.compile_row_function(rows, plans, RowKind::Residual, &name, false)
     }
 
     /// One or more programs with shared inputs and a separate dense output slice.
@@ -1676,21 +1662,12 @@ impl CraneliftEmitter {
         plans: &[RowPlan],
         kind: RowKind,
         name: &str,
+        indexed: bool,
     ) -> Result<FuncId, CompileError> {
         self.prepare_row_conditionals(rows.iter().map(AsRef::as_ref), kind)?;
         let pointer_type = self.module.target_config().pointer_type();
 
-        let mut signature = self.module.make_signature();
-        signature.returns.push(AbiParam::new(types::I8));
-        signature.params.push(AbiParam::new(pointer_type)); // y
-        signature.params.push(AbiParam::new(pointer_type)); // p
-        signature.params.push(AbiParam::new(types::F64)); // t
-        if kind.has_seed() {
-            signature.params.push(AbiParam::new(pointer_type)); // v
-        }
-        signature.params.push(AbiParam::new(pointer_type)); // out (written, not returned)
-
-        signature.params.push(AbiParam::new(pointer_type)); // caller-owned scratch
+        let signature = self.program_signature(kind);
         let func_id = self
             .module
             .declare_function(name, Linkage::Local, &signature)
@@ -1752,7 +1729,9 @@ impl CraneliftEmitter {
                     known_constants: HashMap::new(),
                 };
                 count_lowered_program_body();
-                output_base = row_lower.lower_row_outputs_from(row, out_ptr, output_base)?;
+                let offsets = indexed.then_some(params[params.len() - 2]);
+                output_base =
+                    row_lower.lower_row_outputs_from(row, out_ptr, output_base, offsets)?;
                 conditional_results = std::mem::take(&mut row_lower.conditional_results);
             }
             row_schedule::group_stores(fb.func, entry, plans, y_ptr, p_ptr, v_ptr, out_ptr);
@@ -1827,7 +1806,7 @@ impl CraneliftEmitter {
                 fold_carried_versions: Vec::new(),
                 known_constants: HashMap::new(),
             };
-            row_lower.lower_row_outputs_from(chunk, params[3], output_base)?;
+            row_lower.lower_row_outputs_from(chunk, params[3], output_base, None)?;
             status::succeed(&mut fb);
             scratch::finalize(fb);
         }
@@ -2388,11 +2367,18 @@ impl<'a, 'b> RowLowerCtx<'a, 'b> {
         row: &[LinearOp],
         out_ptr: cranelift_codegen::ir::Value,
         output_base: usize,
+        offsets: Option<cranelift_codegen::ir::Value>,
     ) -> Result<usize, CompileError> {
+        let mut ordinal = 0;
         let mut out_idx = i32::try_from(output_base)
             .map_err(|_| CompileError::Backend("residual output index exceeds i32".to_string()))?;
         for op in row {
             self.source_operation = op as *const _;
+            if let Some(offsets) = offsets
+                && self.lower_template_load(op, offsets, &mut ordinal)?
+            {
+                continue;
+            }
             out_idx = self.lower_recorded_output(op, out_ptr, out_idx)?;
         }
         Ok(out_idx as usize)
@@ -7178,17 +7164,20 @@ fn bool_to_f64(
     fb.ins().select(value, one, zero)
 }
 
+fn load_byte_offset(index: usize) -> Result<i32, CompileError> {
+    let bytes = index
+        .checked_mul(std::mem::size_of::<f64>())
+        .ok_or_else(|| CompileError::Backend("load index overflow".to_string()))?;
+    i32::try_from(bytes).map_err(|_| CompileError::Backend("load offset exceeds i32".to_string()))
+}
+
 fn load_f64(
     fb: &mut FunctionBuilder<'_>,
     flags: MemFlags,
     base: cranelift_codegen::ir::Value,
     index: usize,
 ) -> Result<cranelift_codegen::ir::Value, CompileError> {
-    let byte_offset = index
-        .checked_mul(std::mem::size_of::<f64>())
-        .ok_or_else(|| CompileError::Backend("load index overflow".to_string()))?;
-    let offset = i32::try_from(byte_offset)
-        .map_err(|_| CompileError::Backend("load offset exceeds i32".to_string()))?;
+    let offset = load_byte_offset(index)?;
     Ok(fb.ins().load(types::F64, flags, base, offset))
 }
 
