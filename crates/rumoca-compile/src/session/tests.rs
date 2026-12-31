@@ -25,6 +25,7 @@ mod operator_record_closure_tests;
 mod overconstrained_closure_tests;
 mod package_def_map_tests;
 mod persisted_summary_tests;
+mod quoted_identifiers;
 mod record_forwarding_tests;
 mod reported_bug_regressions;
 mod semantic_diagnostics_tests;

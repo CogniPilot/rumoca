@@ -533,7 +533,7 @@ fn check_connector_restrictions(
     }
 
     for (name, comp) in &class.components {
-        if let Some(type_class) = find_class_by_name(def, &comp.type_name.to_string())
+        if let Some(type_class) = find_class_by_name(def, &comp.type_name)
             && !matches!(
                 type_class.class_type,
                 ClassType::Connector | ClassType::Record | ClassType::Type
@@ -808,7 +808,7 @@ fn component_type_class<'a>(
         return Some(type_class);
     }
 
-    find_class_by_name(def, &comp.type_name.to_string())
+    find_class_by_name(def, &comp.type_name)
 }
 
 fn resolve_component_reference_target<'a>(
@@ -1063,7 +1063,7 @@ fn check_block_connector_causality_restrictions(
 
     for (name, comp) in &class.components {
         let type_name = comp.type_name.to_string();
-        if let Some(tc) = find_class_by_name(def, &type_name)
+        if let Some(tc) = find_class_by_name(def, &comp.type_name)
             && tc.class_type == ClassType::Connector
                 // Expandable signal buses are intentionally used without
                 // component-level input/output causality on block members.

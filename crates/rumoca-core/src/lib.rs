@@ -31,6 +31,7 @@
 
 use indexmap::IndexSet;
 use miette::{Diagnostic as MietteDiagnostic, LabeledSpan, NamedSource, Severity};
+use rendered_path::Boundary;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -53,6 +54,7 @@ pub mod linear_solve;
 mod modelica_builtins;
 pub mod native_body;
 pub mod real_math;
+mod rendered_path;
 pub mod resource_roots;
 pub mod simulation_terminal;
 mod source_map;
@@ -322,7 +324,7 @@ mod solver_name_tests {
     }
 }
 
-/// Split a dotted path while preserving dots inside bracket expressions.
+/// Split a dotted path while preserving quoted identifiers and bracket expressions.
 ///
 /// For `bus[data.medium].pin.v`, returns `["bus[data.medium]", "pin", "v"]`.
 pub fn split_path_with_indices(path: &str) -> Vec<&str> {
@@ -331,53 +333,25 @@ pub fn split_path_with_indices(path: &str) -> Vec<&str> {
     parts
 }
 
-/// Visit non-empty top-level dotted path segments while preserving dots inside
-/// bracket expressions.
+/// Visit non-empty path segments, preserving quoted identifiers and bracket expressions.
 pub fn visit_top_level_path_segments<'a>(path: &'a str, mut visit: impl FnMut(&'a str)) {
-    let mut start = 0;
-    let mut bracket_depth = 0usize;
-    for (idx, byte) in path.bytes().enumerate() {
-        match byte {
-            b'[' => bracket_depth += 1,
-            b']' => bracket_depth = bracket_depth.saturating_sub(1),
-            b'.' if bracket_depth == 0 => {
-                if start < idx {
-                    visit(&path[start..idx]);
-                }
-                start = idx + 1;
-            }
-            _ => {}
+    for segment in rendered_path::segments(path) {
+        if !segment.is_empty() {
+            visit(segment);
         }
-    }
-    if start < path.len() {
-        visit(&path[start..]);
     }
 }
 
 /// Return the byte index of the last top-level `.` in `path`.
 ///
-/// Dots inside bracketed subscripts (e.g. `a[b.c]`) are ignored.
+/// Dots inside quoted identifiers and subscript expressions are ignored.
 pub fn find_last_top_level_dot(path: &str) -> Option<usize> {
-    let bytes = path.as_bytes();
-    let mut idx = bytes.len();
-    while idx > 0 {
-        idx -= 1;
-        match bytes[idx] {
-            b'.' => return Some(idx),
-            b']' => break,
-            _ => {}
-        }
-    }
-    if idx == 0 && bytes.first().copied() != Some(b']') {
-        return None;
-    }
-
-    let mut bracket_depth = 0usize;
+    // Ordinary leaves only require scanning the final segment. A closing
+    // delimiter needs the forward scan to account for escapes and nesting.
     for (idx, byte) in path.bytes().enumerate().rev() {
         match byte {
-            b']' => bracket_depth += 1,
-            b'[' => bracket_depth = bracket_depth.saturating_sub(1),
-            b'.' if bracket_depth == 0 => return Some(idx),
+            b'.' => return Some(idx),
+            b']' | b'\'' | b'"' => return rendered_path::dots(path).last(),
             _ => {}
         }
     }
@@ -385,19 +359,8 @@ pub fn find_last_top_level_dot(path: &str) -> Option<usize> {
 }
 
 /// Return the byte index of the first top-level `.` in `path`.
-///
-/// Dots inside bracketed subscripts (e.g. `a[b.c]`) are ignored.
 pub fn find_first_top_level_dot(path: &str) -> Option<usize> {
-    let mut bracket_depth = 0usize;
-    for (idx, byte) in path.bytes().enumerate() {
-        match byte {
-            b'[' => bracket_depth += 1,
-            b']' => bracket_depth = bracket_depth.saturating_sub(1),
-            b'.' if bracket_depth == 0 => return Some(idx),
-            _ => {}
-        }
-    }
-    None
+    rendered_path::dots(path).next()
 }
 
 /// True when `path` has at least one top-level `.`.
@@ -537,16 +500,14 @@ pub fn first_path_segment_without_index(path: &str) -> Option<&str> {
 ///
 /// For `bus[data.medium].pin.v`, returns `bus[data.medium]`.
 pub fn rendered_top_level_segment(path: &str) -> Option<&str> {
-    let mut depth = 0usize;
-    for (idx, ch) in path.char_indices() {
-        match ch {
-            '[' => depth += 1,
-            ']' => depth = depth.checked_sub(1)?,
-            '.' if depth == 0 => return Some(&path[..idx]),
-            _ => {}
+    for boundary in rendered_path::boundaries(path) {
+        match boundary {
+            Boundary::Dot(idx) => return Some(&path[..idx]),
+            Boundary::Unmatched(_) => return None,
+            Boundary::Subscript { .. } => {}
         }
     }
-    (depth == 0 && !path.is_empty()).then_some(path)
+    (!path.is_empty()).then_some(path)
 }
 
 /// Strip array indexing from a top-level path segment.
@@ -564,16 +525,18 @@ pub fn normalize_top_level_segment(segment: &str) -> &str {
 /// - `R[1].w` -> `R.w`
 pub fn strip_all_subscripts(path: &str) -> String {
     let mut out = String::with_capacity(path.len());
-    let mut depth = 0usize;
-    for ch in path.chars() {
-        match ch {
-            '[' => depth += 1,
-            ']' if depth > 0 => depth -= 1,
-            ']' => {}
-            _ if depth == 0 => out.push(ch),
-            _ => {}
-        }
+    let mut from = 0;
+    for boundary in rendered_path::boundaries(path) {
+        let (start, end) = match boundary {
+            Boundary::Dot(_) => continue,
+            Boundary::Subscript { start, end } => (start, end),
+            Boundary::Unmatched(i) if path.as_bytes()[i] == b'[' => (i, path.len() - 1),
+            Boundary::Unmatched(i) => (i, i),
+        };
+        out.push_str(&path[from..start]);
+        from = end + 1;
     }
+    out.push_str(&path[from..]);
     out
 }
 
@@ -612,30 +575,15 @@ pub fn subscript_fallback_chain(name: &str) -> Vec<VarName> {
 
 /// Return the byte-span of the last top-level `[ ... ]` group in a name.
 pub fn last_top_level_subscript_span(name: &str) -> Option<(usize, usize)> {
-    let mut depth = 0usize;
-    let mut group_start = None;
-    let mut last_group = None;
-
-    for (idx, ch) in name.char_indices() {
-        match ch {
-            '[' => {
-                if depth == 0 {
-                    group_start = Some(idx);
-                }
-                depth += 1;
-            }
-            ']' => {
-                depth = depth.checked_sub(1)?;
-                if depth == 0 {
-                    let start = group_start?;
-                    last_group = Some((start, idx));
-                }
-            }
-            _ => {}
+    let mut last = None;
+    for boundary in rendered_path::boundaries(name) {
+        match boundary {
+            Boundary::Subscript { start, end } => last = Some((start, end)),
+            Boundary::Dot(_) => {}
+            Boundary::Unmatched(_) => return None,
         }
     }
-
-    (depth == 0).then_some(last_group).flatten()
+    last
 }
 
 /// Convert an IR source span to miette's SourceSpan for error reporting.
@@ -1434,6 +1382,37 @@ macro_rules! error_constructor {
 #[cfg(test)]
 mod path_utils_tests {
     use super::*;
+
+    #[test]
+    fn quoted_dots_belong_to_the_identifier_at_every_path_boundary() {
+        let path = r#"'a.\'b'.'c.d'[index.'.'].ε.'e.\\'"#;
+        let expected = [r#"'a.\'b'"#, "'c.d'[index.'.']", "ε", r#"'e.\\'"#];
+        assert_eq!(split_path_with_indices(path), expected);
+        assert_eq!(rendered_top_level_segment(path), Some(expected[0]));
+        assert_eq!(top_level_last_segment(path), expected[3]);
+        assert_eq!(parent_scope(path), Some(expected[..3].join(".").as_str()));
+        assert!(!has_top_level_dot(expected[0]));
+        let name = VarName::intern(path);
+        assert_eq!(name.segments(), expected);
+        assert_eq!(name.root_split(), split_first_top_level(path));
+        assert_eq!(name.scope_split(), split_last_top_level(path));
+        assert!(!VarName::intern("'a.b'").is_nested());
+    }
+
+    #[test]
+    fn quoted_brackets_are_not_subscripts() {
+        let path = r#"'a[..'.b[f("].", 'x]')].'c.]'"#;
+        assert_eq!(
+            split_path_with_indices(path),
+            ["'a[..'", r#"b[f("].", 'x]')]"#, "'c.]'"]
+        );
+        assert_eq!(strip_all_subscripts(path), "'a[..'.b.'c.]'");
+        assert_eq!(
+            component_path_base_name(path).as_deref(),
+            Some("'a[..'.b.'c.]'")
+        );
+        assert_eq!(strip_array_index("'a['[']']"), "'a['");
+    }
 
     #[test]
     fn rendered_top_level_segment_preserves_dots_inside_subscripts() {

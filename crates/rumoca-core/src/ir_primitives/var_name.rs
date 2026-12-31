@@ -6,6 +6,7 @@
 //! semantic code ever re-parses a rendered path.
 
 use super::*;
+use crate::rendered_path;
 
 /// Process-local interned identity for a [`VarName`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
@@ -66,29 +67,18 @@ pub struct VarName {
 /// use sites.
 struct VarNameData {
     text: Box<str>,
-    /// Byte offsets of the top-level dots (dots inside subscript brackets are
-    /// not segment boundaries).
+    /// Byte offsets of the separators outside quoted identifiers and subscripts.
     top_level_dots: Box<[u32]>,
 }
 
 impl VarNameData {
     fn new(text: &str) -> Self {
-        let mut top_level_dots = Vec::new();
-        let mut bracket_depth = 0usize;
-        for (index, byte) in text.bytes().enumerate() {
-            match byte {
-                b'[' => bracket_depth += 1,
-                b']' => bracket_depth = bracket_depth.saturating_sub(1),
-                b'.' if bracket_depth == 0 => {
-                    top_level_dots
-                        .push(u32::try_from(index).expect("VarName text exceeds u32 bytes"));
-                }
-                _ => {}
-            }
-        }
+        let top_level_dots = rendered_path::dots(text)
+            .map(|index| u32::try_from(index).expect("VarName text exceeds u32 bytes"))
+            .collect();
         Self {
             text: Box::from(text),
-            top_level_dots: top_level_dots.into_boxed_slice(),
+            top_level_dots,
         }
     }
 }
