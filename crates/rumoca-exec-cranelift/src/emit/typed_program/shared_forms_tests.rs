@@ -1,5 +1,11 @@
 use super::*;
 use crate::emit::host_runtime::take_sin_calls;
+use crate::emit::{
+    compile_jacobian_rows_with_pure_calls, compile_selectable_residual_rows,
+    lowered_program_bodies_on_this_thread,
+};
+use solve::LinearOp;
+use std::rc::Rc;
 
 fn at(start: usize) -> rumoca_core::Span {
     rumoca_core::Span::from_offsets(
@@ -126,6 +132,59 @@ fn an_invocation_of_the_same_body_allocation_reuses_its_source_code() {
     }
 }
 
+#[test]
+fn row_templates_use_the_same_value_and_directional_entries_across_invocations() {
+    let table = sine_table(solve::SolvePureCallForms::PrimalAndDirectional);
+    let calls = Rc::new(CompiledPureCallTable::compile(&table).unwrap());
+    let sites = [0, 1].map(|i| table.owners()[i].call_site());
+    let rows = [0, 1].map(|i| {
+        vec![
+            LinearOp::LoadY { dst: 0, index: i },
+            LinearOp::PureCall {
+                dst_start: 1,
+                input_starts: Box::new([0]),
+                site: sites[i].clone(),
+            },
+            LinearOp::TensorFill {
+                dst_start: 2,
+                value_start: 1,
+                count: 2,
+                lanes: 1,
+            },
+            LinearOp::StoreOutput { src: 3 },
+        ]
+    });
+    let before = lowered_program_bodies_on_this_thread();
+    let value = compile_selectable_residual_rows(&rows, Some(calls.clone())).unwrap();
+    assert_eq!(lowered_program_bodies_on_this_thread() - before, 1);
+    let mut out = [0.; 2];
+    value.call(&[0.2, 0.7], &[], 0., &mut out).unwrap();
+    assert_eq!(out, [0.2_f64.sin(), 0.7_f64.sin()]);
+
+    let directions = [0, 1].map(|i| {
+        vec![
+            LinearOp::LoadY { dst: 0, index: i },
+            LinearOp::LoadSeed {
+                dst: 1,
+                index: 1 - i,
+            },
+            LinearOp::PureCallDirectional {
+                dst_start: 2,
+                input_starts: Box::new([0, 1]),
+                site: sites[i].directional().unwrap().clone(),
+            },
+            LinearOp::StoreOutput { src: 3 },
+        ]
+    });
+    let before = lowered_program_bodies_on_this_thread();
+    let tangent = compile_jacobian_rows_with_pure_calls(&directions, calls).unwrap();
+    assert_eq!(lowered_program_bodies_on_this_thread() - before, 1);
+    tangent
+        .call(&[0., 0.], &[], 0., &[1.5, -2.], &mut out)
+        .unwrap();
+    assert_eq!(out, [-2., 1.5]);
+}
+
 /// Replay issues an invocation as a clone of its source, so a replayed table
 /// reuses forms exactly as the constructed one does, in a primal table (no
 /// directional bodies) and with directional forms.
@@ -231,6 +290,14 @@ fn a_shared_recording_body_names_the_owner_that_was_called() {
         panic!("both owners are native");
     };
     assert_ne!(source, own);
+    assert_ne!(
+        compiled
+            .jit
+            .row_entry(PureCallInvocation::Primal(&declared.call_site())),
+        compiled
+            .jit
+            .row_entry(PureCallInvocation::Primal(&invoked.call_site())),
+    );
     assert_derived_forms_shared(&compiled.jit);
     let owners = [(invoked, codes[1]), (declared, codes[0])];
     for (owner, code) in owners {
