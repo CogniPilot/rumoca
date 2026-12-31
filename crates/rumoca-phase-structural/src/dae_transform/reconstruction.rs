@@ -865,18 +865,8 @@ fn rebuild_expression_segment<'source, 'target>(
     start: usize,
     end: usize,
 ) -> Result<(), dae::DaeConstructionError> {
-    if start == end {
-        return Ok(());
-    }
-    // Between static definitions only an arm or a quotient can require
-    // returning to the DAE owner. Otherwise one expression scope covers the
-    // entire segment, with a shared memo table for the same substitution.
-    if context.source.model_conditional_count() == 0
-        && context.source.runtime_quotient_owner_count() == 0
-    {
-        return rebuild_model_values(context, target, variables, rebuilt, quotients, start..end);
-    }
-    for index in start..end {
+    let mut pending = start..end;
+    while let Some(index) = pending.next() {
         let source_id = context
             .source
             .expression_id(index)
@@ -909,14 +899,9 @@ fn rebuild_expression_segment<'source, 'target>(
             }
             continue;
         }
-        rebuild_model_values(
-            context,
-            target,
-            variables,
-            rebuilt,
-            quotients,
-            index..index + 1,
-        )?;
+        let next = quotients.scope_end(context.source, source_id, end, rebuilt);
+        rebuild_model_values(context, target, variables, rebuilt, quotients, index..next)?;
+        pending.start = next;
     }
     Ok(())
 }
