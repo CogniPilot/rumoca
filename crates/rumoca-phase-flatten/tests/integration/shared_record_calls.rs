@@ -124,6 +124,38 @@ fn every_field_reads_one_entry() {
 }
 
 #[test]
+fn an_assertion_fixes_the_string_it_reads_from_a_shared_call() {
+    let flat = flatten(
+        r#"
+        record Table
+          String name;
+          Integer sizeHint;
+        end Table;
+
+        function makeTable
+          input String name;
+          output Table table;
+        algorithm
+          table := Table(name, 1);
+        end makeTable;
+
+        model M
+          parameter Boolean onFile = false;
+          parameter Table table = makeTable("named");
+        equation
+          assert(not onFile or table.name == "named", "missing table name");
+        end M;
+        "#,
+        "P.M",
+    )
+    .expect("model flattens");
+    assert_eq!(flat.call_results.len(), 1, "the record binding is shared");
+    assert!(flat.variables[&VarName::new("table.name")].evaluate);
+    assert!(!flat.variables[&VarName::new("onFile")].evaluate);
+    to_dae(&flat).expect("the assertion has no runtime String comparison");
+}
+
+#[test]
 fn a_read_in_the_call_arguments_is_found_through_a_field() {
     let flat = flatten(
         "model M\n  parameter Real hidden = 1;\n  parameter R r = f(hidden);\nend M;",
