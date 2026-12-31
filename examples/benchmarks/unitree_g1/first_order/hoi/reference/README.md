@@ -53,3 +53,34 @@ A CPU regression runs automatically after capture. It verifies the raw file hash
 CUDA_VISIBLE_DEVICES="" JAX_PLATFORMS=cpu PYTHONPATH="$NABLAPO/src" \
   "$NABLAPO_PY" -B "$ref/check_controls.py" "$base/probes" --task "$a3/task"
 ```
+
+## Inspect command clipping on saved policies
+
+Use the same pinned environment and source inputs as above. Set `study` to
+a completed study directory retaining both `raw/` and `modules/`. Select the
+matching width for the robot and use an update exported by both trainers.
+
+```sh
+ref=examples/benchmarks/unitree_g1/first_order/hoi/reference
+PYTHONPATH="$NABLAPO/src" MUJOCO_GL=disable "$NABLAPO_PY" -B \
+  "$ref/check_setpoints.py" "$study" agibot --worlds 2560 --update 600 --seed 0
+```
+
+Use `g1 --worlds 2048` for the corresponding G1 trial. The CPU diagnostic
+reconstructs the pinned evaluation scene and verifies the reference states.
+It evaluates each moving-average actor once in FP32 at every valid starting
+frame with noise off. It compares the requested next joint targets with
+the commands after clipping. Every frame starts with fresh history.
+
+| Archived seed 0 at update 600 | Valid frames | Rumoca with clipping | NablaPO with clipping |
+|---|---:|---:|---:|
+| G1 | 545 | 0 | 0 |
+| AgiBot A3 Ultra | 627 | 290 | 264 |
+
+The A3 [plant](../agibot/HingeRig.mo) and [external adapter](agibot_scene.py)
+both restrict position targets to the physical joint range. G1 has wider
+position targets. The A3 retargeter
+also aims the palms at the sides of the box. A clipped setpoint alone
+does not establish torque saturation or explain a failed rollout. Test the
+controller and the grasp separately with new training seeds. Retain joint
+and effort limits in all simulation variants.
