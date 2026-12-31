@@ -16,9 +16,9 @@ impl MaterializedAnchors<'_> {
         self.finish_zero(zero)
     }
 
-    /// The materialization walk already entered this expression's scope and
+    /// The caller has already entered this expression's scope and
     /// followed any projection. Use that same operation for its zero proof.
-    pub(super) fn selected_is_zero<'dae>(
+    pub(in crate::dae_transform::constraints) fn selected_is_zero<'dae>(
         &mut self,
         view: dae::DaeView<'dae>,
         expression: dae::ExprId<'dae>,

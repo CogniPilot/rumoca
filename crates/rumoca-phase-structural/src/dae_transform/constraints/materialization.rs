@@ -79,9 +79,9 @@ impl<'facts> MaterializedAnchors<'facts> {
         }
     }
 
-    /// Both value and zero proofs follow the same selected operand. Only a
+    /// Value, zero and derivative proofs follow the same selected operand. Only a
     /// conditional or an index can project the current expression here.
-    fn selected_operand<'dae>(
+    pub(super) fn selected_operand<'dae>(
         &self,
         view: dae::DaeView<'dae>,
         expression: dae::ExprId<'dae>,
