@@ -27,3 +27,17 @@ fn all_weight_derivatives_match_central_differences() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn fitted_targets_are_columns_and_singular_samples_are_rejected() {
+    let samples = [
+        ([1., 0.], [1., 3.]),
+        ([0., 1.], [2., 4.]),
+        ([1., 1.], [3., 7.]),
+    ];
+    let fitted = fit_columns(samples).unwrap();
+    for (actual, expected) in fitted.as_flattened().iter().zip([1., 2., 3., 4.]) {
+        assert!((actual - expected).abs() < 1e-12);
+    }
+    assert!(fit_columns([([1., 1.], [2.]), ([2., 2.], [4.])]).is_none());
+}

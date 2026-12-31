@@ -80,6 +80,7 @@ model ArrayKernelTests "Exercise dimension-generic linear algebra through its or
     vector := C.normalized(vector,x);
     products := C.orderedRowBlock(rows,{1,1,1},2);
     ok := C.dotFrom(a,b,1) == 16.0 and C.dotFrom(a,b,9) == 12.0
+       and max(abs(C.addOuterProduct([x,1,0;0,0,1],{1,-1},{x,0,3})-[4,1,3;-2,0,-2])) == 0.0
        and C.orderedRowDot(matrix,{3,2,1},1) == 7.0
        and C.orderedRowDot(matrix,{1,1,1},2) == 0.0
        and max(abs(products-{0,3,-1,1,1,1,-2,2})) == 0.0

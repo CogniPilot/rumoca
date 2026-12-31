@@ -111,6 +111,20 @@ public
     end for;
   end multiply;
 
+  function addOuterProduct "Accumulate a rank-one update in column order"
+    input Real A[:,:];
+    input Real left[size(A,1)];
+    input Real right[size(A,2)];
+    output Real updated[size(A,1),size(A,2)];
+  algorithm
+    updated := A;
+    for j in 1:size(A,2) loop
+      for i in 1:size(A,1) loop
+        updated[i,j] := T.accumulate(updated[i,j],left[i],right[j]);
+      end for;
+    end for;
+  end addOuterProduct;
+
   function normalized "Divide a column by a known nonzero norm or pivot"
     input Real column[:];
     input Real divisor;

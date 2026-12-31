@@ -14,7 +14,7 @@ license = "Apache-2.0"
 [features]
 default = ["survey"]
 survey = [
-    "dep:ab_glyph", "dep:clap", "dep:flate2", "dep:las", "dep:nalgebra",
+    "dep:ab_glyph", "dep:clap", "dep:flate2", "dep:las", "dep:rumoca-eval-solve",
     "dep:proj", "dep:sha2", "dep:tempfile", "dep:tiff", "dep:ureq", "dep:image",
 ]
 native-runtime = ["dep:rumoca-lab-codegen"]
@@ -52,7 +52,7 @@ ab_glyph = { version = "0.2", optional = true }
 clap = { version = "4.5", features = ["derive"], optional = true }
 flate2 = { version = "1", optional = true }
 las = { version = "0.11", features = ["laz"], optional = true }
-nalgebra = { version = "0.34", default-features = false, features = ["std"], optional = true }
+rumoca-eval-solve = { path = "../rumoca-eval-solve", optional = true }
 proj = { version = "0.31", default-features = false, features = ["pkg_config"], optional = true }
 sha2 = { version = "0.10", optional = true }
 tempfile = { version = "3", optional = true }

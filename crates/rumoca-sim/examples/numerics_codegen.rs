@@ -456,6 +456,10 @@ const LINEAR_ALGEBRA: &[(&str, &str)] = &[
 const PRODUCTS: &[(&str, &str)] = &[
     ("Rumoca.LinearAlgebra.ColumnOperations.multiply", "multiply"),
     (
+        "Rumoca.LinearAlgebra.ColumnOperations.addOuterProduct",
+        "add_outer_product",
+    ),
+    (
         "Rumoca.LinearAlgebra.ColumnOperations.orderedDot",
         "ordered_dot",
     ),

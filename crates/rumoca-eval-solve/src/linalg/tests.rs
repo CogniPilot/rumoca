@@ -34,6 +34,21 @@ fn column_major_storage_and_row_input_have_the_same_coordinates() {
 }
 
 #[test]
+fn outer_product_checks_both_axes_before_updating_column_major_storage() {
+    let mut matrix = DenseMatrix::from_row_slice(2, 3, &[2., 1., 0., 0., 0., 1.]);
+    let original = matrix.clone();
+    assert_eq!(matrix.add_outer_product(&[1.], &[2., 0., 3.]), None);
+    assert_eq!(matrix.add_outer_product(&[1., -1.], &[2., 0.]), None);
+    assert_eq!(matrix, original);
+    matrix.add_outer_product(&[1., -1.], &[2., 0., 3.]).unwrap();
+    assert_eq!(matrix.as_slice(), &[4., -2., 1., 0., 3., -2.]);
+    assert_eq!(
+        DenseMatrix::zeros(0, 2).add_outer_product(&[], &[1., 2.]),
+        Some(())
+    );
+}
+
+#[test]
 fn ordered_row_dot_preserves_the_empty_sum_and_the_sign_of_zero() {
     let empty = DenseMatrix::zeros(2, 0);
     assert_eq!(
