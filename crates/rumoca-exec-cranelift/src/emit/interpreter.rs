@@ -643,15 +643,16 @@ fn execute_general_op(
                         LinearOp::StoreOutput { src } => {
                             outputs.push(read_reg_value(&update_regs, src as usize));
                         }
-                        LinearOp::StoreOutputFoldTensorUpdate {
-                            source_base,
-                            source_stride,
-                            dimensions,
-                            updates,
-                            nodes,
-                            result,
-                            lanes,
-                        } => {
+                        LinearOp::StoreOutputFoldTensorUpdate(store) => {
+                            let rumoca_ir_solve::FoldTensorOutput {
+                                source_base,
+                                source_stride,
+                                dimensions,
+                                updates,
+                                nodes,
+                                result,
+                                lanes,
+                            } = *store;
                             let count = dimensions.iter().fold(1usize, |count, extent| {
                                 count.saturating_mul(*extent as usize)
                             });
@@ -882,7 +883,7 @@ fn execute_general_op(
                 "typed pure-call interpreter requires the model call table".into(),
             ));
         }
-        LinearOp::StoreOutputFoldTensorUpdate { .. }
+        LinearOp::StoreOutputFoldTensorUpdate(_)
         | LinearOp::StoreOutputFunctionFold { .. }
         | LinearOp::StoreOutputRange { .. }
         | LinearOp::StoreOutput { .. } => {}
@@ -953,8 +954,7 @@ fn stored_values(
             LinearOp::StoreOutput { src } => {
                 outputs.push(read_reg_value(registers, src as usize));
             }
-            LinearOp::StoreOutputFoldTensorUpdate { .. }
-            | LinearOp::StoreOutputFunctionFold { .. } => {
+            LinearOp::StoreOutputFoldTensorUpdate(_) | LinearOp::StoreOutputFunctionFold { .. } => {
                 return Err(CompileError::Backend(
                     "aggregate output escaped scalar row lowering".into(),
                 ));

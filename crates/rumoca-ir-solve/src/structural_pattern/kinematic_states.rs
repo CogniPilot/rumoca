@@ -439,7 +439,7 @@ fn output_copies(program: &[LinearOp]) -> Vec<Option<usize>> {
             LinearOp::StoreOutput { src } => copies.push(loaded.get(src).copied().flatten()),
             LinearOp::StoreOutputRange { .. }
             | LinearOp::StoreOutputFunctionFold { .. }
-            | LinearOp::StoreOutputFoldTensorUpdate { .. } => return Vec::new(),
+            | LinearOp::StoreOutputFoldTensorUpdate(_) => return Vec::new(),
             LinearOp::LoadY { dst, index } => {
                 loaded.insert(*dst, Some(*index));
             }

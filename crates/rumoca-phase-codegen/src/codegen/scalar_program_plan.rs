@@ -722,14 +722,13 @@ pub(super) fn output_arity(op: &solve::LinearOp) -> usize {
         solve::LinearOp::StoreOutput { .. } => 1,
         solve::LinearOp::StoreOutputRange { count, .. }
         | solve::LinearOp::StoreOutputFunctionFold { count, .. } => *count,
-        solve::LinearOp::StoreOutputFoldTensorUpdate {
-            dimensions, lanes, ..
-        } => {
-            dimensions
+        solve::LinearOp::StoreOutputFoldTensorUpdate(store) => {
+            store
+                .dimensions
                 .iter()
                 .map(|extent| *extent as usize)
                 .product::<usize>()
-                * lanes
+                * store.lanes
         }
         _ => 0,
     }
@@ -958,22 +957,14 @@ fn load_field(op: &solve::LinearOp, key: &str) -> Option<Value> {
             )),
             _ => None,
         },
-        LinearOp::StoreOutputFoldTensorUpdate {
-            source_base,
-            source_stride,
-            ref dimensions,
-            ref updates,
-            ref nodes,
-            result,
-            lanes,
-        } => match key {
-            "source_base" => Some(Value::from(source_base)),
-            "source_stride" => Some(Value::from(source_stride)),
-            "dimensions" => Some(Value::from_serialize(dimensions)),
-            "updates" => Some(Value::from_serialize(updates)),
-            "nodes" => Some(Value::from_serialize(nodes)),
-            "result" => Some(Value::from(result as usize)),
-            "lanes" => Some(Value::from(lanes)),
+        LinearOp::StoreOutputFoldTensorUpdate(ref store) => match key {
+            "source_base" => Some(Value::from(store.source_base)),
+            "source_stride" => Some(Value::from(store.source_stride)),
+            "dimensions" => Some(Value::from_serialize(&store.dimensions)),
+            "updates" => Some(Value::from_serialize(&store.updates)),
+            "nodes" => Some(Value::from_serialize(&store.nodes)),
+            "result" => Some(Value::from(store.result as usize)),
+            "lanes" => Some(Value::from(store.lanes)),
             _ => None,
         },
         LinearOp::StoreOutputFunctionFold {
@@ -1525,7 +1516,7 @@ pub(super) fn op_keys(op: &solve::LinearOp) -> &'static [&'static str] {
         LinearOp::PureCall { .. } | LinearOp::PureCallDirectional { .. } => {
             &["kind", "dst", "input_starts", "owner"]
         }
-        LinearOp::StoreOutputFoldTensorUpdate { .. } => &[
+        LinearOp::StoreOutputFoldTensorUpdate(_) => &[
             "kind",
             "output_start",
             "source_base",

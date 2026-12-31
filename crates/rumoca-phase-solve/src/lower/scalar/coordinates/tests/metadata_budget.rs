@@ -33,7 +33,10 @@ fn cached_outputs_cannot_grow_metadata_after_the_last_register_allocation() {
 #[test]
 fn a_refused_last_operation_does_not_grow_the_buffer() {
     with_compiler(|compiler, span| {
-        compiler.ledger = register_ledger::RegisterLedger::with_byte_budgets(1024, 200);
+        // Room for one operation and the fact of its register, not for two.
+        let one_operation = std::mem::size_of::<solve::LinearOp>() as u64;
+        compiler.ledger =
+            register_ledger::RegisterLedger::with_byte_budgets(1024, 2 * one_operation - 1);
         let register = compiler.constant(1.0, span).unwrap();
         let operations = compiler.ops.clone();
         let error = compiler

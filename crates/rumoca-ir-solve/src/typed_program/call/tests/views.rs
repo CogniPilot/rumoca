@@ -108,16 +108,16 @@ fn shared_call_facts_retain_value_equality_after_wire_replay() {
     let _scope = table.enter_wire_scope();
     let owner = &table.owners[0];
     let site = owner.call_site();
-    assert!(Arc::ptr_eq(&owner.inputs, &site.inputs));
-    assert!(Arc::ptr_eq(&owner.outputs, &site.outputs));
-    assert!(Arc::ptr_eq(&owner.facts, &site.facts));
+    assert!(Arc::ptr_eq(&owner.inputs, &site.0.inputs));
+    assert!(Arc::ptr_eq(&owner.outputs, &site.0.outputs));
+    assert!(Arc::ptr_eq(&owner.facts, &site.0.facts));
     assert!(std::ptr::eq(
         owner.projections.as_deref().unwrap(),
-        site.projections.as_deref().unwrap(),
+        site.0.projections.as_deref().unwrap(),
     ));
     assert!(std::ptr::eq(
         owner.affinity.as_deref().unwrap(),
-        site.affinity.as_deref().unwrap(),
+        site.0.affinity.as_deref().unwrap(),
     ));
     let encoded = serde_json::to_value(&site).unwrap();
     let replayed: SolvePureCallSite = serde_json::from_value(encoded.clone()).unwrap();
@@ -174,21 +174,21 @@ fn shared_call_site_equality_preserves_owner_and_directional_interfaces() {
     let _scope = table.enter_wire_scope();
     let site = table.owners[0].call_site();
     let shared = site.clone();
-    assert!(Arc::ptr_eq(&site.facts, &shared.facts));
+    assert!(Arc::ptr_eq(&site.0.facts, &shared.0.facts));
     assert_eq!(site, shared);
     assert_ne!(site, table.owners[1].call_site());
 
     let mut missing_directional = site.clone();
-    missing_directional.directional = None;
+    Arc::make_mut(&mut missing_directional.0).directional = None;
     assert_ne!(site, missing_directional);
 
     let directional = site.directional().unwrap();
     assert_eq!(directional, &directional.clone());
     let mut foreign = directional.clone();
-    foreign.owner = table.owners[1].id;
+    Arc::make_mut(&mut foreign.0).owner = table.owners[1].id;
     assert_ne!(directional, &foreign);
     let wire = serde_json::to_value(directional).unwrap();
     let replayed: SolvePureCallDirectionalSite = serde_json::from_value(wire).unwrap();
-    assert!(Arc::ptr_eq(&directional.facts, &replayed.facts));
+    assert!(Arc::ptr_eq(&directional.0.facts, &replayed.0.facts));
     assert_eq!(directional, &replayed);
 }

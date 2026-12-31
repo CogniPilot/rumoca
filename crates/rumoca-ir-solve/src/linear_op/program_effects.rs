@@ -95,7 +95,7 @@ fn operation_is_repeatable(op: &LinearOp, silent: bool) -> bool {
         | LinearOp::Binary { .. }
         | LinearOp::Compare { .. }
         | LinearOp::Select { .. }
-        | LinearOp::StoreOutputFoldTensorUpdate { .. }
+        | LinearOp::StoreOutputFoldTensorUpdate(_)
         | LinearOp::StoreOutputRange { .. }
         | LinearOp::StoreOutput { .. } => true,
     }

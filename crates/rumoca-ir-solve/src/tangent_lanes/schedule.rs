@@ -600,7 +600,7 @@ fn prepare_body(program: usize, source: &[LinearOp]) -> Result<Body, TornTangent
                     outputs.push(register);
                 }
             }
-            LinearOp::StoreOutputFoldTensorUpdate { .. } => {
+            LinearOp::StoreOutputFoldTensorUpdate(_) => {
                 return Err(TornTangentScheduleRefusal::Store {
                     program,
                     operation: "StoreOutputFoldTensorUpdate",

@@ -13,7 +13,7 @@ fn update_row() -> Vec<LinearOp> {
                 dst: 2,
                 value: 99.0,
             },
-            LinearOp::StoreOutputFoldTensorUpdate {
+            LinearOp::StoreOutputFoldTensorUpdate(Box::new(rumoca_ir_solve::FoldTensorOutput {
                 source_base: 0,
                 source_stride: 1,
                 dimensions: Box::new([2]),
@@ -28,7 +28,7 @@ fn update_row() -> Vec<LinearOp> {
                 nodes: Box::new([rumoca_ir_solve::FoldTensorNode::Update { base: 0, update: 0 }]),
                 result: 1,
                 lanes: 1,
-            },
+            })),
         ],
     )
     .expect("checked scalar patch retains a live coordinate and activation condition");

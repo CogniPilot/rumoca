@@ -82,8 +82,7 @@ fn output_register(program: &[LinearOp], output: usize) -> Option<(usize, Reg)> 
                 }
                 ordinal += count;
             }
-            LinearOp::StoreOutputFoldTensorUpdate { .. }
-            | LinearOp::StoreOutputFunctionFold { .. } => {
+            LinearOp::StoreOutputFoldTensorUpdate(_) | LinearOp::StoreOutputFunctionFold { .. } => {
                 return None;
             }
             _ => {}

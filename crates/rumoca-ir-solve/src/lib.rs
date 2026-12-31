@@ -136,7 +136,7 @@ pub use linear_op::{
 };
 pub use linear_op::{
     BinaryOp, BlockResidualSplit, BlockResidualSplitError, CompareOp, FoldContinuation,
-    FoldInitialSource, FoldTensorNode, FoldTensorUpdate, FoldTensorUpdateStore,
+    FoldInitialSource, FoldTensorNode, FoldTensorOutput, FoldTensorUpdate, FoldTensorUpdateStore,
     FunctionConditionalArmProgram, FunctionConditionalOwnerId, FunctionConditionalProgram,
     FunctionFoldProgram, IntegerPower, IntegerPowerStep, IntegerPowerSteps, LinearOp,
     LoadIndexClass, MAX_TENSOR_LANES, MatrixProductShape, PassedCallInput, PassedCallInputSource,

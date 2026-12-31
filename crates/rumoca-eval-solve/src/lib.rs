@@ -2293,15 +2293,16 @@ impl CheckedRowEvaluator<'_, '_, '_, '_> {
                     self.set(dst_start + offset as Reg, value)?;
                 }
             }
-            LinearOp::StoreOutputFoldTensorUpdate {
-                source_base,
-                source_stride,
-                dimensions,
-                updates,
-                nodes,
-                result,
-                lanes,
-            } => {
+            LinearOp::StoreOutputFoldTensorUpdate(store) => {
+                let rumoca_ir_solve::FoldTensorOutput {
+                    source_base,
+                    source_stride,
+                    dimensions,
+                    updates,
+                    nodes,
+                    result,
+                    lanes,
+                } = *store;
                 let carried = self.input.fold_carried.ok_or_else(|| {
                     invalid_row("aggregate output escaped its function-fold update body")
                 })?;
@@ -2556,30 +2557,8 @@ fn eval_row_prepared_fast(
     let regs = &mut scratch.regs;
     let tensor_results = &mut scratch.tensor_results;
     for (operation, op) in input.row.iter().enumerate() {
-        if let LinearOp::StoreOutputFoldTensorUpdate {
-            source_base,
-            source_stride,
-            dimensions,
-            updates,
-            nodes,
-            result,
-            lanes,
-        } = op
-        {
-            eval_fold_tensor_update(
-                regs,
-                input,
-                sink,
-                FoldTensorUpdateStore {
-                    source_base: *source_base,
-                    source_stride: *source_stride,
-                    dimensions,
-                    updates,
-                    nodes,
-                    result: *result,
-                    lanes: *lanes,
-                },
-            )?;
+        if let LinearOp::StoreOutputFoldTensorUpdate(store) = op {
+            eval_fold_tensor_update(regs, input, sink, store.view())?;
             continue;
         }
         match op {
@@ -2888,7 +2867,7 @@ fn eval_row_prepared_fast(
                 regs[*dst_start as usize..*dst_start as usize + values.len()]
                     .copy_from_slice(&values);
             }
-            LinearOp::StoreOutputFoldTensorUpdate { .. } => {
+            LinearOp::StoreOutputFoldTensorUpdate(_) => {
                 unreachable!("tensor updates are evaluated through their borrowed owner")
             }
             LinearOp::StoreOutputFunctionFold {

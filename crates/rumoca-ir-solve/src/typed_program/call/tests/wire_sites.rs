@@ -36,8 +36,8 @@ fn sites_resolve_to_the_shared_owner_interface_in_scope() {
             serde_json::from_value(serde_json::to_value(&site).unwrap()).unwrap();
         assert_eq!(replayed, site);
         assert!(table.matches_site(&replayed));
-        assert!(Arc::ptr_eq(&replayed.inputs, &owner.inputs));
-        assert!(Arc::ptr_eq(&replayed.facts, &owner.facts));
+        assert!(Arc::ptr_eq(&replayed.0.inputs, &owner.inputs));
+        assert!(Arc::ptr_eq(&replayed.0.facts, &owner.facts));
         let directional: SolvePureCallDirectionalSite =
             serde_json::from_value(serde_json::to_value(site.directional().unwrap()).unwrap())
                 .unwrap();

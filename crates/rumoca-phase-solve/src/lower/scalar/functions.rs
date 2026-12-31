@@ -2897,20 +2897,22 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
                 None => next,
             });
         }
-        self.emit(solve::LinearOp::StoreOutputFoldTensorUpdate {
-            source_base: carried_base,
-            source_stride: 1,
-            dimensions: dimensions.into_boxed_slice(),
-            updates: Box::new([solve::FoldTensorUpdate {
-                subscripts: compact.into_boxed_slice(),
-                condition,
-                value_start,
-                value_stride: 1,
-            }]),
-            nodes: Box::new([solve::FoldTensorNode::Update { base: 0, update: 0 }]),
-            result: 1,
-            lanes: 1,
-        })?;
+        self.emit(solve::LinearOp::StoreOutputFoldTensorUpdate(Box::new(
+            solve::FoldTensorOutput {
+                source_base: carried_base,
+                source_stride: 1,
+                dimensions: dimensions.into_boxed_slice(),
+                updates: Box::new([solve::FoldTensorUpdate {
+                    subscripts: compact.into_boxed_slice(),
+                    condition,
+                    value_start,
+                    value_stride: 1,
+                }]),
+                nodes: Box::new([solve::FoldTensorNode::Update { base: 0, update: 0 }]),
+                result: 1,
+                lanes: 1,
+            },
+        )))?;
         Ok(true)
     }
 
@@ -3204,19 +3206,14 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
         )? {
             return Ok(false);
         }
-        let Some(solve::LinearOp::StoreOutputFoldTensorUpdate {
-            nodes: emitted_nodes,
-            result,
-            ..
-        }) = self.ops.last_mut()
-        else {
+        let Some(solve::LinearOp::StoreOutputFoldTensorUpdate(store)) = self.ops.last_mut() else {
             return Err(LowerError::contract(
                 "tensor graph lowering lost its aggregate output owner",
                 span,
             ));
         };
-        *emitted_nodes = nodes.into_boxed_slice();
-        *result = graph.result;
+        store.nodes = nodes.into_boxed_slice();
+        store.result = graph.result;
         Ok(true)
     }
 
@@ -3295,15 +3292,17 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
                 update: index as u32,
             })
             .collect::<Vec<_>>();
-        self.emit(solve::LinearOp::StoreOutputFoldTensorUpdate {
-            source_base: carried_base,
-            source_stride: 1,
-            dimensions: dimensions.into_boxed_slice(),
-            updates: updates.into_boxed_slice(),
-            result: nodes.len() as u32,
-            nodes: nodes.into_boxed_slice(),
-            lanes: 1,
-        })?;
+        self.emit(solve::LinearOp::StoreOutputFoldTensorUpdate(Box::new(
+            solve::FoldTensorOutput {
+                source_base: carried_base,
+                source_stride: 1,
+                dimensions: dimensions.into_boxed_slice(),
+                updates: updates.into_boxed_slice(),
+                result: nodes.len() as u32,
+                nodes: nodes.into_boxed_slice(),
+                lanes: 1,
+            },
+        )))?;
         Ok(true)
     }
 

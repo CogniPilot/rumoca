@@ -17,6 +17,7 @@ mod dead_operations;
 mod defined_registers;
 mod fault_class;
 mod fold_program;
+mod fold_tensor_output;
 mod integer_power;
 mod load_index_classes;
 mod output_slice;
@@ -39,6 +40,7 @@ pub use call_inputs::{
 pub use dead_constants::prune_dead_constants;
 pub use dead_operations::{prune_unread_pure_operations, prune_unread_pure_operations_publishing};
 pub use fold_program::{FoldContinuation, FunctionFoldProgram};
+pub use fold_tensor_output::{FoldTensorOutput, FoldTensorUpdateStore};
 pub use integer_power::{IntegerPower, IntegerPowerStep, IntegerPowerSteps};
 pub use load_index_classes::{LoadIndexClass, load_index_classes};
 pub use output_slice::{slice_to_output, slice_to_outputs};
@@ -69,24 +71,6 @@ pub const MAX_TENSOR_LANES: usize = 33;
 pub struct StridedOperand {
     pub start: Reg,
     pub stride: usize,
-}
-
-/// A borrowed view of one function-fold tensor-update store.
-///
-/// `source_base` and `source_stride` locate the element run the store reads
-/// from the carried aggregate, `dimensions` are the extents it walks,
-/// `updates` and `nodes` are the subscripted patches and the value graph
-/// applied per element, `result` selects the node whose value is stored, and
-/// `lanes` is the number of adjacent values stored per element.
-#[derive(Clone, Copy, Debug)]
-pub struct FoldTensorUpdateStore<'a> {
-    pub source_base: usize,
-    pub source_stride: usize,
-    pub dimensions: &'a [u32],
-    pub updates: &'a [FoldTensorUpdate],
-    pub nodes: &'a [FoldTensorNode],
-    pub result: u32,
-    pub lanes: usize,
 }
 
 /// The extents and storage width of one matrix product
@@ -754,20 +738,15 @@ fn fold_output_count(
     update.iter().try_fold(0usize, |count, op| {
         let arity = match op {
             LinearOp::StoreOutput { .. } => 1,
-            LinearOp::StoreOutputFoldTensorUpdate {
-                source_base,
-                dimensions,
-                lanes,
-                ..
-            } => {
-                if *source_base != count {
+            LinearOp::StoreOutputFoldTensorUpdate(store) => {
+                if store.source_base != count {
                     return Err(ScalarProgramRegisterError::InvalidFunctionFold {
                         op_index,
                         reason: "aggregate update source must be its matching carried output",
                     });
                 }
-                tensor_scalar_count(op_index, dimensions.as_ref())?
-                    .checked_mul(*lanes)
+                tensor_scalar_count(op_index, &store.dimensions)?
+                    .checked_mul(store.lanes)
                     .ok_or(ScalarProgramRegisterError::InvalidFunctionFold {
                         op_index,
                         reason: "aggregate update output count overflows",
@@ -1177,17 +1156,7 @@ pub enum LinearOp {
     /// `product(dimensions) * lanes` consecutive fold outputs while its IR
     /// footprint remains rank-sized. Ordinary lowering uses one lane; forward
     /// AD uses interleaved real/tangent lanes.
-    StoreOutputFoldTensorUpdate {
-        source_base: usize,
-        source_stride: usize,
-        dimensions: Box<[u32]>,
-        /// Ordered aggregate patches. Each patch is rank-sized regardless of
-        /// the carried tensor extent.
-        updates: Box<[FoldTensorUpdate]>,
-        nodes: Box<[FoldTensorNode]>,
-        result: u32,
-        lanes: usize,
-    },
+    StoreOutputFoldTensorUpdate(Box<FoldTensorOutput>),
     /// Execute a nested fold from compact register/parent-carried initial
     /// sources and project one consecutive carried value directly as this
     /// fold's aggregate output.
@@ -1294,7 +1263,7 @@ impl LinearOp {
             Self::PureCall { .. } => "PureCall",
             Self::PureCallObservation { .. } => "PureCallObservation",
             Self::PureCallDirectional { .. } => "PureCallDirectional",
-            Self::StoreOutputFoldTensorUpdate { .. } => "StoreOutputFoldTensorUpdate",
+            Self::StoreOutputFoldTensorUpdate(_) => "StoreOutputFoldTensorUpdate",
             Self::StoreOutputFunctionFold { .. } => "StoreOutputFunctionFold",
             Self::StoreOutputRange { .. } => "StoreOutputRange",
             Self::StoreOutput { .. } => "StoreOutput",
@@ -1350,7 +1319,7 @@ impl LinearOp {
             | Self::TensorFill { dst_start, .. }
             | Self::TensorIdentity { dst_start, .. }
             | Self::TensorLoad { dst_start, .. } => Some(*dst_start),
-            Self::StoreOutputFoldTensorUpdate { .. }
+            Self::StoreOutputFoldTensorUpdate(_)
             | Self::StoreOutputFunctionFold { .. }
             | Self::StoreOutputRange { .. }
             | Self::StoreOutput { .. } => None,
@@ -1406,7 +1375,7 @@ impl LinearOp {
             Self::TensorIdentity { size, lanes, .. } => {
                 size.saturating_mul(*size).saturating_mul(*lanes)
             }
-            Self::StoreOutputFoldTensorUpdate { .. }
+            Self::StoreOutputFoldTensorUpdate(_)
             | Self::StoreOutputFunctionFold { .. }
             | Self::StoreOutputRange { .. }
             | Self::StoreOutput { .. } => 0,
@@ -1907,9 +1876,10 @@ fn validate_op_sources<'a>(
             indexed_fold_carried(cx, base, stride, dimensions, indices),
         LinearOp::LoadIndexedFoldCapture { base, stride, ref dimensions, ref indices, .. } =>
             indexed_fold_capture(cx, base, stride, dimensions, indices),
-        LinearOp::StoreOutputFoldTensorUpdate {
-            source_base, source_stride, ref dimensions, ref updates, ref nodes, result, lanes,
-        } => {
+        LinearOp::StoreOutputFoldTensorUpdate(ref store) => {
+            let FoldTensorUpdateStore {
+                source_base, source_stride, dimensions, updates, nodes, result, lanes,
+            } = store.view();
             fold_tensor_source(cx, source_base, source_stride, dimensions, updates, lanes)?;
             let max_register = fold_tensor_patches(cx, dimensions, updates, lanes)?;
             fold_tensor_nodes(cx, nodes, updates.len(), result, max_register)

@@ -130,7 +130,10 @@ struct OwnerReference {
 
 impl Serialize for SolvePureCallSite {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        OwnerReference { owner: self.owner }.serialize(serializer)
+        OwnerReference {
+            owner: self.owner(),
+        }
+        .serialize(serializer)
     }
 }
 
@@ -143,7 +146,10 @@ impl<'de> Deserialize<'de> for SolvePureCallSite {
 
 impl Serialize for SolvePureCallDirectionalSite {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        OwnerReference { owner: self.owner }.serialize(serializer)
+        OwnerReference {
+            owner: self.owner(),
+        }
+        .serialize(serializer)
     }
 }
 
@@ -151,8 +157,8 @@ impl<'de> Deserialize<'de> for SolvePureCallDirectionalSite {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let reference = OwnerReference::deserialize(deserializer)?;
         let site = resolve(reference.owner).map_err(serde::de::Error::custom)?;
-        site.directional
-            .map(|directional| *directional)
+        site.directional()
+            .cloned()
             .ok_or(SolvePureCallWireError::NoDirectionalInterface(
                 reference.owner,
             ))

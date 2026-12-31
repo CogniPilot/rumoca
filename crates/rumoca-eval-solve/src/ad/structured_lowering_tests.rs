@@ -4,9 +4,9 @@
 
 use rumoca_core::{IndexBinderProvenance, StructuredIndexBinder, StructuredIndexDomain};
 use rumoca_ir_solve::{
-    BinaryOp, ComputeBlock, ComputeNode, FoldInitialSource, FoldTensorNode, FoldTensorUpdate,
-    FunctionFoldProgram, LinearOp, RandomGenerator, ScalarProgramBlock, TensorIndex,
-    TensorNodeMetadata, TensorUpdateSubscript,
+    BinaryOp, ComputeBlock, ComputeNode, FoldInitialSource, FoldTensorNode, FoldTensorOutput,
+    FoldTensorUpdate, FunctionFoldProgram, LinearOp, RandomGenerator, ScalarProgramBlock,
+    TensorIndex, TensorNodeMetadata, TensorUpdateSubscript,
 };
 use std::sync::Arc;
 
@@ -321,7 +321,7 @@ fn tensor_update_in_a_fold_carries_interleaved_primal_and_tangent_lanes() {
         LinearOp::LoadFoldCapture { dst: 1, index: 0 },
         mul(2, 0, 1),
         LinearOp::Const { dst: 3, value: 1.0 },
-        LinearOp::StoreOutputFoldTensorUpdate {
+        LinearOp::StoreOutputFoldTensorUpdate(Box::new(FoldTensorOutput {
             source_base: 0,
             source_stride: 1,
             dimensions: vec![2].into(),
@@ -343,23 +343,23 @@ fn tensor_update_in_a_fold_carries_interleaved_primal_and_tangent_lanes() {
             .into(),
             result: 1,
             lanes: 1,
-        },
+        })),
     ];
     let derived = derived_fold_body(update, 2, 1);
     let store = derived
         .iter()
         .find_map(|op| match op {
-            LinearOp::StoreOutputFoldTensorUpdate {
-                source_stride,
-                updates,
-                nodes,
-                lanes,
-                ..
-            } => Some((*source_stride, updates.clone(), nodes.clone(), *lanes)),
+            LinearOp::StoreOutputFoldTensorUpdate(store) => Some(store.clone()),
             _ => None,
         })
         .expect("the tensor update survives differentiation");
-    let (source_stride, updates, nodes, lanes) = store;
+    let FoldTensorOutput {
+        source_stride,
+        updates,
+        nodes,
+        lanes,
+        ..
+    } = *store;
     assert_eq!((source_stride, lanes), (2, 2));
     assert_eq!(updates[0].value_stride, 2);
     assert!(updates[0].condition.is_some());

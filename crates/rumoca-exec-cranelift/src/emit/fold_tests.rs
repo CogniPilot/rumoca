@@ -802,28 +802,30 @@ fn compiled_function_fold_updates_a_tensor_slice_without_scalar_selects() {
                             dst: 2,
                             value: 200.0,
                         },
-                        LinearOp::StoreOutputFoldTensorUpdate {
-                            source_base: 0,
-                            source_stride: 1,
-                            dimensions: Box::new([2, 2]),
-                            updates: Box::new([rumoca_ir_solve::FoldTensorUpdate {
-                                subscripts: Box::new([
-                                    rumoca_ir_solve::TensorUpdateSubscript::Whole,
-                                    rumoca_ir_solve::TensorUpdateSubscript::Index(
-                                        rumoca_ir_solve::TensorIndex::Runtime(0),
-                                    ),
-                                ]),
-                                condition: None,
-                                value_start: 1,
-                                value_stride: 1,
-                            }]),
-                            nodes: Box::new([rumoca_ir_solve::FoldTensorNode::Update {
-                                base: 0,
-                                update: 0,
-                            }]),
-                            result: 1,
-                            lanes: 1,
-                        },
+                        LinearOp::StoreOutputFoldTensorUpdate(Box::new(
+                            rumoca_ir_solve::FoldTensorOutput {
+                                source_base: 0,
+                                source_stride: 1,
+                                dimensions: Box::new([2, 2]),
+                                updates: Box::new([rumoca_ir_solve::FoldTensorUpdate {
+                                    subscripts: Box::new([
+                                        rumoca_ir_solve::TensorUpdateSubscript::Whole,
+                                        rumoca_ir_solve::TensorUpdateSubscript::Index(
+                                            rumoca_ir_solve::TensorIndex::Runtime(0),
+                                        ),
+                                    ]),
+                                    condition: None,
+                                    value_start: 1,
+                                    value_stride: 1,
+                                }]),
+                                nodes: Box::new([rumoca_ir_solve::FoldTensorNode::Update {
+                                    base: 0,
+                                    update: 0,
+                                }]),
+                                result: 1,
+                                lanes: 1,
+                            },
+                        )),
                     ],
                 )
                 .expect("construct compact tensor update fold"),
@@ -1484,28 +1486,30 @@ fn compiled_function_fold_updates_a_run_time_window_of_a_tensor() {
                             dst: 4,
                             value: 200.0,
                         },
-                        LinearOp::StoreOutputFoldTensorUpdate {
-                            source_base: 0,
-                            source_stride: 1,
-                            dimensions: Box::new([4]),
-                            updates: Box::new([rumoca_ir_solve::FoldTensorUpdate {
-                                subscripts: Box::new([
-                                    rumoca_ir_solve::TensorUpdateSubscript::Slice {
-                                        start: 0,
-                                        dimensions: Box::new([2]),
-                                    },
-                                ]),
-                                condition: None,
-                                value_start: 3,
-                                value_stride: 1,
-                            }]),
-                            nodes: Box::new([rumoca_ir_solve::FoldTensorNode::Update {
-                                base: 0,
-                                update: 0,
-                            }]),
-                            result: 1,
-                            lanes: 1,
-                        },
+                        LinearOp::StoreOutputFoldTensorUpdate(Box::new(
+                            rumoca_ir_solve::FoldTensorOutput {
+                                source_base: 0,
+                                source_stride: 1,
+                                dimensions: Box::new([4]),
+                                updates: Box::new([rumoca_ir_solve::FoldTensorUpdate {
+                                    subscripts: Box::new([
+                                        rumoca_ir_solve::TensorUpdateSubscript::Slice {
+                                            start: 0,
+                                            dimensions: Box::new([2]),
+                                        },
+                                    ]),
+                                    condition: None,
+                                    value_start: 3,
+                                    value_stride: 1,
+                                }]),
+                                nodes: Box::new([rumoca_ir_solve::FoldTensorNode::Update {
+                                    base: 0,
+                                    update: 0,
+                                }]),
+                                result: 1,
+                                lanes: 1,
+                            },
+                        )),
                     ],
                 )
                 .expect("construct compact window update fold"),

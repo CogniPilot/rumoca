@@ -296,7 +296,7 @@ fn repeatable(op: &LinearOp) -> bool {
             | LinearOp::StoreOutput { .. }
             | LinearOp::StoreOutputRange { .. }
             | LinearOp::StoreOutputFunctionFold { .. }
-            | LinearOp::StoreOutputFoldTensorUpdate { .. }
+            | LinearOp::StoreOutputFoldTensorUpdate(_)
     )
 }
 

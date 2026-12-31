@@ -361,7 +361,7 @@ fn direct_obligation(op: &LinearOp) -> bool {
         | LinearOp::StoreOutputFunctionFold { .. }
         | LinearOp::StoreOutput { .. }
         | LinearOp::StoreOutputRange { .. }
-        | LinearOp::StoreOutputFoldTensorUpdate { .. }
+        | LinearOp::StoreOutputFoldTensorUpdate(_)
         | LinearOp::LoadFoldCarried { .. }
         | LinearOp::LoadFoldIndex { .. }
         | LinearOp::LoadFoldCapture { .. }

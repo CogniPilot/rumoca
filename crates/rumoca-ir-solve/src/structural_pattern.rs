@@ -2093,10 +2093,8 @@ fn apply_dependency_op(
         )?,
         LinearOp::PureCallObservation { dst_start, input_starts, site } =>
             walk.assertion_observation(*dst_start, input_starts, site)?,
-        LinearOp::StoreOutputFoldTensorUpdate {
-            source_base, source_stride, dimensions, updates, nodes, lanes, ..
-        } => walk.store_fold_tensor_update(
-            *source_base, *source_stride, dimensions, updates, nodes, *lanes,
+        LinearOp::StoreOutputFoldTensorUpdate(store) => walk.store_fold_tensor_update(
+            store.source_base, store.source_stride, &store.dimensions, &store.updates, &store.nodes, store.lanes,
         )?,
         LinearOp::StoreOutputFunctionFold {
             initial, capture_start, program, result_base, count, condition, ..

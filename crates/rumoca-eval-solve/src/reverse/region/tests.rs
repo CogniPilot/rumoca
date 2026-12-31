@@ -336,7 +336,7 @@ fn aggregate_patches_and_runtime_gathers_reverse_to_the_selected_elements() {
                     indices: idx,
                 },
                 prod(3, 1, 2),
-                StoreOutputFoldTensorUpdate {
+                StoreOutputFoldTensorUpdate(Box::new(rumoca_ir_solve::FoldTensorOutput {
                     source_base: 0,
                     source_stride: 1,
                     dimensions: vec![3].into(),
@@ -359,7 +359,7 @@ fn aggregate_patches_and_runtime_gathers_reverse_to_the_selected_elements() {
                     .into(),
                     result: 2,
                     lanes: 1,
-                },
+                })),
             ],
         )
         .unwrap(),
