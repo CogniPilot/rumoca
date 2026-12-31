@@ -138,7 +138,7 @@ fn operation_7(
     v0: f64,
 ) -> bool {
     let mut v1: bool;
-    v1 = ((v0).abs() <= f64::from_bits(9218868437227405311));
+    v1 = (v0.abs() <= f64::from_bits(9218868437227405311));
     v1
 }
 
@@ -150,7 +150,7 @@ pub(crate) fn array_consistent_row(
     v2: f64,
 ) -> bool {
     let mut v3: bool;
-    v3 = (((operation_7(v0) && operation_7(v1)) && (v1 >= f64::from_bits(0))) && ((v0 == f64::from_bits(0)) || ((v1 > f64::from_bits(0)) && ((v0).abs() <= (v2 * v1)))));
+    v3 = (((operation_7(v0) && operation_7(v1)) && (v1 >= f64::from_bits(0))) && ((v0 == f64::from_bits(0)) || ((v1 > f64::from_bits(0)) && (v0.abs() <= (v2 * v1)))));
     v3
 }
 
@@ -163,7 +163,7 @@ pub(crate) fn array_norm_from(
 ) -> Option<f64> {
     if v0.len() != d0 { return None; }
     let mut v2: f64;
-    v2 = (array_dot_from(d0, v0, v0, v1)?).sqrt();
+    v2 = array_dot_from(d0, v0, v0, v1)?.sqrt();
     Some(v2)
 }
 
@@ -175,7 +175,7 @@ pub(crate) fn array_prefer_pivot(
     v2: bool,
 ) -> bool {
     let mut v3: bool;
-    v3 = (((v0).abs() > (v1).abs()) || ((v2 && (v0 != f64::from_bits(0))) && ((v0).abs() == (v1).abs())));
+    v3 = ((v0.abs() > v1.abs()) || ((v2 && (v0 != f64::from_bits(0))) && (v0.abs() == v1.abs())));
     v3
 }
 
@@ -190,7 +190,7 @@ fn operation_11(
     for offset in 0i64..8i64 {
         let v3 = offset + 1i64;
         if array_prefer_pivot(v1[element(v3, 8usize)?], v2[element(v3, 8usize)?], false) {
-            v2[element(v3, 8usize)?] = (v1[element(v3, 8usize)?]).abs();
+            v2[element(v3, 8usize)?] = v1[element(v3, 8usize)?].abs();
         }
     }
     Some(v2)
@@ -226,7 +226,7 @@ fn operation_12(
         }
         for v8 in (v1).checked_add((v5).checked_mul(8i64)?)?..=i64::try_from(d0).ok()? {
             if array_prefer_pivot(v0[element(v8, d0)?], v2, false) {
-                v2 = (v0[element(v8, d0)?]).abs();
+                v2 = v0[element(v8, d0)?].abs();
             }
         }
     }
@@ -266,8 +266,8 @@ fn operation_14(
 ) -> Option<[f64; 2usize]> {
     let mut v2: [f64; 2usize];
     let mut v3: f64;
-    v3 = (v1).sqrt();
-    v2 = [(if (v0 >= f64::from_bits(0)) { v3 } else { (-v3) }), ((f64::from_bits(4611686018427387904) * (v1 + ((v0).abs() * v3)))).sqrt()];
+    v3 = v1.sqrt();
+    v2 = [(if (v0 >= f64::from_bits(0)) { v3 } else { (-v3) }), (f64::from_bits(4611686018427387904) * (v1 + (v0.abs() * v3))).sqrt()];
     Some(v2)
 }
 
@@ -348,7 +348,7 @@ pub(crate) fn array_qr_pivots(
             }
         }
         v8 = operation_14(v0[column(v12, d0, d1)?][element(v12, d0)?], array_dot_from(d0, &v0[column(v12, d0, d1)?], &v0[column(v12, d0, d1)?], v12)?)?;
-        v1[element(v12, d0.min(d1))?] = (v8[element(1i64, 2usize)?]).abs();
+        v1[element(v12, d0.min(d1))?] = v8[element(1i64, 2usize)?].abs();
         if (v8[element(2i64, 2usize)?] != f64::from_bits(0)) {
             v0[column(v12, d0, d1)?][element(v12, d0)?] = array_accumulate(v0[column(v12, d0, d1)?][element(v12, d0)?], f64::from_bits(4607182418800017408), v8[element(1i64, 2usize)?]);
             for v14 in v12..=v3 {
@@ -369,7 +369,7 @@ pub(crate) fn array_qr_pivots(
                 }
             }
             if (v16 <= v6) {
-                v1[element(v16, d0.min(d1))?] = (if ((v10[element(1i64, 2usize)?] != f64::from_bits(0)) || ((v1[element(v16, d0.min(d1))?] > f64::from_bits(0)) && ((v0[column(v16, d0, d1)?][element(v12, d0)?]).abs() >= v1[element(v16, d0.min(d1))?]))) { operation_12(d0, &v0[column(v16, d0, d1)?], (v12).checked_add(1i64)?)? } else { v1[element(v16, d0.min(d1))?] });
+                v1[element(v16, d0.min(d1))?] = (if ((v10[element(1i64, 2usize)?] != f64::from_bits(0)) || ((v1[element(v16, d0.min(d1))?] > f64::from_bits(0)) && (v0[column(v16, d0, d1)?][element(v12, d0)?].abs() >= v1[element(v16, d0.min(d1))?]))) { operation_12(d0, &v0[column(v16, d0, d1)?], (v12).checked_add(1i64)?)? } else { v1[element(v16, d0.min(d1))?] });
             }
         }
     }
@@ -415,7 +415,7 @@ fn operation_21(
     v2 = f64::from_bits(0);
     for offset in 0i64..i64::try_from(d1).ok()? {
         let v3 = offset + 1i64;
-        v2 = rumoca_real_max(v2, (v0[element(v1, d0)? + element(v3, d1)? * d0]).abs());
+        v2 = rumoca_real_max(v2, v0[element(v1, d0)? + element(v3, d1)? * d0].abs());
     }
     Some(v2)
 }
@@ -462,7 +462,7 @@ pub(crate) fn array_line_scale(
     let mut v5: f64;
     let mut v6: f64;
     v4 = (if v2 { (v1 / v0) } else { (v0 / v1) });
-    v5 = (f64::from_bits(4611686018427387904)).portable_powf(rumoca_real_min(f64::from_bits(4652209618980700160), (((v4).portable_ln() / (f64::from_bits(4611686018427387904)).portable_ln())).floor()));
+    v5 = (f64::from_bits(4611686018427387904)).portable_powf(rumoca_real_min(f64::from_bits(4652209618980700160), ((v4).portable_ln() / (f64::from_bits(4611686018427387904)).portable_ln()).floor()));
     v6 = (if (v5 > v4) { (v5 / f64::from_bits(4611686018427387904)) } else { (if ((f64::from_bits(4611686018427387904) * v5) <= v4) { (f64::from_bits(4611686018427387904) * v5) } else { v5 }) });
     v3 = (if (v2 || (v6 == v4)) { v6 } else { (f64::from_bits(4611686018427387904) * v6) });
     v3
@@ -1199,10 +1199,10 @@ fn operation_45(
     let mut v3: f64;
     let mut v4: f64;
     let mut v5: f64;
-    v3 = rumoca_real_max((v1).abs(), v0);
-    v4 = rumoca_real_min((v1).abs(), v0);
+    v3 = rumoca_real_max(v1.abs(), v0);
+    v4 = rumoca_real_min(v1.abs(), v0);
     v5 = (if (v3 > f64::from_bits(0)) { (v4 / v3) } else { f64::from_bits(0) });
-    v2 = (v3 * ((f64::from_bits(4607182418800017408) + (v5 * v5))).sqrt());
+    v2 = (v3 * (f64::from_bits(4607182418800017408) + (v5 * v5)).sqrt());
     v2
 }
 
@@ -1216,7 +1216,7 @@ fn operation_46(
     if v0.len() != d0 { return None; }
     let mut v2: f64;
     if operation_44(v1) {
-        v2 = (v1).sqrt();
+        v2 = v1.sqrt();
     } else {
         v2 = f64::from_bits(0);
         for offset in 0i64..i64::try_from(d0).ok()? {
@@ -1358,14 +1358,14 @@ fn operation_50(
     let mut v11: f64;
     let mut v12: f64;
     v5 = (v1 - v0);
-    v6 = (if ((v5).abs() > (v2).abs()) { (v5).abs() } else { (v2).abs() });
+    v6 = (if (v5.abs() > v2.abs()) { v5.abs() } else { v2.abs() });
     v7 = (if (v6 > f64::from_bits(0)) { v6 } else { f64::from_bits(4607182418800017408) });
     v8 = (v5 / v7);
     v9 = (f64::from_bits(4611686018427387904) * (v2 / v7));
-    v10 = (((v8 * v8) + (v9 * v9))).sqrt();
-    v11 = (if ((v2).abs() <= ((v3 * (v0).sqrt()) * (v1).sqrt())) { f64::from_bits(0) } else { (if (v5 == f64::from_bits(0)) { f64::from_bits(4607182418800017408) } else { (v9 / (if (v8 < f64::from_bits(0)) { (v8 - v10) } else { (v8 + v10) })) }) });
-    v12 = (f64::from_bits(4607182418800017408) / ((f64::from_bits(4607182418800017408) + (v11 * v11))).sqrt());
-    v4 = (if (((v12 * v11)).abs() < f64::from_bits(4503599627370496)) { [f64::from_bits(4607182418800017408), f64::from_bits(0)] } else { [v12, (v12 * v11)] });
+    v10 = ((v8 * v8) + (v9 * v9)).sqrt();
+    v11 = (if (v2.abs() <= ((v3 * v0.sqrt()) * v1.sqrt())) { f64::from_bits(0) } else { (if (v5 == f64::from_bits(0)) { f64::from_bits(4607182418800017408) } else { (v9 / (if (v8 < f64::from_bits(0)) { (v8 - v10) } else { (v8 + v10) })) }) });
+    v12 = (f64::from_bits(4607182418800017408) / (f64::from_bits(4607182418800017408) + (v11 * v11)).sqrt());
+    v4 = (if ((v12 * v11).abs() < f64::from_bits(4503599627370496)) { [f64::from_bits(4607182418800017408), f64::from_bits(0)] } else { [v12, (v12 * v11)] });
     Some(v4)
 }
 
@@ -1390,7 +1390,7 @@ fn operation_51(
         v7 = f64::from_bits(0);
         for offset in 0i64..i64::try_from(d0).ok()? {
             let v8 = offset + 1i64;
-            v7 = rumoca_real_max(v7, rumoca_real_max((v0[element(v8, d0)?]).abs(), (v1[element(v8, d0)?]).abs()));
+            v7 = rumoca_real_max(v7, rumoca_real_max(v0[element(v8, d0)?].abs(), v1[element(v8, d0)?].abs()));
         }
         if usize::try_from(3i64).ok()? != 3usize { return None; }
         v6 = [f64::from_bits(0); 3usize];
@@ -1525,7 +1525,7 @@ pub(crate) fn array_factor_with_rows(
                 v5[element(v13, d1)?] = array_dot_from(d0, &v0[column(v13, d0, d1)?], &v0[column(v13, d0, d1)?], 1i64)?;
             }
         }
-        let a3 = (v2 * ((v7 as f64)).sqrt());
+        let a3 = (v2 * (v7 as f64).sqrt());
         v6 = operation_53((d0, d1, d2), v0, v1, v5, a3)?;
         for offset in 0i64..v8 {
             let v15 = offset + 1i64;

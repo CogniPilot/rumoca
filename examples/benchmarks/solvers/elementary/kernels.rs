@@ -47,7 +47,7 @@ pub(crate) fn array_exponential(
     let mut v1: f64;
     let mut v2: f64;
     let mut v3: i64;
-    v2 = (v0).abs();
+    v2 = v0.abs();
     if ((v2 >= f64::from_bits(4481081633528610816)) && (v2 < f64::from_bits(4649438849678704640))) {
         v3 = operation_0(v0, v2)?;
         v1 = (operation_1(v0, v3)? * { let n = v3; match n {
@@ -116,8 +116,8 @@ pub(crate) fn array_hypotenuse(
     let mut v8: f64;
     let mut v9: f64;
     let mut v10: f64;
-    v3 = (v0).abs();
-    v4 = (v1).abs();
+    v3 = v0.abs();
+    v4 = v1.abs();
     v5 = (if (v3 >= v4) { v3 } else { v4 });
     v6 = (if (v3 >= v4) { v4 } else { v3 });
     if (v3 > f64::from_bits(9218868437227405311)) {
@@ -140,7 +140,7 @@ pub(crate) fn array_hypotenuse(
         v7 = (v5 * v5);
         v8 = (v6 * v6);
         v9 = ((operation_3(v6, v8) + operation_3(v5, v7)) + v8);
-        v2 = (v10 * ((v9 + v7)).sqrt());
+        v2 = (v10 * (v9 + v7).sqrt());
     }
     v2
 }

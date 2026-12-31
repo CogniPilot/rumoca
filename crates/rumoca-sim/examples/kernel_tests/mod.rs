@@ -49,6 +49,28 @@ fn library_calls_retain_the_declared_inlining_request() {
 }
 
 #[test]
+fn real_intrinsics_apply_to_the_entire_argument() {
+    let model = flat(
+        "function transform
+           input Real x; input Real y; output Real n;
+         algorithm n := ceil(abs(x-y)/2) + sqrt(if x < 0 then -x else x); end transform;
+         model Probe input Real x; Real n = transform(x, 2); end Probe;",
+    );
+    let template = builtin_template_source("rust-ode", "model_ode.rs.jinja").unwrap();
+    let mut source = render_library_functions(&model, &[("transform", "sample")], &[], template)
+        .expect("the generated receiver preserves each argument's grouping");
+    source.push_str(
+        r#"
+fn main() {
+    assert_eq!(array_sample(-4.0, 1.0), 5.0);
+    assert_eq!(array_sample(9.0, 7.0), 4.0);
+}
+"#,
+    );
+    run_generated("real-intrinsics", &source);
+}
+
+#[test]
 fn literal_lookup_tables_are_shared_only_until_a_write_is_possible() {
     let source = "function pair
        input Real x; output Real a[2]; output Real b;

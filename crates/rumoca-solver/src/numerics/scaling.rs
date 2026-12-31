@@ -23,7 +23,7 @@ fn operation_0(
     v0: f64,
 ) -> bool {
     let mut v1: bool;
-    v1 = ((v0).abs() <= f64::from_bits(9218868437227405311));
+    v1 = (v0.abs() <= f64::from_bits(9218868437227405311));
     v1
 }
 
@@ -44,7 +44,7 @@ pub(crate) fn array_infinity_norm(
             v2 = false;
             break;
         }
-        v1 = rumoca_real_max(v1, (v0[element(v3, d0)?]).abs());
+        v1 = rumoca_real_max(v1, v0[element(v3, d0)?].abs());
     }
     Some((v1, v2))
 }
@@ -58,8 +58,8 @@ pub(crate) fn array_classify_entry(
     let mut v2: bool;
     let mut v3: f64;
     v3 = f64::from_bits(4427486594234968593);
-    v1 = ((v0).abs() <= v3);
-    v2 = ((v0).abs() > v3);
+    v1 = (v0.abs() <= v3);
+    v2 = (v0.abs() > v3);
     (v1, v2)
 }
 
@@ -141,7 +141,7 @@ pub(crate) fn array_solve_probed_row(
     v6 = (v2 - v0);
     v5 = (operation_0(v6) && (v6 != f64::from_bits(0)));
     v7 = (if v5 { ((v3 - v1) / v6) } else { f64::from_bits(0) });
-    v5 = (operation_0(v7) && ((v7).abs() > f64::from_bits(4427486594234968593)));
+    v5 = (operation_0(v7) && (v7.abs() > f64::from_bits(4427486594234968593)));
     v4 = (if v5 { (v0 + operation_6(v1, v7)) } else { v0 });
     (v4, v5)
 }
@@ -165,7 +165,7 @@ fn operation_9(
     let mut v2: f64;
     v2 = array_effective(v0);
     if operation_0(v1) {
-        v2 = rumoca_real_max(v2, (v1).abs());
+        v2 = rumoca_real_max(v2, v1.abs());
     }
     v2
 }
@@ -177,7 +177,7 @@ fn operation_10(
     v1: f64,
 ) -> f64 {
     let mut v2: f64;
-    v2 = ((v0).abs() * v1);
+    v2 = (v0.abs() * v1);
     v2 = (if operation_0(v2) { rumoca_real_max(v2, f64::from_bits(4503599627370496)) } else { f64::from_bits(9218868437227405311) });
     v2
 }
@@ -198,9 +198,9 @@ pub(crate) fn array_assignment_limits(
     let mut v9: f64;
     let mut v10: f64;
     let mut v11: f64;
-    v8 = operation_9(v0, rumoca_real_max((v1).abs(), (v2).abs()));
-    v9 = ((v1 - v2)).abs();
-    v10 = ((v3 - v4)).abs();
+    v8 = operation_9(v0, rumoca_real_max(v1.abs(), v2.abs()));
+    v9 = (v1 - v2).abs();
+    v10 = (v3 - v4).abs();
     v7 = operation_10(v5, v8);
     v6 = v7;
     if (((v9 > f64::from_bits(0)) && operation_0(v9)) && operation_0(v10)) {
@@ -219,7 +219,7 @@ pub(crate) fn array_within_limit(
     v1: f64,
 ) -> bool {
     let mut v2: bool;
-    v2 = ((v0).abs() <= v1);
+    v2 = (v0.abs() <= v1);
     v2
 }
 
@@ -231,7 +231,7 @@ pub(crate) fn array_decreases(
     v2: f64,
 ) -> bool {
     let mut v3: bool;
-    v3 = (operation_0(v1) && (((v1).abs() + v2) < (v0).abs()));
+    v3 = (operation_0(v1) && ((v1.abs() + v2) < v0.abs()));
     v3
 }
 
@@ -251,9 +251,9 @@ pub(crate) fn array_assignment(
     let mut v9: bool;
     let mut v10: f64;
     v10 = (v2 - v3);
-    v8 = ((v10).abs() > v5);
+    v8 = (v10.abs() > v5);
     v9 = (operation_0(v1) && array_within_limit(v1, v4));
-    v7 = (array_decreases(v0, v1, v4) || (((v6 && v9) && ((v1).abs() < (v0).abs())) && array_within_limit(v10, v5)));
+    v7 = (array_decreases(v0, v1, v4) || (((v6 && v9) && (v1.abs() < v0.abs())) && array_within_limit(v10, v5)));
     (v7, v8, v9)
 }
 
@@ -278,9 +278,9 @@ pub(crate) fn array_target_correction(
 ) -> (f64, bool) {
     let mut v4: f64;
     let mut v5: bool;
-    v5 = (operation_0(v1) && ((v1).abs() > f64::from_bits(4382569440205035030)));
+    v5 = (operation_0(v1) && (v1.abs() > f64::from_bits(4382569440205035030)));
     v4 = (if v5 { operation_6(v0, v1) } else { f64::from_bits(0) });
-    v5 = ((v5 && operation_0(v4)) && ((v4).abs() > array_tolerance(v3, v2)));
+    v5 = ((v5 && operation_0(v4)) && (v4.abs() > array_tolerance(v3, v2)));
     (v4, v5)
 }
 
@@ -294,7 +294,7 @@ pub(crate) fn array_progress(
 ) -> (bool, bool) {
     let mut v4: bool;
     let mut v5: bool;
-    v5 = (operation_0(v1) && (v1 <= (v2).abs()));
+    v5 = (operation_0(v1) && (v1 <= v2.abs()));
     v4 = (v5 || ((operation_0(v1) && (!v3)) && (v1 < v0)));
     (v4, v5)
 }
@@ -331,7 +331,7 @@ fn operation_20(
     v2: f64,
 ) -> bool {
     let mut v3: bool;
-    v3 = ((v0).abs() > (v2 * v1));
+    v3 = (v0.abs() > (v2 * v1));
     v3
 }
 
@@ -371,7 +371,7 @@ fn operation_22(
     v1: f64,
 ) -> f64 {
     let mut v2: f64;
-    v2 = operation_5((v0).abs(), array_effective(v1));
+    v2 = operation_5(v0.abs(), array_effective(v1));
     v2
 }
 
@@ -484,7 +484,7 @@ pub(crate) fn array_measure(
     let mut v6: bool;
     let mut v7: f64;
     let mut v8: f64;
-    v7 = (v2).abs();
+    v7 = v2.abs();
     v8 = operation_24(v7, array_effective(v3));
     v4 = (if operation_0(v7) { rumoca_real_max(v0, v7) } else { v0 });
     v5 = (if operation_0(v8) { rumoca_real_max(v1, v8) } else { v1 });
@@ -501,7 +501,7 @@ pub(crate) fn array_rounding_error(
 ) -> f64 {
     let mut v3: f64;
     let mut v4: f64;
-    v4 = (((v1 * v2)).abs() * f64::from_bits(4372995238176751616));
+    v4 = ((v1 * v2).abs() * f64::from_bits(4372995238176751616));
     v3 = (if operation_0(v4) { (v0 + v4) } else { v0 });
     v3
 }
@@ -519,7 +519,7 @@ pub(crate) fn array_certification_cap(
     if ((v2 == f64::from_bits(0)) && (v1 > f64::from_bits(0))) {
         v4 = v3;
     } else if ((v2 != f64::from_bits(0)) && operation_0(v2)) {
-        v4 = rumoca_real_max(v0, operation_5(v1, (v2).abs()));
+        v4 = rumoca_real_max(v0, operation_5(v1, v2.abs()));
     }
     v4
 }
@@ -552,9 +552,9 @@ fn operation_33(
     let mut v6: f64;
     let mut v7: f64;
     let mut v8: f64;
-    v6 = rumoca_real_max((v1).abs(), (v3).abs());
+    v6 = rumoca_real_max(v1.abs(), v3.abs());
     v7 = (v4 * rumoca_real_max(v6, f64::from_bits(4503599627370496)));
-    v8 = (v2).abs();
+    v8 = v2.abs();
     v5 = (if ((v4 > f64::from_bits(0)) && (v8 > v7)) { rumoca_real_min(v0, operation_5(v7, v8)) } else { v0 });
     v5
 }
@@ -647,7 +647,7 @@ pub(crate) fn array_backtrack(
     if ((v4 > f64::from_bits(0)) && (v4 < v0)) {
         for offset in 0i64..i64::try_from(d0).ok()? {
             let v6 = offset + 1i64;
-            if (((v4 * v1[element(v6, d0)?])).abs() > array_tolerance(v3, v2[element(v6, d0)?])) {
+            if ((v4 * v1[element(v6, d0)?]).abs() > array_tolerance(v3, v2[element(v6, d0)?])) {
                 v5 = true;
                 break;
             }

@@ -758,7 +758,7 @@ fn operation_15(
     v0: f64,
 ) -> bool {
     let mut v1: bool;
-    v1 = ((v0).abs() <= f64::from_bits(9218868437227405311));
+    v1 = (v0.abs() <= f64::from_bits(9218868437227405311));
     v1
 }
 
@@ -770,7 +770,7 @@ fn operation_16(
     v2: bool,
 ) -> bool {
     let mut v3: bool;
-    v3 = (((v0).abs() > (v1).abs()) || ((v2 && (v0 != f64::from_bits(0))) && ((v0).abs() == (v1).abs())));
+    v3 = ((v0.abs() > v1.abs()) || ((v2 && (v0 != f64::from_bits(0))) && (v0.abs() == v1.abs())));
     v3
 }
 
@@ -781,7 +781,7 @@ fn operation_17(
     v1: f64,
 ) -> f64 {
     let mut v2: f64;
-    v2 = (if ((v1).abs() < f64::from_bits(4503599627370496)) { (v0 / v1) } else { (v0 * (f64::from_bits(4607182418800017408) / v1)) });
+    v2 = (if (v1.abs() < f64::from_bits(4503599627370496)) { (v0 / v1) } else { (v0 * (f64::from_bits(4607182418800017408) / v1)) });
     v2
 }
 

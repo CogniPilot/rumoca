@@ -33,8 +33,8 @@ pub(crate) fn array_sample_tolerance(
 ) -> f64 {
     let mut v3: f64;
     let mut v4: f64;
-    v4 = rumoca_real_max((v0).abs(), (v1).abs());
-    v3 = rumoca_real_min((v2 * (f64::from_bits(4607182418800017408) + v4)), ((f64::from_bits(4372995238176751616)).sqrt() * v4));
+    v4 = rumoca_real_max(v0.abs(), v1.abs());
+    v3 = rumoca_real_min((v2 * (f64::from_bits(4607182418800017408) + v4)), (f64::from_bits(4372995238176751616).sqrt() * v4));
     v3
 }
 
@@ -44,7 +44,7 @@ fn operation_2(
     v0: f64,
 ) -> bool {
     let mut v1: bool;
-    v1 = ((v0).abs() <= f64::from_bits(9218868437227405311));
+    v1 = (v0.abs() <= f64::from_bits(9218868437227405311));
     v1
 }
 
@@ -56,7 +56,7 @@ pub(crate) fn array_matches(
     v2: f64,
 ) -> bool {
     let mut v3: bool;
-    v3 = ((v0 == v1) || ((operation_2(v0) && operation_2(v1)) && (((v0 - v1)).abs() <= array_sample_tolerance(v0, v1, v2))));
+    v3 = ((v0 == v1) || ((operation_2(v0) && operation_2(v1)) && ((v0 - v1).abs() <= array_sample_tolerance(v0, v1, v2))));
     v3
 }
 
@@ -95,7 +95,7 @@ pub(crate) fn array_within_ulps(
     let mut v5: bool;
     let mut v6: f64;
     v6 = rumoca_real_max(v1, v3);
-    v5 = ((v0 == v2) || (((operation_2(v0) && operation_2(v2)) && (v6 > f64::from_bits(0))) && (((v2 - v0)).abs() <= (v4 * v6))));
+    v5 = ((v0 == v2) || (((operation_2(v0) && operation_2(v2)) && (v6 > f64::from_bits(0))) && ((v2 - v0).abs() <= (v4 * v6))));
     v5
 }
 
@@ -107,7 +107,7 @@ pub(crate) fn array_preceding_tick(
     v2: f64,
 ) -> f64 {
     let mut v3: f64;
-    v3 = rumoca_real_max(f64::from_bits(0), ((operation_4(v1, v0) / v2)).floor());
+    v3 = rumoca_real_max(f64::from_bits(0), (operation_4(v1, v0) / v2).floor());
     v3
 }
 
@@ -121,7 +121,7 @@ pub(crate) fn array_next_tick(
     v4: f64,
 ) -> f64 {
     let mut v5: f64;
-    v5 = rumoca_real_max(rumoca_real_max((((((v0 + v4) - v1) / v2)).floor() + f64::from_bits(4607182418800017408)), (v3 + f64::from_bits(4607182418800017408))), f64::from_bits(0));
+    v5 = rumoca_real_max(rumoca_real_max(((((v0 + v4) - v1) / v2).floor() + f64::from_bits(4607182418800017408)), (v3 + f64::from_bits(4607182418800017408))), f64::from_bits(0));
     v5
 }
 
@@ -135,8 +135,8 @@ fn operation_9(
     let mut v3: f64;
     let mut v4: f64;
     v3 = (v0 / v1);
-    v4 = (v3).floor();
-    v2 = (v4 + ((f64::from_bits(4611686018427387904) * (v3 - v4))).floor());
+    v4 = v3.floor();
+    v2 = (v4 + (f64::from_bits(4611686018427387904) * (v3 - v4)).floor());
     v2
 }
 
@@ -151,7 +151,7 @@ pub(crate) fn array_nearest_tick(
     let mut v4: f64;
     let mut v5: f64;
     v4 = operation_4(v1, v0);
-    v5 = operation_9((v4).abs(), v2);
+    v5 = operation_9(v4.abs(), v2);
     v3 = (if (v4 < f64::from_bits(0)) { (-v5) } else { v5 });
     v3
 }
@@ -165,8 +165,8 @@ pub(crate) fn array_probe_resolution(
 ) -> f64 {
     let mut v3: f64;
     let mut v4: f64;
-    v4 = (v2 * (f64::from_bits(4607182418800017408) + (v0).abs()));
-    v3 = (if (operation_2(v1) && operation_2(v4)) { rumoca_real_max((v1).abs(), v4) } else { f64::from_bits(0) });
+    v4 = (v2 * (f64::from_bits(4607182418800017408) + v0.abs()));
+    v3 = (if (operation_2(v1) && operation_2(v4)) { rumoca_real_max(v1.abs(), v4) } else { f64::from_bits(0) });
     v3
 }
 
@@ -190,6 +190,6 @@ pub(crate) fn array_event_step_cap(
     v0: f64,
 ) -> f64 {
     let mut v1: f64;
-    v1 = (if operation_2(v0) { rumoca_real_min(f64::from_bits(4562254508917369340), rumoca_real_max(f64::from_bits(4472406533629990549), (v0).abs())) } else { f64::from_bits(4562254508917369340) });
+    v1 = (if operation_2(v0) { rumoca_real_min(f64::from_bits(4562254508917369340), rumoca_real_max(f64::from_bits(4472406533629990549), v0.abs())) } else { f64::from_bits(4562254508917369340) });
     v1
 }

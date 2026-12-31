@@ -93,7 +93,7 @@ column({{ expr(index, f, functions) }}, {{ length(shape[0]) }}, {{ length(shape[
 if !(-9223372036854775808.0..9223372036854775808.0).contains(&x) { return None; }
 let n = x as i64;
 n - i64::from((n as f64) > x) }
-{%- elif op.function in ["Abs", "Sqrt", "Floor", "Ceil"] -%}({{ x }}).{{ op.function|lower }}()
+{%- elif op.function in ["Abs", "Sqrt", "Floor", "Ceil"] -%}{{ x }}.{{ op.function|lower }}()
 {%- elif op.function == "Log" -%}({{ x }}).ln()
 {%- elif op.function == "Div" -%}{{ integer_binary(op.function, x, expr(op.args[1], f, functions)) }}
 {%- elif op.function in ["Max", "Min"] -%}
