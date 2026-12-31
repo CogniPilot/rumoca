@@ -50,13 +50,12 @@ impl ScheduleParts {
     /// Cut `schedules`, each an ordered list of segments, exactly where they
     /// differ: two neighbouring segments share a part when every occurrence
     /// of either has the other beside it.
-    fn cut(schedules: Vec<Vec<SharedValueSegment>>) -> Self {
+    fn cut<'a>(schedules: impl Iterator<Item = &'a [SharedValueSegment]>) -> Self {
         let mut segments = SegmentTable::default();
         let schedules = schedules
-            .into_iter()
             .map(|schedule| {
                 schedule
-                    .into_iter()
+                    .iter()
                     .map(|segment| segments.intern(segment))
                     .collect::<Vec<_>>()
             })
@@ -86,6 +85,25 @@ impl ScheduleParts {
     }
 }
 
+/// In one source/owner pair the ordered program IDs completely determine
+/// the inputs to `shared_segments`. Keep the first occurrence for the proof
+/// and replay every occurrence through segment identity and neighbour checks.
+fn distinct_schedules(
+    schedules: &[ExactRefreshAssignmentSchedule],
+) -> (Vec<&ExactRefreshAssignmentSchedule>, Vec<usize>) {
+    let mut first = HashMap::new();
+    let mut unique = Vec::new();
+    let mut order = Vec::with_capacity(schedules.len());
+    for schedule in schedules {
+        let index = first.entry(schedule.program_ids()).or_insert_with(|| {
+            unique.push(schedule);
+            unique.len() - 1
+        });
+        order.push(*index);
+    }
+    (unique, order)
+}
+
 impl ContinuousRefreshOwners {
     /// The shared-value segments of `schedules` as parts, each distinct part
     /// issued once.
@@ -94,15 +112,14 @@ impl ContinuousRefreshOwners {
         source: &ComputeBlock,
         schedules: &[ExactRefreshAssignmentSchedule],
     ) -> Result<ScheduleParts, ContinuousRefreshConstructionError> {
-        schedules
-            .iter()
-            .map(|schedule| {
-                schedule
-                    .shared_segments(source, self)
-                    .map(|shared| shared.segments().segments().to_vec())
-            })
-            .collect::<Result<_, _>>()
-            .map(ScheduleParts::cut)
+        let (unique, order) = distinct_schedules(schedules);
+        let checked = unique
+            .into_iter()
+            .map(|schedule| schedule.shared_segments(source, self))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(ScheduleParts::cut(
+            order.into_iter().map(|i| checked[i].segments().segments()),
+        ))
     }
 }
 
@@ -172,13 +189,13 @@ impl PartTable {
 /// Distinct segments: the same operations, by [`OperationIdentity`], storing
 /// into the same slots. A segment without an identity is never shared.
 #[derive(Default)]
-struct SegmentTable {
-    distinct: Vec<SharedValueSegment>,
+struct SegmentTable<'a> {
+    distinct: Vec<&'a SharedValueSegment>,
     index: HashMap<(OperationIdentity, Vec<usize>), usize>,
 }
 
-impl SegmentTable {
-    fn intern(&mut self, segment: SharedValueSegment) -> usize {
+impl<'a> SegmentTable<'a> {
+    fn intern(&mut self, segment: &'a SharedValueSegment) -> usize {
         let fresh = self.distinct.len();
         let index = match OperationIdentity::new(segment.ops()) {
             Some(identity) => *self
