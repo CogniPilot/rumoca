@@ -429,21 +429,25 @@ public
   protected
     Integer row;
     Integer pivot;
+    Real value;
   algorithm
     work := rhs;
     for k in 1:size(pivots,1) loop
       pivot := pivots[k];
+      // Strict triangular entries never overwrite this pivot.
+      value := work[pivot];
       for slot in max(1,lower[k]):min(first[k+1]-1,size(entries,1)) loop
         row := rows[slot];
-        work[row] := T.eliminate(work[row],work[pivot],entries[slot]);
+        work[row] := T.eliminate(work[row],value,entries[slot]);
       end for;
     end for;
     for k in size(pivots,1):-1:1 loop
       pivot := pivots[k];
-      work[pivot] := T.normalize(work[pivot],diagonal[k]);
+      value := T.normalize(work[pivot],diagonal[k]);
+      work[pivot] := value;
       for slot in max(1,first[k]):min(lower[k]-1,size(entries,1)) loop
         row := rows[slot];
-        work[row] := T.eliminate(work[row],work[pivot],entries[slot]);
+        work[row] := T.eliminate(work[row],value,entries[slot]);
       end for;
     end for;
   end substitute;
