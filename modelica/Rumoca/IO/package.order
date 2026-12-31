@@ -2,6 +2,7 @@ PartialFileIO
 CFileIO
 FileIO
 Bytes
+TextTokens
 Text
 NumPy
 BinaryFrames

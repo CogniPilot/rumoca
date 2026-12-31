@@ -73,6 +73,13 @@ pub(super) fn translation_read<'a>(
     if let (Some(output), Some(element)) = (&external.output_name, row.returns()) {
         call.push(destination(func, ctx, output, element, 0)?)?;
     }
+    if matches!(
+        row,
+        TranslationRead::ScanInteger | TranslationRead::SkipWhiteSpace
+    ) && !call.scanner_signature(func, ctx)
+    {
+        return None;
+    }
     (call.outputs.len() == func.outputs.len()).then_some(call)
 }
 
@@ -88,6 +95,36 @@ fn octet_signature(func: &Function, ctx: &dyn EvalEnvironment) -> bool {
         && matches!(output.shape_expr.as_slice(), [Subscript::Colon { .. }])
 }
 
+fn scalar_element(scalar: DeclaredScalar) -> ReadElement {
+    match scalar {
+        DeclaredScalar::Integer => ReadElement::Integer,
+        DeclaredScalar::Boolean => ReadElement::Boolean,
+        DeclaredScalar::Real => ReadElement::Real,
+        DeclaredScalar::String => ReadElement::String,
+    }
+}
+
+fn direct_scalar(
+    actual: &Expression,
+    formal: &FunctionParam,
+    kind: ReadElement,
+    types: &rumoca_ir_flat::PredefinedTypeIds,
+) -> bool {
+    let Expression::VarRef {
+        name, subscripts, ..
+    } = actual
+    else {
+        return false;
+    };
+    let Some(reference) = name.component_ref() else {
+        return false;
+    };
+    matches!(reference.parts(), [part] if part.subs.is_empty() && Some(part.def_id) == formal.def_id)
+        && subscripts.is_empty()
+        && formal.dimensions().is_empty()
+        && DeclaredScalar::of(&formal.effective_type, types).map(scalar_element) == Some(kind)
+}
+
 fn destination<'a>(
     func: &'a Function,
     ctx: &'a dyn EvalEnvironment,
@@ -101,10 +138,7 @@ fn destination<'a>(
     }
     let declared = DeclaredScalar::of(&formal.effective_type, &ctx.predefined_types()?);
     let enumeration = match (element, declared) {
-        (ReadElement::String, Some(DeclaredScalar::String))
-        | (ReadElement::Boolean, Some(DeclaredScalar::Boolean))
-        | (ReadElement::Real, Some(DeclaredScalar::Real))
-        | (ReadElement::Integer, Some(DeclaredScalar::Integer)) => None,
+        (_, Some(scalar)) if element == scalar_element(scalar) => None,
         (ReadElement::Enumeration(literals), None) => {
             let declaration = ctx
                 .translation()?
@@ -124,6 +158,28 @@ fn destination<'a>(
 }
 
 impl<'a> CheckedRead<'a> {
+    /// A scanner takes exactly its direct formal inputs, and even two
+    /// Integer outputs (cursor, value) cannot trade places.
+    fn scanner_signature(&self, func: &Function, ctx: &dyn EvalEnvironment) -> bool {
+        let Some(types) = ctx.predefined_types() else {
+            return false;
+        };
+        func.body_is_pure()
+            && self.inputs.len() == func.inputs.len()
+            && self
+                .inputs
+                .iter()
+                .zip(&func.inputs)
+                .all(|((actual, kind), formal)| direct_scalar(actual, formal, *kind, &types))
+            && self
+                .outputs
+                .iter()
+                .zip(&func.outputs)
+                .all(|(dest, formal)| {
+                    dest.formal.def_id.is_some() && dest.formal.def_id == formal.def_id
+                })
+    }
+
     fn push(&mut self, output: Destination<'a>) -> Option<()> {
         if self
             .outputs

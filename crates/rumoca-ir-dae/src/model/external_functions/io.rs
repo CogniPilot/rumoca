@@ -2,7 +2,7 @@
 //! admit an operation into the catalog of executable bodies.
 
 use super::*;
-use rumoca_core::foreign_read::{FULL_PATH_NAME, MatRead};
+use rumoca_core::foreign_read::{FULL_PATH_NAME, MatRead, ReadArgument, ReadElement, TextScan};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IoInterface {
@@ -193,44 +193,42 @@ fn scanner(
     result: Option<u32>,
     arguments: &[ExternalArgumentEntry],
 ) -> Option<IoInterface> {
-    use ExternalArgumentEntry::{Input, Output};
-    use ScalarType::{Boolean, Integer, Real, String};
-    let [Input(text), Input(start), tail @ ..] = arguments else {
+    let scan = TextScan::from_symbol(symbol)?;
+    if arguments.len() != scan.interface().len() || result.is_some() != scan.returns().is_some() {
         return None;
-    };
-    let inputs = [(*text, String, 0), (*start, Integer, 0)];
-    let (kind, token) = match symbol {
-        "ModelicaStrings_skipWhiteSpace" => {
-            let next = result?;
-            return (tail.is_empty()
-                && scalar_outputs(storage, function, &[(next, Integer)])
-                && direct_inputs(storage, function, &inputs))
-            .then_some(IoInterface::SkipWhiteSpace);
+    }
+    let mut inputs = Vec::new();
+    let mut outputs = Vec::new();
+    for (actual, expected) in arguments.iter().zip(scan.interface()) {
+        match (*actual, *expected) {
+            (ExternalArgumentEntry::Input(id), ReadArgument::Input(kind)) => {
+                inputs.push((id, read_scalar(kind)?, 0));
+            }
+            (ExternalArgumentEntry::Output(id), ReadArgument::Output(kind, 0)) => {
+                outputs.push((id, read_scalar(kind)?));
+            }
+            _ => return None,
         }
-        "ModelicaStrings_scanInteger" => (IoInterface::ScanInteger, Integer),
-        "ModelicaStrings_scanReal" => (IoInterface::ScanReal, Real),
-        "ModelicaStrings_scanString" => (IoInterface::ScanString, String),
-        "ModelicaStrings_scanIdentifier" => (IoInterface::ScanIdentifier, String),
-        _ => return None,
-    };
-    let (next, value) = match tail {
-        [Output(next), Output(value)]
-            if token == String && direct_inputs(storage, function, &inputs) =>
-        {
-            (*next, *value)
-        }
-        [Input(unsigned), Output(next), Output(value)]
-            if token != String
-                && direct_inputs(
-                    storage,
-                    function,
-                    &[inputs[0], inputs[1], (*unsigned, Boolean, 0)],
-                ) =>
-        {
-            (*next, *value)
-        }
-        _ => return None,
-    };
-    (result.is_none() && scalar_outputs(storage, function, &[(next, Integer), (value, token)]))
-        .then_some(kind)
+    }
+    if let (Some(id), Some(kind)) = (result, scan.returns()) {
+        outputs.push((id, read_scalar(kind)?));
+    }
+    (direct_inputs(storage, function, &inputs) && scalar_outputs(storage, function, &outputs))
+        .then_some(match scan {
+            TextScan::SkipWhiteSpace => IoInterface::SkipWhiteSpace,
+            TextScan::Integer => IoInterface::ScanInteger,
+            TextScan::Real => IoInterface::ScanReal,
+            TextScan::String => IoInterface::ScanString,
+            TextScan::Identifier => IoInterface::ScanIdentifier,
+        })
+}
+
+pub(super) fn read_scalar(element: ReadElement) -> Option<ScalarType> {
+    match element {
+        ReadElement::String => Some(ScalarType::String),
+        ReadElement::Integer => Some(ScalarType::Integer),
+        ReadElement::Real => Some(ScalarType::Real),
+        ReadElement::Boolean => Some(ScalarType::Boolean),
+        ReadElement::Enumeration(_) => None,
+    }
 }

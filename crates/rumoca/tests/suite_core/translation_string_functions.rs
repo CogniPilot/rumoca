@@ -226,6 +226,35 @@ package Lib
     Packet second(format="7");
     Real y=1000*first.bytes[1]+100*first.bytes[2]+10*second.bytes[1]+second.bytes[2];
   end Packets;
+  pure function scan
+    input String text;
+    input Integer startIndex = 1;
+    input Boolean unsigned = false;
+    output Integer following;
+    output Integer number;
+    external "C" ModelicaStrings_scanInteger(text,startIndex,unsigned,following,number);
+  end scan;
+  pure function firstToken
+    input String text;
+    input Integer startIndex = 1;
+    output Integer nextIndex;
+    external "C" nextIndex = ModelicaStrings_skipWhiteSpace(text,startIndex);
+  end firstToken;
+  function word
+    input String text;
+    output Integer value;
+  protected
+    Integer next, high, low;
+  algorithm
+    (next,high) := scan(text);
+    (next,low) := scan(text,firstToken(text,next),true);
+    assert(next == length(text)+1,"bad second number");
+    value := 100*high + low;
+  end word;
+  model IntegerTokens
+    parameter Integer bits = word(" -13   42");
+    Real y = bits*time;
+  end IntegerTokens;
   model InitialFormat
     parameter String format="4";
     parameter Integer value=7;
@@ -236,6 +265,45 @@ package Lib
   end InitialFormat;
 end Lib;
 "#;
+
+#[test]
+fn integer_tokens_preserve_the_index_and_value_across_nested_scans() {
+    assert_eq!(last("Lib.IntegerTokens", "y"), -1258.0);
+}
+
+#[test]
+fn folding_a_scanner_requires_its_direct_arguments_in_abi_order() {
+    let args = "text,startIndex,unsigned,following,number";
+    for (arguments, fold) in [
+        (args, true),
+        ("text,startIndex,unsigned,number,following", false),
+        ("text,startIndex+1,unsigned,following,number", false),
+    ] {
+        let source = PACKAGE.replace(args, arguments);
+        let flat = Compiler::new()
+            .model("Lib.IntegerTokens")
+            .compile_str_flat(&source, "Tokens.mo")
+            .expect("each example has a legal external declaration");
+        let binding = &flat.variables[&rumoca_core::VarName::new("bits")].binding;
+        if fold {
+            assert!(
+                matches!(
+                    binding,
+                    Some(Expression::Literal {
+                        value: rumoca_core::Literal::Integer(-1258),
+                        ..
+                    })
+                ),
+                "{binding:?}"
+            );
+        } else {
+            assert!(
+                matches!(binding, Some(Expression::FunctionCall { .. })),
+                "{binding:?}"
+            );
+        }
+    }
+}
 
 /// The value of `variable` at the end of a short simulation of `model`.
 fn last(model: &str, variable: &str) -> f64 {

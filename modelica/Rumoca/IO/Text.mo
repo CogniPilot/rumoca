@@ -31,15 +31,10 @@ package Text "Read lines and tokens at one-based positions in an octet buffer"
     input Integer bytes[:];
     input Integer startIndex(min=1)=1;
     input Integer endIndex(min=0)=size(bytes,1) "Last octet in the scan";
-    output Integer nextIndex=startIndex;
+    output Integer nextIndex;
   algorithm
     assert(startIndex>=1 and startIndex-1<=endIndex and endIndex<=size(bytes,1),"Invalid text position");
-    for i in startIndex:endIndex loop
-      if bytes[i]<>32 and (bytes[i]<9 or bytes[i]>13) then
-        break;
-      end if;
-      nextIndex:=i+1;
-    end for;
+    nextIndex:=TextTokens.skipWhiteSpace(bytes,startIndex,endIndex);
   end skipWhiteSpace;
 
   function scanIdentifier "Locate a simple identifier starting with an ASCII letter"
@@ -52,12 +47,12 @@ package Text "Read lines and tokens at one-based positions in an octet buffer"
   protected
     Integer pos=skipWhiteSpace(bytes,startIndex,endIndex);
   algorithm
-    if not isLetter(at(bytes,pos,endIndex)) then return; end if;
+    if not isLetter(TextTokens.at(bytes,pos,endIndex)) then return; end if;
     assert(pos>=1 and pos<=endIndex and endIndex<=size(bytes,1),"Invalid identifier position");
     first:=pos;
     nextIndex:=pos+1;
     for i in pos+1:endIndex loop
-      if not (isLetter(bytes[i]) or isDigit(bytes[i]) or bytes[i]==95) then
+      if not (isLetter(bytes[i]) or TextTokens.isDigit(bytes[i]) or bytes[i]==95) then
         break;
       end if;
       nextIndex:=i+1;
@@ -75,7 +70,7 @@ package Text "Read lines and tokens at one-based positions in an octet buffer"
   protected
     Integer pos=skipWhiteSpace(bytes,startIndex,endIndex);
   algorithm
-    if at(bytes,pos,endIndex)<>34 then return; end if;
+    if TextTokens.at(bytes,pos,endIndex)<>34 then return; end if;
     assert(pos>=1 and pos<=endIndex and endIndex<=size(bytes,1),"Invalid string position");
     for i in pos+1:endIndex loop
       if bytes[i]==0 then return; end if;
@@ -93,20 +88,10 @@ package Text "Read lines and tokens at one-based positions in an octet buffer"
   function natural "Decode a nonempty range of decimal digits within the Integer range"
     input Integer bytes[:];
     input Integer first,last;
-    output Integer value=0;
-    output Boolean valid=false;
-  protected
-    Integer magnitude=0,digit;
+    output Integer value;
+    output Boolean valid;
   algorithm
-    if first<1 or last>size(bytes,1) or first>last then return; end if;
-    for i in first:last loop
-      if not isDigit(bytes[i]) then return; end if;
-      digit:=bytes[i]-48;
-      if magnitude>div(Modelica.Constants.Integer_inf-digit,10) then return; end if;
-      magnitude:=10*magnitude+digit;
-    end for;
-    value:=magnitude;
-    valid:=true;
+    (value,valid):=TextTokens.natural(bytes,first,last,Modelica.Constants.Integer_inf);
   end natural;
 
   function scanInteger "Read a signed decimal integer unless it begins a real token"
@@ -114,27 +99,11 @@ package Text "Read lines and tokens at one-based positions in an octet buffer"
     input Integer startIndex(min=1)=1;
     input Boolean unsigned=false;
     input Integer endIndex(min=0)=size(bytes,1);
-    output Integer nextIndex=startIndex;
-    output Integer number=0;
-  protected
-    Integer token=skipWhiteSpace(bytes,startIndex,endIndex);
-    Integer sign=at(bytes,token,endIndex);
-    Integer first=token;
-    Integer finish,suffix,magnitude;
-    Boolean valid;
+    output Integer nextIndex;
+    output Integer number;
   algorithm
-    if isSign(sign) then
-      if unsigned then return; end if;
-      first:=token+1;
-    end if;
-    finish:=pastDigits(bytes,first,endIndex);
-    suffix:=at(bytes,finish,endIndex);
-    if finish-token>=tokenLimit or suffix==46 or isExponent(suffix) then return; end if;
-    (magnitude,valid):=natural(bytes,first,finish-1);
-    if valid then
-      number:=if sign==45 then -magnitude else magnitude;
-      nextIndex:=finish;
-    end if;
+    assert(startIndex>=1 and startIndex-1<=endIndex and endIndex<=size(bytes,1),"Invalid text position");
+    (nextIndex,number):=TextTokens.scanInteger(bytes,startIndex,unsigned,endIndex,Modelica.Constants.Integer_inf);
   end scanInteger;
 
   function scanReal "Read a finite decimal Real with an optional point and exponent"
@@ -146,22 +115,22 @@ package Text "Read lines and tokens at one-based positions in an octet buffer"
     output Real number=0.0;
   protected
     Integer token=skipWhiteSpace(bytes,startIndex,endIndex);
-    Integer sign=at(bytes,token,endIndex);
-    Integer first=token+(if isSign(sign) then 1 else 0);
+    Integer sign=TextTokens.at(bytes,token,endIndex);
+    Integer first=token+(if TextTokens.isSign(sign) then 1 else 0);
     Integer point,finish,pos,exponent=0;
     Boolean valid;
     Real magnitude;
   algorithm
-    if unsigned and isSign(sign) then return; end if;
-    point:=pastDigits(bytes,first,endIndex);
-    finish:=if at(bytes,point,endIndex)==46 then pastDigits(bytes,point+1,endIndex) else point;
+    if unsigned and TextTokens.isSign(sign) then return; end if;
+    point:=TextTokens.pastDigits(bytes,first,endIndex);
+    finish:=if TextTokens.at(bytes,point,endIndex)==46 then TextTokens.pastDigits(bytes,point+1,endIndex) else point;
     if point==first and finish<=point+1 then return; end if;
     pos:=finish;
-    if isExponent(at(bytes,pos,endIndex)) then
+    if TextTokens.isExponent(TextTokens.at(bytes,pos,endIndex)) then
       (pos,exponent):=scanExponent(bytes,pos+1,endIndex);
       if pos==0 then return; end if;
     end if;
-    if pos-token>=tokenLimit then return; end if;
+    if pos-token>=TextTokens.tokenLimit then return; end if;
     (magnitude,valid):=decimalValue(bytes,first,finish,exponent-max(0,finish-point-1));
     if valid then
       nextIndex:=pos;
@@ -170,16 +139,6 @@ package Text "Read lines and tokens at one-based positions in an octet buffer"
   end scanReal;
 
 protected
-  constant Integer tokenLimit=100 "Exclusive length limit for MSL numeric tokens, including sign";
-
-  function at "Return a sentinel after the last octet"
-    input Integer bytes[:];
-    input Integer i,endIndex;
-    output Integer code;
-  algorithm
-    code:=if i>=1 and i<=endIndex and i<=size(bytes,1) then bytes[i] else -1;
-  end at;
-
   function isLetter
     input Integer c;
     output Boolean yes;
@@ -187,51 +146,18 @@ protected
     yes:=(c>=65 and c<=90) or (c>=97 and c<=122);
   end isLetter;
 
-  function isDigit
-    input Integer c;
-    output Boolean yes;
-  algorithm
-    yes:=c>=48 and c<=57;
-  end isDigit;
-
-  function isSign
-    input Integer c;
-    output Boolean yes;
-  algorithm
-    yes:=c==43 or c==45;
-  end isSign;
-
-  function isExponent
-    input Integer c;
-    output Boolean yes;
-  algorithm
-    yes:=c==69 or c==101;
-  end isExponent;
-
-  function pastDigits
-    input Integer bytes[:];
-    input Integer first,endIndex;
-    output Integer pos=first;
-  algorithm
-    assert(first>=1 and first-1<=endIndex and endIndex<=size(bytes,1),"Invalid digit position");
-    for i in first:endIndex loop
-      if not isDigit(bytes[i]) then break; end if;
-      pos:=i+1;
-    end for;
-  end pastDigits;
-
   function scanExponent "Return position zero if the exponent has no digits"
     input Integer bytes[:],startIndex,endIndex;
     output Integer pos;
     output Integer exponent=0;
   protected
-    Integer sign=at(bytes,startIndex,endIndex);
-    Integer first=startIndex+(if isSign(sign) then 1 else 0);
+    Integer sign=TextTokens.at(bytes,startIndex,endIndex);
+    Integer first=startIndex+(if TextTokens.isSign(sign) then 1 else 0);
   algorithm
     assert(first>=1 and first-1<=endIndex and endIndex<=size(bytes,1),"Invalid exponent position");
     pos:=0;
     for i in first:endIndex loop
-      if not isDigit(bytes[i]) then break; end if;
+      if not TextTokens.isDigit(bytes[i]) then break; end if;
       // With fewer than 100 digits, larger powers have the same range outcome.
       exponent:=min(1000,10*exponent+bytes[i]-48);
       pos:=i+1;
