@@ -8,6 +8,18 @@ pub(in crate::runtime::solve_runtime) struct EvaluationAnalysis<'source> {
 }
 
 impl EvaluationAnalysis<'_> {
+    /// Seed inputs of every program in an exact assignment segment.
+    pub(in crate::runtime::solve_runtime) fn reusable_seed_reads(&self) -> Option<Vec<usize>> {
+        let block = self.source.block();
+        let mut reads = Vec::new();
+        for program in 0..block.programs().len() {
+            reads.extend(block.reusable_seed_reads(program)?);
+        }
+        reads.sort_unstable();
+        reads.dedup();
+        Some(reads)
+    }
+
     pub(in crate::runtime::solve_runtime) fn requirements(
         &self,
     ) -> solve_eval::RowInputRequirements {

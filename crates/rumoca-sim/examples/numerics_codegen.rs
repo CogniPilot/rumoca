@@ -1014,6 +1014,13 @@ fn update_array_modules(compiler: &mut Session, root: &Path, write: bool) {
             "crates/rumoca-core/src/linear_solve/augmented.rs",
             &[("Rumoca.LinearAlgebra.reduceAugmented", "reduce_augmented")],
         ),
+        (
+            "crates/rumoca-solver/src/runtime/projection/seed_linearization/kernel/pivots.rs",
+            &[(
+                "Rumoca.LinearAlgebra.StructuralRank.singletonPivots",
+                "singleton_pivots",
+            )],
+        ),
     ] {
         update_array_module(root, path, &dense, entries, &[], write);
     }

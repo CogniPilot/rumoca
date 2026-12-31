@@ -1,7 +1,21 @@
-//! A local affine block can leave isolated coordinates arbitrary. Only a
-//! reduced state derivative can discharge that ambiguity, after checking the
-//! images of every free direction under the remaining issued sweep.
+//! Only the reduced state derivative can discharge ambiguity in the tangent
+//! of an already settled block. The primal projection is unchanged.
+
+// SPEC_0021: Exception - the generated program keeps the Modelica branch structure.
+#[allow(clippy::double_parens, clippy::excessive_nesting)]
+#[rustfmt::skip]
+mod pivots;
+
 use super::*;
+
+/// Singleton rows force all coordinates outside this support to zero in
+/// every homogeneous solution. Inside, even the entire coordinate subspace
+/// must be invisible outside the block. No null basis or rank guess is needed.
+#[derive(PartialEq)]
+struct CoupledSupport {
+    rows: Vec<usize>,
+    columns: Vec<usize>,
+}
 
 /// Held algebraics and parameter tangents require a unique projection and
 /// never construct this witness. The particular seed sets free entries to
@@ -9,6 +23,7 @@ use super::*;
 pub(crate) struct CoordinateKernel {
     failure: Option<RuntimeSolveError>,
     coordinates: Vec<usize>,
+    coupled: Vec<CoupledSupport>,
     basis: Option<usize>,
 }
 
@@ -17,6 +32,7 @@ impl CoordinateKernel {
         Self {
             failure: None,
             coordinates: Vec::new(),
+            coupled: Vec::new(),
             basis,
         }
     }
@@ -27,6 +43,7 @@ impl CoordinateKernel {
     pub(crate) fn with_unique_derivative(
         derivative: Option<&solve::JacobianStructure>,
         seed: &mut [f64],
+        local: impl Fn(&[usize], &[usize]) -> bool,
         mut sweep: impl FnMut(&mut [f64], Option<&mut Self>) -> Result<bool, RuntimeSolveError>,
     ) -> Result<bool, RuntimeSolveError> {
         let Some(derivative) = derivative else {
@@ -38,12 +55,27 @@ impl CoordinateKernel {
             return Ok(applied);
         };
         let reads = derivative.column_rows();
+        if !applied
+            || !kernel.coupled.iter().all(|support| {
+                support
+                    .columns
+                    .iter()
+                    .all(|&i| reads.get(i).is_some_and(Vec::is_empty))
+                    && local(&support.rows, &support.columns)
+            })
+        {
+            return Err(error);
+        }
+        if kernel.coordinates.is_empty() {
+            return Ok(true);
+        }
         let mut tangent = vec![0.0; seed.len()];
         for &index in &kernel.coordinates {
             tangent.fill(0.0);
             let mut probe = Self::new(Some(index));
             if !matches!(sweep(&mut tangent, Some(&mut probe)), Ok(true))
                 || probe.coordinates != kernel.coordinates
+                || probe.coupled != kernel.coupled
                 || tangent.iter().enumerate().any(|(i, &v)| {
                     !v.is_finite() || (v != 0.0 && !reads.get(i).is_some_and(Vec::is_empty))
                 })
@@ -57,16 +89,33 @@ impl CoordinateKernel {
     pub(super) fn admit(
         &mut self,
         jacobian: &BlockJacobian,
-        indices: &[usize],
+        block: &solve::AlgebraicProjectionBlock,
+        affine: bool,
         rhs: &[f64],
         solution: &mut Vec<f64>,
         failure: RuntimeSolveError,
     ) -> Result<(), RuntimeSolveError> {
-        if rhs.iter().any(|&v| v != 0.0) {
+        let indices = &block.y_indices;
+        if indices.len() != jacobian.ncols()
+            || block.rows.len() != jacobian.nrows()
+            || rhs.len() != jacobian.nrows()
+            || rhs.iter().any(|&v| v != 0.0)
+        {
             return Err(failure);
         }
-        let Some(free) = free_columns(jacobian) else {
+        let Some(support) = null_support(jacobian) else {
             return Err(failure);
+        };
+        let free = match support {
+            NullSupport::Isolated(columns) if affine => columns,
+            NullSupport::Coupled(columns) => {
+                self.coupled.push(CoupledSupport {
+                    rows: block.rows.clone(),
+                    columns: columns.into_iter().map(|i| indices[i]).collect(),
+                });
+                Vec::new()
+            }
+            _ => return Err(failure),
         };
         self.failure.get_or_insert(failure);
         *solution = vec![0.0; indices.len()];
@@ -81,53 +130,58 @@ impl CoordinateKernel {
     }
 }
 
-/// A singleton row forces its sole remaining coordinate to zero in every
-/// homogeneous solution. Peel these pivots until only identically zero
-/// columns remain. Any coupled remainder or non-finite entry refuses proof.
-fn free_columns(matrix: &BlockJacobian) -> Option<Vec<usize>> {
-    // Each edge is visited once on insertion and once on elimination.
-    // XOR removes a column in constant time and, when the count reaches
-    // one, names the sole survivor without another scan of the row.
-    let mut rows = vec![(0usize, 0usize); matrix.nrows()];
-    let mut uses = vec![Vec::new(); matrix.ncols()];
-    let mut queue = Vec::new();
-    for (row, (count, remaining)) in rows.iter_mut().enumerate() {
+#[derive(Debug, PartialEq)]
+enum NullSupport {
+    Isolated(Vec<usize>),
+    Coupled(Vec<usize>),
+}
+
+/// Pack the actual nonzeros of the checked square block as one-based CSC.
+/// A missing pivot is not a rank decision. It bounds which coordinates
+/// can possibly differ between two solutions of the tangent equations.
+fn null_support(matrix: &BlockJacobian) -> Option<NullSupport> {
+    let n = matrix.ncols();
+    if n == 0 || matrix.nrows() != n {
+        return None;
+    }
+    let mut columns = vec![Vec::new(); n];
+    for row in 0..n {
+        let one_based = i64::try_from(row).ok()?.checked_add(1)?;
         let mut finite = true;
         matrix.visit_row(row, None, &mut |column, value| {
             finite &= value.is_finite();
             if value != 0.0 {
-                *count += 1;
-                *remaining ^= column;
-                uses[column].push(row);
+                columns[column].push(one_based);
             }
         });
         if !finite {
             return None;
         }
-        if *count == 1 {
-            queue.push(row);
-        }
     }
-    let free = uses
+    let mut ptr = vec![1];
+    let mut rows = Vec::new();
+    for column in columns {
+        rows.extend(column);
+        ptr.push(i64::try_from(rows.len()).ok()?.checked_add(1)?);
+    }
+    let mut pivots = vec![0; n];
+    pivots::array_singleton_pivots((ptr.len(), rows.len()), &ptr, &rows, &mut pivots)?;
+    let unresolved = pivots
         .iter()
         .enumerate()
-        .filter_map(|(i, rows)| rows.is_empty().then_some(i))
+        .filter_map(|(i, &p)| (p == 0).then_some(i))
         .collect::<Vec<_>>();
-    if free.is_empty() {
+    if unresolved.is_empty() {
         return None;
     }
-    while let Some(row) = queue.pop() {
-        let (1, pivot) = rows[row] else { continue };
-        for &other in &uses[pivot] {
-            let (count, remaining) = &mut rows[other];
-            *count -= 1;
-            *remaining ^= pivot;
-            if *count == 1 {
-                queue.push(other);
-            }
-        }
+    let isolated = |&i: &usize| ptr[i] == ptr[i + 1];
+    if unresolved.iter().all(isolated) {
+        Some(NullSupport::Isolated(unresolved))
+    } else if unresolved.len() < n && !unresolved.iter().any(isolated) {
+        Some(NullSupport::Coupled(unresolved))
+    } else {
+        None
     }
-    rows.iter().all(|&(count, _)| count == 0).then_some(free)
 }
 
 #[cfg(test)]
@@ -150,8 +204,24 @@ mod tests {
             ),
         ] {
             let matrix = BlockJacobian::dense(DenseMatrix::from_row_slice(3, 3, &values));
-            assert_eq!(free_columns(&matrix), expected);
+            assert_eq!(null_support(&matrix), expected.map(NullSupport::Isolated));
         }
+    }
+
+    #[test]
+    fn coupled_support_excludes_only_coordinates_forced_by_a_pivot() {
+        let matrix = BlockJacobian::dense(DenseMatrix::from_row_slice(
+            3,
+            3,
+            &[0., 1., 0., 1., -1., 1., 0., 2., 0.],
+        ));
+        assert_eq!(
+            null_support(&matrix),
+            Some(NullSupport::Coupled(vec![0, 2]))
+        );
+        let without_pivot =
+            BlockJacobian::dense(DenseMatrix::from_row_slice(2, 2, &[1., 1., 2., 2.]));
+        assert_eq!(null_support(&without_pivot), None);
     }
 
     #[test]
@@ -160,7 +230,12 @@ mod tests {
         let mut out = vec![9.0; 1];
         let result = kernel.admit(
             &BlockJacobian::zeros(1, 1),
-            &[3],
+            &solve::AlgebraicProjectionBlock {
+                rows: vec![0],
+                y_indices: vec![3],
+                ..Default::default()
+            },
+            true,
             &[f64::MIN_POSITIVE],
             &mut out,
             RuntimeSolveError::solve_ir("singular"),

@@ -529,15 +529,14 @@ impl<M: ImplicitProjectionModel> DirectionPoint<'_, M> {
                     reason: singular_block_reason(model, block),
                 },
             };
-            let Some(kernel) =
-                kernel.filter(|_| model.algebraic_projection_block_is_affine(block_index))
-            else {
+            let Some(kernel) = kernel else {
                 linearization.trace_singular(model, block_index, block, y, args, rhs);
                 return Err(failure);
             };
             kernel.admit(
                 &linearization.jacobian,
-                &block.y_indices,
+                block,
+                model.algebraic_projection_block_is_affine(block_index),
                 rhs,
                 solution,
                 failure,
