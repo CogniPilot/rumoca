@@ -24,8 +24,9 @@ impl SolveMeKernel {
     /// public output without mutating the component's canonical event state.
     pub(in crate::fmi_me::kernel) fn observation_coordinate(
         &self,
+        buffers: ObservationBuffers,
     ) -> Result<(Vec<f64>, Vec<f64>), MeError> {
-        self.scoped_observation_coordinate(ObservationScope::Public)
+        self.scoped_observation_coordinate(ObservationScope::Public, buffers)
     }
 
     /// The observation coordinate with only the algebraic closure the
@@ -35,24 +36,32 @@ impl SolveMeKernel {
     pub(in crate::fmi_me::kernel) fn accepted_step_assertion_coordinate(
         &self,
     ) -> Result<(Vec<f64>, Vec<f64>), MeError> {
-        self.scoped_observation_coordinate(ObservationScope::AcceptedStepAssertions)
+        self.scoped_observation_coordinate(
+            ObservationScope::AcceptedStepAssertions,
+            ObservationBuffers::default(),
+        )
     }
 
     fn scoped_observation_coordinate(
         &self,
         scope: ObservationScope,
+        buffers: ObservationBuffers,
     ) -> Result<(Vec<f64>, Vec<f64>), MeError> {
         let time = self.public_time_eval_time(self.time);
-        let parameters = self.params.as_ref().clone();
-        let mut solver_y = self.solver_y_guess.borrow().clone();
-        if solver_y.len() < self.states.len() {
+        let mut parameters = observation_storage(buffers.parameters, self.params.len())?;
+        parameters.extend_from_slice(&self.params);
+        let guess = self.solver_y_guess.borrow();
+        let Some(algebraics) = guess.get(self.states.len()..) else {
             return Err(contract(format!(
                 "observation solver vector has {} entries for {} state values",
-                solver_y.len(),
+                guess.len(),
                 self.states.len()
             )));
-        }
-        solver_y[..self.states.len()].copy_from_slice(&self.states);
+        };
+        let mut solver_y = observation_storage(buffers.solver_y, guess.len())?;
+        solver_y.extend_from_slice(&self.states);
+        solver_y.extend_from_slice(algebraics);
+        drop(guess);
         self.refresh_public_observation_coordinate(solver_y, parameters, time, scope)
     }
 
@@ -181,4 +190,15 @@ impl SolveMeKernel {
             parameter_stamp: None,
         })
     }
+}
+
+fn observation_storage(mut values: Vec<f64>, entries: usize) -> Result<Vec<f64>, MeError> {
+    values.clear();
+    values
+        .try_reserve_exact(entries)
+        .map_err(|_| MeError::Allocation {
+            context: "observation coordinate",
+            entries,
+        })?;
+    Ok(values)
 }

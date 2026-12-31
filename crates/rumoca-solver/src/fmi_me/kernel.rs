@@ -168,6 +168,23 @@ impl StateTimeCoincidence {
     }
 }
 
+/// Only the two work vectors can survive a trace read. The component brand,
+/// parameter stamp and observation time always come from the next observation.
+#[derive(Default)]
+pub(super) struct ObservationBuffers {
+    solver_y: Vec<f64>,
+    parameters: Vec<f64>,
+}
+
+impl From<MeObservation> for ObservationBuffers {
+    fn from(value: MeObservation) -> Self {
+        Self {
+            solver_y: value.solver_y,
+            parameters: value.parameters,
+        }
+    }
+}
+
 /// A pre-callback snapshot usable only if the completed step requested an
 /// event. The linked component can omit the copy when the callback cannot
 /// return that result. The session never sees the component's event sources.
@@ -946,9 +963,16 @@ impl SolveMeKernel {
     }
 
     pub(crate) fn observe(&self) -> Result<MeObservation, MeError> {
+        self.observe_reusing(ObservationBuffers::default())
+    }
+
+    pub(super) fn observe_reusing(
+        &self,
+        buffers: ObservationBuffers,
+    ) -> Result<MeObservation, MeError> {
         let _span = tracing::debug_span!("me_observe_coordinate").entered();
         self.require_active_lifecycle("observe")?;
-        let (solver_y, parameters) = self.observation_coordinate()?;
+        let (solver_y, parameters) = self.observation_coordinate(buffers)?;
         Ok(MeObservation {
             time: self.time,
             solver_y,
@@ -1123,10 +1147,11 @@ impl SolveMeKernel {
         values: &mut Vec<f64>,
     ) -> Result<(), MeError> {
         self.require_output_getter(observation)?;
-        *values = self.runtime.visible_values(
+        self.runtime.scalar_execution()?.replace_visible_values(
             &observation.solver_y,
             &observation.parameters,
             sample_time,
+            values,
         )?;
         Ok(())
     }

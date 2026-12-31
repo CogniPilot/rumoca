@@ -305,6 +305,7 @@ fn build_host_state(
         derivatives,
         policy,
         trace,
+        trace_sample: Default::default(),
         budget: TimeoutBudget::new(options.max_wall_seconds()),
         time: options.start_time(),
         states,
