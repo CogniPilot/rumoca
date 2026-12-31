@@ -25,7 +25,6 @@ const SIZE_BINS: &[(u64, Option<u64>)] = &[
     (100, Some(249)),
     (250, None),
 ];
-const SLOWER_MODEL_LIMIT: usize = 10;
 const COHORT_FAILURE_LIMIT: usize = 10;
 
 /// Rumoca's seconds for one model, from its results row.
@@ -511,7 +510,7 @@ fn speedups(
 /// The exact paired engine/settings groups of the records in this table.
 /// Historical missing fields stay unrecorded; no engine is guessed from a
 /// solver name or from the compiler used for today's executable.
-fn render_backend_header(records: &[SpeedRecord]) -> String {
+fn render_backend_header<'a>(records: impl IntoIterator<Item = &'a SpeedRecord>) -> String {
     let mut groups = BTreeMap::<String, usize>::new();
     for record in records {
         let settings = record.rumoca_settings.as_ref();
@@ -649,16 +648,14 @@ fn render_slower_than_omc(records: &[SpeedRecord]) -> String {
             out.push_str("_None._\n");
             continue;
         }
-        let cohort = slower
-            .iter()
-            .take(SLOWER_MODEL_LIMIT)
-            .map(|(record, _)| (*record).clone())
-            .collect::<Vec<_>>();
-        out.push_str(&render_backend_header(&cohort));
+        out.push_str(&render_backend_header(
+            slower.iter().map(|(record, _)| *record),
+        ));
+        out.push_str("<!-- rumoca-msl-slower-rows -->\n");
         out.push_str(
             "| Model | Scalar eqns | Speedup (×) | Dominant rumoca cost |\n|---|--:|--:|---|\n",
         );
-        for (record, speedup) in slower.into_iter().take(SLOWER_MODEL_LIMIT) {
+        for (record, speedup) in slower {
             out.push_str(&format!(
                 "| `{}` | {} | {speedup:.2} | {} |\n",
                 record.model_name,
@@ -666,6 +663,7 @@ fn render_slower_than_omc(records: &[SpeedRecord]) -> String {
                 comparison.dominant_cost(record)
             ));
         }
+        out.push_str("<!-- /rumoca-msl-slower-rows -->\n");
     }
     out.push_str("\n</details>\n");
     out

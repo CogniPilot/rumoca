@@ -276,15 +276,14 @@ fn historical_backend_metadata_is_unrecorded_without_guessing_current_engine() {
 }
 
 #[test]
-fn slower_table_header_excludes_the_eleventh_hidden_backend() {
+fn slower_tables_include_every_ranked_model_and_its_backend() {
     let temp = tempfile::tempdir().expect("tempdir");
     write_inputs(temp.path(), 2, 2, 2);
     let (base, _) = SpeedInputs::read(temp.path()).unwrap().unwrap().records();
     let records = (0..11)
         .map(|index| {
             let mut record = base[0].clone();
-            let hidden = index == 10;
-            let seconds = if hidden { 3.0 } else { 20.0 + f64::from(index) };
+            let seconds = 20.0 + f64::from(index);
             record.model_name = format!("Model{index:02}");
             record.rumoca.front_end = seconds;
             record.rumoca.sim_build = seconds;
@@ -294,24 +293,34 @@ fn slower_table_header_excludes_the_eleventh_hidden_backend() {
             record.omc.simulation = 1.0;
             record.omc.total = 2.0;
             record.rumoca_settings.as_mut().unwrap()["execution"] = serde_json::json!({
-                "engine": if hidden { "hidden-wasm" } else { "cranelift" },
+                "engine": if index == 0 { "wasm" } else { "cranelift" },
             });
             record
         })
+        .chain([base[0].clone()]) // Faster on all three measures.
         .collect::<Vec<_>>();
     let rendered = render_slower_than_omc(&records);
-    // The heading reports the full slower cohort, while the table and its
-    // backend caption both describe the ten displayed rows, in every phase.
-    assert_eq!(rendered.matches("(11 slower)").count(), 3);
-    assert_eq!(
-        rendered
-            .matches("10 model(s): Rumoca engine cranelift")
-            .count(),
-        3
-    );
-    assert!(!rendered.contains("hidden-wasm"));
-    assert!(!rendered.contains("`Model10`"));
-    assert_eq!(rendered.matches("| `Model").count(), 30);
+    let tables = rendered.split("##### ").skip(1).collect::<Vec<_>>();
+    assert_eq!(tables.len(), COMPARISONS.len());
+    let expected = (0..11)
+        .rev()
+        .map(|index| format!("Model{index:02}"))
+        .collect::<Vec<_>>();
+    for (table, comparison) in tables.into_iter().zip(COMPARISONS) {
+        assert!(table.starts_with(&format!("{} (11 slower)", comparison.label())));
+        assert!(table.contains("10 model(s): Rumoca engine cranelift"));
+        assert!(table.contains("1 model(s): Rumoca engine wasm"));
+        assert!(!table.contains("Rumoca engine unrecorded"));
+        let names = table
+            .lines()
+            .filter_map(|line| {
+                line.strip_prefix("| `")?
+                    .split_once('`')
+                    .map(|(name, _)| name)
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(names, expected);
+    }
 }
 
 /// The cohort is A, B and E. E timed out on rumoca, so it has no OMC timing
