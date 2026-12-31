@@ -113,7 +113,7 @@ class RunnerTests(unittest.TestCase):
             pid = int(pidfile.read_text())
             try:
                 status = Path(f"/proc/{pid}/stat").read_text().split()[2]
-            except FileNotFoundError:
+            except (FileNotFoundError, ProcessLookupError):
                 status = "gone"
             self.assertIn(status, ("Z", "gone"))
 
