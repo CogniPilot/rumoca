@@ -171,15 +171,12 @@ fn numbered_lines_share_one_snapshot_for_uri_and_full_name_per_translation() {
     let uri = string("modelica://Pkg/Resources/my%20data");
     let files = TextFiles::default();
     let full = TranslationRead::FullPathName
-        .evaluate_with_files(std::slice::from_ref(&uri), &roots, &files)
+        .evaluate_with_files(std::slice::from_ref(&uri), Some((&roots, &files)))
         .unwrap()
         .remove(0);
     let read = |name: &Value, n| {
-        TranslationRead::ReadLine.evaluate_with_files(
-            &[name.clone(), Value::Integer(n)],
-            &roots,
-            &files,
-        )
+        TranslationRead::ReadLine
+            .evaluate_with_files(&[name.clone(), Value::Integer(n)], Some((&roots, &files)))
     };
     assert_eq!(read(&full, 2), Ok(vec![Value::Bool(false), string("")]));
     std::fs::write(&file, "changed\n").unwrap();
@@ -192,6 +189,28 @@ fn numbered_lines_share_one_snapshot_for_uri_and_full_name_per_translation() {
     let fresh = |n| TranslationRead::ReadLine.evaluate(&[uri.clone(), Value::Integer(n)], &roots);
     assert_eq!(fresh(1), Ok(vec![Value::Bool(false), string("changed")]));
     assert_eq!(fresh(2), Ok(vec![Value::Bool(true), string("")]));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_pure_expression_cannot_access_files_even_with_a_known_path() {
+    let dir = scratch("closed");
+    let path = dir.join("m.mat");
+    write_mat(&path);
+    let file = string(path.to_str().unwrap());
+    for (row, args) in [
+        (
+            TranslationRead::ReadLine,
+            vec![file.clone(), Value::Integer(1)],
+        ),
+        (
+            TranslationRead::ReadMatrixSizes,
+            vec![file.clone(), string("Matrix_A")],
+        ),
+        (TranslationRead::FullPathName, vec![file]),
+    ] {
+        assert!(row.evaluate_with_files(&args, None).is_err());
+    }
     std::fs::remove_dir_all(dir).unwrap();
 }
 

@@ -1,14 +1,15 @@
 //! Specialize fixed bindings after exact occurrence canonicalization.
 
 mod initial_algorithms;
+mod initial_arrays;
 
 use std::borrow::Cow;
 use std::cell::OnceCell;
 
 use rumoca_core::{
-    BuiltinFunction, Expression, ExpressionRewriter, ExpressionVisitor, FallibleExpressionRewriter,
-    Function, InstanceId, Literal, Reference, Span, Statement, StatementRewriter, Subscript,
-    Variability,
+    BuiltinFunction, DefId, Expression, ExpressionRewriter, ExpressionVisitor,
+    FallibleExpressionRewriter, Function, IndexBinderProvenance, InstanceId, Literal, Reference,
+    Span, Statement, StatementRewriter, Subscript, Variability,
 };
 use rumoca_eval_flat::constant::TranslationInventory;
 use rumoca_eval_flat::constant::{DeferredParameterSource, EvalEnvironment, Value, eval_expr};
@@ -37,8 +38,8 @@ pub(crate) fn fold_invariant_bindings(
                 .map(|residual| (index, residual))
         })
         .collect::<Vec<_>>();
-    let algorithms = evaluator.algorithm_relations(&flat.algorithms);
-    let initialization = evaluator.algorithm_relations(&flat.initial_algorithms);
+    let algorithms = evaluator.specialize_algorithms(&flat.algorithms);
+    let initialization = evaluator.specialize_algorithms(&flat.initial_algorithms);
     let assertions = evaluator.assertion_relations(&flat.assert_equations);
     let initial_assertions = evaluator.assertion_relations(&flat.initial_assert_equations);
     let compared = assertions.iter().chain(&initial_assertions);
@@ -80,7 +81,11 @@ pub(crate) fn fold_invariant_bindings(
     for fixed in initial_assertions {
         flat.initial_assert_equations[fixed.index].condition = fixed.condition;
     }
-    let inventory = FunctionInventory::new(flat, ctx);
+    let pure = ctx.translation.without_files();
+    let inventory = FunctionInventory {
+        flat,
+        translation: &pure,
+    };
     let decided = initial_algorithms::decide_string_initial_algorithms(flat, &inventory)?;
     // A fully decidable initial algorithm needs the original String reads
     // as evidence. Its complete result supersedes any partial rewrite.
@@ -142,7 +147,7 @@ impl ExpressionRewriter for FixedStringOperations<'_, '_> {
             && matches!(function.outputs.as_slice(), [output, ..] if output.dimensions().is_empty())
             && evaluator.reads_string_value(expr)
             && let Ok(closed) = evaluator.rewrite_expression(expr)
-            && let Ok(value) = eval_expr(&closed, &evaluator.functions)
+            && let Some(value) = evaluator.functions.pure_value(&closed)
             && let Some(result) = expr.span().and_then(|span| evaluator.functions.binding(&value, span, true))
         {
             self.changed = true;
@@ -204,6 +209,7 @@ struct BindingEvaluator<'a> {
     /// a String's value.
     string_bound: FxHashSet<InstanceId>,
     dimension_inputs: OnceCell<FxHashSet<InstanceId>>,
+    comprehension_binders: Vec<DefId>,
 }
 
 impl<'a> BindingEvaluator<'a> {
@@ -223,6 +229,7 @@ impl<'a> BindingEvaluator<'a> {
             specialized: FxHashMap::default(),
             string_bound: FxHashSet::default(),
             dimension_inputs: OnceCell::new(),
+            comprehension_binders: Vec::new(),
         }
     }
 
@@ -324,10 +331,10 @@ impl<'a> BindingEvaluator<'a> {
         operations.changed.then_some(replacement)
     }
 
-    fn algorithm_relations(&self, algorithms: &[flat::Algorithm]) -> Vec<(usize, Vec<Statement>)> {
-        if algorithms.is_empty() || !self.has_string_value() {
-            return Vec::new();
-        }
+    fn specialize_algorithms(
+        &mut self,
+        algorithms: &[flat::Algorithm],
+    ) -> Vec<(usize, Vec<Statement>)> {
         algorithms
             .iter()
             .enumerate()
@@ -335,6 +342,9 @@ impl<'a> BindingEvaluator<'a> {
                 let mut reads = self.string_reads(true);
                 for statement in &algorithm.statements {
                     reads.visit_statement(statement);
+                    if reads.found {
+                        break;
+                    }
                 }
                 if !reads.found {
                     return None;
@@ -344,8 +354,10 @@ impl<'a> BindingEvaluator<'a> {
                     changed: false,
                     compared: Vec::new(),
                 };
-                let statements = operations.rewrite_statements(&algorithm.statements);
-                operations.changed.then_some((index, statements))
+                let mut statements = operations.rewrite_statements(&algorithm.statements);
+                let relations = operations.changed;
+                let initial = self.specialize_initial_array(&mut statements).is_some();
+                (relations || initial).then_some((index, statements))
             })
             .collect()
     }
@@ -488,7 +500,7 @@ impl<'a> BindingEvaluator<'a> {
                 Subscript::Index { value, .. } => *value,
                 Subscript::Expr { expr, .. } => {
                     let expr = self.rewrite_expression(expr).ok()?;
-                    eval_expr(&expr, &self.functions).ok()?.as_integer()?
+                    self.functions.pure_value(&expr)?.as_integer()?
                 }
                 Subscript::Colon { .. } => return None,
             };
@@ -583,6 +595,23 @@ impl ExpressionVisitor for VariableReads<'_, '_> {
 }
 
 impl FallibleExpressionRewriter for BindingEvaluator<'_> {
+    // Substitute model occurrences only. The interpreter owns iterator scope,
+    // range order, and values under these declaration identities.
+    fn rewrite_expression(&mut self, expr: &Expression) -> Result<Expression, Self::Error> {
+        let Expression::ArrayComprehension { indices, .. } = expr else {
+            return self.walk_expression(expr);
+        };
+        let outer = self.comprehension_binders.len();
+        self.comprehension_binders
+            .extend(indices.iter().filter_map(|index| match index.binder {
+                IndexBinderProvenance::Source(id) => Some(id),
+                IndexBinderProvenance::Generated => None,
+            }));
+        let result = self.walk_expression(expr);
+        self.comprehension_binders.truncate(outer);
+        result
+    }
+
     /// The read of a shared call keeps pointing at its entry: function
     /// bodies never hold one, and a model pass rewrites each entry once with
     /// the model (`flat.call_results`), never once per field (MLS §7.2.3).
@@ -604,9 +633,13 @@ impl FallibleExpressionRewriter for BindingEvaluator<'_> {
         // A declared enumeration literal is a constant of its type (MLS
         // §4.9.5), not a model variable: the interpreter reads it by name.
         let variable = name.instance_id().and_then(|id| self.variables.get(&id));
+        let iterator = name.instance_id().is_none()
+            && name
+                .target_def_id()
+                .is_some_and(|id| self.comprehension_binders.contains(&id));
         if variable.is_none()
             && subscripts.is_empty()
-            && self.functions.reference_enum(name).is_some()
+            && (iterator || self.functions.reference_enum(name).is_some())
         {
             return self.walk_var_ref_expression(name, subscripts, span);
         }
@@ -629,6 +662,15 @@ impl<'a> FunctionInventory<'a> {
             flat,
             translation: &ctx.translation,
         }
+    }
+
+    fn pure_value(&self, expression: &Expression) -> Option<Value> {
+        let translation = self.translation.without_files();
+        let inventory = FunctionInventory {
+            flat: self.flat,
+            translation: &translation,
+        };
+        eval_expr(expression, &inventory).ok()
     }
 
     fn binding(&self, value: &Value, span: Span, scalar: bool) -> Option<Expression> {

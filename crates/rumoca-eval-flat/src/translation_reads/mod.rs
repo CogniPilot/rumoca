@@ -183,25 +183,26 @@ impl TranslationRead {
         inputs: &[Value],
         resources: &ResourceRoots,
     ) -> Result<Vec<Value>, TranslationReadError> {
-        self.evaluate_with_files(inputs, resources, &TextFiles::default())
+        self.evaluate_with_files(inputs, Some((resources, &TextFiles::default())))
     }
 
     pub(crate) fn evaluate_with_files(
         self,
         inputs: &[Value],
-        resources: &ResourceRoots,
-        files: &TextFiles,
+        files: Option<(&ResourceRoots, &TextFiles)>,
     ) -> Result<Vec<Value>, TranslationReadError> {
         let mismatch = || TranslationReadError::OperandMismatch { read: self };
         let failure = |message: String| TranslationReadError::Failure {
             read: self,
             message,
         };
+        let files = || files.ok_or_else(mismatch);
         match (self, inputs) {
             (Self::SkipWhiteSpace | Self::ScanInteger, _) => {
                 scanning::evaluate(self, inputs).ok_or_else(mismatch)
             }
             (Self::FullPathName, [Value::String(name)]) => {
+                let (resources, files) = files()?;
                 let path = resources.file_name(name).map_err(failure)?;
                 let full = resources::full_path_name(&path, name);
                 files.remember(resources, name, &full);
@@ -213,10 +214,11 @@ impl TranslationRead {
                     .and_then(|n| usize::try_from(n).ok())
                     .and_then(|n| n.checked_sub(1))
                     .ok_or_else(mismatch)?;
+                let (resources, files) = files()?;
                 files.read_line(resources, name, index).map_err(failure)
             }
             (Self::ReadMatrixSizes, [Value::String(file), Value::String(name)]) => {
-                let matrix = self.read(file, name, resources)?;
+                let matrix = self.read(file, name, files()?.0)?;
                 Ok(vec![Value::Array(vec![
                     Value::Integer(extent(matrix.rows())),
                     Value::Integer(extent(matrix.cols())),
@@ -232,7 +234,7 @@ impl TranslationRead {
                     Value::Bool(_),
                 ],
             ) => {
-                let matrix = self.read(file, name, resources)?;
+                let matrix = self.read(file, name, files()?.0)?;
                 let shape = format!("\"{name}({},{})\"", matrix.rows(), matrix.cols());
                 if usize::try_from(*rows).ok() != Some(matrix.rows()) {
                     return Err(failure(format!(

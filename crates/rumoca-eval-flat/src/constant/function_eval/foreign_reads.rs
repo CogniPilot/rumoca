@@ -39,9 +39,13 @@ pub(super) fn translation_read<'a>(
     {
         return None;
     }
+    let inventory = ctx.translation()?;
+    if inventory.files.is_none() && !func.body_is_pure() {
+        return None;
+    }
     let mut call = CheckedRead {
         row,
-        inventory: ctx.translation()?,
+        inventory,
         inputs: Vec::new(),
         outputs: Vec::new(),
     };
@@ -235,8 +239,10 @@ impl<'a> CheckedRead<'a> {
             .row
             .evaluate_with_files(
                 &inputs,
-                &self.inventory.resources,
-                &self.inventory.text_files,
+                self.inventory
+                    .files
+                    .as_ref()
+                    .map(|files| (&files.resources, &files.text)),
             )
             .map_err(|error| EvalError::function_error(error.to_string(), eval.span))?;
         if values.len() != self.outputs.len() {

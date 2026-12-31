@@ -1,5 +1,7 @@
 //! Identities and resource roots of one translation (SPEC_0040 FLAT-C06).
 
+use std::sync::Arc;
+
 use indexmap::IndexMap;
 use rumoca_core::resource_roots::ResourceRoots;
 use rumoca_core::{
@@ -15,9 +17,19 @@ use crate::translation_reads::TextFiles;
 /// enumeration declarations (MLS §4.9.5).
 #[derive(Debug, Default)]
 pub struct TranslationInventory {
-    pub(crate) resources: ResourceRoots,
-    pub(crate) text_files: TextFiles,
+    pub(crate) files: Option<ParameterFiles>,
     predefined: PredefinedTypeIds,
+    declarations: Arc<Declarations>,
+}
+
+#[derive(Debug)]
+pub(crate) struct ParameterFiles {
+    pub(crate) resources: ResourceRoots,
+    pub(crate) text: TextFiles,
+}
+
+#[derive(Debug, Default)]
+struct Declarations {
     enumerations: IndexMap<DefId, EnumerationDeclaration>,
     literals: FxHashMap<String, (DefId, (String, String))>,
 }
@@ -38,16 +50,30 @@ impl TranslationInventory {
             }
         }
         Self {
-            resources,
-            text_files: TextFiles::default(),
+            files: Some(ParameterFiles {
+                resources,
+                text: TextFiles::default(),
+            }),
             predefined,
-            enumerations,
-            literals,
+            declarations: Arc::new(Declarations {
+                enumerations,
+                literals,
+            }),
+        }
+    }
+
+    /// A closed expression can use typed literals and pure text functions.
+    /// A fixed String containing a file name does not fix the file contents.
+    pub fn without_files(&self) -> Self {
+        Self {
+            files: None,
+            predefined: self.predefined,
+            declarations: Arc::clone(&self.declarations),
         }
     }
 
     pub fn enumerations(&self) -> &IndexMap<DefId, EnumerationDeclaration> {
-        &self.enumerations
+        &self.declarations.enumerations
     }
 
     pub fn predefined_types(&self) -> PredefinedTypeIds {
@@ -55,16 +81,19 @@ impl TranslationInventory {
     }
 
     pub(crate) fn paths(&self) -> impl Iterator<Item = &str> {
-        self.literals.keys().map(String::as_str)
+        self.declarations.literals.keys().map(String::as_str)
     }
 
     pub(crate) fn literal(&self, name: &str) -> Option<&(String, String)> {
-        self.literals.get(name).map(|(_, identity)| identity)
+        self.declarations
+            .literals
+            .get(name)
+            .map(|(_, identity)| identity)
     }
 
     pub(super) fn reference(&self, kind: &str, literal: &str, span: Span) -> Option<Reference> {
         let path = format!("{kind}.{literal}");
-        let &(def_id, (ref declared, ref name)) = self.literals.get(&path)?;
+        let &(def_id, (ref declared, ref name)) = self.declarations.literals.get(&path)?;
         if declared != kind || name != literal {
             return None;
         }
