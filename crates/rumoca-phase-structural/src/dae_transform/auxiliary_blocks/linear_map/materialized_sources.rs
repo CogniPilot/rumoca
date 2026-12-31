@@ -1,7 +1,6 @@
 //! Reuse complete source dependency witnesses during one immutable facts pass.
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
 
 use rumoca_eval_dae::FunctionCallContext;
 use rumoca_ir_dae as dae;
@@ -19,16 +18,15 @@ pub(in crate::dae_transform::auxiliary_blocks) struct MaterializedSources<'dae, 
     pub(in crate::dae_transform::auxiliary_blocks) view: dae::DaeView<'dae>,
     pub(in crate::dae_transform::auxiliary_blocks) facts: &'facts DifferentiationFacts,
     witnesses: MaterializedAnchors<'facts>,
-    call_anchors: BTreeMap<SourceValue, Option<Arc<[u32]>>>,
+    call_anchors: BTreeMap<SourceValue, Option<Box<[u32]>>>,
     /// Per expression ordinal, the anchors [`Self::value_anchors`] already
     /// returned in the model context, with what its root walk read. A resumed
     /// pass keeps these answers wherever those reads still hold.
-    model_anchors: Vec<Option<ModelAnchors>>,
+    model_anchors: Vec<Option<Box<ModelAnchors>>>,
 }
 
-#[derive(Clone)]
 struct ModelAnchors {
-    anchors: Option<Arc<[u32]>>,
+    anchors: Option<Box<[u32]>>,
     reads: RootReads,
 }
 
@@ -36,7 +34,7 @@ struct ModelAnchors {
 /// same facts collection.
 pub(in crate::dae_transform::auxiliary_blocks) struct CarriedSources {
     witnesses: CarriedWitnesses,
-    model_anchors: Vec<Option<ModelAnchors>>,
+    model_anchors: Vec<Option<Box<ModelAnchors>>>,
 }
 
 impl<'dae, 'facts> MaterializedSources<'dae, 'facts> {
@@ -44,7 +42,9 @@ impl<'dae, 'facts> MaterializedSources<'dae, 'facts> {
         view: dae::DaeView<'dae>,
         facts: &'facts DifferentiationFacts,
     ) -> Self {
-        Self::with_witnesses(view, facts, MaterializedAnchors::new(facts))
+        let mut slots = Vec::new();
+        slots.resize_with(view.expression_count(), || None);
+        Self::with_witnesses(view, facts, MaterializedAnchors::new(facts), slots)
     }
 
     /// A pass over `facts` that keeps the witnesses an earlier pass proved
@@ -58,26 +58,25 @@ impl<'dae, 'facts> MaterializedSources<'dae, 'facts> {
         changed: impl Fn(FactRead) -> bool,
     ) -> Self {
         let (witnesses, roots) = MaterializedAnchors::resume(facts, carried.witnesses, changed);
-        let mut sources = Self::with_witnesses(view, facts, witnesses);
-        sources.model_anchors = carried
-            .model_anchors
-            .into_iter()
-            .map(|entry| entry.filter(|entry| roots.holds(&entry.reads)))
-            .collect();
-        sources
+        let mut model_anchors = carried.model_anchors;
+        for slot in &mut model_anchors {
+            slot.take_if(|entry| !roots.holds(&entry.reads));
+        }
+        Self::with_witnesses(view, facts, witnesses, model_anchors)
     }
 
     fn with_witnesses(
         view: dae::DaeView<'dae>,
         facts: &'facts DifferentiationFacts,
         witnesses: MaterializedAnchors<'facts>,
+        model_anchors: Vec<Option<Box<ModelAnchors>>>,
     ) -> Self {
         Self {
             view,
             facts,
             witnesses,
             call_anchors: BTreeMap::new(),
-            model_anchors: vec![None; view.expression_count()],
+            model_anchors,
         }
     }
 
@@ -101,43 +100,41 @@ impl<'dae, 'facts> MaterializedSources<'dae, 'facts> {
         &mut self,
         expression: dae::ExprId<'dae>,
         context: &FunctionCallContext<'dae>,
-    ) -> Option<Arc<[u32]>> {
+    ) -> Option<&[u32]> {
         let context = context.scoped_to_expression(self.view, expression);
         if context.is_empty() {
             return self.value_anchors(expression.index());
         }
         let key = SourceValue::new(expression, &context);
-        if let Some(anchors) = self.call_anchors.get(&key) {
-            return anchors.clone();
-        }
-        let anchors = self
-            .witnesses
-            .state_anchors_in_context(self.view, expression.index(), &context)
-            .map(Arc::from);
-        self.call_anchors.insert(key, anchors.clone());
-        anchors
+        self.call_anchors
+            .entry(key)
+            .or_insert_with(|| {
+                self.witnesses
+                    .state_anchors_in_context(self.view, expression.index(), &context)
+                    .map(Vec::into_boxed_slice)
+            })
+            .as_deref()
     }
 
     /// The anchors of a model-level expression, by index.
     pub(in crate::dae_transform::auxiliary_blocks) fn value_anchors(
         &mut self,
         expression: u32,
-    ) -> Option<Arc<[u32]>> {
+    ) -> Option<&[u32]> {
         let index = expression as usize;
-        if let Some(Some(entry)) = self.model_anchors.get(index) {
-            return entry.anchors.clone();
-        }
         let expression = self.view.expression_id(index)?;
-        let context = FunctionCallContext::default();
-        let (anchors, reads) = self
-            .witnesses
-            .state_anchors_with_reads(self.view, expression, &context);
-        let anchors: Option<Arc<[u32]>> = anchors.map(Arc::from);
-        self.model_anchors[index] = Some(ModelAnchors {
-            anchors: anchors.clone(),
-            reads,
+        let entry = self.model_anchors[index].get_or_insert_with(|| {
+            let (anchors, reads) = self.witnesses.state_anchors_with_reads(
+                self.view,
+                expression,
+                &FunctionCallContext::default(),
+            );
+            Box::new(ModelAnchors {
+                anchors: anchors.map(Vec::into_boxed_slice),
+                reads,
+            })
         });
-        anchors
+        entry.anchors.as_deref()
     }
 
     pub(in crate::dae_transform::auxiliary_blocks) fn can_materialize(

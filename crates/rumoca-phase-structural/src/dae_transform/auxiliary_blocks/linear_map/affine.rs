@@ -275,7 +275,7 @@ impl<'dae, 'facts, 'sources> AffineMap<'dae, 'facts, 'sources> {
     ) -> Option<TensorExpression> {
         let anchors = self.sources.state_anchors(expression, context)?;
         if let Some(tested) = &mut self.tested {
-            tested.extend_from_slice(&anchors);
+            tested.extend_from_slice(anchors);
         }
         (!anchors.contains(&self.variable)).then(|| {
             if self.sources.expression_is_zero(expression, context) {

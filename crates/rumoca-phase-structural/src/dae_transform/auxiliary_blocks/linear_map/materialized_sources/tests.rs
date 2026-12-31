@@ -29,8 +29,8 @@ fn shared_dependencies_preserve_each_candidate_states_independence() {
                     "a target's square is nonlinear; another state's square is independent"
                 );
             }
-            assert_eq!(&*sources.state_anchors(product, &context).unwrap(), &[0, 1]);
-            assert_eq!(&*sources.state_anchors(square, &context).unwrap(), &[0]);
+            assert_eq!(sources.state_anchors(product, &context).unwrap(), &[0, 1]);
+            assert_eq!(sources.state_anchors(square, &context).unwrap(), &[0]);
         });
     }
 }
@@ -46,8 +46,35 @@ fn direct_availability_needs_no_witness_but_keeps_the_state_anchor() {
         };
         assert!(sources.can_materialize(x));
         assert!(sources.model_anchors[x as usize].is_none());
-        assert_eq!(&*sources.value_anchors(x).unwrap(), &[0]);
+        assert_eq!(sources.value_anchors(x).unwrap(), &[0]);
         assert!(!sources.can_materialize(z));
+    });
+}
+
+#[test]
+fn resuming_keeps_independent_answers_and_rechecks_changed_definitions() {
+    let (model, indices) = source_model(3);
+    model.inspect(|view| {
+        let &[product, _, _, _, through_z, x, z] = indices.as_slice() else {
+            unreachable!()
+        };
+        let mut facts = DifferentiationFacts::collect(view);
+        let mut sources = MaterializedSources::new(view, &facts);
+        assert_eq!(sources.value_anchors(product).unwrap(), &[0, 1]);
+        assert!(sources.value_anchors(z).is_none());
+        assert!(sources.value_anchors(through_z).is_none());
+
+        let carried = sources.into_carried();
+        // The third variable, z, now has the definition z = x.
+        facts.algebraic_definitions[2] = Some(x);
+        let mut resumed = MaterializedSources::resume(view, &facts, carried, |read| {
+            read == FactRead::Algebraic(2)
+        });
+        assert!(resumed.model_anchors[product as usize].is_some());
+        assert!(resumed.model_anchors[z as usize].is_none());
+        assert!(resumed.model_anchors[through_z as usize].is_none());
+        assert_eq!(resumed.value_anchors(z).unwrap(), &[0]);
+        assert_eq!(resumed.value_anchors(through_z).unwrap(), &[0]);
     });
 }
 
@@ -64,14 +91,8 @@ fn shared_function_body_keeps_call_dependencies_and_refusals_distinct() {
             let (body, context) = root.call_result(view, call_id).unwrap();
             assert_eq!(*shared_body.get_or_insert(body), body);
             let expected = (call != 4).then(|| vec![(call - 2) as u32]);
-            assert_eq!(
-                sources.state_anchors(body, &context).as_deref(),
-                expected.as_deref()
-            );
-            assert_eq!(
-                sources.state_anchors(call_id, &root).as_deref(),
-                expected.as_deref()
-            );
+            assert_eq!(sources.state_anchors(body, &context), expected.as_deref());
+            assert_eq!(sources.state_anchors(call_id, &root), expected.as_deref());
         }
     });
 }

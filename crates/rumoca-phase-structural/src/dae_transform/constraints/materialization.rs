@@ -1,7 +1,5 @@
 //! Exact value materialization and its source-state dependency proof.
 
-use std::sync::Arc;
-
 use super::super::builtin_profiles::is_materializable_builtin;
 use super::{
     DifferentiationFacts, FactSlots, FunctionCallContext, Visit, VisitMarks,
@@ -150,7 +148,7 @@ impl<'facts> MaterializedAnchors<'facts> {
             context,
             &mut states,
         );
-        let reads = RootReads(Arc::new(self.facts.close()));
+        let reads = RootReads(self.facts.close());
         if !materializable {
             return (None, reads);
         }
@@ -262,8 +260,7 @@ impl<'facts> MaterializedAnchors<'facts> {
 }
 
 /// What one root walk read outside any witness, and the witnesses it reached.
-#[derive(Clone)]
-pub(in crate::dae_transform) struct RootReads(Arc<ProofReads>);
+pub(in crate::dae_transform) struct RootReads(ProofReads);
 
 /// The dropped witnesses and changed slots of a resumed table.
 pub(in crate::dae_transform) struct ResumedRoots<F> {
