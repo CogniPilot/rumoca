@@ -89,3 +89,13 @@ test('the published site refuses every workshop file name, whatever folder suppl
   for (const path of paths) assert.ok(NAMES.some(name => name.test(path)), path + ' is not a workshop name');
   assert.deepEqual(paths.filter(published), []);
 });
+
+test('the published site keeps the records of the models that train in open water, and only those', () => {
+  const records = ['HarborTraffic', 'MantaRay', 'ScubaDiver'].map(name => 'fmi3/' + name + 'OpenWater.json');
+  assert.deepEqual(records.filter(path => !published(path)), []);
+  const refused = [
+    'fmi3/PropellerOpenWater.json', 'fmi3/MantaRayOpenWater.csv', 'assets/onrt/MantaRayOpenWater.json',
+    'assets/x/fmi3/MantaRayOpenWater.json',
+  ];
+  assert.deepEqual(refused.filter(published), []);
+});
