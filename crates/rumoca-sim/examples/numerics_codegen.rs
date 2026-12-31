@@ -910,6 +910,14 @@ fn update_integration(
     );
     update_array_module(
         root,
+        "crates/rumoca-solver/src/fmi_me/integrator/conformance/kernels.rs",
+        &host,
+        fmi::CONFORMANCE,
+        &[],
+        write,
+    );
+    update_array_module(
+        root,
         "crates/rumoca-solver/src/numerics/projection.rs",
         &projection,
         CHARTS,

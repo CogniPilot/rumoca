@@ -16,12 +16,12 @@
 
 use std::rc::Rc;
 
-use super::MeError;
 use super::finite::FiniteValues;
 use super::integrator::{
     MeAdvanceRequest, MeContinuousPoint, MeDerivativeComponent, MeDerivativeController,
     MeIntegrationError, MeIntegratorBackend, MeNumericalSetup, MeStepProposal, sample_complete,
 };
+use super::{MeError, protocol};
 use crate::fixed_step::duration;
 
 type JacobianProduct = dyn Fn(f64, &[f64], &[f64], &mut [f64]) -> Result<(), String>;
@@ -350,7 +350,9 @@ fn next_stop(run: &OdeRun, now: f64) -> f64 {
         .iter()
         .copied()
         .find(|stop| duration(now, *stop) > roundoff)
-        .map_or(run.t_end, |stop| stop.min(run.t_end))
+        .map_or(run.t_end, |stop| {
+            protocol::array_event_horizon(stop, run.t_end)
+        })
 }
 
 /// Join a latched derivative failure ahead of the plugin's own result, so a

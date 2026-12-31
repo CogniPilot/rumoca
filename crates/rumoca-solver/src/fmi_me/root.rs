@@ -396,8 +396,7 @@ pub(super) fn accept_step<T: RootScanTarget>(
     workspace: &mut RootScanWorkspace,
 ) -> Result<MeAcceptedStep, MeSessionError> {
     let mut sample = |point: &MeContinuousPoint, context, label| {
-        let states = &mut workspace.states;
-        resize_scan_values(states, policy.state_count(), context)?;
+        let states = workspace.sample_buffer(policy.state_count(), context)?;
         target.sample_states(point.time(), states)?;
         // Checked points are finite. Identical bits prove agreement and
         // allow the scan to use the proposal's own storage, including -0.
@@ -450,6 +449,21 @@ pub(super) struct RootScanWorkspace {
     upper: ScanSample,
     states: Vec<f64>,
     indicators: Vec<f64>,
+}
+
+impl RootScanWorkspace {
+    pub(super) fn recycle_states(&mut self, states: Vec<f64>) {
+        self.states = states;
+    }
+
+    pub(super) fn sample_buffer(
+        &mut self,
+        width: usize,
+        context: &'static str,
+    ) -> Result<&mut Vec<f64>, MeSessionError> {
+        resize_scan_values(&mut self.states, width, context)?;
+        Ok(&mut self.states)
+    }
 }
 
 /// The checked monotone coordinate grid one accepted interval is scanned on.

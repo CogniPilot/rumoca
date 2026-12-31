@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::RuntimeSolveError;
+use crate::fmi_me::protocol;
 
 impl SolveMeKernel {
     /// Whether this component switches among reduced charts. Such a component
@@ -137,7 +138,7 @@ impl SolveMeKernel {
                     sigma_active = active,
                     sigma_target = conditioning[target].rcond,
                     sigma_reference = constructed,
-                    needless = active > 0.1 * constructed,
+                    needless = protocol::array_far_from_fold(active, constructed),
                     "reduced chart switch requested"
                 );
                 self.pending_basis_change = Some(dynamic_chart::PendingBasisChange {

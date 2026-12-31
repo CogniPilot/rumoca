@@ -21,6 +21,10 @@
 //! [`SamplerQuality::ProbesInactiveCapability`] proves that a request made from
 //! inside `sample` is refused rather than served at a stale coordinate.
 
+#[rustfmt::skip]
+mod kernels;
+
+use crate::fixed_step;
 use std::rc::Rc;
 
 use super::{
@@ -167,15 +171,16 @@ impl MeIntegratorBackend for HermiteStepIntegrator {
             ));
         }
         let t1 = request.latest_accepted_time();
-        let h = t1 - t0;
+        let (h, half_step, midpoint) = kernels::array_rk4_interval(t0, t1);
 
         let f0 = self.evaluate(t0, y0)?;
-        let k2 = self.evaluate(t0 + 0.5 * h, &axpy(y0, &f0, 0.5 * h))?;
-        let k3 = self.evaluate(t0 + 0.5 * h, &axpy(y0, &k2, 0.5 * h))?;
+        let k2 = self.evaluate(midpoint, &axpy(y0, &f0, half_step))?;
+        let k3 = self.evaluate(midpoint, &axpy(y0, &k2, half_step))?;
         let k4 = self.evaluate(t1, &axpy(y0, &k3, h))?;
         let mut y1 = y0.to_vec();
         for (index, slot) in y1.iter_mut().enumerate() {
-            *slot += h / 6.0 * (f0[index] + 2.0 * k2[index] + 2.0 * k3[index] + k4[index]);
+            *slot =
+                kernels::array_rk4_endpoint(*slot, h, f0[index], k2[index], k3[index], k4[index]);
         }
         let f1 = self.evaluate(t1, &y1)?;
 
@@ -222,26 +227,23 @@ impl MeIntegratorBackend for HermiteStepIntegrator {
             // exists to refuse.
             self.evaluate(time, &step.y0)?;
         }
-        let h = step.t1 - step.t0;
+        let h = fixed_step::duration(step.t0, step.t1);
         if h <= 0.0 {
             states.copy_from_slice(&step.y1);
             return Ok(());
         }
-        let theta = (time - step.t0) / h;
+        let theta = kernels::array_sample_position(step.t0, time, h);
+        let linear = matches!(self.quality, SamplerQuality::DegradedLinear);
         for (index, slot) in states.iter_mut().enumerate() {
-            *slot = match self.quality {
-                SamplerQuality::Native | SamplerQuality::ProbesInactiveCapability => hermite(
-                    theta,
-                    h,
-                    step.y0[index],
-                    step.f0[index],
-                    step.y1[index],
-                    step.f1[index],
-                ),
-                SamplerQuality::DegradedLinear => {
-                    step.y0[index] + theta * (step.y1[index] - step.y0[index])
-                }
-            };
+            *slot = kernels::array_sample_hermite(
+                theta,
+                h,
+                step.y0[index],
+                step.f0[index],
+                step.y1[index],
+                step.f1[index],
+                linear,
+            );
         }
         Ok(())
     }
@@ -254,18 +256,8 @@ impl MeIntegratorBackend for HermiteStepIntegrator {
 fn axpy(base: &[f64], direction: &[f64], scale: f64) -> Vec<f64> {
     base.iter()
         .zip(direction)
-        .map(|(value, slope)| value + scale * slope)
+        .map(|(&value, &slope)| fixed_step::advance(value, scale, slope))
         .collect()
-}
-
-/// The standard cubic Hermite basis over one accepted interval.
-fn hermite(theta: f64, h: f64, y0: f64, f0: f64, y1: f64, f1: f64) -> f64 {
-    let t2 = theta * theta;
-    let t3 = t2 * theta;
-    (2.0 * t3 - 3.0 * t2 + 1.0) * y0
-        + (t3 - 2.0 * t2 + theta) * h * f0
-        + (-2.0 * t3 + 3.0 * t2) * y1
-        + (t3 - t2) * h * f1
 }
 
 /// One manufactured solution: a closed-form trajectory and its derivative.

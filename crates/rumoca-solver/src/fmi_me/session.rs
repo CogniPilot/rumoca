@@ -15,6 +15,7 @@
 mod deferred_crossing;
 use deferred_crossing::YieldDecision;
 mod error;
+mod event_left;
 mod host_state;
 #[cfg(any(test, feature = "input-write-audit"))]
 pub mod input_write_audit;
@@ -59,6 +60,7 @@ use super::{
         accepted_step_roundoff, canonical_coordinate, reachable_bound,
         time_only::TimeOnlyIntegrator,
     },
+    protocol,
     root::{
         MeRootApplication, MeRootSearchPolicy, RootScanTarget, RootScanWorkspace, accept_step,
         scan_accepted_interval_with_workspace,
@@ -1137,18 +1139,16 @@ impl MeSimulationSession<'_, '_> {
     ) -> Result<MeAdvanceRequest, MeSessionError> {
         let now = self.host.time;
         let roundoff = accepted_step_roundoff(now, 0.0);
-        let mut hard_stop = self
-            .host
-            .options
-            .stop_time()
-            .filter(|stop| duration(now, *stop) > roundoff);
-        if let Some(event) = self
-            .host
-            .next_event_time
-            .filter(|event| duration(now, *event) > roundoff)
-        {
-            hard_stop = Some(hard_stop.map_or(event, |stop| stop.min(event)));
-        }
+        let stop = self.host.options.stop_time();
+        let event = self.host.next_event_time;
+        let (defined, time) = protocol::array_next_stop(
+            now,
+            stop.is_some(),
+            stop.unwrap_or_default(),
+            event.is_some(),
+            event.unwrap_or_default(),
+        );
+        let hard_stop = defined.then_some(time);
         let max_step_duration = self.host.read_max_step_duration()?;
         let latest = reachable_bound(now, hard_stop, yield_time, max_step_duration);
         let observation = cursor
@@ -1400,81 +1400,12 @@ impl MeSimulationSession<'_, '_> {
             let event_time = reached_time_event.unwrap_or(self.host.time);
             self.process_event_boundary(cause, event_time)?;
         }
-        // An endpoint that turned out not to be an event retains no candidate.
+        if let Some(left) = pending {
+            self.scan_workspace
+                .get_mut()
+                .recycle_states(left.point.into_states());
+        }
         Ok(())
-    }
-
-    /// Observe the event-left candidate of an accepted endpoint.
-    ///
-    /// This runs while the plugin's native interval still exists and before
-    /// `fmi3CompletedIntegratorStep`, so the coordinate, the sampled states, and
-    /// retained component context describe the same continuous-left point. The
-    /// row's admissibility is decided here, before any FMI getter runs; the
-    /// recorder makes its own atomic decision when the row is published.
-    ///
-    /// At a scheduled event the component can need the same left point
-    /// for an event-entry read, even when no observation can be published.
-    fn capture_endpoint_event_left(
-        &mut self,
-        event_time: f64,
-        scheduled: bool,
-    ) -> Result<Option<PendingEventLeft>, MeSessionError> {
-        let coordinate = crate::timeline::event_left_limit_time(event_time);
-        let publish = self.host.options.records_trace()
-            && self
-                .host
-                .event_left_coordinate(coordinate, event_time)
-                .is_some();
-        if !publish && !scheduled {
-            return Ok(None);
-        }
-        let Some((previous, accepted)) = self.host.retained_interval else {
-            return Ok(None);
-        };
-        if coordinate < previous || coordinate > accepted {
-            return Ok(None);
-        }
-        let mut states = try_filled(self.host.state_count, 0.0, "event-left sample")?;
-        self.sample_states(coordinate, &mut states)?;
-        let point = MeContinuousPoint::new(coordinate, states, self.host.state_count)?;
-        let observation = if !publish {
-            None
-        } else if scheduled {
-            let values = self
-                .host
-                .observe_scheduled_point(point.time(), point.states())?;
-            Some(EventLeftObservation::Scheduled(values))
-        } else {
-            let component = self.host.kernel.borrow()?.fmu_state()?;
-            Some(EventLeftObservation::Speculative(Box::new(component)))
-        };
-        Ok(Some(PendingEventLeft { point, observation }))
-    }
-
-    /// Retain a captured left candidate as published evidence.
-    fn publish_event_left(
-        &mut self,
-        pending: Option<&PendingEventLeft>,
-    ) -> Result<(), MeSessionError> {
-        let Some(PendingEventLeft {
-            point,
-            observation: Some(observation),
-        }) = pending
-        else {
-            return Ok(());
-        };
-        let deferred;
-        let values = match observation {
-            EventLeftObservation::Scheduled(values) => values,
-            EventLeftObservation::Speculative(component) => {
-                deferred =
-                    self.host
-                        .observe_saved_point(component, point.time(), point.states())?;
-                &deferred
-            }
-        };
-        self.host
-            .record_observed(TraceObservationRole::EventLeft, point.time(), values)
     }
 
     fn apply_located_root(
@@ -1791,17 +1722,6 @@ pub(super) fn try_copied(
 fn continues_at(next_event_time: Option<f64>, event_time: f64) -> bool {
     let coordinate = canonical_coordinate(event_time);
     next_event_time.is_some_and(|next| canonical_coordinate(next).to_bits() == coordinate.to_bits())
-}
-
-/// A scheduled event can need the point for entry even with tracing disabled.
-struct PendingEventLeft {
-    point: MeContinuousPoint,
-    observation: Option<EventLeftObservation>,
-}
-
-enum EventLeftObservation {
-    Scheduled(Vec<f64>),
-    Speculative(Box<super::MeFmuState>),
 }
 
 /// One turn of the master loop.

@@ -25,6 +25,7 @@
 
 use super::MeError;
 use super::finite::FiniteValues;
+use super::protocol;
 use crate::fixed_step;
 use crate::numerics::{coincides, scaled_tolerance};
 
@@ -384,14 +385,13 @@ pub fn reachable_bound(
     yield_time: f64,
     max_step_duration: Option<f64>,
 ) -> f64 {
-    let mut latest = yield_time;
-    if let Some(stop) = hard_stop_time {
-        latest = latest.min(stop);
-    }
-    if let Some(duration) = max_step_duration {
-        latest = latest.min(fixed_step::endpoint(current_time, duration));
-    }
-    latest
+    protocol::array_reachable_bound(
+        current_time,
+        hard_stop_time.unwrap_or(yield_time),
+        yield_time,
+        max_step_duration.is_some(),
+        max_step_duration.unwrap_or_default(),
+    )
 }
 
 /// Canonicalize a coordinate so numerically equal times are bitwise equal.
@@ -614,22 +614,16 @@ impl MeAdvanceRequest {
     /// could legally have reached. Three fixed comparisons, no allocation and
     /// no sort, because this runs once per accepted step.
     fn binding_public_coordinate(&self, accepted_time: f64, roundoff: f64) -> Option<f64> {
-        let mut binding: Option<f64> = None;
-        let mut consider = |candidate: f64| {
-            if coincides(candidate, accepted_time, roundoff)
-                && binding.is_none_or(|best| candidate < best)
-            {
-                binding = Some(candidate);
-            }
-        };
-        if let Some(stop) = self.hard_stop_time {
-            consider(stop);
-        }
-        consider(self.yield_time);
-        if let Some(duration) = self.max_step_duration {
-            consider(fixed_step::endpoint(self.current.time(), duration));
-        }
-        binding
+        let (matched, coordinate) = protocol::array_binding_coordinate(
+            accepted_time,
+            roundoff,
+            self.current.time(),
+            self.hard_stop_time.unwrap_or(self.yield_time),
+            self.yield_time,
+            self.max_step_duration.is_some(),
+            self.max_step_duration.unwrap_or_default(),
+        );
+        matched.then_some(coordinate)
     }
 }
 
