@@ -8,7 +8,7 @@
 //! parameter's own binding already is.
 
 use rumoca::Compiler;
-use rumoca_sim::{SimOptions, simulate_dae};
+use rumoca_sim::{SimExecutionPolicy, SimOptions, simulate_dae, simulate_dae_with_diagnostics};
 
 const PACKAGE: &str = r#"
 package Lib
@@ -185,6 +185,60 @@ fn a_fixed_string_condition_leaves_the_numeric_dependency_tunable() {
         .expect("the numeric parameter can still be changed");
         let column = result.names.iter().position(|name| name == "y").unwrap();
         assert!(result.data[column].iter().all(|&value| value == expected));
+    }
+}
+
+#[test]
+fn each_array_element_keeps_its_fixed_label_and_runtime_assertion_guard() {
+    for section in ["equation", "initial equation"] {
+        let source = format!(
+            r#"
+model Guard
+  parameter Boolean enabled=false;
+  parameter String label="unset";
+  parameter Boolean allowEmpty=false;
+  Real y=time;
+{section}
+  if enabled then
+    assert(label <> "unset" or allowEmpty, "missing input " + label);
+  else
+    assert(time>=-1, "negative time");
+  end if;
+end Guard;
+model Pair
+  Guard inputs[2,1](enabled=[true;false], label=["selected";"unset"]);
+end Pair;
+"#
+        );
+        let compiled = Compiler::new()
+            .model("Pair")
+            .compile_str(&source, "Guard.mo")
+            .unwrap();
+        for execution_policy in [
+            SimExecutionPolicy::Interpreter,
+            SimExecutionPolicy::NativeRequired,
+        ] {
+            let run = |param_overrides| {
+                simulate_dae_with_diagnostics(
+                    &compiled.dae,
+                    &SimOptions {
+                        param_overrides,
+                        execution_policy,
+                        t_end: 0.25,
+                        dt: Some(0.125),
+                        ..SimOptions::default()
+                    },
+                )
+            };
+            run(vec![]).expect("the only active assertion reads the configured label");
+            let enabled = ("inputs[2,1].enabled".into(), 1.);
+            let error = run(vec![enabled.clone()]).unwrap_err();
+            assert!(
+                error.to_string().contains("missing input unset"),
+                "{section} {execution_policy:?}: {error}"
+            );
+            run(vec![enabled, ("inputs[2,1].allowEmpty".into(), 1.)]).expect("active override");
+        }
     }
 }
 
