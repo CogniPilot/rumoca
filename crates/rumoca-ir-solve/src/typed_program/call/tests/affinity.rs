@@ -61,7 +61,7 @@ fn call_affinity_distinguishes_coefficients_from_coupled_unknowns() {
     );
     assert_eq!(site.output_degrees(&[Independent]), None);
     let wide = nested_scale(1_000_000);
-    assert_eq!(site.affinity, wide.owners()[1].call_site().affinity);
+    assert_eq!(site.0.affinity, wide.owners()[1].call_site().0.affinity);
 }
 
 #[test]
@@ -116,7 +116,7 @@ fn quotient_without_a_summary() -> SolvePureCallTable {
 fn a_call_without_a_summary_is_a_coefficient_only_when_every_input_is() {
     let table = quotient_without_a_summary();
     let site = table.owners()[0].call_site();
-    assert_eq!(site.affinity, None, "the fixture must have no summary");
+    assert_eq!(site.0.affinity, None, "the fixture must have no summary");
     assert_eq!(
         site.output_degrees(&[Independent, Independent]),
         Some(vec![Independent])
@@ -131,7 +131,7 @@ fn a_call_without_a_summary_is_a_coefficient_only_when_every_input_is() {
     assert_eq!(site.output_degrees(&[Independent]), None);
 
     let directional = site.directional().unwrap();
-    assert_eq!(directional.affinity, None);
+    assert_eq!(directional.0.affinity, None);
     assert_eq!(
         directional.output_degrees(&[Independent; 4]),
         Some(vec![Independent; 2])

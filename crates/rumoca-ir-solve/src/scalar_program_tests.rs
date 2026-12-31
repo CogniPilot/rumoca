@@ -863,23 +863,25 @@ fn window_fold(
     window_start: Reg,
 ) -> Result<FunctionFoldProgram, ScalarProgramRegisterError> {
     let mut body = update;
-    body.push(LinearOp::StoreOutputFoldTensorUpdate {
-        source_base: 0,
-        source_stride: 1,
-        dimensions: Box::new([4]),
-        updates: Box::new([FoldTensorUpdate {
-            subscripts: Box::new([TensorUpdateSubscript::Slice {
-                start: window_start,
-                dimensions: Box::new([2]),
+    body.push(LinearOp::StoreOutputFoldTensorUpdate(Box::new(
+        FoldTensorOutput {
+            source_base: 0,
+            source_stride: 1,
+            dimensions: Box::new([4]),
+            updates: Box::new([FoldTensorUpdate {
+                subscripts: Box::new([TensorUpdateSubscript::Slice {
+                    start: window_start,
+                    dimensions: Box::new([2]),
+                }]),
+                condition: None,
+                value_start: 3,
+                value_stride: 1,
             }]),
-            condition: None,
-            value_start: 3,
-            value_stride: 1,
-        }]),
-        nodes: Box::new([FoldTensorNode::Update { base: 0, update: 0 }]),
-        result: 1,
-        lanes: 1,
-    });
+            nodes: Box::new([FoldTensorNode::Update { base: 0, update: 0 }]),
+            result: 1,
+            lanes: 1,
+        },
+    )));
     FunctionFoldProgram::checked(
         rumoca_core::StructuredIndexDomain {
             binders: vec![rumoca_core::StructuredIndexBinder {
@@ -1029,4 +1031,12 @@ fn finished_programs_hold_no_spare_capacity() {
             assert_eq!(ops.capacity(), ops.len());
         }
     }
+}
+
+/// Every step of a program is as wide as the widest one, and a session keeps
+/// hundreds of thousands of them.
+#[test]
+#[cfg(target_pointer_width = "64")]
+fn a_program_step_stays_narrow() {
+    assert!(std::mem::size_of::<LinearOp>() <= 56);
 }

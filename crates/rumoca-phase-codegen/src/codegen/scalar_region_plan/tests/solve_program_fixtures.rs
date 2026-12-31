@@ -216,7 +216,7 @@ fn tensor_program() -> Arc<solve::FunctionFoldProgram> {
                     lhs: 0,
                     rhs: 7,
                 },
-                Op::StoreOutputFoldTensorUpdate {
+                Op::StoreOutputFoldTensorUpdate(Box::new(solve::FoldTensorOutput {
                     source_base: 0,
                     source_stride: 2,
                     dimensions: vec![2, 2].into(),
@@ -242,7 +242,7 @@ fn tensor_program() -> Arc<solve::FunctionFoldProgram> {
                     ]
                     .into(),
                     result: 2,
-                },
+                })),
             ],
         )
         .unwrap(),

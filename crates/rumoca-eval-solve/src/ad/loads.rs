@@ -484,17 +484,20 @@ impl<'a> AdBuilder<'a> {
                 }),
             })
             .collect::<Result<Vec<_>, SolveDerivationError>>()?;
-        self.ops.push(LinearOp::StoreOutputFoldTensorUpdate {
-            source_base: source_base
-                .checked_mul(2)
-                .ok_or_else(|| unsupported("function-fold tensor update AD base overflow"))?,
-            source_stride: 2,
-            dimensions: dimensions.into(),
-            updates: dual_updates.into_boxed_slice(),
-            nodes: nodes.into_boxed_slice(),
-            result,
-            lanes: 2,
-        });
+        self.ops
+            .push(LinearOp::StoreOutputFoldTensorUpdate(Box::new(
+                rumoca_ir_solve::FoldTensorOutput {
+                    source_base: source_base.checked_mul(2).ok_or_else(|| {
+                        unsupported("function-fold tensor update AD base overflow")
+                    })?,
+                    source_stride: 2,
+                    dimensions: dimensions.into(),
+                    updates: dual_updates.into_boxed_slice(),
+                    nodes: nodes.into_boxed_slice(),
+                    result,
+                    lanes: 2,
+                },
+            )));
         Ok(())
     }
 

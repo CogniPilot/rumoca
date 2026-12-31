@@ -50,10 +50,10 @@ fn nested_copies_preserve_input_and_tangent_coordinate_identity() {
     assert_eq!(site.projected_input_coordinate(3), None);
     let large = nested_copy(1_000_000);
     let large = large.owners()[1].call_site();
-    assert_eq!(site.projections, large.projections);
+    assert_eq!(site.0.projections, large.0.projections);
     assert_eq!(
-        site.directional().unwrap().projections,
-        large.directional().unwrap().projections
+        site.directional().unwrap().0.projections,
+        large.directional().unwrap().0.projections
     );
 }
 

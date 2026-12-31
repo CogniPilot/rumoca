@@ -304,11 +304,10 @@ fn local_output_targets(ops: &[solve::LinearOp]) -> Vec<Option<Box<[usize]>>> {
                 solve::LinearOp::StoreOutput { .. } => 1,
                 solve::LinearOp::StoreOutputRange { count, .. }
                 | solve::LinearOp::StoreOutputFunctionFold { count, .. } => *count,
-                solve::LinearOp::StoreOutputFoldTensorUpdate {
-                    dimensions, lanes, ..
-                } => dimensions
+                solve::LinearOp::StoreOutputFoldTensorUpdate(store) => store
+                    .dimensions
                     .iter()
-                    .fold(*lanes, |count, extent| count * *extent as usize),
+                    .fold(store.lanes, |count, extent| count * *extent as usize),
                 _ => return None,
             };
             let targets = (next..next + count).collect::<Box<[usize]>>();

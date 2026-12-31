@@ -18,7 +18,9 @@ fn optional_fusion_keeps_checked_programs_when_the_combination_exceeds_metadata_
         out
     };
     let mut separate = vec![program.clone(), program.clone()];
-    let budget = scalar::MetadataBudget::with_bytes(256);
+    // Each program has two operations, and their combination has more.
+    let two_operations = 2 * std::mem::size_of::<solve::LinearOp>() as u64;
+    let budget = scalar::MetadataBudget::with_bytes(two_operations);
     assert!(
         separate
             .iter()

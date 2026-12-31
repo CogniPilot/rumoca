@@ -87,14 +87,14 @@ impl Admission {
                 | LoadFoldCapture { .. }
                 | LoadFoldIndex { .. }
                 | LoadFunctionConditionalCapture { .. }
-                | LoadFunctionConditionalCaptureRange { .. }
-                | StoreOutputFoldTensorUpdate { lanes: 1, .. } => Ok(()),
+                | LoadFunctionConditionalCaptureRange { .. } => Ok(()),
+                StoreOutputFoldTensorUpdate(store) if store.lanes == 1 => Ok(()),
                 StoreOutputFunctionFold { program, .. } => self.fold(program),
                 scalar_ops!()
                 | tensor_ops!()
                 | region_ops!()
                 | outside_first_order!()
-                | StoreOutputFoldTensorUpdate { .. }
+                | StoreOutputFoldTensorUpdate(_)
                 | PureCall { .. }
                 | StoreOutput { .. }
                 | StoreOutputRange { .. } => self.check(op),

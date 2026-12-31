@@ -541,7 +541,7 @@ fn may_read_y(operation: &LinearOp, cells: &Range<usize>) -> bool {
         | LinearOp::FunctionFold { .. }
         | LinearOp::GuardedFunctionFold { .. }
         | LinearOp::StoreOutputFunctionFold { .. }
-        | LinearOp::StoreOutputFoldTensorUpdate { .. } => true,
+        | LinearOp::StoreOutputFoldTensorUpdate(_) => true,
         LinearOp::TensorLoad {
             input: TensorInputKind::P,
             ..

@@ -250,23 +250,9 @@ impl<'a> AdBuilder<'a> {
             LinearOp::PureCallDirectional { .. } => {
                 Err(unsupported("unexpected directional call in primal row"))
             }
-            LinearOp::StoreOutputFoldTensorUpdate {
-                source_base,
-                source_stride,
-                dimensions,
-                updates,
-                nodes,
-                result,
-                lanes,
-            } => self.lower_store_fold_tensor_update(FoldTensorUpdateStore {
-                source_base,
-                source_stride,
-                dimensions: &dimensions,
-                updates: &updates,
-                nodes: &nodes,
-                result,
-                lanes,
-            }),
+            LinearOp::StoreOutputFoldTensorUpdate(store) => {
+                self.lower_store_fold_tensor_update(store.view())
+            }
             LinearOp::TensorTranspose {
                 dst_start,
                 src_start,

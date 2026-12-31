@@ -138,8 +138,8 @@ fn declared_and_invoked() -> SolvePureCallTable {
         ));
         let second = table.add_invocation_of(&first, identity(3), span(2))?;
         assert_ne!(first.owner(), second.owner());
-        assert!(!Arc::ptr_eq(&first.proof_issuer, &second.proof_issuer));
-        assert!(Arc::ptr_eq(&first.facts, &second.facts));
+        assert!(!Arc::ptr_eq(&first.0.proof_issuer, &second.0.proof_issuer));
+        assert!(Arc::ptr_eq(&first.0.facts, &second.0.facts));
         Ok(())
     })
     .unwrap()

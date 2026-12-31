@@ -115,7 +115,7 @@ impl LinearOp {
             | L::Select { .. }
             | L::PureCall { .. }
             | L::PureCallDirectional { .. }
-            | L::StoreOutputFoldTensorUpdate { .. }
+            | L::StoreOutputFoldTensorUpdate(_)
             | L::StoreOutputRange { .. }
             | L::StoreOutput { .. } => SeedReads::None,
         }

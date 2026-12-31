@@ -501,7 +501,7 @@ impl<'a> BodyEmitter<'a> {
             | LinearOp::FunctionFold { .. }
             | LinearOp::GuardedFunctionFold { .. }
             | LinearOp::FunctionConditional { .. }
-            | LinearOp::StoreOutputFoldTensorUpdate { .. }
+            | LinearOp::StoreOutputFoldTensorUpdate(_)
             | LinearOp::StoreOutputFunctionFold { .. } => {
                 return Err(
                     "WASM backend does not yet support compact function-fold/conditional/tensor ops"

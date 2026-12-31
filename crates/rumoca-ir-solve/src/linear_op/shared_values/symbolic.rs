@@ -283,11 +283,11 @@ fn value_step(
         .collect::<Option<Vec<_>>>()?;
     let stored = match op {
         LinearOp::StoreOutputFunctionFold { count, .. } => *count,
-        LinearOp::StoreOutputFoldTensorUpdate {
-            dimensions, lanes, ..
-        } => dimensions.iter().fold(*lanes, |count, &extent| {
-            count.saturating_mul(extent as usize)
-        }),
+        LinearOp::StoreOutputFoldTensorUpdate(store) => {
+            store.dimensions.iter().fold(store.lanes, |count, &extent| {
+                count.saturating_mul(extent as usize)
+            })
+        }
         _ => 0,
     };
     let written = op.dst_register().map_or(0, |_| op.dst_register_count());

@@ -104,7 +104,7 @@ fn tensor_update() -> Arc<solve::FunctionFoldProgram> {
         },
         LinearOp::LoadFoldCapture { dst: 1, index: 0 },
         binary(2, BinaryOp::Mul, 0, 1),
-        LinearOp::StoreOutputFoldTensorUpdate {
+        LinearOp::StoreOutputFoldTensorUpdate(Box::new(solve::FoldTensorOutput {
             source_base: 0,
             source_stride: 1,
             dimensions: vec![3].into(),
@@ -118,7 +118,7 @@ fn tensor_update() -> Arc<solve::FunctionFoldProgram> {
             nodes: vec![solve::FoldTensorNode::Update { base: 0, update: 0 }].into(),
             result: 1,
             lanes: 1,
-        },
+        })),
     ];
     Arc::new(solve::FunctionFoldProgram::checked(domain(3), 3, 1, update).expect("checked fold"))
 }
@@ -342,7 +342,7 @@ fn window_update() -> Arc<solve::FunctionFoldProgram> {
             dst: 4,
             value: 200.0,
         },
-        LinearOp::StoreOutputFoldTensorUpdate {
+        LinearOp::StoreOutputFoldTensorUpdate(Box::new(solve::FoldTensorOutput {
             source_base: 0,
             source_stride: 1,
             dimensions: vec![4].into(),
@@ -360,7 +360,7 @@ fn window_update() -> Arc<solve::FunctionFoldProgram> {
             nodes: vec![solve::FoldTensorNode::Update { base: 0, update: 0 }].into(),
             result: 1,
             lanes: 1,
-        },
+        })),
     ];
     Arc::new(solve::FunctionFoldProgram::checked(domain(2), 4, 0, update).expect("checked fold"))
 }

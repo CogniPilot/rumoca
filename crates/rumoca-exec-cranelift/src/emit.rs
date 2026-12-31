@@ -2767,10 +2767,11 @@ impl<'a, 'b> RowLowerCtx<'a, 'b> {
                 input_starts,
                 site,
             } => self.lower_pure_call_directional(dst_start, &input_starts, &site),
-            LinearOp::StoreOutputFoldTensorUpdate { .. }
-            | LinearOp::StoreOutputFunctionFold { .. } => Err(CompileError::Backend(
-                "aggregate fold output escaped function-fold lowering".to_string(),
-            )),
+            LinearOp::StoreOutputFoldTensorUpdate(_) | LinearOp::StoreOutputFunctionFold { .. } => {
+                Err(CompileError::Backend(
+                    "aggregate fold output escaped function-fold lowering".to_string(),
+                ))
+            }
             LinearOp::StoreOutputRange { .. } => Err(CompileError::Backend(
                 "output range escaped its owning program boundary".to_string(),
             )),
@@ -3890,29 +3891,12 @@ impl<'a, 'b> RowLowerCtx<'a, 'b> {
                 }
                 checked_fold_output_cursor(cursor, count)
             }
-            LinearOp::StoreOutputFoldTensorUpdate {
-                source_base,
-                source_stride,
-                dimensions,
-                updates,
-                nodes,
-                result,
-                lanes,
-            } => {
-                self.lower_fold_tensor_update(
-                    carried,
+            LinearOp::StoreOutputFoldTensorUpdate(store) => {
+                self.lower_fold_tensor_update(carried, cursor, store.view())?;
+                checked_fold_output_cursor(
                     cursor,
-                    FoldTensorUpdateStore {
-                        source_base,
-                        source_stride,
-                        dimensions: &dimensions,
-                        updates: &updates,
-                        nodes: &nodes,
-                        result,
-                        lanes,
-                    },
-                )?;
-                checked_fold_output_cursor(cursor, tensor_output_count(&dimensions, lanes)?)
+                    tensor_output_count(&store.dimensions, store.lanes)?,
+                )
             }
             LinearOp::StoreOutputFunctionFold {
                 initial,
@@ -7349,7 +7333,7 @@ fn is_fold_output(operation: &LinearOp) -> bool {
         operation,
         LinearOp::StoreOutput { .. }
             | LinearOp::StoreOutputRange { .. }
-            | LinearOp::StoreOutputFoldTensorUpdate { .. }
+            | LinearOp::StoreOutputFoldTensorUpdate(_)
             | LinearOp::StoreOutputFunctionFold { .. }
     )
 }
@@ -7957,13 +7941,14 @@ fn max_reg_index(op: LinearOp) -> Result<Option<usize>, CompileError> {
             }
             Ok(Some(last as usize))
         }
-        LinearOp::StoreOutputFoldTensorUpdate {
-            dimensions,
-            updates,
-            nodes,
-            lanes,
-            ..
-        } => {
+        LinearOp::StoreOutputFoldTensorUpdate(store) => {
+            let rumoca_ir_solve::FoldTensorOutput {
+                dimensions,
+                updates,
+                nodes,
+                lanes,
+                ..
+            } = *store;
             let mut last = 0;
             for update in updates {
                 let value_count = update.value_count(&dimensions).ok_or_else(|| {
@@ -8160,7 +8145,7 @@ fn dst_reg(op: LinearOp) -> Option<usize> {
         | LinearOp::TensorFill { dst_start, .. }
         | LinearOp::TensorIdentity { dst_start, .. }
         | LinearOp::TensorLoad { dst_start, .. } => Some(dst_start as usize),
-        LinearOp::StoreOutputFoldTensorUpdate { .. }
+        LinearOp::StoreOutputFoldTensorUpdate(_)
         | LinearOp::StoreOutputFunctionFold { .. }
         | LinearOp::StoreOutputRange { .. }
         | LinearOp::StoreOutput { .. } => None,
@@ -8257,13 +8242,14 @@ fn validate_row_sources(defined: &[bool], op: LinearOp) -> Result<(), CompileErr
             }
             Ok(())
         }
-        LinearOp::StoreOutputFoldTensorUpdate {
-            dimensions,
-            updates,
-            nodes,
-            lanes,
-            ..
-        } => {
+        LinearOp::StoreOutputFoldTensorUpdate(store) => {
+            let rumoca_ir_solve::FoldTensorOutput {
+                dimensions,
+                updates,
+                nodes,
+                lanes,
+                ..
+            } = *store;
             for update in updates {
                 if let Some(condition) = update.condition {
                     validate_reg_defined(defined, condition)?;

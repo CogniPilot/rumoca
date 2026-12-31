@@ -361,7 +361,7 @@ fn collect_dependency_reads(
             | solve::LinearOp::TensorIdentity { .. }
             | solve::LinearOp::StoreOutput { .. }
             | solve::LinearOp::StoreOutputRange { .. }
-            | solve::LinearOp::StoreOutputFoldTensorUpdate { .. } => {}
+            | solve::LinearOp::StoreOutputFoldTensorUpdate(_) => {}
             // Everything else reads storage this analysis does not model:
             // seeds (derived artifacts), fold/capture state, tables, random
             // state, and pure calls. Fail closed rather than under-report.

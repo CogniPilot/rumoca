@@ -310,7 +310,7 @@ fn program_dependencies(program: &[LinearOp]) -> Option<DependencyReads> {
             | LinearOp::PureCall { .. }
             | LinearOp::PureCallObservation { .. }
             | LinearOp::PureCallDirectional { .. }
-            | LinearOp::StoreOutputFoldTensorUpdate { .. }
+            | LinearOp::StoreOutputFoldTensorUpdate(_)
             | LinearOp::StoreOutputRange { .. }
             | LinearOp::StoreOutput { .. } => {}
         }
@@ -565,7 +565,7 @@ impl crate::visitor::SolveVisitor for RelationEffect {
                 | LinearOp::PureCall { .. }
                 | LinearOp::PureCallObservation { .. }
                 | LinearOp::PureCallDirectional { .. }
-                | LinearOp::StoreOutputFoldTensorUpdate { .. }
+                | LinearOp::StoreOutputFoldTensorUpdate(_)
         );
         Ok(())
     }

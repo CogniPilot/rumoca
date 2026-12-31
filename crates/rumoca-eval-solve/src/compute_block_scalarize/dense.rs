@@ -674,13 +674,14 @@ fn max_reg_in_op(
             }
             last
         }
-        LinearOp::StoreOutputFoldTensorUpdate {
-            dimensions,
-            updates,
-            nodes,
-            lanes,
-            ..
-        } => {
+        LinearOp::StoreOutputFoldTensorUpdate(store) => {
+            let rumoca_ir_solve::FoldTensorOutput {
+                dimensions,
+                updates,
+                nodes,
+                lanes,
+                ..
+            } = *store;
             let mut last = 0;
             for update in updates {
                 let value_count = update.value_count(&dimensions).ok_or(

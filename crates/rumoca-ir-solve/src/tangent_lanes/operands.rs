@@ -343,7 +343,7 @@ pub(crate) fn visit_operands(op: &mut LinearOp, visit: &mut impl FnMut(&mut Reg,
         | LinearOp::GuardedFunctionFold { .. }
         | LinearOp::FunctionConditional { .. }
         | LinearOp::PureCallObservation { .. }
-        | LinearOp::StoreOutputFoldTensorUpdate { .. }
+        | LinearOp::StoreOutputFoldTensorUpdate(_)
         | LinearOp::StoreOutputFunctionFold { .. } => return false,
     }
     true
@@ -399,7 +399,7 @@ pub(crate) fn destination(op: &mut LinearOp) -> Option<&mut Reg> {
         | LinearOp::TensorIdentity { dst_start, .. }
         | LinearOp::TensorLoad { dst_start, .. } => Some(dst_start),
         LinearOp::PureCallObservation { .. }
-        | LinearOp::StoreOutputFoldTensorUpdate { .. }
+        | LinearOp::StoreOutputFoldTensorUpdate(_)
         | LinearOp::StoreOutputFunctionFold { .. }
         | LinearOp::StoreOutputRange { .. }
         | LinearOp::StoreOutput { .. } => None,

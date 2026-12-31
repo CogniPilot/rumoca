@@ -60,7 +60,7 @@ macro_rules! region_local_ops {
             | LinearOp::LoadFoldCapture { .. }
             | LinearOp::LoadFunctionConditionalCapture { .. }
             | LinearOp::LoadFunctionConditionalCaptureRange { .. }
-            | LinearOp::StoreOutputFoldTensorUpdate { .. }
+            | LinearOp::StoreOutputFoldTensorUpdate(_)
             | LinearOp::StoreOutputFunctionFold { .. }
     };
 }

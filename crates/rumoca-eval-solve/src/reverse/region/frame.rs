@@ -163,7 +163,7 @@ impl Frame {
                 return Ok(());
             }
             StoreOutputFunctionFold { .. } => return self.nested_output(inputs, op, values),
-            StoreOutputFoldTensorUpdate { .. } => return self.tensor_output(op, values),
+            StoreOutputFoldTensorUpdate(_) => return self.tensor_output(op, values),
             scalar_ops!() | tensor_ops!() | region_ops!() | PureCall { .. } => op.clone(),
             outside_first_order!() => return Err(unsupported_reverse_op(op)),
         };
@@ -236,7 +236,10 @@ impl Frame {
         op: &LinearOp,
         values: &mut Vec<f64>,
     ) -> Result<(), EvalSolveError> {
-        let LinearOp::StoreOutputFoldTensorUpdate {
+        let LinearOp::StoreOutputFoldTensorUpdate(store) = op else {
+            return Err(unsupported_reverse_op(op));
+        };
+        let rumoca_ir_solve::FoldTensorOutput {
             source_base,
             source_stride,
             dimensions,
@@ -244,7 +247,7 @@ impl Frame {
             nodes,
             result,
             lanes: 1,
-        } = op
+        } = &**store
         else {
             return Err(unsupported_reverse_op(op));
         };

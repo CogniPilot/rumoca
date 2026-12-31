@@ -808,7 +808,7 @@ impl<'a> Taint<'a> {
             }
             LinearOp::StoreOutput { .. }
             | LinearOp::StoreOutputRange { .. }
-            | LinearOp::StoreOutputFoldTensorUpdate { .. } => {}
+            | LinearOp::StoreOutputFoldTensorUpdate(_) => {}
             _ => self.other(op)?,
         }
         Ok(())

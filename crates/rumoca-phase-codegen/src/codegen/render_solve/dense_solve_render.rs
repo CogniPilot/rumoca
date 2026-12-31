@@ -203,7 +203,7 @@ fn mlir_native_linear_op_supported(op: &solve::LinearOp) -> bool {
         | solve::LinearOp::PureCall { .. }
         | solve::LinearOp::PureCallObservation { .. }
         | solve::LinearOp::PureCallDirectional { .. }
-        | solve::LinearOp::StoreOutputFoldTensorUpdate { .. }
+        | solve::LinearOp::StoreOutputFoldTensorUpdate(_)
         | solve::LinearOp::StoreOutputFunctionFold { .. }
         | solve::LinearOp::StoreOutputRange { .. }
         | solve::LinearOp::LinearSolveComponent { .. }
