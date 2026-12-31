@@ -43,7 +43,7 @@ const REMOVED = new Map([
 export function withheld(files, removed = REMOVED) {
   const found = [];
   for (const { path, bytes } of files) {
-    for (const name of NAMES) if (name.test(path)) found.push(path + ': a workshop file name (' + name + ')');
+    for (const name of NAMES) if (name.test(path)) found.push(path + ': a withheld file name (' + name + ')');
     const digest = createHash('sha256').update(bytes).digest('hex');
     if (removed.has(digest)) found.push(path + ': the removed ' + removed.get(digest));
     if (bytes.includes(0)) continue;
@@ -88,6 +88,14 @@ test('the published site refuses every workshop file name, whatever folder suppl
   ];
   for (const path of paths) assert.ok(NAMES.some(name => name.test(path)), path + ' is not a workshop name');
   assert.deepEqual(paths.filter(published), []);
+});
+
+test('the published site refuses the sounds without recorded terms, and only those', () => {
+  const sounds = ['diver-exhale.mp3', 'hull-entry-1.mp3', 'hull-entry-2.mp3'].map(name => 'assets/audio/' + name);
+  assert.deepEqual(sounds.filter(published), []);
+  assert.equal(withheld([{ path: 'modelica/X/Resources/Audio/hull-entry-1.opus', bytes: Buffer.from([0]) }]).length, 1);
+  const cleared = ['hobie-hull-impact.wav', 'gull-1.mp3', 'piccard-engine.flac'].map(name => 'assets/audio/' + name);
+  assert.deepEqual(cleared.filter(path => !published(path)), []);
 });
 
 test('the published site keeps the records of the models that train in open water, and only those', () => {

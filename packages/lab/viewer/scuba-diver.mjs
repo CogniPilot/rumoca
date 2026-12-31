@@ -27,7 +27,7 @@ async function getAsset(){
 }
 // The solved respiratory phase advances only while the regulator delivers air.
 // Fixed phase crossings keep each breath's puff intact between network updates.
-function regulatorExhaust(T,group,playSound) {
+function regulatorExhaust(T,group) {
   const capacity=64,geometry=new T.IcosahedronGeometry(1,1);
   const material=new T.MeshStandardMaterial({
     color:0xd7e8ed,roughness:.17,metalness:.19,transparent:true,opacity:.87,depthWrite:false,
@@ -53,8 +53,6 @@ function regulatorExhaust(T,group,playSound) {
           const at=cycle+.12+.035*pulse;
           if(at<=earliest||at>breath)continue;
           const fraction=(at-prevBreath)/db,born=prevTime+dt*fraction;
-          if(pulse===0 && time-born<.15 && vents[0].z<surfaceZ)
-            playSound?.('exhale',vents[0],.7+.3*effort);
           const count=5+Math.round(2*effort)+(pulse<2?2:0);
           for(let k=0;k<count;k++){
             const b=particles[next++%capacity],seed=cycle*79+pulse*9+k;
@@ -293,7 +291,7 @@ function dressedRig(T,asset,physics,playSound,training=false){
   mask.matrixAutoUpdate=false;if(!physics)head.add(mask);
   const gaitRotation=new T.Quaternion(),legBend=new T.Quaternion(),solePoint=new T.Vector3();
   const soleUp=new T.Vector3();
-  const exhaust=physics||training?null:regulatorExhaust(T,group,playSound),mouth=exhaust?new T.Vector3().fromArray(asset.userData.mouth):null;
+  const exhaust=physics||training?null:regulatorExhaust(T,group),mouth=exhaust?new T.Vector3().fromArray(asset.userData.mouth):null;
   const vents=!exhaust?[]:asset.userData.outlets?asset.userData.outlets.map(p=>new T.Vector3().fromArray(p)):
     [-.038,.038].map(y=>mouth.clone().add(new T.Vector3(0,y,-.008)));
   const ventLocal=vents.map(p=>head.worldToLocal(p.clone()));

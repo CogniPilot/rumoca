@@ -784,7 +784,6 @@ export function raceAudio(T,shelf){
   const gullRecordings=new Map();
   const audioBytes=new Map(),waterBuffers=new Map();
   let preloadHobie=false;
-  let exhaleBuffer,loadingExhale;
   async function recordingBytes(file){
     const response=await fetch(new URL(file,new URL('./assets/audio/',import.meta.url)));
     if(!response.ok)throw Error('Audio HTTP '+response.status);
@@ -802,7 +801,7 @@ export function raceAudio(T,shelf){
   function preloadWater(catamaran=preloadHobie){
     preloadHobie ||= catamaran;
     const files=[rumble,lapping,...washLoops,
-      'diver-exhale.mp3?take=acid',...callFiles,entryClip(1),entryClip(2),...(preloadHobie?[hobieImpact]:[])];
+      ...callFiles,...hullEntries,...(preloadHobie?[hobieImpact]:[])];
     for(const file of files){
       if(!audioBytes.has(file)&&!waterBuffers.has(file)){
         const bytes=recordingBytes(file);
@@ -865,10 +864,6 @@ export function raceAudio(T,shelf){
       await audio.resume();
       outputFailed=false;
       startAmbience(rumble,submerged,true);
-      if(!exhaleBuffer&&!loadingExhale){
-        loadingExhale=decodeRecording('diver-exhale.mp3?take=acid').then(buffer=>{exhaleBuffer=buffer;})
-          .catch(error=>console.warn('Diver regulator recording unavailable',error)).finally(()=>{loadingExhale=undefined;});
-      }
     }
     else{
       enabled=false;stopRain();bilgeSound(false);
@@ -1055,14 +1050,6 @@ export function raceAudio(T,shelf){
       source.onended=()=>{source.disconnect();band.disconnect();gain.disconnect();stereo.disconnect();};
       source.start(t,Math.random()*.35);source.stop(t+.33);return;
     }
-    if(kind==='exhale'){
-      if(!exhaleBuffer||!level||distance>20)return;
-      const source=audio.createBufferSource(),gain=audio.createGain(),stereo=audio.createStereoPanner();
-      source.buffer=exhaleBuffer;source.playbackRate.value=.93+.14*Math.random();
-      stereo.pan.value=pan*Math.min(1,distance);gain.gain.value=strength*(underwater?.88:.18)/(1+(distance/2)**2);
-      source.connect(gain).connect(stereo).connect(effects);source.onended=()=>{source.disconnect();gain.disconnect();stereo.disconnect();};
-      source.start();return;
-    }
     if(kind==='gull'){
       const file=strength>=1?'gull-hit.mp3':gullCalls[Math.floor(Math.random()*gullCalls.length)];
       let recording=gullRecordings.get(file);
@@ -1159,7 +1146,10 @@ export function raceAudio(T,shelf){
   const launches=new Map(),entryBuffers=new Map();
   const hobieImpact='hobie-hull-impact.wav';
   let splashVariant=0;
-  const entryClip=variant=>'hull-entry-'+variant+'.mp3';
+  // Recordings of a hull or body entering the water, one per variant. None
+  // has cleared terms yet, so these entries are silent. The site refuses the
+  // name hull-entry-N (withheld-data.mjs), so a cleared one needs another.
+  const hullEntries=[];
   function entryRecording(file){
     if(!entryBuffers.has(file)){
       entryBuffers.set(file,decodeRecording(file).catch(error=>{
@@ -1172,9 +1162,10 @@ export function raceAudio(T,shelf){
   function waterSlap(distance,balance,wet,strength,kind='hull'){
     const hobie=kind==='hobie';
     const reach=kind?.settings?.slapRange??27;
+    if(!hobie&&!hullEntries.length)return;
     if(!enabled||!level||audio.state!=='running'||distance>reach||!(strength>0))return;
-    const at=audio.currentTime,variant=hobie?1:splashVariant++%2+1;
-    void entryRecording(hobie?hobieImpact:entryClip(variant)).then(buffer=>{
+    const at=audio.currentTime,variant=hobie?1:splashVariant++%hullEntries.length+1;
+    void entryRecording(hobie?hobieImpact:hullEntries[variant-1]).then(buffer=>{
       if(!buffer||!enabled||!level||audio.state!=='running'||audio.currentTime-at>.28)return;
       const sound=audio.createBufferSource(),pan=audio.createStereoPanner(),gain=audio.createGain(),filter=audio.createBiquadFilter();
       const slap=kind?.slap?.({distance,reach,wet,strength,variant});
@@ -1188,7 +1179,7 @@ export function raceAudio(T,shelf){
     });
   }
   function hoistWater(local,peers,surface,camera,wet,running){
-    if(!enabled||!level||!running){launches.clear();return;}
+    if(!hullEntries.length||!enabled||!level||!running){launches.clear();return;}
     for(const key of launches.keys())if(key!==null&&!peers.has(key))launches.delete(key);
     function observe(id,lift){
       if(!lift?.rider){launches.delete(id);return;}
@@ -1197,13 +1188,12 @@ export function raceAudio(T,shelf){
       let entered=launches.get(id);
       if(!entered){entered=hoistWaterEntry();launches.set(id,entered);}
       // Build the buffers while lowering the loaded cable, before water entry.
-      if(lift.goal===0&&lift.level>.3){entryRecording(entryClip(1));entryRecording(entryClip(2));}
+      if(lift.goal===0&&lift.level>.3)hullEntries.forEach(entryRecording);
       const clearance=p[2]-.09325*p[11]-surface(p[0],p[1],true);
       if(!entered(lift,clearance))return;
       const dx=p[0]-camera.position.x,dy=p[1]-camera.position.y,dz=p[2]-camera.position.z;
       const distance=Math.hypot(dx,dy,dz),right=camera.matrixWorld.elements,at=audio.currentTime;
-      const variant=splashVariant++%2+1;
-      entryRecording(entryClip(variant)).then(buffer=>{
+      entryRecording(hullEntries[splashVariant++%hullEntries.length]).then(buffer=>{
         if(!buffer||!enabled||!level||audio.state!=='running'||audio.currentTime-at>.3||launches.get(id)!==entered)return;
         const source=audio.createBufferSource(),pan=audio.createStereoPanner(),gain=audio.createGain(),filter=audio.createBiquadFilter();
         source.buffer=buffer;
