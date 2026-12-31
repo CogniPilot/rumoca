@@ -212,7 +212,9 @@ function initialize(worlds) {
   form.addEventListener('submit', event => {
     const choice=current();
     if(!choice && selected().bindings.has(vehicles.value))return;
-    if(choice && (fleet.ariaPressed==='true' || launchTarget(selected(),vehicles.value,spawn.value).host))return;
+    // A world that runs without an entity starts on its own page (emptyPage, world-hosts.json).
+    const ownPage=choice?.live && vehicles.value===noEntity;
+    if(choice && (ownPage || fleet.ariaPressed==='true' || launchTarget(selected(),vehicles.value,spawn.value).host))return;
     event.preventDefault();
     event.stopImmediatePropagation();
     if(!choice)return;
