@@ -1023,3 +1023,18 @@ fn summary_entry_files(dir: &Path) -> Vec<PathBuf> {
         .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("bin"))
         .collect()
 }
+
+#[test]
+fn a_parsed_batch_shares_the_definition_its_caller_keeps() {
+    let kept = std::sync::Arc::new(parse_definition(
+        "model Kept\n  Real x;\nend Kept;\n",
+        "Kept.mo",
+    ));
+    let mut session = Session::default();
+    session.add_parsed_batch(vec![("Kept.mo".to_string(), std::sync::Arc::clone(&kept))]);
+    let held = session
+        .get_document("Kept.mo")
+        .and_then(Document::parsed)
+        .expect("the session holds the parsed document");
+    assert!(std::ptr::eq(held, &*kept));
+}

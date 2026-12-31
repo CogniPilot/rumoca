@@ -323,7 +323,12 @@ impl Session {
     /// Add multiple pre-parsed definitions to the session.
     ///
     /// This is the most efficient way to load a large source root like MSL.
-    pub fn add_parsed_batch(&mut self, definitions: Vec<(String, ast::StoredDefinition)>) {
+    /// A caller that keeps a definition passes it as an `Arc`, and the session
+    /// shares it instead of holding a copy.
+    pub fn add_parsed_batch<D>(&mut self, definitions: Vec<(String, D)>)
+    where
+        D: Into<Arc<ast::StoredDefinition>>,
+    {
         let revision = self.bump_revision();
         for (uri, parsed) in definitions {
             self.detach_uri_from_source_sets(&uri, revision, false);
