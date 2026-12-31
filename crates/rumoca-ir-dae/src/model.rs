@@ -1036,6 +1036,25 @@ impl<'dae> DaeConstruction<'dae> {
         temporal => Temporal,
     }
 
+    /// Size the fresh construction arenas for a replay of an existing DAE.
+    /// Only lengths cross the boundary. Every entry still needs a fresh owner.
+    pub fn reserve_replay_capacity(&mut self, source: &Dae) {
+        let previous = &source.storage;
+        self.storage
+            .expressions
+            .reserve_replay(&previous.expressions);
+        self.storage.variables.reserve(previous.variables.len());
+        self.storage
+            .variable_by_name
+            .reserve(previous.variables.len());
+        self.storage
+            .continuous_equations
+            .reserve(previous.continuous_equations.len());
+        self.storage
+            .continuous_equation_owners
+            .reserve(previous.continuous_equation_owners.len());
+    }
+
     /// Register the Resolve-proven predefined `String` declaration before any
     /// conversion expression is constructed.
     pub fn register_predefined_string(

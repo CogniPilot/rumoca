@@ -53,7 +53,11 @@ where
         &mut dae::DaeConstruction<'target>,
     ) -> Result<(), dae::DaeConstructionError>,
 {
-    dae::Dae::construct(model.source_map().clone(), build).map(|rebuilt| {
+    dae::Dae::construct(model.source_map().clone(), |target| {
+        target.reserve_replay_capacity(model);
+        build(target)
+    })
+    .map(|rebuilt| {
         rebuilt
             .with_external_tables(model.external_tables().to_vec())
             .with_partial_root(model.partial_root())
@@ -864,6 +868,14 @@ fn rebuild_expression_segment<'source, 'target>(
     if start == end {
         return Ok(());
     }
+    // Between static definitions only an arm or a quotient can require
+    // returning to the DAE owner. Otherwise one expression scope covers the
+    // entire segment, with a shared memo table for the same substitution.
+    if context.source.model_conditional_count() == 0
+        && context.source.runtime_quotient_owner_count() == 0
+    {
+        return rebuild_model_values(context, target, variables, rebuilt, quotients, start..end);
+    }
     for index in start..end {
         let source_id = context
             .source
@@ -897,17 +909,38 @@ fn rebuild_expression_segment<'source, 'target>(
             }
             continue;
         }
-        target.expressions(|expressions| {
-            let mut rebuilder = ExpressionRebuilder::new(
-                context.source,
-                expressions,
-                context.identities(variables),
-                context.facts,
-                context.candidate,
-                rebuilt,
-            )
-            .inlining_calls(context.inline_calls)
-            .replacing_literals(context.literal_expressions);
+        rebuild_model_values(
+            context,
+            target,
+            variables,
+            rebuilt,
+            quotients,
+            index..index + 1,
+        )?;
+    }
+    Ok(())
+}
+
+fn rebuild_model_values<'source, 'target>(
+    context: RebuildContext<'source, '_, 'target>,
+    target: &mut dae::DaeConstruction<'target>,
+    variables: &[ReservedVariable<'target>],
+    rebuilt: &mut [Option<dae::ExprId<'target>>],
+    quotients: &RuntimeQuotientReplayPlan<'target>,
+    indices: std::ops::Range<usize>,
+) -> Result<(), dae::DaeConstructionError> {
+    target.expressions(|expressions| {
+        let mut rebuilder = ExpressionRebuilder::new(
+            context.source,
+            expressions,
+            context.identities(variables),
+            context.facts,
+            context.candidate,
+            rebuilt,
+        )
+        .inlining_calls(context.inline_calls)
+        .replacing_literals(context.literal_expressions);
+        for index in indices {
             let source_id = context
                 .source
                 .expression_id(index)
@@ -917,10 +950,9 @@ fn rebuild_expression_segment<'source, 'target>(
             } else {
                 rebuilder.rebuild(source_id)?;
             }
-            Ok(())
-        })?;
-    }
-    Ok(())
+        }
+        Ok(())
+    })
 }
 
 fn rebuild_closed_literal<'source, 'target>(
