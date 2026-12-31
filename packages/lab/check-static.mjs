@@ -304,8 +304,8 @@ try {
     await page.selectOption('#worldType', 'basin');
     await page.waitForFunction(() => document.getElementById('vehicleType').value === 'vessel');
     await Promise.all([page.waitForURL(url => url.pathname === prefix + 'sim/onrt.html'), page.click('#launchFleet')]);
-    // The readout shows the run's clock once the vessel and the wave solver have loaded.
-    const clock = () => Number(/^([\d.]+) \//.exec(document.getElementById('readout').textContent)?.[1]);
+    // The readout carries the run's clock once the vessel and the wave solver have loaded.
+    const clock = () => Number(document.getElementById('readout').dataset.time);
     await page.waitForFunction('(' + clock + ')() > 0', null, {timeout: 120000, polling: 250});
     const before = await page.evaluate(clock);
     await page.waitForFunction('(' + clock + ')() > ' + before, null, {timeout: 120000, polling: 250});

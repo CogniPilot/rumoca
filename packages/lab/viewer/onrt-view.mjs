@@ -222,7 +222,7 @@ async function start() {
     for(let i=0;i<grid.trainSize;i++)trainData.set([high,low,high,low],4*i);
     trainMap.needsUpdate=true;facility.update(0,0,0);
     map.image.data.fill(0);uniforms.heightScale.value.set(0,0);map.needsUpdate=true;keys.clear();
-    $('save').disabled=true;$('readout').textContent='Loading vessel and wave solver…';
+    $('save').disabled=true;$('readout').textContent='Loading vessel and wave solver…';delete $('readout').dataset.time;
     for(const id of ['shaft','helm','design','center'])$(id).disabled=$('mode').value==='tow';
     labels();worker=createProfiledWorker(new URL('./onrt-worker.mjs',import.meta.url),"Wave basin");
     worker.onerror=e=>fail(e.message);
@@ -252,6 +252,7 @@ async function start() {
         rateText='  ·  '+((state.time-rateTime)*1000/(now-rateStart)).toFixed(2)+'× realtime';
         rateStart=now;rateTime=state.time;
       }
+      $('readout').dataset.time=state.time;
       $('readout').textContent=state.surge.toFixed(2)+' m/s  ·  '+state.rpm.toFixed(0)+' rpm  ·  '+state.time.toFixed(1)+' s'+rateText+'\n'+
         'E '+state.east.toFixed(2)+' m  ·  N '+state.north.toFixed(2)+' m  ·  '+bearing+'°T';
     };
