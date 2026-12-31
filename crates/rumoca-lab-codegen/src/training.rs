@@ -112,18 +112,54 @@ mod tests {
         Ok(())
     }
 
+    /// A project root with the task record, the standard pack's tasks and a `Local` pack
+    /// whose tasks are `source`, with the path of that declaration.
+    fn root_with_local_pack(source: &str) -> Result<(tempfile::TempDir, std::path::PathBuf)> {
+        let dir = tempfile::tempdir()?;
+        for file in [TASK, "modelica/packs/RumPakStd/TrainingTasks.mo"] {
+            let dest = dir.path().join(file);
+            fs::create_dir_all(dest.parent().unwrap())?;
+            fs::copy(crate::workspace().join(file), dest)?;
+        }
+        let path = dir.path().join("modelica/packs/Local/TrainingTasks.mo");
+        fs::create_dir_all(path.parent().unwrap())?;
+        fs::write(&path, source)?;
+        Ok((dir, path))
+    }
+
+    /// The task the user guide publishes is read like the task of any pack.
+    #[test]
+    fn guide_training_task_is_published_like_a_pack_task() -> Result<()> {
+        let page = fs::read_to_string(
+            crate::workspace().join("docs/user-guide/src/simulation/policy-training.md"),
+        )?;
+        let source: String = page
+            .lines()
+            .skip_while(|line| *line != "```modelica,fragment,context-training-task")
+            .skip(1)
+            .take_while(|line| !line.starts_with("```"))
+            .flat_map(|line| [line, "\n"])
+            .collect();
+        ensure!(
+            !source.is_empty(),
+            "the guide lost its training task excerpt"
+        );
+        let (dir, _) = root_with_local_pack(&source)?;
+        let rows: Vec<Value> = serde_json::from_str(&catalog(dir.path())?)?;
+        let task = rows
+            .iter()
+            .find(|row| row["id"] == "cart-balance")
+            .context("guide task")?;
+        assert_eq!(task["kind"], "native");
+        assert_eq!(task["model"], "Local.Entities.Cart.Plant");
+        assert_eq!(task["steps"], 16);
+        assert_eq!(task["dt"], 0.02);
+        assert_eq!(task.get("rewardScale"), None);
+        Ok(())
+    }
+
     #[test]
     fn discover_tasks_from_an_additional_pack_and_reject_conflicting_ids() -> Result<()> {
-        let dir = tempfile::tempdir()?;
-        let root = dir.path();
-        for source in [TASK, "modelica/packs/RumPakStd/TrainingTasks.mo"] {
-            let dest = root.join(source);
-            fs::create_dir_all(dest.parent().unwrap())?;
-            fs::copy(crate::workspace().join(source), dest)?;
-        }
-        let pack = root.join("modelica/packs/Local");
-        fs::create_dir_all(&pack)?;
-        let path = pack.join("TrainingTasks.mo");
         let source = r#"within Local;
 model TrainingTasks
   constant Rumoca.ReinforcementLearning.TrainingTask walker(
@@ -131,7 +167,8 @@ model TrainingTasks
     title="Balance", method="PPO", engine="Local", description="Remain upright.",
     steps=12, dt=1, rewardScale=2);
 end TrainingTasks;"#;
-        fs::write(&path, source)?;
+        let (dir, path) = root_with_local_pack(source)?;
+        let root = dir.path();
         let rows: Vec<Value> = serde_json::from_str(&catalog(root)?)?;
         assert!(rows.iter().any(|row| row["id"] == "walker"));
         let task = rows

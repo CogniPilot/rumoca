@@ -16,7 +16,7 @@ This short run checks that training works.
 From the repository root, install the viewer dependencies and open the
 local training library.
 
-```sh
+```bash
 npm ci --prefix packages/lab --ignore-scripts
 cargo xtask web train
 ```
@@ -47,7 +47,7 @@ Create `TrainingTasks.mo` at the root of a registered source pack under
 constant `Rumoca.ReinforcementLearning.TrainingTask` per task. Here is an
 example for an existing cart entity in a pack called `Local`.
 
-```modelica
+```modelica,fragment,context-training-task
 within Local;
 model TrainingTasks
   constant Rumoca.ReinforcementLearning.TrainingTask balance(

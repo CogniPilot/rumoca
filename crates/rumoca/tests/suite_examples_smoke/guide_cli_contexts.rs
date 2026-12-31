@@ -73,6 +73,7 @@ fn reviewed(entry: &Entry) -> bool {
                 | "simulation/cartpole.md"
                 | "simulation/hardware.md"
                 | "simulation/interactive.md"
+                | "simulation/policy-training.md"
                 | "simulation/reusable-booster-landing.md"
                 | "simulation/running.md"
                 | "simulation/scenario-tomls.md"
@@ -106,7 +107,7 @@ fn reviewed(entry: &Entry) -> bool {
 
 #[test]
 fn bash_sources_have_valid_syntax() {
-    assert_eq!(entries("syntax").len(), 97);
+    assert_eq!(entries("syntax").len(), 100);
 }
 
 #[test]
@@ -139,7 +140,7 @@ fn cli_commands_use_declared_teaching_contexts() {
             parsed += 1;
         }
     }
-    assert_eq!(parsed, 89, "review changes to the original CLI argv roster");
+    assert_eq!(parsed, 91, "review changes to the original CLI argv roster");
     teaching_projects::execute(&entries);
     teaching_projects::first_model();
     teaching_projects::aca01(&entries);
@@ -170,6 +171,9 @@ fn execution_owner(entry: &Entry) -> &'static str {
         }
         ("codegen/compute-identification.md", _) => {
             "device calibration on the reader's CPU or GPU: xtask argv, no CLI argv to parse here"
+        }
+        ("simulation/policy-training.md", _) => {
+            "Lab dependency install and local launcher: shell syntax only, no CLI argv to parse here"
         }
         ("simulation/hardware.md", _) => {
             "Lab installer syntax and CLI argv only. Calibration requires the installed Lab helper."
