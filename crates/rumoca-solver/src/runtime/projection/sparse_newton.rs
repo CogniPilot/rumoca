@@ -3,12 +3,32 @@ mod dense;
 mod tests;
 mod torn;
 
+use rumoca_eval_solve::linalg::normalize;
 use rumoca_ir_solve::StructuralPattern;
 
 use super::affine::Revision;
 use super::scaling::{scaled_coefficient, valid_variable_scale};
 use crate::sparse_lu::SparseLuSystem;
 pub(super) use torn::TornDirections;
+
+/// The entire LU of a one-row square system is its finite, nonzero
+/// coefficient. Substitution uses the same Modelica operation as ColumnLU.
+#[derive(Clone, Copy)]
+pub(super) struct ScalarPivot(f64);
+
+impl ScalarPivot {
+    pub(super) fn new(value: f64) -> Option<Self> {
+        (value.is_finite() && value != 0.0).then_some(Self(value))
+    }
+
+    pub(super) fn solve_mut(self, rhs: &mut [f64]) -> bool {
+        let [entry] = rhs else {
+            return false;
+        };
+        *entry = normalize(*entry, self.0);
+        true
+    }
+}
 
 /// Primal and directional solves must admit exactly the same layouts.
 pub(super) fn admitted_elimination(
