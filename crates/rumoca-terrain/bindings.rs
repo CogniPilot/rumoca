@@ -1,5 +1,5 @@
 // Modelica input and output names define each fixed-size sample adapter.
-// Both the build and the consumer expand this list.
+// The build script expands this list.
 terrain_models! { city;
     hangar_section: Hangar.Section(width,height,span,front) -> (count,opening,clear,head,sill,lintel,paneWidth,gauge,lift);
     hangar_structure: Hangar.Structure(depth,span,clearance) -> (rows,spacing,drop,gauge,slab,radius,power);
