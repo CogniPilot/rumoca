@@ -57,7 +57,50 @@ pub(super) fn select(
     Some((sequences, steps))
 }
 
+impl SeedSchedule {
+    fn excludes_seeds(&self, columns: &[usize]) -> bool {
+        self.seed_reads
+            .get_or_init(|| self.program.source().reusable_seed_reads())
+            .as_ref()
+            .is_some_and(|inputs| columns.iter().all(|i| inputs.binary_search(i).is_err()))
+    }
+}
+
 impl CausalSeedSchedules {
+    /// Only the issued derivative sweep consumes these scratch tangents.
+    /// A separate output refresh has its own projection and seed.
+    pub(in super::super) fn reads_only_in_block(
+        &self,
+        implicit: &solve::JacobianStructure,
+        rows: &[usize],
+        columns: &[usize],
+    ) -> bool {
+        let reads = |block: &solve::AlgebraicProjectionBlock, column: usize| {
+            implicit
+                .column_rows()
+                .get(column)
+                .map(|readers| readers.iter().any(|r| block.rows.contains(r)))
+        };
+        let mut found = false;
+        let local = self.mixed_steps.iter().all(|step| match step {
+            Step::Assignment(id) => self
+                .schedules
+                .get(id)
+                .is_some_and(|s| s.excludes_seeds(columns)),
+            Step::Projection { plan, .. } => plan.blocks.scalar_blocks().iter().all(|block| {
+                let owner = block.rows == rows;
+                if owner && found {
+                    return false;
+                }
+                found |= owner;
+                columns
+                    .iter()
+                    .all(|&column| reads(block, column) == Some(owner))
+            }),
+        });
+        local && found
+    }
+
     #[cfg(test)]
     pub(in super::super) fn has_mixed_steps(&self) -> bool {
         !self.mixed_steps.is_empty()

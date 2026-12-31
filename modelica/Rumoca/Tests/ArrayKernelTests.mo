@@ -28,13 +28,14 @@ model ArrayKernelTests "Exercise dimension-generic linear algebra through its or
 
   function checkSupport "A rounded last pivot cannot repair a missing determinant term"
     import LU = Rumoca.LinearAlgebra.ColumnLU;
+    import Rumoca.LinearAlgebra.StructuralRank.singletonPivots;
     import Rumoca.LinearAlgebra.factorDense;
     import Rumoca.LinearAlgebra.reduceAugmented;
     input Real a;
     output Boolean ok;
   protected
     Real factors[3,3], reduced[4,3];
-    Integer pivots[3];
+    Integer pivots[3], forced[4];
     Boolean accepted;
   algorithm
     (factors,pivots,accepted) := LU.factor([5,1,3;3,0,0;1,0,0]);
@@ -45,6 +46,10 @@ model ArrayKernelTests "Exercise dimension-generic linear algebra through its or
     ok := ok and not accepted;
     (factors,pivots,accepted) := LU.factor([0,1,0;0,0,a*1e-200;1,0,0]);
     ok := ok and accepted;
+    // Two rows force the first coordinate. Its removal fixes the second,
+    // leaving two coupled coordinates, neither of which is forced.
+    forced := singletonPivots({1,4,6,7,8},{1,2,3,3,4,4,4});
+    ok := ok and forced[1]==1 and forced[2]==3 and forced[3]==0 and forced[4]==0;
   end checkSupport;
 
   function checkRowReduction

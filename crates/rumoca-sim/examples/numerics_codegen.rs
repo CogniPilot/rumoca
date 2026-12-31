@@ -1014,6 +1014,13 @@ fn update_array_modules(compiler: &mut Session, root: &Path, write: bool) {
             "crates/rumoca-core/src/linear_solve/augmented.rs",
             &[("Rumoca.LinearAlgebra.reduceAugmented", "reduce_augmented")],
         ),
+        (
+            "crates/rumoca-solver/src/runtime/projection/seed_linearization/kernel/pivots.rs",
+            &[(
+                "Rumoca.LinearAlgebra.StructuralRank.singletonPivots",
+                "singleton_pivots",
+            )],
+        ),
     ] {
         update_array_module(root, path, &dense, entries, &[], write);
     }
@@ -1151,6 +1158,9 @@ fn update_text_tokens(compiler: &mut Session, root: &Path, write: bool) {
         &[
             ("Rumoca.IO.TextTokens.skipWhiteSpace", "skip_white_space"),
             ("Rumoca.IO.TextTokens.scanInteger", "scan_integer"),
+            ("Rumoca.IO.TextTokens.scanIdentifier", "scan_identifier"),
+            ("Rumoca.IO.TextTokens.scanString", "scan_string"),
+            ("Rumoca.IO.TextTokens.scanReal", "scan_real"),
         ],
         &[],
         write,

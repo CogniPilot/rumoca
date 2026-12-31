@@ -45,9 +45,13 @@ pub fn eval_expr_with_span(
         Expression::FunctionCall { name, args, .. } => {
             eval_fn_call(name, args, ctx, span)?.present(span)
         }
-        Expression::StringConversion { .. } => Err(EvalError::UnsupportedExpression {
-            kind: "predefined String conversion".to_string(),
-            span,
+        Expression::StringConversion {
+            declaration,
+            value,
+            format,
+            ..
+        } => super::builtins::predefined_string(*declaration, format, ctx, span, || {
+            eval_expr_with_span(value, ctx, span)
         }),
         Expression::If {
             branches,

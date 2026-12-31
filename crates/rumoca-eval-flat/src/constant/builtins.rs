@@ -748,6 +748,31 @@ fn eval_cat(args: &[Value], span: Span) -> Result<Value, EvalError> {
     Ok(Value::Array(result))
 }
 
+/// MLS §3.7.1. The first argument retains its own scalar type. Explicit
+/// formats and Real precision require a formatter, so leave them to their owner.
+pub(super) fn predefined_string(
+    declaration: rumoca_core::DefId,
+    format: &rumoca_core::StringConversionFormat,
+    ctx: &dyn super::EvalEnvironment,
+    span: Span,
+    operand: impl FnOnce() -> Result<Value, EvalError>,
+) -> Result<Value, EvalError> {
+    let unsupported = || EvalError::UnsupportedExpression {
+        kind: "predefined String conversion".into(),
+        span,
+    };
+    if ctx.translation().and_then(|t| t.predefined_string) != Some(declaration)
+        || format.operands().next().is_some()
+    {
+        return Err(unsupported());
+    }
+    let value = operand()?;
+    if matches!(value, Value::Real(_)) {
+        return Err(unsupported());
+    }
+    eval_string_convert(&[value], span)
+}
+
 // String: convert a scalar non-String value to String (MLS §3.7.1).
 fn eval_string_convert(args: &[Value], span: Span) -> Result<Value, EvalError> {
     check_arg_count(args, 1, span)?;

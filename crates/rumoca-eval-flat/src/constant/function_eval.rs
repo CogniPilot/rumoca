@@ -747,7 +747,10 @@ fn eval_statement(
             level,
             span,
         } => eval_assert_stmt(condition, message, level.as_deref(), state.env, eval, *span),
-        Statement::Reinit { .. } => Ok(FlowControl::Continue),
+        Statement::Reinit { span, .. } => Err(EvalError::not_constant(
+            "reinit requires a state update",
+            *span,
+        )),
     }
 }
 
@@ -1013,9 +1016,13 @@ fn eval_expr_in_function(
         }
         Expression::Binary { op, lhs, rhs, .. } => eval_binary(op, lhs, rhs, env, eval),
         Expression::Unary { op, rhs, .. } => eval_unary(op, rhs, env, eval),
-        Expression::StringConversion { .. } => Err(EvalError::UnsupportedExpression {
-            kind: "predefined String conversion".to_string(),
-            span: eval.span,
+        Expression::StringConversion {
+            declaration,
+            value,
+            format,
+            ..
+        } => super::builtins::predefined_string(*declaration, format, eval.ctx, eval.span, || {
+            eval_expr_in_function(value, env, eval)
         }),
         Expression::BuiltinCall { function, args, .. } => {
             let arg_values: Vec<Value> = args

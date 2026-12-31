@@ -13,22 +13,28 @@
 
 mod resources;
 mod scanning;
-// The expression renderer preserves the Modelica grouping and digit bounds.
+mod text_files;
+// SPEC_0021: Exception - generated text scanners preserve Modelica assignments, grouping and digit bounds.
+#[allow(clippy::assign_op_pattern, clippy::double_parens, clippy::manual_range_contains)]
 #[rustfmt::skip]
-#[allow(clippy::double_parens, clippy::manual_range_contains)]
 mod tokens;
 
-use rumoca_core::foreign_read::{FULL_PATH_NAME, MatRead, ReadArgument, ReadElement, TextScan};
+use rumoca_core::foreign_read::{
+    FULL_PATH_NAME, MatRead, READ_LINE, ReadArgument, ReadElement, TextScan,
+};
 use rumoca_core::resource_roots::ResourceRoots;
 use rumoca_mat as mat;
 
 use crate::constant::Value;
+pub(crate) use text_files::TextFiles;
 
 /// One cataloged translation-only foreign function.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TranslationRead {
     /// `fullName = ModelicaInternal_fullPathName(name)`.
     FullPathName,
+    /// `text = ModelicaInternal_readLine(fileName, lineNumber, endOfFile)`.
+    ReadLine,
     /// `ModelicaIO_readMatrixSizes(fileName, matrixName, dim)`.
     ReadMatrixSizes,
     /// `ModelicaIO_readRealMatrix(fileName, matrixName, matrix, nrow, ncol,
@@ -40,10 +46,8 @@ pub enum TranslationRead {
     StringsLength,
     /// `result = ModelicaStrings_substring(string, startIndex, endIndex)`.
     StringsSubstring,
-    /// One-based byte index after leading ASCII whitespace.
-    SkipWhiteSpace,
-    /// Next byte index and signed C integer, in external argument order.
-    ScanInteger,
+    /// A pure scanner with the same ordered scalar signature as in DAE.
+    Scan(TextScan),
     /// `external "builtin" utf8Octets(text, octets)`.
     Utf8Octets,
 }
@@ -96,13 +100,15 @@ impl TranslationRead {
                 MatRead::RealMatrix => Self::ReadRealMatrix,
             });
         }
+        if let Some(scan) = TextScan::from_symbol(entry_point) {
+            return Some(Self::Scan(scan));
+        }
         [
             Self::FullPathName,
+            Self::ReadLine,
             Self::StringsCompare,
             Self::StringsLength,
             Self::StringsSubstring,
-            Self::SkipWhiteSpace,
-            Self::ScanInteger,
         ]
         .into_iter()
         .find(|read| read.entry_point() == entry_point)
@@ -112,14 +118,14 @@ impl TranslationRead {
     pub const fn entry_point(self) -> &'static str {
         match self {
             Self::FullPathName => FULL_PATH_NAME,
+            Self::ReadLine => READ_LINE,
             Self::ReadMatrixSizes => MatRead::MatrixSizes.entry_point(),
             Self::ReadRealMatrix => MatRead::RealMatrix.entry_point(),
             Self::StringsCompare => "ModelicaStrings_compare",
             Self::StringsLength => "ModelicaStrings_length",
             Self::Utf8Octets => "utf8Octets",
             Self::StringsSubstring => "ModelicaStrings_substring",
-            Self::SkipWhiteSpace => TextScan::SkipWhiteSpace.entry_point(),
-            Self::ScanInteger => TextScan::Integer.entry_point(),
+            Self::Scan(scan) => scan.entry_point(),
         }
     }
 
@@ -128,25 +134,26 @@ impl TranslationRead {
         const STRING: ReadArgument = Input(ReadElement::String);
         match self {
             Self::FullPathName | Self::StringsLength => &[STRING],
+            Self::ReadLine => &[STRING, Input(Integer), ReadArgument::Output(Boolean, 0)],
             Self::Utf8Octets => &[STRING, ReadArgument::Output(Integer, 1)],
             Self::ReadMatrixSizes => MatRead::MatrixSizes.interface(),
             Self::ReadRealMatrix => MatRead::RealMatrix.interface(),
             Self::StringsCompare => &[STRING, STRING, Input(Boolean)],
             Self::StringsSubstring => &[STRING, Input(Integer), Input(Integer)],
-            Self::SkipWhiteSpace => TextScan::SkipWhiteSpace.interface(),
-            Self::ScanInteger => TextScan::Integer.interface(),
+            Self::Scan(scan) => scan.interface(),
         }
     }
 
     /// The element type of the `output = symbol(...)` return form, if any.
     pub const fn returns(self) -> Option<ReadElement> {
         match self {
-            Self::FullPathName | Self::StringsSubstring => Some(ReadElement::String),
+            Self::FullPathName | Self::StringsSubstring | Self::ReadLine => {
+                Some(ReadElement::String)
+            }
             Self::ReadMatrixSizes | Self::ReadRealMatrix | Self::Utf8Octets => None,
             Self::StringsCompare => Some(ReadElement::Enumeration(COMPARE_LITERALS)),
             Self::StringsLength => Some(Integer),
-            Self::SkipWhiteSpace => TextScan::SkipWhiteSpace.returns(),
-            Self::ScanInteger => TextScan::Integer.returns(),
+            Self::Scan(scan) => scan.returns(),
         }
     }
 
@@ -172,21 +179,40 @@ impl TranslationRead {
         inputs: &[Value],
         resources: &ResourceRoots,
     ) -> Result<Vec<Value>, TranslationReadError> {
+        self.evaluate_with_files(inputs, Some((resources, &TextFiles::default())))
+    }
+
+    pub(crate) fn evaluate_with_files(
+        self,
+        inputs: &[Value],
+        files: Option<(&ResourceRoots, &TextFiles)>,
+    ) -> Result<Vec<Value>, TranslationReadError> {
         let mismatch = || TranslationReadError::OperandMismatch { read: self };
         let failure = |message: String| TranslationReadError::Failure {
             read: self,
             message,
         };
+        let files = || files.ok_or_else(mismatch);
         match (self, inputs) {
-            (Self::SkipWhiteSpace | Self::ScanInteger, _) => {
-                scanning::evaluate(self, inputs).ok_or_else(mismatch)
-            }
+            (Self::Scan(scan), _) => scanning::evaluate(scan, inputs).ok_or_else(mismatch),
             (Self::FullPathName, [Value::String(name)]) => {
+                let (resources, files) = files()?;
                 let path = resources.file_name(name).map_err(failure)?;
-                Ok(vec![Value::String(resources::full_path_name(&path, name))])
+                let full = resources::full_path_name(&path, name);
+                files.remember(resources, name, &full);
+                Ok(vec![Value::String(full)])
+            }
+            (Self::ReadLine, [Value::String(name), Value::Integer(number)]) => {
+                let index = i32::try_from(*number)
+                    .ok()
+                    .and_then(|n| usize::try_from(n).ok())
+                    .and_then(|n| n.checked_sub(1))
+                    .ok_or_else(mismatch)?;
+                let (resources, files) = files()?;
+                files.read_line(resources, name, index).map_err(failure)
             }
             (Self::ReadMatrixSizes, [Value::String(file), Value::String(name)]) => {
-                let matrix = self.read(file, name, resources)?;
+                let matrix = self.read(file, name, files()?.0)?;
                 Ok(vec![Value::Array(vec![
                     Value::Integer(extent(matrix.rows())),
                     Value::Integer(extent(matrix.cols())),
@@ -202,7 +228,7 @@ impl TranslationRead {
                     Value::Bool(_),
                 ],
             ) => {
-                let matrix = self.read(file, name, resources)?;
+                let matrix = self.read(file, name, files()?.0)?;
                 let shape = format!("\"{name}({},{})\"", matrix.rows(), matrix.cols());
                 if usize::try_from(*rows).ok() != Some(matrix.rows()) {
                     return Err(failure(format!(

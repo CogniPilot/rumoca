@@ -1,6 +1,6 @@
 //! MLS §13.5 resource URIs and the C meaning of other file names.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use rustc_hash::FxHashMap;
 
@@ -23,6 +23,13 @@ impl ResourceRoots {
     /// Record the resource directory of the package named `package`.
     pub fn insert(&mut self, package: impl Into<String>, directory: impl Into<PathBuf>) {
         self.packages.insert(package.into(), directory.into());
+    }
+
+    /// The directory of the loaded package that owns a resource URI.
+    /// Neither an absolute path nor a file URI identifies a package.
+    pub fn package_directory(&self, uri: &str) -> Option<&Path> {
+        let (authority, _) = strip_scheme(uri, "modelica://")?.split_once('/')?;
+        self.packages.get(authority).map(PathBuf::as_path)
     }
 
     /// The path a foreign file-name argument names.

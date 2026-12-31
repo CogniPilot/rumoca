@@ -11,6 +11,7 @@ use cones::StateCones;
 
 struct SeedSchedule {
     program: EvaluationDirectional,
+    seed_reads: std::cell::OnceCell<Option<Vec<usize>>>,
     targets: Vec<Vec<usize>>,
     /// Each program's states, from the construction-issued certificate.
     cones: Option<StateCones>,
@@ -201,6 +202,7 @@ impl SeedSchedule {
         )?;
         Ok(Self {
             program,
+            seed_reads: std::cell::OnceCell::new(),
             targets,
             cones,
         })

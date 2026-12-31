@@ -63,13 +63,17 @@ fn modelica_uris_resolve_against_the_package_directory() {
 fn catalog_rows_are_identified_by_language_and_entry_point() {
     for read in [
         TranslationRead::FullPathName,
+        TranslationRead::ReadLine,
         TranslationRead::ReadMatrixSizes,
         TranslationRead::ReadRealMatrix,
         TranslationRead::StringsCompare,
         TranslationRead::StringsLength,
         TranslationRead::StringsSubstring,
-        TranslationRead::ScanInteger,
-        TranslationRead::SkipWhiteSpace,
+        TranslationRead::Scan(TextScan::Integer),
+        TranslationRead::Scan(TextScan::Real),
+        TranslationRead::Scan(TextScan::Identifier),
+        TranslationRead::Scan(TextScan::String),
+        TranslationRead::Scan(TextScan::SkipWhiteSpace),
     ] {
         assert_eq!(
             TranslationRead::from_external("C", read.entry_point()),
@@ -84,10 +88,12 @@ fn catalog_rows_are_identified_by_language_and_entry_point() {
             .iter()
             .filter(|argument| matches!(argument, ReadArgument::Output(..)))
             .count();
-        let expected = if read == TranslationRead::ScanInteger {
-            2
-        } else {
-            1
+        let expected = match read {
+            TranslationRead::Scan(
+                TextScan::Integer | TextScan::Real | TextScan::Identifier | TextScan::String,
+            )
+            | TranslationRead::ReadLine => 2,
+            _ => 1,
         };
         assert_eq!(outputs + usize::from(read.returns().is_some()), expected);
     }
@@ -158,6 +164,94 @@ fn a_foreign_matrix_destination_has_the_exact_declared_storage() {
     assert!(matrix.accepts_output_extents(&args, &[3, 2]));
     assert!(!matrix.accepts_output_extents(&args, &[2, 3]));
     assert!(!matrix.accepts_output_extents(&args, &[6]));
+}
+
+#[test]
+fn numbered_lines_share_one_snapshot_for_uri_and_full_name_per_translation() {
+    let dir = scratch("lines");
+    let mut roots = ResourceRoots::new();
+    roots.insert("Pkg", &dir);
+    std::fs::create_dir_all(dir.join("Resources")).unwrap();
+    let file = dir.join("Resources/my data");
+    std::fs::write(&file, "é\r\n\nlast").unwrap();
+    let uri = string("modelica://Pkg/Resources/my%20data");
+    let files = TextFiles::default();
+    let full = TranslationRead::FullPathName
+        .evaluate_with_files(std::slice::from_ref(&uri), Some((&roots, &files)))
+        .unwrap()
+        .remove(0);
+    let read = |name: &Value, n| {
+        TranslationRead::ReadLine
+            .evaluate_with_files(&[name.clone(), Value::Integer(n)], Some((&roots, &files)))
+    };
+    assert_eq!(read(&full, 2), Ok(vec![Value::Bool(false), string("")]));
+    std::fs::write(&file, "changed\n").unwrap();
+    assert_eq!(read(&uri, 1), Ok(vec![Value::Bool(false), string("é")]));
+    assert_eq!(read(&full, 3), Ok(vec![Value::Bool(false), string("last")]));
+    assert_eq!(read(&uri, 4), Ok(vec![Value::Bool(true), string("")]));
+    for n in [0, -1, i64::from(i32::MAX) + 1] {
+        assert!(read(&uri, n).is_err());
+    }
+    let fresh = |n| TranslationRead::ReadLine.evaluate(&[uri.clone(), Value::Integer(n)], &roots);
+    assert_eq!(fresh(1), Ok(vec![Value::Bool(false), string("changed")]));
+    assert_eq!(fresh(2), Ok(vec![Value::Bool(true), string("")]));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_pure_expression_cannot_access_files_even_with_a_known_path() {
+    let dir = scratch("closed");
+    let path = dir.join("m.mat");
+    write_mat(&path);
+    let file = string(path.to_str().unwrap());
+    for (row, args) in [
+        (
+            TranslationRead::ReadLine,
+            vec![file.clone(), Value::Integer(1)],
+        ),
+        (
+            TranslationRead::ReadMatrixSizes,
+            vec![file.clone(), string("Matrix_A")],
+        ),
+        (TranslationRead::FullPathName, vec![file]),
+    ] {
+        assert!(row.evaluate_with_files(&args, None).is_err());
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn line_inputs_require_a_loaded_package_resource_and_valid_text() {
+    let dir = scratch("outside");
+    let resources = dir.join("Resources");
+    std::fs::create_dir_all(&resources).unwrap();
+    let mut roots = ResourceRoots::new();
+    roots.insert("Pkg", &dir);
+    let outside = dir.join("outside");
+    std::fs::write(&outside, "not an input").unwrap();
+    std::fs::write(resources.join("nul"), b"a\0b").unwrap();
+    std::fs::write(resources.join("binary"), [0xff]).unwrap();
+    let read =
+        |name: &str| TranslationRead::ReadLine.evaluate(&[string(name), Value::Integer(1)], &roots);
+    for name in [
+        outside.to_str().unwrap(),
+        &format!("file://{}", outside.display()),
+        "modelica://Missing/Resources/file",
+        "modelica://Pkg/outside",
+        "modelica://Pkg/Resources/%2e%2e/outside",
+        "modelica://Pkg/Resources",
+        "modelica://Pkg/Resources/nul",
+        "modelica://Pkg/Resources/binary",
+        "modelica://Pkg/Resources/missing",
+    ] {
+        assert!(read(name).is_err(), "{name}");
+    }
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&outside, resources.join("link")).unwrap();
+        assert!(read("modelica://Pkg/Resources/link").is_err());
+    }
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
@@ -271,10 +365,59 @@ fn string_comparison_orders_bytes_as_strcmp_does() {
 }
 
 #[test]
+fn text_scanners_return_byte_positions_and_original_spelling() {
+    use TextScan::{Identifier, String as Quoted};
+    for (kind, source, start, next, text) in [
+        (Identifier, "é A9_z[", 3, 8, "A9_z"),
+        (Identifier, " _abc", 1, 1, ""),
+        (Identifier, " é", 3, 3, ""),
+        (Identifier, "a\0b", 1, 2, "a"),
+        (Quoted, " \"é\"", 1, 6, "é"),
+        (Quoted, r#" "a\"b","#, 1, 8, r#"a\"b"#),
+        (Quoted, " \"\"", 1, 1, ""),
+        (Quoted, "  \"abc", 2, 2, ""),
+    ] {
+        let result = TranslationRead::Scan(kind)
+            .evaluate_with_files(&[string(source), Value::Integer(start)], None);
+        assert_eq!(
+            result,
+            Ok(vec![Value::Integer(next), string(text)]),
+            "{source:?}"
+        );
+    }
+}
+
+#[test]
+fn real_scanner_preserves_c_output_order_and_rounds_to_binary64() {
+    let scan = |s, unsigned| {
+        TranslationRead::Scan(TextScan::Real)
+            .evaluate_with_files(&[string(s), Value::Integer(1), Value::Bool(unsigned)], None)
+    };
+    for (source, unsigned, next, expected) in [
+        (" -1.5E-2;", false, 9, -0.015_f64),
+        (" +4", true, 1, 0.0),
+        (" 1e+", false, 1, 0.0),
+        ("-0.", false, 4, -0.0),
+        (".25\0e3", false, 4, 0.25),
+        ("5e-324", false, 7, f64::from_bits(1)),
+        ("9007199254740993", true, 17, 9007199254740992.0),
+        ("1.7976931348623157e308", false, 23, f64::MAX),
+    ] {
+        let result = scan(source, unsigned).unwrap();
+        let [Value::Integer(index), Value::Real(value)] = result.as_slice() else {
+            panic!("{source}: unexpected output {result:?}");
+        };
+        assert_eq!(*index, next, "{source}");
+        assert_eq!(value.to_bits(), expected.to_bits(), "{source}");
+    }
+    assert!(scan("1.7976931348623159e308", false).is_err());
+}
+
+#[test]
 fn integer_scanner_consumes_a_complete_token_or_nothing() {
     let roots = ResourceRoots::new();
     let scan = |s: &str, start, unsigned| {
-        TranslationRead::ScanInteger.evaluate(
+        TranslationRead::Scan(TextScan::Integer).evaluate(
             &[string(s), Value::Integer(start), Value::Bool(unsigned)],
             &roots,
         )
@@ -308,7 +451,7 @@ fn integer_scanner_consumes_a_complete_token_or_nothing() {
         assert!(scan(text, start, false).is_err());
     }
     assert_eq!(
-        TranslationRead::SkipWhiteSpace
+        TranslationRead::Scan(TextScan::SkipWhiteSpace)
             .evaluate(&[string("\t\n\x0b\x0c\r \0"), Value::Integer(1)], &roots),
         Ok(vec![Value::Integer(7)])
     );

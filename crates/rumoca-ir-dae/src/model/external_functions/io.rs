@@ -2,7 +2,9 @@
 //! admit an operation into the catalog of executable bodies.
 
 use super::*;
-use rumoca_core::foreign_read::{FULL_PATH_NAME, MatRead, ReadArgument, ReadElement, TextScan};
+use rumoca_core::foreign_read::{
+    FULL_PATH_NAME, MatRead, READ_LINE, ReadArgument, ReadElement, TextScan,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IoInterface {
@@ -164,7 +166,7 @@ fn file(
             && direct_inputs(storage, function, &[(*path, String, 0)])
             && scalar_outputs(storage, function, &[(status, ScalarType::Enumeration)]))
         .then_some(IoInterface::FileStatus),
-        ("ModelicaInternal_readLine", Some(text), [Input(path), Input(line), Output(eof)]) => {
+        (READ_LINE, Some(text), [Input(path), Input(line), Output(eof)]) => {
             (direct_inputs(
                 storage,
                 function,

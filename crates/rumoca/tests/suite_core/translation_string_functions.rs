@@ -174,6 +174,13 @@ package Lib
     parameter Integer bits[3] = unpack("1 2 3",3);
     Real y = (100*bits[1] + 10*bits[2] + bits[3])*time;
   end Digits;
+  model SizedDigits
+    parameter Integer width = 3;
+    parameter Integer gain = 2;
+    parameter String text = "6 2 4";
+    parameter Integer bits[width] = unpack(text,width);
+    Real y = (100*bits[1] + 10*bits[2] + bits[3])*gain*time;
+  end SizedDigits;
   model Receivers
     parameter Integer result = checkReceivers("7 9");
     Real y = result*time;
@@ -348,6 +355,15 @@ fn selecting_the_first_output_preserves_the_enclosing_parameters() {
             vec![("scale".into(), 5.0), ("automatic".into(), 0.0)],
         ),
         18.0
+    );
+}
+
+#[test]
+fn a_declared_dimension_fixes_the_scanner_width_but_not_an_unrelated_parameter() {
+    assert_eq!(last("Lib.SizedDigits", "y"), 1248.);
+    assert_eq!(
+        last_with_parameters("Lib.SizedDigits", "y", vec![("gain".into(), 3.)]),
+        1872.
     );
 }
 

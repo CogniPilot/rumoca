@@ -454,14 +454,19 @@ impl ScalarExecutionView<'_> {
         // Only the reduced state operator observes a quotient of these
         // tangents. Full algebraic, initialization and parameter projections
         // must still determine every requested coordinate uniquely.
-        let derivative = self
-            .scalar
-            .continuous_structural
-            .derivative()
-            .filter(|_| state_only);
-        if CoordinateKernel::with_unique_derivative(derivative, seed, |tangent, kernel| {
-            projection.mixed(tangent, kernel)
-        })? {
+        let structural = &self.scalar.continuous_structural;
+        if CoordinateKernel::with_unique_derivative(
+            structural.derivative().filter(|_| state_only),
+            seed,
+            |rows, columns| {
+                structural.implicit().is_some_and(|implicit| {
+                    self.scalar
+                        .causal_seed_schedules
+                        .reads_only_in_block(implicit, rows, columns)
+                })
+            },
+            |tangent, kernel| projection.mixed(tangent, kernel),
+        )? {
             return Ok(());
         }
         projection.project(

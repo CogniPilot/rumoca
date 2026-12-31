@@ -29,17 +29,11 @@ pub(super) fn eval_fn_call_stmt(
         }
         return eval_assert_stmt(condition, message, level, env, eval, span);
     }
-    match func_name {
-        "print" | "terminate" | "Modelica.Utilities.Streams.print" => {
-            return Ok(FlowControl::Continue);
-        }
-        _ => {}
-    }
     let call_args = args
         .iter()
         .map(|arg| eval_held(arg, env, eval).map(FunctionCallArg::positional))
         .collect::<Result<_, _>>()?;
-    let CallResults(results) = call_resolved(comp, call_args, eval)?;
+    let CallResults(results) = call_resolved(comp, call_args, &EvalState { span, ..*eval })?;
     if outputs.len() > results.len() {
         return Err(EvalError::function_error(
             format!(

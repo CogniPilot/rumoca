@@ -494,6 +494,7 @@ pub fn flatten_ref_in_closure_with_connector_quantity_policy(
 
 fn translation_inventory(
     tree: &ast::ClassTree,
+    predefined_string: Option<rumoca_core::DefId>,
 ) -> rumoca_eval_flat::constant::TranslationInventory {
     rumoca_eval_flat::constant::TranslationInventory::new(
         resource_roots::resource_roots(tree),
@@ -504,6 +505,7 @@ fn translation_inventory(
             string: tree.type_table.string(),
             clock: tree.type_table.clock(),
         },
+        predefined_string,
         enum_literals::declared_enumerations(tree),
     )
 }
@@ -521,7 +523,6 @@ fn flatten_ref_with_connector_quantity_policy_and_warnings(
     ctx.declared_dimensions = std::sync::Arc::new(
         rumoca_eval_ast::eval::DeclaredDimensions::from_instanced(tree, overlay),
     );
-    ctx.translation = translation_inventory(tree);
     ctx.materialize_structured_families = options.materialize_structured_families;
     if !model_name.is_empty() {
         ctx.simulated_root_name = Some(crate::path_utils::leaf_segment(model_name).to_string());
@@ -529,6 +530,7 @@ fn flatten_ref_with_connector_quantity_policy_and_warnings(
     let class_index = ast::ClassDefIndex::from_tree(tree);
     ctx.declared_constants = class_index.declared_constants().clone();
     ctx.predefined_string_declaration = class_index.predefined().string();
+    ctx.translation = translation_inventory(tree, ctx.predefined_string_declaration);
     ctx.predefined_intrinsics = class_index.predefined().intrinsics();
     ctx.class_def_ids = std::sync::Arc::new(class_index.def_ids().collect());
     ctx.package_def_ids = std::sync::Arc::new(

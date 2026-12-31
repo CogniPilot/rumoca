@@ -39,6 +39,7 @@ fn output_dimensions_inherit_only_the_callers_translation_permissions() {
                 string: rumoca_core::TypeId::new(4),
                 clock: rumoca_core::TypeId::new(5),
             },
+            None,
             Default::default(),
         );
         let (ints, reals, bools, literals, dims) = Default::default();

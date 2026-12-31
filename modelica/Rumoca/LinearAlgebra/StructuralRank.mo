@@ -1,6 +1,54 @@
 // SPDX-License-Identifier: Apache-2.0
 within Rumoca.LinearAlgebra;
-package StructuralRank "A necessary condition for LU on the actual nonzero entries"
+package StructuralRank "Structural tests on the actual nonzero entries"
+
+  function singletonPivots "Rows that force coordinates of every null vector to zero"
+    input Integer ptr[:] "One-based column pointers of a checked square nonzero pattern";
+    input Integer rows[:] "Distinct row indices in each column";
+    output Integer pivot[size(ptr,1)-1] "Forcing row per column, or zero when unresolved";
+  protected
+    Integer n=size(ptr,1)-1;
+    Integer degree[size(ptr,1)-1], remaining[size(ptr,1)-1], queue[size(ptr,1)-1];
+    Integer row, column, tail=0;
+  algorithm
+    pivot := fill(0,n);
+    degree := fill(0,n);
+    remaining := fill(0,n);
+    queue := fill(0,n);
+    // When a row has a single term left, its index sum names that column.
+    for j in 1:n loop
+      for p in max(1,ptr[j]):min(ptr[j+1]-1,size(rows,1)) loop
+        row := rows[p];
+        degree[row] := degree[row]+1;
+        remaining[row] := remaining[row]+j;
+      end for;
+    end for;
+    for i in 1:n loop
+      if degree[i]==1 then
+        tail := tail+1;
+        queue[tail] := i;
+      end if;
+    end for;
+    // Degrees only decrease. Each row enters the queue at most once, and
+    // another queued row may already have eliminated its last column.
+    for k in 1:n loop
+      if k>tail then break; end if;
+      row := queue[k];
+      if degree[row]==1 then
+        column := remaining[row];
+        pivot[column] := row;
+        for p in max(1,ptr[column]):min(ptr[column+1]-1,size(rows,1)) loop
+          row := rows[p];
+          degree[row] := degree[row]-1;
+          remaining[row] := remaining[row]-column;
+          if degree[row]==1 then
+            tail := tail+1;
+            queue[tail] := row;
+          end if;
+        end for;
+      end if;
+    end for;
+  end singletonPivots;
 
   function coversColumns "Find one distinct row per column by alternating paths"
     input Integer ptr[:] "One-based pointers of a checked square pattern";

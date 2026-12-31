@@ -1,19 +1,21 @@
 //! Specialize fixed bindings after exact occurrence canonicalization.
 
 mod initial_algorithms;
+mod initial_arrays;
 
 use std::borrow::Cow;
+use std::cell::OnceCell;
 
 use rumoca_core::{
-    BuiltinFunction, Expression, ExpressionRewriter, ExpressionVisitor, FallibleExpressionRewriter,
-    Function, InstanceId, Literal, Reference, Span, Statement, StatementRewriter, Subscript,
-    Variability,
+    BuiltinFunction, CallResultId, DefId, Expression, ExpressionRewriter, ExpressionVisitor,
+    FallibleExpressionRewriter, Function, IndexBinderProvenance, InstanceId, Literal, Reference,
+    Span, Statement, StatementRewriter, Subscript, Variability,
 };
 use rumoca_eval_flat::constant::TranslationInventory;
 use rumoca_eval_flat::constant::{DeferredParameterSource, EvalEnvironment, Value, eval_expr};
 use rumoca_ir_flat as flat;
 use rumoca_ir_flat::visitor::StatementVisitor;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::Context;
 
@@ -24,7 +26,7 @@ pub(crate) fn fold_invariant_bindings(
 ) -> Result<(), crate::FlattenError> {
     let mut evaluator = BindingEvaluator::new(flat, ctx);
     for variable in flat.variables.values() {
-        evaluator.value(variable.instance_id);
+        evaluator.value(variable.instance_id, BindingUse::Definition);
     }
     let initial = flat
         .initial_equations
@@ -36,8 +38,8 @@ pub(crate) fn fold_invariant_bindings(
                 .map(|residual| (index, residual))
         })
         .collect::<Vec<_>>();
-    let algorithms = evaluator.algorithm_relations(&flat.algorithms);
-    let initialization = evaluator.algorithm_relations(&flat.initial_algorithms);
+    let algorithms = evaluator.specialize_algorithms(&flat.algorithms);
+    let initialization = evaluator.specialize_algorithms(&flat.initial_algorithms);
     let assertions = evaluator.assertion_relations(&flat.assert_equations);
     let initial_assertions = evaluator.assertion_relations(&flat.initial_assert_equations);
     let compared = assertions.iter().chain(&initial_assertions);
@@ -79,7 +81,8 @@ pub(crate) fn fold_invariant_bindings(
     for fixed in initial_assertions {
         flat.initial_assert_equations[fixed.index].condition = fixed.condition;
     }
-    let inventory = FunctionInventory::new(flat, ctx);
+    let pure = ctx.translation.without_files();
+    let inventory = FunctionInventory::new(flat, &pure);
     let decided = initial_algorithms::decide_string_initial_algorithms(flat, &inventory)?;
     // A fully decidable initial algorithm needs the original String reads
     // as evidence. Its complete result supersedes any partial rewrite.
@@ -141,7 +144,7 @@ impl ExpressionRewriter for FixedStringOperations<'_, '_> {
             && matches!(function.outputs.as_slice(), [output, ..] if output.dimensions().is_empty())
             && evaluator.reads_string_value(expr)
             && let Ok(closed) = evaluator.rewrite_expression(expr)
-            && let Ok(value) = eval_expr(&closed, &evaluator.functions)
+            && let Some(value) = evaluator.functions.pure_value(&closed)
             && let Some(result) = expr.span().and_then(|span| evaluator.functions.binding(&value, span, true))
         {
             self.changed = true;
@@ -184,6 +187,12 @@ impl ExpressionRewriter for CachedStrings<'_, '_> {
     }
 }
 
+#[derive(Clone, Copy)]
+enum BindingUse {
+    Definition,
+    Operand,
+}
+
 struct BindingEvaluator<'a> {
     flat: &'a flat::Model,
     variables: FxHashMap<InstanceId, Option<&'a flat::Variable>>,
@@ -195,7 +204,9 @@ struct BindingEvaluator<'a> {
     specialized: FxHashMap<InstanceId, Expression>,
     /// Non-String parameters evaluated here only because their binding reads
     /// a String's value.
-    string_bound: rustc_hash::FxHashSet<InstanceId>,
+    string_bound: FxHashSet<InstanceId>,
+    dimension_inputs: OnceCell<FxHashSet<InstanceId>>,
+    comprehension_binders: Vec<DefId>,
 }
 
 impl<'a> BindingEvaluator<'a> {
@@ -210,24 +221,41 @@ impl<'a> BindingEvaluator<'a> {
         Self {
             flat,
             variables,
-            functions: FunctionInventory::new(flat, ctx),
+            functions: FunctionInventory::new(flat, &ctx.translation),
             values: FxHashMap::default(),
             specialized: FxHashMap::default(),
-            string_bound: rustc_hash::FxHashSet::default(),
+            string_bound: FxHashSet::default(),
+            dimension_inputs: OnceCell::new(),
+            comprehension_binders: Vec::new(),
         }
     }
 
-    fn value(&mut self, id: InstanceId) -> Option<Value> {
+    // An already selected dimension fixes its inputs (DAE-C22). Use them
+    // on demand without rewriting their bindings or changing Evaluate.
+    fn dimension_input(&self, variable: &flat::Variable) -> bool {
+        matches!(variable.variability, Variability::Parameter(_))
+            && !variable.evaluate_refused
+            && variable.dims.is_empty()
+            && self
+                .dimension_inputs
+                .get_or_init(|| {
+                    self.flat
+                        .parameter_branch_selections
+                        .iter()
+                        .filter(|selection| {
+                            selection.kind == flat::StructuralParameterUse::ArrayDimension
+                        })
+                        .flat_map(|selection| selection.declared_references(self.flat))
+                        .map(|name| self.flat.variables[&name].instance_id)
+                        .collect()
+                })
+                .contains(&variable.instance_id)
+    }
+
+    fn value(&mut self, id: InstanceId, usage: BindingUse) -> Option<Value> {
         if let Some(value) = self.values.get(&id) {
             return value.clone();
         }
-        self.values.insert(id, None);
-        let value = self.evaluate_binding(id);
-        self.values.insert(id, value.clone());
-        value
-    }
-
-    fn evaluate_binding(&mut self, id: InstanceId) -> Option<Value> {
         let variable = self.variables.get(&id).copied().flatten()?;
         // The runtime owns no String storage (SPEC_0022 ALG-015), so a
         // String parameter is its declared value, and a parameter whose
@@ -238,17 +266,32 @@ impl<'a> BindingEvaluator<'a> {
                 .binding
                 .as_ref()
                 .is_some_and(|binding| self.reads_string_value(binding));
-        let string_bound = reads_string_value && !variable.evaluate;
         let invariant = match variable.variability {
             Variability::Constant(_) => true,
             Variability::Parameter(_) => {
-                variable.evaluate || self.is_string(variable) || string_bound
+                variable.evaluate || self.is_string(variable) || reads_string_value
             }
             _ => false,
         };
-        if !invariant || variable.fixed_uniform() == Some(false) {
+        if variable.fixed_uniform() == Some(false)
+            || !(invariant
+                || matches!(usage, BindingUse::Operand) && self.dimension_input(variable))
+        {
             return None;
         }
+        self.values.insert(id, None);
+        let value = self.evaluate_binding(variable, invariant, reads_string_value);
+        self.values.insert(id, value.clone());
+        value
+    }
+
+    fn evaluate_binding(
+        &mut self,
+        variable: &flat::Variable,
+        specialize: bool,
+        reads_string_value: bool,
+    ) -> Option<Value> {
+        let id = variable.instance_id;
         let binding = variable.binding.as_ref()?;
         // An array binding stays symbolic unless it reads a String: Solve
         // owns no String storage, so only translation can evaluate it.
@@ -262,11 +305,14 @@ impl<'a> BindingEvaluator<'a> {
             return None;
         };
         let value = eval_expr(&closed, &self.functions).ok()?;
+        if !specialize {
+            return Some(value);
+        }
         let replacement =
             self.functions
                 .binding(&value, binding.span()?, variable.dims.is_empty())?;
         self.specialized.insert(id, replacement);
-        if string_bound {
+        if reads_string_value && !variable.evaluate {
             self.string_bound.insert(id);
         }
         Some(value)
@@ -282,19 +328,20 @@ impl<'a> BindingEvaluator<'a> {
         operations.changed.then_some(replacement)
     }
 
-    fn algorithm_relations(&self, algorithms: &[flat::Algorithm]) -> Vec<(usize, Vec<Statement>)> {
-        if algorithms.is_empty() || !self.has_string_value() {
-            return Vec::new();
-        }
+    fn specialize_algorithms(
+        &mut self,
+        algorithms: &[flat::Algorithm],
+    ) -> Vec<(usize, Vec<Statement>)> {
         algorithms
             .iter()
             .enumerate()
             .filter_map(|(index, algorithm)| {
                 let mut reads = self.string_reads(true);
-                for statement in &algorithm.statements {
+                let needs_rewrite = algorithm.statements.iter().any(|statement| {
                     reads.visit_statement(statement);
-                }
-                if !reads.found {
+                    reads.found
+                });
+                if !needs_rewrite {
                     return None;
                 }
                 let mut operations = FixedStringOperations {
@@ -302,8 +349,10 @@ impl<'a> BindingEvaluator<'a> {
                     changed: false,
                     compared: Vec::new(),
                 };
-                let statements = operations.rewrite_statements(&algorithm.statements);
-                operations.changed.then_some((index, statements))
+                let mut statements = operations.rewrite_statements(&algorithm.statements);
+                let relations = operations.changed;
+                let initial = self.specialize_initial_array(&mut statements).is_some();
+                (relations || initial).then_some((index, statements))
             })
             .collect()
     }
@@ -441,13 +490,13 @@ impl<'a> BindingEvaluator<'a> {
 
     /// The value of a proven reference, selected by its literal subscripts.
     fn reference_value(&mut self, id: InstanceId, subscripts: &[Subscript]) -> Option<Value> {
-        let mut value = self.value(id)?;
+        let mut value = self.value(id, BindingUse::Operand)?;
         for subscript in subscripts {
             let index = match subscript {
                 Subscript::Index { value, .. } => *value,
                 Subscript::Expr { expr, .. } => {
                     let expr = self.rewrite_expression(expr).ok()?;
-                    eval_expr(&expr, &self.functions).ok()?.as_integer()?
+                    self.functions.pure_value(&expr)?.as_integer()?
                 }
                 Subscript::Colon { .. } => return None,
             };
@@ -520,16 +569,44 @@ impl ExpressionVisitor for StringReads<'_, '_> {
 }
 
 impl FallibleExpressionRewriter for BindingEvaluator<'_> {
-    /// The read of a shared call keeps pointing at its entry: function
-    /// bodies never hold one, and a model pass rewrites each entry once with
-    /// the model (`flat.call_results`), never once per field (MLS §7.2.3).
+    // Substitute model occurrences only. The interpreter owns iterator scope,
+    // range order, and values under these declaration identities.
+    fn rewrite_expression(&mut self, expr: &Expression) -> Result<Expression, Self::Error> {
+        let Expression::ArrayComprehension { indices, .. } = expr else {
+            return self.walk_expression(expr);
+        };
+        let outer = self.comprehension_binders.len();
+        self.comprehension_binders
+            .extend(indices.iter().filter_map(|index| match index.binder {
+                IndexBinderProvenance::Source(id) => Some(id),
+                IndexBinderProvenance::Generated => None,
+            }));
+        let result = self.walk_expression(expr);
+        self.comprehension_binders.truncate(outer);
+        result
+    }
+
+    /// Close the arguments once per shared call (MLS §7.2.3). Keep the
+    /// original entry for dependency walks and any fields that stay symbolic.
     fn rewrite_call_result(
         &mut self,
-        id: rumoca_core::CallResultId,
-        span: rumoca_core::Span,
-    ) -> Result<rumoca_core::Expression, Self::Error> {
-        Ok(rumoca_core::Expression::CallResult { id, span })
+        id: CallResultId,
+        span: Span,
+    ) -> Result<Expression, Self::Error> {
+        if let Some(closed) = self.functions.closed_calls.get(&id) {
+            closed.as_ref().ok_or(())?;
+        } else {
+            let call = &self.flat.call_results.get(id).ok_or(())?.call;
+            self.functions.closed_calls.to_mut().insert(id, None);
+            let closed = self.rewrite_expression(call)?;
+            self.functions
+                .closed_calls
+                .to_mut()
+                .insert(id, Some(closed));
+        }
+        Ok(Expression::CallResult { id, span })
     }
+
     type Error = ();
 
     fn rewrite_var_ref_expression(
@@ -541,9 +618,13 @@ impl FallibleExpressionRewriter for BindingEvaluator<'_> {
         // A declared enumeration literal is a constant of its type (MLS
         // §4.9.5), not a model variable: the interpreter reads it by name.
         let variable = name.instance_id().and_then(|id| self.variables.get(&id));
+        let iterator = name.instance_id().is_none()
+            && name
+                .target_def_id()
+                .is_some_and(|id| self.comprehension_binders.contains(&id));
         if variable.is_none()
             && subscripts.is_empty()
-            && self.functions.reference_enum(name).is_some()
+            && (iterator || self.functions.reference_enum(name).is_some())
         {
             return self.walk_var_ref_expression(name, subscripts, span);
         }
@@ -558,14 +639,27 @@ impl FallibleExpressionRewriter for BindingEvaluator<'_> {
 struct FunctionInventory<'a> {
     flat: &'a flat::Model,
     translation: &'a TranslationInventory,
+    // None marks an in-progress or unprovable call, as for binding values.
+    closed_calls: Cow<'a, FxHashMap<CallResultId, Option<Expression>>>,
 }
 
 impl<'a> FunctionInventory<'a> {
-    fn new(flat: &'a flat::Model, ctx: &'a Context) -> Self {
+    fn new(flat: &'a flat::Model, translation: &'a TranslationInventory) -> Self {
         Self {
             flat,
-            translation: &ctx.translation,
+            translation,
+            closed_calls: Cow::Owned(FxHashMap::default()),
         }
+    }
+
+    fn pure_value(&self, expression: &Expression) -> Option<Value> {
+        let translation = self.translation.without_files();
+        let inventory = FunctionInventory {
+            flat: self.flat,
+            translation: &translation,
+            closed_calls: Cow::Borrowed(&self.closed_calls),
+        };
+        eval_expr(expression, &inventory).ok()
     }
 
     fn binding(&self, value: &Value, span: Span, scalar: bool) -> Option<Expression> {
@@ -577,8 +671,11 @@ impl<'a> FunctionInventory<'a> {
 }
 
 impl EvalEnvironment for FunctionInventory<'_> {
-    fn call_result(&self, id: rumoca_core::CallResultId) -> Option<&Expression> {
-        rumoca_core::CallResultTable::call_result(self.flat, id)
+    fn call_result(&self, id: CallResultId) -> Option<&Expression> {
+        match self.closed_calls.get(&id) {
+            Some(closed) => closed.as_ref(),
+            None => rumoca_core::CallResultTable::call_result(self.flat, id),
+        }
     }
 
     fn get_value(&self, _name: &str) -> Option<Cow<'_, Value>> {

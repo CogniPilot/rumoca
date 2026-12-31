@@ -11,7 +11,8 @@
 use std::path::PathBuf;
 
 use rumoca::Compiler;
-use rumoca_sim::{SimOptions, simulate_dae};
+use rumoca_core::{Expression, Statement};
+use rumoca_sim::{SimExecutionPolicy, SimOptions, simulate_dae, simulate_dae_with_diagnostics};
 
 const PACKAGE: &str = r#"
 package Lib
@@ -42,6 +43,85 @@ package Lib
   external "C" ModelicaIO_readRealMatrix(fileName, matrixName, matrix,
     size(matrix, 1), size(matrix, 2), verboseRead);
   end readRealMatrix;
+  impure function fetch
+    input String path;
+    input Integer index;
+    output String text;
+    output Boolean eof;
+    external "C" text = ModelicaInternal_readLine(path,index,eof);
+  end fetch;
+  pure function scan
+    input String text;
+    input Integer first;
+    input Boolean unsigned = false;
+    output Integer next;
+    output Integer value;
+    external "C" ModelicaStrings_scanInteger(text,first,unsigned,next,value);
+  end scan;
+  function parse
+    input String lines[:];
+    input Integer count;
+    output Integer words[count,2];
+  protected
+    Integer next;
+  algorithm
+    for i in 1:count loop
+      (next,words[i,1]) := scan(lines[i],1);
+      assert(next>1,"missing first word");
+      (next,words[i,2]) := scan(lines[i],next);
+    end for;
+  end parse;
+  function decode
+    input String path;
+    input Integer count;
+    output Integer words[count,2];
+  protected
+    String line;
+    Boolean eof;
+    String lines[count];
+  algorithm
+    for i in 1:count loop
+      lines[i] := fetch(path,i);
+    end for;
+    words := parse(lines,count);
+    (line,eof) := fetch(path,count+1);
+    assert(eof and line=="","unexpected extra row");
+    (line,eof) := fetch(path,1);
+    assert(not eof and line=="6 2","first row changed");
+  end decode;
+  model ReadWords
+    parameter String file = loadResource("modelica://Lib/Resources/words%20here.txt");
+    parameter Integer rows = 2;
+    final parameter Integer words[rows,2] = decode(file,rows);
+    Real y = 1000*words[1,1]+100*words[1,2]+10*words[2,1]+words[2,2];
+  end ReadWords;
+  model Store
+    parameter String file=loadResource("modelica://Lib/Resources/a.txt");
+    parameter Integer rows=2;
+    parameter String lines[rows] = {fetch(file,i) for i in 1:rows};
+    Integer data[rows,2](each start=0,each fixed=true);
+    Integer selected[2](each start=0,each fixed=true);
+  algorithm
+    if initial() then
+      data := parse(lines,rows);
+    end if;
+    if time>=0.5 then
+      data[2,1:2] := {7,8};
+    end if;
+    selected := data[2,1:2];
+  end Store;
+  model FixedRows
+    parameter String lines[2]={"6 2","1 4"};
+    Integer data[2,2](each start=0,each fixed=true);
+  algorithm
+    if initial() then
+      data := parse(lines,2);
+    end if;
+  end FixedRows;
+  model Stores
+    Store a(file=loadResource("modelica://Lib/Resources/a.txt"));
+    Store b(file=loadResource("modelica://Lib/Resources/b.txt"));
+  end Stores;
   model ReadMatrix
     parameter String file = loadResource("modelica://Lib/Resources/m.mat");
     final parameter Integer dim[2] = readMatrixSize(file, "Matrix_A");
@@ -101,6 +181,166 @@ fn library(name: &str) -> PathBuf {
     std::fs::create_dir_all(&data).expect("nested package directory");
     std::fs::write(data.join("m.mat"), bytes).expect("MAT file");
     root.join("Lib").join("package.mo")
+}
+
+#[test]
+fn a_parameter_reader_can_select_text_or_both_outputs_of_a_numbered_line() {
+    let package = library("words");
+    let path = package.parent().unwrap().join("Resources/words here.txt");
+    std::fs::write(&path, "6 2\r\n1\t4").unwrap();
+    let compiled = Compiler::new()
+        .model("Lib.ReadWords")
+        .compile_file(&package.to_string_lossy())
+        .unwrap_or_else(|error| panic!("ReadWords compiles: {error:?}"));
+    std::fs::remove_file(path).unwrap();
+    let result = simulate_dae(&compiled.dae, &SimOptions::default()).expect("ReadWords simulates");
+    let y = result.names.iter().position(|n| n == "y").unwrap();
+    assert_eq!(result.data[y].last(), Some(&6214.));
+}
+
+#[test]
+fn parameter_reader_scans_named_fields_into_record_members() {
+    let path =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/ParameterFields/package.mo");
+    let compiled = Compiler::new()
+        .model("ParameterFields.Data")
+        .compile_file(&path.to_string_lossy())
+        .expect("evaluate both named parameters");
+    let options = SimOptions {
+        t_end: 1.,
+        dt: Some(0.125),
+        ..SimOptions::default()
+    };
+    let result = simulate_dae(&compiled.dae, &options).unwrap();
+    let y = result.names.iter().position(|n| n == "y").unwrap();
+    assert!((result.data[y][0] + 0.015).abs() < 1e-12);
+    assert!((result.data[y].last().unwrap() - 2.285).abs() < 1e-12);
+}
+
+#[test]
+fn a_text_array_can_be_the_only_fixed_input_of_an_initializer() {
+    let compiled = Compiler::new()
+        .model("Lib.FixedRows")
+        .compile_str(PACKAGE, "Lib.mo")
+        .unwrap();
+    let result = simulate_dae(&compiled.dae, &SimOptions::default()).unwrap();
+    for (name, expected) in [
+        ("data[1,1]", 6.),
+        ("data[1,2]", 2.),
+        ("data[2,1]", 1.),
+        ("data[2,2]", 4.),
+    ] {
+        let column = result.names.iter().position(|n| n == name).unwrap();
+        assert_eq!(result.data[column].first(), Some(&expected), "{name}");
+    }
+}
+
+#[test]
+fn fixed_text_initializes_each_array_once_and_preserves_later_discrete_writes() {
+    let package = library("stores");
+    let resources = package.parent().unwrap().join("Resources");
+    std::fs::write(resources.join("a.txt"), "6 2\n1 4").unwrap();
+    std::fs::write(resources.join("b.txt"), "6 2\n5 3\n").unwrap();
+    let compiled = Compiler::new()
+        .model("Lib.Stores")
+        .compile_file(&package.to_string_lossy())
+        .unwrap_or_else(|error| panic!("Stores compiles: {error:?}"));
+    for execution_policy in [
+        SimExecutionPolicy::Interpreter,
+        SimExecutionPolicy::NativeRequired,
+    ] {
+        let result = simulate_dae_with_diagnostics(
+            &compiled.dae,
+            &SimOptions {
+                execution_policy,
+                t_end: 1.,
+                dt: Some(0.125),
+                ..SimOptions::default()
+            },
+        )
+        .unwrap();
+        assert_store(&result, "a", 1., 4.);
+        assert_store(&result, "b", 5., 3.);
+    }
+}
+
+fn assert_store(result: &rumoca_sim::SimResult, instance: &str, first: f64, second: f64) {
+    assert!(result.times.first().is_some_and(|t| *t < 0.5));
+    assert!(result.times.last().is_some_and(|t| *t > 0.5));
+    for (field, before, after) in [
+        ("data[1,1]", 6., 6.),
+        ("data[1,2]", 2., 2.),
+        ("data[2,1]", first, 7.),
+        ("data[2,2]", second, 8.),
+        ("selected[1]", first, 7.),
+        ("selected[2]", second, 8.),
+    ] {
+        let name = format!("{instance}.{field}");
+        let channel = result.names.iter().position(|n| n == &name).unwrap();
+        assert_eq!(result.times.len(), result.data[channel].len());
+        for (t, value) in result.times.iter().zip(&result.data[channel]) {
+            assert_eq!(
+                *value,
+                if *t < 0.5 { before } else { after },
+                "{name} at {t}"
+            );
+        }
+    }
+}
+
+#[test]
+fn guarded_decoder_requires_successful_reads_and_keeps_unsupported_calls_intact() {
+    let package = library("guard");
+    let resources = package.parent().unwrap().join("Resources");
+    let valid = "6 2\n1 4";
+
+    for (source, input) in [
+        (PACKAGE.to_owned(), "6 2\n"),
+        (PACKAGE.to_owned(), "6 2\nbad"),
+        // A nested line read in the algorithm is still impure, even when
+        // parameter evaluation has already seen that same file.
+        (
+            PACKAGE.replace("parse(lines,rows)", "decode(file,rows)"),
+            valid,
+        ),
+        (PACKAGE.replace("if initial()", "if time>=0.0"), valid),
+        (
+            PACKAGE.replace("readLine(path,index,eof)", "readLine(path,index+1,eof)"),
+            valid,
+        ),
+        (
+            PACKAGE.replace("impure function fetch", "pure function fetch"),
+            valid,
+        ),
+        (
+            PACKAGE
+                .replace("Integer rows=2;", "Integer rows=2; parameter Integer n=2;")
+                .replace("parse(lines,rows)", "parse(lines,n)"),
+            valid,
+        ),
+    ] {
+        std::fs::write(resources.join("a.txt"), input).unwrap();
+        let mut session = rumoca_compile::Session::default();
+        session
+            .add_document(&package.to_string_lossy(), &source)
+            .unwrap();
+        let flat = session
+            .compile_model_flat_strict_reachable_uncached_with_recovery("Lib.Store")
+            .unwrap();
+        let Statement::If { cond_blocks, .. } = &flat.algorithms[0].statements[0] else {
+            panic!("the guard must remain");
+        };
+        assert!(
+            matches!(
+                &cond_blocks[0].stmts[0],
+                Statement::Assignment {
+                    value: Expression::FunctionCall { .. },
+                    ..
+                }
+            ),
+            "unsupported decoder must stay symbolic for {input:?}"
+        );
+    }
 }
 
 #[test]
