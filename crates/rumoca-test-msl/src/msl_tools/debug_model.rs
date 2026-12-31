@@ -184,9 +184,7 @@ fn run_worker_process(
     } else {
         Command::new(worker_exe)
     };
-    command
-        .env("MIMALLOC_ARENA_EAGER_COMMIT", "0")
-        .env("MIMALLOC_PURGE_DELAY", "0");
+    command.env("MIMALLOC_ARENA_EAGER_COMMIT", "0");
     command.arg("--request-json").arg(request_json);
     command.arg("--jobs").arg("1");
     let mut child = command.spawn().context("failed to spawn rumoca-worker")?;
