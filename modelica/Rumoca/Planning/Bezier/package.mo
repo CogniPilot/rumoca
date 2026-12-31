@@ -397,6 +397,7 @@ package Bezier
     Real startDerivative[3, 4];
     Real endDerivative[3, 4];
     Real positionControlPoint[3, 8];
+    Real heading[size(yawWaypoints, 1)](each unit = "rad");
     Real yawControlPoint[1, 4];
   algorithm
     n := size(waypoints, 1);
@@ -436,9 +437,10 @@ package Bezier
       waypoints[segment + 1, 3], velocities[segment + 1, 3], 0.0, 0.0];
     positionControlPoint := Planning.Bezier.septicControlPoints(
       startDerivative, endDerivative, durations[segment]);
+    heading := Planning.Bezier.continuousHeadings(yawWaypoints);
     yawControlPoint := Planning.Bezier.cubicControlPoints(
-      [yawWaypoints[segment], 0.0],
-      [yawWaypoints[segment + 1], 0.0],
+      [heading[segment], 0.0],
+      [heading[segment + 1], 0.0],
       durations[segment]);
     trajectory := Planning.Bezier.evaluateMultirotor(
       positionControlPoint, yawControlPoint, durations[segment], localTime);
@@ -450,6 +452,8 @@ package Bezier
       points, and returns position through snap and yaw through angular
       acceleration. Time is clamped to the trajectory span, so the vehicle holds
       the first waypoint before the start and the last waypoint after the end.</p>
+      <p>The heading turns the short way between waypoints, so
+      <code>yaw</code> may leave the range the waypoints were given in.</p>
       <p>Connect <code>position</code>, <code>velocity</code>, and
       <code>acceleration</code> to a multirotor controller's world references and
       build a heading quaternion from <code>yaw</code>.</p>

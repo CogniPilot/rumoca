@@ -8,6 +8,7 @@ cubicControlPoints
 evaluateMultirotor
 flatReference
 waypointDurations
+continuousHeadings
 waypointTrajectory
 prepareWaypointPlan
 activeWaypointSegment

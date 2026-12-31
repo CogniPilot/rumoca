@@ -23,6 +23,7 @@ protected
   Real startDerivative[3, 4];
   Real endDerivative[3, 4];
   Real positionControlPoint[3, 8];
+  Real heading[size(yaw, 1)](each unit = "rad");
   Real yawControlPoint[1, 4];
   Planning.Bezier.MultirotorTrajectory trajectory;
 algorithm
@@ -56,9 +57,10 @@ algorithm
     localWaypoint[segment + 1, 3], velocityEnu[segment + 1, 3], 0.0, 0.0];
   positionControlPoint := Planning.Bezier.septicControlPoints(
     startDerivative, endDerivative, segmentDuration[segment]);
+  heading := Planning.Bezier.continuousHeadings(yaw);
   yawControlPoint := Planning.Bezier.cubicControlPoints(
-    [yaw[segment], 0.0],
-    [yaw[segment + 1], 0.0],
+    [heading[segment], 0.0],
+    [heading[segment + 1], 0.0],
     segmentDuration[segment]);
   trajectory := Planning.Bezier.evaluateMultirotor(
     positionControlPoint,
