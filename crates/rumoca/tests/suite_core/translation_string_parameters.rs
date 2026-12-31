@@ -100,6 +100,29 @@ package Lib
     der(n) = 1;
     assert(n < 0.5 or table <> "NoName", "no table name given");
   end UnnamedLater;
+  record Source
+    String name;
+    Real factor;
+  end Source;
+  function source
+    input String text;
+    input Real scale;
+    output Source made;
+  algorithm
+    made.name := text;
+    made.factor := 2*scale;
+  end source;
+  model FromRecord
+    parameter Source made = source("speed", 3);
+    parameter Boolean onFile = true;
+    Real n(start = 0, fixed = true);
+  equation
+    der(n) = made.factor;
+    assert(not onFile or made.name <> "NoName", "no table name given");
+  end FromRecord;
+  model UnnamedFromRecord
+    extends FromRecord(made = source("NoName", 3));
+  end UnnamedFromRecord;
 end Lib;
 "#;
 
@@ -198,6 +221,14 @@ fn an_assertion_compares_a_string_parameter_at_translation() {
     assert_eq!(last("Lib.InBranch", "n"), 1.0, "the branch is not taken");
 }
 
+/// A text can also come from a function that returns a record. Its fields
+/// share one call (MLS §7.2.3): the name is compared at translation, and the
+/// number beside it still drives the simulation.
+#[test]
+fn an_assertion_compares_a_text_from_a_record_function() {
+    assert_eq!(last("Lib.FromRecord", "n"), 6.0, "the table has a name");
+}
+
 /// The comparison is decided with the text the model declares, so the text
 /// is fixed with it, and so is the parameter it comes from. The guard beside
 /// it is not.
@@ -229,6 +260,7 @@ fn a_violated_string_assertion_still_reports_its_message() {
         ("Lib.Unnamed", "no table"),
         ("Lib.UnnamedLater", "no table name given"),
         ("Lib.UnnamedInBranch", "no table name given"),
+        ("Lib.UnnamedFromRecord", "no table name given"),
     ] {
         let report = match Compiler::new().model(model).compile_str(PACKAGE, "Lib.mo") {
             Err(error) => format!("{error:?}"),

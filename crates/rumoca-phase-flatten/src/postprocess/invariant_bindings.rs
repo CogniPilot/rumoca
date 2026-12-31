@@ -337,13 +337,14 @@ impl<'a> BindingEvaluator<'a> {
 
     /// The model variables `expression` reads.
     fn variable_reads(&self, expression: &Expression) -> Vec<InstanceId> {
-        let mut reads = VariableReads {
-            evaluator: self,
-            found: Vec::new(),
-            calls: rumoca_core::CallResultWalk::new(self.flat),
-        };
-        reads.visit_expression(expression);
-        reads.found
+        let mut found = Vec::new();
+        expression.contains_subexpression(self.flat, |part| {
+            if let Expression::VarRef { name, .. } = part {
+                found.extend(self.exact_variable(name));
+            }
+            false
+        });
+        found
     }
 
     /// `variables` with every variable their bindings read.
@@ -515,28 +516,6 @@ impl ExpressionVisitor for StringReads<'_, '_> {
             } if self.values_only => {}
             _ => self.walk_expression(expr),
         }
-    }
-}
-
-/// Collects the model variables an expression reads.
-struct VariableReads<'e, 'a> {
-    evaluator: &'e BindingEvaluator<'a>,
-    found: Vec<InstanceId>,
-    calls: rumoca_core::CallResultWalk<'a>,
-}
-
-impl ExpressionVisitor for VariableReads<'_, '_> {
-    fn visit_call_result(&mut self, id: rumoca_core::CallResultId) {
-        if let Some(call) = self.calls.first_visit(id) {
-            self.visit_expression(call);
-        }
-    }
-
-    fn visit_expression(&mut self, expr: &Expression) {
-        if let Expression::VarRef { name, .. } = expr {
-            self.found.extend(self.evaluator.exact_variable(name));
-        }
-        self.walk_expression(expr);
     }
 }
 
