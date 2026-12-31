@@ -1313,7 +1313,9 @@ impl<'dae> ExpressionView<'dae> {
         }
     }
 
-    #[inline]
+    // Most visitors match only a few variants. Inline the dispatch so they can
+    // read those operands directly, keeping the larger projections out of line.
+    #[inline(always)]
     pub fn operation(self) -> ExpressionOperation<'dae> {
         match self.node() {
             ExprNode::Literal(value) => ExpressionOperation::Literal(value),
