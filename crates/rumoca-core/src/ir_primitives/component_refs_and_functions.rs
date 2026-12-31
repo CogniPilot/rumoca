@@ -1,5 +1,5 @@
 use super::*;
-use crate::{EffectiveType, strip_array_index};
+use crate::{EffectiveType, rendered_path, strip_array_index};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 pub enum IndexBinderProvenance {
@@ -643,18 +643,18 @@ pub fn component_ref_to_base_reference(comp: &ComponentReference) -> Reference {
 
 /// Return a component-path base name with all bracketed subscripts removed.
 pub fn component_path_base_name(name: &str) -> Option<String> {
-    if name.is_empty() || name.starts_with('.') || name.ends_with('.') || name.contains("..") {
-        return None;
-    }
-    let mut parts = Vec::new();
-    for segment in split_path_with_indices(name) {
+    let mut path = String::with_capacity(name.len());
+    for segment in rendered_path::segments(name) {
         let base = strip_array_index(segment);
-        if base.is_empty() || base.contains('[') || base.contains(']') {
+        if base.is_empty() || rendered_path::boundaries(base).next().is_some() {
             return None;
         }
-        parts.push(base.to_string());
+        if !path.is_empty() {
+            path.push('.');
+        }
+        path.push_str(base);
     }
-    (!parts.is_empty()).then(|| parts.join("."))
+    Some(path)
 }
 
 /// Return the dotted base path and 1-based index of an element name whose

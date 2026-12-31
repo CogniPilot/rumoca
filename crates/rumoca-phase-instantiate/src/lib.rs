@@ -130,8 +130,7 @@ use type_lookup::{
 };
 use type_overrides::{
     DynamicExpressionTargetBatch, SelectedComponentTypes, TypeOverrideMap, apply_type_override,
-    resolve_dynamic_equation_targets, resolve_dynamic_expression_targets,
-    resolve_dynamic_statement_targets, resolve_post_materialization_component_targets,
+    resolve_dynamic_expression_targets, resolve_post_materialization_component_targets,
 };
 
 pub use component_provenance::{component_provenance, visit_component_classes};
@@ -1163,17 +1162,14 @@ fn resolve_dynamic_section_targets(
     selected_component_types: &SelectedComponentTypes<'_>,
     sections: &mut ClassSections,
 ) -> InstantiateResult<()> {
+    let mut batch =
+        DynamicExpressionTargetBatch::new(tree, type_overrides, selected_component_types);
     for equation in sections
         .equations
         .iter_mut()
         .chain(&mut sections.initial_equations)
     {
-        equation.equation = resolve_dynamic_equation_targets(
-            tree,
-            type_overrides,
-            selected_component_types,
-            std::mem::take(&mut equation.equation),
-        )?;
+        equation.equation = batch.transform_equation(std::mem::take(&mut equation.equation));
     }
     for statement in sections
         .algorithms
@@ -1181,14 +1177,9 @@ fn resolve_dynamic_section_targets(
         .chain(&mut sections.initial_algorithms)
         .flatten()
     {
-        statement.statement = resolve_dynamic_statement_targets(
-            tree,
-            type_overrides,
-            selected_component_types,
-            std::mem::take(&mut statement.statement),
-        )?;
+        statement.statement = batch.transform_statement(std::mem::take(&mut statement.statement));
     }
-    Ok(())
+    batch.finish(())
 }
 
 struct InstanceDataBuild<'a> {

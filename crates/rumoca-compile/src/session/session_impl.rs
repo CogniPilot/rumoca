@@ -377,7 +377,7 @@ impl Session {
     }
 
     /// Qualify a bare model name against a document's `within` prefix: a name
-    /// that is already dotted is returned unchanged; a bare top-level class
+    /// that is already qualified is returned unchanged; a bare top-level class
     /// declared in a file with `within P;` resolves to `P.<name>`; anything
     /// the document does not declare is returned unchanged. Falls back to the
     /// recovered parse so partial input still resolves.
@@ -387,9 +387,6 @@ impl Session {
     /// GALEC binding crates call this instead of keeping their own copies.
     #[must_use]
     pub fn qualify_model_name(&self, document_uri: &str, model_name: &str) -> String {
-        if model_name.contains('.') {
-            return model_name.to_string();
-        }
         let Some(parsed) = self
             .get_document(document_uri)
             .and_then(|doc| doc.parsed().or_else(|| doc.recovered()))

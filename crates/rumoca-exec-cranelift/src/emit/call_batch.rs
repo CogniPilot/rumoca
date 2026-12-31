@@ -1,7 +1,7 @@
 //! Whole-call entries that call the per-program functions of a row set (#683).
 //!
-//! Selectable residual rows and Jacobian rows are compiled one native function
-//! per program, so any program can be called alone. A whole-block call then
+//! Selectable residual and Jacobian programs each have a callable entry,
+//! potentially sharing a native body with distinct input slots. A whole-block call then
 //! enters one batch function instead of every program from Rust. The batch is
 //! a thin function that calls those per-program functions in order, each at its
 //! output offset and on the caller's scratch arena: the program bodies are
@@ -10,14 +10,17 @@
 #[cfg(test)]
 mod tests;
 
+use std::borrow::Borrow;
+
 use cranelift_codegen::ir::Value;
 
 use super::register_allocation::FunctionKind;
 use super::{
     AbiParam, CompileError, CraneliftEmitter, FuncId, FunctionBuilder, FunctionBuilderContext,
     InstBuilder, LinearOp, Linkage, Module, NEXT_RESIDUAL_KERNEL_ID, Ordering, PendingResidual,
-    RESIDUAL_BATCH_OPS, ResidualFuncIds, RowKind, ScalarProgramBlock, called_pure_call_owner,
-    declare_far_call_in_func, scratch, status, to_backend_err, types,
+    RESIDUAL_BATCH_OPS, RESIDUAL_CHUNK_THRESHOLD, ResidualFuncIds, RowEntry, RowKind,
+    ScalarProgramBlock, called_pure_call_owner, declare_far_call_in_func, scratch, status,
+    to_backend_err, types,
 };
 
 pub(crate) fn fits_residual_batch<'a>(mut rows: impl Iterator<Item = &'a [LinearOp]>) -> bool {
@@ -93,7 +96,7 @@ pub(super) fn compile_residual_call_batches(
         if end - start > 1 {
             let functions = programs[start..end]
                 .iter()
-                .filter_map(|program| match program.0 {
+                .filter_map(|program| match &program.0 {
                     ResidualFuncIds::Whole(function) => Some(function),
                     ResidualFuncIds::Chunked(_) => None,
                 })
@@ -124,41 +127,65 @@ pub(super) fn compile_residual_call_batches(
     Ok(whole)
 }
 
-fn batch_output_pointer(
+/// Consecutive programs of a whole-set Jacobian call, and their batch function
+/// when there is more than one.
+type JacobianWholeGroup = (std::ops::Range<usize>, Option<RowEntry>);
+
+/// Group consecutive Jacobian programs for whole-set calls, as residual
+/// batches are grouped: at most `RESIDUAL_BATCH_OPS` of work each, and a
+/// program over `RESIDUAL_CHUNK_THRESHOLD` on its own. A group of one keeps
+/// its per-program function (`None`); larger groups are compiled as one.
+pub(super) fn compile_jacobian_whole(
+    emitter: &mut CraneliftEmitter,
+    rows: &[Vec<LinearOp>],
+    row_functions: &[RowEntry],
+) -> Result<Vec<JacobianWholeGroup>, CompileError> {
+    let mut groups = Vec::new();
+    let mut start = 0usize;
+    while start < rows.len() {
+        let mut end = start;
+        let mut operation_count = 0usize;
+        while end < rows.len() && residual_program_cost(&rows[end]) <= RESIDUAL_CHUNK_THRESHOLD {
+            let next = operation_count.saturating_add(residual_program_cost(&rows[end]));
+            if end > start && next > RESIDUAL_BATCH_OPS {
+                break;
+            }
+            operation_count = next;
+            end += 1;
+        }
+        let end = end.max(start + 1);
+        let func_id = if end - start > 1 {
+            Some(emitter.compile_call_batch(
+                &rows[start..end],
+                &row_functions[start..end],
+                RowKind::JacobianV,
+            )?)
+        } else {
+            None
+        };
+        groups.push((start..end, func_id));
+        start = end;
+    }
+    Ok(groups)
+}
+
+fn offset_pointer<T>(
     fb: &mut FunctionBuilder<'_>,
     base: Value,
-    first_output: usize,
+    offset: usize,
 ) -> Result<Value, CompileError> {
-    if first_output == 0 {
+    if offset == 0 {
         return Ok(base);
     }
-    let bytes = first_output
-        .checked_mul(std::mem::size_of::<f64>())
+    let bytes = offset
+        .checked_mul(std::mem::size_of::<T>())
         .and_then(|offset| i64::try_from(offset).ok())
-        .ok_or_else(|| CompileError::Backend("batch output offset overflows".into()))?;
+        .ok_or_else(|| CompileError::Backend("batch pointer offset overflows".into()))?;
     Ok(fb.ins().iadd_imm(base, bytes))
 }
 
 impl CraneliftEmitter {
-    fn emit_batch_call(&mut self, fb: &mut FunctionBuilder<'_>, function: FuncId, args: &[Value]) {
-        let callee = declare_far_call_in_func(&mut self.module, function, fb.func);
-        let call = fb.ins().call(callee, args);
-        if !self.module.returns_only_success(function) {
-            let status = fb.inst_results(call)[0];
-            status::propagate(fb, status);
-        }
-    }
-
-    /// A batch that calls its programs' own functions in order, each at its output
-    /// offset and on the caller's scratch arena, instead of emitting their bodies
-    /// again: a whole-block call is one native entry, at the build cost of one call
-    /// per program. The first failing program ends the batch with its status.
-    pub(super) fn compile_call_batch(
-        &mut self,
-        rows: &[Vec<LinearOp>],
-        functions: &[FuncId],
-        kind: RowKind,
-    ) -> Result<FuncId, CompileError> {
+    pub(super) fn program_signature(&self, kind: RowKind) -> cranelift_codegen::ir::Signature {
         let pointer_type = self.module.target_config().pointer_type();
         let mut signature = self.module.make_signature();
         signature.returns.push(AbiParam::new(types::I8));
@@ -169,7 +196,57 @@ impl CraneliftEmitter {
             signature.params.push(AbiParam::new(pointer_type)); // v
         }
         signature.params.push(AbiParam::new(pointer_type)); // out
+        signature.params.push(AbiParam::new(pointer_type)); // static input byte offsets
         signature.params.push(AbiParam::new(pointer_type)); // caller-owned scratch
+        signature
+    }
+
+    fn emit_batch_call(&mut self, fb: &mut FunctionBuilder<'_>, function: FuncId, args: &[Value]) {
+        let callee = declare_far_call_in_func(&mut self.module, function, fb.func);
+        let call = fb.ins().call(callee, args);
+        if !self.module.returns_only_success(function) {
+            let status = fb.inst_results(call)[0];
+            status::propagate(fb, status);
+        }
+    }
+
+    fn emit_batch_calls(
+        &mut self,
+        fb: &mut FunctionBuilder<'_>,
+        inputs: &[Value],
+        rows: &[Vec<LinearOp>],
+        functions: &[impl Borrow<RowEntry>],
+        kind: RowKind,
+    ) -> Result<Box<[usize]>, CompileError> {
+        let mut arguments = inputs.to_vec();
+        let out_index = if kind.has_seed() { 4 } else { 3 };
+        let slots = out_index + 1;
+        let mut output_base = 0usize;
+        let mut offsets = Vec::new();
+        for (row, entry) in rows.iter().zip(functions) {
+            let entry = entry.borrow();
+            arguments[out_index] = offset_pointer::<f64>(fb, inputs[out_index], output_base)?;
+            arguments[slots] = offset_pointer::<usize>(fb, inputs[slots], offsets.len())?;
+            offsets.extend_from_slice(&entry.offsets);
+            self.emit_batch_call(fb, entry.function, &arguments);
+            output_base = output_base
+                .checked_add(ScalarProgramBlock::program_output_count(row))
+                .ok_or_else(|| CompileError::Backend("batch output count overflows".into()))?;
+        }
+        Ok(offsets.into_boxed_slice())
+    }
+
+    /// A batch that calls its programs' own functions in order, each at its output
+    /// offset and on the caller's scratch arena, instead of emitting their bodies
+    /// again: a whole-block call is one native entry, at the build cost of one call
+    /// per program. The first failing program ends the batch with its status.
+    pub(super) fn compile_call_batch(
+        &mut self,
+        rows: &[Vec<LinearOp>],
+        functions: &[impl Borrow<RowEntry>],
+        kind: RowKind,
+    ) -> Result<RowEntry, CompileError> {
+        let signature = self.program_signature(kind);
         let profile_id = NEXT_RESIDUAL_KERNEL_ID.fetch_add(1, Ordering::Relaxed);
         let name = format!("rumoca_call_batch_{profile_id}");
         let func_id = self
@@ -179,24 +256,16 @@ impl CraneliftEmitter {
         let mut context = self.module.make_context();
         context.func.signature = signature;
         let mut fb_ctx = FunctionBuilderContext::new();
+        let offsets;
         {
             let mut fb = FunctionBuilder::new(&mut context.func, &mut fb_ctx);
             let entry = fb.create_block();
             fb.append_block_params_for_function_params(entry);
             fb.switch_to_block(entry);
             fb.seal_block(entry);
-            let mut arguments = fb.block_params(entry).to_vec();
+            let inputs = fb.block_params(entry).to_vec();
             let _frame = scratch::enter(&mut fb);
-            let out_index = if kind.has_seed() { 4 } else { 3 };
-            let out = arguments[out_index];
-            let mut output_base = 0usize;
-            for (row, function) in rows.iter().zip(functions) {
-                arguments[out_index] = batch_output_pointer(&mut fb, out, output_base)?;
-                self.emit_batch_call(&mut fb, *function, &arguments);
-                output_base = output_base
-                    .checked_add(ScalarProgramBlock::program_output_count(row))
-                    .ok_or_else(|| CompileError::Backend("batch output count overflows".into()))?;
-            }
+            offsets = self.emit_batch_calls(&mut fb, &inputs, rows, functions, kind)?;
             status::succeed(&mut fb);
             scratch::finalize(fb);
         }
@@ -209,6 +278,9 @@ impl CraneliftEmitter {
             },
         )?;
         self.module.clear_context(&mut context);
-        Ok(func_id)
+        Ok(RowEntry {
+            function: func_id,
+            offsets,
+        })
     }
 }

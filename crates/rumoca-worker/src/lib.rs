@@ -441,9 +441,10 @@ impl ModelWorkerDaemon {
             memory_limit_mb,
             flush_subnormals,
         );
+        // Reserve lazily, but let the allocator reuse freed pages across
+        // phases. The worker's resident memory limit still applies.
         let mut child = command
             .env("MIMALLOC_ARENA_EAGER_COMMIT", "0")
-            .env("MIMALLOC_PURGE_DELAY", "0")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())

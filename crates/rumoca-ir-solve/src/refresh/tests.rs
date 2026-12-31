@@ -271,6 +271,28 @@ fn two_row_dynamic_plan() -> RefreshPlan {
     }
 }
 
+#[test]
+fn a_repeated_row_owner_cannot_hide_a_different_certificate() {
+    let source = two_output_source(false);
+    let algebraic = two_row_dynamic_plan();
+    let derivative = algebraic.clone();
+    let mut root = algebraic.clone();
+    root.rows[1].direct_assignment_certified = false;
+    let result = ContinuousRefreshOwners::checked_for_source(
+        &source,
+        algebraic,
+        derivative,
+        root,
+        RefreshPlan::default(),
+        RefreshPlan::default(),
+        Vec::new(),
+    );
+    assert_eq!(
+        result.unwrap_err().reason,
+        "root refresh row exact/direct certificate disagrees with its canonical source"
+    );
+}
+
 fn mixed_projection_exact_plan(projection_first: bool) -> RefreshPlan {
     let rows = vec![grouped_row(0, 0, 1), grouped_row(1, 1, 4)];
     let projection_block = crate::AlgebraicProjectionBlock {

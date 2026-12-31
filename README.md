@@ -1,6 +1,9 @@
 # Rumoca
 
-<img src="assets/brand/rumoca.svg" alt="Rumoca Logo" width="128" align="right">
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="assets/brand/rumoca-logo-color.svg">
+  <img src="assets/brand/rumoca-logo-color-dark.svg" alt="Rumoca logo" width="128" height="128" align="right">
+</picture>
 
 [![CI](https://github.com/cognipilot/rumoca/actions/workflows/ci.yml/badge.svg)](https://github.com/cognipilot/rumoca/actions/workflows/ci.yml)
 [![GitHub Pages](https://img.shields.io/badge/GitHub%20Pages-live-2ea44f?logo=github)](https://cognipilot.github.io/rumoca/)

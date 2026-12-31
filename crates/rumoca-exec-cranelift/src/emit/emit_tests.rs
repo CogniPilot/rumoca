@@ -1217,7 +1217,7 @@ fn jacobian_rows_answer_a_whole_call_with_one_batch() {
 /// of a selectable residual or Jacobian row set is emitted once, into its own
 /// function; whole calls reach it through that function.
 #[test]
-fn whole_call_entries_lower_each_program_body_once() {
+fn whole_call_entries_lower_each_distinct_body_once() {
     let residual = product_rows(5, false);
     let before = super::lowered_program_bodies_on_this_thread();
     let selectable = compile_selectable_residual_rows(&residual, None).unwrap();
@@ -1231,8 +1231,8 @@ fn whole_call_entries_lower_each_program_body_once() {
     let directional = compile_jacobian_rows(&jacobian).unwrap();
     assert_eq!(
         super::lowered_program_bodies_on_this_thread() - before,
-        jacobian.len(),
-        "Jacobian rows"
+        1,
+        "translated Jacobian rows share a body"
     );
     let y = [0.5, -1.25, 3.0, 1e-300, -0.0];
     let seed = [2.0, -0.5, 0.0, 1e300, 7.0];

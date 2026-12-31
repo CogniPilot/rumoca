@@ -184,8 +184,8 @@ pub(crate) fn process_component_instance(
     let rewrite_ctx = FunctionOverrideRewriteContext::new(
         request.tree,
         request.class_index,
-        &override_packages,
-        &override_functions,
+        override_packages,
+        override_functions,
     )
     .with_active_scope(receiver_scope)
     .with_component_member_scope(request.component_members)
@@ -267,8 +267,8 @@ fn rewrite_created_calls(
         let owner_ctx = FunctionOverrideRewriteContext::new(
             request.tree,
             request.class_index,
-            &owner_packages,
-            &owner_functions,
+            owner_packages,
+            owner_functions,
         )
         .with_active_scope(owner)
         .with_component_member_scope(request.component_members)

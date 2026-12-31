@@ -184,7 +184,7 @@ pub(crate) fn build_component_override_map(
     class_index: &rumoca_ir_ast::ClassDefIndex<'_>,
     model_name: &str,
 ) -> Result<ComponentOverrideMap, FlattenError> {
-    let mut map = ComponentOverrideMap::default();
+    let mut map = OverrideDeclarations::default();
     insert_component_overrides(
         &mut map,
         ComponentPath::root(),
@@ -218,7 +218,7 @@ pub(crate) fn build_component_override_map(
             map.insert(outer.clone(), overrides);
         }
     }
-    Ok(map)
+    Ok(ComponentOverrideMap::from(map))
 }
 
 fn missing_class_instance_override_scope_error(
@@ -268,7 +268,7 @@ fn class_index_span(tree: &ClassTree, def_id: rumoca_core::DefId) -> Option<rumo
 }
 
 fn insert_component_overrides(
-    map: &mut ComponentOverrideMap,
+    map: &mut OverrideDeclarations,
     path: ComponentPath,
     overrides: rustc_hash::FxHashMap<String, OverrideTarget>,
 ) {

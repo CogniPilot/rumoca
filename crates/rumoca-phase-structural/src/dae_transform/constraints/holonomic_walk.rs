@@ -50,6 +50,9 @@ impl<'dae> HolonomicProofWalk<'_, '_, 'dae> {
         order: u8,
         on_residual: bool,
     ) -> bool {
+        if self.function_context.is_empty() {
+            return self.can_differentiate_order_scoped(expression, order, on_residual);
+        }
         let scoped_context = self
             .function_context
             .scoped_to_expression(self.view, expression);
@@ -65,24 +68,37 @@ impl<'dae> HolonomicProofWalk<'_, '_, 'dae> {
         order: u8,
         on_residual: bool,
     ) -> bool {
-        if let Some(branch) = self.function_context.selected_branch(self.view, expression) {
-            return self.can_differentiate_order(branch, order, on_residual);
+        // Inspect the operation once. A projection changes the expression
+        // (and potentially its lexical scope), so follow it before consulting
+        // the current root's visit marks.
+        let node = self
+            .view
+            .expression(expression)
+            .expect("checked differentiability expression resolves");
+        let operation = node.operation();
+        if let Some(selected) =
+            self.values
+                .selected_operand(self.view, expression, operation, &self.function_context)
+        {
+            return self.can_differentiate_order(selected, order, on_residual);
         }
-        if let Some(element) = projected_element(self.view, self.facts, expression) {
-            return self.can_differentiate_order(element, order, on_residual);
-        }
+        let is_call = matches!(operation, dae::ExpressionOperation::Call { .. });
         let index = expression.index() as usize;
         let context = usize::from(on_residual);
-        if let Some(selected) = super::super::function_derivatives::select_derivative(
-            self.view,
-            &self.function_context,
-            expression,
-            order,
-        ) {
-            return self
-                .values
-                .expression_is_zero(self.view, expression, &self.function_context)
-                || self.can_apply_derivative(selected, on_residual);
+        if is_call
+            && let Some(selected) = super::super::function_derivatives::select_derivative(
+                self.view,
+                &self.function_context,
+                expression,
+                order,
+            )
+        {
+            return self.values.selected_is_zero(
+                self.view,
+                expression,
+                operation,
+                &self.function_context,
+            ) || self.can_apply_derivative(selected, on_residual);
         }
         if self.function_context.is_empty() && self.smooth_order.is_none() {
             match self.scratch.state(index, order as usize, context) {
@@ -94,7 +110,9 @@ impl<'dae> HolonomicProofWalk<'_, '_, 'dae> {
                 }
             }
         }
-        if let Some((result, nested)) = self.function_context.call_result(self.view, expression) {
+        if is_call
+            && let Some((result, nested)) = self.function_context.call_result(self.view, expression)
+        {
             let previous = std::mem::replace(&mut self.function_context, nested);
             let differentiable = self.can_differentiate_order(result, order, on_residual);
             self.function_context = previous;
@@ -103,37 +121,32 @@ impl<'dae> HolonomicProofWalk<'_, '_, 'dae> {
         }
         if self
             .values
-            .expression_is_zero(self.view, expression, &self.function_context)
+            .selected_is_zero(self.view, expression, operation, &self.function_context)
         {
             self.cache_differentiability(index, order, context, true);
             return true;
         }
-        if let Some(argument) = forwarded_call_argument(self.view, expression) {
+        if is_call && let Some(argument) = forwarded_call_argument(self.view, expression) {
             let differentiable = self.can_differentiate_order(argument, order, on_residual);
             self.cache_differentiability(index, order, context, differentiable);
             return differentiable;
         }
-        let expression_id = expression;
-        let expression = self
-            .view
-            .expression(expression)
-            .expect("checked differentiability expression resolves");
-        if self.function_context.is_empty() && is_time_invariant(self.view, expression_id) {
+        if self.function_context.is_empty() && is_time_invariant(self.view, expression) {
             self.cache_differentiability(index, order, context, true);
             return true;
         }
-        let differentiable = self.can_differentiate_operation(expression, order, on_residual);
+        let differentiable = self.can_differentiate_operation(operation, order, on_residual);
         self.cache_differentiability(index, order, context, differentiable);
         differentiable
     }
 
     fn can_differentiate_operation(
         &mut self,
-        expression: dae::ExpressionView<'dae>,
+        operation: dae::ExpressionOperation<'dae>,
         order: u8,
         on_residual: bool,
     ) -> bool {
-        match expression.operation() {
+        match operation {
             dae::ExpressionOperation::Literal(_) => true,
             dae::ExpressionOperation::Coordinate(dae::CoordinateView::FunctionParameter(
                 parameter,

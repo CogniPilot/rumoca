@@ -60,16 +60,15 @@ fn process_class_instance_body(
     let rewrite_ctx = FunctionOverrideRewriteContext::new(
         tree,
         class_index,
-        &override_packages,
-        &override_functions,
+        override_packages,
+        override_functions,
     )
     .with_active_scope(class_scope.clone())
     .with_lexical_package_def_id(package)
     .with_component_member_scope(&component_members)
     .with_component_overrides(component_override_map);
-    let override_package_names = override_package_names(&override_packages);
-    let override_aliases =
-        override_aliases_for_component_path(&class_scope, component_override_map);
+    let override_package_names = override_package_names(override_packages);
+    let override_aliases = override_aliases(override_packages);
     let owner_instance_path = ctx.algorithm_owner_instance_path(class_data)?;
 
     // Branch selections instantiation made by evaluating a parameter guard
@@ -103,7 +102,7 @@ fn process_class_instance_body(
             inst_eq,
             tree,
             class_index,
-            &override_functions,
+            override_functions,
         );
         let mut flattened = equations::flatten_equation_with_def_map(
             ctx,
@@ -157,7 +156,7 @@ fn process_class_instance_body(
             inst_eq,
             tree,
             class_index,
-            &override_functions,
+            override_functions,
         );
         if matches!(&inst_eq.equation, rumoca_ir_ast::Equation::When(_)) {
             return Err(FlattenError::unsupported_equation(
@@ -222,7 +221,7 @@ fn process_class_instance_body(
                     inst_algs,
                     tree,
                     class_index,
-                    &override_functions,
+                    override_functions,
                 );
                 let instance_name = ctx.instance_name_for_prefix(prefix);
                 let mut flat_alg = flatten_algorithm_section(

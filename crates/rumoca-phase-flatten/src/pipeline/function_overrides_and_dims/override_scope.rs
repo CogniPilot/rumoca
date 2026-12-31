@@ -3,71 +3,94 @@
 
 use super::*;
 
-pub(crate) fn override_context_for_scope(
+pub(super) type OverrideDeclarations = rustc_hash::FxHashMap<ComponentPath, OverrideFunctionMap>;
+
+/// One immutable overlay. Only paths declaring overrides own a visible
+/// context. Descendants with no declarations borrow their nearest one.
+#[derive(Default)]
+pub(crate) struct ComponentOverrideMap {
+    scopes: rustc_hash::FxHashMap<ComponentPath, OverrideScope>,
+    empty: OverrideContext,
+}
+
+struct OverrideScope {
+    declared: OverrideFunctionMap,
+    visible: std::sync::OnceLock<OverrideContext>,
+}
+
+impl From<OverrideDeclarations> for ComponentOverrideMap {
+    fn from(declarations: OverrideDeclarations) -> Self {
+        let scopes = declarations
+            .into_iter()
+            .map(|(path, declared)| {
+                (
+                    path,
+                    OverrideScope {
+                        declared,
+                        visible: Default::default(),
+                    },
+                )
+            })
+            .collect();
+        Self {
+            scopes,
+            empty: Default::default(),
+        }
+    }
+}
+
+impl ComponentOverrideMap {
+    /// A qualified receiver selects only declarations at its exact path.
+    pub(super) fn get(&self, path: &ComponentPath) -> Option<&OverrideFunctionMap> {
+        self.scopes.get(path).map(|scope| &scope.declared)
+    }
+}
+
+pub(crate) fn override_context_for_scope<'a>(
     scope: &str,
-    component_override_map: &ComponentOverrideMap,
-) -> (Vec<OverrideTarget>, OverrideFunctionMap) {
+    component_override_map: &'a ComponentOverrideMap,
+) -> &'a OverrideContext {
     let scope_path = ComponentPath::from_flat_path(scope);
     override_context_for_component_path(&scope_path, component_override_map)
 }
 
-pub(crate) fn override_context_for_component_path(
+pub(crate) fn override_context_for_component_path<'a>(
     scope_path: &ComponentPath,
-    component_override_map: &ComponentOverrideMap,
-) -> (Vec<OverrideTarget>, OverrideFunctionMap) {
-    fn apply_scope_override<'a>(
-        alias: &'a str,
-        target: &OverrideTarget,
-        packages: &mut Vec<OverrideTarget>,
-        package_aliases: &mut rustc_hash::FxHashMap<&'a str, usize>,
-        function_overrides: &mut OverrideFunctionMap,
-    ) {
+    map: &'a ComponentOverrideMap,
+) -> &'a OverrideContext {
+    if map.scopes.is_empty() {
+        return &map.empty;
+    }
+    let mut scopes = scope_chain_inner_to_outer(scope_path)
+        .chain(std::iter::once(ComponentPath::root()))
+        .filter_map(|path| map.scopes.get(&path));
+    let Some(nearest) = scopes.next() else {
+        return &map.empty;
+    };
+    nearest.visible.get_or_init(|| {
+        let declarations = std::iter::once(nearest)
+            .chain(scopes)
+            .map(|scope| &scope.declared);
+        visible_overrides(declarations)
+    })
+}
+
+fn visible_overrides<'a>(scopes: impl Iterator<Item = &'a OverrideFunctionMap>) -> OverrideContext {
+    let mut packages = Vec::new();
+    let mut package_aliases = rustc_hash::FxHashMap::default();
+    let mut functions = OverrideFunctionMap::default();
+    for (alias, target) in scopes.flatten() {
         if target.is_package() {
-            if let Some(index) = package_aliases.get(alias).copied() {
-                update_package_override_slot(packages, index, target);
+            if let Some(index) = package_aliases.get(alias.as_str()).copied() {
+                update_package_override_slot(&mut packages, index, target);
             } else {
-                package_aliases.insert(alias, packages.len());
+                package_aliases.insert(alias.as_str(), packages.len());
                 packages.push(target.clone());
             }
         }
-        update_function_override_entry(function_overrides, alias, target);
+        update_function_override_entry(&mut functions, alias, target);
     }
-
-    if component_override_map.is_empty() {
-        return (Vec::new(), OverrideFunctionMap::default());
-    }
-    let estimated_overrides = override_scope_entry_count(scope_path, component_override_map);
-    let mut packages = Vec::new();
-    let mut package_aliases = rustc_hash::FxHashMap::default();
-    let mut function_overrides = OverrideFunctionMap::default();
-    packages.reserve(estimated_overrides);
-    package_aliases.reserve(estimated_overrides);
-    function_overrides.reserve(estimated_overrides);
-    for path in scope_chain_inner_to_outer(scope_path) {
-        if let Some(path_overrides) = component_override_map.get(&path) {
-            for (alias, target) in path_overrides {
-                apply_scope_override(
-                    alias,
-                    target,
-                    &mut packages,
-                    &mut package_aliases,
-                    &mut function_overrides,
-                );
-            }
-        }
-    }
-    if let Some(path_overrides) = root_override_entries(component_override_map) {
-        for (alias, target) in path_overrides {
-            apply_scope_override(
-                alias,
-                target,
-                &mut packages,
-                &mut package_aliases,
-                &mut function_overrides,
-            );
-        }
-    }
-    (packages, function_overrides)
+    (packages, functions)
 }
 
 fn update_function_override_entry(
@@ -96,14 +119,10 @@ fn update_package_override_slot(
     }
 }
 
-pub(crate) fn override_aliases_for_component_path(
-    scope_path: &ComponentPath,
-    component_override_map: &ComponentOverrideMap,
-) -> Vec<(String, String)> {
-    let (packages, _) = override_context_for_component_path(scope_path, component_override_map);
+pub(crate) fn override_aliases(packages: &[OverrideTarget]) -> Vec<(String, String)> {
     packages
-        .into_iter()
-        .map(|target| (target.alias, target.name))
+        .iter()
+        .map(|target| (target.alias.clone(), target.name.clone()))
         .collect()
 }
 
@@ -144,42 +163,4 @@ fn scope_chain_inner_to_outer(
     (1..=scope_path.len())
         .rev()
         .filter_map(|end| scope_path.prefix(end))
-}
-
-fn root_override_entries(
-    component_override_map: &ComponentOverrideMap,
-) -> Option<&rustc_hash::FxHashMap<String, OverrideTarget>> {
-    component_override_map.get(&ComponentPath::root())
-}
-
-fn override_scope_entry_count(
-    scope_path: &ComponentPath,
-    component_override_map: &ComponentOverrideMap,
-) -> usize {
-    if component_override_map.is_empty() {
-        return 0;
-    }
-    let scoped_count = scope_chain_inner_to_outer(scope_path)
-        .filter_map(|path| component_override_map.get(&path))
-        .map(rustc_hash::FxHashMap::len)
-        .sum::<usize>();
-    scoped_count
-        + root_override_entries(component_override_map)
-            .map(rustc_hash::FxHashMap::len)
-            .unwrap_or(0)
-}
-
-pub(super) fn override_context_cache_key(
-    scope_path: &ComponentPath,
-    component_override_map: &ComponentOverrideMap,
-) -> ComponentPath {
-    for end in (1..=scope_path.len()).rev() {
-        let Some(prefix) = scope_path.prefix(end) else {
-            continue;
-        };
-        if component_override_map.contains_key(&prefix) {
-            return prefix;
-        }
-    }
-    ComponentPath::root()
 }

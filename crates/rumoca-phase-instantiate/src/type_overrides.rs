@@ -35,8 +35,7 @@ pub(crate) use class_hierarchy::find_nested_class_in_hierarchy;
 pub(super) use component_class_overrides::extract_component_class_overrides;
 pub(super) use component_type_selection::apply_type_override;
 pub(super) use deferred_references::{
-    DynamicExpressionTargetBatch, SelectedComponentTypes, resolve_dynamic_equation_targets,
-    resolve_dynamic_expression_targets, resolve_dynamic_statement_targets,
+    DynamicExpressionTargetBatch, SelectedComponentTypes, resolve_dynamic_expression_targets,
 };
 pub(super) use override_collection::{build_type_override_map, extends_class_redeclarations};
 pub(super) use override_map::{ClassModifierValues, TypeOverrideMap};

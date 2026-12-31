@@ -1,4 +1,4 @@
-use super::{ClassDef, DefId, StoredDefinition};
+use super::{ClassDef, DefId, StoredDefinition, ast};
 use std::{cell::RefCell, collections::HashMap, sync::Arc};
 
 thread_local! {
@@ -7,7 +7,6 @@ thread_local! {
 
 struct SemanticLookupIndex {
     def: *const StoredDefinition,
-    qualified_names: HashMap<String, Arc<[String]>>,
     nested_short_names: HashMap<String, Arc<[String]>>,
     by_def_id: HashMap<DefId, Arc<[String]>>,
 }
@@ -16,7 +15,6 @@ impl SemanticLookupIndex {
     fn build(def: &StoredDefinition) -> Self {
         let mut lookup = Self {
             def: std::ptr::from_ref(def),
-            qualified_names: HashMap::new(),
             nested_short_names: HashMap::new(),
             by_def_id: HashMap::new(),
         };
@@ -31,8 +29,6 @@ impl SemanticLookupIndex {
 
     fn index_qualified_class(&mut self, class: &ClassDef, path: &[String]) {
         let qualified_path: Arc<[String]> = path.to_vec().into();
-        self.qualified_names
-            .insert(path.join("."), qualified_path.clone());
         if path.len() > 1 {
             self.nested_short_names
                 .entry(class.name.text.to_string())
@@ -84,17 +80,12 @@ fn with_active_lookup<T>(
 
 pub(super) fn find_class_by_name<'a>(
     def: &'a StoredDefinition,
-    type_name: &str,
+    name: &ast::Name,
 ) -> Option<&'a ClassDef> {
-    if type_name.contains('.') {
-        match with_active_lookup(def, |lookup| lookup.qualified_names.get(type_name).cloned()) {
-            Some(Some(class)) => return find_class_by_path(def, &class),
-            Some(None) => return None,
-            None => {}
-        }
-        return find_class_by_qualified_name(def, type_name);
-    }
-
+    let [short] = name.name.as_slice() else {
+        return find_class_by_path(def, name.name.iter().map(|part| part.text.as_ref()));
+    };
+    let type_name = short.text.as_ref();
     if let Some(cls) = def.classes.get(type_name) {
         return Some(cls);
     }
@@ -102,7 +93,7 @@ pub(super) fn find_class_by_name<'a>(
     match with_active_lookup(def, |lookup| {
         lookup.nested_short_names.get(type_name).cloned()
     }) {
-        Some(Some(class)) => return find_class_by_path(def, &class),
+        Some(Some(class)) => return find_class_by_path(def, class.iter().map(String::as_str)),
         Some(None) => return None,
         None => {}
     }
@@ -121,7 +112,7 @@ pub(super) fn find_class_by_def_id(
     target_def_id: DefId,
 ) -> Option<&ClassDef> {
     match with_active_lookup(def, |lookup| lookup.by_def_id.get(&target_def_id).cloned()) {
-        Some(Some(class)) => return find_class_by_path(def, &class),
+        Some(Some(class)) => return find_class_by_path(def, class.iter().map(String::as_str)),
         Some(None) => return None,
         None => {}
     }
@@ -162,23 +153,13 @@ fn find_nested_class_by_def_id(class: &ClassDef, target_def_id: DefId) -> Option
     None
 }
 
-fn find_class_by_qualified_name<'a>(
+fn find_class_by_path<'a, 'p>(
     def: &'a StoredDefinition,
-    type_name: &str,
+    mut parts: impl Iterator<Item = &'p str>,
 ) -> Option<&'a ClassDef> {
-    let path = rumoca_core::ComponentPath::from_flat_path(type_name);
-    let mut parts = path.parts().iter();
-    let mut current = def.classes.get(parts.next()?.as_str())?;
+    let mut current = def.classes.get(parts.next()?)?;
     for part in parts {
-        current = current.classes.get(part.as_str())?;
-    }
-    Some(current)
-}
-
-fn find_class_by_path<'a>(def: &'a StoredDefinition, path: &[String]) -> Option<&'a ClassDef> {
-    let mut current = def.classes.get(path.first()?)?;
-    for part in path.iter().skip(1) {
-        current = current.classes.get(part.as_str())?;
+        current = current.classes.get(part)?;
     }
     Some(current)
 }
@@ -186,13 +167,30 @@ fn find_class_by_path<'a>(def: &'a StoredDefinition, path: &[String]) -> Option<
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rumoca_ir_ast as ast;
     use rumoca_phase_parse::parse_to_ast;
 
     fn resolved_definition(source: &str) -> ast::ClassTree {
         let ast = parse_to_ast(source, "lookup_test.mo").expect("parse should succeed");
         let resolved = crate::resolve_parsed(ast).expect("resolve should succeed");
         resolved.into_inner()
+    }
+
+    #[test]
+    fn quoted_short_name_and_qualified_type_select_the_same_declaration() {
+        let tree = resolved_definition(
+            "package Q
+                model 'a.b' Real x; end 'a.b';
+                model User 'a.b' localPart; Q.'a.b' qualifiedPart; end User;
+            end Q;",
+        );
+        let def = &tree.definitions;
+        let classes = &def.classes["Q"].classes;
+        let _context = activate_semantic_context(def);
+        for part in ["localPart", "qualifiedPart"] {
+            let name = &classes["User"].components[part].type_name;
+            let class = find_class_by_name(def, name).expect("type resolves");
+            assert!(std::ptr::eq(class, &classes["'a.b'"]));
+        }
     }
 
     #[test]
@@ -210,7 +208,8 @@ end Outer;
         let inner_def_id = inner.def_id.expect("Inner should have DefId after resolve");
         let _context = activate_semantic_context(def);
 
-        let by_name = find_class_by_name(def, "Inner").expect("nested short-name lookup");
+        let by_name = find_class_by_name(def, &ast::Name::from_string("Inner"))
+            .expect("nested short-name lookup");
         let by_def_id = find_class_by_def_id(def, inner_def_id).expect("nested def-id lookup");
 
         assert_eq!(by_name.name.text.as_ref(), "Inner");

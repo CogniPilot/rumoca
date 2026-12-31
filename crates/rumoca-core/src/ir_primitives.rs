@@ -8,7 +8,7 @@ use std::fmt::{Display, Formatter};
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, OnceLock, RwLock};
 
-use crate::{Subscript, split_path_with_indices};
+use crate::{Subscript, last_top_level_subscript_span};
 
 mod component_refs_and_functions;
 pub use component_refs_and_functions::*;
@@ -900,26 +900,10 @@ pub fn split_trailing_subscript_suffix(name: &str) -> Option<(&str, &str)> {
     if !name.ends_with(']') {
         return None;
     }
-    let mut depth = 0usize;
-    for (idx, ch) in name.char_indices().rev() {
-        match ch {
-            ']' => depth += 1,
-            '[' => {
-                depth = depth.checked_sub(1)?;
-                if depth == 0 {
-                    let body = &name[idx + 1..name.len() - 1];
-                    let base = &name[..idx];
-                    return valid_trailing_subscript_split(base, body).then_some((base, body));
-                }
-            }
-            _ => {}
-        }
-    }
-    None
-}
-
-fn valid_trailing_subscript_split(base: &str, body: &str) -> bool {
-    !body.trim().is_empty() && !base.is_empty() && has_balanced_subscripts(base)
+    let (start, end) = last_top_level_subscript_span(name)?;
+    let body = &name[start + 1..end];
+    (start > 0 && end + 1 == name.len() && !body.trim().is_empty())
+        .then_some((&name[..start], body))
 }
 
 fn parse_scalar_indices(raw_indices: &str) -> Option<Vec<i64>> {
@@ -929,23 +913,6 @@ fn parse_scalar_indices(raw_indices: &str) -> Option<Vec<i64>> {
         .map(str::parse::<i64>)
         .collect::<Result<Vec<_>, _>>()
         .ok()
-}
-
-fn has_balanced_subscripts(name: &str) -> bool {
-    let mut depth = 0usize;
-    for ch in name.chars() {
-        match ch {
-            '[' => depth += 1,
-            ']' => {
-                let Some(next_depth) = depth.checked_sub(1) else {
-                    return false;
-                };
-                depth = next_depth;
-            }
-            _ => {}
-        }
-    }
-    depth == 0
 }
 
 /// Modelica builtin functions (shared by flat and DAE IRs).

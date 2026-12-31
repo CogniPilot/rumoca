@@ -221,8 +221,8 @@ pub(crate) fn rewrite_function_overrides_in_flat_model(
     let root_ctx = FunctionOverrideRewriteContext::new(
         tree,
         class_index,
-        &override_packages,
-        &override_functions,
+        override_packages,
+        override_functions,
     )
     .with_component_member_scope(component_members)
     .with_component_overrides(component_override_map);
@@ -260,15 +260,10 @@ pub(crate) fn rewrite_function_overrides_in_flat_model(
             rewrite_function_overrides_in_statement_with_ctx(stmt, &root_ctx)?;
         }
     }
-    let mut when_contexts = rustc_hash::FxHashMap::<ComponentPath, OverrideContext>::default();
     for chain in &mut flat.when_chains {
         let scope_path = when_chain_scope_path(chain);
-        let cache_key = override_context_cache_key(&scope_path, component_override_map);
-        let (override_packages, override_functions) = when_contexts
-            .entry(cache_key.clone())
-            .or_insert_with_key(|scope| {
-                override_context_for_component_path(scope, component_override_map)
-            });
+        let (override_packages, override_functions) =
+            override_context_for_component_path(&scope_path, component_override_map);
         let ctx = FunctionOverrideRewriteContext::new(
             tree,
             class_index,
@@ -284,8 +279,8 @@ pub(crate) fn rewrite_function_overrides_in_flat_model(
         flat,
         tree,
         class_index,
-        &override_packages,
-        &override_functions,
+        override_packages,
+        override_functions,
     )?;
     Ok(())
 }
@@ -297,19 +292,14 @@ fn rewrite_function_overrides_in_flat_variables(
     component_override_map: &ComponentOverrideMap,
     component_members: &component_member_scope::ComponentMemberScopes,
 ) -> Result<(), FlattenError> {
-    let mut contexts = rustc_hash::FxHashMap::<ComponentPath, OverrideContext>::default();
     for (name, variable) in &mut flat.variables {
         if !flat_variable_needs_override_rewrite(variable) {
             continue;
         }
         let scope_path = ComponentPath::from_flat_path(name.as_str());
-        let cache_key = override_context_cache_key(&scope_path, component_override_map);
-        let (override_packages, override_functions) = contexts
-            .entry(cache_key.clone())
-            .or_insert_with_key(|scope| {
-                override_context_for_component_path(scope, component_override_map)
-            });
-        let active_scope = scope_path.parent().unwrap_or_else(|| cache_key.clone());
+        let (override_packages, override_functions) =
+            override_context_for_component_path(&scope_path, component_override_map);
+        let active_scope = scope_path.parent().unwrap_or_else(ComponentPath::root);
         let ctx = FunctionOverrideRewriteContext::new(
             tree,
             class_index,
@@ -325,11 +315,8 @@ fn rewrite_function_overrides_in_flat_variables(
     // overrides are the record's own (a field is primitive and adds none).
     for entry in flat.call_results.iter_mut() {
         let record_path = ComponentPath::from_flat_path(entry.record.as_str());
-        let cache_key = override_context_cache_key(&record_path, component_override_map);
         let (override_packages, override_functions) =
-            contexts.entry(cache_key).or_insert_with_key(|scope| {
-                override_context_for_component_path(scope, component_override_map)
-            });
+            override_context_for_component_path(&record_path, component_override_map);
         let ctx = FunctionOverrideRewriteContext::new(
             tree,
             class_index,
@@ -351,7 +338,6 @@ fn rewrite_function_overrides_in_equations(
     component_override_map: &ComponentOverrideMap,
     component_members: &component_member_scope::ComponentMemberScopes,
 ) -> Result<(), FlattenError> {
-    let mut contexts = rustc_hash::FxHashMap::<ComponentPath, OverrideContext>::default();
     for equation in &mut flat.equations {
         let scope = equation
             .origin
@@ -359,12 +345,8 @@ fn rewrite_function_overrides_in_equations(
             .or_else(|| equation.origin.component_name())
             .unwrap_or("");
         let scope_path = ComponentPath::from_flat_path(scope);
-        let cache_key = override_context_cache_key(&scope_path, component_override_map);
-        let (override_packages, override_functions) = contexts
-            .entry(cache_key.clone())
-            .or_insert_with_key(|scope| {
-                override_context_for_component_path(scope, component_override_map)
-            });
+        let (override_packages, override_functions) =
+            override_context_for_component_path(&scope_path, component_override_map);
         let ctx = FunctionOverrideRewriteContext::new(
             tree,
             class_index,
@@ -390,12 +372,8 @@ fn rewrite_function_overrides_in_equations(
             .or_else(|| family.origin.component_name())
             .unwrap_or("");
         let scope_path = ComponentPath::from_flat_path(scope);
-        let cache_key = override_context_cache_key(&scope_path, component_override_map);
-        let (override_packages, override_functions) = contexts
-            .entry(cache_key.clone())
-            .or_insert_with_key(|scope| {
-                override_context_for_component_path(scope, component_override_map)
-            });
+        let (override_packages, override_functions) =
+            override_context_for_component_path(&scope_path, component_override_map);
         let ctx = FunctionOverrideRewriteContext::new(
             tree,
             class_index,

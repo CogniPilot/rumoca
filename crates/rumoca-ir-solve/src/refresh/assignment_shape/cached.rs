@@ -4,7 +4,12 @@ mod tests;
 
 use super::{ProgramPrefix, canonical_assignment_shape, producers::UniqueProgram};
 use crate::refresh::dependency::{ScalarProgramYDependency, ScalarProgramYDependencyQueries};
-use crate::{LinearOp, ScalarProgramOutputStores, TargetAssignmentShape};
+use crate::refresh::refresh_error;
+use crate::{
+    AlgebraicRefreshRow, ContinuousRefreshConstructionError, LinearOp, RefreshRowOwnerId,
+    ScalarProgramOutputStores, TargetAssignmentShape,
+};
+use rustc_hash::FxHashMap;
 
 /// Holds at most one analyzed prefix. Changing its exact store position drops
 /// the previous analysis, so scalar stores cannot accumulate quadratic caches.
@@ -107,6 +112,9 @@ impl<'source> CanonicalAssignmentQueries<'source> {
 /// prefix stay resident; nothing survives a validation pass or source change.
 pub(in crate::refresh) struct SourceCertificateQueries<'source> {
     source: &'source crate::ComputeBlock,
+    // Each purpose can select the same canonical row. Retain its checked
+    // description by reference, never the potentially large prefix analysis.
+    checked: FxHashMap<RefreshRowOwnerId, &'source AlgebraicRefreshRow>,
     active: Option<(
         crate::RefreshScalarProgramSource,
         CanonicalAssignmentQueries<'source>,
@@ -117,6 +125,7 @@ impl<'source> SourceCertificateQueries<'source> {
     pub(in crate::refresh) fn new(source: &'source crate::ComputeBlock) -> Self {
         Self {
             source,
+            checked: FxHashMap::default(),
             active: None,
         }
     }
@@ -125,12 +134,39 @@ impl<'source> SourceCertificateQueries<'source> {
         self.source
     }
 
+    pub(in crate::refresh) fn validate_assignment(
+        &mut self,
+        label: &str,
+        row: &'source AlgebraicRefreshRow,
+    ) -> Result<(), ContinuousRefreshConstructionError> {
+        if self.checked.get(&row.owner_id) == Some(&row) {
+            return Ok(());
+        }
+        let (derived, causal) = self.derive(row, label)?;
+        if row.assignment_shape != derived {
+            return refresh_error(format!(
+                "{label} refresh row assignment certificate disagrees with its canonical source"
+            ));
+        }
+        let exact = derived.is_some() && causal;
+        let direct = exact
+            && derived
+                .as_ref()
+                .is_some_and(TargetAssignmentShape::is_direct);
+        if row.exact_assignment_certified != exact || row.direct_assignment_certified != direct {
+            return refresh_error(format!(
+                "{label} refresh row exact/direct certificate disagrees with its canonical source"
+            ));
+        }
+        self.checked.insert(row.owner_id, row);
+        Ok(())
+    }
+
     pub(in crate::refresh) fn derive(
         &mut self,
-        row: &crate::AlgebraicRefreshRow,
+        row: &AlgebraicRefreshRow,
         label: &str,
-    ) -> Result<(Option<TargetAssignmentShape>, bool), crate::ContinuousRefreshConstructionError>
-    {
+    ) -> Result<(Option<TargetAssignmentShape>, bool), ContinuousRefreshConstructionError> {
         let queries = match &mut self.active {
             Some((source, queries)) if *source == row.source => queries,
             active => {

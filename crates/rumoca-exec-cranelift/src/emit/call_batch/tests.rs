@@ -1,6 +1,6 @@
 use crate::emit::register_allocation::DIRECT_LOWERING_MIN_CALLS;
 use crate::emit::{
-    CompileError, CraneliftEmitter, LinearOp, RowKind, compile_jacobian_rows,
+    CompileError, CraneliftEmitter, LinearOp, RowEntry, RowKind, compile_jacobian_rows,
     compile_selectable_residual_rows, plan_row,
 };
 use cranelift_codegen::ir::Opcode;
@@ -105,13 +105,20 @@ fn batch_checks_only_calls_that_can_return_a_fault_after_queue_flush() {
         .enumerate()
         .map(|(i, row)| {
             emitter
-                .compile_row(row, &plan_row(row).unwrap(), kind, &format!("entry_{i}"))
+                .compile_row(
+                    row,
+                    &plan_row(row).unwrap(),
+                    kind,
+                    &format!("entry_{i}"),
+                    false,
+                )
+                .map(RowEntry::plain)
                 .unwrap()
         })
         .collect::<Vec<_>>();
     emitter.module.define_queued().unwrap();
     let batch = emitter.compile_call_batch(&rows, &functions, kind).unwrap();
-    let body = emitter.module.queued_body(batch);
+    let body = emitter.module.queued_body(batch.function);
     let opcodes = body
         .layout
         .blocks()
