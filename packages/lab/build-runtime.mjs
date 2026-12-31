@@ -11,15 +11,15 @@
 // loads (model name, instantiation token, files, value-reference table). Any mismatch
 // fails the build; nothing is written unless every check passes. The index and the
 // manifest record what the runtime was built from (runtime-provenance.mjs): the rumoca
-// commit and the digest of the library source, which the site checks before publishing.
+// commit, the digest of the library source and the jco-transpile version, which the site
+// checks before publishing.
 import {readFile, writeFile, mkdir} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 import {inflateRawSync, crc32} from 'node:zlib';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
-import {librarySourceDigest, provenance} from './runtime-provenance.mjs';
+import {JCO_TRANSPILE_VERSION, librarySourceDigest, provenance} from './runtime-provenance.mjs';
 
-export const JCO_TRANSPILE_VERSION = '0.23.0';
 export const LS_NAME = 'org.modelica.fmi-ls-wasm';
 export const INDEX_SCHEMA = 1;
 // The component imports the page may satisfy: the FMI callbacks and the WASI p2 interfaces
@@ -336,7 +336,7 @@ export async function buildFmu(fmuBytes, {jco, transpiler, builtFrom} = {}) {
     glue: {file: glueFile, bytes: glue[0][1].length, sha256: sha256(glue[0][1])},
     coreModules, imports: world.imports, exports: world.exports,
     variables: model.variables,
-    ...(builtFrom ? {builtFrom: provenance({model: model.modelName, ...builtFrom})} : {}),
+    ...(builtFrom ? {builtFrom: provenance({model: model.modelName, ...builtFrom, jcoTranspile: version})} : {}),
   };
   const json = new TextEncoder().encode(JSON.stringify(index, null, 1) + '\n');
   const indexFile = hashed(`${base}.fmu.json`, json);

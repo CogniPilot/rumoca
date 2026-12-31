@@ -5,6 +5,7 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, truncateSync
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { gunzipSync, gzipSync } from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { address, files, headersFile, origin, served } from '../../packages/asset-site/site.mjs';
@@ -166,7 +167,7 @@ test('an optional pack can be removed from the base and restored beside it', asy
   ];
   const source = index => reference.slice(0,-5)+'/'+sourcePaths[index];
   const documentation = sourcePaths.map(path=>({path,description:'Modelica help'}));
-  const optionalDocs = 'library/documentation/RumPakCities.Worlds.Indianapolis.json';
+  const optionalDocs = 'library/documentation/RumPakCities.Worlds.Indianapolis.json.gz';
   const catalog = [
     {id: standardModel, model: 'RumPakStd.' + standardModel},
     {id: citiesModel, model: citiesModel},
@@ -179,10 +180,10 @@ test('an optional pack can be removed from the base and restored beside it', asy
       [source(1)]: 'model World end World;',
       [source(2)]: 'model World end World;',
       [source(3)]: 'model World end World;',
-      'library/documentation/index.json': JSON.stringify(documentation),
+      'library/documentation/index.json.gz': gzipSync(JSON.stringify(documentation)),
       'library/documentation/catalog.json': '[{"model":"Rumoca.Simulation.Systems"}]',
-      'library/main-reference/index.json': JSON.stringify(documentation),
-      [optionalDocs]: JSON.stringify(documentation.slice(-1)),
+      'library/main-reference/index.json.gz': gzipSync(JSON.stringify(documentation)),
+      [optionalDocs]: gzipSync(JSON.stringify(documentation.slice(-1))),
       [`library/models/${standardModel}/model.json`]: '{}',
       [sampleTile]: 'mesh',
       'sim/indianapolis.html': 'Indianapolis',
@@ -197,7 +198,7 @@ test('an optional pack can be removed from the base and restored beside it', asy
     assert.deepEqual(JSON.parse(readFileSync(join(site, 'library/catalog.json'))), catalog.slice(0, 1));
     assert.deepEqual(JSON.parse(readFileSync(join(site, reference))), sourcePaths.slice(0, 2));
     for (const directory of ['documentation','main-reference']) {
-      assert.deepEqual(JSON.parse(readFileSync(join(site,'library',directory,'index.json'))),documentation.slice(0,2));
+      assert.deepEqual(JSON.parse(gunzipSync(readFileSync(join(site,'library',directory,'index.json.gz')))),documentation.slice(0,2));
     }
     for (const path of [source(0),source(1),'library/documentation/catalog.json']) {
       assert.equal(readFileSync(join(site,path),'utf8'),original[path]);
@@ -208,7 +209,7 @@ test('an optional pack can be removed from the base and restored beside it', asy
     const {cpSync} = await import('node:fs');
     cpSync(overlay, site, {recursive: true});
     for (const [path, contents] of Object.entries(original)) {
-      assert.equal(readFileSync(join(site, path), 'utf8'), contents, path);
+      assert.deepEqual(readFileSync(join(site, path)), Buffer.from(contents), path);
     }
   } finally {
     rmSync(root, {recursive: true, force: true});

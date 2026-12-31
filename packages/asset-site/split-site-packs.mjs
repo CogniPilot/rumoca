@@ -1,5 +1,6 @@
 import {cp, mkdir, readFile, readdir, rm, writeFile} from 'node:fs/promises';
 import {join, resolve, sep} from 'node:path';
+import {constants, gunzipSync, gzipSync} from 'node:zlib';
 
 const [siteFolder, packsFolder] = process.argv.slice(2);
 if (!siteFolder || !packsFolder) {
@@ -17,14 +18,16 @@ async function move(path) {
 }
 
 async function keep(path, filter, dropEmpty = false) {
-  const local = join(site, path);
-  const original = JSON.parse(await readFile(local, 'utf8'));
+  const local = join(site, path), packed = path.endsWith('.gz');
+  const bytes = await readFile(local);
+  const original = JSON.parse(packed ? gunzipSync(bytes) : bytes);
   const retained = original.filter(filter);
   if (retained.length === original.length) return;
   if (!retained.length && dropEmpty) return move(path);
   await mkdir(resolve(packs, path, '..'), {recursive: true});
   await cp(local, join(packs, path), {errorOnExist: true, force: false});
-  await writeFile(local, JSON.stringify(retained));
+  const text = JSON.stringify(retained);
+  await writeFile(local, packed ? gzipSync(text, {level: constants.Z_BEST_COMPRESSION}) : text);
 }
 
 const catalog = 'library/catalog.json';
@@ -61,9 +64,7 @@ for (const name of await readdir(join(site,'library'))) {
   if (name !== 'documentation' && name !== 'main-reference') continue;
   const directory = join('library',name);
   for (const file of await readdir(join(site,directory))) {
-    if (file.endsWith('.json') && file !== 'catalog.json') {
-      await keep(join(directory,file),entry => baseSource(entry.path),true);
-    }
+    if (file.endsWith('.json.gz')) await keep(join(directory,file),entry => baseSource(entry.path),true);
   }
 }
 

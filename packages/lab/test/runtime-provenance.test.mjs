@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
-import {mkdtemp, mkdir, rm, writeFile} from 'node:fs/promises';
+import {mkdtemp, mkdir, readFile, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import {librarySourceDigest, provenance, requireBuiltFrom} from '../runtime-provenance.mjs';
+import {JCO_TRANSPILE_VERSION, librarySourceDigest, provenance, requireBuiltFrom} from '../runtime-provenance.mjs';
 
 const commit = 'a'.repeat(40), other = 'b'.repeat(40);
 
@@ -41,21 +41,27 @@ test('the library digest covers Modelica sources and MAT data by path and bytes'
   await rm(empty, {recursive: true, force: true});
 });
 
-test('a record names a model, a full commit and a sha256 digest', () => {
-  assert.deepEqual(provenance({model: 'M', rumocaCommit: commit, librarySha256: 'f'.repeat(64)}),
-    {model: 'M', rumocaCommit: commit, librarySha256: 'f'.repeat(64)});
-  assert.throws(() => provenance({model: '', rumocaCommit: commit, librarySha256: 'f'.repeat(64)}), /not named/);
-  assert.throws(() => provenance({model: 'M', rumocaCommit: 'abc123', librarySha256: 'f'.repeat(64)}), /full commit/);
-  assert.throws(() => provenance({model: 'M', rumocaCommit: commit, librarySha256: 'f'.repeat(63)}), /sha256/);
+test('a record names a model, a full commit, a sha256 digest and the transpiler', () => {
+  const record = {model: 'M', rumocaCommit: commit, librarySha256: 'f'.repeat(64), jcoTranspile: JCO_TRANSPILE_VERSION};
+  assert.deepEqual(provenance(record), record);
+  assert.throws(() => provenance({...record, model: ''}), /model is not named/);
+  assert.throws(() => provenance({...record, rumocaCommit: 'abc123'}), /full commit/);
+  assert.throws(() => provenance({...record, librarySha256: 'f'.repeat(63)}), /sha256/);
+  assert.throws(() => provenance({...record, jcoTranspile: undefined}), /jco-transpile version is not named/);
 });
 
-test('a runtime is published only when it was built by this checkout from this library source', () => {
-  const here = {rumocaCommit: commit, librarySha256: 'f'.repeat(64)};
+test('a runtime is published only when it was built by this checkout, from this library source, with the pinned transpiler', async () => {
+  const here = {rumocaCommit: commit, librarySha256: 'f'.repeat(64), jcoTranspile: JCO_TRANSPILE_VERSION};
+  // The version the build installs, so the one a runtime records, is the one accepted.
+  const {devDependencies} = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
+  assert.equal(devDependencies['@bytecodealliance/jco-transpile'], JCO_TRANSPILE_VERSION);
   const manifest = builtFrom => ({index: 'M.fmu.json', sha256: '0'.repeat(64), builtFrom});
   assert.deepEqual(requireBuiltFrom(manifest({model: 'M', ...here}), here, 'R'), {model: 'M', ...here});
   assert.throws(() => requireBuiltFrom(manifest(undefined), here, 'R'), /records no build provenance/);
   assert.throws(() => requireBuiltFrom(manifest({model: 'M', ...here, rumocaCommit: other}), here, 'R'), /built by rumoca b+, not this checkout/);
   assert.throws(() => requireBuiltFrom(manifest({model: 'M', ...here, librarySha256: 'e'.repeat(64)}), here, 'R'), /library source e+, not this checkout/);
+  assert.throws(() => requireBuiltFrom(manifest({model: 'M', ...here, jcoTranspile: '0.22.0'}), here, 'R'), /transpiled by jco-transpile 0\.22\.0, not the pinned/);
+  assert.throws(() => requireBuiltFrom(manifest({model: 'M', ...here, jcoTranspile: undefined}), here, 'R'), /jco-transpile version is not named/);
 });
 
 test('viewer effects must come from generated material programs', async () => {

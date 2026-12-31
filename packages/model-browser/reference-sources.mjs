@@ -101,10 +101,17 @@ export function documentGroup(id) {
   return encodeURIComponent(parts.slice(0,['Worlds','Entities'].includes(parts[1]) ? 3 : 2).join('.'));
 }
 
+// A server may already declare the gzip encoding, and then the browser unpacks the file.
+export async function fetchDocumentation(directory, name) {
+  const response = await fetch(directory+'/'+name+'.json.gz');
+  if (!response.ok) throw Error('Documentation file '+name+' is unavailable ('+response.status+').');
+  if (response.headers.get('content-encoding') === 'gzip') return response.json();
+  return new Response(response.body.pipeThrough(new DecompressionStream('gzip'))).json();
+}
+
 export async function documentationGroup(id, directory='documentation') {
-  const result = await fetch(directory+'/'+documentGroup(id)+'.json');
-  if (!result.ok) throw Error('Documentation unavailable for '+id+'.');
-  return new Map((await result.json()).map(entry => [entry.id,entry]));
+  const entries = await fetchDocumentation(directory,documentGroup(id));
+  return new Map(entries.map(entry => [entry.id,entry]));
 }
 
 export const classUrl = (id,version='main') => 'reference.html?' + new URLSearchParams({version,class:id});

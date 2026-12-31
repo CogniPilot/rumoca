@@ -3412,6 +3412,7 @@ jobs:
           node packages/lab/check-fmu-compliance.mjs "$work/microduck/RumPakStd_Worlds_Ocean_MicroDuckRollerSystem.fmu"
           node packages/lab/build-runtime.mjs "$work/microduck/RumPakStd_Worlds_Ocean_MicroDuckRollerSystem.fmu" "$work/microduck-rollers" \
             --jco "$jco" --built-from "$(git rev-parse HEAD)" --library "$library"
+          df -h . "$RUNNER_TEMP"
           EOS
 
       - name: Build Model Browser and Modelica reference into the Pages tree

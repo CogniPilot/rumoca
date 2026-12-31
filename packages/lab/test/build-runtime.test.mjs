@@ -163,10 +163,11 @@ test('stand-in FMU: independent builds write byte-identical glue, cores and inde
   const [a, b] = [await listing('a'), await listing('b')];
   assert.ok(Object.keys(a).some(file => file.endsWith('.js')), 'a glue module was written');
   assert.deepEqual(b, a);
-  // Both name what they were built from: the commit given and this folder's Modelica source.
+  // Both name what they were built from: the commit given, this folder's Modelica source and the transpiler.
   const manifest = JSON.parse(await read(path.join(work, 'a', 'manifest.json'), 'utf8'));
   assert.equal(manifest.builtFrom.rumocaCommit, 'c'.repeat(40));
   assert.match(manifest.builtFrom.librarySha256, /^[0-9a-f]{64}$/);
+  assert.equal(manifest.builtFrom.jcoTranspile, '0.23.0');
   assert.deepEqual(JSON.parse(await read(path.join(work, 'a', manifest.index), 'utf8')).builtFrom, manifest.builtFrom);
   await rm(work, {recursive: true, force: true});
 });

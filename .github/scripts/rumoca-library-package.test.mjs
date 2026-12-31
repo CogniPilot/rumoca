@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { gunzipSync } from 'node:zlib';
 import { join } from 'node:path';
@@ -10,6 +10,8 @@ import test from 'node:test';
 
 const repo = fileURLToPath(new URL('../../', import.meta.url));
 const ci = readFileSync(join(repo, '.github/workflows/ci.yml'), 'utf8');
+const readDocumentation = (out,name,directory = 'documentation') =>
+  JSON.parse(gunzipSync(readFileSync(join(out,directory,name+'.json.gz'))));
 const scenes = [
   ['Entities/Rdd2/Resources/Visualization/rdd2.glb', 'Entities.Rdd2.Plant', 'RDD2_Airframe'],
   ['Entities/SeaRaySundancer320/Resources/Visualization/sundancer-320.glb', 'Entities.SeaRaySundancer320.Plant', 'Steering_wheel_pivot'],
@@ -206,7 +208,7 @@ test('the model browser documents all public entries and pairs every ECS compone
     const groups = new Map();
     for (const item of [...pack,...core]) {
       const name = documentGroup(item.model);
-      if (!groups.has(name)) groups.set(name,new Map(read('documentation/'+name+'.json').map(e=>[e.id,e])));
+      if (!groups.has(name)) groups.set(name,new Map(readDocumentation(out,name).map(e=>[e.id,e])));
       const classes = groups.get(name);
       const entry = classes.get(item.model);
       assert.ok(entry,item.model);
@@ -258,6 +260,39 @@ test('the model browser publishes the library recordings as files, byte for byte
   }
 });
 
+test('the page reads the packed documentation back exactly as it was written', async () => {
+  const {writeHeaders} = await import('../../packages/model-browser/reference-build.mjs');
+  const {documentationGroup,fetchDocumentation} = await import('../../packages/model-browser/reference-sources.mjs');
+  const out = mkdtempSync(join(tmpdir(), 'rumoca-documentation-'));
+  const original = globalThis.fetch;
+  try {
+    const entries = new Map(['Rumoca','Rumoca.Marine','Rumoca.Marine.Hull'].map(id => [id,{
+      id, parent:id.split('.').slice(0,-1).join('.'), path:'modelica/Rumoca/package.mo', kind:'Package',
+      description:'About '+id, info:'<html><p>Drag \u03c1 "v\u00b2" & \ud83d\ude80\n</p></html>', line:1, endLine:9, members:[],
+    }]));
+    writeHeaders(join(out,'documentation'),entries);
+    assert.deepEqual(readdirSync(join(out,'documentation')).sort(),
+      ['Rumoca.Marine.json.gz','Rumoca.json.gz','index.json.gz']);
+    const marine = [entries.get('Rumoca.Marine'),entries.get('Rumoca.Marine.Hull')];
+    const text = file => gunzipSync(readFileSync(join(out,'documentation',file))).toString('utf8');
+    assert.equal(text('Rumoca.Marine.json.gz'),JSON.stringify(marine));
+    // One host serves the packed bytes; another declares them, so the browser unpacks them.
+    for (const declared of [false,true]) {
+      globalThis.fetch = async path => {
+        if (!existsSync(join(out,path))) return new Response(null,{status:404});
+        const bytes = readFileSync(join(out,path));
+        return declared ? new Response(gunzipSync(bytes),{headers:{'content-encoding':'gzip'}}) : new Response(bytes);
+      };
+      assert.deepEqual([...await documentationGroup('Rumoca.Marine.Hull')],marine.map(entry => [entry.id,entry]));
+      assert.deepEqual((await fetchDocumentation('documentation','index')).map(entry => entry.id),[...entries.keys()]);
+      await assert.rejects(documentationGroup('Rumoca.Absent'),/Rumoca\.Absent is unavailable \(404\)/);
+    }
+  } finally {
+    globalThis.fetch = original;
+    rmSync(out,{recursive:true,force:true});
+  }
+});
+
 test('local documentation follows class ownership, public fields and Modelica string expressions', async () => {
   const {buildPreviewReference, referenceEntries} = await import('../../packages/model-browser/reference-build.mjs');
   const work = mkdtempSync(join(tmpdir(), 'rumoca-reference-'));
@@ -293,7 +328,7 @@ end Rumoca;
       ['gain','parameter','Real'],['values','field','Real[]'],
     ]);
     const [version] = JSON.parse(readFileSync(join(out,'versions.json'),'utf8'));
-    const [header] = JSON.parse(readFileSync(join(out,version.documentation,'Rumoca.Header.json'),'utf8'));
+    const [header] = readDocumentation(out,'Rumoca.Header',version.documentation);
     assert.deepEqual(header,nested);
     assert.equal(readFileSync(join(out,'ref',version.revision,path),'utf8'),source);
   } finally {

@@ -76,6 +76,23 @@ test('Ocean preloads the shared water recordings without requesting legacy copie
   assert.ok(!requests.some(url=>/\/assets\/audio\/(underwater-rumble|hull-(lapping|wash|rush))\./.test(url)));
 });
 
+test('Ocean asks only for sounds the site publishes', async t => {
+  const {raceAudio} = await import('../viewer/regatta.mjs');
+  const requests = [];
+  t.mock.method(globalThis, 'fetch', async url => {
+    requests.push(url.pathname);
+    return new Response(new Uint8Array(1));
+  });
+  const mixer = raceAudio();
+  mixer.preloadWater(true);
+  mixer.dispose();
+  const named = [...(await readFile(viewer + 'regatta.mjs', 'utf8')).matchAll(/'([\w-]+\.(?:mp3|wav|flac))/g)].map(m => 'assets/audio/' + m[1]);
+  const asked = requests.filter(url => url.includes('/assets/audio/')).map(url => url.slice(url.indexOf('assets/audio/')));
+  assert.ok(asked.includes('assets/audio/hobie-hull-impact.wav'));
+  assert.ok(named.includes('assets/audio/piccard-engine.flac'));
+  assert.deepEqual([...asked, ...named].filter(path => !published(path)), []);
+});
+
 test('the Ocean asset checkout cannot republish modules replaced by Modelica projections', () => {
   for (const path of ['wreck-cabin-route.mjs', 'wreck-fish.mjs', 'piccard-flood.mjs', 'whale-camera.mjs', 'whale-effects.mjs',
     'assets/swimmer-hulls.json', 'assets/audio/humpback-song-1.mp3', 'assets/audio/humpback-song-2.mp3']) {
