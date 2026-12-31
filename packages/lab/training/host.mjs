@@ -25,7 +25,7 @@ function trainingFiles(views,codegen){
     for(const name of names)files.set('/training/'+name,join(dir,name));
   }
   add(viewer,['vendor/three.module.mjs','vendor/gltf-loader.mjs','training-asset.mjs','render-instances.mjs',
-    'training-studio.mjs','planar-reflection.mjs']);
+    'training-studio.mjs','planar-reflection.mjs','frame-errors.mjs']);
   add(join(viewer,'training'),['panel.html','style.css','reward.mjs','start.mjs','monitor.mjs','articulation.mjs','sizing.mjs','policies.mjs']);
   add(views,generated);
   return files;

@@ -111,7 +111,7 @@ function carryFiles({views,programs}){
     ['/training/servo.wav',join(viewer,'assets/audio/agibot-servo-loop.wav')],
   ]);
   for(const file of generated)files.set('/training/'+file.replace(/^carry\//,''),join(views,file));
-  for(const file of ['frame-errors.mjs','audio-system.mjs'])files.set('/training/'+file,join(viewer,file));
+  files.set('/training/audio-system.mjs',join(viewer,'audio-system.mjs'));
   for(const file of ['app.mjs','world.mjs','fleet.mjs','playback.mjs','audio.mjs','visor.mjs',
     'kick.mp3','lift.mp3','land.mp3','drag.mp3','left-step.mp3','right-step.mp3','a3-kokoro-fenrir.mp3','a3-whistle.mp3'])
     files.set('/training/'+file,join(viewer,'carry',file));
