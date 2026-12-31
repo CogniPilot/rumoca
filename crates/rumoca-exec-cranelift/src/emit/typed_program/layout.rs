@@ -37,7 +37,7 @@ impl ProgramLayout {
                     cells: owner
                         .observation_cell_request()
                         .as_ref()
-                        .and_then(rumoca_pass_workspace::frame_cells),
+                        .and_then(rumoca_phase_workspace::frame_cells),
                 },
             ),
             None => Self::new(program, slot_counts, IssuedHomes::of(program)),
@@ -135,7 +135,7 @@ impl<'p> IssuedHomes<'p> {
             aliases: plan.aliases(),
             cells: plan
                 .frame_cell_request()
-                .and_then(rumoca_pass_workspace::frame_cells),
+                .and_then(rumoca_phase_workspace::frame_cells),
         }
     }
 

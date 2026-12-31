@@ -19,7 +19,7 @@ mod tests;
 
 use data::{Dataset, Key, Series};
 use model::{Estimate, Model};
-use rumoca_pass_schedule::search::{Task, Variant, search};
+use rumoca_phase_schedule::search::{Task, Variant, search};
 use std::{collections::BTreeMap, env, fs::File, io::Write, path::Path};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;

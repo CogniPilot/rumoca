@@ -170,16 +170,16 @@ pub(super) fn compiler(root: &Path, output: &Path) -> Result<Command> {
     // Compile the same dependency-free scheduling pass that ranks deployments.
     // The xtask has no compiler dependencies.
     let mut pass = Command::new("rustc");
-    let lib = output.join("librumoca_pass_schedule.rlib");
+    let lib = output.join("librumoca_phase_schedule.rlib");
     pass.args([
         "--edition=2024",
         "-O",
         "--crate-name",
-        "rumoca_pass_schedule",
+        "rumoca_phase_schedule",
         "--crate-type",
         "rlib",
     ])
-    .arg(root.join("crates/rumoca-pass-schedule/src/lib.rs"))
+    .arg(root.join("crates/rumoca-phase-schedule/src/lib.rs"))
     .arg("-o")
     .arg(&lib);
     run_status(pass)?;
@@ -188,7 +188,7 @@ pub(super) fn compiler(root: &Path, output: &Path) -> Result<Command> {
         "--edition=2024",
         "-O",
         "--extern",
-        "rumoca_pass_schedule=librumoca_pass_schedule.rlib",
+        "rumoca_phase_schedule=librumoca_phase_schedule.rlib",
         "generated/main.rs",
         "-o",
         "estimator",

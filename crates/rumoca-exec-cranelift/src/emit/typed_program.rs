@@ -71,6 +71,7 @@ use observation::{
     ObservationLowering, declare_observation, observation_cells, publishes_predicates,
 };
 use operators::{map_binary, map_float_compare, map_int_compare, map_unary};
+use rumoca_eval_solve::PureCallInvocation;
 use rumoca_ir_solve as solve;
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -146,11 +147,20 @@ pub(super) struct PureCallDirectionalImport {
 }
 
 struct PureCallSymbol {
+    function: FuncId,
     owner: solve::SolvePureCallOwnerId,
     name: String,
     address: *const u8,
     inputs: Box<[solve::SolveValueType]>,
     outputs: Box<[solve::SolvePureCallOutput]>,
+}
+
+impl PureCallSymbol {
+    fn matches(&self, site: PureCallInvocation<'_>) -> bool {
+        self.owner == site.owner()
+            && self.inputs.as_ref() == site.inputs()
+            && self.outputs.as_ref() == site.outputs()
+    }
 }
 
 /// Owns the code memory for one completely compiled checked call table.
@@ -257,15 +267,13 @@ impl CompiledPureCallTable {
 
     /// Whether the native adapter owns the form `site` invokes, as admitted
     /// when the table was built.
-    pub(crate) fn executes(&self, site: rumoca_eval_solve::PureCallInvocation<'_>) -> bool {
+    pub(crate) fn executes(&self, site: PureCallInvocation<'_>) -> bool {
         self.scalar_result_supported(site.owner())
             && self
                 .owner_support(site.owner())
                 .is_some_and(|support| match site {
-                    rumoca_eval_solve::PureCallInvocation::Primal(_) => support.primal_is_native(),
-                    rumoca_eval_solve::PureCallInvocation::Directional(_) => {
-                        support.directional_is_native()
-                    }
+                    PureCallInvocation::Primal(_) => support.primal_is_native(),
+                    PureCallInvocation::Directional(_) => support.directional_is_native(),
                 })
     }
 
@@ -337,28 +345,33 @@ impl CompiledPureCallTable {
         }))
     }
 
+    fn symbol(&self, site: PureCallInvocation<'_>) -> Option<&PureCallSymbol> {
+        let symbols = match site {
+            PureCallInvocation::Primal(_) => &self.symbols,
+            PureCallInvocation::Directional(_) => &self.directional_symbols,
+        };
+        symbols.get(site.owner().index() as usize)?.as_ref()
+    }
+
+    /// The actual native entry in this module. An invocation with a private
+    /// trial-fault wrapper has its own function even when it shares a body.
+    pub(super) fn row_entry(&self, site: PureCallInvocation<'_>) -> Option<FuncId> {
+        let symbol = self.symbol(site)?;
+        (self.executes(site) && symbol.matches(site)).then_some(symbol.function)
+    }
+
     pub(crate) fn call_cells(
         &self,
-        site: rumoca_eval_solve::PureCallInvocation<'_>,
+        site: PureCallInvocation<'_>,
         input: &[u64],
         output: &mut [u64],
     ) -> Result<(), CompileError> {
-        let symbol = match site {
-            rumoca_eval_solve::PureCallInvocation::Primal(_) => self
-                .symbols
-                .get(site.owner().index() as usize)
-                .and_then(Option::as_ref),
-            rumoca_eval_solve::PureCallInvocation::Directional(_) => self
-                .directional_symbols
-                .get(site.owner().index() as usize)
-                .and_then(Option::as_ref),
-        };
-        status::check(self.invoke_symbol(site, symbol, input, output)?)
+        status::check(self.invoke_symbol(site, self.symbol(site), input, output)?)
     }
 
     fn invoke_symbol(
         &self,
-        site: rumoca_eval_solve::PureCallInvocation<'_>,
+        site: PureCallInvocation<'_>,
         symbol: Option<&PureCallSymbol>,
         input: &[u64],
         output: &mut [u64],
@@ -369,11 +382,7 @@ impl CompiledPureCallTable {
             ));
         }
         let symbol = symbol
-            .filter(|symbol| {
-                symbol.owner == site.owner()
-                    && symbol.inputs.as_ref() == site.inputs()
-                    && symbol.outputs.as_ref() == site.outputs()
-            })
+            .filter(|symbol| symbol.matches(site))
             .ok_or_else(|| {
                 CompileError::Input(format!(
                     "typed call site {} does not match its compiled owner",
@@ -886,6 +895,7 @@ impl TableCompiler {
                     let address = self.module.get_finalized_function(function);
                     validate_finalized_address(address, "primal", owner.id().index())?;
                     Ok(PureCallSymbol {
+                        function,
                         owner: owner.id(),
                         name: owner_symbol(self.table_id, owner.id()),
                         address,
@@ -901,6 +911,7 @@ impl TableCompiler {
                     let address = self.module.get_finalized_function(function);
                     validate_finalized_address(address, "directional", owner.id().index())?;
                     Some(PureCallSymbol {
+                        function,
                         owner: owner.id(),
                         name: directional_owner_symbol(self.table_id, owner.id()),
                         address,
@@ -917,6 +928,7 @@ impl TableCompiler {
                         let address = self.module.get_finalized_function(function);
                         validate_finalized_address(address, "observation", owner.id().index())?;
                         Ok(PureCallSymbol {
+                            function,
                             owner: owner.id(),
                             name: observation_owner_symbol(self.table_id, owner.id()),
                             address,

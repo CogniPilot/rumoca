@@ -5,10 +5,13 @@
 mod tests;
 
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use cranelift_codegen::ir::{MemFlags, Value};
+use rumoca_eval_solve::PureCallInvocation;
 use rumoca_ir_solve::Reg;
 
+use super::typed_program::CompiledPureCallTable;
 use super::{
     BinaryOp, CompareOp, CompileError, FuncId, InstBuilder, JITModule, LinearOp, RowLowerCtx,
     UnaryOp, load_byte_offset, types,
@@ -111,6 +114,8 @@ enum Instruction {
     Binary(Reg, BinaryOp, Reg, Reg),
     Compare(Reg, CompareOp, Reg, Reg),
     Select(Reg, Reg, Reg, Reg),
+    Fill(Reg, Reg, usize, usize),
+    Call(Reg, FuncId, Box<[Reg]>),
     Store(Reg),
     StoreRange(Reg, usize, usize),
 }
@@ -130,6 +135,12 @@ impl Instruction {
                 if_true,
                 if_false,
             } => Self::Select(dst, cond, if_true, if_false),
+            LinearOp::TensorFill {
+                dst_start,
+                value_start,
+                count,
+                lanes,
+            } => Self::Fill(dst_start, value_start, count, lanes),
             LinearOp::StoreOutput { src } => Self::Store(src),
             LinearOp::StoreOutputRange {
                 start,
@@ -148,18 +159,50 @@ impl Instruction {
 /// lowering so unique programs keep their direct constant-offset loads.
 #[derive(Default)]
 pub(super) struct RowTemplates {
+    calls: Option<Rc<CompiledPureCallTable>>,
     bodies: HashMap<Vec<Instruction>, Option<FuncId>>,
 }
 
 impl RowTemplates {
-    fn key(row: &[LinearOp]) -> Option<Vec<Instruction>> {
-        row.iter().map(Instruction::key).collect()
+    fn key(row: &[LinearOp], calls: Option<&CompiledPureCallTable>) -> Option<Vec<Instruction>> {
+        // A second call could reuse an earlier result by owner identity.
+        // A single non-observing call depends only on its checked entry.
+        let mut available = calls;
+        row.iter()
+            .map(|op| {
+                if let Some(instruction) = Instruction::key(op) {
+                    return Some(instruction);
+                }
+                let (dst, inputs, site) = match op {
+                    LinearOp::PureCall {
+                        dst_start,
+                        input_starts,
+                        site,
+                    } => (*dst_start, input_starts, PureCallInvocation::Primal(site)),
+                    LinearOp::PureCallDirectional {
+                        dst_start,
+                        input_starts,
+                        site,
+                    } => (
+                        *dst_start,
+                        input_starts,
+                        PureCallInvocation::Directional(site),
+                    ),
+                    _ => return None,
+                };
+                let function = available.take()?.row_entry(site)?;
+                Some(Instruction::Call(dst, function, inputs.clone()))
+            })
+            .collect()
     }
 
-    pub(super) fn repeated(rows: &[Vec<LinearOp>]) -> Self {
+    pub(super) fn repeated(
+        rows: &[Vec<LinearOp>],
+        calls: Option<Rc<CompiledPureCallTable>>,
+    ) -> Self {
         let mut counts = HashMap::new();
         for row in rows {
-            if let Some(key) = Self::key(row) {
+            if let Some(key) = Self::key(row, calls.as_deref()) {
                 counts
                     .entry(key)
                     .and_modify(|seen| *seen = true)
@@ -167,6 +210,7 @@ impl RowTemplates {
             }
         }
         Self {
+            calls,
             bodies: counts
                 .into_iter()
                 .filter_map(|(k, repeated)| repeated.then_some((k, None)))
@@ -178,7 +222,7 @@ impl RowTemplates {
         if self.bodies.is_empty() {
             return None;
         }
-        self.bodies.get_mut(&Self::key(row)?)
+        self.bodies.get_mut(&Self::key(row, self.calls.as_deref())?)
     }
 
     pub(super) fn compile(

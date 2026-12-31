@@ -8,7 +8,7 @@ use super::{
     model::{Method, Model},
     propose, validate,
 };
-use rumoca_pass_schedule::worksharing::{cyclic::Cyclic, grid::Domain};
+use rumoca_phase_schedule::worksharing::{cyclic::Cyclic, grid::Domain};
 use std::collections::BTreeMap;
 
 fn specimen(samples: &[(u32, u64)]) -> data::Dataset {

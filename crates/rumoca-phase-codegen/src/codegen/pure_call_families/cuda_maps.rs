@@ -7,7 +7,7 @@ use std::{
 
 use rumoca_core::native_body::{NativeBody, PtxArithmetic};
 use rumoca_ir_solve::{self as solve, SolveOperation as Op};
-use rumoca_pass_schedule::{Group, schedule};
+use rumoca_phase_schedule::{Group, schedule};
 use rumoca_phase_solve::map_workers::{
     SolveMapCompletion, SolveMapInput, SolveMapStage, prepare_map_stages,
 };

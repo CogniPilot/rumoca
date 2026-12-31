@@ -1,7 +1,7 @@
 //! Convert primitive timing records to portable scheduler prices. Graph
 //! construction and device calibration have independent lifetimes.
 use super::{identification::HardwareFit, probes::Observation as DeviceRow, processor::Sample};
-use rumoca_pass_schedule::{
+use rumoca_phase_schedule::{
     graph::{Destinations, Device, Graph, Op, Prices},
     hardware::{Curve, Estimate, Hardware, Kernel, Observation, Profile, Reduction, Task},
     layout::Step as Placement,
@@ -340,7 +340,7 @@ pub struct Check {
 }
 
 pub fn check_prediction(expected_ns: u64, samples_ns: &[u64]) -> Option<Check> {
-    let check = rumoca_pass_schedule::hardware::check_prediction(expected_ns, samples_ns)?;
+    let check = rumoca_phase_schedule::hardware::check_prediction(expected_ns, samples_ns)?;
     Some(Check {
         observed_ns: check.observed_ns,
         relative_error: check.relative_error,
@@ -351,7 +351,7 @@ pub fn check_prediction(expected_ns: u64, samples_ns: &[u64]) -> Option<Check> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rumoca_pass_schedule::graph::{Node, Work};
+    use rumoca_phase_schedule::graph::{Node, Work};
 
     #[test]
     fn report_follows_the_chosen_partial_chain_and_its_tails() {

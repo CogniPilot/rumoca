@@ -13,18 +13,56 @@ use rumoca_ir_flat::{self as flat, StatementVisitor};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::ops::ControlFlow;
 
-type Selections = Vec<(DefId, DefId)>;
+/// Named packages share a binding. An inline redeclaration belongs to
+/// one slot of one component, even when it keeps the same package.
+#[derive(Clone, Copy, Eq, Hash, PartialEq)]
+enum SlotBinding {
+    Package(DefId),
+    Modified(InstanceId, DefId),
+}
+
+impl SlotBinding {
+    fn selected(ctx: &Context, owner: InstanceId, slot: DefId) -> Option<Self> {
+        if let Some((component, modified)) = ctx.modified_package_key(owner, slot) {
+            return Some(Self::Modified(component, modified));
+        }
+        let (package, _) = ctx.selected_package(slot, Some(owner))?;
+        (package != slot).then_some(Self::Package(package))
+    }
+
+    fn scope(self, ctx: &Context) -> &str {
+        match self {
+            Self::Package(package) => &ctx.target_def_names[&package],
+            Self::Modified(component, slot) => {
+                &ctx.modified_package_scopes[&(component, slot)].scope
+            }
+        }
+    }
+}
+
+#[derive(Eq, Hash, PartialEq)]
+struct Selections {
+    slots: Vec<(DefId, SlotBinding)>,
+    receiver: Option<SlotBinding>,
+}
+
+#[derive(Clone, Copy)]
+struct Caller {
+    owner: InstanceId,
+    receiver: Option<SlotBinding>,
+}
+
 type Uses = FxHashMap<FunctionInstanceId, Vec<DefId>>;
 
 pub(crate) fn specialize_package_constants(
     flat: &mut flat::Model,
-    ctx: &Context,
+    ctx: &mut Context,
     classes: &ast::ClassDefIndex<'_>,
 ) -> Result<(), FlattenError> {
     if ctx.class_package_selections.is_empty() || flat.functions.is_empty() {
         return Ok(());
     }
-    let lexical = LexicalCalls::collect(flat, classes);
+    let lexical = LexicalCalls::collect(flat, classes, ctx);
     let uses = package_dependencies(flat, ctx, &lexical);
     if uses.is_empty() {
         return Ok(());
@@ -50,11 +88,11 @@ pub(crate) fn specialize_package_constants(
         functions: std::mem::take(&mut flat.functions),
         selected: FxHashMap::default(),
         pending: Vec::new(),
-        owner: None,
+        caller: None,
     };
     flat::rewrite_model_expressions(flat, &mut rewriter)?;
-    while let Some((owner, mut function)) = rewriter.pending.pop() {
-        rewriter.owner = Some(owner);
+    while let Some((caller, mut function)) = rewriter.pending.pop() {
+        rewriter.caller = Some(caller);
         for default in function
             .inputs
             .iter_mut()
@@ -83,34 +121,69 @@ fn slot_read(name: &Reference) -> Option<DefId> {
 /// Check the resolved source occurrence to distinguish an inherited call
 /// from an explicit selection of the base class's own package (MLS §5.3).
 #[derive(Default)]
-struct LexicalCalls(FxHashSet<(DefId, Span)>);
+struct LexicalCalls {
+    unqualified: FxHashSet<(DefId, Span)>,
+    receivers: FxHashMap<Span, DefId>,
+}
 
 impl LexicalCalls {
-    fn collect(model: &flat::Model, classes: &ast::ClassDefIndex<'_>) -> Self {
+    fn collect(model: &flat::Model, classes: &ast::ClassDefIndex<'_>, ctx: &Context) -> Self {
         let mut calls = Self::default();
         let mut visited = FxHashSet::default();
-        for id in model
+        let mut pending = model
             .functions
             .values()
             .filter_map(|function| function.def_id)
-        {
+            .collect::<Vec<_>>();
+        if !ctx.modified_package_scopes.is_empty() {
+            pending.extend(Self::modified_classes(model, ctx));
+        }
+        while let Some(id) = pending.pop() {
             if visited.insert(id)
                 && let Some(class) = classes.get(id)
             {
+                pending.extend(class.extends.iter().filter_map(|base| base.base_def_id));
                 let _ = calls.visit_class_def(class);
             }
         }
         calls
     }
 
+    /// A slot may be declared in a base and used by any derived class.
+    /// Consult those sources because qualification can give two distinct
+    /// slots (L.f and R.f) the same package path.
+    fn modified_classes<'a>(
+        model: &'a flat::Model,
+        ctx: &'a Context,
+    ) -> impl Iterator<Item = DefId> + 'a {
+        ctx.class_package_selections
+            .iter()
+            .filter_map(|(&instance, selections)| {
+                let owner = ctx.constant_owner_for_class(instance)?;
+                let modified = selections
+                    .keys()
+                    .any(|slot| ctx.modified_package_scopes.contains_key(&(owner, *slot)));
+                modified
+                    .then(|| model.instance_relations.get(&instance)?.declaration)
+                    .flatten()
+            })
+    }
+
     fn target(&self, name: &Reference) -> Option<FunctionInstanceId> {
         let path = name.component_ref()?;
         if path.local()
-            || (path.parts().len() > 1 && !self.0.contains(&(path.target_def_id(), path.span())))
+            || (path.parts().len() > 1
+                && !self
+                    .unqualified
+                    .contains(&(path.target_def_id(), path.span())))
         {
             return None;
         }
         Some(name.resolved_function()?.instance_id)
+    }
+
+    fn receiver(&self, name: &Reference) -> Option<DefId> {
+        self.receivers.get(&name.span()?).copied()
     }
 }
 
@@ -121,12 +194,15 @@ impl Visitor for LexicalCalls {
         _: &[ast::Expression],
         _: ast::visitor::FunctionCallContext,
     ) -> ControlFlow<()> {
-        if !comp.local
-            && comp.parts.len() == 1
-            && !comp.span.is_dummy()
-            && let Some(def) = comp.target_def_id()
-        {
-            self.0.insert((def, comp.span));
+        if comp.local || comp.span.is_dummy() {
+            return ControlFlow::Continue(());
+        }
+        if let [slot, _, ..] = comp.parts.as_slice() {
+            if let Some(slot) = slot.def_id {
+                self.receivers.insert(comp.span, slot);
+            }
+        } else if let Some(def) = comp.target_def_id() {
+            self.unqualified.insert((def, comp.span));
         }
         ControlFlow::Continue(())
     }
@@ -134,6 +210,7 @@ impl Visitor for LexicalCalls {
 
 struct Dependencies<'a> {
     lexical: &'a LexicalCalls,
+    modified: &'a FxHashSet<DefId>,
     slots: Vec<DefId>,
     calls: Vec<FunctionInstanceId>,
 }
@@ -145,12 +222,20 @@ impl ExpressionVisitor for Dependencies<'_> {
         if let Some(slot) = slot_read(name) {
             self.slots.push(slot);
         }
+        if !self.modified.is_empty()
+            && let Some(declaration) = name.target_def_id()
+            && self.modified.contains(&declaration)
+        {
+            self.slots.push(declaration);
+        }
         self.walk_var_ref(name, subscripts);
     }
 
     fn visit_function_call(&mut self, name: &Reference, args: &[Expression], constructor: bool) {
         if let Some(callee) = self.lexical.target(name) {
             self.calls.push(callee);
+        } else if let Some(slot) = self.lexical.receiver(name) {
+            self.slots.push(slot);
         }
         self.walk_function_call(name, args, constructor);
     }
@@ -172,6 +257,11 @@ impl StatementVisitor for Dependencies<'_> {
 
 /// Propagate each reachable slot once per call edge, including recursive calls.
 fn package_dependencies(flat: &flat::Model, ctx: &Context, lexical: &LexicalCalls) -> Uses {
+    let modified = ctx
+        .modified_package_scopes
+        .values()
+        .flat_map(|package| package.declarations.iter().copied())
+        .collect::<FxHashSet<_>>();
     let slots: FxHashSet<_> = ctx
         .class_package_selections
         .values()
@@ -186,26 +276,31 @@ fn package_dependencies(flat: &flat::Model, ctx: &Context, lexical: &LexicalCall
         };
         let mut deps = Dependencies {
             lexical,
+            modified: &modified,
             slots: Vec::new(),
             calls: Vec::new(),
         };
         for statement in &function.body {
             deps.visit_statement(statement);
         }
-        for default in function
+        for parameter in function
             .inputs
             .iter()
             .chain(&function.outputs)
             .chain(&function.locals)
-            .filter_map(|param| param.default.as_ref())
         {
-            deps.visit_expression(default);
+            if let Some(default) = &parameter.default {
+                deps.visit_expression(default);
+            }
+            for subscript in &parameter.shape_expr {
+                deps.visit_subscript(subscript);
+            }
         }
         for callee in deps.calls {
             callers.entry(callee).or_default().push(id);
         }
         for slot in deps.slots {
-            if slots.contains(&slot) {
+            if slots.contains(&slot) || modified.contains(&slot) {
                 pending.push((id, slot));
             }
         }
@@ -225,31 +320,56 @@ fn package_dependencies(flat: &flat::Model, ctx: &Context, lexical: &LexicalCall
 }
 
 struct Specializer<'a> {
-    ctx: &'a Context,
+    ctx: &'a mut Context,
     uses: Uses,
     lexical: &'a LexicalCalls,
     next: u32,
     indices: FxHashMap<FunctionInstanceId, usize>,
     functions: flat::VarNameIndexMap<Function>,
     selected: FxHashMap<(FunctionInstanceId, Selections), (VarName, FunctionInstanceId)>,
-    pending: Vec<(InstanceId, Function)>,
-    owner: Option<InstanceId>,
+    pending: Vec<(Caller, Function)>,
+    caller: Option<Caller>,
 }
 
 impl Specializer<'_> {
-    fn callee(&mut self, name: &Reference) -> Option<Reference> {
-        let owner = self.owner.or(name.instance_id())?;
-        let selections = self.ctx.class_package_selections.get(&owner)?;
-        let id = self.lexical.target(name)?;
-        let bindings: Selections = self
-            .uses
-            .get(&id)?
+    fn bindings(&self, name: &Reference, id: FunctionInstanceId) -> Option<(Caller, Selections)> {
+        let owner = self
+            .caller
+            .map(|caller| caller.owner)
+            .or(name.instance_id())?;
+        self.ctx.class_package_selections.get(&owner)?;
+        let reads = self.uses.get(&id).map_or(&[][..], Vec::as_slice);
+        let lexical = self.lexical.target(name).is_some();
+        let receiver = if let Some(slot) = self.lexical.receiver(name) {
+            SlotBinding::selected(self.ctx, owner, slot)
+        } else if lexical {
+            self.caller.and_then(|caller| caller.receiver)
+        } else {
+            None
+        }
+        .filter(|binding| match binding {
+            // A top-level call is already collected through its named
+            // package. A call inside a shared helper still names the slot.
+            SlotBinding::Package(_) => self.caller.is_some(),
+            SlotBinding::Modified(component, slot) => {
+                let package = &self.ctx.modified_package_scopes[&(*component, *slot)];
+                reads.iter().any(|read| package.declarations.contains(read))
+            }
+        });
+        let slots = reads
             .iter()
-            .filter_map(|slot| selections.get(slot).map(|package| (*slot, *package)))
-            .collect();
-        if bindings.is_empty() {
+            .filter(|_| lexical)
+            .filter_map(|&slot| Some((slot, SlotBinding::selected(self.ctx, owner, slot)?)))
+            .collect::<Vec<_>>();
+        if slots.is_empty() && receiver.is_none() {
             return None;
         }
+        Some((Caller { owner, receiver }, Selections { slots, receiver }))
+    }
+
+    fn callee(&mut self, name: &Reference) -> Option<Reference> {
+        let id = name.resolved_function()?.instance_id;
+        let (caller, bindings) = self.bindings(name, id)?;
         let key = (id, bindings);
         let (selected, instance_id) = match self.selected.get(&key) {
             Some(binding) => binding.clone(),
@@ -261,7 +381,11 @@ impl Specializer<'_> {
                 function.name = selected.clone();
                 function.instance_id = Some(instance_id);
                 self.selected.insert(key, (selected.clone(), instance_id));
-                self.pending.push((owner, function));
+                if let Some(receiver) = caller.receiver {
+                    let scope = receiver.scope(self.ctx).to_owned();
+                    self.ctx.function_package_scopes.insert(instance_id, scope);
+                }
+                self.pending.push((caller, function));
                 (selected, instance_id)
             }
         };
@@ -274,10 +398,12 @@ impl Specializer<'_> {
         let path = source
             .with_replaced_parts(vec![leaf])
             .expect("a fresh function name preserves a checked path");
-        Some(
-            name.with_rewritten_component_reference(selected.to_string(), path)
-                .with_resolved_function(target),
-        )
+        let mut specialized =
+            Reference::generated_component_reference(path).with_resolved_function(target);
+        if let Some(owner) = name.instance_id() {
+            specialized = specialized.with_instance_id(owner);
+        }
+        Some(specialized)
     }
 
     fn allocate(&mut self, base: &VarName) -> (VarName, FunctionInstanceId) {
@@ -292,15 +418,27 @@ impl Specializer<'_> {
     }
 
     fn member(&self, name: &Reference) -> Option<Reference> {
-        let owner = self.owner?;
-        let slot = slot_read(name)?;
-        let (package, path) = self.ctx.selected_package(slot, Some(owner))?;
-        if slot == package {
-            return None;
-        }
+        let caller = self.caller?;
+        let owner = caller.owner;
         let parts = name.component_ref()?.parts();
-        let mut qualified = path.to_owned();
-        for field in &parts[1..] {
+        let (binding, fields) = match parts {
+            [leaf] => {
+                let binding = caller.receiver?;
+                let scope = binding.scope(self.ctx);
+                if !self
+                    .ctx
+                    .constant_values_by_scope
+                    .contains_key(&(scope.to_owned(), leaf.def_id))
+                {
+                    return None;
+                }
+                (binding, parts)
+            }
+            [slot, fields @ ..] => (SlotBinding::selected(self.ctx, owner, slot.def_id)?, fields),
+            [] => return None,
+        };
+        let mut qualified = binding.scope(self.ctx).to_owned();
+        for field in fields {
             qualified.push('.');
             qualified.push_str(&field.ident);
         }

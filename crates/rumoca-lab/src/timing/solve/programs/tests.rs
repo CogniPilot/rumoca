@@ -1,7 +1,7 @@
 use super::*;
 use crate::timing::solve::{Metadata, Selection};
 use rumoca_ir_solve::{BinaryOp, UnaryOp};
-use rumoca_pass_schedule::graph::Graph;
+use rumoca_phase_schedule::graph::Graph;
 
 fn project(ops: &[LinearOp], instances: u64) -> Export {
     let mut result = Export {

@@ -486,7 +486,7 @@ can serve every decision in reverse order. The G1 runner labels those
 measurements `rebuild = true` and prices them separately from saved
 trajectories, even when the number of worlds and steps agrees.
 
-Use `rumoca_pass_schedule::sequence::retention::Profile` to compare
+Use `rumoca_phase_schedule::sequence::retention::Profile` to compare
 implementations. Measure **complete, synchronized updates** for each
 batch size and horizon. Include the cost of recording the forward pass.
 One zero-record measurement supplies the common baseline. Add measured
@@ -501,7 +501,7 @@ implementations, batch sizes or horizons. Equal prices favor less memory.
 An unmeasured shape has no prediction.
 
 When two kinds of saved values share a memory budget, use
-`rumoca_pass_schedule::sequence::retention::Portfolio`. For example,
+`rumoca_phase_schedule::sequence::retention::Portfolio`. For example,
 saving policy activation derivatives leaves less space for physics
 checkpoints. Measure the whole update at several checkpoint counts
 for **each** policy reservation, including zero checkpoints. Each

@@ -315,6 +315,48 @@ fn selected_count(model: &flat::Model, reference: &rumoca_core::Reference) -> i6
 }
 
 #[test]
+fn inline_package_modifiers_select_distinct_function_bodies() {
+    let source = r#"
+package F
+  package A
+    constant Real c=10;
+    function f input Real x; output Real y; algorithm y:=c*x; end f;
+  end A;
+  package B=A(c=30);
+  model Parent
+    replaceable package L=A;
+    replaceable package R=A;
+  end Parent;
+  model Inner
+    extends Parent;
+    Real x, y, z;
+  equation
+    x=L.f(time);
+    y=R.f(time);
+    z=F.A.f(time);
+  end Inner;
+  model Pair
+    Inner both(redeclare package L=A(c=1000), redeclare package R=A(c=4197));
+    Inner named(redeclare package L=B);
+  end Pair;
+end F;
+"#;
+    let model = Fixture::prepare(source, "<inline-package>", "F.Pair")
+        .flatten()
+        .expect("flatten inline package selections");
+    let mut calls = CallReferences::default();
+    for equation in &model.equations {
+        calls.visit_expression(&equation.residual);
+    }
+    let values: Vec<_> = calls
+        .references
+        .iter()
+        .map(|call| selected_count(&model, call))
+        .collect();
+    assert_eq!(values, [1000, 4197, 10, 30, 10, 10]);
+}
+
+#[test]
 fn inherited_function_reads_the_redeclared_package_constants() {
     let model = Fixture::prepare(CLASS_PACKAGE_READS, "<inherited-settings>", "Derived")
         .flatten()

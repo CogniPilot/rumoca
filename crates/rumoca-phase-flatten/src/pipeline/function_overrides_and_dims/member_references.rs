@@ -73,13 +73,21 @@ fn resolve_override_member_projection_name(
 
     for member_index in (1..parts.len()).rev() {
         let source_package = path.prefix(member_index)?.to_flat_string();
-        let Some(source_package_def_id) = ctx
-            .class_index
-            .get_by_qualified_name(&source_package)
-            .and_then(|class_def| class_def.def_id)
-        else {
+        let Some(source) = ctx.class_index.get_by_qualified_name(&source_package) else {
             continue;
         };
+        let Some(source_package_def_id) = source.def_id else {
+            continue;
+        };
+        // An explicit read of the concrete package (A.c) is independent
+        // of a component's redeclaration of a slot to that package (M=A).
+        if source.class_type == rumoca_core::ClassType::Package
+            && !source.is_replaceable
+            && let Some([.., prefix, _]) = reference.component_ref().map(|path| path.parts())
+            && prefix.def_id == source_package_def_id
+        {
+            return None;
+        }
         let Some(package) = ctx.concrete_override_package_for_source_package(source_package_def_id)
         else {
             continue;

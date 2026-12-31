@@ -3,7 +3,7 @@
 
 use super::*;
 use rumoca_core::ExtentConstraint;
-use rumoca_core::foreign_read::{MatRead, ReadArgument, ReadElement};
+use rumoca_core::foreign_read::{MatRead, ReadArgument};
 
 pub(super) fn writer_matches(
     storage: &Storage,
@@ -92,12 +92,8 @@ pub(super) fn reader_matches(
             _ => return false,
         };
         let value_type = &storage.value_types[type_id as usize];
-        let element = match element {
-            ReadElement::String => ScalarType::String,
-            ReadElement::Integer => ScalarType::Integer,
-            ReadElement::Real => ScalarType::Real,
-            ReadElement::Boolean => ScalarType::Boolean,
-            ReadElement::Enumeration(_) => return false,
+        let Some(element) = io::read_scalar(element) else {
+            return false;
         };
         value_type.scalar_type() == element
             && value_type.rank() == rank

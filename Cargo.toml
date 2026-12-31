@@ -29,8 +29,6 @@ members = [
     "crates/rumoca-reference",
     "crates/rumoca-ir-dae",
     "crates/rumoca-ir-solve",
-    "crates/rumoca-pass-workspace",
-    "crates/rumoca-pass-schedule",
     "crates/rumoca-eval-ast",
     "crates/rumoca-eval-flat",
     "crates/rumoca-eval-dae",
@@ -49,6 +47,8 @@ members = [
     "crates/rumoca-phase-dae",
     "crates/rumoca-phase-structural",
     "crates/rumoca-phase-solve",
+    "crates/rumoca-phase-workspace",
+    "crates/rumoca-phase-schedule",
     "crates/rumoca-signal-frame",
     "crates/rumoca-codec",
     "crates/rumoca-codec-flatbuffers",
@@ -116,8 +116,6 @@ rumoca-contracts = { path = "crates/rumoca-contracts" }
 rumoca-reference = { path = "crates/rumoca-reference" }
 rumoca-ir-dae = { path = "crates/rumoca-ir-dae" }
 rumoca-ir-solve = { path = "crates/rumoca-ir-solve" }
-rumoca-pass-workspace = { path = "crates/rumoca-pass-workspace" }
-rumoca-pass-schedule = { path = "crates/rumoca-pass-schedule" }
 rumoca-eval-ast = { path = "crates/rumoca-eval-ast" }
 rumoca-eval-flat = { path = "crates/rumoca-eval-flat" }
 rumoca-eval-dae = { path = "crates/rumoca-eval-dae" }
@@ -134,6 +132,8 @@ rumoca-phase-resolve = { path = "crates/rumoca-phase-resolve" }
 rumoca-phase-dae = { path = "crates/rumoca-phase-dae" }
 rumoca-phase-structural = { path = "crates/rumoca-phase-structural" }
 rumoca-phase-solve = { path = "crates/rumoca-phase-solve", default-features = false }
+rumoca-phase-workspace = { path = "crates/rumoca-phase-workspace" }
+rumoca-phase-schedule = { path = "crates/rumoca-phase-schedule" }
 rumoca-phase-codegen = { path = "crates/rumoca-phase-codegen" }
 rumoca-phase-galec = { path = "crates/rumoca-phase-galec" }
 rumoca-signal-frame = { path = "crates/rumoca-signal-frame" }

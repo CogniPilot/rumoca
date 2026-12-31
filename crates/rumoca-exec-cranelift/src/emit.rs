@@ -753,7 +753,7 @@ fn compile_residual_functions(
     selectable: bool,
 ) -> Result<Vec<PendingResidual>, CompileError> {
     let mut templates = if selectable {
-        RowTemplates::repeated(rows)
+        RowTemplates::repeated(rows, emitter.pure_calls.clone())
     } else {
         RowTemplates::default()
     };
@@ -887,7 +887,7 @@ fn compile_jacobian_rows_attached(
 ) -> Result<CompiledJacobianRows, CompileError> {
     let mut emitter = CraneliftEmitter::new(pure_calls.clone())?;
     let plans = plan_rows(rows)?;
-    let mut templates = RowTemplates::repeated(rows);
+    let mut templates = RowTemplates::repeated(rows, pure_calls.clone());
     let mut func_ids = checked_vec_with_capacity(rows.len(), "Jacobian row function ids")?;
     for (index, row) in rows.iter().enumerate() {
         validate_row_supported_by_jit(row, RowKind::JacobianV)?;

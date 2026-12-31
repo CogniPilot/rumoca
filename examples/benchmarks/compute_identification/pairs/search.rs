@@ -6,7 +6,7 @@ use super::{
     data::{Entry, Plan, Trial, columns},
     estimator::{Model, Prediction},
 };
-use rumoca_pass_schedule::product::minimum_pair;
+use rumoca_phase_schedule::product::minimum_pair;
 use std::collections::{BTreeMap, BTreeSet, btree_map};
 
 pub struct Proposal {

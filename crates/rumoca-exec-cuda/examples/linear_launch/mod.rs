@@ -8,7 +8,7 @@ mod target;
 
 use crate::{Result, resident_limits::config};
 use rumoca_exec_cuda::{CUfunction, CudaDriver, CudaKernelResources};
-use rumoca_pass_schedule::worksharing::{
+use rumoca_phase_schedule::worksharing::{
     cyclic::Cyclic,
     grid::{Domain, Partition},
 };

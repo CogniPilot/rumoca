@@ -12,8 +12,13 @@
 //! `ModelicaServices` resolves it; any other name has the C meaning.
 
 mod resources;
+mod scanning;
+// The expression renderer preserves the Modelica grouping and digit bounds.
+#[rustfmt::skip]
+#[allow(clippy::double_parens, clippy::manual_range_contains)]
+mod tokens;
 
-use rumoca_core::foreign_read::{FULL_PATH_NAME, MatRead, ReadArgument, ReadElement};
+use rumoca_core::foreign_read::{FULL_PATH_NAME, MatRead, ReadArgument, ReadElement, TextScan};
 use rumoca_core::resource_roots::ResourceRoots;
 use rumoca_mat as mat;
 
@@ -35,6 +40,10 @@ pub enum TranslationRead {
     StringsLength,
     /// `result = ModelicaStrings_substring(string, startIndex, endIndex)`.
     StringsSubstring,
+    /// One-based byte index after leading ASCII whitespace.
+    SkipWhiteSpace,
+    /// Next byte index and signed C integer, in external argument order.
+    ScanInteger,
     /// `external "builtin" utf8Octets(text, octets)`.
     Utf8Octets,
 }
@@ -92,6 +101,8 @@ impl TranslationRead {
             Self::StringsCompare,
             Self::StringsLength,
             Self::StringsSubstring,
+            Self::SkipWhiteSpace,
+            Self::ScanInteger,
         ]
         .into_iter()
         .find(|read| read.entry_point() == entry_point)
@@ -107,6 +118,8 @@ impl TranslationRead {
             Self::StringsLength => "ModelicaStrings_length",
             Self::Utf8Octets => "utf8Octets",
             Self::StringsSubstring => "ModelicaStrings_substring",
+            Self::SkipWhiteSpace => TextScan::SkipWhiteSpace.entry_point(),
+            Self::ScanInteger => TextScan::Integer.entry_point(),
         }
     }
 
@@ -120,6 +133,8 @@ impl TranslationRead {
             Self::ReadRealMatrix => MatRead::RealMatrix.interface(),
             Self::StringsCompare => &[STRING, STRING, Input(Boolean)],
             Self::StringsSubstring => &[STRING, Input(Integer), Input(Integer)],
+            Self::SkipWhiteSpace => TextScan::SkipWhiteSpace.interface(),
+            Self::ScanInteger => TextScan::Integer.interface(),
         }
     }
 
@@ -130,6 +145,8 @@ impl TranslationRead {
             Self::ReadMatrixSizes | Self::ReadRealMatrix | Self::Utf8Octets => None,
             Self::StringsCompare => Some(ReadElement::Enumeration(COMPARE_LITERALS)),
             Self::StringsLength => Some(Integer),
+            Self::SkipWhiteSpace => TextScan::SkipWhiteSpace.returns(),
+            Self::ScanInteger => TextScan::Integer.returns(),
         }
     }
 
@@ -161,6 +178,9 @@ impl TranslationRead {
             message,
         };
         match (self, inputs) {
+            (Self::SkipWhiteSpace | Self::ScanInteger, _) => {
+                scanning::evaluate(self, inputs).ok_or_else(mismatch)
+            }
             (Self::FullPathName, [Value::String(name)]) => {
                 let path = resources.file_name(name).map_err(failure)?;
                 Ok(vec![Value::String(resources::full_path_name(&path, name))])

@@ -68,6 +68,8 @@ fn catalog_rows_are_identified_by_language_and_entry_point() {
         TranslationRead::StringsCompare,
         TranslationRead::StringsLength,
         TranslationRead::StringsSubstring,
+        TranslationRead::ScanInteger,
+        TranslationRead::SkipWhiteSpace,
     ] {
         assert_eq!(
             TranslationRead::from_external("C", read.entry_point()),
@@ -82,7 +84,12 @@ fn catalog_rows_are_identified_by_language_and_entry_point() {
             .iter()
             .filter(|argument| matches!(argument, ReadArgument::Output(..)))
             .count();
-        assert_eq!(outputs + usize::from(read.returns().is_some()), 1);
+        let expected = if read == TranslationRead::ScanInteger {
+            2
+        } else {
+            1
+        };
+        assert_eq!(outputs + usize::from(read.returns().is_some()), expected);
     }
 }
 
@@ -260,6 +267,50 @@ fn string_comparison_orders_bytes_as_strcmp_does() {
     assert_eq!(
         TranslationRead::StringsCompare.returns(),
         Some(ReadElement::Enumeration(&["Less", "Equal", "Greater"]))
+    );
+}
+
+#[test]
+fn integer_scanner_consumes_a_complete_token_or_nothing() {
+    let roots = ResourceRoots::new();
+    let scan = |s: &str, start, unsigned| {
+        TranslationRead::ScanInteger.evaluate(
+            &[string(s), Value::Integer(start), Value::Bool(unsigned)],
+            &roots,
+        )
+    };
+    for (text, start, unsigned, next, number) in [
+        ("é \t-42,", 3, false, 8, -42),
+        ("  +4", 1, false, 5, 4),
+        ("  +4", 1, true, 1, 0),
+        ("43\0.4", 1, true, 3, 43),
+        ("1 -3e", 2, false, 2, 0),
+        ("  53.4", 1, false, 1, 0),
+        ("42E+", 1, false, 1, 0),
+        ("1", 2, false, 2, 0),
+        ("", 1, false, 1, 0),
+        ("2147483647", 1, true, 11, 2147483647),
+        ("-2147483648", 1, false, 12, -2147483648),
+    ] {
+        assert_eq!(
+            scan(text, start, unsigned),
+            Ok(vec![Value::Integer(next), Value::Integer(number)]),
+            "{text:?}"
+        );
+    }
+    for (text, next) in [("0".repeat(99), 100), ("0".repeat(100), 1)] {
+        assert_eq!(
+            scan(&text, 1, false),
+            Ok(vec![Value::Integer(next), Value::Integer(0)])
+        );
+    }
+    for (text, start) in [("4", 0), ("4", 3), ("2147483648", 1), ("-2147483649", 1)] {
+        assert!(scan(text, start, false).is_err());
+    }
+    assert_eq!(
+        TranslationRead::SkipWhiteSpace
+            .evaluate(&[string("\t\n\x0b\x0c\r \0"), Value::Integer(1)], &roots),
+        Ok(vec![Value::Integer(7)])
     );
 }
 

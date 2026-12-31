@@ -317,6 +317,16 @@ const ALLOWED_PHASE_TO_PHASE_DEPENDENCIES: &[(&str, &str, &str)] = &[
         "rendering consumes shared Solve prerequisite analyses over checked programs",
     ),
     (
+        "rumoca-phase-codegen",
+        "rumoca-phase-schedule",
+        "renderers and device runtimes share scheduling analysis over admitted variants",
+    ),
+    (
+        "rumoca-phase-codegen",
+        "rumoca-phase-workspace",
+        "renderers and native execution share placement analysis over checked lifetimes",
+    ),
+    (
         "rumoca-phase-autodiff",
         "rumoca-phase-parse",
         "Jacobian synthesis emits Modelica text and reads it back through the one parser, so \
@@ -677,7 +687,7 @@ fn solve_ir_owns_no_target_capacity_policy() {
 }
 
 #[test]
-fn test_ir_crates_do_not_depend_on_optimization_passes() {
+fn test_ir_crates_do_not_depend_on_phases() {
     let offenders: Vec<_> = workspace_crate_dirs(&workspace_root())
         .into_iter()
         .filter_map(|path| {
@@ -686,15 +696,15 @@ fn test_ir_crates_do_not_depend_on_optimization_passes() {
                 return None;
             }
             let manifest = fs::read_to_string(path.join("Cargo.toml")).expect("read IR manifest");
-            let passes: Vec<_> = all_manifest_dependency_names(&manifest)
+            let phases: Vec<_> = all_manifest_dependency_names(&manifest)
                 .into_iter()
-                .filter(|(_, dependency)| dependency.starts_with("rumoca-pass-"))
+                .filter(|(_, dependency)| dependency.starts_with("rumoca-phase-"))
                 .collect();
-            (!passes.is_empty()).then(|| (name.to_owned(), passes))
+            (!phases.is_empty()).then(|| (name.to_owned(), phases))
         })
         .collect();
     assert!(
         offenders.is_empty(),
-        "IR crates must not depend on optimization passes: {offenders:?}"
+        "IR crates must not depend on phases: {offenders:?}"
     );
 }

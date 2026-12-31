@@ -16,6 +16,13 @@ impl ConstantOccurrenceId {
     }
 }
 
+/// An inline modifier is written in the enclosing scope and bound in
+/// the receiving package. The declaration set tracks which reads it changes.
+pub(crate) struct ModifiedPackage {
+    pub(crate) scope: String,
+    pub(crate) declarations: rustc_hash::FxHashSet<rumoca_core::DefId>,
+}
+
 /// Context for flattening.
 pub(crate) struct Context {
     /// The flat model's shared calls as of the last evaluation round, so a
@@ -63,6 +70,13 @@ pub(crate) struct Context {
     /// exact Resolve declaration identity.
     pub(crate) constant_values_by_occurrence:
         rustc_hash::FxHashMap<ConstantOccurrenceId, rumoca_core::Expression>,
+    /// A component can redeclare two slots to the same package with different
+    /// arguments. Each such slot exposes its own scope (MLS §7.2–7.3).
+    pub(crate) modified_package_scopes:
+        rustc_hash::FxHashMap<(rumoca_core::InstanceId, rumoca_core::DefId), ModifiedPackage>,
+    /// The occurrence scope of a function specialized through a modified slot.
+    pub(crate) function_package_scopes:
+        rustc_hash::FxHashMap<rumoca_core::FunctionInstanceId, String>,
     /// Owning component occurrence for each instantiated class occurrence.
     pub(crate) class_owner_components:
         rustc_hash::FxHashMap<rumoca_core::InstanceId, rumoca_core::InstanceId>,

@@ -10,7 +10,7 @@ use rumoca_exec_cuda::{
     CUdeviceptr, CUmodule, CUstream, CudaDriver, CudaGraph, CudaGraphStage,
     CudaKernelArgument as Arg, CudaKernelStage,
 };
-use rumoca_pass_schedule::worksharing::grid::Partition;
+use rumoca_phase_schedule::worksharing::grid::Partition;
 use std::{
     cell::Cell,
     error::Error,

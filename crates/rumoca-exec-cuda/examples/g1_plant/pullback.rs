@@ -4,7 +4,7 @@
 //! Bind a priced recurrence to a captured graph once, before any enqueue.
 
 use super::Result;
-use rumoca_pass_schedule::sequence::{
+use rumoca_phase_schedule::sequence::{
     Step,
     profile::{Invocation, Profile},
 };

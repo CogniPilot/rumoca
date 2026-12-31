@@ -4,7 +4,7 @@
 //! Keep predictions for the alternatives alongside the observed winner.
 //! Validation never contributes a timing to the calibration directory.
 use super::{AuxiliaryPrefix, Costs, Result, ReverseLaunch};
-use rumoca_pass_schedule::sequence::retention::Plan;
+use rumoca_phase_schedule::sequence::retention::Plan;
 use serde::Serialize;
 use std::{fs::File, io::Write, path::Path};
 

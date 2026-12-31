@@ -21,7 +21,7 @@ use rumoca_exec_cuda::{
     CudaGraphSection::{Capture, Parallel, Stages},
     CudaWhileGraph, CudaWhileSection,
 };
-use rumoca_pass_schedule::worksharing::cyclic::Cyclic;
+use rumoca_phase_schedule::worksharing::cyclic::Cyclic;
 
 pub(crate) struct Buffers {
     pub(crate) done: CUdeviceptr,

@@ -59,7 +59,7 @@ roxmltree = { version = "0.21", optional = true }
 zeno = { version = "0.3.3", optional = true }
 rumoca-core = { path = "../rumoca-core", optional = true }
 rumoca-ir-solve = { path = "../rumoca-ir-solve", optional = true }
-rumoca-pass-schedule = { path = "../rumoca-pass-schedule" }
+rumoca-phase-schedule = { path = "../rumoca-phase-schedule" }
 serde_json = { version = "1", optional = true }
 web-time = { version = "1", optional = true }
 gltf = { version = "1.4", default-features = false, features = ["utils", "names", "extras", "extensions", "KHR_texture_transform", "allow_empty_texture"], optional = true }

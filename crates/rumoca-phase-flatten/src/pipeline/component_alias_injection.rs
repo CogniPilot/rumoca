@@ -801,7 +801,10 @@ fn apply_package_selection_layers(
             request.tree,
             request.class_index,
             alias_scope,
-            request.component_instance_id,
+            (
+                request.component_instance_id,
+                Some(class_override.alias_def_id),
+            ),
             layer,
             (modifier_context, &written),
             ctx,
@@ -812,7 +815,7 @@ fn apply_package_selection_layers(
                 request.tree,
                 request.class_index,
                 &lowered_alias_scope,
-                request.component_instance_id,
+                (request.component_instance_id, None),
                 layer,
                 (modifier_context, &written),
                 ctx,
@@ -938,7 +941,7 @@ fn inject_active_component_class_override(
         request.tree,
         request.class_index,
         request.comp_scope,
-        request.component_instance_id,
+        (request.component_instance_id, None),
         class_override,
         (request.modifier_context, request.written),
         ctx,
@@ -980,7 +983,7 @@ fn apply_inherited_package_modifiers(
                 tree,
                 class_index,
                 &scope,
-                owner,
+                (owner, Some(selection.alias_def_id)),
                 selection,
                 (context, &body.qualified_name.to_flat_string()),
                 ctx,
@@ -1001,7 +1004,7 @@ fn apply_class_override_constant_modifiers(
     tree: &ClassTree,
     class_index: &rumoca_ir_ast::ClassDefIndex<'_>,
     scope: &str,
-    component_instance_id: rumoca_core::InstanceId,
+    (owner, slot): (rumoca_core::InstanceId, Option<rumoca_core::DefId>),
     class_override: &rumoca_ir_ast::ClassOverride,
     (modifier_context, written): (&str, &str),
     ctx: &mut Context,
@@ -1016,13 +1019,20 @@ fn apply_class_override_constant_modifiers(
             written,
             ctx,
         ) {
-            ctx.constant_values_by_occurrence.insert(
-                super::constant_injection::ConstantOccurrenceId::new(
-                    component_instance_id,
-                    declaration,
-                ),
-                value,
-            );
+            if let Some(slot) = slot {
+                ctx.modified_package_scopes
+                    .entry((owner, slot))
+                    .or_insert_with(|| ModifiedPackage {
+                        scope: scope.to_owned(),
+                        declarations: Default::default(),
+                    })
+                    .declarations
+                    .insert(declaration);
+                ctx.constant_values_by_scope
+                    .insert((scope.to_owned(), declaration), value.clone());
+            }
+            ctx.constant_values_by_occurrence
+                .insert(ConstantOccurrenceId::new(owner, declaration), value);
         }
     }
 }

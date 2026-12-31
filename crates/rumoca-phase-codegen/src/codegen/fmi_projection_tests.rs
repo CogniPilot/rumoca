@@ -583,7 +583,7 @@ fn fmi_scalar_workspace_covers_assignments_and_all_tangent_modes() {
             assignments,
             tangents,
             &frames,
-            rumoca_pass_workspace::place_workspace_ranges,
+            rumoca_phase_workspace::place_workspace_ranges,
         )
     };
     for (assignments, tangents, cells) in [
@@ -634,7 +634,7 @@ fn scalar_event_workspace_keeps_the_discrete_snapshot_live_during_evaluation() {
             0,
             [0; 3],
             &frames,
-            rumoca_pass_workspace::place_workspace_ranges,
+            rumoca_phase_workspace::place_workspace_ranges,
         )
         .unwrap();
     let layout = serde_json::to_value(&plan).unwrap();
@@ -645,7 +645,7 @@ fn scalar_event_workspace_keeps_the_discrete_snapshot_live_during_evaluation() {
 
     // Preserve the extent but force simultaneous values to share the same base.
     let overlap = view.workspace(0, [0; 3], &frames, |ranges| {
-        let (_, extent) = rumoca_pass_workspace::place_workspace_ranges(ranges)?;
+        let (_, extent) = rumoca_phase_workspace::place_workspace_ranges(ranges)?;
         Some((vec![0; ranges.len()], extent))
     });
     assert!(overlap.is_err());

@@ -78,14 +78,14 @@ impl Kernel<'_> {
 
 fn session(root: &Path) -> Session {
     let mut compiler = Session::new(Default::default());
-    // BinaryFrames is encapsulated. Its parent also declares file adapters
-    // and an MSL icon, neither of which is needed by the standalone kernels.
+    // The encapsulated IO kernels do not need the parent's file adapters or icon.
     compiler
         .add_document("IO/package.mo", "within Rumoca; package IO end IO;")
         .unwrap();
     for file in [
         "package.mo",
         "IO/BinaryFrames.mo",
+        "IO/TextTokens.mo",
         "LinearAlgebra/package.mo",
         "LinearAlgebra/LU2.mo",
         "LinearAlgebra/StructuralRank.mo",
@@ -135,6 +135,7 @@ fn session(root: &Path) -> Session {
         "Simulation/FMI3.mo",
         "Tests/package.mo",
         "Tests/MATFrameTests.mo",
+        "Tests/TextTokenTests.mo",
         "Tests/ArrayKernelTests.mo",
         "Tests/DormandPrinceTests.mo",
         "Tests/DifferenceGridTests.mo",
@@ -1142,9 +1143,24 @@ fn update_elementary(compiler: &mut Session, root: &Path, write: bool) {
     );
 }
 
+fn update_text_tokens(compiler: &mut Session, root: &Path, write: bool) {
+    update_array_module(
+        root,
+        "crates/rumoca-eval-flat/src/translation_reads/tokens.rs",
+        &checked_array_root(compiler, "Rumoca.Tests.TextTokenTests"),
+        &[
+            ("Rumoca.IO.TextTokens.skipWhiteSpace", "skip_white_space"),
+            ("Rumoca.IO.TextTokens.scanInteger", "scan_integer"),
+        ],
+        &[],
+        write,
+    );
+}
+
 fn regenerate(write: bool) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut compiler = session(&root);
+    update_text_tokens(&mut compiler, &root, write);
     update_elementary(&mut compiler, &root, write);
     update(
         &root.join("crates/rumoca-ir-solve/src/fmi/fixed_step_tableau/methods.rs"),

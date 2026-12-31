@@ -7,7 +7,7 @@
 
 use super::Result;
 use crate::timing::identification::HardwareFit;
-use rumoca_pass_schedule::{
+use rumoca_phase_schedule::{
     batch::{Objective, Profile, Source, Trial},
     hardware::check_prediction,
 };

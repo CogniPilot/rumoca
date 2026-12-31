@@ -9,8 +9,8 @@ use rumoca_exec_cuda::{
     CUdeviceptr, CUfunction, CUmodule, CUstream, CudaDriver, CudaGraph, CudaGraphStage,
     CudaKernelArgument as Arg, CudaKernelStage,
 };
-use rumoca_pass_schedule::sequence::{self, Partition, Step};
-use rumoca_pass_schedule::worksharing::{LaunchLimits, LaunchShape, launch_bounds_candidates};
+use rumoca_phase_schedule::sequence::{self, Partition, Step};
+use rumoca_phase_schedule::worksharing::{LaunchLimits, LaunchShape, launch_bounds_candidates};
 use std::{
     error::Error,
     fs,

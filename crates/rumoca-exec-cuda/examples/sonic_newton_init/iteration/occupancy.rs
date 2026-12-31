@@ -6,7 +6,7 @@
 //! Size strided work per world from device-wide kernel residency.
 
 use crate::{Result, resident_limits::Config};
-use rumoca_pass_schedule::worksharing::strided_width;
+use rumoca_phase_schedule::worksharing::strided_width;
 use std::{fs, io::ErrorKind, path::Path};
 
 // The resident pitch may exceed either launch budget. Contacts are pooled

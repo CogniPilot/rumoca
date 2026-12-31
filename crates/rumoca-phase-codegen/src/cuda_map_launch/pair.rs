@@ -5,7 +5,7 @@
 
 use crate::CodegenError;
 use minijinja::{Error, ErrorKind, Value};
-use rumoca_pass_schedule::triangle;
+use rumoca_phase_schedule::triangle;
 use serde::{Deserialize, Serialize};
 
 /// Access strategy for a repeated symmetric mass product. Sparse panels

@@ -12,7 +12,7 @@ use super::{
     round_trip as link,
     workload::{Composition, Input, Invocation, Map},
 };
-use rumoca_pass_schedule::layout::{self, Region, Step, Variant};
+use rumoca_phase_schedule::layout::{self, Region, Step, Variant};
 use std::{
     collections::BTreeMap,
     fs::File,

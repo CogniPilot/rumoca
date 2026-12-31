@@ -6,7 +6,7 @@ use rumoca_ir_solve::{
     SolvePureCallTable, SolveRegisterId, SolveScalarType, SolveUnaryOperator as Unary,
     TypedProgram,
 };
-use rumoca_pass_schedule::graph::{Op, Work};
+use rumoca_phase_schedule::graph::{Op, Work};
 use std::collections::BTreeMap;
 
 type Counts = BTreeMap<Op, u64>;

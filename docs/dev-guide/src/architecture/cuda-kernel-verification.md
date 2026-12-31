@@ -148,7 +148,7 @@ timing measurements are specific to their own workloads.
 1. **Start with the existing grid partitioner.** The scheduler already
    rejects split teams and overflowing padded indices. Have a checker
    reconstruct the active lanes, offsets and strides for each
-   `rumoca-pass-schedule` candidate from its declared inputs. Include
+   `rumoca-phase-schedule` candidate from its declared inputs. Include
    world offsets and allocation lengths. For data-dependent contacts,
    require a checked capacity and a guard on every indirect index.
 2. **Bind a proof to the graph that actually launches.** Check the argument

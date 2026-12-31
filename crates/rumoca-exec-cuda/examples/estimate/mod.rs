@@ -5,7 +5,7 @@
 
 use crate::Result;
 use rumoca_exec_cuda::{CudaDriver, CudaSubmissionCost};
-use rumoca_pass_schedule::{Group, sensitivity};
+use rumoca_phase_schedule::{Group, sensitivity};
 use std::time::Instant;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]

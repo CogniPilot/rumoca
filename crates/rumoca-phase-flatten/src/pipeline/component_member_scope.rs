@@ -94,6 +94,28 @@ impl Context {
             .collect();
     }
 
+    /// An extends clause may forward another slot of this same class
+    /// (`extends Base(redeclare package N = M)`). Follow only the selected
+    /// declarations of this occurrence, stopping at the nearest modifier.
+    pub(crate) fn modified_package_key(
+        &self,
+        instance: rumoca_core::InstanceId,
+        mut slot: rumoca_core::DefId,
+    ) -> Option<(rumoca_core::InstanceId, rumoca_core::DefId)> {
+        if self.modified_package_scopes.is_empty() {
+            return None;
+        }
+        let owner = self.constant_owner_for_class(instance)?;
+        let selected = self.class_package_selections.get(&instance)?;
+        for _ in 0..selected.len() {
+            if self.modified_package_scopes.contains_key(&(owner, slot)) {
+                return Some((owner, slot));
+            }
+            slot = *selected.get(&slot)?;
+        }
+        None
+    }
+
     /// The package a class slot denotes inside `class_instance` (MLS §7.3):
     /// that occurrence's redeclaration of the slot, else the slot class itself,
     /// when it is a package, with its qualified name.

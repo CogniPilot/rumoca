@@ -7,7 +7,7 @@
 //! supplying this table. With no table, existing reverse entries are unchanged.
 
 use crate::CodegenError;
-use rumoca_pass_schedule::differentiation::{Candidates, Direction, Estimate};
+use rumoca_phase_schedule::differentiation::{Candidates, Direction, Estimate};
 use serde::Deserialize;
 use std::{collections::BTreeSet, num::NonZeroU64};
 

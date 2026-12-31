@@ -311,8 +311,11 @@ pub(super) fn resolve_source_constant<'a>(
         .instance_id()
         .and_then(|class_instance| ctx.constant_owner_for_class(class_instance))
         .map(|owner| crate::ConstantOccurrenceId::new(owner, declaration));
+    // An explicit package prefix selects one particular binding. An
+    // occurrence-wide override of the declaration may belong to another
+    // slot, even when both packages inherit the same constant (MLS §7.3).
     if let Some(occurrence) = occurrence
-        && let Some(value) = ctx.constant_values_by_occurrence.get(&occurrence)
+        && let Some(value) = occurrence_constant(name, occurrence, declaration, ctx)
     {
         return Some((SemanticConstantId::Occurrence(occurrence), value));
     }
@@ -348,6 +351,24 @@ pub(super) fn resolve_source_constant<'a>(
     }
     ctx.declaration_constant_value(name, declaration)
         .map(|value| (SemanticConstantId::Declaration(declaration), value))
+}
+
+fn occurrence_constant<'a>(
+    name: &rumoca_core::Reference,
+    occurrence: crate::ConstantOccurrenceId,
+    declaration: rumoca_core::DefId,
+    ctx: &'a Context,
+) -> Option<&'a rumoca_core::Expression> {
+    if let Some(prefix) = name.component_ref()?.parts().iter().rev().nth(1)
+        && ctx.package_def_ids.contains(&prefix.def_id)
+    {
+        let key = ctx.modified_package_key(name.instance_id()?, prefix.def_id)?;
+        let package = ctx.modified_package_scopes.get(&key)?;
+        return ctx
+            .constant_values_by_scope
+            .get(&(package.scope.clone(), declaration));
+    }
+    ctx.constant_values_by_occurrence.get(&occurrence)
 }
 
 pub(super) fn generated_constant_candidate_exists(name: &str, ctx: &Context, scope: &str) -> bool {

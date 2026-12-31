@@ -5,7 +5,7 @@
 //! Persistent bytes are in addition to a common, pre-reserved scratch area.
 //! Every producer's output is either skipped or needed by its direct successor.
 
-use rumoca_pass_schedule::layout::{Region, Variant};
+use rumoca_phase_schedule::layout::{Region, Variant};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 

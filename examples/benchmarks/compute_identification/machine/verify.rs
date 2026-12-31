@@ -15,7 +15,7 @@ use super::{
     topology,
 };
 use rumoca_exec_cuda::{CUdeviceptr, CudaGraph};
-use rumoca_pass_schedule::layout::{self, Plan, Step};
+use rumoca_phase_schedule::layout::{self, Plan, Step};
 use std::{
     fs::{self, File},
     io::{BufWriter, Write},

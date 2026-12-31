@@ -117,6 +117,7 @@ YawBoxTests
 WorldContactTests
 IOTests
 TextTests
+TextTokenTests
 DecimalTests
 MATFrameTests
 MATEncodingTests

@@ -39,7 +39,7 @@ thiserror = { workspace = true }
 
 [dev-dependencies]
 clap = { workspace = true }
-rumoca-pass-schedule = { workspace = true }
+rumoca-phase-schedule = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 toml = { workspace = true }

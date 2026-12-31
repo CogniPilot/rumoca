@@ -96,7 +96,7 @@ describes a separate search over layouts shared between producers and
 consumers. It includes a test for the case where two consumers reuse one
 packed copy.
 
-`rumoca-pass-schedule` takes an ordered graph of tasks, exclusive resources
+`rumoca-phase-schedule` takes an ordered graph of tasks, exclusive resources
 and costs in nanoseconds. Its Rust search starts at the caller's baseline,
 tries an earliest-finish assignment, then explores critical-path changes in
 order of predicted finish time. After an edit it can reassign downstream

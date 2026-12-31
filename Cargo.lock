@@ -4202,7 +4202,7 @@ dependencies = [
  "rumoca-core",
  "rumoca-eval-solve",
  "rumoca-ir-solve",
- "rumoca-pass-workspace",
+ "rumoca-phase-workspace",
  "rumoca-solver",
  "serde_json",
  "tracing",
@@ -4216,7 +4216,7 @@ dependencies = [
  "clap",
  "libloading",
  "object",
- "rumoca-pass-schedule",
+ "rumoca-phase-schedule",
  "serde",
  "serde_json",
  "thiserror 2.0.18",
@@ -4477,17 +4477,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "rumoca-pass-schedule"
-version = "0.11.1"
-
-[[package]]
-name = "rumoca-pass-workspace"
-version = "0.11.1"
-dependencies = [
- "rumoca-ir-solve",
-]
-
-[[package]]
 name = "rumoca-phase-autodiff"
 version = "0.11.1"
 dependencies = [
@@ -4513,9 +4502,9 @@ dependencies = [
  "rumoca-ir-flat",
  "rumoca-ir-galec",
  "rumoca-ir-solve",
- "rumoca-pass-schedule",
- "rumoca-pass-workspace",
+ "rumoca-phase-schedule",
  "rumoca-phase-solve",
+ "rumoca-phase-workspace",
  "self_cell",
  "serde",
  "serde_json",
@@ -4632,6 +4621,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "rumoca-phase-schedule"
+version = "0.11.1"
+
+[[package]]
 name = "rumoca-phase-solve"
 version = "0.11.1"
 dependencies = [
@@ -4679,6 +4672,13 @@ dependencies = [
  "rumoca-phase-resolve",
  "rustc-hash 2.1.3",
  "thiserror 2.0.18",
+]
+
+[[package]]
+name = "rumoca-phase-workspace"
+version = "0.11.1"
+dependencies = [
+ "rumoca-ir-solve",
 ]
 
 [[package]]

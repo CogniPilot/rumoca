@@ -459,7 +459,7 @@ fn source_predicate_outputs(
 }
 
 fn prepare_typed_body(body: &solve::TypedProgram, local_budget: u64) -> Result<(), CodegenError> {
-    rumoca_pass_workspace::prepare_host_program(body, local_budget).ok_or_else(|| {
+    rumoca_phase_workspace::prepare_host_program(body, local_budget).ok_or_else(|| {
         CodegenError::UnboundedFmiWorkspace {
             span: body.operations().first().map(|issued| issued.provenance()),
         }

@@ -63,9 +63,9 @@ fn build_driver(root: &Path, output: &Path) -> Result<()> {
         unexpected_cfgs = { level = "warn", check-cfg = ['cfg(with_cuda)', 'cfg(feature, values("rayon"))'] }
         [dependencies]
         rumoca-exec-cuda = {}
-        rumoca-pass-schedule = {}
+        rumoca-phase-schedule = {}
     "#.parse()?;
-    for name in ["rumoca-exec-cuda", "rumoca-pass-schedule"] {
+    for name in ["rumoca-exec-cuda", "rumoca-phase-schedule"] {
         let path = root.join("crates").join(name);
         manifest["dependencies"][name]
             .as_table_mut()

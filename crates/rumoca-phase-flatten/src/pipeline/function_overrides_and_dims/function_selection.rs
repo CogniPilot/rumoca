@@ -570,6 +570,11 @@ pub(super) fn resolve_exact_function_rewrite(
     ctx: &FunctionOverrideRewriteContext<'_>,
     span: rumoca_core::Span,
 ) -> Result<Option<ResolvedFunctionRewrite>, FlattenError> {
+    // A generated specialization already selects a concrete instance. Its
+    // source declaration is provenance, not a fresh package selection.
+    if reference.is_generated() && reference.resolved_function().is_some() {
+        return Ok(None);
+    }
     let Some(component_ref) = reference.component_ref() else {
         if reference.is_generated() {
             return Ok(None);
