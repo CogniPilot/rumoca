@@ -72,6 +72,11 @@ impl ParsedSourceDocument {
         &self.definition
     }
 
+    /// The definition this document shares with every session that holds it.
+    pub fn shared_definition(&self) -> Arc<ast::StoredDefinition> {
+        Arc::clone(&self.definition)
+    }
+
     pub(crate) fn from_parsed(
         uri: String,
         source: Arc<str>,

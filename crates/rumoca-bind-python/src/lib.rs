@@ -351,7 +351,7 @@ pub(crate) fn refresh_effective_source_root_paths(
             continue;
         }
         let source_set_key = source_root_source_set_key(removed_path);
-        let _ = session.replace_parsed_source_set(
+        let _ = session.replace_in_memory_source_set(
             &source_set_key,
             SourceRootKind::External,
             Vec::new(),

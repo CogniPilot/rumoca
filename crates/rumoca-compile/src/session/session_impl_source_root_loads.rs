@@ -119,13 +119,18 @@ impl Session {
     /// Existing parsed docs in this source-set are removed first. Documents with
     /// non-empty content (workspace/open docs) are preserved.
     /// Returns the number of parsed documents inserted.
-    pub fn replace_parsed_source_set(
+    /// A caller that keeps a definition passes it as an `Arc`, and the session
+    /// shares it instead of holding a copy.
+    pub fn replace_parsed_source_set<D>(
         &mut self,
         source_set_id: &str,
         kind: SourceRootKind,
-        definitions: Vec<(String, ast::StoredDefinition)>,
+        definitions: Vec<(String, D)>,
         exclude_uri: Option<&str>,
-    ) -> usize {
+    ) -> usize
+    where
+        D: Into<Arc<ast::StoredDefinition>>,
+    {
         let documents = definitions
             .into_iter()
             .map(|(uri, parsed)| {
