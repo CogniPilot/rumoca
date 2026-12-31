@@ -93,7 +93,10 @@ try {
   assert.deepEqual(Object.keys(bySource).sort(), ['library', 'runtime', 'sim'], 'unlabelled or foreign files: ' + JSON.stringify(Object.fromEntries(Object.entries(bySource).filter(([source]) => !['library', 'runtime', 'sim'].includes(source)))));
   const maneuverEffects = new Set(['tire-skid.opus', 'suspension-impact.opus']
     .map(name => '/library/models/Entities.Defender110.Plant/audio/' + name));
+  // The radio reads its track list at the start: its controls stay disabled until the list is there.
+  // No music is loaded until someone plays it.
   assert.deepEqual(bySource.library.filter(path => !maneuverEffects.has(path)).sort(), [
+    '/library/audio/index.json',
     '/library/models/Entities.Defender110.Plant/audio/engine-loop.opus',
     '/library/models/Entities.Defender110.Plant/audio/engine-start.opus',
     '/library/models/Entities.Defender110.Plant/audio/tire-roll.opus',

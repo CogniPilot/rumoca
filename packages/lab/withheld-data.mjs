@@ -9,4 +9,8 @@ export const withheldNames = Object.freeze([
   /\.(igs|iges)$/i, /(onrt|w2025|tumblehome)[^/]*\.(stl|obj|ply|glb|gltf)$/i,
 ]);
 
-export const withheldPath = path => withheldNames.some(name => name.test(path));
+// The records of the harbor traffic, manta ray and scuba diver models that train in open water: the
+// variables of an FMI model, not an open-water curve. The exception names these three files and no others.
+const openWaterModel = /^fmi3\/(HarborTraffic|MantaRay|ScubaDiver)OpenWater\.json$/;
+
+export const withheldPath = path => !openWaterModel.test(path) && withheldNames.some(name => name.test(path));
