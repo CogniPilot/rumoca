@@ -8,6 +8,8 @@ mod declaration;
 mod facts;
 mod points;
 mod scalar;
+#[cfg(test)]
+mod tests;
 
 /// Unchecked current-wire construction inputs, never executable authority.
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -50,8 +52,9 @@ pub enum VisibleProjectionInput {
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct VisibleProjection {
     members: Vec<VisibleProjectionInput>,
+    /// Exclusive logical ends, one per member even when its extent is zero.
     #[serde(skip)]
-    scalar_count: usize,
+    member_ends: Box<[usize]>,
 }
 
 /// A demanded observation view issued from one model's two correlated owners.
@@ -119,33 +122,42 @@ impl VisibleProjection {
         problem: &SolveProblem,
         members: Vec<VisibleProjectionInput>,
     ) -> Result<Self, VisibleProjectionError> {
-        let count = Self::check_inputs(problem, &members)?;
+        let member_ends = Self::checked_ends(problem, &members).collect::<Result<_, _>>()?;
         let owner = Self {
             members,
-            scalar_count: count,
+            member_ends,
         };
         owner.validate_source_facts(problem)?;
         Ok(owner)
+    }
+
+    fn checked_ends<'a>(
+        problem: &'a SolveProblem,
+        members: &'a [VisibleProjectionInput],
+    ) -> impl Iterator<Item = Result<usize, VisibleProjectionError>> + 'a {
+        let mut count = 0usize;
+        let mut previous = None;
+        members.iter().map(move |member| {
+            let extent = check_member(problem, member, &mut previous)?;
+            count = count
+                .checked_add(extent)
+                .ok_or_else(|| error("visible extent overflow", None))?;
+            Ok(count)
+        })
     }
 
     pub fn check_inputs(
         problem: &SolveProblem,
         members: &[VisibleProjectionInput],
     ) -> Result<usize, VisibleProjectionError> {
-        let mut count = 0usize;
-        let mut previous = None;
-        for member in members {
-            let extent = check_member(problem, member, &mut previous)?;
-            count = count
-                .checked_add(extent)
-                .ok_or_else(|| error("visible extent overflow", None))?;
-        }
-        Ok(count)
+        Self::checked_ends(problem, members).try_fold(0, |_, end| end)
     }
 
     pub fn validate_against(&self, problem: &SolveProblem) -> Result<(), VisibleProjectionError> {
-        if Self::check_inputs(problem, &self.members)? != self.scalar_count {
-            return Err(error("visible owner has foreign logical extent", None));
+        for (index, end) in Self::checked_ends(problem, &self.members).enumerate() {
+            if self.member_ends.get(index) != Some(&end?) {
+                return Err(error("visible owner has foreign logical extent", None));
+            }
         }
         self.validate_source_facts(problem)
     }
@@ -154,7 +166,7 @@ impl VisibleProjection {
         &self.members
     }
     pub fn scalar_count(&self) -> usize {
-        self.scalar_count
+        self.member_ends.last().copied().unwrap_or(0)
     }
 }
 
