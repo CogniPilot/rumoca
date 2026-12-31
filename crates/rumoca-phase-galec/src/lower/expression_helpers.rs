@@ -379,16 +379,63 @@ pub(super) fn constant_integer(expression: &gast::Expression) -> Option<i64> {
     }
 }
 
-pub(super) fn reduction_identity(
-    builtin: dae::PureBuiltin,
-    scalar_type: gast::ScalarType,
-) -> gast::Expression {
-    let value = i64::from(builtin == dae::PureBuiltin::Product);
-    match scalar_type {
-        gast::ScalarType::Real => gast::Expression::Real(value as f64),
-        gast::ScalarType::Integer => gast::Expression::Integer(value),
-        gast::ScalarType::Boolean => {
-            unreachable!("checked sum/product reductions are numeric")
+/// MLS §10.3.4 and SPEC_0042 T8. Only the one-argument form reduces an
+/// array. A numeric extremum uses the target's scalar call and type bound.
+pub(super) enum Reduction {
+    Binary(gast::BinaryOp, gast::Expression),
+    Extremum(dae::PureBuiltin, &'static str),
+}
+
+impl Reduction {
+    pub(super) fn select(
+        builtin: dae::PureBuiltin,
+        arity: usize,
+        scalar_type: gast::ScalarType,
+    ) -> Option<Self> {
+        use dae::PureBuiltin::{Max, Min, Product, Sum};
+        use gast::BinaryOp::{Add, And, Mul, Or};
+        use gast::ScalarType::{Boolean, Integer, Real};
+        if arity != 1 {
+            return None;
+        }
+        Some(match (builtin, scalar_type) {
+            (Sum, Integer) => Self::Binary(Add, gast::Expression::Integer(0)),
+            (Sum, Real) => Self::Binary(Add, gast::Expression::Real(0.0)),
+            (Product, Integer) => Self::Binary(Mul, gast::Expression::Integer(1)),
+            (Product, Real) => Self::Binary(Mul, gast::Expression::Real(1.0)),
+            (Min, Boolean) => Self::Binary(And, gast::Expression::Bool(true)),
+            (Max, Boolean) => Self::Binary(Or, gast::Expression::Bool(false)),
+            (Min, Integer) => Self::Extremum(Min, "maxInteger"),
+            (Max, Integer) => Self::Extremum(Max, "minInteger"),
+            (Min, Real) => Self::Extremum(Min, "maxReal"),
+            (Max, Real) => Self::Extremum(Max, "minReal"),
+            _ => return None,
+        })
+    }
+
+    pub(super) fn identity(self, span: Span) -> gast::Expression {
+        match self {
+            Self::Binary(_, value) => value,
+            Self::Extremum(_, bound) => gast::Expression::Call(gast::FunctionCall {
+                function: with_span(gast::Name::ident(bound), span),
+                arguments: Vec::new(),
+            }),
+        }
+    }
+
+    pub(super) fn combine(
+        &self,
+        lhs: TypedExpression,
+        rhs: TypedExpression,
+        span: Span,
+    ) -> Result<gast::Expression, GalecTargetError> {
+        match self {
+            Self::Binary(op, _) => Ok(gast::Expression::binary(
+                *op,
+                lhs.expression,
+                rhs.expression,
+            )),
+            Self::Extremum(builtin, _) => lower_builtin_arguments(*builtin, vec![lhs, rhs], span),
         }
     }
 }
@@ -741,13 +788,12 @@ pub(super) fn lower_builtin_arguments(
     if let Some(name) = integer_typed_real_builtin(builtin, &arguments) {
         return integer_of_real_builtin(name, arguments, span);
     }
+    let integer_arguments = all_integer(&arguments);
     let name = match builtin {
         dae::PureBuiltin::Abs => "absolute",
         dae::PureBuiltin::Sign => "sign",
         dae::PureBuiltin::Sqrt => "sqrt",
-        dae::PureBuiltin::Div if all_integer(&arguments) => {
-            integer_division_name(&arguments, span)?
-        }
+        dae::PureBuiltin::Div if integer_arguments => integer_division_name(&arguments, span)?,
         dae::PureBuiltin::Div | dae::PureBuiltin::Mod | dae::PureBuiltin::Rem => {
             return Err(unsupported(
                 "builtin:mod",
@@ -777,8 +823,8 @@ pub(super) fn lower_builtin_arguments(
         // SPEC_0042 T8: GALEC scalar `min`/`max` are Real-only; Integer operands
         // use the distinct `imin`/`imax` builtins. Coercing them to Real instead
         // would return a Real where the checked view requires an Integer.
-        dae::PureBuiltin::Min if all_integer(&arguments) => "imin",
-        dae::PureBuiltin::Max if all_integer(&arguments) => "imax",
+        dae::PureBuiltin::Min if integer_arguments => "imin",
+        dae::PureBuiltin::Max if integer_arguments => "imax",
         dae::PureBuiltin::Min => "min",
         dae::PureBuiltin::Max => "max",
         dae::PureBuiltin::Sum
@@ -808,9 +854,7 @@ pub(super) fn lower_builtin_arguments(
     let lowered = arguments
         .into_iter()
         .map(|argument| match builtin {
-            dae::PureBuiltin::Min | dae::PureBuiltin::Max
-                if !matches!(argument.scalar_type, gast::ScalarType::Integer) =>
-            {
+            dae::PureBuiltin::Min | dae::PureBuiltin::Max if !integer_arguments => {
                 coerce(argument, gast::ScalarType::Real, span)
             }
             _ => Ok(argument.expression),
@@ -892,7 +936,11 @@ mod tests {
 
     fn typed(scalar_type: gast::ScalarType) -> TypedExpression {
         TypedExpression {
-            expression: gast::Expression::Integer(1),
+            expression: match scalar_type {
+                gast::ScalarType::Real => gast::Expression::Real(1.0),
+                gast::ScalarType::Integer => gast::Expression::Integer(1),
+                gast::ScalarType::Boolean => gast::Expression::Bool(true),
+            },
             scalar_type,
         }
     }
@@ -1000,6 +1048,21 @@ mod tests {
             assert_eq!(called_name(&lowered), expected);
         }
     }
+
+    #[test]
+    fn mixed_min_max_promote_the_integer_operand_in_either_position() {
+        use gast::ScalarType::{Integer, Real};
+        for builtin in [dae::PureBuiltin::Min, dae::PureBuiltin::Max] {
+            for (kinds, integer) in [([Integer, Real], 0), ([Real, Integer], 1)] {
+                let call = lower_builtin_arguments(builtin, kinds.map(typed).into(), Span::DUMMY)
+                    .expect("mixed numeric operands have a common Real type");
+                let arguments = call_arguments(&call);
+                assert_eq!(called_name(&arguments[integer]), "real");
+                assert_eq!(arguments[1 - integer], typed(Real).expression);
+            }
+        }
+    }
+
     fn integer_value(expression: gast::Expression) -> TypedExpression {
         TypedExpression {
             expression,

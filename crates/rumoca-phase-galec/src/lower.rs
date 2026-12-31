@@ -1679,9 +1679,9 @@ impl<'a, 'dae> ExpressionLowerer<'a, 'dae> {
                 self.lower_conditional_at(operands, indices, scalar_type, node.provenance().span())?
             }
             dae::ExpressionOperation::Builtin { builtin, arguments } => {
-                if matches!(builtin, dae::PureBuiltin::Sum | dae::PureBuiltin::Product) {
+                if let Some(reduction) = Reduction::select(builtin, arguments.len(), scalar_type) {
                     return self.lower_reduction(
-                        builtin,
+                        reduction,
                         arguments,
                         scalar_type,
                         node.provenance().span(),

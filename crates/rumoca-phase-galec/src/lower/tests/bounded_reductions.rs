@@ -17,6 +17,18 @@ fn scalar_value(expression: &gast::Expression, locals: &HashMap<String, f64>) ->
                 other => panic!("unexpected reduction operator {other:?}"),
             }
         }
+        gast::Expression::Call(call) => {
+            let [lhs, rhs] = call.arguments.as_slice() else {
+                panic!("each extremum must be a binary call")
+            };
+            let lhs = scalar_value(lhs, locals);
+            let rhs = scalar_value(rhs, locals);
+            match call.function.lexeme() {
+                "min" => lhs.min(rhs),
+                "max" => lhs.max(rhs),
+                name => panic!("unexpected reduction call {name}"),
+            }
+        }
         other => panic!("unexpected reduction expression {other:?}"),
     }
 }
@@ -107,6 +119,15 @@ fn chunked_reductions_preserve_rounding_sensitive_left_to_right_results() {
         .collect();
     let expected_product = product.iter().copied().reduce(|a, b| a * b).unwrap();
     check_ordered_reduction(&product, dae::PureBuiltin::Product, expected_product);
+}
+
+#[test]
+fn array_extrema_preserve_elements_across_checkpoints() {
+    let mut values = [4.0; 131];
+    values[3] = 1.0;
+    values[75] = 9.0;
+    check_ordered_reduction(&values, dae::PureBuiltin::Min, 1.0);
+    check_ordered_reduction(&values, dae::PureBuiltin::Max, 9.0);
 }
 
 fn guarded_reduction_model() -> dae::Dae {
@@ -202,6 +223,7 @@ fn small_reduction_model(
     let at = dae::DaeProvenance::source(Span::from_offsets(source, 0, text.len())).unwrap();
     let value = match scalar {
         dae::ScalarType::Integer => dae::DaeLiteral::Integer(7),
+        dae::ScalarType::Boolean => dae::DaeLiteral::Boolean(true),
         _ => dae::DaeLiteral::Real(7.0),
     };
     dae::Dae::construct(sources, |dae| {
@@ -221,7 +243,12 @@ fn small_reduction_model(
     .unwrap()
 }
 
-fn check_small_reduction(scalar: dae::ScalarType, builtin: dae::PureBuiltin, count: usize) {
+fn check_small_reduction(
+    scalar: dae::ScalarType,
+    builtin: dae::PureBuiltin,
+    count: usize,
+    expected: gast::Expression,
+) {
     let model = small_reduction_model(scalar, builtin, count);
     model.inspect(|view| {
         let reduction = (0..view.expression_count())
@@ -238,33 +265,55 @@ fn check_small_reduction(scalar: dae::ScalarType, builtin: dae::PureBuiltin, cou
         let definitions = rumoca_phase_structural::CausalDefinitions::derive(view);
         let mut lowerer = ExpressionLowerer::new(view, &definitions, &variables, &previous);
         let result = lowerer.lower(reduction).unwrap();
-        let value = if count == 1 {
-            7
-        } else {
-            i64::from(builtin == dae::PureBuiltin::Product)
+        let expected = match expected {
+            gast::Expression::Call(mut call) => {
+                call.function = with_span(call.function, expression_span(view, reduction));
+                gast::Expression::Call(call)
+            }
+            literal => literal,
         };
-        match scalar {
-            dae::ScalarType::Integer => {
-                assert_eq!(result.scalar_type, gast::ScalarType::Integer);
-                assert_eq!(result.expression, gast::Expression::Integer(value));
+        assert_eq!(result.expression, expected);
+        assert_eq!(
+            result.scalar_type,
+            match scalar {
+                dae::ScalarType::Integer => gast::ScalarType::Integer,
+                dae::ScalarType::Real => gast::ScalarType::Real,
+                _ => gast::ScalarType::Boolean,
             }
-            _ => {
-                assert_eq!(result.scalar_type, gast::ScalarType::Real);
-                assert_eq!(result.expression, gast::Expression::Real(value as f64));
-            }
-        }
+        );
         assert!(lowerer.take_prefix_statements().is_empty());
         assert!(lowerer.take_temporary_locals().is_empty());
     });
 }
 
 #[test]
-fn empty_and_singleton_reductions_keep_numeric_type_without_temporaries() {
-    for scalar in [dae::ScalarType::Real, dae::ScalarType::Integer] {
-        for builtin in [dae::PureBuiltin::Sum, dae::PureBuiltin::Product] {
-            for count in [0, 1] {
-                check_small_reduction(scalar, builtin, count);
-            }
-        }
+fn empty_and_singleton_reductions_keep_their_type_without_temporaries() {
+    use dae::PureBuiltin::{Max, Min, Product, Sum};
+    use dae::ScalarType::{Boolean, Integer, Real};
+    let bound = |name| {
+        gast::Expression::Call(gast::FunctionCall {
+            function: gast::Name::ident(name),
+            arguments: Vec::new(),
+        })
+    };
+    for (scalar, builtin, identity) in [
+        (Real, Sum, gast::Expression::Real(0.0)),
+        (Real, Product, gast::Expression::Real(1.0)),
+        (Integer, Sum, gast::Expression::Integer(0)),
+        (Integer, Product, gast::Expression::Integer(1)),
+        (Real, Min, bound("maxReal")),
+        (Real, Max, bound("minReal")),
+        (Integer, Min, bound("maxInteger")),
+        (Integer, Max, bound("minInteger")),
+        (Boolean, Min, gast::Expression::Bool(true)),
+        (Boolean, Max, gast::Expression::Bool(false)),
+    ] {
+        check_small_reduction(scalar, builtin, 0, identity);
+        let singleton = match scalar {
+            Real => gast::Expression::Real(7.0),
+            Integer => gast::Expression::Integer(7),
+            _ => gast::Expression::Bool(true),
+        };
+        check_small_reduction(scalar, builtin, 1, singleton);
     }
 }
