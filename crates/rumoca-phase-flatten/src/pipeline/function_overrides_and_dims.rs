@@ -59,13 +59,13 @@ pub(crate) use override_map::build_component_override_map;
 use override_map::component_class_override_is_active;
 #[cfg(test)]
 pub(crate) use override_map::component_overrides;
-use override_scope::override_context_cache_key;
+use override_scope::OverrideDeclarations;
 pub(crate) use override_scope::{
-    override_aliases_for_component_path, override_context_for_component_path,
+    ComponentOverrideMap, override_aliases, override_context_for_component_path,
     override_context_for_scope, override_package_names,
     override_package_names_with_preferred_aliases,
 };
-pub(crate) use override_target::{ComponentOverrideMap, OverrideTarget};
+pub(crate) use override_target::OverrideTarget;
 use override_target::{
     FunctionModifierArg, FunctionSlot, OverrideContext, OverrideFunctionMap, ResolvedClassRef,
     function_modifier_arg_from_ast, is_receiver_alias_type, resolved_class_ref_for_def_id,

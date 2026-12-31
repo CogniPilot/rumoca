@@ -102,7 +102,7 @@ fn root_class_scope_inherits_member_function_receiver_types() {
     let marker = MemberFunctionCallMarker {
         tree: &tree,
         class_index: &class_index,
-        override_functions: &override_functions,
+        override_functions,
     };
 
     assert_eq!(
@@ -117,11 +117,41 @@ fn root_class_scope_inherits_member_function_receiver_types() {
 }
 
 #[test]
+fn lexical_lookups_share_only_their_nearest_declaring_scope() {
+    let mut declarations = OverrideDeclarations::default();
+    for (scope, id, name) in [
+        ("", 1, "Default.Medium"),
+        ("left", 2, "Water.Medium"),
+        ("right", 3, "Air.Medium"),
+        ("left.child", 4, "Steam.Medium"),
+    ] {
+        let target = override_target(name, DefId::new(id), ClassType::Package);
+        declarations.insert(
+            ComponentPath::from_flat_path(scope),
+            [(target.alias.clone(), target)].into_iter().collect(),
+        );
+    }
+    let map = ComponentOverrideMap::from(declarations);
+    let lookup = |scope| override_context_for_scope(scope, &map);
+    let left = lookup("left.cell.port");
+    assert!(std::ptr::eq(left, lookup("left")));
+    assert!(std::ptr::eq(left, lookup("left.other")));
+    assert_eq!(left.1["Medium"].name, "Water.Medium");
+    assert_eq!(lookup("right.cell").1["Medium"].name, "Air.Medium");
+    assert_eq!(lookup("left.child.cell").1["Medium"].name, "Steam.Medium");
+    assert_eq!(lookup("other").1["Medium"].name, "Default.Medium");
+    assert!(
+        map.get(&ComponentPath::from_flat_path("left.cell"))
+            .is_none()
+    );
+}
+
+#[test]
 fn active_redeclare_overrides_inherited_default_alias_for_same_name() {
     let concrete_medium = override_target("ConcreteMedium", DefId::new(1), ClassType::Package);
     let inherited_default =
         override_target_with_active("BaseClass.Medium", DefId::new(2), ClassType::Package, false);
-    let mut component_override_map = ComponentOverrideMap::default();
+    let mut component_override_map = OverrideDeclarations::default();
     component_override_map.insert(
         ComponentPath::root(),
         [("Medium".to_string(), concrete_medium.clone())]
@@ -135,6 +165,7 @@ fn active_redeclare_overrides_inherited_default_alias_for_same_name() {
             .collect(),
     );
 
+    let component_override_map = ComponentOverrideMap::from(component_override_map);
     let (override_packages, _) = override_context_for_scope("pipe", &component_override_map);
 
     assert_eq!(override_packages.len(), 1);

@@ -237,14 +237,14 @@ fn flat_with_partial_density_function(ids: ConcreteOverrideChainIds) -> rumoca_i
 }
 
 fn root_component_override_map(alias_target: &OverrideTarget) -> ComponentOverrideMap {
-    let mut component_override_map = ComponentOverrideMap::default();
+    let mut component_override_map = OverrideDeclarations::default();
     component_override_map.insert(
         ComponentPath::root(),
         [("Medium".to_string(), alias_target.clone())]
             .into_iter()
             .collect(),
     );
-    component_override_map
+    component_override_map.into()
 }
 
 #[test]
@@ -304,7 +304,7 @@ fn root_package_alias_marks_member_function_calls() {
     let marker = MemberFunctionCallMarker {
         tree: &tree,
         class_index: &class_index,
-        override_functions: &override_functions,
+        override_functions,
     };
 
     assert_eq!(

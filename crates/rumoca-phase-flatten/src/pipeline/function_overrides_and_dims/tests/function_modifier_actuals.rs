@@ -195,8 +195,9 @@ fn structured_template_and_scalar_row_keep_the_same_bound_function_inputs() {
     };
     flat.add_structured_equation(family(call.clone()));
     flat.add_initial_structured_equation(family(call));
-    let mut component_overrides = ComponentOverrideMap::default();
+    let mut component_overrides = OverrideDeclarations::default();
     component_overrides.insert(ComponentPath::root(), fixture.override_functions);
+    let component_overrides = ComponentOverrideMap::from(component_overrides);
 
     rewrite_function_overrides_in_flat_model(
         &mut flat,

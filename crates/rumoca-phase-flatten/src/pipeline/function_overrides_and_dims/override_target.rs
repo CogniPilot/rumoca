@@ -4,8 +4,6 @@
 
 use super::*;
 
-pub(crate) type ComponentOverrideMap =
-    rustc_hash::FxHashMap<ComponentPath, rustc_hash::FxHashMap<String, OverrideTarget>>;
 pub(super) type OverrideFunctionMap = rustc_hash::FxHashMap<String, OverrideTarget>;
 pub(super) type OverrideContext = (Vec<OverrideTarget>, OverrideFunctionMap);
 

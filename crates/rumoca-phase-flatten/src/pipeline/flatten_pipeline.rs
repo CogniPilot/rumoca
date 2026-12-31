@@ -457,7 +457,7 @@ fn override_import_data_for_component_path_with_preferred_aliases(
 ) -> OverrideImportData {
     let (packages, _) = override_context_for_component_path(scope, component_override_map);
     OverrideImportData {
-        package_names: override_package_names_with_preferred_aliases(&packages, preferred_aliases),
+        package_names: override_package_names_with_preferred_aliases(packages, preferred_aliases),
     }
 }
 
