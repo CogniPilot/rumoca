@@ -58,7 +58,7 @@ try {
   assert.equal(new URL(page.url()).searchParams.get('system'), 'defender');
 
   const state = () => page.$eval('#readout', readout => ({...readout.dataset}));
-  const until = (test, what) => page.waitForFunction(test, null, {timeout: 120000, polling: 250})
+  const until = (test, what, given = null) => page.waitForFunction(test, given, {timeout: 120000, polling: 250})
     .catch(async () => { throw new Error(what + ' did not happen; state ' + JSON.stringify(await state())); });
   await until(() => document.getElementById('startupScreen').hidden, 'the City page starting');
   assert.equal(await page.locator('#crtOverlay').isVisible(), false, 'a fresh City uses the clean view');
@@ -67,9 +67,12 @@ try {
 
   // Accelerate, steer right, brake to a stop, then reverse.
   await page.keyboard.down('KeyW');
-  await until(() => Number(document.getElementById('readout').dataset.speed) > 4, 'accelerating');
+  // It reaches 4 m/s after about 2 m, a little more or less with the engine's speed at the key press: wait for both.
+  await until(from => {
+    const {speed, east, north} = document.getElementById('readout').dataset;
+    return Number(speed) > 4 && Math.hypot(east - from.east, north - from.north) > 2;
+  }, 'accelerating past 4 m/s and travelling 2 m', start);
   const moving = await state();
-  assert.ok(Math.hypot(moving.east - start.east, moving.north - start.north) > 2, 'the vehicle travelled');
   await page.keyboard.down('KeyD');
   // The readout's yaw is the Rendered pose's, counterclockwise from east, so steering right lowers it.
   await page.waitForFunction(yaw => Number(document.getElementById('readout').dataset.yaw) < yaw - 0.3, Number(moving.yaw), {timeout: 120000, polling: 250});
