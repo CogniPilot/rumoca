@@ -1,5 +1,6 @@
 import { JSZip } from '../../vendor/web_deps.js';
 import { renderDocumentationHtml } from '../../vendor/markdown_renderer.js';
+import { classTreeRows } from './class_names_view.js';
 
 function escapeHtmlSafe(value) {
     return String(value ?? '')
@@ -405,35 +406,6 @@ export function createPackageArchiveController({
         return filtered;
     }
 
-    function renderClassTreeRows(nodes, depth = 0) {
-        let html = '';
-        for (const node of nodes) {
-            const qn = String(node.qualified_name || '');
-            const encodedQn = encodeURIComponent(qn);
-            const children = node.children || [];
-            const hasChildren = children.length > 0;
-            const expanded = hasChildren ? classTreeExpanded.has(qn) : false;
-            const selected = selectedClassQualifiedName === qn ? ' selected' : '';
-            const indent = depth * 14 + 4;
-            const kind = node.partial ? `${node.class_type} partial` : node.class_type;
-
-            html += `<div class="class-tree-row${selected}" style="padding-left:${indent}px">`;
-            if (hasChildren) {
-                html += `<button class="tree-toggle" onclick="toggleClassExpand(event, '${encodedQn}')" title="Expand/collapse">${expanded ? '▾' : '▸'}</button>`;
-            } else {
-                html += '<button class="tree-toggle" disabled title="Leaf class">•</button>';
-            }
-            html += `<button class="tree-item" onclick="selectClass('${encodedQn}')" title="${escapeHtmlSafe(qn)}">${escapeHtmlSafe(node.name)}</button>`;
-            html += `<span class="tree-kind">${escapeHtmlSafe(kind)}</span>`;
-            html += '</div>';
-
-            if (hasChildren && expanded) {
-                html += renderClassTreeRows(children, depth + 1);
-            }
-        }
-        return html;
-    }
-
     function renderClassTree() {
         const panel = document.getElementById('classTreePanel');
         const nodes = classTreeFiltered;
@@ -442,7 +414,12 @@ export function createPackageArchiveController({
             panel.innerHTML = '<div class="class-tree-empty">No matching classes.</div>';
             return;
         }
-        panel.innerHTML = renderClassTreeRows(nodes);
+        panel.replaceChildren(...classTreeRows(nodes, {
+            isExpanded: (name) => classTreeExpanded.has(name),
+            selectedName: selectedClassQualifiedName,
+            onToggle: toggleClassExpand,
+            onSelect: selectClass,
+        }));
     }
 
     function renderClassDocPlaceholder(message) {
@@ -551,17 +528,14 @@ export function createPackageArchiveController({
         }
     }
 
-    function toggleClassExpand(event, encodedQualifiedName) {
-        event.stopPropagation();
-        const qualifiedName = decodeURIComponent(encodedQualifiedName || '');
+    function toggleClassExpand(qualifiedName) {
         if (!qualifiedName) return;
         if (classTreeExpanded.has(qualifiedName)) classTreeExpanded.delete(qualifiedName);
         else classTreeExpanded.add(qualifiedName);
         renderClassTree();
     }
 
-    async function selectClass(encodedQualifiedName) {
-        const qualifiedName = decodeURIComponent(encodedQualifiedName || '');
+    async function selectClass(qualifiedName) {
         if (!qualifiedName) return;
 
         selectedClassQualifiedName = qualifiedName;
@@ -615,7 +589,7 @@ export function createPackageArchiveController({
             if (selectedClassQualifiedName) {
                 const exists = classTreeContainsQualifiedName(classTreeData, selectedClassQualifiedName);
                 if (exists) {
-                    await selectClass(encodeURIComponent(selectedClassQualifiedName));
+                    await selectClass(selectedClassQualifiedName);
                 } else {
                     selectedClassQualifiedName = null;
                     renderClassDocPlaceholder('Select a class to view documentation.');
@@ -639,14 +613,17 @@ export function createPackageArchiveController({
         row.className = 'package-archive-row';
         row.dataset.index = index;
         row.innerHTML = `
-            <input type="file" accept=".zip" onchange="loadPackageArchiveRowFile(${index}, this)" title="Select a ZIP file containing .mo package files">
-            <button class="small danger" onclick="removePackageArchiveRow(${index})" title="Remove this package archive">X</button>
+            <input type="file" accept=".zip" title="Select a ZIP file containing .mo package files">
+            <button class="small danger" title="Remove this package archive">X</button>
             <span class="package-archive-status pending">No file selected</span>
             <div class="package-archive-progress" hidden>
                 <div class="package-archive-progress-track"><div class="package-archive-progress-fill"></div></div>
                 <span class="package-archive-progress-text">0%</span>
             </div>
         `;
+        const input = row.querySelector('input');
+        input.addEventListener('change', () => loadPackageArchiveRowFile(index, input));
+        row.querySelector('button').addEventListener('click', () => removePackageArchiveRow(index));
         list.appendChild(row);
     }
 
@@ -1008,13 +985,10 @@ export function createPackageArchiveController({
 
     function bindWindowApi() {
         window.removeLoadedPackageArchive = removeLoadedPackageArchive;
-        window.toggleClassExpand = toggleClassExpand;
         window.selectClass = selectClass;
         window.filterClassTree = filterClassTree;
         window.refreshPackageViewer = refreshPackageViewer;
         window.addPackageArchiveRow = addPackageArchiveRow;
-        window.removePackageArchiveRow = removePackageArchiveRow;
-        window.loadPackageArchiveRowFile = loadPackageArchiveRowFile;
         window.loadPackageArchiveFile = loadPackageArchiveFile;
         window.stagePackageArchiveFile = stagePackageArchiveFile;
         window.importLoadedPackageArchivesForSmoke = importLoadedPackageArchivesForSmoke;

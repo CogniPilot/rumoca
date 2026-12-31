@@ -24,6 +24,7 @@ import {
 } from './modules/workspace_fs.js';
 import { loadDefaultWorkspaceEntries } from './modules/default_workspace.js';
 import { testParameters } from './modules/test_parameters.js';
+import { fillModelSelect } from './modules/class_names_view.js';
 
 let editor;
 const workspaceFs = createWorkspaceFilesystem();
@@ -3465,9 +3466,7 @@ function updateSimulationModelOptions(models, selectedModel = '') {
             .filter(Boolean),
     ));
     const preferred = simulationModelPreference(selectedModel);
-    modelSelect.innerHTML = uniqueModels.length === 0
-        ? '<option value="">-- No models --</option>'
-        : uniqueModels.map((model) => `<option value="${model}">${model}</option>`).join('');
+    fillModelSelect(modelSelect, uniqueModels);
     const resolvedSelection = preferred && uniqueModels.includes(preferred)
         ? preferred
         : uniqueModels[0] || '';
@@ -3896,7 +3895,7 @@ function resetCompiledWorkspaceState() {
     window.currentDaeForCompletions = null;
     const modelSelect = document.getElementById('modelSelect');
     if (modelSelect) {
-        modelSelect.innerHTML = '<option value="">-- No models --</option>';
+        fillModelSelect(modelSelect, []);
         modelSelect.value = '';
     }
     scenarioInterface.execute('rumoca.scenario.setSelectedSimulationModel', { model: '' });
@@ -4748,7 +4747,7 @@ async function buildQuickOpenItems() {
                 tags: ['class', 'documentation', classType.toLowerCase()],
                 run: async () => {
                     if (typeof window.selectClass === 'function') {
-                        await window.selectClass(encodeURIComponent(qualifiedName));
+                        await window.selectClass(qualifiedName);
                     }
                 },
             });
