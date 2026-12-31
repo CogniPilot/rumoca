@@ -1522,6 +1522,8 @@ pub enum TableAxis {
         start: f64,
         shift: f64,
     },
+    /// The handle's initialization parameters are explicit operation inputs.
+    TimeParameters,
 }
 
 /// Loaded external table descriptor.

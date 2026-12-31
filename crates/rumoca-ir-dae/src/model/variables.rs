@@ -188,27 +188,20 @@ impl<'dae> Variables<'_, 'dae> {
         attributes: &VariableAttributes<'dae>,
         provenance: DaeProvenance,
     ) -> Result<(), DaeConstructionError> {
-        let expected = self
-            .storage
-            .variables
-            .get(variable.index() as usize)
-            .map(|entry| entry.value_type)
-            .ok_or_else(|| unknown("variable", variable.index(), provenance))?;
-        if attributes.is_held {
-            let entry = &self.storage.variables[variable.index() as usize];
-            if !matches!(
+        let entry = self.storage.variable(variable.index(), provenance)?;
+        let expected = entry.value_type;
+        if attributes.is_held
+            && (!matches!(
                 entry.role,
                 VariableRole::DiscreteReal | VariableRole::DiscreteValue
-            ) || attributes.start.is_none()
-            {
-                return Err(DaeConstructionError::InvalidVariableRole {
-                    name: entry.name.clone(),
-                    span: provenance.span(),
-                });
-            }
+            ) || attributes.start.is_none())
+        {
+            return Err(DaeConstructionError::InvalidVariableRole {
+                name: entry.name.clone(),
+                span: provenance.span(),
+            });
         }
         if matches!(attributes.origin, VariableOrigin::InitializationInput(_)) {
-            let entry = self.storage.variable(variable.index(), provenance)?;
             let ty = self.storage.value_type_at(expected, provenance)?;
             if entry.role != VariableRole::Parameter
                 || *ty != ValueType::scalar(ScalarType::Integer)
@@ -220,6 +213,28 @@ impl<'dae> Variables<'_, 'dae> {
                 || uniform_fixed(attributes.fixed.as_deref()) != Some(true)
             {
                 return Err(DaeConstructionError::InvalidVariableRole {
+                    name: entry.name.clone(),
+                    span: provenance.span(),
+                });
+            }
+        }
+        for value in attributes
+            .table_clock
+            .into_iter()
+            .flat_map(|clock| [clock.start, clock.shift])
+        {
+            self.storage.expect_closed_expression(value, provenance)?;
+            let ty = self.storage.expr_type(value, provenance)?;
+            if entry.role != VariableRole::Parameter
+                || *self.storage.value_type_at(expected, provenance)?
+                    != ValueType::scalar(ScalarType::Integer)
+                || attributes.binding.is_none()
+                || !ty.is_scalar()
+                || !ty.scalar_type().is_numeric()
+                || self.storage.expr_variability(value, provenance)?
+                    > ExpressionVariability::Parameter
+            {
+                return Err(DaeConstructionError::InvalidInitialParameter {
                     name: entry.name.clone(),
                     span: provenance.span(),
                 });
@@ -311,6 +326,7 @@ fn erase_variable_attributes(attributes: VariableAttributes<'_>) -> VariableAttr
     VariableAttributesWire {
         component_ref: attributes.component_ref,
         binding: attributes.binding.map(ExprId::index),
+        table_clock: attributes.table_clock.map(|clock| clock.map(ExprId::index)),
         start: attributes.start.map(ExprId::index),
         start_confidence: attributes.start_confidence,
         fixed: attributes.fixed,

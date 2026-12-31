@@ -1042,16 +1042,18 @@ fn execute_general_table_op(
     match op {
         LinearOp::TableLookup {
             quantity,
+            clock,
             dst,
             table_id,
             column,
             input,
         } => {
+            let clock = clock.map(|axis| axis.map(|reg| read_reg_value(regs, reg as usize)));
             let table_id = read_reg_value(regs, table_id as usize);
             let column = read_reg_value(regs, column as usize);
             let input = read_reg_value(regs, input as usize);
             let value = quantity
-                .evaluate(table_id, column, input, external_tables)
+                .evaluate_at(table_id, column, input, clock, external_tables)
                 .map_err(|error| table_compile_error("lookup", table_id, Some(column), error))?;
             set_reg_value(regs, dst as usize, value);
         }
@@ -1059,10 +1061,12 @@ fn execute_general_table_op(
             dst,
             table_id,
             time,
+            clock,
         } => {
+            let clock = clock.map(|axis| axis.map(|reg| read_reg_value(regs, reg as usize)));
             let table_id = read_reg_value(regs, table_id as usize);
             let time = read_reg_value(regs, time as usize);
-            let value = eval_time_table_next_event_value_in(table_id, time, external_tables)
+            let value = eval_time_table_next_event_at(table_id, time, clock, external_tables)
                 .map_err(|error| table_compile_error("next event", table_id, None, error))?;
             set_reg_value(regs, dst as usize, value);
         }

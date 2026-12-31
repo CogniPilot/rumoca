@@ -513,13 +513,16 @@ fn max_reg_in_op(
             table_id,
             column,
             input,
+            clock,
             ..
-        } => dst.max(table_id).max(column).max(input),
+        } => rumoca_core::table_runtime::table_inputs([table_id, column, input], clock)
+            .fold(dst, Reg::max),
         LinearOp::TableNextEvent {
             dst,
             table_id,
             time,
-        } => dst.max(table_id).max(time),
+            clock,
+        } => rumoca_core::table_runtime::table_inputs([table_id, time], clock).fold(dst, Reg::max),
         LinearOp::RandomInitialState {
             dst,
             local_seed,

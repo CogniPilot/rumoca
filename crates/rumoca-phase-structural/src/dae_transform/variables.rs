@@ -247,6 +247,7 @@ fn define_variable<'target>(
     let attributes = dae::VariableAttributes {
         component_ref: source.component_reference().cloned(),
         binding: instance_binding.or_else(|| source.binding().map(&expression)),
+        table_clock: source.table_clock().map(|clock| clock.map(&expression)),
         start: source.start().map(&expression),
         start_confidence: source.start_confidences().to_vec(),
         fixed: source.fixed().map(<[bool]>::to_vec),

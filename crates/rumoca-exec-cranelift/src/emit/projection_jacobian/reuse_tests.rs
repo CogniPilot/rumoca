@@ -418,6 +418,7 @@ fn projection_table_fault_reaches_native_batch_and_preserves_outputs() {
             arg: 2,
         },
         L::TableLookup {
+            clock: None,
             quantity: rumoca_core::table_runtime::TableQuantity::Value,
             dst: 4,
             table_id: 0,

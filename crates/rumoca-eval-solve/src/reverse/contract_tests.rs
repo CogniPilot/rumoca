@@ -170,6 +170,7 @@ fn akima_value_and_slope_pullbacks_follow_the_actual_interpolant() {
         LoadY { dst: 0, index: 0 },
         Const { dst: 1, value: 1. },
         TableLookup {
+            clock: None,
             quantity: rumoca_core::table_runtime::TableQuantity::Value,
             dst: 2,
             table_id: 1,
@@ -177,6 +178,7 @@ fn akima_value_and_slope_pullbacks_follow_the_actual_interpolant() {
             input: 0,
         },
         TableLookup {
+            clock: None,
             quantity: rumoca_core::table_runtime::TableQuantity::Slope,
             dst: 3,
             table_id: 1,
@@ -239,6 +241,7 @@ fn a_missing_runtime_table_is_atomic_across_rows() {
             Const { dst: 0, value: 1. },
             LoadY { dst: 1, index: 0 },
             TableLookup {
+                clock: None,
                 quantity: rumoca_core::table_runtime::TableQuantity::Value,
                 dst: 2,
                 table_id: 0,
@@ -417,4 +420,59 @@ fn an_unselected_call_output_passes_nothing_back_through_the_reverse_owner() {
     )
     .unwrap();
     assert_eq!(gradient, [1.0]);
+}
+
+#[test]
+fn parameterized_table_time_and_origin_have_opposite_derivatives() {
+    use rumoca_core::table_runtime::{TableClock, TableQuantity};
+
+    let tables = [rumoca_core::ExternalTableData {
+        id: 1,
+        data: vec![vec![0., 10.], vec![2., 14.]].into(),
+        columns: vec![2],
+        smoothness: 1,
+        extrapolation: 1,
+        axis: rumoca_core::TableAxis::TimeParameters,
+    }];
+    let context = RowEvalContext {
+        seed: Some(&[3., 11., 2.]),
+        external_tables: Some(&tables),
+        ..Default::default()
+    };
+    let rows = vec![vec![
+        Const { dst: 0, value: 1. },
+        LoadY { dst: 1, index: 0 },
+        LoadY { dst: 2, index: 1 },
+        LoadY { dst: 3, index: 2 },
+        TableLookup {
+            clock: Some(TableClock { start: 2, shift: 3 }),
+            quantity: TableQuantity::Value,
+            dst: 4,
+            table_id: 0,
+            column: 0,
+            input: 1,
+        },
+        StoreOutput { src: 4 },
+    ]];
+    let tangent = crate::ad::lower_scalar_program_block_ad(&rows).unwrap();
+    let block =
+        |rows| ScalarProgramBlock::with_output_indices(rows, vec![span()], vec![0]).unwrap();
+    let (primal, tangent) = (block(rows), block(tangent));
+    for (start, slope) in [(3., 2.), (5., 0.)] {
+        let y = [4., start, 3.];
+        let mut derivative = [0.];
+        crate::eval_scalar_program_block_with_context(
+            &tangent,
+            &y,
+            &[],
+            0.,
+            context,
+            &mut derivative,
+        )
+        .unwrap();
+        assert_eq!(derivative, [slope]);
+        let mut gradient = [0.; 3];
+        pullback(&primal, &y, context, &[1.], &mut gradient, &mut []).unwrap();
+        assert_eq!(gradient, [slope, 0., -slope]);
+    }
 }

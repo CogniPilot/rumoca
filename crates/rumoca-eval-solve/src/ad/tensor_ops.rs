@@ -20,6 +20,7 @@ impl<'a> AdBuilder<'a> {
         table_id: Reg,
         column: Reg,
         input: Reg,
+        clock: Option<rumoca_core::table_runtime::TableClock<Reg>>,
     ) -> Result<(), SolveDerivationError> {
         let table = self.lookup(table_id)?;
         let column = self.lookup(column)?;
@@ -27,9 +28,19 @@ impl<'a> AdBuilder<'a> {
         let next = quantity
             .derivative()
             .ok_or_else(|| unsupported("table lookup requires a third derivative"))?;
-        let re = self.emit_table_lookup(quantity, table.re, column.re, input.re)?;
-        let slope = self.emit_table_lookup(next, table.re, column.re, input.re)?;
-        let du = self.emit_binary(BinaryOp::Mul, slope, input.du)?;
+        let clock = clock
+            .map(|axis| axis.try_map(|reg| self.lookup(reg)))
+            .transpose()?;
+        // The slope is with respect to input minus shift. Activation only
+        // selects an interval and is constant within it.
+        let tangent = match clock {
+            Some(axis) => self.emit_binary(BinaryOp::Sub, input.du, axis.shift.du)?,
+            None => input.du,
+        };
+        let operands = clock.map(|axis| axis.map(|reg| reg.re));
+        let re = self.emit_table_lookup(quantity, table.re, column.re, input.re, operands)?;
+        let slope = self.emit_table_lookup(next, table.re, column.re, input.re, operands)?;
+        let du = self.emit_binary(BinaryOp::Mul, slope, tangent)?;
         self.bind(dst, DualReg { re, du })
     }
 
@@ -38,10 +49,14 @@ impl<'a> AdBuilder<'a> {
         dst: Reg,
         table_id: Reg,
         time: Reg,
+        clock: Option<rumoca_core::table_runtime::TableClock<Reg>>,
     ) -> Result<(), SolveDerivationError> {
         let table = self.lookup(table_id)?;
         let time = self.lookup(time)?;
-        let re = self.emit_table_next_event(table.re, time.re)?;
+        let clock = clock
+            .map(|axis| axis.try_map(|reg| self.lookup(reg).map(|x| x.re)))
+            .transpose()?;
+        let re = self.emit_table_next_event(table.re, time.re, clock)?;
         let du = self.zero_reg()?;
         self.bind(dst, DualReg { re, du })
     }

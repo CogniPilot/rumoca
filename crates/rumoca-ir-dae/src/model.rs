@@ -215,7 +215,8 @@ pub(crate) use construction_checks::{
 /// 66 retains the canonical enumeration declaration of an external return.
 /// 67 retains ordered procedure statements inside function bodies.
 /// 68 preserves event calls of functions declaring no results.
-pub const DAE_SCHEMA_VERSION: u16 = 68;
+/// 69 carries parameter-bound time table activation and origin expressions.
+pub const DAE_SCHEMA_VERSION: u16 = 69;
 
 pub use domains::Domains;
 pub(crate) use domains::insert_domain;
@@ -263,6 +264,7 @@ pub(crate) struct VariableEntry {
 pub(crate) struct VariableAttributesWire {
     component_ref: Option<ComponentReference>,
     binding: Option<u32>,
+    table_clock: Option<rumoca_core::table_runtime::TableClock<u32>>,
     start: Option<u32>,
     start_confidence: Vec<Option<rumoca_core::StartConfidence>>,
     fixed: Option<Vec<bool>>,
@@ -391,6 +393,8 @@ pub struct PhysicalAttributes {
 pub struct VariableAttributes<'dae> {
     pub component_ref: Option<ComponentReference>,
     pub binding: Option<ExprId<'dae>>,
+    /// Constructor timing operands of a parameterized native time table.
+    pub table_clock: Option<rumoca_core::table_runtime::TableClock<ExprId<'dae>>>,
     pub start: Option<ExprId<'dae>>,
     /// How confident the `start` is as a guess (MLS §8.6.2), scalarized as
     /// `fixed` is: empty when nothing writes a start, so a default stands in

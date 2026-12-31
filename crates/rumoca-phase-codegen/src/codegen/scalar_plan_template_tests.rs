@@ -173,6 +173,7 @@ fn textual_targets_fail_closed_on_an_unsupported_semantic_op() {
     let problem = derivative_problem(vec![
         solve::LinearOp::Const { dst: 0, value: 0.0 },
         solve::LinearOp::TableNextEvent {
+            clock: None,
             dst: 1,
             table_id: 0,
             time: 0,
@@ -460,6 +461,7 @@ fn an_unlowerable_mlir_row_is_refused_at_its_equation() {
     let row = vec![
         solve::LinearOp::Const { dst: 0, value: 0.0 },
         solve::LinearOp::TableNextEvent {
+            clock: None,
             dst: 1,
             table_id: 0,
             time: 0,
@@ -644,4 +646,35 @@ fn main() {
             .unwrap()
             .success()
     );
+}
+
+#[test]
+fn table_clock_registers_are_available_to_scalar_templates() {
+    use rumoca_core::table_runtime::{TableClock, TableQuantity};
+
+    let clock = Some(TableClock { start: 3, shift: 4 });
+    for op in [
+        solve::LinearOp::TableLookup {
+            dst: 5,
+            table_id: 0,
+            column: 1,
+            input: 2,
+            quantity: TableQuantity::Slope,
+            clock,
+        },
+        solve::LinearOp::TableNextEvent {
+            dst: 5,
+            table_id: 0,
+            time: 2,
+            clock,
+        },
+    ] {
+        for (field, register) in [("start", 3_usize), ("shift", 4)] {
+            assert!(scalar_program_plan::op_keys(&op).contains(&field));
+            assert_eq!(
+                scalar_program_plan::op_field(&op, None, field),
+                Some(minijinja::Value::from(register))
+            );
+        }
+    }
 }

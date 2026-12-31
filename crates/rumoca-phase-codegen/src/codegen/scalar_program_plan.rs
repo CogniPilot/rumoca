@@ -1202,14 +1202,24 @@ fn stateful_field(op: &solve::LinearOp, key: &str) -> Option<Value> {
             table_id,
             column,
             input,
+            clock,
             ..
         } => match key {
+            "start" => clock.map(|c| Value::from(c.start as usize)),
+            "shift" => clock.map(|c| Value::from(c.shift as usize)),
             "table_id" => Some(Value::from(table_id as usize)),
             "column" => Some(Value::from(column as usize)),
             "input" => Some(Value::from(input as usize)),
             _ => None,
         },
-        LinearOp::TableNextEvent { table_id, time, .. } => match key {
+        LinearOp::TableNextEvent {
+            table_id,
+            time,
+            clock,
+            ..
+        } => match key {
+            "start" => clock.map(|c| Value::from(c.start as usize)),
+            "shift" => clock.map(|c| Value::from(c.shift as usize)),
             "table_id" => Some(Value::from(table_id as usize)),
             "time" => Some(Value::from(time as usize)),
             _ => None,
@@ -1441,6 +1451,12 @@ pub(super) fn op_keys(op: &solve::LinearOp) -> &'static [&'static str] {
             "output_span",
         ],
         LinearOp::TableBounds { .. } => &["kind", "dst", "table_id", "max"],
+        LinearOp::TableLookup { clock: Some(_), .. } => &[
+            "kind", "dst", "table_id", "column", "input", "start", "shift",
+        ],
+        LinearOp::TableNextEvent { clock: Some(_), .. } => {
+            &["kind", "dst", "table_id", "time", "start", "shift"]
+        }
         LinearOp::TableLookup { .. } => &["kind", "dst", "table_id", "column", "input"],
         LinearOp::TableNextEvent { .. } => &["kind", "dst", "table_id", "time"],
         LinearOp::RandomInitialState { .. } => &[

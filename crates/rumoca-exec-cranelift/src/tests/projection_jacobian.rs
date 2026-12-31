@@ -52,6 +52,7 @@ fn source() -> ScalarProgramBlock {
                 L::Const { dst: 1, value: 1.0 },
                 L::LoadTime { dst: 2 },
                 L::TableLookup {
+                    clock: None,
                     quantity: rumoca_core::table_runtime::TableQuantity::Value,
                     dst: 3,
                     table_id: 0,

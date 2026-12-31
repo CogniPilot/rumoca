@@ -8,9 +8,9 @@ use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
 use cranelift_jit::JITModule;
 use cranelift_module::{FuncId, Linkage, Module};
 use rumoca_core::ExternalTableData;
-use rumoca_core::table_runtime::TableQuantity;
+use rumoca_core::table_runtime::{TableClock, table_inputs};
 #[cfg(test)]
-use rumoca_core::table_runtime::{eval_table_bound_value_in, eval_time_table_next_event_value_in};
+use rumoca_core::table_runtime::{eval_table_bound_value_in, eval_time_table_next_event_at};
 use rumoca_ir_solve::{
     BinaryOp, CompareOp, FoldTensorUpdateStore, IntegerPower, IntegerPowerStep, LinearOp,
     MatrixProductShape, ScalarProgramBlock, UnaryOp,
@@ -62,7 +62,9 @@ pub(crate) use assignment_schedule::{
     compile_assignment_schedule_with_pure_calls, compile_exact_assignment_schedule,
     compile_exact_assignment_schedules,
 };
-use host_runtime::{host_jit_builder, register_math_symbols, with_active_external_tables};
+use host_runtime::{
+    TableHostFn, host_jit_builder, register_math_symbols, with_active_external_tables,
+};
 pub(crate) use input_validation::InputRequirements as EmitInputRequirements;
 #[cfg(test)]
 use input_validation::input_compile_error;
@@ -2685,19 +2687,21 @@ impl<'a, 'b> RowLowerCtx<'a, 'b> {
                 self.lower_table_bounds(dst, table_id, max)
             }
             LinearOp::TableLookup {
-                quantity,
                 dst,
                 table_id,
                 column,
                 input,
-            } => {
-                self.lower_table_lookup(dst, table_id, column, input, TableHostFn::Lookup(quantity))
-            }
+                quantity,
+                clock,
+            } => self.lower_table(dst, [table_id, column, input], clock, |timed| {
+                TableHostFn::Lookup(quantity, timed)
+            }),
             LinearOp::TableNextEvent {
                 dst,
                 table_id,
                 time,
-            } => self.lower_table_next_event(dst, table_id, time),
+                clock,
+            } => self.lower_table(dst, [table_id, time], clock, TableHostFn::NextEvent),
             LinearOp::RandomInitialState { .. }
             | LinearOp::RandomResult { .. }
             | LinearOp::RandomState { .. }
@@ -6646,41 +6650,22 @@ impl<'a, 'b> RowLowerCtx<'a, 'b> {
         self.insert(dst, value)
     }
 
-    fn lower_table_lookup(
+    fn lower_table(
         &mut self,
         dst: u32,
-        table_id: u32,
-        column: u32,
-        input: u32,
-        kind: TableHostFn,
+        inputs: impl IntoIterator<Item = u32>,
+        clock: Option<TableClock<u32>>,
+        kind: impl FnOnce(bool) -> TableHostFn,
     ) -> Result<Option<cranelift_codegen::ir::Value>, CompileError> {
-        let table_id = self.lookup(table_id)?;
-        let column = self.lookup(column)?;
-        let input = self.lookup(input)?;
+        let args = table_inputs(inputs, clock)
+            .map(|reg| self.lookup(reg))
+            .collect::<Result<Vec<_>, _>>()?;
         let value = call_table_host(
             self.fb,
             self.module,
             self.math,
-            kind,
-            &[table_id, column, input],
-        )?;
-        self.insert(dst, value)
-    }
-
-    fn lower_table_next_event(
-        &mut self,
-        dst: u32,
-        table_id: u32,
-        time: u32,
-    ) -> Result<Option<cranelift_codegen::ir::Value>, CompileError> {
-        let table_id = self.lookup(table_id)?;
-        let time = self.lookup(time)?;
-        let value = call_table_host(
-            self.fb,
-            self.module,
-            self.math,
-            TableHostFn::NextEvent,
-            &[table_id, time],
+            kind(clock.is_some()),
+            &args,
         )?;
         self.insert(dst, value)
     }
@@ -6808,35 +6793,6 @@ impl BinaryMathFn {
         match self {
             Self::Pow => "rumoca_host_powf",
             Self::Atan2 => "rumoca_host_atan2",
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-enum TableHostFn {
-    BoundsMin,
-    BoundsMax,
-    Lookup(TableQuantity),
-    NextEvent,
-}
-
-impl TableHostFn {
-    fn symbol(self) -> &'static str {
-        match self {
-            Self::BoundsMin => "rumoca_host_table_bounds_min",
-            Self::BoundsMax => "rumoca_host_table_bounds_max",
-            Self::Lookup(TableQuantity::Value) => "rumoca_host_table_lookup",
-            Self::Lookup(TableQuantity::Slope) => "rumoca_host_table_lookup_slope",
-            Self::Lookup(TableQuantity::Curvature) => "rumoca_host_table_lookup_curvature",
-            Self::NextEvent => "rumoca_host_table_next_event",
-        }
-    }
-
-    fn arity(self) -> usize {
-        match self {
-            Self::BoundsMin | Self::BoundsMax => 1,
-            Self::Lookup(_) => 3,
-            Self::NextEvent => 2,
         }
     }
 }
@@ -8372,16 +8328,17 @@ fn validate_row_sources(defined: &[bool], op: LinearOp) -> Result<(), CompileErr
             table_id,
             column,
             input,
+            clock,
             ..
-        } => {
-            validate_reg_defined(defined, table_id)?;
-            validate_reg_defined(defined, column)?;
-            validate_reg_defined(defined, input)
-        }
-        LinearOp::TableNextEvent { table_id, time, .. } => {
-            validate_reg_defined(defined, table_id)?;
-            validate_reg_defined(defined, time)
-        }
+        } => table_inputs([table_id, column, input], clock)
+            .try_for_each(|reg| validate_reg_defined(defined, reg)),
+        LinearOp::TableNextEvent {
+            table_id,
+            time,
+            clock,
+            ..
+        } => table_inputs([table_id, time], clock)
+            .try_for_each(|reg| validate_reg_defined(defined, reg)),
         LinearOp::RandomInitialState {
             local_seed,
             global_seed,

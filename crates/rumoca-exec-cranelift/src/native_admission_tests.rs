@@ -17,6 +17,7 @@ fn native_table_transaction_source() -> ScalarProgramBlock {
                 LinearOp::Const { dst: 1, value: 1.0 },
                 LinearOp::Const { dst: 2, value: 1.0 },
                 LinearOp::TableLookup {
+                    clock: None,
                     quantity: rumoca_core::table_runtime::TableQuantity::Value,
                     dst: 3,
                     table_id: 0,

@@ -32,6 +32,7 @@ fn compare_op_equality_is_exact_not_epsilon_based() {
 #[test]
 fn linear_op_kind_name_reports_stable_variant_name() {
     let op = LinearOp::TableNextEvent {
+        clock: None,
         dst: 0,
         table_id: 1,
         time: 2,

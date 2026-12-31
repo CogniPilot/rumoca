@@ -1,5 +1,6 @@
 //! Native time tables with a stand-alone external object. No library is loaded.
 
+use rumoca_eval_solve::model_wire::{deserialize_solve_model, solve_model_wire};
 use rumoca_sim::{SimOptions, SimResult, simulate_dae_with_diagnostics};
 
 fn source(table: &str, model: &str) -> String {
@@ -133,8 +134,6 @@ fn the_event_clock_starts_at_activation_then_follows_shifted_knots() {
 
 #[test]
 fn both_wires_retain_the_clock_of_a_shifted_time_table() {
-    use rumoca_eval_solve::model_wire::{deserialize_solve_model, solve_model_wire};
-
     let compiled = compile_table(
         "[0, 3; 1, 4; 3, 5], 0.5, {2}, 1, 1, -0.25",
         "Real y = readValue(handle, 1, time, 10, 10);",
@@ -153,7 +152,11 @@ fn both_wires_retain_the_clock_of_a_shifted_time_table() {
     let dae: rumoca_ir_dae::Dae = serde_json::from_str(&json).unwrap();
     assert_eq!(dae.external_tables()[0].axis, axis);
 
-    let model = rumoca_sim::lower_dae_for_simulation(&dae, &SimOptions::default()).unwrap();
+    assert_solve_axis(&dae, axis);
+}
+
+fn assert_solve_axis(dae: &rumoca_ir_dae::Dae, axis: rumoca_core::TableAxis) {
+    let model = rumoca_sim::lower_dae_for_simulation(dae, &SimOptions::default()).unwrap();
     let wire = serde_json::to_string(&solve_model_wire(&model).unwrap()).unwrap();
     let replay = deserialize_solve_model(&mut serde_json::Deserializer::from_str(&wire)).unwrap();
     assert_eq!(replay.external_tables.as_slice()[0].axis, axis);
@@ -201,4 +204,114 @@ fn a_time_constructor_cannot_take_the_plain_1d_operand_layout() {
         .compile_str(&malformed, "missing_time_operands.mo")
         .expect_err("the columns array cannot serve as startTime");
     assert!(error.to_string().contains("startTime"), "{error}");
+}
+
+#[test]
+fn initialized_time_axis_follows_each_experiment_and_its_event_clock() {
+    let model = format!(
+        "parameter Real origin(fixed = false);
+         parameter Real activation = origin + 0.5;
+         parameter Real offset = origin + 1;
+         {SCHEDULED}
+         initial equation
+           origin = time;"
+    );
+    let compiled = compile_table("[0, 3; 1, 4; 3, 5], activation, {2}, 1, 1, offset", &model);
+    let json = serde_json::to_vec(&compiled.dae).unwrap();
+    let dae: rumoca_ir_dae::Dae = serde_json::from_slice(&json).unwrap();
+    assert_solve_axis(&dae, rumoca_core::TableAxis::TimeParameters);
+    for start in [0.0, 4.0] {
+        let sim = simulate_dae_with_diagnostics(
+            &dae,
+            &SimOptions {
+                t_start: start,
+                t_end: start + 3.,
+                dt: Some(0.25),
+                ..SimOptions::default()
+            },
+        )
+        .unwrap();
+        for (time, value, next) in [
+            (0.25, 0.0, 0.5),
+            (0.5, 3.0, 1.0),
+            (1.5, 3.5, 2.0),
+            (2.25, 4.125, 4.0),
+        ] {
+            assert_eq!(sample(&sim, "u", start + time), value);
+            assert_eq!(sample(&sim, "next", start + time), start + next);
+        }
+    }
+}
+
+#[test]
+fn a_periodic_clock_can_depend_on_the_initial_cycle_and_time_scale() {
+    let compiled = compile_table(
+        "[0, 3; 1, 7; 2, 3], activation / scale, {2}, 3, 3, offset / scale",
+        "parameter Real scale = 2;
+         parameter Real period = 2 * scale;
+         parameter Real origin(fixed = false);
+         parameter Real activation = if period > 0 then origin else 0;
+         parameter Real offset = activation;
+         discrete Real next(start = 0, fixed = true);
+         Real u = readValue(handle, 1, time / scale, next, pre(next));
+       initial equation
+         origin = integer(time / period) * period;
+       equation
+         when {time >= pre(next) * scale, initial()} then
+           next = nextEvent(handle, time / scale);
+         end when;",
+    );
+    let sim = simulate_dae_with_diagnostics(
+        &compiled.dae,
+        &SimOptions {
+            t_start: 9.0,
+            t_end: 13.0,
+            dt: Some(0.25),
+            ..SimOptions::default()
+        },
+    )
+    .unwrap();
+    for (time, value, event) in [
+        (9., 3., 5.),
+        (10., 7., 6.),
+        (11.75, 7., 6.),
+        (12.25, 3., 7.),
+    ] {
+        assert_eq!(sample(&sim, "u", time), value, "at {time}");
+        assert_eq!(sample(&sim, "next", time), event, "at {time}");
+    }
+}
+
+#[test]
+fn a_table_constructor_cannot_take_a_continuously_changing_clock() {
+    let text = source(
+        "[0, 3; 1, 4], time, {2}, 1, 1, 0",
+        "Real y = readValue(handle, 1, time, 10, 10);",
+    );
+    let error = rumoca::Compiler::new()
+        .model("Test.Probe")
+        .compile_str(&text, "continuous_clock.mo")
+        .expect_err("a table clock must have at most parameter variability");
+    assert!(error.to_string().contains("parameter"), "{error}");
+}
+
+#[test]
+fn a_clock_operand_must_replay_as_a_checked_parameter_expression() {
+    let compiled = compile_table(
+        "[0, 3; 1, 4], 0, {2}, 1, 1, origin",
+        "parameter Real origin(fixed = false);
+         Real y = readValue(handle, 1, time, 10, 10);
+       initial equation
+         origin = time;",
+    );
+    let mut wire = serde_json::to_value(&compiled.dae).unwrap();
+    let clock = wire["storage"]["variables"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .map(|v| &mut v["attributes"]["table_clock"])
+        .find(|clock| !clock.is_null())
+        .expect("timing operands belong to the handle");
+    clock["shift"] = serde_json::json!(u32::MAX);
+    assert!(serde_json::from_value::<rumoca_ir_dae::Dae>(wire).is_err());
 }

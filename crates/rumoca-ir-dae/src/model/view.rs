@@ -642,6 +642,8 @@ impl<'dae> VariableView<'dae> {
             |view| view.attributes().component_ref.as_ref();
         fn binding -> Option<ExprId<'dae>> =
             |view| view.attributes().binding.map(ExprId::from_raw);
+        fn table_clock -> Option<rumoca_core::table_runtime::TableClock<ExprId<'dae>>> =
+            |view| view.attributes().table_clock.map(|clock| clock.map(ExprId::from_raw));
         fn start -> Option<ExprId<'dae>> =
             |view| view.attributes().start.map(ExprId::from_raw);
         fn start_confidences -> &'dae [Option<rumoca_core::StartConfidence>] =

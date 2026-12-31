@@ -396,7 +396,13 @@ fn binding_lowering_does_not_fallback_to_declaration_provenance() {
     *span = Span::DUMMY;
 
     let error = dae::Dae::construct(source.map, |construction| {
-        build_checked(&model, &analysis, &variable_plan, construction)
+        build_checked(
+            &model,
+            &analysis,
+            &variable_plan,
+            &Default::default(),
+            construction,
+        )
     })
     .expect_err("lowering must recheck exact binding provenance");
     assert!(matches!(

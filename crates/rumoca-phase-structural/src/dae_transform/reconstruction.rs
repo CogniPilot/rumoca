@@ -975,6 +975,12 @@ fn static_definition_milestones(source: dae::DaeView<'_>) -> (Vec<usize>, Vec<(u
         ]
         .into_iter()
         .flatten()
+        .chain(
+            variable
+                .table_clock()
+                .into_iter()
+                .flat_map(|clock| [clock.start, clock.shift]),
+        )
         .map(|expression| expression.index() as usize)
         .max();
         match ready {

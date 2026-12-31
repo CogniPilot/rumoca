@@ -168,12 +168,14 @@ impl<'a> AdBuilder<'a> {
                 table_id,
                 column,
                 input,
-            } => self.lower_table_lookup(dst, quantity, table_id, column, input),
+                clock,
+            } => self.lower_table_lookup(dst, quantity, table_id, column, input, clock),
             LinearOp::TableNextEvent {
                 dst,
                 table_id,
                 time,
-            } => self.lower_table_next_event(dst, table_id, time),
+                clock,
+            } => self.lower_table_next_event(dst, table_id, time, clock),
             LinearOp::RandomInitialState {
                 dst,
                 generator,

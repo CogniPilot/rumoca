@@ -134,6 +134,7 @@ fn executor(fail_second: bool) -> CausalSeedSchedules {
             L::Const { dst: 1, value: 0.0 },
             L::Const { dst: 2, value: 1.0 },
             L::TableLookup {
+                clock: None,
                 quantity: rumoca_core::table_runtime::TableQuantity::Value,
                 dst: 3,
                 table_id: 1,

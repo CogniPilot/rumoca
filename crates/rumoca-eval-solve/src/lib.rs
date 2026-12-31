@@ -33,6 +33,7 @@ mod compute_block_scalarize;
 mod conditional_region;
 mod errors;
 use errors::eval_solve_f64_values;
+mod table_ops;
 mod trial_fault;
 pub use trial_fault::{forward_trial_fault, with_trial_fault_scope};
 mod event_messages;
@@ -112,9 +113,6 @@ use random_runtime::{
     impure_random_mutex, impure_random_sample, impure_random_stream_id, initial_state_values,
     projected_random_value, random_result_and_state, read_reg_range,
 };
-use rumoca_core::table_runtime::{
-    TableRuntimeError, eval_table_bound_value_in, eval_time_table_next_event_value_in,
-};
 pub use runtime_state::{
     SimulationRuntimeState, SimulationRuntimeStateSnapshot, clear_runtime_state,
 };
@@ -124,6 +122,7 @@ pub use sparsity::{
     derive_solve_structural_artifacts, derive_solve_structural_artifacts_with_calls,
     order_algebraic_projection_by_execution_reads, row_seed_dependencies,
 };
+use table_ops::{apply_table_op, external_table_error};
 pub use tangent_lanes::{
     ColoredTangentEvaluator, DirectionCall, DirectionCommit, DirectionSweep, PreparedLaneCatalog,
     PreparedTangentLaneProgram, TangentPoint, TornTangentEvaluator, TornTangentJacobian,
@@ -3407,74 +3406,6 @@ fn eval_fast_random_op(
         input.context,
         input.source_span,
     )
-}
-
-fn apply_table_op(
-    regs: &mut [f64],
-    initialized: &mut [bool],
-    op: &LinearOp,
-    context: RowEvalContext<'_>,
-    span: Option<rumoca_core::Span>,
-) -> Result<(), EvalSolveError> {
-    match *op {
-        LinearOp::TableBounds { dst, table_id, max } => {
-            let table_id = get(regs, initialized, table_id, span)?;
-            let tables = context.external_tables.unwrap_or(&[]);
-            let operation = if max { "bounds max" } else { "bounds min" };
-            let value = eval_table_bound_value_in(table_id, max, tables)
-                .map_err(|error| external_table_error(operation, table_id, None, error))?;
-            set(regs, initialized, dst, value, span)?;
-        }
-        LinearOp::TableLookup {
-            quantity,
-            dst,
-            table_id,
-            column,
-            input,
-        } => {
-            let table_id = get(regs, initialized, table_id, span)?;
-            let column = get(regs, initialized, column, span)?;
-            let input = get(regs, initialized, input, span)?;
-            let tables = context.external_tables.unwrap_or(&[]);
-            let value = quantity
-                .evaluate(table_id, column, input, tables)
-                .map_err(|error| external_table_error("lookup", table_id, Some(column), error))?;
-            set(regs, initialized, dst, value, span)?;
-        }
-        LinearOp::TableNextEvent {
-            dst,
-            table_id,
-            time,
-        } => {
-            let table_id = get(regs, initialized, table_id, span)?;
-            let time = get(regs, initialized, time, span)?;
-            let tables = context.external_tables.unwrap_or(&[]);
-            let value = eval_time_table_next_event_value_in(table_id, time, tables)
-                .map_err(|error| external_table_error("next event", table_id, None, error))?;
-            set(regs, initialized, dst, value, span)?;
-        }
-        _ => {
-            return Err(EvalSolveError::InvalidLinearOp {
-                helper: "table",
-                op: op.kind_name(),
-            });
-        }
-    }
-    Ok(())
-}
-
-fn external_table_error(
-    operation: &'static str,
-    table_id: f64,
-    column: Option<f64>,
-    error: TableRuntimeError,
-) -> EvalSolveError {
-    EvalSolveError::ExternalTable {
-        operation,
-        table_id,
-        column,
-        reason: error.to_string(),
-    }
 }
 
 fn apply_random_op(

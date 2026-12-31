@@ -610,9 +610,11 @@ fn reverse_row_adjoints(
                 table_id,
                 column,
                 input,
+                clock,
             } => {
                 let weight = take_adj(adj, dst);
-                if skips_untaken(untaken, adj, dst, weight, [input]) {
+                let sources = [input].into_iter().chain(clock.map(|axis| axis.shift));
+                if skips_untaken(untaken, adj, dst, weight, sources) {
                     continue;
                 }
                 let lookup = quantity
@@ -621,16 +623,21 @@ fn reverse_row_adjoints(
                 let id = reg(regs, table_id);
                 let col = reg(regs, column);
                 let derivative = lookup
-                    .evaluate(
+                    .evaluate_at(
                         id,
                         col,
                         reg(regs, input),
+                        clock.map(|axis| axis.map(|id| reg(regs, id))),
                         context.external_tables.unwrap_or(&[]),
                     )
                     .map_err(|e| {
                         crate::external_table_error("lookup derivative", id, Some(col), e)
                     })?;
-                add_adj(adj, input, weight * derivative);
+                let contribution = weight * derivative;
+                add_adj(adj, input, contribution);
+                if let Some(axis) = clock {
+                    add_adj(adj, axis.shift, -contribution);
+                }
             }
             LinearOp::LoadSeed { dst, index } => accumulate(cot.seed, index, take_adj(adj, dst)),
             LinearOp::Move { dst, src } => {
