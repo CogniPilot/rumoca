@@ -63,6 +63,7 @@ fn modelica_uris_resolve_against_the_package_directory() {
 fn catalog_rows_are_identified_by_language_and_entry_point() {
     for read in [
         TranslationRead::FullPathName,
+        TranslationRead::ReadLine,
         TranslationRead::ReadMatrixSizes,
         TranslationRead::ReadRealMatrix,
         TranslationRead::StringsCompare,
@@ -84,10 +85,9 @@ fn catalog_rows_are_identified_by_language_and_entry_point() {
             .iter()
             .filter(|argument| matches!(argument, ReadArgument::Output(..)))
             .count();
-        let expected = if read == TranslationRead::ScanInteger {
-            2
-        } else {
-            1
+        let expected = match read {
+            TranslationRead::ScanInteger | TranslationRead::ReadLine => 2,
+            _ => 1,
         };
         assert_eq!(outputs + usize::from(read.returns().is_some()), expected);
     }
@@ -158,6 +158,75 @@ fn a_foreign_matrix_destination_has_the_exact_declared_storage() {
     assert!(matrix.accepts_output_extents(&args, &[3, 2]));
     assert!(!matrix.accepts_output_extents(&args, &[2, 3]));
     assert!(!matrix.accepts_output_extents(&args, &[6]));
+}
+
+#[test]
+fn numbered_lines_share_one_snapshot_for_uri_and_full_name_per_translation() {
+    let dir = scratch("lines");
+    let mut roots = ResourceRoots::new();
+    roots.insert("Pkg", &dir);
+    std::fs::create_dir_all(dir.join("Resources")).unwrap();
+    let file = dir.join("Resources/my data");
+    std::fs::write(&file, "é\r\n\nlast").unwrap();
+    let uri = string("modelica://Pkg/Resources/my%20data");
+    let files = TextFiles::default();
+    let full = TranslationRead::FullPathName
+        .evaluate_with_files(std::slice::from_ref(&uri), &roots, &files)
+        .unwrap()
+        .remove(0);
+    let read = |name: &Value, n| {
+        TranslationRead::ReadLine.evaluate_with_files(
+            &[name.clone(), Value::Integer(n)],
+            &roots,
+            &files,
+        )
+    };
+    assert_eq!(read(&full, 2), Ok(vec![Value::Bool(false), string("")]));
+    std::fs::write(&file, "changed\n").unwrap();
+    assert_eq!(read(&uri, 1), Ok(vec![Value::Bool(false), string("é")]));
+    assert_eq!(read(&full, 3), Ok(vec![Value::Bool(false), string("last")]));
+    assert_eq!(read(&uri, 4), Ok(vec![Value::Bool(true), string("")]));
+    for n in [0, -1, i64::from(i32::MAX) + 1] {
+        assert!(read(&uri, n).is_err());
+    }
+    let fresh = |n| TranslationRead::ReadLine.evaluate(&[uri.clone(), Value::Integer(n)], &roots);
+    assert_eq!(fresh(1), Ok(vec![Value::Bool(false), string("changed")]));
+    assert_eq!(fresh(2), Ok(vec![Value::Bool(true), string("")]));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn line_inputs_require_a_loaded_package_resource_and_valid_text() {
+    let dir = scratch("outside");
+    let resources = dir.join("Resources");
+    std::fs::create_dir_all(&resources).unwrap();
+    let mut roots = ResourceRoots::new();
+    roots.insert("Pkg", &dir);
+    let outside = dir.join("outside");
+    std::fs::write(&outside, "not an input").unwrap();
+    std::fs::write(resources.join("nul"), b"a\0b").unwrap();
+    std::fs::write(resources.join("binary"), [0xff]).unwrap();
+    let read =
+        |name: &str| TranslationRead::ReadLine.evaluate(&[string(name), Value::Integer(1)], &roots);
+    for name in [
+        outside.to_str().unwrap(),
+        &format!("file://{}", outside.display()),
+        "modelica://Missing/Resources/file",
+        "modelica://Pkg/outside",
+        "modelica://Pkg/Resources/%2e%2e/outside",
+        "modelica://Pkg/Resources",
+        "modelica://Pkg/Resources/nul",
+        "modelica://Pkg/Resources/binary",
+        "modelica://Pkg/Resources/missing",
+    ] {
+        assert!(read(name).is_err(), "{name}");
+    }
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&outside, resources.join("link")).unwrap();
+        assert!(read("modelica://Pkg/Resources/link").is_err());
+    }
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]

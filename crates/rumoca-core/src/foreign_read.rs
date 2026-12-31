@@ -3,6 +3,9 @@
 /// The C entry point for a path lookup, independent of its Modelica name.
 pub const FULL_PATH_NAME: &str = "ModelicaInternal_fullPathName";
 
+/// The numbered-line reader returns the text and writes the end-of-file flag.
+pub const READ_LINE: &str = "ModelicaInternal_readLine";
+
 /// The Modelica scalar type of a reader operand.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReadElement {

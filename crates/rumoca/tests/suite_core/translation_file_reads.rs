@@ -42,6 +42,47 @@ package Lib
   external "C" ModelicaIO_readRealMatrix(fileName, matrixName, matrix,
     size(matrix, 1), size(matrix, 2), verboseRead);
   end readRealMatrix;
+  impure function fetch
+    input String path;
+    input Integer index;
+    output String text;
+    output Boolean eof;
+    external "C" text = ModelicaInternal_readLine(path,index,eof);
+  end fetch;
+  pure function scan
+    input String text;
+    input Integer first;
+    input Boolean unsigned = false;
+    output Integer next;
+    output Integer value;
+    external "C" ModelicaStrings_scanInteger(text,first,unsigned,next,value);
+  end scan;
+  function decode
+    input String path;
+    input Integer count;
+    output Integer words[count,2];
+  protected
+    String line;
+    Boolean eof;
+    Integer next;
+  algorithm
+    for i in 1:count loop
+      line := fetch(path,i);
+      (next,words[i,1]) := scan(line,1);
+      assert(next>1,"missing first word");
+      (next,words[i,2]) := scan(line,next);
+    end for;
+    (line,eof) := fetch(path,count+1);
+    assert(eof and line=="","unexpected extra row");
+    (line,eof) := fetch(path,1);
+    assert(not eof and line=="6 2","first row changed");
+  end decode;
+  model ReadWords
+    parameter String file = loadResource("modelica://Lib/Resources/words%20here.txt");
+    parameter Integer rows = 2;
+    final parameter Integer words[rows,2] = decode(file,rows);
+    Real y = 1000*words[1,1]+100*words[1,2]+10*words[2,1]+words[2,2];
+  end ReadWords;
   model ReadMatrix
     parameter String file = loadResource("modelica://Lib/Resources/m.mat");
     final parameter Integer dim[2] = readMatrixSize(file, "Matrix_A");
@@ -101,6 +142,21 @@ fn library(name: &str) -> PathBuf {
     std::fs::create_dir_all(&data).expect("nested package directory");
     std::fs::write(data.join("m.mat"), bytes).expect("MAT file");
     root.join("Lib").join("package.mo")
+}
+
+#[test]
+fn a_parameter_reader_can_select_text_or_both_outputs_of_a_numbered_line() {
+    let package = library("words");
+    let path = package.parent().unwrap().join("Resources/words here.txt");
+    std::fs::write(&path, "6 2\r\n1\t4").unwrap();
+    let compiled = Compiler::new()
+        .model("Lib.ReadWords")
+        .compile_file(&package.to_string_lossy())
+        .unwrap_or_else(|error| panic!("ReadWords compiles: {error:?}"));
+    std::fs::remove_file(path).unwrap();
+    let result = simulate_dae(&compiled.dae, &SimOptions::default()).expect("ReadWords simulates");
+    let y = result.names.iter().position(|n| n == "y").unwrap();
+    assert_eq!(result.data[y].last(), Some(&6214.));
 }
 
 #[test]

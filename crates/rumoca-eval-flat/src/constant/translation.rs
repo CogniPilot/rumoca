@@ -8,12 +8,15 @@ use rumoca_core::{
 use rumoca_ir_flat::PredefinedTypeIds;
 use rustc_hash::FxHashMap;
 
+use crate::translation_reads::TextFiles;
+
 /// The declarations shared by structural evaluation and final binding evaluation.
 /// Both the spelling index and the result literals come from the same ordered
 /// enumeration declarations (MLS §4.9.5).
 #[derive(Debug, Default)]
 pub struct TranslationInventory {
     pub(crate) resources: ResourceRoots,
+    pub(crate) text_files: TextFiles,
     predefined: PredefinedTypeIds,
     enumerations: IndexMap<DefId, EnumerationDeclaration>,
     literals: FxHashMap<String, (DefId, (String, String))>,
@@ -36,6 +39,7 @@ impl TranslationInventory {
         }
         Self {
             resources,
+            text_files: TextFiles::default(),
             predefined,
             enumerations,
             literals,

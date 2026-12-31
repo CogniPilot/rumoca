@@ -13,22 +13,28 @@
 
 mod resources;
 mod scanning;
+mod text_files;
 // The expression renderer preserves the Modelica grouping and digit bounds.
 #[rustfmt::skip]
 #[allow(clippy::double_parens, clippy::manual_range_contains)]
 mod tokens;
 
-use rumoca_core::foreign_read::{FULL_PATH_NAME, MatRead, ReadArgument, ReadElement, TextScan};
+use rumoca_core::foreign_read::{
+    FULL_PATH_NAME, MatRead, READ_LINE, ReadArgument, ReadElement, TextScan,
+};
 use rumoca_core::resource_roots::ResourceRoots;
 use rumoca_mat as mat;
 
 use crate::constant::Value;
+pub(crate) use text_files::TextFiles;
 
 /// One cataloged translation-only foreign function.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TranslationRead {
     /// `fullName = ModelicaInternal_fullPathName(name)`.
     FullPathName,
+    /// `text = ModelicaInternal_readLine(fileName, lineNumber, endOfFile)`.
+    ReadLine,
     /// `ModelicaIO_readMatrixSizes(fileName, matrixName, dim)`.
     ReadMatrixSizes,
     /// `ModelicaIO_readRealMatrix(fileName, matrixName, matrix, nrow, ncol,
@@ -98,6 +104,7 @@ impl TranslationRead {
         }
         [
             Self::FullPathName,
+            Self::ReadLine,
             Self::StringsCompare,
             Self::StringsLength,
             Self::StringsSubstring,
@@ -112,6 +119,7 @@ impl TranslationRead {
     pub const fn entry_point(self) -> &'static str {
         match self {
             Self::FullPathName => FULL_PATH_NAME,
+            Self::ReadLine => READ_LINE,
             Self::ReadMatrixSizes => MatRead::MatrixSizes.entry_point(),
             Self::ReadRealMatrix => MatRead::RealMatrix.entry_point(),
             Self::StringsCompare => "ModelicaStrings_compare",
@@ -128,6 +136,7 @@ impl TranslationRead {
         const STRING: ReadArgument = Input(ReadElement::String);
         match self {
             Self::FullPathName | Self::StringsLength => &[STRING],
+            Self::ReadLine => &[STRING, Input(Integer), ReadArgument::Output(Boolean, 0)],
             Self::Utf8Octets => &[STRING, ReadArgument::Output(Integer, 1)],
             Self::ReadMatrixSizes => MatRead::MatrixSizes.interface(),
             Self::ReadRealMatrix => MatRead::RealMatrix.interface(),
@@ -141,7 +150,9 @@ impl TranslationRead {
     /// The element type of the `output = symbol(...)` return form, if any.
     pub const fn returns(self) -> Option<ReadElement> {
         match self {
-            Self::FullPathName | Self::StringsSubstring => Some(ReadElement::String),
+            Self::FullPathName | Self::StringsSubstring | Self::ReadLine => {
+                Some(ReadElement::String)
+            }
             Self::ReadMatrixSizes | Self::ReadRealMatrix | Self::Utf8Octets => None,
             Self::StringsCompare => Some(ReadElement::Enumeration(COMPARE_LITERALS)),
             Self::StringsLength => Some(Integer),
@@ -172,6 +183,15 @@ impl TranslationRead {
         inputs: &[Value],
         resources: &ResourceRoots,
     ) -> Result<Vec<Value>, TranslationReadError> {
+        self.evaluate_with_files(inputs, resources, &TextFiles::default())
+    }
+
+    pub(crate) fn evaluate_with_files(
+        self,
+        inputs: &[Value],
+        resources: &ResourceRoots,
+        files: &TextFiles,
+    ) -> Result<Vec<Value>, TranslationReadError> {
         let mismatch = || TranslationReadError::OperandMismatch { read: self };
         let failure = |message: String| TranslationReadError::Failure {
             read: self,
@@ -183,7 +203,17 @@ impl TranslationRead {
             }
             (Self::FullPathName, [Value::String(name)]) => {
                 let path = resources.file_name(name).map_err(failure)?;
-                Ok(vec![Value::String(resources::full_path_name(&path, name))])
+                let full = resources::full_path_name(&path, name);
+                files.remember(resources, name, &full);
+                Ok(vec![Value::String(full)])
+            }
+            (Self::ReadLine, [Value::String(name), Value::Integer(number)]) => {
+                let index = i32::try_from(*number)
+                    .ok()
+                    .and_then(|n| usize::try_from(n).ok())
+                    .and_then(|n| n.checked_sub(1))
+                    .ok_or_else(mismatch)?;
+                files.read_line(resources, name, index).map_err(failure)
             }
             (Self::ReadMatrixSizes, [Value::String(file), Value::String(name)]) => {
                 let matrix = self.read(file, name, resources)?;

@@ -1,18 +1,17 @@
 //! Translation-only external calls with verified result destinations (FLAT-C06).
 
 use rumoca_core::foreign_read::{ReadArgument, ReadElement};
-use rumoca_core::resource_roots::ResourceRoots;
 use rumoca_core::{EnumerationDeclaration, Expression, Function, FunctionParam, Subscript};
 
 use super::{EvalError, EvalState, FunctionEnv, Value, eval_expr_in_function};
-use crate::constant::{DeclaredScalar, EvalEnvironment};
+use crate::constant::{DeclaredScalar, EvalEnvironment, TranslationInventory};
 use crate::translation_reads::TranslationRead;
 
 /// One external call in ABI order. Its destinations cover each declared output
 /// exactly once, including any return-form result at the end.
 pub(super) struct CheckedRead<'a> {
     row: TranslationRead,
-    resources: &'a ResourceRoots,
+    inventory: &'a TranslationInventory,
     inputs: Vec<(&'a Expression, ReadElement)>,
     outputs: Vec<Destination<'a>>,
 }
@@ -42,7 +41,7 @@ pub(super) fn translation_read<'a>(
     }
     let mut call = CheckedRead {
         row,
-        resources: &ctx.translation()?.resources,
+        inventory: ctx.translation()?,
         inputs: Vec::new(),
         outputs: Vec::new(),
     };
@@ -75,8 +74,8 @@ pub(super) fn translation_read<'a>(
     }
     if matches!(
         row,
-        TranslationRead::ScanInteger | TranslationRead::SkipWhiteSpace
-    ) && !call.scanner_signature(func, ctx)
+        TranslationRead::ScanInteger | TranslationRead::SkipWhiteSpace | TranslationRead::ReadLine
+    ) && !call.text_signature(func, ctx)
     {
         return None;
     }
@@ -158,22 +157,32 @@ fn destination<'a>(
 }
 
 impl<'a> CheckedRead<'a> {
-    /// A scanner takes exactly its direct formal inputs, and even two
-    /// Integer outputs (cursor, value) cannot trade places.
-    fn scanner_signature(&self, func: &Function, ctx: &dyn EvalEnvironment) -> bool {
+    /// Match direct scalar inputs and outputs in declaration order. Only
+    /// the line reader has both a C return and an output argument.
+    fn text_signature(&self, func: &Function, ctx: &dyn EvalEnvironment) -> bool {
         let Some(types) = ctx.predefined_types() else {
             return false;
         };
-        func.body_is_pure()
+        let declared = match self.row {
+            TranslationRead::ReadLine => func.purity_declared && !func.pure,
+            _ => func.body_is_pure(),
+        };
+        let argument_count = self
+            .outputs
+            .len()
+            .saturating_sub(usize::from(self.row.returns().is_some()));
+        let (arguments, result) = self.outputs.split_at(argument_count);
+        declared
+            && self.outputs.len() == func.outputs.len()
             && self.inputs.len() == func.inputs.len()
             && self
                 .inputs
                 .iter()
                 .zip(&func.inputs)
                 .all(|((actual, kind), formal)| direct_scalar(actual, formal, *kind, &types))
-            && self
-                .outputs
+            && result
                 .iter()
+                .chain(arguments)
                 .zip(&func.outputs)
                 .all(|(dest, formal)| {
                     dest.formal.def_id.is_some() && dest.formal.def_id == formal.def_id
@@ -224,7 +233,11 @@ impl<'a> CheckedRead<'a> {
         }
         let values = self
             .row
-            .evaluate(&inputs, self.resources)
+            .evaluate_with_files(
+                &inputs,
+                &self.inventory.resources,
+                &self.inventory.text_files,
+            )
             .map_err(|error| EvalError::function_error(error.to_string(), eval.span))?;
         if values.len() != self.outputs.len() {
             return Err(mismatch());
