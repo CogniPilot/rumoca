@@ -61,7 +61,7 @@ The isolated contact and numerical tests below identify their inputs.
 - [ ] Run the full from-scratch teacher comparison using Rumoca dynamics
   and the compiled learner. Count 3,751 updates to reach iteration 3,750.
 
-See the [reproduction instructions](../../../infra/benchmarks/microduck/README.md).
+See the [reproduction instructions](../microduck/README.md).
 The 15-motor flat quick start and the six-decision linear PPO benchmark
 are separate experiments. The shared-physics learner diagnostic uses Warp
 for both runs. Component timings exclude scene setup, compilation and
@@ -101,7 +101,7 @@ default optimization level in the timed deployment.
 
 ### MicroDuck compilation
 
-The [ten-stage build](../../../infra/benchmarks/microduck/README.md#measure-compilation-of-the-ten-physics-stages)
+The [ten-stage build](../microduck/README.md#measure-compilation-of-the-ten-physics-stages)
 used three jobs on six logical CPUs of the shared Ryzen 9 5950X, with
 box–mesh and height-field queued first. The compiler now shares the two
 template references to the same Solve artifacts and defers scalar rows,
@@ -157,7 +157,7 @@ and overall throughput by 1.52× on the shared device. Each final policy
 ran in the same held-out Warp simulator on reset seed 43. Mean commanded
 speed was 0.305 m/s on moving samples. Neither policy learned to track
 that speed within the diagnostic budget. The published teacher had
-3,751 updates. Use [the paired command](../../../infra/benchmarks/microduck/README.md#train-the-rough-terrain-teacher-with-rumoca-physics-and-ppo)
+3,751 updates. Use [the paired command](../microduck/README.md#train-the-rough-terrain-teacher-with-rumoca-physics-and-ppo)
 to regenerate the training and evaluation comparison.
 
 The frozen release controller gives a positive control. It stayed up
@@ -171,7 +171,7 @@ was 17 support transfers in each. Rumoca and Warp measured respectively
 The next paired run used the 64-thread Newton solve, compiled rest-pose
 projection, exact-geometry reuse and the original 10,000-iteration
 schedule. Iterations 0 through 250 gave 251 updates and 24,674,304
-decisions per engine. The native arm ran first. The [paired command](../../../infra/benchmarks/microduck/README.md#train-the-rough-terrain-teacher-with-rumoca-physics-and-ppo)
+decisions per engine. The native arm ran first. The [paired command](../microduck/README.md#train-the-rough-terrain-teacher-with-rumoca-physics-and-ppo)
 used `--through 250 --native-first --reuse-contacts --reset-weights`.
 All 19 initial tensors matched. The 18 deployment hashes stayed
 unchanged. The native plant performed 24,096 integration ticks, 6,024
@@ -222,7 +222,7 @@ unchanged.
 |---|---:|---:|
 | Decisions per second | 42,913 | 20,856 |
 | Training time | 574.99 s | 1,183.10 s |
-| Sample interval around the trainer process | 689.83 s | 1,272.61 s |
+| Sample interval around the trainer process | 695.00 s | 1,272.61 s |
 | First update | 3.88 s | 5.62 s |
 | Collection, updates 2–251 | 548.31 s | 1,133.85 s |
 | Learner, updates 2–251 | 22.62 s | 43.39 s |
@@ -244,7 +244,7 @@ open.
 
 Training throughput was 2.06×, warm collection 2.07× and warm learning
 1.92×. The process-level comparison, with prebuilt binaries and including
-environment initialization and shutdown, was 1.84×. A single sample
+environment initialization and shutdown, was 1.83×. A single sample
 near the start of learning accounted for the high device-memory peak
 in the native run. The timing difference between the two trials reflects
 a changed deployment, run order, machine load and sampled trajectories.
@@ -397,7 +397,7 @@ support. Six of 13 Rumoca episodes and five of 13 external episodes
 completed. This changes several settings together and cannot identify
 the contribution of each.
 
-The [warm start experiment](../../../infra/benchmarks/microduck/nablapo/README.md)
+The [warm start experiment](../microduck/nablapo/README.md)
 initialized both actors from the release walker using 10,240 demonstration
 states. The initial policy traveled 0.395 m in five seconds with 18
 support switches. At update eight, Rumoca traveled 0.549 m with 22

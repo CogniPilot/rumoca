@@ -104,7 +104,6 @@ fn source(root: &Path) -> Result<(String, Option<String>)> {
             "Cargo.lock",
             "crates",
             "modelica",
-            "infra/benchmarks",
             "examples/benchmarks",
         ],
     )?;
@@ -118,7 +117,6 @@ fn source(root: &Path) -> Result<(String, Option<String>)> {
             "--",
             "crates",
             "modelica",
-            "infra/benchmarks",
             "examples/benchmarks",
         ],
     )?;

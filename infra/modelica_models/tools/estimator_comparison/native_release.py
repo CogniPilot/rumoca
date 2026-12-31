@@ -4,7 +4,7 @@ import hashlib
 import json
 from pathlib import Path
 
-_PINS = Path(__file__).resolve().parents[3] / "benchmarks/estimation/revisions.json"
+_PINS = Path(__file__).resolve().parents[4] / "examples/benchmarks/estimation/revisions.json"
 SOURCE_PINS = {name: entry["rev"] for name, entry in json.loads(_PINS.read_text()).items()}
 
 

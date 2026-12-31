@@ -12,7 +12,7 @@
 
 This **monorepo** brings the Rust compiler and the Rumoca Modelica Library of reusable components, systems, and worlds together in one Git repository.
 
-**[User Guide](https://cognipilot.github.io/rumoca/user-guide/)** · **[Developer Guide](https://cognipilot.github.io/rumoca/dev-guide/)** · **[Try the Playground in your browser](https://cognipilot.github.io/rumoca/)** (no installation required)
+**[User Guide](https://cognipilot.github.io/rumoca/user-guide/)** · **[Benchmarks](examples/benchmarks/README.md)** · **[Developer Guide](https://cognipilot.github.io/rumoca/dev-guide/)** · **[Try the Playground in your browser](https://cognipilot.github.io/rumoca/)** (no installation required)
 
 ## Why Rumoca Exists
 
@@ -22,7 +22,7 @@ Decades of engineering work are available in the Modelica Standard Library and o
 
 Think of the compiler as a cookbook for the age of AI. A numerical method contributed by one domain can help another wherever their equations share structure. For example, a compiler that recognizes which matrix entries are always zero can skip those calculations in both a fluid model and a controller.
 
-[Benchmark results for TRELLIS.2, propeller CFD, and collision detection and dynamics](infra/benchmarks/README.md#recorded-comparisons)
+**[Reproduce the benchmarks](examples/benchmarks/README.md)** · [GPU robot training with MuJoCo Warp and NablaEngine](examples/benchmarks/README.md#gpu-robot-training) · [Neural networks, CFD and collision dynamics](examples/benchmarks/README.md#recorded-comparisons)
 
 ### Learning across domains
 

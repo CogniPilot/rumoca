@@ -10,7 +10,7 @@ use std::{
 
 mod native;
 
-const FIXTURE: &str = "infra/benchmarks/ephemeris";
+const FIXTURE: &str = "examples/benchmarks/ephemeris";
 const KERNEL: &str = "modelica/packs/RumPakStd/Resources/Astronomy/de440s.bsp";
 const KERNEL_SHA256: &str = "c1c7feeab882263fc493a9d5a5b2ddd71b54826cdf65d8d17a76126b260a49f2";
 const SAMPLE_COUNT: usize = 33;

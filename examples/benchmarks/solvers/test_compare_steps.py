@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Run with python3 -m unittest discover -s infra/benchmarks/solvers."""
+"""Run with python3 -m unittest discover -s examples/benchmarks/solvers."""
 
 import unittest
 from unittest.mock import patch

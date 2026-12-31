@@ -117,7 +117,7 @@ fn numerical_reference_libraries_stay_out_of_the_workspace() {
 #[test]
 fn matrix_references_have_their_own_benchmark_lock() {
     let names = locked_packages(
-        &workspace_root().join("infra/benchmarks/solvers/linear-algebra/Cargo.lock"),
+        &workspace_root().join("examples/benchmarks/solvers/linear-algebra/Cargo.lock"),
     );
     assert!(names.contains("faer") && names.contains("nalgebra"));
     assert!(!names.contains("diffsol"));
@@ -126,7 +126,7 @@ fn matrix_references_have_their_own_benchmark_lock() {
 #[test]
 fn standalone_solver_reference_has_no_faer_dependency() {
     let names =
-        locked_packages(&workspace_root().join("infra/benchmarks/solvers/diffsol/Cargo.lock"));
+        locked_packages(&workspace_root().join("examples/benchmarks/solvers/diffsol/Cargo.lock"));
     assert!(
         names.contains("diffsol"),
         "keep the independent reference pinned"

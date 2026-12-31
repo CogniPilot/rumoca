@@ -85,7 +85,7 @@ each invocation. The optional time limit applies to every measured pass.
 For a partial study, pass the matching `--robot`, `--method` and `--scale`
 filters. The two ∇PO widths reuse the same source templates. Their separate
 measurements check repeatability. To include the separate 14-motor
-[Velocity2 teacher](../../../infra/benchmarks/microduck/README.md#measure-compilation-of-the-ten-physics-stages),
+[Velocity2 teacher](../microduck/README.md#measure-compilation-of-the-ten-physics-stages),
 append `--velocity2-physics "$RUN/stages" --velocity2-learner "$RUN/learner"`
 using its prepared physics and policy directories.
 
@@ -112,7 +112,7 @@ initializes the fixture. The timed policy is the same in both arms. The
 separate differentiable MicroDuck task has 14 actuators. Comparisons across
 these two methods would confound the task with the learning algorithm.
 
-Run the [14-motor Velocity2 walking teacher](../../../infra/benchmarks/microduck/README.md#velocity2-walking-teacher)
+Run the [14-motor Velocity2 walking teacher](../microduck/README.md#velocity2-walking-teacher)
 separately for an end-to-end MicroDuck PPO comparison. It starts both
 networks from fresh weights, uses the published 4,096-world schedule
 and evaluates both checkpoints on the same rough terrain. The two arms

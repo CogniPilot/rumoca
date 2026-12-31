@@ -1,7 +1,7 @@
 # MicroDuck training benchmark
 
 To test a trained flat-walking policy with Rumoca physics, run the
-[closed-loop comparison and Lab replay](../../../infra/benchmarks/microduck/README.md).
+[closed-loop comparison and Lab replay](../microduck/README.md).
 
 To resume Pollen's released rough-terrain walking policy at iteration 3750,
 follow the [PPO walkthrough](../robot-rl.md#resume-a-microduck-walking-policy).

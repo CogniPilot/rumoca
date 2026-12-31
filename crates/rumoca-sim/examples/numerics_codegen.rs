@@ -159,8 +159,8 @@ fn session(root: &Path) -> Session {
             .unwrap();
     }
     for bench in [
-        "infra/benchmarks/solvers/HeatBench.mo",
-        "infra/benchmarks/solvers/elementary/ElementaryBench.mo",
+        "examples/benchmarks/solvers/HeatBench.mo",
+        "examples/benchmarks/solvers/elementary/ElementaryBench.mo",
     ] {
         compiler
             .add_document(bench, &fs::read_to_string(root.join(bench)).unwrap())
@@ -1119,7 +1119,7 @@ fn update_elementary(compiler: &mut Session, root: &Path, write: bool) {
     let elementary = checked_array_root(compiler, "ElementaryBench.Probe");
     update_array_module(
         root,
-        "infra/benchmarks/solvers/elementary/kernels.rs",
+        "examples/benchmarks/solvers/elementary/kernels.rs",
         &elementary,
         &[
             ("ElementaryBench.exponential", "exponential"),
@@ -1219,7 +1219,7 @@ fn regenerate(write: bool) {
             LU2,
         ),
         (
-            "infra/benchmarks/solvers/workload/heat.rs",
+            "examples/benchmarks/solvers/workload/heat.rs",
             "HeatBench",
             &[
                 ("row", 4, 1, "{HeatBench.row(x[1], x[2], x[3], x[4])}"),

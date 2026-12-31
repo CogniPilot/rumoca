@@ -4,7 +4,7 @@ Vendor independent: plain standard Modelica, usable from any tool.
 
 Read class documentation and browse the packages by Git revision in the [Modelica reference](https://cognipilot.github.io/rumoca/library/reference.html).
 
-The [benchmark guide](https://github.com/CogniPilot/rumoca/tree/main/infra/benchmarks) lists the cross-language comparisons and how to reproduce them.
+The [benchmark guide](https://github.com/CogniPilot/rumoca/tree/main/examples/benchmarks) lists the cross-language comparisons and how to reproduce them.
 
 ## Use it
 

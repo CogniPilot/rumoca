@@ -122,7 +122,7 @@ impl Environment {
         Ok(cmd)
     }
 
-    fn train(&self, ctx: &Context, run: &Path, recipe: Recipe) -> Result<Command> {
+    fn carry_run(&self, ctx: &Context, run: &Path, recipe: Recipe) -> Result<Command> {
         let mut cmd = self.hoi(ctx, run, recipe)?;
         if ctx.nabla.carry_resets == CarryResets::UniformValidFrames {
             cmd.arg("--uniform-frame-resets");
@@ -210,7 +210,10 @@ pub(super) fn run(ctx: &Context, robot: Robot, worlds: usize) -> Result<Vec<Samp
         };
         let name = format!("seed-{seed}");
         let run = ctx.out.join(&name);
-        ctx.exec(&mut env.train(ctx, &run, recipe)?, &format!("{name}.log"))?;
+        ctx.exec(
+            &mut env.carry_run(ctx, &run, recipe)?,
+            &format!("{name}.log"),
+        )?;
         env.provenance(ctx, &run, recipe)?;
         let (seconds, curve) = quality::reference(&run, updates)?;
         // The upstream clock starts after compilation and excludes protocol evaluations.
@@ -243,7 +246,7 @@ pub(super) fn score(
 ) -> Result<Curve> {
     let (reference, recipe) = setup::evaluator(ctx, env, robot)?;
     let checkpoints = quality::checkpoints(run, ctx.smoke)?;
-    let mut cmd = env.hoi(ctx, &reference, recipe)?;
+    let mut cmd = env.carry_run(ctx, &reference, recipe)?;
     cmd.arg("--score-native").args(checkpoints.values());
     let log = format!("score-{seed}.log");
     ctx.exec(&mut cmd, &log)?;
