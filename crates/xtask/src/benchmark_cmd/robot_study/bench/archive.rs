@@ -27,11 +27,14 @@ pub(super) fn write(run: &Path, output: &Path) -> Result<()> {
             "unexpected link or device in {}",
             file.path().display()
         );
+        // ZIP names use `/` on every host, and `extract` refuses `\`.
         let name = file
             .path()
             .strip_prefix(run)?
-            .to_str()
-            .context("non-UTF8 report filename")?;
+            .iter()
+            .map(|part| part.to_str().context("non-UTF8 report filename"))
+            .collect::<Result<Vec<_>>>()?
+            .join("/");
         archive.start_file(name, SimpleFileOptions::default())?;
         io::copy(&mut File::open(file.path())?, &mut archive)?;
     }
