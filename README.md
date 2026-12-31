@@ -104,13 +104,18 @@ cargo xtask verify quick
 
 ## Citation
 
+If you use Rumoca in your research, please cite the [2026 conference paper](https://modelica.org/events/american2026/files/AmericanModelicaFMI2026_Proceedings_Part1_p1-152.pdf#page=87).
+
 ```bibtex
-@inproceedings{condie2025rumoca,
-  title={Rumoca: Towards a Translator from Modelica to Algebraic Modeling Languages},
-  author={Condie, Micah and Woodbury, Abigaile and Goppert, James and Andersson, Joel},
-  booktitle={Modelica Conferences},
-  pages={1009--1016},
-  year={2025}
+@inproceedings{condie2026rumoca,
+  title={{Rumoca}: {Modelica} as a Universal Algebraic Frontend via a {Rust}-Native Compiler},
+  author={Condie, Micah K. and Woodbury, Abigaile and Meschede, Thomas and
+          Andersson, Joel A. E. and Goppert, James M.},
+  booktitle={Proceedings of the American Modelica \& FMI Conference 2026},
+  publisher={Modelica Association and Link{\"o}ping University Electronic Press},
+  pages={87--98},
+  year={2026},
+  url={https://modelica.org/events/american2026/files/AmericanModelicaFMI2026_Proceedings_Part1_p1-152.pdf#page=87}
 }
 ```
 
