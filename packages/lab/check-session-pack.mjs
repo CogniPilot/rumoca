@@ -45,6 +45,23 @@ function checkPlanning(Player,archive,digest,args,image,plain) {
   }
 }
 
+// A single frame misses the articulated tail instability under sustained load.
+// Drive through the same controls and output sampling as the live player.
+function checkHumpback(player) {
+  for (const [key,input] of [['ShiftLeft','sprint'],['KeyF','breach']]) {
+    player.key('Home',false);
+    player.key(key,true);
+    for (let i=0;i<150;i++) {
+      assert(sample(player,.02).every(Number.isFinite), 'Nonfinite output during ' + input);
+    }
+    assert.equal(new Map(player.inputs()).get(input),1);
+    assert(Math.abs(player.time()-3)<1e-8, input + ' stopped advancing');
+    player.key(key,false);
+    player.key('Home',true);
+    sample(player,0);
+  }
+}
+
 async function exercise(entry, Player, scratch) {
   const path = join(folder, entry.sha256 + '.rumsim');
   const entity = (entry.hasControls ?? entry.panel != null) ? entry.entity : '';
@@ -65,6 +82,9 @@ async function exercise(entry, Player, scratch) {
     player.key('Home',true);
     compare(outputs,sample(player,0),native.initial);
     assert.equal(player.time(),0);
+    if (entity==='Humpback' && entry.world==='RumPakStd.Worlds.Ocean.World' && entry.spawn==='offshore') {
+      checkHumpback(player);
+    }
     return {time:native.time,outputs:outputs.length};
   } finally {
     player.free();
