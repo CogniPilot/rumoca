@@ -402,12 +402,14 @@ impl<'dae> DaeView<'dae> {
             .then_some(ExpressionView { dae: self.dae, id })
     }
 
+    #[inline]
     pub fn continuous_equation(self, index: usize) -> Option<ResidualEquationView<'dae>> {
         Some(residual_equation_view(
             self.dae.storage.continuous_equations.get(index)?,
         ))
     }
 
+    #[inline]
     pub fn continuous_owner(self, index: usize) -> Option<ContinuousOwnerView<'dae>> {
         #[cfg(test)]
         scalar_owner_tests::OWNER_VIEWS.with(|count| count.set(count.get() + 1));
@@ -425,6 +427,7 @@ impl<'dae> DaeView<'dae> {
         )
     }
 
+    #[inline]
     pub fn continuous_owners(self) -> impl ExactSizeIterator<Item = ContinuousOwnerView<'dae>> {
         (0..self.continuous_owner_count()).map(move |index| {
             self.continuous_owner(index)
