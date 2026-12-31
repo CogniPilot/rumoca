@@ -447,7 +447,7 @@ impl ScalarProgramBlock {
                     &output_placements,
                     &program_output_ends,
                 ),
-                programs,
+                programs: linear_op::trimmed_programs(programs),
                 program_spans,
                 output_placements,
                 program_output_ends,
