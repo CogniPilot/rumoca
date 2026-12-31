@@ -994,3 +994,39 @@ fn overflowing_store_counts_refuse_before_constructing_output_indexes() {
     let error = serde_json::from_value::<ScalarProgramBlock>(wire).unwrap_err();
     assert!(error.to_string().contains("output"), "{error}");
 }
+
+/// `ops` in a list with room for more, as builders leave it.
+fn with_spare_capacity(ops: Vec<LinearOp>) -> Vec<LinearOp> {
+    let mut grown = Vec::with_capacity(ops.len() + 64);
+    grown.extend(ops);
+    grown
+}
+
+#[test]
+fn finished_programs_hold_no_spare_capacity() {
+    let region = || with_spare_capacity(conditional_test_region(&[1.0]));
+    let conditional =
+        FunctionConditionalProgram::checked(0, [1], [(region(), region())], region()).unwrap();
+    let span = source_span("SpareCapacity.mo", 1, 10);
+    let block = ScalarProgramBlock::with_source_span(
+        vec![region()],
+        ProvenanceSpan::new(span, "spare capacity fixture").unwrap(),
+    )
+    .unwrap();
+
+    let replayed_conditional: FunctionConditionalProgram =
+        serde_json::from_value(serde_json::to_value(&conditional).unwrap()).unwrap();
+    let replayed_block: ScalarProgramBlock =
+        serde_json::from_value(serde_json::to_value(&block).unwrap()).unwrap();
+    for conditional in [&conditional, &replayed_conditional] {
+        let arm = &conditional.arms[0];
+        for ops in [&arm.condition, &arm.result, &conditional.fallback] {
+            assert_eq!(ops.capacity(), ops.len());
+        }
+    }
+    for block in [&block, &replayed_block] {
+        for ops in block.programs() {
+            assert_eq!(ops.capacity(), ops.len());
+        }
+    }
+}
