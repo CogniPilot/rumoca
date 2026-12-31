@@ -1288,7 +1288,12 @@ impl MeSimulationSession<'_, '_> {
     fn accept_proposal(&self, proposal: MeStepProposal) -> Result<MeAcceptedStep, MeSessionError> {
         self.host.settle_caught_excursion(|| {
             let policy = self.host.policy()?;
-            accept_step(&mut self.scan_target(), policy, proposal)
+            accept_step(
+                &mut self.scan_target(),
+                policy,
+                proposal,
+                &mut self.scan_workspace.borrow_mut(),
+            )
         })
     }
 

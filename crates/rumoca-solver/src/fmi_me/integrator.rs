@@ -859,8 +859,9 @@ impl MeStepProposal {
 #[derive(Debug)]
 pub struct MeAcceptedStep {
     proposal: MeStepProposal,
-    left_states: Vec<f64>,
-    right_states: Vec<f64>,
+    // An exact sample already belongs to the immutable proposal.
+    distinct_left: Option<Vec<f64>>,
+    distinct_right: Option<Vec<f64>>,
 }
 
 impl MeAcceptedStep {
@@ -869,13 +870,13 @@ impl MeAcceptedStep {
     /// immediately before.
     pub(super) fn from_validated_proposal(
         proposal: MeStepProposal,
-        left_states: Vec<f64>,
-        right_states: Vec<f64>,
+        distinct_left: Option<Vec<f64>>,
+        distinct_right: Option<Vec<f64>>,
     ) -> Self {
         Self {
             proposal,
-            left_states,
-            right_states,
+            distinct_left,
+            distinct_right,
         }
     }
 
@@ -899,11 +900,15 @@ impl MeAcceptedStep {
     /// The validated endpoint samples, reused instead of re-sampling the
     /// plugin at coordinates the host has already proved.
     pub(super) fn left_states(&self) -> &[f64] {
-        &self.left_states
+        self.distinct_left
+            .as_deref()
+            .unwrap_or_else(|| self.previous().states())
     }
 
     pub(super) fn right_states(&self) -> &[f64] {
-        &self.right_states
+        self.distinct_right
+            .as_deref()
+            .unwrap_or_else(|| self.accepted().states())
     }
 }
 
