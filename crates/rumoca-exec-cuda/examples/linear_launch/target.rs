@@ -81,7 +81,7 @@ impl Rule {
 mod tests {
     use super::*;
     use rumoca_exec_cuda::CudaKernelResources;
-    use rumoca_pass_schedule::worksharing::grid::Domain;
+    use rumoca_phase_schedule::worksharing::grid::Domain;
 
     const INPUT: &str = r#"
 worlds = 5
@@ -131,7 +131,7 @@ First = { teams = 15, baseline = 128, threads = 64, registers = 22, local = 0, s
 
     #[test]
     fn group_target_must_match_both_physical_block_and_logical_team() {
-        use rumoca_pass_schedule::worksharing::cyclic::Cyclic;
+        use rumoca_phase_schedule::worksharing::cyclic::Cyclic;
         let mut map = fixture();
         let grid = Cyclic::new(5, 300, 1, 32, 128).unwrap();
         map.grid = (grid, 2).into();

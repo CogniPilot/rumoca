@@ -12,7 +12,7 @@ use rumoca_exec_cuda::{
     CUdeviceptr, CUmodule, CUstream, CudaDriver, CudaGraph, CudaKernelArgument as Arg,
     CudaKernelStage,
 };
-use rumoca_pass_schedule::layout::{self, Region, Variant};
+use rumoca_phase_schedule::layout::{self, Region, Variant};
 use std::{env, error::Error, path::Path};
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;

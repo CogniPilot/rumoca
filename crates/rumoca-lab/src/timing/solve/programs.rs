@@ -4,7 +4,7 @@ use rumoca_ir_solve::{
     LinearOp, Reg, RegisterVersionProgram, ScalarProgramBlock, ScalarSlot, SolveLayout,
     SolvePureCallTable, SolveVariableStorageRole, TensorInputKind, slice_to_output,
 };
-use rumoca_pass_schedule::graph::{Device, Node, Op, Work};
+use rumoca_phase_schedule::graph::{Device, Node, Op, Work};
 use std::{
     collections::{BTreeMap, BTreeSet},
     ops::ControlFlow,

@@ -17,7 +17,7 @@ use crate::g1_sensitivity::cycle::PHASES;
 use calibration::Costs;
 pub(super) use calibration::Recording;
 use rumoca_exec_cuda::CUdeviceptr as Ptr;
-use rumoca_pass_schedule::sequence::retention::AuxiliaryPrefix;
+use rumoca_phase_schedule::sequence::retention::AuxiliaryPrefix;
 use std::{ffi::OsString, iter::Peekable, num::NonZeroUsize, path::PathBuf};
 use validation::Forecast;
 

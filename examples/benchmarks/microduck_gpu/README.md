@@ -77,7 +77,7 @@ cat "$run"/free/free-*/scaling.tsv
 The [Rust replay](../../../crates/rumoca-exec-cuda/examples/microduck_free.rs)
 times fixed groups of 24, 4 and 1 ticks per launch. For `selected` it first
 measures each divisor of 24 five times, then
-[`sequence::select`](../../../crates/rumoca-pass-schedule/src/sequence.rs)
+[`sequence::select`](../../../crates/rumoca-phase-schedule/src/sequence.rs)
 partitions the ticks using median cost per launch. This choice controls
 where to split a known sequence. The kernel arithmetic stays fixed. Each
 `rumoca-*.plan` records the selected spans. All five 1,024-world trials
@@ -94,7 +94,7 @@ cat "$run"/tuned/free-*/scaling.tsv
 
 Each grid size starts with the unmodified compiler default and a
 `threads-only` control declaring the sequence entry's 32-thread block size.
-The [scheduler](../../../crates/rumoca-pass-schedule/src/worksharing.rs)
+The [scheduler](../../../crates/rumoca-phase-schedule/src/worksharing.rs)
 uses device limits, compiled resource counts from both controls and the grid
 tail to propose minimum blocks per SM that can reduce the estimated wave
 count. These appear as numeric values in the `launch_bound` column. It assumes

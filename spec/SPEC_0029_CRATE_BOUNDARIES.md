@@ -342,8 +342,8 @@ Only shared prerequisite analyses can qualify for a justified, bidirectionally g
 | Rule | Owner/Where | Brief Justification |
 |---|---|---|
 | Renderers consume Solve prerequisite analyses over checked programs | `rumoca-phase-solve` prepares checked call, storage, and arithmetic facts for `rumoca-phase-codegen` | Host and device renderers use the same proofs and print the admitted schedules |
-| Solve workspace placement is an external optimization pass | `rumoca-pass-workspace` and `rumoca-ir-solve` | The pass reads the issued Solve lifetimes. The IR checks each returned offset and extent. IR crates do not depend on pass crates. |
-| Execution scheduling is an external optimization pass | `rumoca-pass-schedule` | Rank caller-admitted implementations and estimate resource occupancy. Codegen owns target declarations and emission. Device runtimes collect timings. IR crates remain independent of the pass. |
+| Codegen and native execution share workspace placement analysis | `rumoca-phase-workspace` reads issued Solve lifetimes | `rumoca-ir-solve` checks each returned offset and extent. IR crates remain independent of phases. |
+| Codegen and device runtimes share execution scheduling analysis | `rumoca-phase-schedule` ranks caller-admitted implementations and estimates resource occupancy | Codegen owns target declarations and emission. Device runtimes collect timings. |
 | The optional `rumoca-solver/native-wasm` feature consumes sealed `rumoca-exec-wasm` products and owns their canonical runtime error mapping; the execution crate never depends on the solver | Linked FMI kernel | Concrete entry execution preserves the dependency DAG |
 
 Input-boundary and simulation-composition ownership is

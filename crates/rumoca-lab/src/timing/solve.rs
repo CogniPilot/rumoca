@@ -9,7 +9,7 @@ use rumoca_ir_solve::{
     ComputeBlock, ScopedSolvePureCallTable, SolveModel, SolveProblem, SolvePureCallTable,
     SolveRealFormat, validate_problem_pure_call_sites,
 };
-use rumoca_pass_schedule::graph::{Device, Graph, Node};
+use rumoca_phase_schedule::graph::{Device, Graph, Node};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 

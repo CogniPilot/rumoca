@@ -67,7 +67,7 @@ reader time. Counting the conversion twice produces a spurious 10 µs cost
 and chooses the wrong producer. If the conversion costs 6 µs, the dense
 producer wins. These are illustrative numbers.
 
-[`rumoca-pass-schedule::layout`](../../../../crates/rumoca-pass-schedule/src/layout.rs)
+[`rumoca-phase-schedule::layout`](../../../../crates/rumoca-phase-schedule/src/layout.rs)
 uses dynamic programming in region order. At each boundary it remembers which earlier
 values still have readers, their producing variants and which conversions
 have already been paid for. It discards dead values. If two prefixes reach
@@ -161,7 +161,7 @@ candidate fits. The resident training templates currently bind arithmetic
 owners directly. They would need to consume the chosen implementation to
 change GPU execution.
 
-Run `cargo test --locked -p rumoca-pass-schedule layout` for selection
+Run `cargo test --locked -p rumoca-phase-schedule layout` for selection
 checks. Separately measure prediction errors and the penalty of the chosen
 plan against the best measured legal plan. The [RTX 3090 profiles](../../../../examples/benchmarks/gpu_execution_time/README.md)
 exercise one PPO kernel and warmed graph submissions. They do not calibrate

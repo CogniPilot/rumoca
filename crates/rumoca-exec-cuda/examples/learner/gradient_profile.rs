@@ -7,7 +7,7 @@ use super::{ACTIONS, Arg, FEATURES, PARAMETERS, Result, decisions};
 use rumoca_exec_cuda::{
     CUdeviceptr, CUfunction, CUmodule, CUstream, CudaDriver, CudaGraph, CudaKernelStage,
 };
-use rumoca_pass_schedule::worksharing::grid::Partition;
+use rumoca_phase_schedule::worksharing::grid::Partition;
 use std::{sync::OnceLock, time::Duration};
 
 const MAX_WORLDS: usize = 8192;

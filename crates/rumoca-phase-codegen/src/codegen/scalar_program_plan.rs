@@ -43,7 +43,7 @@ pub(super) enum RegisterNumbering {
     /// passes each proven pure-call input where its values are
     /// (`passed_inputs`) and does not emit the operation that defines it
     /// (`passed_away`): only the registers the emitted operations name,
-    /// packed by lifetime (`rumoca_pass_workspace::pack_emitted_registers`).
+    /// packed by lifetime (`rumoca_phase_workspace::pack_emitted_registers`).
     CKernel,
 }
 
@@ -640,7 +640,7 @@ fn build_program_metadata(
     let (renumbered, temporary_count) = match numbering {
         RegisterNumbering::Issued => (None, issued_count),
         RegisterNumbering::CKernel => {
-            rumoca_pass_workspace::pack_emitted_registers(program, &passed)
+            rumoca_phase_workspace::pack_emitted_registers(program, &passed)
                 .unwrap_or((None, issued_count))
         }
     };

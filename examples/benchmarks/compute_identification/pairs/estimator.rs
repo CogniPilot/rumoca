@@ -12,7 +12,7 @@ use super::{
     traffic::Traffic,
 };
 
-use rumoca_pass_schedule::worksharing::register_budget;
+use rumoca_phase_schedule::worksharing::register_budget;
 
 #[derive(Clone, Copy)]
 pub struct Prediction {

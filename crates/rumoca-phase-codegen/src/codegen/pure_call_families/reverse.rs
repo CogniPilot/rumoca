@@ -8,7 +8,7 @@ use super::{OwnerView, PureCallFamilies, owner_entry_json, prepare_typed_body, r
 use crate::{differentiation::Policy, errors::CodegenError};
 use minijinja::{Error, ErrorKind, Value};
 use rumoca_ir_solve as solve;
-use rumoca_pass_schedule::differentiation::Direction;
+use rumoca_phase_schedule::differentiation::Direction;
 use serde_json::Value as Json;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;

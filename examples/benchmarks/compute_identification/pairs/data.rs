@@ -6,7 +6,7 @@ use super::{
     interleaved::{self, Images},
     tiles,
 };
-use rumoca_pass_schedule::worksharing::{
+use rumoca_phase_schedule::worksharing::{
     LaunchLimits, LaunchShape, launch_bounds_candidates, register_bound_candidates, resident_blocks,
 };
 use std::{collections::BTreeMap, fs, path::Path};

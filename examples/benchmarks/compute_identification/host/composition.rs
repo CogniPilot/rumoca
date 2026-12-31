@@ -12,7 +12,7 @@ use super::{
     sensitivity::Derivative,
     workload::{Composition, Input},
 };
-use rumoca_pass_schedule::{Group, Schedule, schedule};
+use rumoca_phase_schedule::{Group, Schedule, schedule};
 use std::{
     collections::BTreeMap,
     fs::File,

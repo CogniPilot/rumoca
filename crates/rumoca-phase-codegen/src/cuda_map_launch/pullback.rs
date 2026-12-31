@@ -6,7 +6,7 @@
 
 use super::CudaPairLaunch;
 use crate::CodegenError;
-use rumoca_pass_schedule::sequence::profile::Profile;
+use rumoca_phase_schedule::sequence::profile::Profile;
 use serde::{Deserialize, Serialize};
 
 /// A target may hold the reverse state inside one cooperative group.

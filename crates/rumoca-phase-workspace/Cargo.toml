@@ -1,11 +1,14 @@
 [package]
-name = "rumoca-pass-schedule"
-description = "Execution costs and hardware assignment for checked Rumoca deployments"
+name = "rumoca-phase-workspace"
+description = "Workspace placement for checked compiler live ranges"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
 homepage.workspace = true
+
+[dependencies]
+rumoca-ir-solve = { workspace = true }
 
 [lints]
 workspace = true

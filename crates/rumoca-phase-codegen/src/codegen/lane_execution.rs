@@ -987,7 +987,7 @@ fn placed_workspace(
     local_budget: u64,
 ) -> Option<solve::SolveLaneWorkspace> {
     for owner in table.owners() {
-        rumoca_pass_workspace::prepare_host_program(owner.body(), local_budget)?;
+        rumoca_phase_workspace::prepare_host_program(owner.body(), local_budget)?;
     }
     table.lane_workspace()
 }

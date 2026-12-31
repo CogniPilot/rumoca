@@ -10,7 +10,7 @@ pub(crate) use scene::scene_table;
 
 pub use pair::{BucketOrder, CudaPairLaunch, MassProduct, RecordSchedule};
 pub use pullback::{CudaPullback, CudaPullbackTiming};
-use rumoca_pass_schedule::search::{Task, Variant, search};
+use rumoca_phase_schedule::search::{Task, Variant, search};
 use serde::Deserialize;
 use std::{collections::BTreeSet, num::NonZeroU32};
 

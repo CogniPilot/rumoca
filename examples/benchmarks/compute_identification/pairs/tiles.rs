@@ -5,7 +5,7 @@
 //! A row limit is a search bound, not an instruction count.
 
 use super::{Result, data::Plan};
-use rumoca_pass_schedule::triangle;
+use rumoca_phase_schedule::triangle;
 use std::{fs, path::Path};
 
 const CHOICES: usize = 9;

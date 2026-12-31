@@ -1,6 +1,6 @@
 //! Measure whole requests at the host boundary. A delayed read includes
 //! queueing behind other workers, so use the fastest repeatable service time.
-use rumoca_pass_schedule::dispatch::{self, Worker};
+use rumoca_phase_schedule::dispatch::{self, Worker};
 #[cfg(all(feature = "browser", target_arch = "wasm32"))]
 use wasm_bindgen::prelude::*;
 
@@ -20,7 +20,7 @@ impl Samples {
             return false;
         }
         let ns: Vec<_> = self.rows.iter().map(|r| r.service_ns).collect();
-        rumoca_pass_schedule::hardware::check_prediction(self.latency_ns, &ns)
+        rumoca_phase_schedule::hardware::check_prediction(self.latency_ns, &ns)
             .is_some_and(|d| d.warn && d.observed_ns > self.latency_ns)
     }
 

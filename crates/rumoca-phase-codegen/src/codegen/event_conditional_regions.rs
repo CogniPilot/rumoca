@@ -185,7 +185,7 @@ mod tests {
         let regions = Value::from_object(EventRegions(
             solve::fmi::PlacedConditionalRegions::prepare(
                 &discrete,
-                rumoca_pass_workspace::place_workspace_ranges,
+                rumoca_phase_workspace::place_workspace_ranges,
             )
             .expect("bounded workspace"),
         ));

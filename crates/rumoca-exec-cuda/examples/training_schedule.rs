@@ -9,7 +9,7 @@ mod training_host;
 mod training_layout;
 
 use clap::{CommandFactory, FromArgMatches, Parser};
-use rumoca_pass_schedule::batch::{Choice, Estimate, Objective, Profile, Source, Trial};
+use rumoca_phase_schedule::batch::{Choice, Estimate, Objective, Profile, Source, Trial};
 use serde::Serialize;
 use std::{
     collections::{BTreeMap, BTreeSet},

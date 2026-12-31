@@ -77,7 +77,7 @@ The generated host tests also run offline with the same Rust toolchain.
 (
   cd "$out/final"
   rustc --edition=2024 -O --test generated/main.rs \
-    --extern rumoca_pass_schedule=librumoca_pass_schedule.rlib -o service-tests
+    --extern rumoca_phase_schedule=librumoca_phase_schedule.rlib -o service-tests
   ./service-tests
 )
 ```

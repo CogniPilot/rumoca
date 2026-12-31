@@ -1,7 +1,7 @@
 //! Scope-limited runtime observations. Arithmetic prices estimate a deployment,
 //! while these rows include dispatch through the native simulation engine.
 use crate::timing::{identification::HardwareFit, solve::Export};
-use rumoca_pass_schedule::graph::Op;
+use rumoca_phase_schedule::graph::Op;
 use serde::{Deserialize, Serialize};
 
 const SCOPE: &str = "rk-like/derivative/affine/f64";
@@ -111,7 +111,7 @@ pub(super) fn estimate(graph: &Export, rows: &[Probe]) -> Option<Estimate> {
 mod tests {
     use super::*;
     use crate::timing::solve::{Metadata, Origin};
-    use rumoca_pass_schedule::graph::{Device, Graph, Node, Work};
+    use rumoca_phase_schedule::graph::{Device, Graph, Node, Work};
 
     fn affine(width: u64) -> Export {
         let source = |bytes| Node {

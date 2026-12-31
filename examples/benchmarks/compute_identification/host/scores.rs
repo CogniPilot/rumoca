@@ -8,7 +8,7 @@ use super::{
     data::Split,
     model::{Case, METHODS, Method, Predictors},
 };
-use rumoca_pass_schedule::search::{Task, Variant, search};
+use rumoca_phase_schedule::search::{Task, Variant, search};
 use std::{
     collections::BTreeMap,
     fs::File,

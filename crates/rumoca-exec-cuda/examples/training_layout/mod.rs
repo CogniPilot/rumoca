@@ -19,7 +19,7 @@ use super::{
 pub(super) use alternatives::Forecast;
 pub(super) use capture::Capture;
 use graph::Table;
-use rumoca_pass_schedule::layout::{self, LayoutError};
+use rumoca_phase_schedule::layout::{self, LayoutError};
 use std::{fs, path::Path};
 
 pub(super) fn offer(

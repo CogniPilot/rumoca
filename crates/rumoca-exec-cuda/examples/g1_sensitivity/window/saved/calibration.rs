@@ -6,7 +6,7 @@
 use super::{Result, ReverseLaunch, Window, bytes};
 use crate::{training_cost, training_residency::Meter};
 use rumoca_exec_cuda::CudaDriver;
-use rumoca_pass_schedule::sequence::retention::Portfolio;
+use rumoca_phase_schedule::sequence::retention::Portfolio;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, fs, io::Write, path::Path};
 

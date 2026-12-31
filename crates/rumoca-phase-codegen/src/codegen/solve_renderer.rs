@@ -328,7 +328,7 @@ impl SolveTemplateRenderer {
                 refresh.assignment_registers,
                 tangents.registers,
                 &specialized_frames,
-                rumoca_pass_workspace::place_workspace_ranges,
+                rumoca_phase_workspace::place_workspace_ranges,
             )
             .map_err(|span| CodegenError::UnboundedFmiWorkspace { span })?;
         let fmi_workspace = Value::from_serialize(&workspace);

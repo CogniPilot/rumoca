@@ -11,7 +11,7 @@ a GeForce RTX 3090 (SM 8.6, driver 595.71.05).
 
 ```sh
 nix develop .#ci-template-cuda
-cargo test --locked -p rumoca-pass-schedule -- --nocapture
+cargo test --locked -p rumoca-phase-schedule -- --nocapture
 profiles=examples/benchmarks/gpu_execution_time/profiles
 out=$(mktemp -d)
 cargo xtask verify gpu-execution-time target/debug/rumoca "$out/validation" \

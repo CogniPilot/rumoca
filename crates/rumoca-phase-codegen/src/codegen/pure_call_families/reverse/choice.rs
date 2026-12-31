@@ -7,7 +7,7 @@
 use crate::differentiation::{Costs, Policy};
 use crate::errors::CodegenError;
 use rumoca_ir_solve as solve;
-use rumoca_pass_schedule::differentiation::{Candidates, Estimate, Plan, Product};
+use rumoca_phase_schedule::differentiation::{Candidates, Estimate, Plan, Product};
 use std::sync::OnceLock;
 
 pub(super) struct Choice {

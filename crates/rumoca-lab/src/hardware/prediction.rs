@@ -4,7 +4,7 @@ use crate::timing::{
     predictor,
     solve::{Export, Metadata},
 };
-use rumoca_pass_schedule::{
+use rumoca_phase_schedule::{
     graph::{Destinations, Device},
     hardware::{Hardware, Reduction, check_prediction},
 };
@@ -115,7 +115,7 @@ pub(super) fn select(
     floor: Option<u32>,
     hardware: &Hardware<HardwareFit>,
 ) -> Result<Query, String> {
-    use rumoca_pass_schedule::graph::select_precision;
+    use rumoca_phase_schedule::graph::select_precision;
     if exports.is_empty() {
         return Err("Missing Solve projection".into());
     }
@@ -376,7 +376,7 @@ mod tests {
     #[test]
     fn sliced_ids_preserve_a_resident_input_and_two_consumers() {
         use crate::timing::solve::Origin;
-        use rumoca_pass_schedule::graph::{Graph, Node, Op, Work};
+        use rumoca_phase_schedule::graph::{Graph, Node, Op, Work};
         let origins = [19, 42].map(|id| Origin {
             id,
             owner: 0,

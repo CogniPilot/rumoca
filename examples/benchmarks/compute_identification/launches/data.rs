@@ -4,7 +4,7 @@
 //! One deployment, with observations grouped by mode, entry and launch coordinate.
 
 use super::Result;
-use rumoca_pass_schedule::worksharing::{cyclic::Cyclic, grid::Domain};
+use rumoca_phase_schedule::worksharing::{cyclic::Cyclic, grid::Domain};
 use std::{collections::BTreeMap, fs, path::Path};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

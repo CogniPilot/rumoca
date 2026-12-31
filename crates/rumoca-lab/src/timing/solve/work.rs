@@ -1,7 +1,7 @@
 //! Count only operations with a corresponding probe. Unsupported semantics
 //! stay visible in the graph so a planner cannot price them as zero.
 use rumoca_ir_solve::{BinaryOp, IntegerPowerStep, LinearOp, ScalarProgramBlock, UnaryOp};
-use rumoca_pass_schedule::graph::{Op, Work};
+use rumoca_phase_schedule::graph::{Op, Work};
 
 pub(super) fn product(left: u64, right: usize) -> Result<u64, String> {
     left.checked_mul(right as u64)

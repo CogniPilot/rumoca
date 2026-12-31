@@ -11,8 +11,8 @@ use super::{
     learn::Models,
 };
 #[cfg(test)]
-use rumoca_pass_schedule::layout::Plan;
-use rumoca_pass_schedule::layout::{self, Region, Variant};
+use rumoca_phase_schedule::layout::Plan;
+use rumoca_phase_schedule::layout::{self, Region, Variant};
 use std::{collections::BTreeMap, fs::File, io::Write};
 
 pub const CPU: u32 = 0;
