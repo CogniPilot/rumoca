@@ -3612,7 +3612,7 @@ checksum = "5974e397833d890f2f74963408e0d4a6cd8eda2f6a445ae06750291b5d7a997e"
 
 [[package]]
 name = "rumoca"
-version = "0.11.1"
+version = "0.12.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -3644,7 +3644,7 @@ dependencies = [
 
 [[package]]
 name = "rumoca-adapter-threejs"
-version = "0.11.1"
+version = "0.12.0"
 dependencies = [
  "anyhow",
  "minijinja",
@@ -3653,7 +3653,7 @@ dependencies = [
 
 [[package]]
 name = "rumoca-compile"
-version = "0.11.1"
+version = "0.12.0"
 dependencies = [
  "anyhow",
  "bincode",
@@ -3683,7 +3683,7 @@ dependencies = [
 
 [[package]]
 name = "rumoca-core"
-version = "0.11.1"
+version = "0.12.0"
 dependencies = [
  "indexmap",
  "libm",
@@ -3696,7 +3696,7 @@ dependencies = [
 
 [[package]]
 name = "rumoca-eval-ast"
-version = "0.11.1"
+version = "0.12.0"
 dependencies = [
  "rumoca-core",
  "rumoca-ir-ast",
@@ -3705,7 +3705,7 @@ dependencies = [
 
 [[package]]
 name = "rumoca-eval-dae"
-version = "0.11.1"
+version = "0.12.0"
 dependencies = [
  "rumoca-core",
  "rumoca-ir-dae",
@@ -3716,7 +3716,7 @@ dependencies = [
 
 [[package]]
 name = "rumoca-eval-flat"
-version = "0.11.1"
+version = "0.12.0"
 dependencies = [
  "indexmap",
  "rumoca-core",
@@ -3728,7 +3728,7 @@ dependencies = [
 
 [[package]]
 name = "rumoca-eval-galec"
-version = "0.11.1"
+version = "0.12.0"
 dependencies = [
  "rumoca-core",
  "rumoca-ir-galec",
@@ -3737,7 +3737,7 @@ dependencies = [
 
 [[package]]
 name = "rumoca-eval-solve"
-version = "0.11.1"
+version = "0.12.0"
 dependencies = [
  "indexmap",
  "rmp-serde",
@@ -3749,7 +3749,7 @@ dependencies = [
 
 [[package]]
 name = "rumoca-exec-cranelift"
-version = "0.11.1"
+version = "0.12.0"
 dependencies = [
  "cranelift-codegen",
  "cranelift-frontend",
@@ -3766,7 +3766,7 @@ dependencies = [
 
 [[package]]
 name = "rumoca-exec-wasm"
-version = "0.11.1"
+version = "0.12.0"
 dependencies = [
  "blake3",
  "js-sys",
@@ -3785,7 +3785,7 @@ dependencies = [
 
 [[package]]
 name = "rumoca-ir-ast"
-version = "0.11.1"
+version = "0.12.0"
 dependencies = [
  "indexmap",
  "rumoca-core",
@@ -3795,7 +3795,7 @@ dependencies = [
 
 [[package]]
 name = "rumoca-ir-dae"
-version = "0.11.1"
+version = "0.12.0"
 dependencies = [
  "rumoca-core",
  "rustc-hash 2.1.5",
@@ -3805,7 +3805,7 @@ dependencies = [
 
 [[package]]
 name = "rumoca-ir-flat"
-version = "0.11.1"
+version = "0.12.0"
 dependencies = [
  "indexmap",
  "rumoca-core",
@@ -3816,7 +3816,7 @@ dependencies = [
 
 [[package]]
 name = "rumoca-ir-galec"
-version = "0.11.1"
+version = "0.12.0"
 dependencies = [
  "rumoca-core",
  "rustc-hash 2.1.5",
@@ -3826,7 +3826,7 @@ dependencies = [
 
 [[package]]
 name = "rumoca-ir-solve"
-version = "0.11.1"
+version = "0.12.0"
 dependencies = [
  "bincode",
  "blake3",
@@ -3884,7 +3884,7 @@ dependencies = [
 
 [[package]]
 name = "rumoca-lab-codegen"
-version = "0.11.1"
+version = "0.12.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -3910,14 +3910,14 @@ dependencies = [
 
 [[package]]
 name = "rumoca-mat"
-version = "0.11.1"
+version = "0.12.0"
 dependencies = [
  "flate2",
 ]
 
 [[package]]
 name = "rumoca-phase-autodiff"
-version = "0.11.1"
+version = "0.12.0"
 dependencies = [
  "rumoca-core",
  "rumoca-ir-ast",
@@ -3926,7 +3926,7 @@ dependencies = [
 
 [[package]]
 name = "rumoca-phase-codegen"
-version = "0.11.1"
+version = "0.12.0"
 dependencies = [
  "indexmap",
  "miette",
@@ -3951,7 +3951,7 @@ dependencies = [
 
 [[package]]
 name = "rumoca-phase-dae"
-version = "0.11.1"
+version = "0.12.0"
 dependencies = [
  "miette",
  "rumoca-core",
@@ -3964,7 +3964,7 @@ dependencies = [
 
 [[package]]
 name = "rumoca-phase-flatten"
-version = "0.11.1"
+version = "0.12.0"
 dependencies = [
  "indexmap",
  "miette",
@@ -3979,7 +3979,7 @@ dependencies = [
 
 [[package]]
 name = "rumoca-phase-galec"
-version = "0.11.1"
+version = "0.12.0"
 dependencies = [
  "rumoca-core",
  "rumoca-eval-dae",
@@ -3991,7 +3991,7 @@ dependencies = [
 
 [[package]]
 name = "rumoca-phase-instantiate"
-version = "0.11.1"
+version = "0.12.0"
 dependencies = [
  "indexmap",
  "miette",
@@ -4005,7 +4005,7 @@ dependencies = [
 
 [[package]]
 name = "rumoca-phase-parse"
-version = "0.11.1"
+version = "0.12.0"
 dependencies = [
  "anyhow",
  "indexmap",
@@ -4019,7 +4019,7 @@ dependencies = [
 
 [[package]]
 name = "rumoca-phase-resolve"
-version = "0.11.1"
+version = "0.12.0"
 dependencies = [
  "indexmap",
  "miette",
@@ -4030,11 +4030,11 @@ dependencies = [
 
 [[package]]
 name = "rumoca-phase-schedule"
-version = "0.11.1"
+version = "0.12.0"
 
 [[package]]
 name = "rumoca-phase-solve"
-version = "0.11.1"
+version = "0.12.0"
 dependencies = [
  "indexmap",
  "rayon",
@@ -4053,7 +4053,7 @@ dependencies = [
 
 [[package]]
 name = "rumoca-phase-structural"
-version = "0.11.1"
+version = "0.12.0"
 dependencies = [
  "indexmap",
  "rumoca-core",
@@ -4065,7 +4065,7 @@ dependencies = [
 
 [[package]]
 name = "rumoca-phase-typecheck"
-version = "0.11.1"
+version = "0.12.0"
 dependencies = [
  "rumoca-core",
  "rumoca-eval-ast",
@@ -4077,14 +4077,14 @@ dependencies = [
 
 [[package]]
 name = "rumoca-phase-workspace"
-version = "0.11.1"
+version = "0.12.0"
 dependencies = [
  "rumoca-ir-solve",
 ]
 
 [[package]]
 name = "rumoca-sim"
-version = "0.11.1"
+version = "0.12.0"
 dependencies = [
  "indexmap",
  "libc",
@@ -4109,7 +4109,7 @@ dependencies = [
 
 [[package]]
 name = "rumoca-solver"
-version = "0.11.1"
+version = "0.12.0"
 dependencies = [
  "indexmap",
  "instant",
@@ -4127,11 +4127,11 @@ dependencies = [
 
 [[package]]
 name = "rumoca-tool-build-info"
-version = "0.11.1"
+version = "0.12.0"
 
 [[package]]
 name = "rumoca-tool-fmt"
-version = "0.11.1"
+version = "0.12.0"
 dependencies = [
  "rumoca-compile",
  "rumoca-core",
@@ -4141,7 +4141,7 @@ dependencies = [
 
 [[package]]
 name = "rumoca-tool-lint"
-version = "0.11.1"
+version = "0.12.0"
 dependencies = [
  "rumoca-compile",
  "rumoca-core",
