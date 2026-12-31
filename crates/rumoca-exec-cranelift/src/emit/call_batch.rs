@@ -140,6 +140,15 @@ fn batch_output_pointer(
 }
 
 impl CraneliftEmitter {
+    fn emit_batch_call(&mut self, fb: &mut FunctionBuilder<'_>, function: FuncId, args: &[Value]) {
+        let callee = declare_far_call_in_func(&mut self.module, function, fb.func);
+        let call = fb.ins().call(callee, args);
+        if !self.module.returns_only_success(function) {
+            let status = fb.inst_results(call)[0];
+            status::propagate(fb, status);
+        }
+    }
+
     /// A batch that calls its programs' own functions in order, each at its output
     /// offset and on the caller's scratch arena, instead of emitting their bodies
     /// again: a whole-block call is one native entry, at the build cost of one call
@@ -182,11 +191,8 @@ impl CraneliftEmitter {
             let out = arguments[out_index];
             let mut output_base = 0usize;
             for (row, function) in rows.iter().zip(functions) {
-                let callee = declare_far_call_in_func(&mut self.module, *function, fb.func);
                 arguments[out_index] = batch_output_pointer(&mut fb, out, output_base)?;
-                let call = fb.ins().call(callee, &arguments);
-                let status = fb.inst_results(call)[0];
-                status::propagate(&mut fb, status);
+                self.emit_batch_call(&mut fb, *function, &arguments);
                 output_base = output_base
                     .checked_add(ScalarProgramBlock::program_output_count(row))
                     .ok_or_else(|| CompileError::Backend("batch output count overflows".into()))?;

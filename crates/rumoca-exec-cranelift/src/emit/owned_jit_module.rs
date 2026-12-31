@@ -1,11 +1,11 @@
 use std::ops::{Deref, DerefMut};
 
-use cranelift_codegen::ir;
+use cranelift_codegen::{entity::SecondaryMap, ir};
 use cranelift_jit::JITModule;
 use cranelift_module::{FuncId, Module};
 
 use super::register_allocation::{FunctionKind, QueuedFunctions};
-use super::{CompileError, define_queued_functions};
+use super::{CompileError, define_queued_functions, status};
 
 /// Sole owner of one Cranelift executable-memory arena.
 ///
@@ -20,6 +20,8 @@ use super::{CompileError, define_queued_functions};
 pub(super) struct OwnedJitModule {
     module: Option<JITModule>,
     queued: QueuedFunctions,
+    // Batches may reference rows whose compilation round has already drained.
+    returns_only_success: SecondaryMap<FuncId, bool>,
 }
 
 impl OwnedJitModule {
@@ -32,7 +34,12 @@ impl OwnedJitModule {
         Self {
             module: Some(module),
             queued: QueuedFunctions::default(),
+            returns_only_success: SecondaryMap::default(),
         }
+    }
+
+    pub(super) fn returns_only_success(&self, function: FuncId) -> bool {
+        self.returns_only_success[function]
     }
 
     /// Queue `function`, built in `context`, to compile with the module's
@@ -52,6 +59,7 @@ impl OwnedJitModule {
         context: &mut cranelift_codegen::Context,
         kind: FunctionKind,
     ) -> Result<(), CompileError> {
+        self.returns_only_success[function] = status::returns_only_success(&context.func);
         let fresh = self.make_context();
         if self.queued.push(function, context, fresh, kind) {
             define_queued_functions(self)?;
@@ -130,8 +138,8 @@ mod tests {
     use cranelift_module::{Linkage, Module, ModuleResult};
 
     use super::OwnedJitModule;
-    use crate::emit::CompileError;
     use crate::emit::register_allocation::QUEUE_ROUND;
+    use crate::emit::{CompileError, status};
 
     struct CountingMemory {
         frees: Arc<AtomicUsize>,
@@ -176,6 +184,35 @@ mod tests {
         assert_eq!(frees.load(Ordering::SeqCst), 1);
         drop(second);
         assert_eq!(frees.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn only_an_explicit_success_status_allows_omitting_a_check() {
+        let module = guarded_module(Arc::new(AtomicUsize::new(0)));
+        for (ty, constant, success) in [
+            (types::I8, Some(0), true),
+            (types::I8, Some(1), false),
+            (types::I8, None, false),
+            (types::I64, Some(0), false),
+        ] {
+            let mut context = module.make_context();
+            let sig = &mut context.func.signature;
+            sig.params.push(AbiParam::new(ty));
+            sig.returns.push(AbiParam::new(ty));
+            let mut frontend = FunctionBuilderContext::new();
+            let mut builder = FunctionBuilder::new(&mut context.func, &mut frontend);
+            let entry = builder.create_block();
+            builder.append_block_params_for_function_params(entry);
+            builder.switch_to_block(entry);
+            builder.seal_block(entry);
+            let value = match constant {
+                Some(n) => builder.ins().iconst(ty, n),
+                None => builder.block_params(entry)[0],
+            };
+            builder.ins().return_(&[value]);
+            builder.finalize();
+            assert_eq!(status::returns_only_success(&context.func), success);
+        }
     }
 
     /// Queue a function `() -> i64` returning 0 in `module`.

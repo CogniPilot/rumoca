@@ -2,7 +2,7 @@
 
 use super::{CompileError, scratch};
 use crate::NativeSourceFault;
-use cranelift_codegen::ir::{InstBuilder, Value, types};
+use cranelift_codegen::ir::{Function, InstBuilder, InstructionData, Opcode, Value, types};
 use cranelift_frontend::FunctionBuilder;
 
 const INDEX_OUT_OF_BOUNDS: i64 = 1;
@@ -99,6 +99,33 @@ pub(super) fn check(status: u8) -> Result<(), CompileError> {
 pub(super) fn succeed(builder: &mut FunctionBuilder<'_>) {
     let success = builder.ins().iconst(types::I8, 0);
     builder.ins().return_(&[success]);
+}
+
+/// Recognize the single-block success exit after scratch finalization. Inspect
+/// the emitted body so new guards or forwarded faults retain their checks.
+pub(super) fn returns_only_success(body: &Function) -> bool {
+    let layout = &body.layout;
+    let dfg = &body.dfg;
+    let Some(entry) = layout.entry_block() else {
+        return false;
+    };
+    let Some(exit) = layout.last_inst(entry) else {
+        return false;
+    };
+    if layout.next_block(entry).is_some() || dfg.insts[exit].opcode() != Opcode::Return {
+        return false;
+    }
+    let &[value] = dfg.inst_args(exit) else {
+        return false;
+    };
+    let Some(def) = dfg.value_def(value).inst() else {
+        return false;
+    };
+    dfg.value_type(value) == types::I8
+        && matches!(
+            dfg.insts[def],
+            InstructionData::UnaryImm { opcode: Opcode::Iconst, imm } if imm.bits() == 0
+        )
 }
 
 pub(super) fn propagate(builder: &mut FunctionBuilder<'_>, status: Value) {

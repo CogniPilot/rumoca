@@ -1,7 +1,9 @@
 use crate::emit::register_allocation::DIRECT_LOWERING_MIN_CALLS;
 use crate::emit::{
-    CompileError, LinearOp, compile_jacobian_rows, compile_selectable_residual_rows,
+    CompileError, CraneliftEmitter, LinearOp, RowKind, compile_jacobian_rows,
+    compile_selectable_residual_rows, plan_row,
 };
+use cranelift_codegen::ir::Opcode;
 use rumoca_ir_solve::TensorIndex;
 
 #[test]
@@ -87,4 +89,38 @@ fn large_residual_call_stops_at_the_first_failure_and_keeps_outputs_atomic() {
     compiled.call(&[], &[1.0, 1.0], 0.0, &mut out).unwrap();
     assert_eq!(out, vec![7.0; count]);
     assert_eq!(compiled.jit_call_count(), 3);
+}
+
+#[test]
+fn batch_checks_only_calls_that_can_return_a_fault_after_queue_flush() {
+    let load = vec![
+        LinearOp::LoadP { dst: 0, index: 0 },
+        LinearOp::StoreOutput { src: 0 },
+    ];
+    let rows = [load.clone(), indexed_output(0), load];
+    let mut emitter = CraneliftEmitter::new(None).unwrap();
+    let kind = RowKind::Residual;
+    let functions = rows
+        .iter()
+        .enumerate()
+        .map(|(i, row)| {
+            emitter
+                .compile_row(row, &plan_row(row).unwrap(), kind, &format!("entry_{i}"))
+                .unwrap()
+        })
+        .collect::<Vec<_>>();
+    emitter.module.define_queued().unwrap();
+    let batch = emitter.compile_call_batch(&rows, &functions, kind).unwrap();
+    let body = emitter.module.queued_body(batch);
+    let opcodes = body
+        .layout
+        .blocks()
+        .flat_map(|block| body.layout.block_insts(block))
+        .map(|inst| body.dfg.insts[inst].opcode())
+        .filter(|op| matches!(op, Opcode::Call | Opcode::Brif))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        opcodes,
+        [Opcode::Call, Opcode::Call, Opcode::Brif, Opcode::Call]
+    );
 }
