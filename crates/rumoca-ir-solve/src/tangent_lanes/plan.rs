@@ -482,7 +482,7 @@ impl RunTangentGroup {
 /// declaration, and a pass of a direction over the plan visits them in order:
 /// it evaluates a block's row along the direction and then writes the
 /// block's unknown into it. Consecutive blocks of a run form a group by the
-/// rule of a torn block's causal steps ([`sweep_groups`]), a block's
+/// rule of a torn block's causal steps (`sweep_groups`), a block's
 /// row being the step's row and its unknown the step's target. One
 /// evaluation of the group's program, when the pass reaches the group's
 /// first block, then gives each block the bits its own evaluation gives at

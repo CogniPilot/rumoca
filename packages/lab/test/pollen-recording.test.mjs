@@ -6,6 +6,7 @@ import {appendFileSync,mkdirSync,mkdtempSync,rmSync,writeFileSync} from 'node:fs
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import test from 'node:test';
+import {parseArgs} from 'node:util';
 import {pollenRecording} from '../training/pollen.mjs';
 
 function fixture(t,n=5,batch){
@@ -194,8 +195,9 @@ test('Pollen rejects mismatched dimensions, non-finite metrics and incomplete in
   assert.throws(()=>reader.read([]),/Truncated/);
 });
 
-// Optional archived 8-world sample of the 4096-world walking-recorded run.
-const archived=process.env.RUMOCA_POLLEN_WALKING_RECORDED;
+// Optional archived 8-world sample of the 4096-world walking-recorded run:
+// node packages/lab/test/pollen-recording.test.mjs --archived FOLDER
+const {values:{archived}}=parseArgs({options:{archived:{type:'string'}}});
 test('Pollen replays the archived flat walk and original reset flags',{skip:!archived},()=>{
   const reader=pollenRecording(archived,8,5),history=[];
   assert.equal(reader.read(history),50000);

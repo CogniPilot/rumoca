@@ -105,6 +105,16 @@ enum Action {
     },
     /// Project mapped buildings and airfield access to an on-demand district recipe.
     Parcels(preview::corridor::parcels::Options),
+    /// Compare street activity with a staged Lab site's browser projections. Requires Node.
+    CheckActivity {
+        #[arg(long)]
+        site: PathBuf,
+    },
+    /// Check bridge clearance and road grades on a baked Indianapolis survey.
+    CheckGrades {
+        #[arg(long)]
+        manifest: PathBuf,
+    },
     /// Drape an OpenMapTiles road page on its corresponding elevation grid.
     Streets(preview::streets::page::Options),
     /// Generate airport pavement GLB and runway departures JSON from an Overpass out geom response.
@@ -189,6 +199,10 @@ enum Action {
         root: PathBuf,
         #[arg(long)]
         site: Option<PathBuf>,
+        /// wasm-bindgen output directory of the browser's district builder.
+        /// A site with a district model needs it.
+        #[arg(long, requires = "site")]
+        runtime: Option<PathBuf>,
     },
     /// Generate one optical building GLB from a recipe object and its pinned model.
     Tile {
@@ -323,6 +337,8 @@ fn main() -> Result<()> {
         Action::Textures { output } => preview::landscape::textures(&output),
         Action::Parcels(options) => options.write(),
         Action::Streets(options) => options.write(),
+        Action::CheckActivity { site } => preview::streets::activity::replay::check(&site),
+        Action::CheckGrades { manifest } => preview::streets::grade::survey::check(&manifest),
         Action::Aerodrome {
             input,
             latitude,
@@ -378,8 +394,17 @@ fn main() -> Result<()> {
             destination,
             id,
         } => preview::export(&out, &id, &destination, region.as_deref()),
-        Action::Lab { assets, root, site } => {
-            preview::lab::install(&assets, &root, site.as_deref())
+        Action::Lab {
+            assets,
+            root,
+            site,
+            runtime,
+        } => {
+            let site = site.as_deref().map(|root| preview::lab::Site {
+                root,
+                runtime: runtime.as_deref(),
+            });
+            preview::lab::install(&assets, &root, site.as_ref())
         }
         Action::Tile {
             out,

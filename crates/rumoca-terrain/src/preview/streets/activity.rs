@@ -3,8 +3,7 @@
 mod blocks;
 mod driving;
 mod network;
-#[cfg(test)]
-mod replay;
+pub(crate) mod replay;
 
 use super::{Cell, Crossings, Grid, Kind, Span, cell, dimensions};
 use crate::rules;

@@ -24,7 +24,7 @@ crate-type = ["cdylib"]
 
 [[example]]
 name = "mjlab_update"
-path = "examples/mjlab_learner/bridge.rs"
+path = "examples/mjlab_update.rs"
 crate-type = ["cdylib"]
 
 [[example]]

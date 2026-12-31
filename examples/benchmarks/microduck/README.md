@@ -71,10 +71,8 @@ Use a small batch to capture the same samples and minibatch order.
 ```sh
 cargo xtask verify microduck-teacher "$POLLEN" "$BUNDLE" "$BUILD/audit" \
   --python "$POLLEN_PYTHON" --worlds 16 --through 0 --capture
-RUMOCA_POLICY_CAPTURE="$BUILD/audit/capture" RUMOCA_POLICY_BUILD="$BUILD/learner" \
-  RUMOCA_POLICY_CUBLAS_LT="$POLLEN_BLAS/libcublasLt.so.12" \
-  cargo test --locked -p rumoca-exec-cuda --example pollen_training \
-  resident_first_update -- --ignored --nocapture
+cargo run --locked -p rumoca-exec-cuda --example mjlab_policy -- --resident \
+  "$BUILD/learner" "$BUILD/audit/capture" "$POLLEN_BLAS/libcublasLt.so.12"
 ```
 
 ### Check the native physics stages

@@ -3,6 +3,7 @@ mod recipe;
 mod sources;
 use super::options::Host;
 use bevy::prelude::*;
+pub(super) use recipe::check_meshes;
 use rumoca_lab_bevy::Result;
 use serde::Deserialize;
 pub(super) use sources::Sources;

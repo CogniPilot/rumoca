@@ -77,14 +77,20 @@ mod tests {
             assert_eq!(head[9], channels as u8);
             let delay = u16::from_le_bytes([head[10], head[11]]);
             assert!(reader.read_packet_expected()?.data.starts_with(b"OpusTags"));
-            let mut end = 0;
-            while let Some(packet) = reader.read_packet()? {
-                if packet.last_in_stream() {
-                    end = packet.absgp_page();
-                }
-            }
+            let end = final_granule(&mut reader)?;
             assert_eq!(end, length as u64 + u64::from(delay));
         }
         Ok(())
+    }
+
+    /// The granule position of the stream's last packet.
+    fn final_granule(reader: &mut PacketReader<Cursor<Vec<u8>>>) -> Result<u64> {
+        let mut end = 0;
+        while let Some(packet) = reader.read_packet()? {
+            if packet.last_in_stream() {
+                end = packet.absgp_page();
+            }
+        }
+        Ok(end)
     }
 }

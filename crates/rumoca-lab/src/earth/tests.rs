@@ -1,4 +1,10 @@
 use super::*;
+use crate::forecast::Forecast;
+
+/// The season menu's position of a persisted choice.
+pub(super) fn season_choice(value: &str) -> usize {
+    crate::actions::Id::Season.widget().choice_index(value)
+}
 
 #[test]
 fn surveyed_tree_bend_uses_enu_wind_and_a_local_phase() {
@@ -73,11 +79,12 @@ fn automatic_snow_uses_local_temperature_and_world_height() {
     let utc = 1798588800.;
     let origin = [37.62, -122.38];
     let clear = |datum| Weather::at_elevation(utc, 0., origin, [0.; 2], 0., 0., datum).unwrap();
-    let coast = landscape_season(&clear(0.), 0., 0., "auto")[3];
-    let alpine = landscape_season(&clear(3000.), 3000., 0., "auto")[3];
+    let auto = season_choice("auto");
+    let coast = landscape_season(&clear(0.), 0., 0., auto)[3];
+    let alpine = landscape_season(&clear(3000.), 3000., 0., auto)[3];
     assert!((2300. ..2310.).contains(&coast));
     assert!((coast - alpine - 3000.).abs() < 0.001);
-    assert!(landscape_season(&clear(0.), 0., 1800., "winter")[3] < 0.);
+    assert!(landscape_season(&clear(0.), 0., 1800., season_choice("winter"))[3] < 0.);
     let pinned: Forecast = serde_json::from_value(serde_json::json!({
         "version":1, "frames":[{"utc":utc,"values":{"kelvin":286.15,
             "east":0,"north":0,"rain":0,"snow":0,"low":0,"middle":0,"high":0}}],
@@ -86,7 +93,7 @@ fn automatic_snow_uses_local_temperature_and_world_height() {
     .unwrap();
     let line = |time| {
         let weather = pinned.at(time, origin, |_| {}).unwrap();
-        landscape_season(&weather, 300., 0., "auto")[3]
+        landscape_season(&weather, 300., 0., auto)[3]
     };
     assert_eq!(line(0.), 2000.);
     assert!(line(4.) < 0.);

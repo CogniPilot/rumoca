@@ -18,12 +18,12 @@ pub(crate) enum WebCommand {
     /// Install npm dependencies if needed and rebuild packages/rumoca-web/vendor
     Build,
     /// Open the shared Rumoca Lab training host for installed Modelica tasks
-    Train(lab_training::Args),
+    Train(Box<lab_training::Args>),
 }
 
 pub(crate) fn run(args: WebArgs) -> Result<()> {
     match args.command {
-        WebCommand::Train(args) => lab_training::run(args, &repo_root()),
+        WebCommand::Train(args) => lab_training::run(*args, &repo_root()),
         WebCommand::Build => {
             let vendor_dir = web_assets::build_web_vendor_assets(&repo_root())?;
             println!("Built web vendor assets: {}", vendor_dir.display());

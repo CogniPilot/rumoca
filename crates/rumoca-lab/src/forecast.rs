@@ -1,5 +1,5 @@
 //! Portable local observations from the Lab v1 weather file.
-use super::Weather;
+use crate::earth::Weather;
 use serde::Deserialize;
 use std::collections::BTreeMap;
 

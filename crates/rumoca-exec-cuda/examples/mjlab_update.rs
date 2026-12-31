@@ -9,7 +9,6 @@
     dead_code,
     reason = "The cdylib uses the same graph as the standalone replay and timing runners"
 )]
-#[path = "mod.rs"]
 mod mjlab_learner;
 
 use mjlab_learner::train::external::{PORTS, Region, Session, Setup};

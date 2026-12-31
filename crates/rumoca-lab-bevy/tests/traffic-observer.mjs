@@ -5,8 +5,7 @@ import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {gunzipSync} from 'node:zlib';
 
-const [address, terrainId] = process.argv.slice(2);
-const root = process.env.RUMOCA_LAB_SITE;
+const [address, terrainId, root] = process.argv.slice(2);
 const moduleUrl = file => pathToFileURL(join(root, 'sim', file));
 const {observeStreetClock} = await import(moduleUrl('street-clock.mjs'));
 const {streetProgress} = await import(moduleUrl('generated/scene-projections.mjs'));

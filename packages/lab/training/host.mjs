@@ -15,9 +15,9 @@ const types={wav:'audio/wav',mp3:'audio/mpeg',html:'text/html',css:'text/css',mj
   glb:'model/gltf-binary',svg:'image/svg+xml',png:'image/png',webp:'image/webp',wasm:'application/wasm',
   jpg:'image/jpeg',woff2:'font/woff2',mo:'text/plain'};
 
-function trainingFiles(views){
+function trainingFiles(views,codegen){
   const generated=['level-of-detail.mjs','generated/moving-materials.mjs','generated/training-tasks.json'];
-  if(!generated.every(name=>existsSync(join(views,name))))runCodegen(['--training-only','--output',views]);
+  if(!generated.every(name=>existsSync(join(views,name))))runCodegen(['--training-only','--output',views],undefined,codegen);
   const files=new Map([['/library/training.mjs',join(lab,'../model-browser/training.mjs')],
     ['/library/rumoca.svg',join(viewer,'rumoca-tab.svg')],
     ['/training/meshopt.mjs',join(lab,'node_modules/meshoptimizer/meshopt_simplifier.module.js')]]);
@@ -102,9 +102,12 @@ async function api(req,res,url,session,send,busy){
   send(404,'Unknown operation');
 }
 
-export function serveLab({site,output,tasks=[],recordings=[],views=viewer,port=48652,carry}){
+// `programs` names the locally built tools a launcher prepared: codegen,
+// scheduler, xtask, carryTrainer and walkTrainer. Each one left out is found
+// the way a plain checkout finds it.
+export function serveLab({site,output,tasks=[],recordings=[],views=viewer,port=48652,carry,programs={}}){
   const root=realpathSync(site),host='127.0.0.1';
-  const files=trainingFiles(resolve(views)),sessions=new Map(),special=new Map();
+  const files=trainingFiles(resolve(views),programs.codegen),sessions=new Map(),special=new Map();
   const declarations=catalog(views);
   function install(session){
     const {id}=session.info();
@@ -125,7 +128,7 @@ export function serveLab({site,output,tasks=[],recordings=[],views=viewer,port=4
   }
   for(const activation of tasks){
     const config=bindTask(declarations,activation);
-    install(config.kind==='carry'?carryTask(config,output,views):new Deployment(config,output));
+    install(config.kind==='carry'?carryTask(config,output,views,programs):new Deployment(config,output,programs));
   }
   const active=except=>Array.from(sessions.values()).some(s=>s.busy)||
     Array.from(special.values()).some(s=>s!==except&&s.busy());

@@ -6,9 +6,9 @@
 
 #![allow(unsafe_code)]
 
-mod bindings;
+pub(crate) mod bindings;
 mod box_mesh;
-mod broadphase;
+pub(crate) mod broadphase;
 mod constraint;
 mod forces;
 mod heightfield;

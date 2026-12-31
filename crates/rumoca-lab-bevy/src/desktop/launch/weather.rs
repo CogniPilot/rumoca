@@ -7,9 +7,8 @@ use bevy::{
     prelude::*,
 };
 use rumoca_lab::actions::{Id, sky_choice};
-use rumoca_lab::earth::{
-    CloudTravel, Ephemeris, Forecast, Lighting, Observation, StarField, Weather,
-};
+use rumoca_lab::earth::{CloudTravel, Ephemeris, Lighting, Observation, StarField, Weather};
+use rumoca_lab::forecast::Forecast;
 use rumoca_lab_bevy::earth::EarthView;
 use serde::Deserialize;
 use std::{borrow::Cow, collections::BTreeMap, fs, path::Path, time::SystemTime};
@@ -388,7 +387,7 @@ impl WeatherInput<'_> {
             &weather,
             site.altitude_datum,
             site.winter_snowline,
-            settings.value(Id::Season),
+            Id::Season.widget().choice_index(settings.value(Id::Season)),
         ));
         Some((site, weather))
     }

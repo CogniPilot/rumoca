@@ -85,6 +85,14 @@ terrain_models! { city;
 }
 
 terrain_models! { survey;
+    street_progress: StreetView.Progress(seconds,speed,offset,length,sunUp,night,day,threshold) -> (station,active,travel);
+    street_pose: StreetView.Pose(station,travel,speed,walk,eyeX,eyeY,eyeZ,e0,n0,u0,s0,e1,n1,u1,s1,travel0,travel1,
+        prevE,prevN,prevU,prevS,nextE,nextN,nextU,nextS,length,seed) ->
+        (x,y,z,qx,qy,qz,qw,phase,walking,visible,odometer,width,height,depth);
+    walker_look: StreetView.WalkerLook(seed) ->
+        (body,outfit,color,hair,brows,hairColor,skin,eyes,denim,shoes,complexion,alternate,jaw);
+    walker_joint: StreetView.WalkerJoint(channel,phase,walking) -> (qx,qy,qz,qw);
+    fleet_actor: VehicleFleet.Actor(id,eyeX,eyeY,eyeZ,x,y,z,travel,sunUp) -> (style,level,roll,lights);
     garage_mapped: ParkingGarage.Mapped(length,span,measured,storeys,lowest,highest,street) -> (height,floorLevel,road);
     hangar_access: Hangar.Access(width,apron,taxiway) -> (score,reach);
     hangar_survey: Hangar.Survey(tagged,named,plain,reach,width,area,coverage) -> (program);
@@ -224,19 +232,6 @@ terrain_models! { survey;
     traffic_driver: StreetActivity.Driver(id,speed,draw,length,clearRun) -> (pass,partner,gap,laps,pace,companion);
     traffic_lane: StreetActivity.Corridor(width,alignment,bend,conflict) -> (usable,delay,lateral);
     traffic_vehicle: StreetActivity.KinematicVehicle(station,elapsed,lap,passing,member,gap,pace,passStart,clearRun,lateral,length) -> (stamp,right);
-    #[cfg(test)]
-    street_progress: StreetView.Progress(seconds,speed,offset,length,sunUp,night,day,threshold) -> (station,active,travel);
-    #[cfg(test)]
-    street_pose: StreetView.Pose(station,travel,speed,walk,eyeX,eyeY,eyeZ,e0,n0,u0,s0,e1,n1,u1,s1,travel0,travel1,
-        prevE,prevN,prevU,prevS,nextE,nextN,nextU,nextS,length,seed) ->
-        (x,y,z,qx,qy,qz,qw,phase,walking,visible,odometer,width,height,depth);
-    #[cfg(test)]
-    walker_look: StreetView.WalkerLook(seed) ->
-        (body,outfit,color,hair,brows,hairColor,skin,eyes,denim,shoes,complexion,alternate,jaw);
-    #[cfg(test)]
-    walker_joint: StreetView.WalkerJoint(channel,phase,walking) -> (qx,qy,qz,qw);
-    #[cfg(test)]
-    fleet_actor: VehicleFleet.Actor(id,eyeX,eyeY,eyeZ,x,y,z,travel,sunUp) -> (style,level,roll,lights);
     garage_footing: ParkingGarage.Footing(x,y,length,span,entry,entryLength,entryWidth,road,terrain,pad) -> (occupied,ground);
     tree_conifer: TreeCanopy.Conifer(species,form,index,twig) -> (count,level,radius,bearing,drop,
       spread,rise,skirt,sweep,red,green,blue,buds,budOffset,budAngle,budLength,budWidth,budLift,

@@ -1,11 +1,13 @@
 //! One Earth weather sample and ICRF observer for native and WebAssembly views.
+//!
+//! `packages/lab/weather-evaluator.rs` compiles this module on its own with `rustc`, without the
+//! crate's dependencies and with no other module of the crate than `projection`. What reads files
+//! or the session's actions therefore lives outside it.
 /// Dimensions of the incident spectral grid published by a world.
 pub const SPECTRUM_SIDE: usize = 32;
 pub const SPECTRUM_CELLS: usize = SPECTRUM_SIDE * SPECTRUM_SIDE;
 
 pub mod beams;
-mod forecast;
-pub use forecast::Forecast;
 mod ephemeris;
 mod inspection;
 pub use inspection::{
@@ -136,19 +138,14 @@ pub fn room_source(eye: [f32; 3], source: [f32; 8], sun_up: f32, shelter:f32) ->
     .map(|v| v as f32)
 }
 
-/// The local forecast clock selects the season unless an explicit appearance is requested.
+/// The local forecast clock selects the season unless `choice`, a position in the season menu,
+/// requests an explicit appearance.
 pub fn landscape_season(
     weather: &Weather,
     altitude_datum: f64,
     winter_snowline: f64,
-    selected: &str,
+    choice: usize,
 ) -> [f32; 4] {
-    let choice = crate::actions::Id::Season
-        .widget()
-        .choices
-        .iter()
-        .position(|c| c.value == selected)
-        .unwrap_or_default();
     let mut input = season::DEFAULT_P;
     for (name, value) in [
         ("utc", weather.utc),
@@ -201,7 +198,7 @@ fn seasonal_cover_tracks_hemisphere_and_supports_alpine_overrides() {
     let at = |latitude, minimum, season: &str| {
         let mut weather = Weather::at_site(january, 0., [latitude, 0.], [0.; 2], 0., 0.).unwrap();
         weather.kelvin = 263.15;
-        landscape_season(&weather, 0., minimum, season)
+        landscape_season(&weather, 0., minimum, tests::season_choice(season))
     };
     let north = at(40., 0., "auto");
     let south = at(-40., 0., "auto");

@@ -396,6 +396,9 @@ fn open(args: &[String], city: Option<(&std::path::Path, rig::Setup)>) -> Result
     let options = options::Options::parse_from(
         std::iter::once("rumoca-lab-bevy").chain(args.iter().map(String::as_str)),
     );
+    if let Some(result) = options.check_survey() {
+        return result;
+    }
     let dir = tempfile::tempdir()?;
     let mut catalog = Catalog::load(&options.host, dir.path())?;
     if let Some((world, rig)) = city {

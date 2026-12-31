@@ -438,10 +438,8 @@ fn add_corridor(source: &Path, district: &mut Value, files: &mut Vec<String>) ->
     Ok(())
 }
 
-fn install_builder(dir: &Path) -> Result<()> {
-    let source = std::env::var_os("RUMOCA_TERRAIN_RUNTIME")
-        .map(PathBuf::from)
-        .context("Set RUMOCA_TERRAIN_RUNTIME to the wasm-bindgen output directory")?;
+fn install_builder(dir: &Path, runtime: Option<&Path>) -> Result<()> {
+    let source = runtime.context("Pass --runtime with the wasm-bindgen output directory")?;
     for file in ["city_builder.js", "city_builder_bg.wasm"] {
         write(&dir.join(file), fs::read(source.join(file))?)?;
     }
@@ -641,7 +639,7 @@ fn native_district_install_shares_inputs_and_leaves_meshes_offline() -> Result<(
     let root = source.path();
     let survey = district_fixture(root)?;
     let native = tempfile::tempdir()?;
-    survey.assets(native.path(), false)?;
+    survey.assets(native.path(), None)?;
     for name in ["district-0-0-near.glb", "district-0-0-far.glb"] {
         assert!(!native.path().join(name).exists());
         assert_eq!(fs::read(root.join(name))?, b"reference");
@@ -895,15 +893,17 @@ impl Survey {
         write(&dir.join("TerrainData.mo"), data)
     }
 
-    fn assets(&self, dir: &Path, web: bool) -> Result<()> {
+    fn assets(&self, dir: &Path, web: Option<&Site>) -> Result<()> {
         fs::create_dir_all(dir)?;
         let pending = tempfile::tempdir_in(dir)?;
-        if web && self.district["model"].is_string() {
-            install_builder(dir)?;
+        if let Some(site) = web
+            && self.district["model"].is_string()
+        {
+            install_builder(dir, site.runtime)?;
         }
         for name in &self.files {
             let source = self.source.join(name);
-            if web && name.ends_with(".glb") {
+            if web.is_some() && name.ends_with(".glb") {
                 let mut file =
                     GzEncoder::new(tempfile::NamedTempFile::new_in(dir)?, Compression::fast());
                 io::copy(&mut fs::File::open(source)?, &mut file)?;
@@ -918,12 +918,12 @@ impl Survey {
         Ok(())
     }
 
-    fn publish(&mut self, package: &Path, site: Option<&Path>) -> Result<()> {
+    fn publish(&mut self, package: &Path, site: Option<&Site>) -> Result<()> {
         let dir = package.join("Resources/Visualization");
-        self.assets(&dir, false)?;
-        let web = site.map(|root| root.join("library/models").join(self.city.id()));
+        self.assets(&dir, None)?;
+        let web = site.map(|site| site.root.join("library/models").join(self.city.id()));
         if let Some(web) = &web {
-            self.assets(web, true)?;
+            self.assets(web, site)?;
         }
         let activity = self.metadata["preview"]["activity"].is_string();
         scenery::bind_layers(
@@ -1000,7 +1000,14 @@ fn register(sites: &str, city: &City) -> Result<String> {
     Ok(format!("{head}{declaration}end EarthSites;{tail}"))
 }
 
-pub fn install(assets: &Path, root: &Path, site: Option<&Path>) -> Result<()> {
+/// The web site to publish into, and the wasm-bindgen output directory of the
+/// browser's district builder that a world with a district model needs there.
+pub struct Site<'a> {
+    pub root: &'a Path,
+    pub runtime: Option<&'a Path>,
+}
+
+pub fn install(assets: &Path, root: &Path, site: Option<&Site>) -> Result<()> {
     let pack = root.join("modelica/packs/RumPakCities");
     let person = root.join(
         "modelica/packs/RumPakStd/Entities/Actor/Resources/Visualization/Momentum/Person.glb",
@@ -1032,7 +1039,7 @@ pub fn install(assets: &Path, root: &Path, site: Option<&Path>) -> Result<()> {
     }
     write(&order, list)?;
     write(&registry, weather)?;
-    if let Some(site) = site {
+    if let Some(site) = site.map(|site| site.root) {
         let path = site.join("library/catalog.json");
         let earth = site.join("sim/earth-sites.json");
         let mut catalog = read_json(&path)?;

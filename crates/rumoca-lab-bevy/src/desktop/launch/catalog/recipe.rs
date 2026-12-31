@@ -1,5 +1,5 @@
 //! Shared model per survey and one verified, compressed input per district.
-use super::{District, Result};
+use super::{District, Result, TileLayer};
 use flate2::read::GzDecoder;
 use rumoca_terrain::CityBuilder;
 use sha2::{Digest, Sha256};
@@ -168,10 +168,39 @@ pub(super) fn connect(source: &Path, district: &mut District) -> Result<Option<V
     Ok(routes)
 }
 
+/// Generate every district mesh of an installed survey, last tile first, and
+/// require the bytes of the meshes built offline.
+pub(in crate::launch) fn check_meshes(source: &Path, reference: &Path) -> Result<()> {
+    let mut district = read_index(&source.join("tiles.json"), None)?;
+    connect(source, &mut district)?;
+    let temp = tempfile::tempdir()?;
+    let mut count = 0;
+    for (i, tile) in district.tiles.iter_mut().enumerate().rev() {
+        if tile.recipe.is_none() {
+            continue;
+        }
+        tile.target = temp.path().to_owned();
+        // Deliberately supply no prebuilt geometry or original source path.
+        for (layer, file) in [(TileLayer::Far, &tile.far), (TileLayer::Near, &tile.near)] {
+            let output = tile.stage("Survey", i, layer)()?;
+            let expected = crate::assets::native_glb(fs::read(reference.join(file))?.into())?;
+            if fs::read(temp.path().join(output))? != expected {
+                return Err(format!("{file} differs from its offline reference").into());
+            }
+            count += 1;
+        }
+    }
+    if count == 0 {
+        return Err("The survey has no generated districts".into());
+    }
+    println!("{count} native meshes match offline references");
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::launch::catalog::{Item, TileLayer, read_survey};
+    use crate::launch::catalog::{Item, read_survey};
     use flate2::{Compression, write::GzEncoder};
     use serde_json::json;
     use std::io::Write;
@@ -447,37 +476,6 @@ mod tests {
         district.tiles[0].recipe = Some("../input.gz".into());
         district.hashes = None;
         assert!(connect(dir, &mut district).is_err());
-        Ok(())
-    }
-
-    #[test]
-    #[ignore = "requires installed native tile directory and matching offline terrain preview"]
-    fn native_districts_match_offline_meshes() -> Result<()> {
-        let source = PathBuf::from(std::env::var("RUMOCA_TERRAIN_TILES")?);
-        let reference = PathBuf::from(std::env::var("RUMOCA_TERRAIN_REFERENCE")?);
-        let mut district: District = serde_json::from_slice(&fs::read(source.join("tiles.json"))?)?;
-        connect(&source, &mut district)?;
-        let temp = tempfile::tempdir()?;
-        let mut count = 0;
-        for (i, tile) in district.tiles.iter_mut().enumerate().rev() {
-            if tile.recipe.is_none() {
-                continue;
-            }
-            tile.target = temp.path().to_owned();
-            // Deliberately supply no prebuilt geometry or original source path.
-            for (layer, file) in [(TileLayer::Far, &tile.far), (TileLayer::Near, &tile.near)] {
-                let output = tile.stage("Survey", i, layer)()?;
-                let expected = crate::assets::native_glb(fs::read(reference.join(file))?.into())?;
-                assert_eq!(
-                    digest(&fs::read(temp.path().join(output))?),
-                    digest(&expected),
-                    "{file}"
-                );
-                count += 1;
-            }
-        }
-        assert!(count > 0);
-        println!("{count} native meshes match offline references");
         Ok(())
     }
 }

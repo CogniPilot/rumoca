@@ -582,6 +582,14 @@ impl Widget {
         }
     }
 
+    /// Zero-based menu position of a persisted choice; the first choice for an unknown value.
+    pub fn choice_index(&self, value: &str) -> usize {
+        self.choices
+            .iter()
+            .position(|c| c.value == value)
+            .unwrap_or_default()
+    }
+
     /// Convert persisted strings to the one-based menu indices used by Session.ChoiceChange.
     pub fn resolve_choice(
         &self,

@@ -6,6 +6,7 @@
 //! running normalization state all persist between decisions.
 
 mod checkpoint;
+pub(crate) mod replay;
 #[cfg(test)]
 mod tests;
 
