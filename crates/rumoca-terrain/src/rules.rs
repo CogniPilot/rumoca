@@ -1,13 +1,7 @@
 //! Fixed-size Modelica sampling. Resolve named slots once per class, so the
 //! compiler may reorder unknowns without changing the geometry or image code.
-macro_rules! terrain_models {
-    (survey; $($bindings:tt)*) => {
-        #[cfg(terrain_survey)]
-        terrain_models! { city; $($bindings)* }
-    };
-    (city; $($(#[$guard:meta])? $name:ident: $class:ident $(.$sub:ident)? ($($input:ident),*) -> ($($output:ident),*);)*) => {
-        $(
-        $(#[$guard])?
+macro_rules! terrain_rule {
+    ($name:ident($($input:ident),*) -> ($($output:ident),*)) => {
         pub(crate) mod $name {
             #[allow(dead_code, unexpected_cfgs,non_snake_case,clippy::all,clippy::too_many_lines,clippy::excessive_nesting)]
             pub(crate) mod model {
@@ -32,7 +26,7 @@ macro_rules! terrain_models {
                 outputs.map(|i|y[i])
             }
         }
-        )*
-    }
+    };
 }
-include!("../bindings.rs");
+// The build script writes one `terrain_rule!` per class it compiled.
+include!(concat!(env!("OUT_DIR"), "/rules.rs"));

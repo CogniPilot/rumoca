@@ -1275,7 +1275,7 @@ jobs:
           export SIM_TEST_FIXTURES="$work/fixtures"
           node packages/lab/test/build-fixtures.mjs "$rumoca" "$SIM_TEST_FIXTURES"
           node packages/lab/check-fmu-compliance.mjs "$SIM_TEST_FIXTURES/StandIn.fmu"
-          node --test packages/lab/test/build-runtime.test.mjs packages/lab/test/fmu-session.test.mjs packages/lab/test/frame-errors.test.mjs packages/lab/test/frame-queue.test.mjs packages/lab/test/modelica-viewport.test.mjs packages/lab/test/runtime-provenance.test.mjs packages/lab/test/site-version.test.mjs packages/lab/test/split-files.test.mjs
+          node --test packages/lab/test/build-runtime.test.mjs packages/lab/test/fmu-session.test.mjs packages/lab/test/frame-errors.test.mjs packages/lab/test/frame-queue.test.mjs packages/lab/test/modelica-viewport.test.mjs packages/lab/test/runtime-provenance.test.mjs packages/lab/test/site-version.test.mjs packages/lab/test/split-files.test.mjs packages/lab/test/training-catalog.test.mjs
           "$rumoca" compile "$library/Rumoca/package.mo" --source-root "$library" \
             -m RumPakStd.Worlds.City.DefenderDrive --target fmi-ls-wasm-kernel -o "$work/city"
           node packages/lab/check-fmu-compliance.mjs "$work/city/RumPakStd_Worlds_City_DefenderDrive.fmu"

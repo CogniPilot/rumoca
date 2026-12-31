@@ -207,6 +207,22 @@ test('the loopback catalog distinguishes installed tasks and explains unavailabl
   assert.equal(await (await api('lift/mesh')).text(),'fixture-lift');
 });
 
+test('a task without its own files is served every module its page imports',async t=>{
+  const {origin}=await host(t);
+  // npm installs the mesh simplifier, so a plain checkout has no file for it.
+  const installed='/training/meshopt.mjs',seen=new Set([installed]),pending=['/training/monitor.mjs'];
+  while(pending.length){
+    const path=pending.pop();
+    if(seen.has(path))continue;
+    seen.add(path);
+    const response=await fetch(origin+path);
+    assert.equal(response.status,200,path);
+    for(const [,name] of (await response.text()).matchAll(/(?:from|import) ?\(?'(\.[^']+)'/g))
+      pending.push(new URL(name,origin+path).pathname);
+  }
+  assert.ok(seen.has('/training/frame-errors.mjs'));
+});
+
 test('unknown routes, unsupported budgets and requests from outside Lab cannot launch a run',async t=>{
   const {origin,api,post,state}=await host(t);
   const run='reach/train?updates=2&mode=watch';

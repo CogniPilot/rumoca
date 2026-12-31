@@ -38,6 +38,11 @@ fn exchanges_evidence_only() -> Result<()> {
     fs::write(run.join("evidence/sub/sample"), "sample")?;
     fs::write(run.join("checkpoint"), "weights")?;
     archive::write(run, &zip)?;
+    let written = zip::ZipArchive::new(fs::File::open(&zip)?)?;
+    assert_eq!(
+        written.file_names().collect::<Vec<_>>(),
+        ["evidence/sub/sample"]
+    );
     archive::extract(&zip, &out)?;
     assert_eq!(fs::read(out.join("evidence/sub/sample"))?, b"sample");
     assert!(!out.join("checkpoint").exists());
@@ -51,6 +56,7 @@ fn rejects_paths_outside_evidence() -> Result<()> {
         "evidence/../escape",
         "evidence/../../escape",
         "/evidence/test",
+        "evidence\\test",
     ] {
         let tmp = tempfile::tempdir()?;
         let file = tmp.path().join("test.zip");

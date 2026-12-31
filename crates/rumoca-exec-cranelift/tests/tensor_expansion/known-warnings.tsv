@@ -6,7 +6,7 @@
 # Columns: fixture<TAB>comma-separated report/source occurrence keys; - means none.
 fold-128	-
 fold-16	10:admission-probe:Typed/2/2:Fold:ordinary,32:definition:Typed/6/2:Fold:ordinary
-fold-17	1:admission-probe:Typed/0/1:Fold:ordinary,5:admission-probe:Typed/1/3:UpdateElement:ordinary,10:admission-probe:Typed/2/2:Fold:ordinary,15:admission-probe:Typed/3/4:UpdateElement:ordinary,17:admission-probe:Typed/3/6:UpdateElement:ordinary,23:definition:Typed/4/1:Fold:ordinary,27:definition:Typed/5/3:UpdateElement:ordinary,32:definition:Typed/6/2:Fold:ordinary,37:definition:Typed/7/4:UpdateElement:ordinary,39:definition:Typed/7/6:UpdateElement:ordinary
+fold-17	1:admission-probe:Typed/0/1:Fold:ordinary,10:admission-probe:Typed/2/2:Fold:ordinary,23:definition:Typed/4/1:Fold:ordinary,32:definition:Typed/6/2:Fold:ordinary
 fold-64	-
 fused-term-order	-
 gathered-128	129:admission-probe:Typed/0/129:ConstructAggregate:ordinary,389:admission-probe:Typed/1/258:ConstructAggregate:ordinary,390:admission-probe:Typed/1/259:ConstructAggregate:ordinary,522:definition:Typed/2/129:ConstructAggregate:ordinary,782:definition:Typed/3/258:ConstructAggregate:ordinary,783:definition:Typed/3/259:ConstructAggregate:ordinary

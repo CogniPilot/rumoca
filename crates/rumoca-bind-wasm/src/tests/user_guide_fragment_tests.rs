@@ -432,6 +432,20 @@ fn user_guide_agibot_walk_needs_only_the_two_generated_classes() {
     clear_source_root_cache().unwrap();
 }
 
+/// Lab's catalog generator reads the training task excerpt the way it reads a
+/// pack's tasks. That reader lives outside this crate, so its test is required here.
+#[test]
+fn user_guide_training_task_is_read_by_the_lab_catalog_generator() {
+    let task = fragment("training-task");
+    assert_eq!(task.model_name().as_deref(), Some("TrainingTasks"));
+    let owner = "crates/rumoca-lab-codegen/src/training.rs";
+    let tests = std::fs::read_to_string(repository_root().join(owner)).unwrap();
+    assert!(
+        tests.contains("fn guide_training_task_is_published_like_a_pack_task("),
+        "{owner} lost the guide's training task test"
+    );
+}
+
 // A stand-in for the package the robot page has the reader import: its
 // `System` is the library's default Scenario platform. The imported
 // packages themselves are simulated by CI's robot-import verification.

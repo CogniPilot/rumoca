@@ -305,14 +305,14 @@ fn user_guide_fence_inventory_preserves_every_embedded_source() {
     let fences = guide_fences();
     assert_eq!(
         fences.len(),
-        63,
+        64,
         "review changes to embedded examples explicitly"
     );
     assert_eq!(
         fences.iter().filter(|f| f.model_name().is_some()).count(),
-        25
+        26
     );
-    assert_eq!(fences.iter().filter(|f| f.has_flag("fragment")).count(), 14);
+    assert_eq!(fences.iter().filter(|f| f.has_flag("fragment")).count(), 15);
     let contexts: std::collections::BTreeSet<_> = fences
         .iter()
         .filter(|fence| fence.has_flag("fragment"))
@@ -320,7 +320,7 @@ fn user_guide_fence_inventory_preserves_every_embedded_source() {
         .collect();
     assert_eq!(
         contexts.len(),
-        14,
+        15,
         "each exact fragment needs its own context"
     );
     for fence in fences {
@@ -342,6 +342,7 @@ fn user_guide_fence_inventory_preserves_every_embedded_source() {
                         | "native-walker"
                         | "agibot-walk"
                         | "robot-scenario"
+                        | "training-task"
                 )
             )
         } else if fence.source.trim() == "{{#include F16MSLSweep.mo}}" {

@@ -4,6 +4,7 @@
 import {create} from './articulation.mjs';
 import * as sizing from './sizing.mjs';
 import {rewards,durationLabel} from './reward.mjs';
+import {guardedFrame,showPageError} from './frame-errors.mjs';
 
 const endpoint='/api/training/'+encodeURIComponent(document.body.dataset.training);
 
@@ -184,7 +185,7 @@ async function load(i){
   }catch(err){if(run===state.run)fail(err);}
   finally{if(run===state.run)loading.delete(i);}
 }
-function tick(now){
+function draw(now){
   const dt=previous?Math.min(.1,(now-previous)/1000):0;
   previous=now;
   if(!frames()){
@@ -219,6 +220,7 @@ function tick(now){
   }
   requestAnimationFrame(tick);
 }
+const tick=guardedFrame(draw,error=>showPageError(error,{title:'The training view stopped',part:true}));
 async function command(path){
   el('go').disabled=true;
   try{

@@ -7,7 +7,7 @@ import {tmpdir} from 'node:os';
 import {delimiter, join, posix} from 'node:path';
 import test from 'node:test';
 import {fileURLToPath, pathToFileURL} from 'node:url';
-import {cityPage, flatScenes, libraryMusic, librarySounds, oceanPage, published, versioned, withVersion} from '../site.mjs';
+import {cityPage, flatScenes, libraryMusic, librarySounds, oceanPage, published, versioned, withSiteWorker, withVersion} from '../site.mjs';
 import {cabinRadioSource} from '../viewer/music-radio.mjs';
 import {musicIndex} from '../viewer/session-radio.mjs';
 
@@ -27,6 +27,19 @@ test('the unpublished tunnel keeps its preview and geometry dependencies out of 
     assert.equal(published(path), false, path);
   }
   assert.equal(published('generated/scene-projections.mjs'), true);
+});
+
+test('every published page can register the site worker, and the training panel is no page of the site', async () => {
+  const stored = (await readdir(viewer, {recursive: true})).map(path => path.split('\\').join('/'));
+  const training = stored.filter(path => /^training\/./.test(path));
+  assert.ok(training.includes('training/panel.html'));
+  for (const path of training) assert.equal(published(path), false, path);
+  const pages = stored.filter(path => path.endsWith('.html') && published(path));
+  assert.ok(pages.length > 0, 'the viewer stores pages');
+  for (const path of pages) {
+    assert.match(withSiteWorker(path, await readFile(viewer + path, 'utf8')), /<script src="(\.\.\/)+coi-serviceworker\.js">/, path);
+  }
+  assert.throws(() => withSiteWorker('part.html', '<header>Part of a page</header>'), /part\.html has no head/);
 });
 
 test('the spatial cabin radio and the music menu share one library recording', async () => {

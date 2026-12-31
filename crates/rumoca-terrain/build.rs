@@ -1,30 +1,36 @@
 //! Compile the Modelica sample outside the source tree.
 use std::{env, fs, path::PathBuf};
 
+// Each group compiles its classes and adds one entry per class to the list that
+// `src/rules.rs` expands.
 macro_rules! terrain_models {
-    ($group:ident; $($(#[$guard:meta])? $name:ident: $class:ident $(.$sub:ident)? ($($input:ident),*) -> ($($output:ident),*);)*) => {
-        fn $group()->Result<(), Box<dyn std::error::Error>> {
+    ($group:ident; $($name:ident: $class:ident $(.$sub:ident)? ($($input:ident),*) -> ($($output:ident),*);)*) => {
+        pub(crate) fn $group(rules: &mut String)->Result<(), Box<dyn std::error::Error>> {
             $(
-                compile(stringify!($class),concat!("" $(,".",stringify!($sub))?),concat!(stringify!($name),".rs"))?;
+                crate::compile(stringify!($class),concat!("" $(,".",stringify!($sub))?),concat!(stringify!($name),".rs"))?;
+                rules.push_str(stringify!(terrain_rule! { $name($($input),*) -> ($($output),*) }));
+                rules.push('\n');
             )*
             Ok(())
         }
     };
 }
-include!("bindings.rs");
+mod bindings;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("cargo:rerun-if-changed=bindings.rs");
     println!("cargo:rustc-check-cfg=cfg(terrain_survey)");
     compile("RoofProfile", ".Sample", "kernel.rs")?;
     compile("RoofProfile", ".Predict", "predict.rs")?;
-    city()?;
+    let mut rules = String::new();
+    bindings::city(&mut rules)?;
     if cfg!(feature = "survey") && env::var("CARGO_CFG_TARGET_ARCH")? != "wasm32" {
         println!("cargo:rustc-cfg=terrain_survey");
         compile("ParkedVehicle", ".Sample", "vehicle_net.rs")?;
         compile("ParkedVehicle", ".Probability", "vehicle_probability.rs")?;
-        survey()?;
+        bindings::survey(&mut rules)?;
     }
+    fs::write(PathBuf::from(env::var("OUT_DIR")?).join("rules.rs"), rules)?;
     Ok(())
 }
 

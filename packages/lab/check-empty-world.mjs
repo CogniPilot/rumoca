@@ -159,7 +159,7 @@ async function drive(page) {
   // World has no entity chosen either, and starts the Defender on the world's page.
   const launcher = url => url.pathname === new URL('../library/', base).pathname && url.searchParams.get('sim') === '1';
   await Promise.all([page.waitForURL(launcher), page.getByRole('link', {name: 'Choose world'}).click()]);
-  await page.locator('a#worlds').click();
+  await page.locator('a#nav-worlds').click();
   await page.locator('#cards button', {has: page.locator('strong', {hasText: /^Empty World$/})}).click();
   await page.waitForFunction(() => document.getElementById('vehicleType')?.value === 'none');
   await page.selectOption('#vehicleType', 'defender');

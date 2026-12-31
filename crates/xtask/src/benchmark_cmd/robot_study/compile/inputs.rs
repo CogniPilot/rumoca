@@ -146,7 +146,11 @@ fn fixtures(
 fn entry(root: &Path, path: &Path, model: &str, roots: &mut Vec<PathBuf>) -> Result<PathBuf> {
     let fixture = root.join("examples/benchmarks");
     let shared = fixture.join("agibot_speed");
-    let file = format!("{}.mo", model.rsplit('.').next().context("empty model")?);
+    let class = crate::util::split_path_with_indices(model)
+        .last()
+        .copied()
+        .context("empty model")?;
+    let file = format!("{class}.mo");
     match model {
         "BamWalker" => {
             roots.push(path.join("Rumoca"));
