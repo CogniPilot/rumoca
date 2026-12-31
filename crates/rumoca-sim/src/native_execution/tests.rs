@@ -50,6 +50,7 @@ fn native_table_call_row(table: &solve::SolvePureCallTable) -> solve::ScalarProg
             solve::LinearOp::LoadP { dst: 2, index: 1 },
             solve::LinearOp::LoadP { dst: 3, index: 2 },
             solve::LinearOp::TableLookup {
+                clock: None,
                 quantity: rumoca_core::table_runtime::TableQuantity::Value,
                 dst: 4,
                 table_id: 2,

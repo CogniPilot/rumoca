@@ -5,7 +5,7 @@
 //! SPEC_0021 file limits. Every aggregate here has private fields and a checked
 //! constructor, so an unproven host option can never enter the session
 
-use super::MeSessionError;
+use super::{MeSessionError, protocol};
 use crate::fmi_me::root::RootLocationTolerance;
 
 /// The plain host request a checked [`MeSessionOptions`] is built from.
@@ -294,9 +294,8 @@ pub(super) fn trace_capacity(options: &MeSessionOptions) -> usize {
     let Some(stop) = options.stop_time() else {
         return 0;
     };
-    let width = (stop - options.start_time()).abs();
-    let interval = options.output_interval();
-    let estimate = (width / interval).ceil();
+    let estimate =
+        protocol::array_trace_intervals(options.start_time(), stop, options.output_interval());
     if !estimate.is_finite() || estimate < 0.0 {
         return 0;
     }

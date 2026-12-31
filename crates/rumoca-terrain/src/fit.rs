@@ -1,15 +1,39 @@
 //! Geometry-only log-linear baseline and a small residual. The Modelica
 //! function defines the forward model, loss and all weight derivatives.
+
+#[cfg(test)]
+mod tests;
+
 use crate::{
     kernel,
     observations::{Observation, quantile},
 };
 use anyhow::{Context, Result, ensure};
-use nalgebra::{SMatrix, SVector};
+use rumoca_eval_solve::linalg::DenseMatrix;
 use serde::Serialize;
 
 pub use crate::inference::Model;
 use crate::inference::{Features, WEIGHTS, check_kernel};
+
+/// Accumulate normal equations one sample at a time and share the factor
+/// across targets. Each result column holds the weights of a single target.
+pub(crate) fn fit_columns<const N: usize, const M: usize>(
+    samples: impl IntoIterator<Item = ([f64; N], [f64; M])>,
+) -> Option<[[f64; N]; M]> {
+    let mut normal = DenseMatrix::zeros(N, N);
+    let mut rhs = DenseMatrix::zeros(N, M);
+    for (features, targets) in samples {
+        normal.add_outer_product(&features, &features)?;
+        rhs.add_outer_product(&features, &targets)?;
+    }
+    let factor = normal.lu();
+    let mut weights = [[0.; N]; M];
+    for (column, target) in weights.iter_mut().enumerate() {
+        target.copy_from_slice(rhs.column(column));
+        factor.solve_mut(target).then_some(())?;
+    }
+    Some(weights)
+}
 
 impl Model {
     fn sample(&self, x: Features, target: [f64; 2]) -> Result<[f64; 147]> {
@@ -22,19 +46,13 @@ impl Model {
     }
 
     fn regress(&mut self, rows: &[(Features, [f64; 2])]) -> Result<()> {
-        let mut normal = SMatrix::<f64, 4, 4>::zeros();
-        let mut rhs = SMatrix::<f64, 4, 2>::zeros();
-        for &(raw, [hi, lo]) in rows {
-            let x = SVector::<f64, 4>::from_row_slice(&self.normalize(raw)[..4]);
+        let samples = rows.iter().map(|&(raw, [hi, lo])| {
+            let [a, b, c, d, ..] = self.normalize(raw);
             let slope = ((hi - lo) / 0.35 - 1.).clamp(-0.95, 0.95).atanh();
-            normal += x * x.transpose();
-            rhs += x * SMatrix::<f64, 1, 2>::new(hi, slope);
-        }
-        let solution = normal
-            .lu()
-            .solve(&rhs)
-            .context("Singular footprint regression")?;
-        self.baseline.copy_from_slice(solution.as_slice());
+            ([a, b, c, d], [hi, slope])
+        });
+        let weights = fit_columns(samples).context("Singular footprint regression")?;
+        self.baseline.copy_from_slice(weights.as_flattened());
         Ok(())
     }
 
@@ -137,37 +155,4 @@ pub fn scores(model: &Model, data: &[Option<Observation>], correct: bool) -> Res
     }
     ensure!(!upper.is_empty(), "No reference samples");
     Ok([stats(upper), stats(lower)])
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn all_weight_derivatives_match_central_differences() -> Result<()> {
-        let mut model = Model {
-            mean: [0.; 16],
-            scale: [1.; 16],
-            baseline: [0.25; 8],
-            weights: (0..WEIGHTS).map(|i| (i as f64 - 70.) / 600.).collect(),
-        };
-        let x = std::array::from_fn(|i| 1. - i as f64 / 10.);
-        let run = |m: &Model| m.sample(x, [1.2, 0.8]);
-        let y = run(&model)?;
-        assert_eq!(model.heights(x, true)?, y[..2]);
-        assert!(y[0] >= y[1] && y[1] > 0.);
-        for i in 0..WEIGHTS {
-            let v = model.weights[i];
-            model.weights[i] = v + 1e-6;
-            let plus = run(&model)?[2];
-            model.weights[i] = v - 1e-6;
-            let minus = run(&model)?[2];
-            model.weights[i] = v;
-            assert!(
-                ((plus - minus) / 2e-6 - y[i + 3]).abs() < 1e-7,
-                "weight {i}"
-            );
-        }
-        Ok(())
-    }
 }

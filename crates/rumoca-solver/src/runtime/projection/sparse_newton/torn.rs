@@ -6,13 +6,13 @@ mod storage;
 #[cfg(test)]
 mod tests;
 
-use rumoca_eval_solve::linalg::{DenseLu, DenseMatrix, normalize};
+use rumoca_eval_solve::linalg::{DenseLu, DenseMatrix};
 use rumoca_eval_solve::projection_policy::torn_promotion_capacity;
 use rumoca_ir_solve as solve;
 use storage::{Partition, Pattern, Recovery};
 
 use super::super::block_jacobian::changed_row_span;
-use super::{Revision, scaled_coefficient, valid_variable_scale};
+use super::{Revision, ScalarPivot, scaled_coefficient, valid_variable_scale};
 
 /// An unscaled factor bound to one immutable sensitivity matrix. Only
 /// rebinding can change the matrix, never a right-hand side.
@@ -218,13 +218,10 @@ enum Input<'a> {
     Scaled(&'a [f64]),
 }
 
-/// The factorization of the reduced tear system. One tear, the common torn
-/// block, keeps its pivot: the LU of a 1x1 matrix is the matrix itself, and
-/// its solve divides by that entry, so the division is bit for bit the LU
-/// solve.
+/// The factorization of the reduced tear system.
 #[derive(Clone)]
 enum ReducedFactor {
-    Pivot(f64),
+    Pivot(ScalarPivot),
     Lu(DenseLu),
 }
 
@@ -232,8 +229,7 @@ impl ReducedFactor {
     /// The factor of `reduced` when it is invertible.
     fn of(reduced: DenseMatrix) -> Option<Self> {
         if reduced.shape() == (1, 1) {
-            let pivot = reduced[(0, 0)];
-            return (pivot != 0.0).then_some(Self::Pivot(pivot));
+            return ScalarPivot::new(reduced[(0, 0)]).map(Self::Pivot);
         }
         let factor = reduced.lu();
         factor.is_invertible().then_some(Self::Lu(factor))
@@ -241,10 +237,7 @@ impl ReducedFactor {
 
     fn solve_mut(&self, rhs: &mut [f64]) -> bool {
         match self {
-            Self::Pivot(pivot) => {
-                rhs[0] = normalize(rhs[0], *pivot);
-                true
-            }
+            Self::Pivot(pivot) => pivot.solve_mut(rhs),
             Self::Lu(factor) => factor.solve_mut(rhs),
         }
     }

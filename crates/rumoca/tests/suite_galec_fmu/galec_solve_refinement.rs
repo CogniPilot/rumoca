@@ -464,6 +464,40 @@ fn run(
     Ok(())
 }
 
+#[test]
+fn array_extrema_inside_pairwise_calls_refine_and_execute() {
+    let source = r#"
+model ArrayExtrema
+  function limit
+    input Real demand;
+    input Real capacity[3];
+    input Real offset[3];
+    output Real y;
+  algorithm
+    y := min(max(0, demand), min(capacity - offset));
+  end limit;
+  discrete Real y(start = 0.0, fixed = true);
+  discrete Integer i(start = 0, fixed = true);
+equation
+  when sample(0.0, 0.1) then
+    y = limit(pre(y) + 2.0, {7.0, 5.0, 8.0}, {2.0, 2.0, 4.0});
+    i = max({pre(i) - 1, 4, 2});
+  end when;
+end ArrayExtrema;
+"#;
+    let package = project(source).expect("array extrema project");
+    let solve = lower_algorithm_block(&package, profile()).expect("scalar extrema refine");
+    run(model_name(source), &package, &solve).expect("Solve agrees with GALEC");
+    let mut oracle = Evaluator::new(package.checked_block(), IntegerDomain::signed_32()).unwrap();
+    oracle.startup().unwrap();
+    oracle.recalibrate().unwrap();
+    for expected in [2.0, 3.0, 3.0] {
+        oracle.do_step().unwrap();
+        assert_eq!(oracle.state("y").unwrap(), &Value::Real(expected));
+        assert_eq!(oracle.state("i").unwrap(), &Value::Integer(4));
+    }
+}
+
 /// Fixtures refused today; every generated fixture refines.
 const REFUSED: [&str; 0] = [];
 

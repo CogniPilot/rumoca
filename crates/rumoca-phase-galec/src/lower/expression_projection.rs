@@ -960,7 +960,7 @@ impl<'a, 'dae> ExpressionLowerer<'a, 'dae> {
 
     pub(super) fn lower_reduction(
         &mut self,
-        builtin: dae::PureBuiltin,
+        reduction: Reduction,
         arguments: dae::ExpressionOperands<'dae>,
         scalar_type: gast::ScalarType,
         span: Span,
@@ -972,25 +972,22 @@ impl<'a, 'dae> ExpressionLowerer<'a, 'dae> {
             .expect("checked reduction operand resolves")
             .value_type()
             .dimensions();
-        let operator = if builtin == dae::PureBuiltin::Sum {
-            gast::BinaryOp::Add
-        } else {
-            gast::BinaryOp::Mul
+        let mut values = row_major_indices(dimensions)
+            .into_iter()
+            .map(|indices| self.lower_element(operand, &indices))
+            .collect::<Result<Vec<_>, _>>()?
+            .into_iter();
+        let Some(mut result) = values.next() else {
+            return Ok(TypedExpression {
+                expression: reduction.identity(span),
+                scalar_type,
+            });
         };
-        let mut values = Vec::new();
-        for indices in row_major_indices(dimensions) {
-            let indices = indices
-                .into_iter()
-                .map(|index| gast::Expression::Integer(i64::from(index)))
-                .collect::<Vec<_>>();
-            values.push(self.lower_at(operand, &indices)?.expression);
-        }
-        let mut values = values.into_iter();
-        let mut expression = values
-            .next()
-            .unwrap_or_else(|| reduction_identity(builtin, scalar_type));
         for (index, value) in values.enumerate() {
-            expression = gast::Expression::binary(operator, expression, value);
+            result = TypedExpression {
+                expression: reduction.combine(result, value, span)?,
+                scalar_type,
+            };
             // Keep the original left-to-right grouping (GAL trap T6), but
             // checkpoint it into scalar locals before recursive AST consumers
             // inherit a stack frame per array element. Small trees stay exact.
@@ -1001,18 +998,15 @@ impl<'a, 'dae> ExpressionLowerer<'a, 'dae> {
             if (self.materialize_function_values || self.inline_conditional_depth == 0)
                 && (index + 1) % 64 == 0
             {
-                expression = self.materialize_aggregate_function_argument(
-                    expression,
+                result.expression = self.materialize_aggregate_function_argument(
+                    result.expression,
                     &[],
                     scalar_type,
                     span,
                 )?;
             }
         }
-        Ok(TypedExpression {
-            expression,
-            scalar_type,
-        })
+        Ok(result)
     }
 
     pub(super) fn lower_linspace_element(

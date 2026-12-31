@@ -75,7 +75,7 @@ pub(super) fn inverse_step(y: [f64; 4]) -> [f64; 1] {
     let __r3: f64 = __r0.sqrt();
     let __r4: f64 = __r1.sqrt();
     let __r5: f64 = __r3 * __r4;
-    let __r6: f64 = 0.5;
+    let __r6: f64 = f64::from_bits(4602678819172646912);
     let __r7: f64 = __r6.portable_powf(__r2);
     let __r8: f64 = __r5 * __r7;
     __result[0] = __r8;

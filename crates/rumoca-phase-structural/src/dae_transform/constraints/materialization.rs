@@ -1,7 +1,5 @@
 //! Exact value materialization and its source-state dependency proof.
 
-use std::sync::Arc;
-
 use super::super::builtin_profiles::is_materializable_builtin;
 use super::{
     DifferentiationFacts, FactSlots, FunctionCallContext, Visit, VisitMarks,
@@ -81,6 +79,24 @@ impl<'facts> MaterializedAnchors<'facts> {
         }
     }
 
+    /// Both value and zero proofs follow the same selected operand. Only a
+    /// conditional or an index can project the current expression here.
+    fn selected_operand<'dae>(
+        &self,
+        view: dae::DaeView<'dae>,
+        expression: dae::ExprId<'dae>,
+        operation: dae::ExpressionOperation<'dae>,
+        context: &FunctionCallContext<'dae>,
+    ) -> Option<dae::ExprId<'dae>> {
+        match operation {
+            dae::ExpressionOperation::Conditional(_) => context.selected_branch(view, expression),
+            dae::ExpressionOperation::Index { .. } => {
+                projected_element(view, &self.facts, expression)
+            }
+            _ => None,
+        }
+    }
+
     /// The sorted, deduplicated states `expression` materializes from in
     /// `context`, or `None` when its value does not materialize.
     pub(in crate::dae_transform) fn state_anchors_in_context<'dae>(
@@ -132,7 +148,7 @@ impl<'facts> MaterializedAnchors<'facts> {
             context,
             &mut states,
         );
-        let reads = RootReads(Arc::new(self.facts.close()));
+        let reads = RootReads(self.facts.close());
         if !materializable {
             return (None, reads);
         }
@@ -244,8 +260,7 @@ impl<'facts> MaterializedAnchors<'facts> {
 }
 
 /// What one root walk read outside any witness, and the witnesses it reached.
-#[derive(Clone)]
-pub(in crate::dae_transform) struct RootReads(Arc<ProofReads>);
+pub(in crate::dae_transform) struct RootReads(ProofReads);
 
 /// The dropped witnesses and changed slots of a resumed table.
 pub(in crate::dae_transform) struct ResumedRoots<F> {
@@ -347,21 +362,16 @@ fn can_materialize_holonomic_value_in_context<'dae>(
     }
     let scoped_context = context.scoped_to_expression(view, expression);
     let context = &scoped_context;
-    if let Some(branch) = context.selected_branch(view, expression) {
+    if let Some(selected) = anchors.selected_operand(view, expression, operation, context) {
         return can_materialize_holonomic_value_in_context(
-            view, anchors, branch, visited, context, states,
-        );
-    }
-    if let Some(element) = projected_element(view, &anchors.facts, expression) {
-        return can_materialize_holonomic_value_in_context(
-            view, anchors, element, visited, context, states,
+            view, anchors, selected, visited, context, states,
         );
     }
     // A value the differentiability walk reads as zero materializes as zero:
     // both checks of one holonomic proof read the expression through the same
     // predicate, so a product with a zero factor never asks for its other
     // factor's value (`i * 0` needs no anchor for `i`).
-    if anchors.expression_is_zero(view, expression, context) {
+    if anchors.selected_is_zero(view, expression, operation, context) {
         return true;
     }
     let index = expression.index() as usize;

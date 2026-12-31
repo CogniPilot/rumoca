@@ -245,6 +245,58 @@ pub(super) const MODEL_EXCHANGE: &[(&str, &str)] = &[
         "Rumoca.Simulation.FMI3.ModelExchange.eventIteration",
         "event_iteration",
     ),
+    ("Rumoca.Simulation.FMI3.ModelExchange.nextStop", "next_stop"),
+    (
+        "Rumoca.Simulation.FMI3.ModelExchange.reachableBound",
+        "reachable_bound",
+    ),
+    (
+        "Rumoca.Simulation.FMI3.ModelExchange.bindingCoordinate",
+        "binding_coordinate",
+    ),
+    (
+        "Rumoca.Simulation.FMI3.ModelExchange.liveBound",
+        "live_bound",
+    ),
+    (
+        "Rumoca.Simulation.FMI3.ModelExchange.holdsYield",
+        "holds_yield",
+    ),
+    (
+        "Rumoca.Simulation.FMI3.ModelExchange.rootAtYield",
+        "root_at_yield",
+    ),
+    (
+        "Rumoca.Simulation.FMI3.ModelExchange.traceIntervals",
+        "trace_intervals",
+    ),
+    (
+        "Rumoca.Simulation.FMI3.ModelExchange.priorNonpositive",
+        "prior_nonpositive",
+    ),
+    (
+        "Rumoca.Simulation.FMI3.ModelExchange.mergedEventTime",
+        "merged_event_time",
+    ),
+    (
+        "Rumoca.Simulation.FMI3.ModelExchange.eventHorizon",
+        "event_horizon",
+    ),
+    (
+        "Rumoca.Simulation.FMI3.ModelExchange.farFromFold",
+        "far_from_fold",
+    ),
+    (
+        "Rumoca.Simulation.FMI3.ModelExchange.stepEventPossible",
+        "step_event_possible",
+    ),
+];
+
+pub(super) const CONFORMANCE: &[(&str, &str)] = &[
+    ("Rumoca.Tests.FMI3Tests.rk4Interval", "rk4_interval"),
+    ("Rumoca.Tests.FMI3Tests.rk4Endpoint", "rk4_endpoint"),
+    ("Rumoca.Tests.FMI3Tests.samplePosition", "sample_position"),
+    ("Rumoca.Tests.FMI3Tests.sampleHermite", "sample_hermite"),
 ];
 
 fn protocol(out: &mut String, host: &FlatModel) {

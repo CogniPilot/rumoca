@@ -207,6 +207,7 @@ model Plant "Flap-gliding herring gull with paired wing strips and a trimming ta
   output Real launchWakePower(start=startWake,fixed=true) "Cycle-smoothed positive wing shaft work during launch, W";
   parameter Real startPaddle[3]={0,.55,.55};
   output Real paddleState[3](start=startPaddle,each fixed=true) "Water yaw rate and two ankle articulation angles";
+  output Real paddlePose "Fraction of extension from tucked flight to the paddling posture";
   output Real webSpread[2] "Hydrodynamic width of the port and starboard webs, relative to full span";
   output Real footLoads[2,8] "Course-axis foot forces and moments, shaft moment, and fraction immersed";
   parameter Real startJoints[12]={.095,0,.095,0,1.18,1.18,0,0,0,0,0,0};
@@ -218,8 +219,9 @@ model Plant "Flap-gliding herring gull with paired wing strips and a trimming ta
   parameter Real startFlow[48]=cat(1,fill(.08,24),ones(12),zeros(12));
   output Real flowMemory[48](start=startFlow,each fixed=true) "Wagner slow/fast incidence, attached fraction and normal velocity history";
   output Real sectionForce[12,2] "Forward and vertical aerodynamic loads per span station, N";
+  output Real shoulderSweep,wristSweep "Aft sweep at the wing root and wrist";
 protected
-  Real wingTuck,shoulderSweep,wristSweep;
+  Real wingTuck;
   Real bank(start=startMemory[1],fixed=true),rollRate(start=startMemory[2],fixed=true);
   Real pitch(start=startMemory[3],fixed=true),pitchRate(start=startMemory[4],fixed=true);
   Real differential(start=startMemory[5],fixed=true),tailTrim(start=startMemory[6],fixed=true);
@@ -242,7 +244,7 @@ protected
   Real waterCoupling,paddleTurn,portPaddle,starboardPaddle;
   Real targetAngle[6],targetSpeed[6],panelAngle[4],accel[14];
   Real limitTorque[6],driveTorque[6],servoLoad[6],actuatorWork,desiredRollMoment,desiredPitchMoment,loads[108];
-  Real footCommand[2],footPhase[2],grip[2],ankleRate[2],bladeEngagement[2],paddlePose,launchStroke,launchSwing,launchSpread[2],ankleTarget[2];
+  Real footCommand[2],footPhase[2],grip[2],ankleRate[2],bladeEngagement[2],launchStroke,launchSwing,launchSpread[2],ankleTarget[2];
 equation
   wingProducts=wingCrossMoments();
   bodyProperties=dryLinks(mass,pitchInertia);

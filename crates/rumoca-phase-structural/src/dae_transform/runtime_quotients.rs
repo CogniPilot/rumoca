@@ -77,6 +77,32 @@ impl<'target> RuntimeQuotientReplayPlan<'target> {
         self.conditionals.owns_guard(expression.index())
     }
 
+    /// After entering the first expression's arm, replay ordinary values in
+    /// that scope together. Return to the DAE owner before a scope change,
+    /// conditional close, previously issued value or quotient claim.
+    pub(super) fn scope_end<'source>(
+        &self,
+        source: dae::DaeView<'source>,
+        first: dae::ExprId<'source>,
+        end: usize,
+        rebuilt: &[Option<dae::ExprId<'target>>],
+    ) -> usize {
+        if self.owners.is_empty() && source.model_conditional_count() == 0 {
+            return end;
+        }
+        let arm = |id| source.model_arm_of(id).map(|arm| arm.index());
+        let scope = arm(first);
+        (first.index() as usize + 1..end)
+            .find(|&index| {
+                let id = source.expression_id(index).expect("checked source ordinal");
+                rebuilt[index].is_some()
+                    || self.expressions[index].is_some()
+                    || arm(id) != scope
+                    || source.model_conditional_of(id).is_some()
+            })
+            .unwrap_or(end)
+    }
+
     pub(super) fn prepare_model_expression(
         &mut self,
         source: dae::DaeView<'_>,

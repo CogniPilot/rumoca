@@ -456,6 +456,10 @@ const LINEAR_ALGEBRA: &[(&str, &str)] = &[
 const PRODUCTS: &[(&str, &str)] = &[
     ("Rumoca.LinearAlgebra.ColumnOperations.multiply", "multiply"),
     (
+        "Rumoca.LinearAlgebra.ColumnOperations.addOuterProduct",
+        "add_outer_product",
+    ),
+    (
         "Rumoca.LinearAlgebra.ColumnOperations.orderedDot",
         "ordered_dot",
     ),
@@ -901,6 +905,14 @@ fn update_integration(
         "crates/rumoca-solver/src/fmi_me/protocol.rs",
         &host,
         fmi::MODEL_EXCHANGE,
+        &[],
+        write,
+    );
+    update_array_module(
+        root,
+        "crates/rumoca-solver/src/fmi_me/integrator/conformance/kernels.rs",
+        &host,
+        fmi::CONFORMANCE,
         &[],
         write,
     );

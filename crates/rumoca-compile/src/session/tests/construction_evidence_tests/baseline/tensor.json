@@ -1,6 +1,6 @@
 {
   "dae": {
-    "schema_version": 68,
+    "schema_version": 69,
     "external_tables": [],
     "partial_root": null,
     "source_map": {
@@ -91,6 +91,7 @@
               ]
             },
             "binding": null,
+            "table_clock": null,
             "start": null,
             "start_confidence": [],
             "fixed": null,
@@ -151,6 +152,7 @@
               ]
             },
             "binding": null,
+            "table_clock": null,
             "start": 0,
             "start_confidence": [],
             "fixed": null,

@@ -69,6 +69,7 @@ pub(super) struct VariableEntryWire {
 pub(super) struct VariableAttributesInput {
     pub(super) component_ref: Option<rumoca_core::ComponentReference>,
     pub(super) binding: Option<u32>,
+    pub(super) table_clock: Option<rumoca_core::table_runtime::TableClock<u32>>,
     pub(super) start: Option<u32>,
     #[serde(default)]
     pub(super) start_confidence: Vec<Option<rumoca_core::StartConfidence>>,

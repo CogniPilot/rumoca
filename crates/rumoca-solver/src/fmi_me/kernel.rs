@@ -168,6 +168,45 @@ impl StateTimeCoincidence {
     }
 }
 
+/// Only the two work vectors can survive a trace read. The component brand,
+/// parameter stamp and observation time always come from the next observation.
+#[derive(Default)]
+pub(super) struct ObservationBuffers {
+    solver_y: Vec<f64>,
+    parameters: Vec<f64>,
+}
+
+impl From<MeObservation> for ObservationBuffers {
+    fn from(value: MeObservation) -> Self {
+        Self {
+            solver_y: value.solver_y,
+            parameters: value.parameters,
+        }
+    }
+}
+
+/// A pre-callback snapshot usable only if the completed step requested an
+/// event. The linked component can omit the copy when the callback cannot
+/// return that result. The session never sees the component's event sources.
+pub(super) struct StepEventSnapshot(Option<Box<MeFmuState>>);
+
+impl StepEventSnapshot {
+    pub(super) fn capture(component: &SolveMeKernel) -> Result<Self, MeError> {
+        let saved = if component.can_request_step_event() {
+            Some(Box::new(component.fmu_state()?))
+        } else {
+            None
+        };
+        Ok(Self(saved))
+    }
+
+    pub(super) fn at_event(&self) -> Result<&MeFmuState, MeError> {
+        self.0
+            .as_deref()
+            .ok_or_else(|| contract("step event without a pre-callback snapshot"))
+    }
+}
+
 /// The one projection of a checked `SolveModel` into an FMI 3 ME component.
 ///
 /// Every field below used to live in a backend. They are private here because
@@ -799,6 +838,15 @@ impl SolveMeKernel {
             .map_err(|error| error.at_stage(MeStage::ManifoldProjection))
     }
 
+    /// The two step-event sources are fixed at component construction.
+    /// Scheduled events have their own left observation even without either.
+    fn can_request_step_event(&self) -> bool {
+        super::protocol::array_step_event_possible(
+            self.event_indicator_count() != 0,
+            self.switches_reduced_charts(),
+        )
+    }
+
     pub(crate) fn completed_integrator_step(
         &mut self,
         _no_set_fmu_state_prior_to_current_point: bool,
@@ -806,14 +854,13 @@ impl SolveMeKernel {
         self.require_active_lifecycle("completed_integrator_step")?;
         self.post_event_eval_time = None;
         self.mark_seed();
-        let mut enter_event_mode = self.complete_indicator_domains()?;
+        let can_request = self.can_request_step_event();
+        let indicator_event = can_request && self.complete_indicator_domains()?;
         // A located indicator event takes precedence; a basis change is only
         // requested when the step is otherwise accepted, and is re-detected on
         // the next completed step if an event preempts it here.
-        let basis_change = !enter_event_mode && self.detect_basis_change_request()?;
-        if basis_change {
-            enter_event_mode = true;
-        }
+        let basis_change = can_request && !indicator_event && self.detect_basis_change_request()?;
+        let enter_event_mode = indicator_event || basis_change;
         if enter_event_mode {
             self.clear_runtime_caches();
         } else if self.last_projection_changed {
@@ -916,9 +963,16 @@ impl SolveMeKernel {
     }
 
     pub(crate) fn observe(&self) -> Result<MeObservation, MeError> {
+        self.observe_reusing(ObservationBuffers::default())
+    }
+
+    pub(super) fn observe_reusing(
+        &self,
+        buffers: ObservationBuffers,
+    ) -> Result<MeObservation, MeError> {
         let _span = tracing::debug_span!("me_observe_coordinate").entered();
         self.require_active_lifecycle("observe")?;
-        let (solver_y, parameters) = self.observation_coordinate()?;
+        let (solver_y, parameters) = self.observation_coordinate(buffers)?;
         Ok(MeObservation {
             time: self.time,
             solver_y,
@@ -1093,10 +1147,11 @@ impl SolveMeKernel {
         values: &mut Vec<f64>,
     ) -> Result<(), MeError> {
         self.require_output_getter(observation)?;
-        *values = self.runtime.visible_values(
+        self.runtime.scalar_execution()?.replace_visible_values(
             &observation.solver_y,
             &observation.parameters,
             sample_time,
+            values,
         )?;
         Ok(())
     }

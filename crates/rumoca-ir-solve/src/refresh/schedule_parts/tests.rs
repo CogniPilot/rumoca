@@ -1,4 +1,7 @@
-use super::ScheduleParts;
+use super::{ScheduleParts, distinct_schedules};
+use crate::refresh::{
+    ExactRefreshAssignmentProgramId, ExactRefreshAssignmentSchedule, RefreshSequenceId,
+};
 use crate::structural_pattern::execution_reads_tests::guarded_program;
 use crate::{AssignmentProgram, LinearOp, SharedValueSegment, SharedValueSegments};
 
@@ -33,9 +36,13 @@ fn named(schedule: &str) -> Vec<SharedValueSegment> {
         .collect()
 }
 
+fn cut_segments(schedules: Vec<Vec<SharedValueSegment>>) -> ScheduleParts {
+    ScheduleParts::cut(schedules.iter().map(Vec::as_slice))
+}
+
 /// The names of each part and the parts of each schedule.
 fn cut(schedules: &[&str]) -> (Vec<String>, Vec<Vec<usize>>) {
-    let parts = ScheduleParts::cut(schedules.iter().map(|schedule| named(schedule)).collect());
+    let parts = cut_segments(schedules.iter().map(|schedule| named(schedule)).collect());
     let names = parts
         .parts()
         .iter()
@@ -87,7 +94,7 @@ fn a_repeated_segment_is_issued_once_in_its_order() {
 /// that store into different slots.
 #[test]
 fn segments_are_one_only_with_the_same_bits_and_the_same_targets() {
-    let parts = ScheduleParts::cut(vec![
+    let parts = cut_segments(vec![
         vec![segment(0.0, 1)],
         vec![segment(-0.0, 1)],
         vec![segment(0.0, 2)],
@@ -107,11 +114,37 @@ fn segments_calling_through_different_tables_stay_apart() {
         bincode::serialize(&first).unwrap(),
         bincode::serialize(&second).unwrap()
     );
-    let parts = ScheduleParts::cut(vec![
+    let parts = cut_segments(vec![
         vec![segment_of(&first, 1)],
         vec![segment_of(&second, 1)],
         vec![segment_of(&first, 1)],
     ]);
     assert_eq!(parts.parts().len(), 2);
     assert_eq!(parts.schedules(), [[0], [1], [0]]);
+}
+
+#[test]
+fn prove_each_ordered_program_list_once_and_keep_every_execution() {
+    let schedule = |sequence, ids: &[u32]| ExactRefreshAssignmentSchedule {
+        sequence_id: RefreshSequenceId(sequence),
+        program_ids: ids
+            .iter()
+            .copied()
+            .map(ExactRefreshAssignmentProgramId)
+            .collect(),
+        chunk_ends: vec![ids.len()].into(),
+    };
+    let input = [
+        schedule(1, &[0, 1]),
+        schedule(2, &[1, 0]),
+        schedule(3, &[0, 1]),
+        schedule(4, &[0, 1, 1]),
+        schedule(5, &[1, 0]),
+    ];
+    let (unique, order) = distinct_schedules(&input);
+    assert_eq!(unique.len(), 3);
+    assert_eq!(order, [0, 1, 0, 2, 1]);
+    for (original, index) in input.iter().zip(order) {
+        assert_eq!(unique[index].program_ids(), original.program_ids());
+    }
 }

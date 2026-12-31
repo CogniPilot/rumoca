@@ -26,10 +26,10 @@ impl SourceValue {
         }
     }
 
-    pub(super) fn state_anchors(
+    pub(super) fn state_anchors<'sources>(
         &self,
-        sources: &mut super::linear_map::MaterializedSources<'_, '_>,
-    ) -> Option<Arc<[u32]>> {
+        sources: &'sources mut super::linear_map::MaterializedSources<'_, '_>,
+    ) -> Option<&'sources [u32]> {
         if self.calls.is_empty() {
             return sources.value_anchors(self.expression);
         }

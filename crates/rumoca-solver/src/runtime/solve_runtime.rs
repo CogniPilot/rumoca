@@ -50,6 +50,7 @@ pub(super) type ProjectAlgebraics<'a> =
 mod block_kernels;
 mod block_residual_split;
 mod fused_residual;
+mod scalar_residuals;
 mod state_jacobian_memo;
 pub use block_residual_split::{
     BlockResidualSplitCounts, block_residual_split_counts, reset_block_residual_split_counts,
@@ -322,6 +323,7 @@ struct ScalarExecutionInventory {
     coupled_event_jvps: coupled_event::CoupledEventJvps,
     implicit_projection_scalar_jacobian_v: DirectionalProgram,
     implicit_scalar_rhs: PrimalProgram,
+    scalar_residuals: scalar_residuals::ScalarResiduals,
     /// Tangent plan of each algebraic projection block's tearing, aligned
     /// with the block list; `None` for an untorn block or one without a plan.
     torn_tangents: Rc<[Option<rumoca_eval_solve::TornTangentEvaluator>]>,

@@ -126,7 +126,7 @@ impl AuxiliaryBlock {
         }
         let mut anchors = Vec::new();
         for operand in &operands {
-            anchors.extend_from_slice(&operand.state_anchors(sources)?);
+            anchors.extend_from_slice(operand.state_anchors(sources)?);
         }
         anchors.sort_unstable();
         anchors.dedup();

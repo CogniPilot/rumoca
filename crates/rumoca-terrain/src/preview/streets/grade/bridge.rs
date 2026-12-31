@@ -1,8 +1,8 @@
 //! Fit connected bridge runs, including mapped bridges over water with no
 //! underlying road. Source way boundaries may fall in the middle of a span.
 use super::{EXTENT, Grid, Kind, Network, Span, lattice};
+use crate::fit::fit_columns;
 use crate::rules::{road_approach, road_crown, road_cut, road_deck, street_profile};
-use nalgebra::{SMatrix, SVector};
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::OnceLock,
@@ -13,19 +13,13 @@ use std::{
 fn weights() -> [f64; 5] {
     static W: OnceLock<[f64; 5]> = OnceLock::new();
     *W.get_or_init(|| {
-        let mut gram = SMatrix::<f64, 5, 5>::zeros();
-        let mut rhs = SVector::<f64, 5>::zeros();
-        for i in 1..=600 {
+        let samples = (1..=600).map(|i| {
             let draw = f64::from(i * 17 % 61) / 60.;
             let [a, b, c, d, e, y] = road_crown::evaluate([f64::from(i), draw]);
-            let h = SVector::<f64, 5>::from([a, b, c, d, e]);
-            gram += h * h.transpose();
-            rhs += h * y;
-        }
-        gram.cholesky()
-            .expect("independent camber features")
-            .solve(&rhs)
-            .into()
+            ([a, b, c, d, e], [y])
+        });
+        let [weights] = fit_columns(samples).expect("independent camber features");
+        weights
     })
 }
 

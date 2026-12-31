@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use rumoca_ir_dae as dae;
 
+use super::super::super::constraints::MaterializedAnchors;
 use super::super::linear_map::MaterializedSources;
 use super::super::tensor_expression::{Product, SourceValue, TensorExpression};
 
@@ -53,6 +54,7 @@ impl Terms {
 
 #[derive(Clone, Copy)]
 enum Operation<'dae> {
+    Direct,
     Terminal(Option<u32>),
     Sign(dae::UnaryOperator, dae::ExprId<'dae>),
     Binary(dae::BinaryOperator, dae::ExprId<'dae>, dae::ExprId<'dae>),
@@ -85,13 +87,14 @@ impl<'dae> Operation<'dae> {
                         .then_some(variable.index()),
                 )
             }
+            operation if MaterializedAnchors::direct_value(&operation, |_| {}) => Self::Direct,
             _ => Self::Terminal(None),
         })
     }
 
     fn operands(self, mut mark: impl FnMut(dae::ExprId<'dae>)) {
         match self {
-            Self::Terminal(_) => (),
+            Self::Direct | Self::Terminal(_) => (),
             Self::Sign(_, value) => mark(value),
             Self::Binary(_, lhs, rhs) => {
                 mark(rhs);
@@ -103,6 +106,7 @@ impl<'dae> Operation<'dae> {
     fn support(self, earlier: &[Option<Terms>], materialized: bool) -> Option<Terms> {
         let read = |id: dae::ExprId<'_>| earlier[id.index() as usize].as_ref();
         match self {
+            Self::Direct => Some(Terms::Empty),
             Self::Terminal(_) if materialized => Some(Terms::Empty),
             Self::Terminal(variable) => variable.map(Terms::One),
             Self::Sign(_, operand) => read(operand).cloned(),
@@ -155,12 +159,12 @@ impl<'dae> AffinePlan<'dae> {
         for &Step { id, operation } in &self.steps {
             let index = id.index() as usize;
             let terminal = matches!(operation, Operation::Terminal(_));
-            let mut affected = terminal;
+            let mut affected = terminal || matches!(operation, Operation::Direct);
             operation.operands(|operand| affected |= changed[operand.index() as usize]);
             if !affected {
                 continue;
             }
-            let materialized = terminal && sources.can_materialize(id.index());
+            let materialized = terminal && sources.value_anchors(id.index()).is_some();
             let value = operation.support(&self.supports, materialized);
             changed[index] =
                 value.as_ref().map(Terms::keys) != self.supports[index].as_ref().map(Terms::keys);
@@ -214,7 +218,7 @@ impl Step<'_> {
         let read = |id: dae::ExprId<'_>| earlier[id.index() as usize].as_deref();
         let support = support?;
         match self.operation {
-            Operation::Terminal(_) => match support {
+            Operation::Direct | Operation::Terminal(_) => match support {
                 [] => Some(constant(self.id)),
                 &[variable] => Some(AffineExpression {
                     terms: BTreeMap::from([(variable, TensorExpression::One)]),

@@ -2,12 +2,9 @@
 
 use super::{
     DeferredCrossing, MeContinuousPoint, MeRootApplication, MeSessionError, MeSimulationSession,
-    accepted_step_roundoff, try_filled,
+    protocol, try_filled,
 };
-use crate::fixed_step;
 use crate::fmi_me::root::IndicatorDomain;
-
-const LIVE_OBSERVATION_HORIZON_S: f64 = 1.0e6;
 
 impl MeSimulationSession<'_, '_> {
     /// The natural lookahead of an open session is independent of poll cadence.
@@ -15,14 +12,10 @@ impl MeSimulationSession<'_, '_> {
     /// indicators, its lookahead needs only one interval of the checked scan.
     pub(super) fn deferred_observation_bound(&self) -> Result<f64, MeSessionError> {
         let start = self.host.time;
-        if self.host.state_count != 0 || self.host.retained_indicators.is_empty() {
-            return Ok(fixed_step::endpoint(start, LIVE_OBSERVATION_HORIZON_S));
-        }
-
         let resolution = self.host.options.root_scan_resolution();
-        let duration = resolution.min(LIVE_OBSERVATION_HORIZON_S);
-        let end = fixed_step::endpoint(start, duration);
-        if fixed_step::duration(start, end) <= accepted_step_roundoff(start, duration) {
+        let scan_only = self.host.state_count == 0 && !self.host.retained_indicators.is_empty();
+        let (end, resolvable) = protocol::array_live_bound(start, resolution, scan_only);
+        if !resolvable {
             return Err(MeSessionError::RootScanUnrepresentable {
                 start,
                 end,
@@ -48,10 +41,11 @@ impl DeferredCrossing {
     /// of the step end coincides with it, as in the master loop: the step is
     /// committed (with any event there) and the yield is snapped.
     fn holds(&self, time: f64) -> bool {
-        let start = self.step.previous().time();
-        let end = self.step.accepted().time();
-        let roundoff = accepted_step_roundoff(end, fixed_step::duration(start, end));
-        fixed_step::duration(time, start) < roundoff && fixed_step::duration(time, end) > roundoff
+        protocol::array_holds_yield(
+            self.step.previous().time(),
+            self.step.accepted().time(),
+            time,
+        )
     }
 }
 
@@ -80,14 +74,15 @@ impl MeSimulationSession<'_, '_> {
             return Ok(YieldDecision::Serve);
         };
         let (left, application) = (root.left(), root.application());
-        let start = crossing.step.previous().time();
-        let end = crossing.step.accepted().time();
-        let roundoff = accepted_step_roundoff(end, fixed_step::duration(start, end));
-        let after = fixed_step::duration(time, application.time());
-        let ambiguous =
-            (0.0..=roundoff).contains(&after) || (left.time() < time && time <= application.time());
+        let (ambiguous, after) = protocol::array_root_at_yield(
+            crossing.step.previous().time(),
+            crossing.step.accepted().time(),
+            time,
+            left.time(),
+            application.time(),
+        );
         if !ambiguous {
-            return Ok(if after > roundoff {
+            return Ok(if after {
                 YieldDecision::Serve
             } else {
                 YieldDecision::Commit

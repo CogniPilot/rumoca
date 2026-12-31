@@ -1,5 +1,6 @@
 {%- macro scalar_const(op) -%}
-{%- if op.value_class == "finite" -%}{{ op.value }}
+{%- if op.value_class == "finite" and op.value % 1.0 != 0.0 -%}f64::from_bits({{ op.bits }})
+{%- elif op.value_class == "finite" -%}{{ op.value }}
 {%- elif op.value_class == "positive_infinity" -%}f64::INFINITY
 {%- elif op.value_class == "negative_infinity" -%}f64::NEG_INFINITY
 {%- else -%}f64::NAN

@@ -118,7 +118,7 @@ fn operation_5(
     v3: f64,
 ) -> f64 {
     let mut v4: f64;
-    v4 = rumoca_real_max((v2 + (v3 * rumoca_real_max((v0).abs(), (v1).abs()))), f64::from_bits(4503599627370496));
+    v4 = rumoca_real_max((v2 + (v3 * rumoca_real_max(v0.abs(), v1.abs()))), f64::from_bits(4503599627370496));
     v4
 }
 
@@ -130,7 +130,7 @@ fn operation_6(
     v2: f64,
 ) -> f64 {
     let mut v3: f64;
-    v3 = (((v0 - v1)).abs() / v2);
+    v3 = ((v0 - v1).abs() / v2);
     v3
 }
 
@@ -147,8 +147,8 @@ fn operation_7(
     let mut v6: f64;
     let mut v7: f64;
     let mut v8: f64;
-    v7 = ((((v3 - v2)).abs() + ((v4 - v3)).abs()) + ((v5 - v4)).abs());
-    v8 = rumoca_real_max(f64::from_bits(0), (((v1 - v2)).abs() - v7));
+    v7 = (((v3 - v2).abs() + (v4 - v3).abs()) + (v5 - v4).abs());
+    v8 = rumoca_real_max(f64::from_bits(0), ((v1 - v2).abs() - v7));
     v6 = (v0 * operation_3(v8, f64::from_bits(0), f64::from_bits(0), f64::from_bits(0), f64::from_bits(0)));
     v6
 }
@@ -159,7 +159,7 @@ fn operation_8(
     v0: f64,
 ) -> bool {
     let mut v1: bool;
-    v1 = ((v0).abs() <= f64::from_bits(9218868437227405311));
+    v1 = (v0.abs() <= f64::from_bits(9218868437227405311));
     v1
 }
 

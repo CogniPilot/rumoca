@@ -1,5 +1,6 @@
 use super::super::*;
 use cranelift_codegen::ir::{Function, InstructionData, Opcode};
+use rumoca_core::table_runtime::TableQuantity;
 
 fn interleaved_chains(width: u32, depth: u32) -> Vec<LinearOp> {
     let mut row = vec![LinearOp::LoadP {
@@ -161,6 +162,7 @@ fn missing_input_proof_or_output_mismatch_preserves_the_original_emission() {
 fn late_fault_keeps_even_the_first_input_load_ordered_and_the_public_buffer_untouched() {
     let mut row = interleaved_chains(64, 32);
     row.push(LinearOp::TableLookup {
+        clock: None,
         quantity: TableQuantity::Value,
         dst: 0,
         table_id: 0,

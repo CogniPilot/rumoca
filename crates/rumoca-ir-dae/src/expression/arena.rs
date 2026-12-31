@@ -64,6 +64,23 @@ pub(crate) struct FrozenExpressionArenaStorage {
 }
 
 impl ExpressionArenaStorage {
+    pub(crate) fn reserve_replay(&mut self, source: &FrozenExpressionArenaStorage) {
+        let n = source.nodes.len();
+        self.nodes.reserve(n);
+        self.provenance.reserve(n);
+        self.value_types.reserve(n);
+        self.variability.reserve(n);
+        self.binder_domains.reserve(n);
+        self.function_scopes.reserve(n);
+        self.function_illegal_coordinates.reserve(n);
+        self.function_read_sets.reserve(n);
+        self.function_latest_calls.reserve(n);
+        self.model_arm_scopes.reserve(n);
+        self.model_conditional_owners.reserve(n);
+        self.operands.reserve(source.operands.len());
+        self.subscripts.reserve(source.subscripts.len());
+    }
+
     pub(super) fn push_operands(
         &mut self,
         operands: impl IntoIterator<Item = u32>,

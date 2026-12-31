@@ -3,6 +3,7 @@ import {mkdir, readFile, writeFile} from 'node:fs/promises';
 import {createRequire} from 'node:module';
 import {resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {runCodegen} from './build-weather-runtime.mjs';
 
 const [address, destination, executablePath, ...requestedAssets] = process.argv.slice(2);
 if (!address || !destination) {
@@ -18,6 +19,9 @@ const entityPoses = {
   sloop: 'PilothouseSloop', submarine: 'Piccard', 'agibot-pose': 'AgibotA3Ultra',
 };
 const catalog = requestedAssets[0] === '--catalog';
+if (catalog) runCodegen(['--authoring-only']);
+const {skinSwimmer}=catalog ? await import('./ocean-assets/swimmer-rig.mjs') : {};
+const {skinGull}=catalog ? await import('./ocean-assets/gull-rig.mjs') : {};
 const output = resolve(destination);
 await mkdir(output, {recursive: true});
 const manifest = new URL('../../modelica/packs/RumPakStd/Worlds/Ocean/Resources/Visualization/manifest.json',import.meta.url);
@@ -134,7 +138,10 @@ try {
         if (!license.ok()) throw Error('Missing AgiBot mesh license');
         await writeFile(resolve(dir, 'LICENSE.txt'), await license.body());
       }
-      await file.saveAs(resolve(dir, entity + '.glb'));
+      const model = resolve(dir, entity + '.glb');
+      await file.saveAs(model);
+      if (asset==='gull') skinGull(model);
+      else skinSwimmer(model,asset);
     } else await file.saveAs(resolve(output, asset + '.glb'));
     console.log(asset, statistics);
   }

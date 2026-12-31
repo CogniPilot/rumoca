@@ -34,6 +34,7 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
                 table_id,
                 column,
                 input,
+                clock,
                 derivative,
             } => {
                 use rumoca_core::table_runtime::TableQuantity;
@@ -48,6 +49,7 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
                     table_id,
                     column,
                     input,
+                    clock,
                 })?;
                 if let Some(derivative) = derivative {
                     self.emit(solve::LinearOp::Binary {
@@ -61,11 +63,16 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
             dae::NativeTableCall::Bounds { table_id, max } => {
                 self.emit(solve::LinearOp::TableBounds { dst, table_id, max })?;
             }
-            dae::NativeTableCall::NextEvent { table_id, time } => {
+            dae::NativeTableCall::NextEvent {
+                table_id,
+                time,
+                clock,
+            } => {
                 self.emit(solve::LinearOp::TableNextEvent {
                     dst,
                     table_id,
                     time,
+                    clock,
                 })?;
             }
         }

@@ -616,6 +616,11 @@ impl SolveRuntime {
             active_split: std::cell::Cell::new(None),
             split_row_scratch: std::cell::RefCell::new(Vec::new()),
             residual_row_batch: std::cell::RefCell::default(),
+            scalar_residuals: scalar_residuals::ScalarResiduals::prepare(
+                &model.problem.continuous,
+                &implicit_scalar_rhs,
+                &implicit_scalar_programs,
+            ),
             implicit_projection_scalar_jacobian_v,
             implicit_scalar_rhs,
             refresh_program_rows,

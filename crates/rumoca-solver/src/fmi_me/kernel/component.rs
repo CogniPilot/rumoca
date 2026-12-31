@@ -11,6 +11,7 @@ use rumoca_ir_solve::ScalarSlot;
 
 use super::event_boundary::event_boundary_horizon;
 use super::*;
+use crate::fmi_me::protocol;
 use crate::runtime::solve_runtime::EventObservation;
 use rumoca_ir_solve::fmi::{FmiIndicatorPlan, IndicatorZeroSide};
 
@@ -239,7 +240,7 @@ impl SolveMeKernel {
             self.indicator_plan.relation_memory_target(position)
             && let Some(memory) = params.get(index)
         {
-            return *memory > 0.5;
+            return protocol::array_prior_nonpositive(*memory);
         }
         !self
             .frozen_indicator_positive
@@ -1880,10 +1881,10 @@ impl SolveMeKernel {
                         RuntimeEventStop::static_event(EventPreMode::EventEntry),
                     )
                 });
-                let horizon_t = coincident_time_event
-                    .map_or(entry.event_time.min(entry.horizon), |(_, event)| {
-                        event_boundary_horizon(event, entry.horizon, self.stop_time)
-                    });
+                let horizon_t = coincident_time_event.map_or(
+                    protocol::array_event_horizon(entry.event_time, entry.horizon),
+                    |(_, event)| event_boundary_horizon(event, entry.horizon, self.stop_time),
+                );
                 let outcome = self.process_runtime_event_boundary(event_time, horizon_t, event)?;
                 let right_limit_t = outcome.right_limit_t;
                 if coincident_time_event.is_some() {
@@ -1972,7 +1973,7 @@ fn merge_coincident_event_stops(
 ) -> Option<(f64, RuntimeEventStop)> {
     match (scheduled, pending) {
         (Some((scheduled_time, scheduled_event)), Some((pending_time, pending_event))) => Some((
-            scheduled_time.max(pending_time),
+            protocol::array_merged_event_time(scheduled_time, pending_time),
             scheduled_event.merge(pending_event),
         )),
         (Some(event), None) | (None, Some(event)) => Some(event),

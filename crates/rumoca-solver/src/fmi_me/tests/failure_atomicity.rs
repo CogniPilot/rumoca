@@ -432,6 +432,25 @@ fn retained_branch_component(model: &solve::SolveModel) -> me::session::MeRetain
 }
 
 #[test]
+fn speculative_snapshot_requires_a_possible_step_event() {
+    for with_indicator in [false, true] {
+        let model = algebraic_branch_component(with_indicator);
+        let mut retained = retained_branch_component(&model);
+        let mut session = faulty_session(
+            &mut retained,
+            PluginFault::FailsEveryInitializeAfterTheFirst,
+        );
+        let mut cursor = me::session::MeOutputCursor::empty();
+        let before = me::kernel::snapshot_count();
+        session.advance_to(0.1, &mut cursor).unwrap();
+        assert_eq!(
+            me::kernel::snapshot_count() - before,
+            usize::from(with_indicator)
+        );
+    }
+}
+
+#[test]
 fn an_uneventful_endpoint_does_not_evaluate_speculative_output_algebraics() {
     let model = algebraic_branch_component(false);
     let mut retained = retained_branch_component(&model);

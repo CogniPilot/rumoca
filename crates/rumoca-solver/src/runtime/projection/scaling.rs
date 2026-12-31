@@ -10,6 +10,7 @@
 #[cfg(test)]
 mod origin_bounded_tests;
 
+use super::sparse_newton::ScalarPivot;
 use crate::numerics::scaling as kernels;
 use rumoca_eval_solve::linalg::DenseMatrix;
 use rumoca_eval_solve::tensor_policy::{LinearSolveKernel, select_linear_solve_kernel};
@@ -514,6 +515,10 @@ impl ScaledNewtonSystem<'_> {
     fn solve_square(self, rhs: &mut [f64], cache: Option<&mut SparseNewtonCache>) -> bool {
         if !self.jacobian.is_square() {
             return false;
+        }
+        if self.jacobian.nrows() == 1 {
+            let entry = scaled_entries(self.jacobian, self.row_scales, self.variable_scales);
+            return ScalarPivot::new(entry(0, 0)).is_some_and(|pivot| pivot.solve_mut(rhs));
         }
         if let Some(cache) = cache {
             return cache.solve_dense_scaled(

@@ -548,6 +548,7 @@ fn slope_tangent_uses_the_active_interval_and_rejects_a_third_derivative() {
             LinearOp::Const { dst: 0, value: 1.0 },
             LinearOp::LoadY { dst: 1, index: 0 },
             LinearOp::TableLookup {
+                clock: None,
                 quantity,
                 dst: 2,
                 table_id: 0,
@@ -593,6 +594,7 @@ fn table_lookup_tangent_is_the_slope_times_the_input_tangent() {
         LinearOp::Const { dst: 1, value: 1.0 },
         LinearOp::LoadY { dst: 2, index: 0 },
         LinearOp::TableLookup {
+            clock: None,
             quantity: rumoca_core::table_runtime::TableQuantity::Value,
             dst: 3,
             table_id: 0,
@@ -605,6 +607,7 @@ fn table_lookup_tangent_is_the_slope_times_the_input_tangent() {
             max: true,
         },
         LinearOp::TableNextEvent {
+            clock: None,
             dst: 5,
             table_id: 0,
             time: 2,
@@ -625,6 +628,7 @@ fn table_lookup_tangent_is_the_slope_times_the_input_tangent() {
                 max: true,
             },
             LinearOp::TableNextEvent {
+                clock: None,
                 dst: 3,
                 table_id: 0,
                 time: 1,

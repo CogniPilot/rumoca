@@ -2,6 +2,9 @@
 within Rumoca.Simulation;
 package FMI3 "Numerical composition for FMI 3 Model Exchange and Co-Simulation"
   package ModelExchange "Numerical interface of the lowered hybrid model"
+    import F = Rumoca.DifferentialEquations.FixedStep;
+    import R = Rumoca.DifferentialEquations.RootLocation;
+
     partial function GetContinuousStateDerivatives
       extends Rumoca.DifferentialEquations.RightHandSide;
     end GetContinuousStateDerivatives;
@@ -43,6 +46,154 @@ package FMI3 "Numerical composition for FMI 3 Model Exchange and Co-Simulation"
       valuesChanged := previousValuesChanged or valuesOfContinuousStatesChanged;
       nominalsChanged := previousNominalsChanged or nominalsOfContinuousStatesChanged;
     end eventIteration;
+
+    function nextStop "First unresolved time event or experiment stop"
+      input Real t;
+      input Boolean hasStop;
+      input Real stopTime;
+      input Boolean hasEvent;
+      input Real eventTime;
+      output Boolean defined;
+      output Real bound;
+    protected
+      Real margin = F.roundoff(t,0);
+      Boolean stopLater = hasStop and F.duration(t,stopTime) > margin;
+      Boolean eventLater = hasEvent and F.duration(t,eventTime) > margin;
+    algorithm
+      defined := stopLater or eventLater;
+      bound := if eventLater and (not stopLater or eventTime < stopTime) then eventTime else stopTime;
+    end nextStop;
+
+    function reachableBound "Latest endpoint admitted by all current step limits"
+      input Real t;
+      input Real hardStop "Use the yield point in the absence of a hard stop";
+      input Real yieldTime;
+      input Boolean hasLimit;
+      input Real maxDuration;
+      output Real latest;
+    algorithm
+      latest := eventHorizon(yieldTime,hardStop);
+      if hasLimit then
+        latest := eventHorizon(latest,F.endpoint(t,maxDuration));
+      end if;
+    end reachableBound;
+
+    function bindingCoordinate "Snap to the earliest public coordinate within the step margin"
+      input Real accepted;
+      input Real margin;
+      input Real t;
+      input Real hardStop "Use the yield point in the absence of a hard stop";
+      input Real yieldTime;
+      input Boolean hasLimit;
+      input Real maxDuration;
+      output Boolean matched;
+      output Real coordinate;
+    protected
+      Real limit;
+    algorithm
+      matched := R.coincides(hardStop,accepted,margin);
+      coordinate := hardStop;
+      if R.coincides(yieldTime,accepted,margin) and (not matched or yieldTime < coordinate) then
+        matched := true;
+        coordinate := yieldTime;
+      end if;
+      if hasLimit then
+        limit := F.endpoint(t,maxDuration);
+        if R.coincides(limit,accepted,margin) and (not matched or limit < coordinate) then
+          matched := true;
+          coordinate := limit;
+        end if;
+      end if;
+    end bindingCoordinate;
+
+    function liveBound "Poll-independent lookahead, capped at one scan for time-only indicators"
+      input Real t;
+      input Real resolution;
+      input Boolean scanOnly;
+      output Real bound;
+      output Boolean resolvable;
+    protected
+      constant Real horizon = 1e6;
+      Real h = if scanOnly then min(resolution,horizon) else horizon;
+    algorithm
+      bound := F.endpoint(t,h);
+      resolvable := not scanOnly or F.duration(t,bound) > F.roundoff(t,h);
+    end liveBound;
+
+    function holdsYield "A deferred observation lies strictly inside an accepted interval"
+      input Real first;
+      input Real last;
+      input Real observation;
+      output Boolean inside;
+    protected
+      Real margin = F.roundoff(last,F.duration(first,last));
+    algorithm
+      inside := F.duration(observation,first) < margin and F.duration(observation,last) > margin;
+    end holdsYield;
+
+    function rootAtYield "Resolve a deferred observation or request an indicator probe"
+      input Real first;
+      input Real last;
+      input Real observation;
+      input Real left;
+      input Real application;
+      output Boolean probe;
+      output Boolean after;
+    protected
+      Real margin = F.roundoff(last,F.duration(first,last));
+      Real gap = F.duration(observation,application);
+    algorithm
+      probe := (gap >= 0 and gap <= margin) or (left < observation and observation <= application);
+      after := gap > margin;
+    end rootAtYield;
+
+    function traceIntervals "Estimate uniform intervals before adding the initial observation"
+      input Real first;
+      input Real last;
+      input Real interval;
+      output Real intervals;
+    algorithm
+      intervals := ceil(abs(F.duration(first,last))/interval);
+    end traceIntervals;
+
+    function priorNonpositive "Decode the frozen relation memory of a signed indicator"
+      input Real memory;
+      output Boolean nonpositive;
+    algorithm
+      nonpositive := memory > 0.5;
+    end priorNonpositive;
+
+    function mergedEventTime "Both coincident event stops must have been reached"
+      input Real scheduled;
+      input Real pending;
+      output Real t;
+    algorithm
+      t := max(scheduled,pending);
+    end mergedEventTime;
+
+    function eventHorizon "Clip a proposed time at a known boundary"
+      input Real proposed;
+      input Real boundary;
+      output Real horizon;
+    algorithm
+      horizon := min(proposed,boundary);
+    end eventHorizon;
+
+    function farFromFold "Diagnose a change well before the active chart loses regularity"
+      input Real active;
+      input Real reference;
+      output Boolean far;
+    algorithm
+      far := active > Rumoca.DifferentialEquations.Projection.keepThreshold(reference,0.1);
+    end farFromFold;
+
+    function stepEventPossible "Can the completed-step callback request Event Mode?"
+      input Boolean monitorsIndicators;
+      input Boolean switchesCharts;
+      output Boolean possible;
+    algorithm
+      possible := monitorsIndicators or switchesCharts;
+    end stepEventPossible;
   end ModelExchange;
 
   package CoSimulation "Compose Model Exchange with a numerical solver"

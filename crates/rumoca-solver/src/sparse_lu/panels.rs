@@ -758,7 +758,7 @@ fn operation_15(
     v0: f64,
 ) -> bool {
     let mut v1: bool;
-    v1 = ((v0).abs() <= f64::from_bits(9218868437227405311));
+    v1 = (v0.abs() <= f64::from_bits(9218868437227405311));
     v1
 }
 
@@ -770,7 +770,7 @@ fn operation_16(
     v2: bool,
 ) -> bool {
     let mut v3: bool;
-    v3 = (((v0).abs() > (v1).abs()) || ((v2 && (v0 != f64::from_bits(0))) && ((v0).abs() == (v1).abs())));
+    v3 = ((v0.abs() > v1.abs()) || ((v2 && (v0 != f64::from_bits(0))) && (v0.abs() == v1.abs())));
     v3
 }
 
@@ -781,7 +781,7 @@ fn operation_17(
     v1: f64,
 ) -> f64 {
     let mut v2: f64;
-    v2 = (if ((v1).abs() < f64::from_bits(4503599627370496)) { (v0 / v1) } else { (v0 * (f64::from_bits(4607182418800017408) / v1)) });
+    v2 = (if (v1.abs() < f64::from_bits(4503599627370496)) { (v0 / v1) } else { (v0 * (f64::from_bits(4607182418800017408) / v1)) });
     v2
 }
 
@@ -1509,23 +1509,26 @@ pub(crate) fn array_substitute(
     if v6.len() != d0 { return None; }
     let mut v8: i64;
     let mut v9: i64;
+    let mut v10: f64;
     for offset in 0i64..i64::try_from(d0).ok()? {
-        let v10 = offset + 1i64;
-        v9 = v0[element(v10, d0)?];
-        for offset in ((1i64).max(v3[element(v10, d0)?])).checked_sub(1i64)?..((v2[element((v10).checked_add(1i64)?, d1)?]).checked_sub(1i64)?).min(i64::try_from(d2).ok()?) {
-            let v11 = offset + 1i64;
-            v8 = v4[element(v11, d2)?];
-            v6[element(v8, d0)?] = operation_18(v6[element(v8, d0)?], v6[element(v9, d0)?], v5[element(v11, d2)?]);
+        let v11 = offset + 1i64;
+        v9 = v0[element(v11, d0)?];
+        v10 = v6[element(v9, d0)?];
+        for offset in ((1i64).max(v3[element(v11, d0)?])).checked_sub(1i64)?..((v2[element((v11).checked_add(1i64)?, d1)?]).checked_sub(1i64)?).min(i64::try_from(d2).ok()?) {
+            let v12 = offset + 1i64;
+            v8 = v4[element(v12, d2)?];
+            v6[element(v8, d0)?] = operation_18(v6[element(v8, d0)?], v10, v5[element(v12, d2)?]);
         }
     }
     for offset in (0i64..i64::try_from(d0).ok()?).rev() {
-        let v12 = offset + 1i64;
-        v9 = v0[element(v12, d0)?];
-        v6[element(v9, d0)?] = operation_20(v6[element(v9, d0)?], v1[element(v12, d0)?]);
-        for offset in ((1i64).max(v2[element(v12, d1)?])).checked_sub(1i64)?..((v3[element(v12, d0)?]).checked_sub(1i64)?).min(i64::try_from(d2).ok()?) {
-            let v13 = offset + 1i64;
-            v8 = v4[element(v13, d2)?];
-            v6[element(v8, d0)?] = operation_18(v6[element(v8, d0)?], v6[element(v9, d0)?], v5[element(v13, d2)?]);
+        let v13 = offset + 1i64;
+        v9 = v0[element(v13, d0)?];
+        v10 = operation_20(v6[element(v9, d0)?], v1[element(v13, d0)?]);
+        v6[element(v9, d0)?] = v10;
+        for offset in ((1i64).max(v2[element(v13, d1)?])).checked_sub(1i64)?..((v3[element(v13, d0)?]).checked_sub(1i64)?).min(i64::try_from(d2).ok()?) {
+            let v14 = offset + 1i64;
+            v8 = v4[element(v14, d2)?];
+            v6[element(v8, d0)?] = operation_18(v6[element(v8, d0)?], v10, v5[element(v14, d2)?]);
         }
     }
     Some(())

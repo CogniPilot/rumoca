@@ -110,6 +110,10 @@ pub(super) fn define_variables<'dae>(
         let attributes = VariableAttributes {
             component_ref: attributes.component_ref.clone(),
             binding: attributes.binding.map(mapped_expression).transpose()?,
+            table_clock: attributes
+                .table_clock
+                .map(|clock| clock.try_map(mapped_expression))
+                .transpose()?,
             start: attributes.start.map(mapped_expression).transpose()?,
             start_confidence: attributes.start_confidence.clone(),
             fixed: attributes.fixed.clone(),

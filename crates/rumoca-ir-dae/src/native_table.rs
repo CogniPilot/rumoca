@@ -6,7 +6,11 @@
 //! their declared C symbol so the interpolation is projected and lowered onto
 //! the solver's native table operators instead of foreign C code.
 
-use crate::{DaeView, ExprId, ExpressionOperands, FunctionId, FunctionView};
+use crate::{
+    CoordinateView, DaeView, ExprId, ExpressionOperands, ExpressionOperation, FunctionId,
+    FunctionView,
+};
+use rumoca_core::table_runtime::TableClock;
 
 const COMBI_TABLE_1D_PREFIX: &str = "ModelicaStandardTables_CombiTable1D_";
 const COMBI_TIME_TABLE_PREFIX: &str = "ModelicaStandardTables_CombiTimeTable_";
@@ -127,6 +131,7 @@ pub enum NativeTableCall<T> {
         table_id: T,
         column: T,
         input: T,
+        clock: Option<TableClock<T>>,
         derivative: Option<T>,
     },
     Bounds {
@@ -136,6 +141,7 @@ pub enum NativeTableCall<T> {
     NextEvent {
         table_id: T,
         time: T,
+        clock: Option<TableClock<T>>,
     },
 }
 
@@ -151,11 +157,18 @@ impl<'dae> NativeTableCall<ExprId<'dae>> {
             return None;
         }
         let table_id = arguments.get(0)?;
+        let clock = match view.expression(table_id)?.operation() {
+            ExpressionOperation::Coordinate(CoordinateView::Parameter(handle)) => {
+                view.variable(handle.into())?.table_clock()
+            }
+            _ => None,
+        };
         Some(match operator {
             NativeTableOperator::Lookup | NativeTableOperator::Slope => Self::Interpolate {
                 table_id,
                 column: arguments.get(1)?,
                 input: arguments.get(2)?,
+                clock,
                 derivative: match operator {
                     NativeTableOperator::Slope => Some(arguments.get(arguments.len() - 1)?),
                     _ => None,
@@ -168,6 +181,7 @@ impl<'dae> NativeTableCall<ExprId<'dae>> {
             NativeTableOperator::NextEvent => Self::NextEvent {
                 table_id,
                 time: arguments.get(1)?,
+                clock,
             },
         })
     }
@@ -182,20 +196,27 @@ impl<'dae> NativeTableCall<ExprId<'dae>> {
                 table_id,
                 column,
                 input,
+                clock,
                 derivative,
             } => NativeTableCall::Interpolate {
                 table_id: read(table_id)?,
                 column: read(column)?,
                 input: read(input)?,
+                clock: clock.map(|axis| axis.try_map(&mut read)).transpose()?,
                 derivative: derivative.map(read).transpose()?,
             },
             Self::Bounds { table_id, max } => NativeTableCall::Bounds {
                 table_id: read(table_id)?,
                 max,
             },
-            Self::NextEvent { table_id, time } => NativeTableCall::NextEvent {
+            Self::NextEvent {
+                table_id,
+                time,
+                clock,
+            } => NativeTableCall::NextEvent {
                 table_id: read(table_id)?,
                 time: read(time)?,
+                clock: clock.map(|axis| axis.try_map(read)).transpose()?,
             },
         })
     }

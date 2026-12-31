@@ -1,6 +1,6 @@
 {
   "sessionModel": "Swim",
-  "sessionRk4Step": 0.02,
+  "sessionRk4Step": 0.00125,
   "preview": {"scene":"GreatWhite.glb","distance":7.5,"groundLift":0.8,"height":0},
   "name": "Great white shark",
   "tags": [

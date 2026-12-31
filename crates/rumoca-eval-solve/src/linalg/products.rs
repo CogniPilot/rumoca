@@ -49,6 +49,27 @@ pub(crate) fn array_multiply(
 
 #[allow(unused_parens, unused_mut, unused_variables)]
 #[inline]
+pub(crate) fn array_add_outer_product(
+    (d0, d1): (usize, usize),
+    v0: &mut [f64],
+    v1: &[f64],
+    v2: &[f64],
+) -> Option<()> {
+    if v0.len() != d0.checked_mul(d1)? { return None; }
+    if v1.len() != d0 { return None; }
+    if v2.len() != d1 { return None; }
+    for offset in 0i64..i64::try_from(d1).ok()? {
+        let v4 = offset + 1i64;
+        for offset in 0i64..i64::try_from(d0).ok()? {
+            let v5 = offset + 1i64;
+            v0[column(v4, d0, d1)?][element(v5, d0)?] = operation_0(v0[column(v4, d0, d1)?][element(v5, d0)?], v1[element(v5, d0)?], v2[element(v4, d1)?]);
+        }
+    }
+    Some(())
+}
+
+#[allow(unused_parens, unused_mut, unused_variables)]
+#[inline]
 pub(crate) fn array_ordered_dot(
     d0: usize,
     v0: &[f64],
@@ -86,7 +107,7 @@ pub(crate) fn array_ordered_row_dot(
 
 #[allow(unused_parens, unused_mut, unused_variables)]
 #[inline]
-fn operation_4(
+fn operation_5(
     v0: [f64; 8usize],
     v1: [f64; 8usize],
     v2: [f64; 8usize],
@@ -102,7 +123,7 @@ fn operation_4(
 
 #[allow(unused_parens, unused_mut, unused_variables)]
 #[inline]
-fn operation_5(
+fn operation_6(
     d0: usize,
     v0: [f64; 8usize],
     v1: &[f64],
@@ -114,7 +135,7 @@ fn operation_5(
     let mut v5: [f64; 8usize];
     if usize::try_from(8i64).ok()? != 8usize { return None; }
     v5 = [v3; 8usize];
-    v4 = operation_4(v0, <[f64; 8usize]>::try_from(v1.get(usize::try_from(v2).ok()?.checked_sub(1)?..usize::try_from((v2).checked_add(7i64)?).ok()?)?).ok()?, v5)?;
+    v4 = operation_5(v0, <[f64; 8usize]>::try_from(v1.get(usize::try_from(v2).ok()?.checked_sub(1)?..usize::try_from((v2).checked_add(7i64)?).ok()?)?).ok()?, v5)?;
     Some(v4)
 }
 
@@ -133,7 +154,7 @@ pub(crate) fn array_ordered_row_block(
     v3 = [(-f64::from_bits(0)); 8usize];
     for offset in 0i64..i64::try_from(d1).ok()? {
         let v4 = offset + 1i64;
-        v3 = operation_5(d0, v3, &v0[column(v4, d0, d1)?], v2, v1[element(v4, d1)?])?;
+        v3 = operation_6(d0, v3, &v0[column(v4, d0, d1)?], v2, v1[element(v4, d1)?])?;
     }
     Some(v3)
 }

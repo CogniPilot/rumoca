@@ -10,6 +10,7 @@ mod saved_observation;
 use std::{cell::Cell, rc::Rc};
 
 use crate::fmi_me::instance::MeKernelCell;
+use crate::fmi_me::kernel::ObservationBuffers;
 use crate::fmi_me::protocol;
 use indexmap::IndexMap;
 
@@ -92,7 +93,7 @@ fn complete_fmi_initialization(
     // initialization row is read here — before the session concludes anything
     // about termination.
     let initial_values = if records_outputs {
-        Some(read_outputs(kernel, None)?)
+        Some(read_outputs(kernel)?)
     } else {
         None
     };
@@ -160,31 +161,64 @@ pub(in crate::fmi_me) fn update_discrete_states_to_completion(
     Err(MeSessionError::EventIterationDiverged { time, limit })
 }
 
-fn read_outputs(
-    kernel: &SolveMeKernel,
-    selected_names: Option<&[String]>,
-) -> Result<Vec<f64>, MeError> {
-    let observation = kernel.observe()?;
-    let mut values = Vec::new();
-    if let Some(names) = selected_names {
-        let mut selected = Vec::new();
-        kernel.get_selected_outputs(&observation, observation.time(), names, &mut selected)?;
-        values
-            .try_reserve_exact(names.len())
-            .map_err(|_| MeError::Allocation {
-                context: "selected trace values",
-                entries: names.len(),
-            })?;
-        for (value, name) in selected.into_iter().zip(names) {
-            values.push(value.ok_or_else(|| MeError::Contract {
-                reason: format!("trace output '{name}' disappeared after preparation"),
-            })?);
-        }
-    } else {
-        kernel.get_outputs(&observation, observation.time(), &mut values)?;
+/// Session-local scratch for one getter batch. The recorder copies the
+/// finished row before another evaluation may borrow it.
+#[derive(Default)]
+pub(super) struct TraceSample {
+    coordinate: ObservationBuffers,
+    selected: Vec<Option<f64>>,
+    values: Vec<f64>,
+}
+
+impl TraceSample {
+    fn read_current(
+        &mut self,
+        kernel: &MeKernelCell,
+        names: Option<&[String]>,
+    ) -> Result<&[f64], MeError> {
+        let kernel = kernel.borrow()?;
+        self.read(&kernel, names)?;
+        Ok(&self.values)
     }
-    kernel.report_warnings(&observation)?;
-    Ok(values)
+
+    fn read(
+        &mut self,
+        kernel: &SolveMeKernel,
+        selected_names: Option<&[String]>,
+    ) -> Result<(), MeError> {
+        let observation = kernel.observe_reusing(std::mem::take(&mut self.coordinate))?;
+        if let Some(names) = selected_names {
+            kernel.get_selected_outputs(
+                &observation,
+                observation.time(),
+                names,
+                &mut self.selected,
+            )?;
+            self.values.clear();
+            self.values
+                .try_reserve_exact(names.len())
+                .map_err(|_| MeError::Allocation {
+                    context: "selected trace values",
+                    entries: names.len(),
+                })?;
+            for (&value, name) in self.selected.iter().zip(names) {
+                self.values.push(value.ok_or_else(|| MeError::Contract {
+                    reason: format!("trace output '{name}' disappeared after preparation"),
+                })?);
+            }
+        } else {
+            kernel.get_outputs(&observation, observation.time(), &mut self.values)?;
+        }
+        kernel.report_warnings(&observation)?;
+        self.coordinate = observation.into();
+        Ok(())
+    }
+}
+
+fn read_outputs(kernel: &SolveMeKernel) -> Result<Vec<f64>, MeError> {
+    let mut sample = TraceSample::default();
+    sample.read(kernel, None)?;
+    Ok(sample.values)
 }
 
 /// Everything the master algorithm owns except the numerical plugin.
@@ -198,6 +232,7 @@ pub(super) struct MeHostState {
     /// therefore can never scan an accepted interval.
     pub(super) policy: Option<MeRootSearchPolicy>,
     pub(super) trace: MeTraceRecorder,
+    pub(super) trace_sample: TraceSample,
     pub(super) options: MeSessionOptions,
     pub(super) budget: TimeoutBudget,
     pub(super) time: f64,
@@ -450,7 +485,7 @@ impl MeHostState {
         time: f64,
         states: &[f64],
     ) -> Result<Vec<f64>, MeSessionError> {
-        self.anchor().observe_at(time, states, None)
+        self.anchor().read_settled(time, states, observe_current)
     }
 
     /// Record the component's current outputs under `role`, deciding whether
@@ -463,9 +498,14 @@ impl MeHostState {
         if !self.options.records_trace() {
             return Ok(());
         }
-        let Self { trace, kernel, .. } = self;
+        let Self {
+            trace,
+            trace_sample,
+            kernel,
+            ..
+        } = self;
         trace.record_with::<MeSessionError, _>(role, time, |names| {
-            Ok(observe_current(kernel, names)?)
+            Ok(trace_sample.read_current(kernel, names)?)
         })?;
         Ok(())
     }
@@ -498,6 +538,7 @@ impl MeHostState {
         }
         let Self {
             trace,
+            trace_sample,
             kernel,
             usability,
             time: accepted_time,
@@ -511,7 +552,9 @@ impl MeHostState {
             states: accepted_states,
         };
         trace.record_with::<MeSessionError, _>(role, observation_time, |names| {
-            anchor.observe_at(evaluation_time, states, names)
+            anchor.read_settled(evaluation_time, states, |kernel| {
+                trace_sample.read_current(kernel, names)
+            })
         })?;
         Ok(())
     }
@@ -607,7 +650,7 @@ impl MeHostState {
     }
 
     pub(super) fn observe_current(&self) -> Result<Vec<f64>, MeError> {
-        observe_current(&self.kernel, None)
+        observe_current(&self.kernel)
     }
 
     pub(super) fn refresh_retained_indicators(&mut self) -> Result<(), MeSessionError> {
@@ -874,12 +917,9 @@ pub(super) fn indicators_at_coordinate(
     Ok(())
 }
 
-fn observe_current(
-    kernel: &Rc<MeKernelCell>,
-    selected_names: Option<&[String]>,
-) -> Result<Vec<f64>, MeError> {
+fn observe_current(kernel: &Rc<MeKernelCell>) -> Result<Vec<f64>, MeError> {
     let kernel = kernel.borrow()?;
-    read_outputs(&kernel, selected_names)
+    read_outputs(&kernel)
 }
 
 /// The exact accepted point an off-point excursion returns the component to.
@@ -916,18 +956,6 @@ impl AcceptedAnchor<'_> {
             record_usability_loss(self.usability, MeSessionLoss::AcceptedPoint);
         }
         closed
-    }
-
-    /// Batched output getters at a coordinate the session does not stand on.
-    pub(super) fn observe_at(
-        &self,
-        time: f64,
-        states: &[f64],
-        selected_names: Option<&[String]>,
-    ) -> Result<Vec<f64>, MeSessionError> {
-        self.read_settled(time, states, |kernel| {
-            observe_current(kernel, selected_names)
-        })
     }
 
     /// One read at a coordinate the session does not stand on, closed back

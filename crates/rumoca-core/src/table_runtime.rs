@@ -13,6 +13,60 @@ const U64_EXCLUSIVE_MAX_AS_F64: f64 = 18_446_744_073_709_551_616.0;
 const I64_MIN_AS_F64: f64 = -9_223_372_036_854_775_808.0;
 const I64_EXCLUSIVE_MAX_AS_F64: f64 = 9_223_372_036_854_775_808.0;
 
+/// The activation instant and time origin of a parameterized time table.
+/// Both operands travel together from the constructor to each table read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TableClock<T> {
+    pub start: T,
+    pub shift: T,
+}
+
+/// Scalar table operands, including both timing parameters when present.
+pub fn table_inputs<T>(
+    inputs: impl IntoIterator<Item = T>,
+    clock: Option<TableClock<T>>,
+) -> impl Iterator<Item = T> {
+    inputs
+        .into_iter()
+        .chain(clock.into_iter().flat_map(|c| [c.start, c.shift]))
+}
+
+impl<T> TableClock<T> {
+    pub fn map<U>(self, mut f: impl FnMut(T) -> U) -> TableClock<U> {
+        TableClock {
+            start: f(self.start),
+            shift: f(self.shift),
+        }
+    }
+
+    pub fn try_map<U, E>(self, mut f: impl FnMut(T) -> Result<U, E>) -> Result<TableClock<U>, E> {
+        Ok(TableClock {
+            start: f(self.start)?,
+            shift: f(self.shift)?,
+        })
+    }
+}
+
+fn table_clock(
+    table: &ExternalTableData,
+    parameters: Option<TableClock<f64>>,
+) -> Result<Option<TableClock<f64>>, TableRuntimeError> {
+    match (table.axis, parameters) {
+        (TableAxis::Abscissa, None) => Ok(None),
+        (TableAxis::Time { start, shift }, None)
+        | (TableAxis::TimeParameters, Some(TableClock { start, shift }))
+            if start.is_finite() && shift.is_finite() =>
+        {
+            Ok(Some(TableClock { start, shift }))
+        }
+        _ => Err(TableRuntimeError::InvalidDataShape {
+            table_id: table.id,
+            reason: "table clock must match the declared axis and have finite operands",
+        }),
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum TableRuntimeError {
     InvalidTableId {
@@ -148,9 +202,20 @@ impl TableQuantity {
         x: f64,
         tables: &[ExternalTableData],
     ) -> Result<f64, TableRuntimeError> {
+        self.evaluate_at(table_id, column, x, None, tables)
+    }
+
+    pub fn evaluate_at(
+        self,
+        table_id: f64,
+        column: f64,
+        x: f64,
+        clock: Option<TableClock<f64>>,
+        tables: &[ExternalTableData],
+    ) -> Result<f64, TableRuntimeError> {
         let table = lookup_external_table(table_id, tables)?;
         let column = table_col_index(table, column)?;
-        let result = eval_table_1d_lookup(table, column, x)?;
+        let result = eval_table_1d_lookup(table, column, x, table_clock(table, clock)?)?;
         Ok(match self {
             Self::Value => result.value,
             Self::Slope => result.slope,
@@ -191,8 +256,17 @@ pub fn eval_time_table_next_event_value_in(
     time_in: f64,
     tables: &[ExternalTableData],
 ) -> Result<f64, TableRuntimeError> {
+    eval_time_table_next_event_at(table_id, time_in, None, tables)
+}
+
+pub fn eval_time_table_next_event_at(
+    table_id: f64,
+    time_in: f64,
+    clock: Option<TableClock<f64>>,
+    tables: &[ExternalTableData],
+) -> Result<f64, TableRuntimeError> {
     let table = lookup_external_table(table_id, tables)?;
-    eval_time_table_next_event(table, time_in)
+    eval_time_table_next_event(table, time_in, table_clock(table, clock)?)
 }
 
 fn lookup_external_table(
@@ -341,7 +415,9 @@ fn table_position(
         // Only timed tables have a scheduled instant in each period.
         match table.axis {
             TableAxis::Abscissa => query = x,
-            TableAxis::Time { .. } => offset = (distance / period).floor() * period,
+            TableAxis::Time { .. } | TableAxis::TimeParameters => {
+                offset = (distance / period).floor() * period
+            }
         }
         outside = false;
     }
@@ -362,6 +438,7 @@ fn eval_table_1d_lookup(
     table: &ExternalTableData,
     requested_output_col: usize,
     x: f64,
+    clock: Option<TableClock<f64>>,
 ) -> Result<TableLookupResult, TableRuntimeError> {
     let data_col_count =
         table
@@ -385,10 +462,10 @@ fn eval_table_1d_lookup(
         data_col_count,
     )?;
     let bounds = table_x_bounds(table)?;
-    let shift = match table.axis {
-        TableAxis::Time { start, .. } if x < start => return Ok(TableLookupResult::constant(0.0)),
-        TableAxis::Time { shift, .. } => shift,
-        TableAxis::Abscissa => 0.0,
+    let shift = match clock {
+        Some(clock) if x < clock.start => return Ok(TableLookupResult::constant(0.0)),
+        Some(clock) => clock.shift,
+        None => 0.0,
     };
     let position = table_position(table, x, shift, bounds)?;
     let last = table.data.len() - 1;
@@ -430,12 +507,13 @@ fn eval_table_1d_lookup(
 fn eval_time_table_next_event(
     table: &ExternalTableData,
     time_in: f64,
+    clock: Option<TableClock<f64>>,
 ) -> Result<f64, TableRuntimeError> {
-    let shift = match table.axis {
-        TableAxis::Time { start, .. } if time_in < start => return Ok(start),
-        TableAxis::Time { .. } if table.data.len() == 1 => return Ok(NO_NEXT_TIME_EVENT),
-        TableAxis::Time { shift, .. } => shift,
-        TableAxis::Abscissa => 0.0,
+    let shift = match clock {
+        Some(clock) if time_in < clock.start => return Ok(clock.start),
+        Some(_) if table.data.len() == 1 => return Ok(NO_NEXT_TIME_EVENT),
+        Some(clock) => clock.shift,
+        None => 0.0,
     };
     let knots: Vec<f64> = table
         .data
@@ -534,7 +612,11 @@ fn finite_floor_to_i64(value: f64, table_id: u64, time: f64) -> Result<i64, Tabl
 
 #[cfg(test)]
 mod tests {
-    use super::{ExternalTableData, eval_table_lookup_slope_value_in, eval_table_lookup_value_in};
+    use super::{
+        ExternalTableData, TableAxis, TableClock, TableQuantity, TableRuntimeError,
+        eval_table_lookup_slope_value_in, eval_table_lookup_value_in,
+        eval_time_table_next_event_at,
+    };
 
     /// A single-column 1D table with the given knots and the given smoothness
     /// and extrapolation runtime codes.
@@ -565,6 +647,34 @@ mod tests {
     const LAST_TWO_POINTS: i64 = 2;
     const HOLD_LAST_POINT: i64 = 1;
     const CONSTANT_SEGMENTS: i64 = 3;
+
+    #[test]
+    fn values_and_events_reject_missing_extra_or_nonfinite_clock_parameters() {
+        let mut tables = table_1d(&[(0., 1.), (1., 2.)], 1, HOLD_LAST_POINT);
+        let clock = |start, shift| Some(TableClock { start, shift });
+        let fixed = TableAxis::Time {
+            start: 0.,
+            shift: 0.,
+        };
+        for (axis, supplied) in [
+            (TableAxis::Abscissa, clock(0., 0.)),
+            (fixed, clock(0., 0.)),
+            (TableAxis::TimeParameters, None),
+            (TableAxis::TimeParameters, clock(f64::NAN, 0.)),
+            (TableAxis::TimeParameters, clock(0., f64::INFINITY)),
+        ] {
+            tables[0].axis = axis;
+            for result in [
+                TableQuantity::Value.evaluate_at(1., 1., 0.5, supplied, &tables),
+                eval_time_table_next_event_at(1., 0.5, supplied, &tables),
+            ] {
+                assert!(matches!(
+                    result,
+                    Err(TableRuntimeError::InvalidDataShape { table_id: 1, .. })
+                ));
+            }
+        }
+    }
 
     #[test]
     fn a_table_with_one_abscissa_steps_there() {

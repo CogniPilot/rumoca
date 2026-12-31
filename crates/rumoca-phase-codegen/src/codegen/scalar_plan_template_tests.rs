@@ -106,6 +106,24 @@ fn multi_output_program_emits_every_store_and_computes_shared_register_once() {
 }
 
 #[test]
+fn rust_fractional_constants_retain_the_solve_payload() {
+    for value in [std::f64::consts::PI, -0.5, f64::from_bits(1)] {
+        let problem = derivative_problem(vec![
+            solve::LinearOp::Const { dst: 0, value },
+            solve::LinearOp::StoreOutput { src: 0 },
+        ]);
+        let rust = render_solve_template_with_empty_dae(
+            &problem,
+            &solve::SolveArtifacts::default(),
+            builtin_template("rust-ode", "model_ode.rs.jinja"),
+            "Fractional",
+        )
+        .unwrap();
+        assert!(rust.contains(&format!("f64::from_bits({})", value.to_bits())));
+    }
+}
+
+#[test]
 fn compact_output_range_expands_only_in_final_textual_rendering() {
     let problem = derivative_problem(vec![
         solve::LinearOp::Const { dst: 0, value: 1.0 },
@@ -173,6 +191,7 @@ fn textual_targets_fail_closed_on_an_unsupported_semantic_op() {
     let problem = derivative_problem(vec![
         solve::LinearOp::Const { dst: 0, value: 0.0 },
         solve::LinearOp::TableNextEvent {
+            clock: None,
             dst: 1,
             table_id: 0,
             time: 0,
@@ -460,6 +479,7 @@ fn an_unlowerable_mlir_row_is_refused_at_its_equation() {
     let row = vec![
         solve::LinearOp::Const { dst: 0, value: 0.0 },
         solve::LinearOp::TableNextEvent {
+            clock: None,
             dst: 1,
             table_id: 0,
             time: 0,
@@ -644,4 +664,35 @@ fn main() {
             .unwrap()
             .success()
     );
+}
+
+#[test]
+fn table_clock_registers_are_available_to_scalar_templates() {
+    use rumoca_core::table_runtime::{TableClock, TableQuantity};
+
+    let clock = Some(TableClock { start: 3, shift: 4 });
+    for op in [
+        solve::LinearOp::TableLookup {
+            dst: 5,
+            table_id: 0,
+            column: 1,
+            input: 2,
+            quantity: TableQuantity::Slope,
+            clock,
+        },
+        solve::LinearOp::TableNextEvent {
+            dst: 5,
+            table_id: 0,
+            time: 2,
+            clock,
+        },
+    ] {
+        for (field, register) in [("start", 3_usize), ("shift", 4)] {
+            assert!(scalar_program_plan::op_keys(&op).contains(&field));
+            assert_eq!(
+                scalar_program_plan::op_field(&op, None, field),
+                Some(minijinja::Value::from(register))
+            );
+        }
+    }
 }

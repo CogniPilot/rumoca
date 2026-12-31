@@ -53,4 +53,5 @@
 /// initial and terminal parameter lanes of a sampled algorithm.
 /// 112 records a settled matrix output and its checked value program.
 /// 113 binds ordered initialization matrix writes to their Boolean receivers.
-pub const SOLVE_SCHEMA_VERSION: u16 = 113;
+/// 114 carries explicit timing operands on table lookup and event queries.
+pub const SOLVE_SCHEMA_VERSION: u16 = 114;

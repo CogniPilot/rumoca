@@ -151,7 +151,7 @@ fn operation_6(
     v0: f64,
 ) -> bool {
     let mut v1: bool;
-    v1 = ((v0).abs() <= f64::from_bits(9218868437227405311));
+    v1 = (v0.abs() <= f64::from_bits(9218868437227405311));
     v1
 }
 
@@ -263,9 +263,9 @@ pub(crate) fn array_pivot(
     for offset in 0i64..i64::try_from(d0).ok()? {
         let v6 = offset + 1i64;
         v3 = (v3 && operation_6(v0[element(v6, d0)?]));
-        v5 = rumoca_real_max(v5, (v0[element(v6, d0)?]).abs());
+        v5 = rumoca_real_max(v5, v0[element(v6, d0)?].abs());
     }
-    v4 = ((v3 && (v2 != f64::from_bits(0))) && (!operation_10((v2).abs(), v5)));
+    v4 = ((v3 && (v2 != f64::from_bits(0))) && (!operation_10(v2.abs(), v5)));
     Some((v2, v3, v4))
 }
 

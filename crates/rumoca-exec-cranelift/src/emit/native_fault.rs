@@ -62,8 +62,10 @@ pub(super) fn take(status: u8) -> Option<CompileError> {
             span,
         });
     }
-    let fault = FAULT.with(|fault| fault.borrow_mut().take())?;
-    (status == fault.status).then_some(CompileError::SourceOperation {
+    // A refused nested call can report a different status while the
+    // active invocation still owns its source diagnostic.
+    let fault = FAULT.with(|cell| cell.borrow_mut().take_if(|fault| fault.status == status))?;
+    Some(CompileError::SourceOperation {
         kind: fault.kind,
         message: fault.message,
         span: fault.span,

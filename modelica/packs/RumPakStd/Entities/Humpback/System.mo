@@ -10,7 +10,17 @@ model System "Humpback with separate torso and fluke contact reactions"
   input Real breach(min=0,max=1)=0;
   output Real blowhole=plant.blowholeHeight;
   output Real thrust=plant.tailThrust;
+  output Real front=motion.front,rear=motion.rear,fluke=motion.fluke;
+  output Real port=motion.port,starboard=motion.starboard;
+  extends Rumoca.Marine.Environment.SwimmerDisplacement(
+    wakeStations=edges,wakeRadius=widths,wakeHeading=x[10],wakePitch=x[6],
+    wakeForward=plant.u,wakeLateral=plant.v,wakeVolume={.5*plant.stations[:,3],.5*plant.stations[:,3]});
 protected
+  Motion.Articulation motion(torso=x[6],tail=x[8],feather=x[16],leftFin=x[17],rightFin=x[18]);
+  final parameter Real edges[7]=cat(1,{1.5*plant.station[1]-.5*plant.station[2]},
+    .5*(plant.station[1:5]+plant.station[2:6]),{1.5*plant.station[6]-.5*plant.station[5]});
+  final parameter Real widths[7]=cat(1,{plant.radius[1]},
+    .5*(plant.radius[1:5]+plant.radius[2:6]),{plant.radius[6]});
   discrete Real breachAt(start=-60,fixed=true);
   Plant plant(initialPosition=spawn.positionENU,initialYaw=spawn.yawENU,
     surface=surface[1],current=water[1,1:2],bottomAhead=terrain[1],clock=time,

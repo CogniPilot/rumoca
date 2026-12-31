@@ -2637,7 +2637,7 @@ jobs:
             const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
             const reportPath = 'target/msl/failure-report/msl_pr_comment.md';
             const report = fs.existsSync(reportPath) ? fs.readFileSync(reportPath, 'utf8') : '';
-            const body = report.startsWith(marker) && report.length < 60000 ? report : [
+            const fallback = [
               marker,
               '## MSL quality summary',
               '',
@@ -2652,7 +2652,8 @@ jobs:
               'The statistics from an earlier commit are not current for this PR head.',
             ].join('\n');
             const upsertMslPrComment = require('./.github/scripts/upsert-msl-pr-comment.cjs');
-            await upsertMslPrComment({ github, context, body });
+            const body = report.startsWith(marker) ? report : fallback;
+            await upsertMslPrComment({ github, context, body, fallback });
 
   modelicatest-gate:
     if: github.event.action != 'closed'

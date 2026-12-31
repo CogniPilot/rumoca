@@ -6,6 +6,33 @@ use std::fmt::Write;
 
 pub(super) fn render(outputs: &Outputs) -> Result<()> {
     let mut session = Session::default();
+    project(
+        &mut session,
+        outputs,
+        "RumPakStd.SwimmerRigs",
+        &["Humpback", "GreatWhite", "MantaRay"],
+        &["Joint", "SpineSkin", "DiscSkin"],
+        "swimmers",
+    )?;
+    project(
+        &mut session,
+        outputs,
+        "RumPakStd.Entities.HerringGull.Visual",
+        &["Rig", "Plumage"],
+        &[
+            "Skin",
+            "Contour",
+            "Wing",
+            "Vane",
+            "Bill",
+            "Eye",
+            "Leg",
+            "Digit",
+            "Web",
+            "SurfaceNormal",
+        ],
+        "gull",
+    )?;
     for world in ["City", "CoastalDrive"] {
         models::load(
             &mut session,

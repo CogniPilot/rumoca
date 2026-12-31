@@ -19,6 +19,7 @@ mod derivatives;
 
 pub(super) use derivatives::link_lookup_derivatives;
 
+use rumoca_core::table_runtime::TableClock;
 use rumoca_core::{DefId, Expression, ExternalTableData, Reference, Span, TableAxis, VarName};
 use rumoca_eval_flat::constant::{EvalContext, Value, eval_expr};
 use rumoca_ir_dae::NativeTableOperator;
@@ -129,46 +130,36 @@ fn native_table_handles(flat: &flat::Model) -> Vec<NativeTableHandle<'_>> {
     handles
 }
 
-/// The stable one-based table id of each native table handle variable,
-/// computed once per DAE construction.
-///
-/// Ids are assigned by declaration order so the DAE binding rewrite and the
-/// [`build_external_tables`] descriptor list agree without shared mutable
-/// state. The runtime requires a finite positive integer id. The map is a
-/// lookup only; nothing iterates it.
-pub(crate) fn native_table_ids(flat: &flat::Model) -> std::collections::HashMap<VarName, u64> {
-    let mut ids = std::collections::HashMap::new();
-    for (index, handle) in native_table_handles(flat).into_iter().enumerate() {
-        ids.insert(handle.name.clone(), index as u64 + 1);
-    }
-    ids
+/// A native handle and its explicit constructor operands, in declaration order.
+pub(super) struct TableBinding<'a> {
+    pub(super) id: u64,
+    pub(super) clock: Option<TableClock<&'a Expression>>,
 }
 
-/// Fold every native table handle constructor into a loaded table descriptor.
-///
-/// Each handle's constructor call (MLS §12.9.7) is evaluated from its
-/// parameter-constant arguments: the table matrix, selected columns, and the
-/// smoothness and extrapolation enumerations. A table read from a file
-/// (`tableOnFile`, signalled by a non-`"NoName"` file argument) and a
-/// non-constant argument are both rejected with a precise diagnostic, since the
-/// solver interpolates only in-memory parameter tables.
-pub(crate) fn build_external_tables(
-    flat: &flat::Model,
-    constants: &EvalContext,
-) -> Result<Vec<ExternalTableData>, ToDaeError> {
+pub(super) type TableBindings<'a> = std::collections::HashMap<VarName, TableBinding<'a>>;
+
+/// The matrix, selected columns, smoothness and extrapolation must be known
+/// at translation. Timing parameters can be solved during initialization.
+pub(super) fn build_external_tables<'a>(
+    flat: &'a flat::Model,
+    constants: &'a EvalContext,
+) -> Result<(Vec<ExternalTableData>, TableBindings<'a>), ToDaeError> {
     let mut tables = Vec::new();
+    let mut bindings = TableBindings::new();
     for (index, handle) in native_table_handles(flat).into_iter().enumerate() {
-        tables.push(build_one_table(flat, constants, &handle, index as u64 + 1)?);
+        let (data, binding) = build_one_table(flat, constants, &handle, index as u64 + 1)?;
+        tables.push(data);
+        bindings.insert(handle.name.clone(), binding);
     }
-    Ok(tables)
+    Ok((tables, bindings))
 }
 
-fn build_one_table(
-    flat: &flat::Model,
-    constants: &EvalContext,
-    handle: &NativeTableHandle<'_>,
+fn build_one_table<'a>(
+    flat: &'a flat::Model,
+    constants: &'a EvalContext,
+    handle: &NativeTableHandle<'a>,
     id: u64,
-) -> Result<ExternalTableData, ToDaeError> {
+) -> Result<(ExternalTableData, TableBinding<'a>), ToDaeError> {
     let span = handle.variable.source_span;
     let binding = handle.variable.binding.as_ref().ok_or_else(|| {
         unsupported(
@@ -199,14 +190,16 @@ fn build_one_table(
         span,
     };
     call.reject_file_table()?;
-    Ok(ExternalTableData {
+    let (axis, clock) = call.axis()?;
+    let table = ExternalTableData {
         id,
         data: call.matrix()?.into(),
         columns: call.columns()?,
         smoothness: call.enum_code("smoothness", SMOOTHNESS)?,
         extrapolation: call.enum_code("extrapolation", EXTRAPOLATION)?,
-        axis: call.axis()?,
-    })
+        axis,
+    };
+    Ok((table, TableBinding { id, clock }))
 }
 
 /// The least or greatest abscissa of a native table.
@@ -297,7 +290,7 @@ pub(crate) fn native_table_bounds_literal(
     // `build_external_tables` before expression lowering begins, so this build
     // cannot fail here; treat any failure as "not foldable" and let the raw
     // call surface its own diagnostic rather than masking it.
-    let table = build_one_table(flat, constants, &handle, index as u64 + 1).ok()?;
+    let (table, _) = build_one_table(flat, constants, &handle, index as u64 + 1).ok()?;
     bound.reduce(&table)
 }
 
@@ -310,10 +303,10 @@ struct ConstructorCall<'flat> {
     span: Span,
 }
 
-impl ConstructorCall<'_> {
+impl<'a> ConstructorCall<'a> {
     /// One constructor argument, matched to its declared parameter name and
     /// falling back to that parameter's default when the call omitted it.
-    fn argument(&self, parameter: &str) -> Option<&Expression> {
+    fn argument(&self, parameter: &str) -> Option<&'a Expression> {
         let ordinal = self
             .constructor
             .inputs
@@ -337,7 +330,7 @@ impl ConstructorCall<'_> {
 
     /// MLS §12.9.8. The external constructor fixes the interpretation of the
     /// first column. The old init ABI uses the activation time for both roles.
-    fn axis(&self) -> Result<TableAxis, ToDaeError> {
+    fn axis(&self) -> Result<(TableAxis, Option<TableClock<&'a Expression>>), ToDaeError> {
         let external = self.constructor.external.as_ref().ok_or_else(|| {
             self.reject("the native table constructor has no external declaration")
         })?;
@@ -346,23 +339,30 @@ impl ConstructorCall<'_> {
             .as_deref()
             .and_then(|symbol| symbol.strip_prefix(COMBI_TIME_TABLE_PREFIX))
         else {
-            return Ok(TableAxis::Abscissa);
+            return Ok((TableAxis::Abscissa, None));
         };
-        let start = self.time_input(external.args.get(5), "startTime")?;
-        let shift = match version {
-            "init" => start,
+        let (start, start_value) = self.time_input(external.args.get(5), "startTime")?;
+        let (shift, shift_value) = match version {
+            "init" => (start, start_value),
             "init2" | "init3" => self.time_input(external.args.get(10), "shiftTime")?,
             _ => return Err(self.reject("unknown native time table constructor ABI")),
         };
-        Ok(TableAxis::Time { start, shift })
+        match (start_value, shift_value) {
+            (Some(start), Some(shift)) => Ok((TableAxis::Time { start, shift }, None)),
+            _ => Ok((TableAxis::TimeParameters, Some(TableClock { start, shift }))),
+        }
     }
 
     /// Read the ABI operand from its formal declaration or a constant literal.
     /// The Modelica wrapper may name or order its inputs differently.
-    fn time_input(&self, argument: Option<&Expression>, role: &str) -> Result<f64, ToDaeError> {
+    fn time_input(
+        &self,
+        argument: Option<&'a Expression>,
+        role: &str,
+    ) -> Result<(&'a Expression, Option<f64>), ToDaeError> {
         let invalid = || {
             self.reject(&format!(
-                "native time table `{role}` requires a finite parameter-constant input or literal"
+                "native time table `{role}` requires a scalar parameter input or literal"
             ))
         };
         let argument = argument.ok_or_else(invalid)?;
@@ -380,11 +380,18 @@ impl ConstructorCall<'_> {
                 .ok_or_else(invalid)?;
             self.argument(&formal.name).ok_or_else(invalid)?
         };
-        eval_expr(expression, self.constants)
-            .ok()
-            .and_then(|value| value.to_real())
-            .filter(|time| time.is_finite())
-            .ok_or_else(invalid)
+        // A parameter fixed by an initial equation is unavailable during folding.
+        // The DAE builder checks the type and variability of both deferred operands.
+        let value = match eval_expr(expression, self.constants) {
+            Ok(value) => Some(
+                value
+                    .to_real()
+                    .filter(|v| v.is_finite())
+                    .ok_or_else(invalid)?,
+            ),
+            Err(_) => None,
+        };
+        Ok((expression, value))
     }
 
     fn reject_file_table(&self) -> Result<(), ToDaeError> {

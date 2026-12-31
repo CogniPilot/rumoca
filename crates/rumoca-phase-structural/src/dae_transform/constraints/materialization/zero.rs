@@ -1,8 +1,6 @@
 //! Prove exact zeros through definitions, projections and resolved function calls.
 
-use super::{
-    FactSlots, FunctionCallContext, MaterializedAnchors, WitnessKey, dae, projected_element,
-};
+use super::{FactSlots, FunctionCallContext, MaterializedAnchors, WitnessKey, dae};
 
 impl MaterializedAnchors<'_> {
     /// A zero proof reads only the factors it inspects. It can succeed even
@@ -15,6 +13,23 @@ impl MaterializedAnchors<'_> {
         context: &FunctionCallContext<'dae>,
     ) -> bool {
         let zero = self.prove_zero(view, expression, context);
+        self.finish_zero(zero)
+    }
+
+    /// The materialization walk already entered this expression's scope and
+    /// followed any projection. Use that same operation for its zero proof.
+    pub(super) fn selected_is_zero<'dae>(
+        &mut self,
+        view: dae::DaeView<'dae>,
+        expression: dae::ExprId<'dae>,
+        operation: dae::ExpressionOperation<'dae>,
+        context: &FunctionCallContext<'dae>,
+    ) -> bool {
+        let zero = self.prove_selected(view, expression, operation, context);
+        self.finish_zero(zero)
+    }
+
+    fn finish_zero(&mut self, zero: bool) -> bool {
         // A failed search exhausted all reachable factors. A successful
         // search may have found a zero *after* cutting a cycle. In that case
         // the cut's readers must be allowed to use the new proof next time.
@@ -34,21 +49,28 @@ impl MaterializedAnchors<'_> {
         expression: dae::ExprId<'dae>,
         context: &FunctionCallContext<'dae>,
     ) -> bool {
-        let scoped_context = context.scoped_to_expression(view, expression);
-        let context = &scoped_context;
-        if let Some(branch) = context.selected_branch(view, expression) {
-            return self.prove_zero(view, branch, context);
-        }
-        if let Some(element) = projected_element(view, &self.facts, expression) {
-            return self.prove_zero(view, element, context);
-        }
-        if let Some((result, nested)) = context.call_result(view, expression) {
-            return self.prove_zero(view, result, &nested);
-        }
         let Some(node) = view.expression(expression) else {
             return false;
         };
-        match node.operation() {
+        let operation = node.operation();
+        let context = &context.scoped_to_expression(view, expression);
+        if let Some(selected) = self.selected_operand(view, expression, operation, context) {
+            return self.prove_zero(view, selected, context);
+        }
+        self.prove_selected(view, expression, operation, context)
+    }
+
+    fn prove_selected<'dae>(
+        &mut self,
+        view: dae::DaeView<'dae>,
+        expression: dae::ExprId<'dae>,
+        operation: dae::ExpressionOperation<'dae>,
+        context: &FunctionCallContext<'dae>,
+    ) -> bool {
+        match operation {
+            dae::ExpressionOperation::Call { .. } => context
+                .call_result(view, expression)
+                .is_some_and(|(result, nested)| self.prove_zero(view, result, &nested)),
             dae::ExpressionOperation::Literal(
                 dae::DaeLiteral::Real(0.0) | dae::DaeLiteral::Integer(0),
             )

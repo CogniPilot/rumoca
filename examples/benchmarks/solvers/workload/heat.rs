@@ -7,7 +7,7 @@ pub(super) fn row(y: [f64; 4]) -> [f64; 1] {
     let __r1: f64 = y[1];
     let __r2: f64 = y[2];
     let __r3: f64 = y[3];
-    let __r4: f64 = 0.1;
+    let __r4: f64 = f64::from_bits(4591870180066957722);
     let __r5: f64 = 1.0;
     let __r6: f64 = __r0 + __r5;
     let __r8: f64 = __r6 * __r6;
@@ -38,14 +38,13 @@ pub(super) fn solution(y: [f64; 3]) -> [f64; 1] {
     let __r0: f64 = y[0];
     let __r1: f64 = y[1];
     let __r2: f64 = y[2];
-    let __r3: f64 = -1.0;
-    let __r4: f64 = __r3.acos();
+    let __r4: f64 = f64::from_bits(4614256656552045848);
     let __r5: f64 = 1.0;
     let __r6: f64 = __r0 + __r5;
     let __r7: f64 = __r4 / __r6;
     let __r8: f64 = __r1 * __r7;
     let __r9: f64 = __r8.sin();
-    let __r10: f64 = 0.4;
+    let __r10: f64 = f64::from_bits(4600877379321698714);
     let __r11: f64 = 1.0;
     let __r12: f64 = __r0 + __r11;
     let __r14: f64 = __r12 * __r12;
@@ -59,7 +58,7 @@ pub(super) fn solution(y: [f64; 3]) -> [f64; 1] {
     let __r23: f64 = __r17 * __r22;
     let __r24: f64 = __r23.exp();
     let __r25: f64 = __r9 * __r24;
-    let __r26: f64 = 0.1;
+    let __r26: f64 = f64::from_bits(4591870180066957722);
     let __r27: f64 = __r1 * __r0;
     let __r28: f64 = __r27 * __r7;
     let __r29: f64 = __r28.sin();

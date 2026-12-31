@@ -253,8 +253,6 @@ pub(super) struct Analysis {
     pub(super) structural_selections: Vec<StructuralSelection>,
     /// Function-call equations (MLS §8.3) whose function is not evaluated.
     pub(super) unevaluated_calls: Vec<UnevaluatedCallEquation>,
-    /// The one-based id of each native table handle, computed once.
-    pub(super) native_table_ids: HashMap<VarName, u64>,
     /// Discrete coordinates whose initialization-instant value an initial
     /// algorithm determines (MLS §8.6).
     pub(super) initial_discrete_values: InitialDefinitions,
@@ -964,7 +962,6 @@ fn analyze_with_bindings(
         evaluable_parameters: evaluable,
         structural_selections,
         unevaluated_calls: Vec::new(),
-        native_table_ids: super::native_tables::native_table_ids(flat),
         initial_discrete_values: initial.algorithms.discrete_values,
         initial_state_values: initial.algorithms.state_values,
         initial_algorithm_assertions: initial.algorithms.assertions,

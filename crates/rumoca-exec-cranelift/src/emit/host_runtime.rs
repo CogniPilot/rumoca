@@ -8,7 +8,8 @@ use cranelift_codegen::ir::LibCall;
 use cranelift_jit::JITBuilder;
 use rumoca_core::ExternalTableData;
 use rumoca_core::table_runtime::{
-    eval_table_bound_value_in, eval_table_lookup_slope_value_in, eval_table_lookup_value_in,
+    TableClock, TableQuantity, eval_table_bound_value_in, eval_table_curvature,
+    eval_table_lookup_slope_value_in, eval_table_lookup_value_in, eval_time_table_next_event_at,
     eval_time_table_next_event_value_in,
 };
 use std::cell::{Cell, RefCell};
@@ -125,30 +126,15 @@ pub(super) fn register_math_symbols(builder: &mut JITBuilder) {
     builder.symbol("rumoca_host_ceil", rumoca_host_ceil as *const u8);
     builder.symbol("rumoca_host_trunc", rumoca_host_trunc as *const u8);
     builder.symbol("rumoca_host_powf", rumoca_host_powf as *const u8);
-    builder.symbol(
-        "rumoca_host_table_bounds_min",
-        rumoca_host_table_bounds_min as *const u8,
-    );
-    builder.symbol(
-        "rumoca_host_table_bounds_max",
-        rumoca_host_table_bounds_max as *const u8,
-    );
-    builder.symbol(
-        "rumoca_host_table_lookup",
-        rumoca_host_table_lookup as *const u8,
-    );
-    builder.symbol(
-        "rumoca_host_table_lookup_slope",
-        rumoca_host_table_lookup_slope as *const u8,
-    );
-    builder.symbol(
-        "rumoca_host_table_lookup_curvature",
-        rumoca_host_table_lookup_curvature as *const u8,
-    );
-    builder.symbol(
-        "rumoca_host_table_next_event",
-        rumoca_host_table_next_event as *const u8,
-    );
+    TableHostFn::register(builder);
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) enum TableHostFn {
+    BoundsMin,
+    BoundsMax,
+    Lookup(TableQuantity, bool),
+    NextEvent(bool),
 }
 
 #[derive(Clone, Copy)]
@@ -299,79 +285,54 @@ unsafe fn publish_table_result(
     }
 }
 
-/// # Safety
-/// `out` addresses the emitted call's single writable result cell.
-pub(super) unsafe extern "C" fn rumoca_host_table_bounds_min(table_id: f64, out: *mut f64) -> u8 {
-    let value =
-        with_current_external_tables(|tables| eval_table_bound_value_in(table_id, false, tables));
-    // SAFETY: the emitted ABI supplies the result cell described above.
-    unsafe { publish_table_result(out, value) }
+// Derive each import's arity, symbol and host signature from one operand list.
+macro_rules! table_callbacks {
+    ($($kind:pat => $name:ident($($arg:ident),+) |$tables:ident| $evaluate:expr;)+) => {
+        $(
+            /// # Safety
+            /// `out` addresses the emitted call's single writable result cell.
+            pub(super) unsafe extern "C" fn $name($($arg: f64,)+ out: *mut f64) -> u8 {
+                let value = with_current_external_tables(|$tables| $evaluate);
+                // SAFETY: the emitted ABI supplies the result cell described above.
+                unsafe { publish_table_result(out, value) }
+            }
+        )+
+
+        impl TableHostFn {
+            pub(super) fn symbol(self) -> &'static str {
+                match self { $($kind => stringify!($name),)+ }
+            }
+
+            pub(super) fn arity(self) -> usize {
+                match self { $($kind => [$(stringify!($arg)),+].len(),)+ }
+            }
+
+            fn register(builder: &mut JITBuilder) {
+                $(builder.symbol(stringify!($name), $name as *const u8);)+
+            }
+        }
+    };
 }
 
-/// # Safety
-/// `out` addresses the emitted call's single writable result cell.
-pub(super) unsafe extern "C" fn rumoca_host_table_bounds_max(table_id: f64, out: *mut f64) -> u8 {
-    let value =
-        with_current_external_tables(|tables| eval_table_bound_value_in(table_id, true, tables));
-    // SAFETY: the emitted ABI supplies the result cell described above.
-    unsafe { publish_table_result(out, value) }
-}
-
-/// # Safety
-/// `out` addresses the emitted call's single writable result cell.
-pub(super) unsafe extern "C" fn rumoca_host_table_lookup(
-    table_id: f64,
-    column: f64,
-    input: f64,
-    out: *mut f64,
-) -> u8 {
-    let value = with_current_external_tables(|tables| {
-        eval_table_lookup_value_in(table_id, column, input, tables)
-    });
-    // SAFETY: the emitted ABI supplies the result cell described above.
-    unsafe { publish_table_result(out, value) }
-}
-
-/// # Safety
-/// `out` addresses the emitted call's single writable result cell.
-pub(super) unsafe extern "C" fn rumoca_host_table_lookup_slope(
-    table_id: f64,
-    column: f64,
-    input: f64,
-    out: *mut f64,
-) -> u8 {
-    let value = with_current_external_tables(|tables| {
-        eval_table_lookup_slope_value_in(table_id, column, input, tables)
-    });
-    // SAFETY: the emitted ABI supplies the result cell described above.
-    unsafe { publish_table_result(out, value) }
-}
-
-/// # Safety
-/// `out` addresses the emitted call's single writable result cell.
-pub(super) unsafe extern "C" fn rumoca_host_table_lookup_curvature(
-    table_id: f64,
-    column: f64,
-    input: f64,
-    out: *mut f64,
-) -> u8 {
-    let value = with_current_external_tables(|tables| {
-        rumoca_core::table_runtime::eval_table_curvature(table_id, column, input, tables)
-    });
-    // SAFETY: the emitted ABI supplies the result cell described above.
-    unsafe { publish_table_result(out, value) }
-}
-
-/// # Safety
-/// `out` addresses the emitted call's single writable result cell.
-pub(super) unsafe extern "C" fn rumoca_host_table_next_event(
-    table_id: f64,
-    time: f64,
-    out: *mut f64,
-) -> u8 {
-    let value = with_current_external_tables(|tables| {
-        eval_time_table_next_event_value_in(table_id, time, tables)
-    });
-    // SAFETY: the emitted ABI supplies the result cell described above.
-    unsafe { publish_table_result(out, value) }
+table_callbacks! {
+    Self::BoundsMin => rumoca_host_table_bounds_min(id) |tables|
+        eval_table_bound_value_in(id, false, tables);
+    Self::BoundsMax => rumoca_host_table_bounds_max(id) |tables|
+        eval_table_bound_value_in(id, true, tables);
+    Self::Lookup(TableQuantity::Value, false) => rumoca_host_table_lookup(id, col, x) |tables|
+        eval_table_lookup_value_in(id, col, x, tables);
+    Self::Lookup(TableQuantity::Slope, false) => rumoca_host_table_lookup_slope(id, col, x) |tables|
+        eval_table_lookup_slope_value_in(id, col, x, tables);
+    Self::Lookup(TableQuantity::Curvature, false) => rumoca_host_table_lookup_curvature(id, col, x) |tables|
+        eval_table_curvature(id, col, x, tables);
+    Self::Lookup(TableQuantity::Value, true) => rumoca_host_timed_lookup(id, col, x, start, shift) |tables|
+        TableQuantity::Value.evaluate_at(id, col, x, Some(TableClock { start, shift }), tables);
+    Self::Lookup(TableQuantity::Slope, true) => rumoca_host_timed_lookup_slope(id, col, x, start, shift) |tables|
+        TableQuantity::Slope.evaluate_at(id, col, x, Some(TableClock { start, shift }), tables);
+    Self::Lookup(TableQuantity::Curvature, true) => rumoca_host_timed_lookup_curvature(id, col, x, start, shift) |tables|
+        TableQuantity::Curvature.evaluate_at(id, col, x, Some(TableClock { start, shift }), tables);
+    Self::NextEvent(false) => rumoca_host_table_next_event(id, time) |tables|
+        eval_time_table_next_event_value_in(id, time, tables);
+    Self::NextEvent(true) => rumoca_host_timed_next_event(id, time, start, shift) |tables|
+        eval_time_table_next_event_at(id, time, Some(TableClock { start, shift }), tables);
 }

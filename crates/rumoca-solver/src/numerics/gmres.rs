@@ -42,7 +42,7 @@ fn operation_1(
     v0: f64,
 ) -> bool {
     let mut v1: bool;
-    v1 = ((v0).abs() <= f64::from_bits(9218868437227405311));
+    v1 = (v0.abs() <= f64::from_bits(9218868437227405311));
     v1
 }
 
@@ -56,10 +56,10 @@ fn operation_2(
     let mut v3: f64;
     let mut v4: f64;
     let mut v5: f64;
-    v3 = rumoca_real_max((v1).abs(), v0);
-    v4 = rumoca_real_min((v1).abs(), v0);
+    v3 = rumoca_real_max(v1.abs(), v0);
+    v4 = rumoca_real_min(v1.abs(), v0);
     v5 = (if (v3 > f64::from_bits(0)) { (v4 / v3) } else { f64::from_bits(0) });
-    v2 = (v3 * ((f64::from_bits(4607182418800017408) + (v5 * v5))).sqrt());
+    v2 = (v3 * (f64::from_bits(4607182418800017408) + (v5 * v5)).sqrt());
     v2
 }
 
@@ -90,7 +90,7 @@ fn operation_4(
     v1: f64,
 ) -> f64 {
     let mut v2: f64;
-    v2 = (if ((v1).abs() < f64::from_bits(4503599627370496)) { (v0 / v1) } else { (v0 * (f64::from_bits(4607182418800017408) / v1)) });
+    v2 = (if (v1.abs() < f64::from_bits(4503599627370496)) { (v0 / v1) } else { (v0 * (f64::from_bits(4607182418800017408) / v1)) });
     v2
 }
 
@@ -220,7 +220,7 @@ pub(crate) fn array_arnoldi(
         v9[element(v22, d2)?] = v17[element(1i64, 2usize)?];
         v9[element((v22).checked_add(1i64)?, d2)?] = v17[element(2i64, 2usize)?];
     }
-    v15 = operation_2((v9[element(v12, d2)?]).abs(), v16);
+    v15 = operation_2(v9[element(v12, d2)?].abs(), v16);
     v11 = (v11 && operation_1(v15));
     v2[column(v12, 2usize, d2)?][element(1i64, 2usize)?] = (if ((v16 == f64::from_bits(0)) || (!v11)) { f64::from_bits(4607182418800017408) } else { (v9[element(v12, d2)?] / v15) });
     v2[column(v12, 2usize, d2)?][element(2i64, 2usize)?] = (if ((v16 == f64::from_bits(0)) || (!v11)) { f64::from_bits(0) } else { (-(v16 / v15)) });
@@ -230,7 +230,7 @@ pub(crate) fn array_arnoldi(
     v17 = operation_8([v3[element(v12, d2)?], f64::from_bits(0)], v18)?;
     v3[element(v12, d2)?] = v17[element(1i64, 2usize)?];
     v3[element((v12).checked_add(1i64)?, d2)?] = v17[element(2i64, 2usize)?];
-    v10 = ((((v3[element((v12).checked_add(1i64)?, d2)?]).abs() / v4) <= v5) || (v16 <= (f64::from_bits(4372995238176751616) * v14)));
+    v10 = (((v3[element((v12).checked_add(1i64)?, d2)?].abs() / v4) <= v5) || (v16 <= (f64::from_bits(4372995238176751616) * v14)));
     if (v11 && (!v10)) {
         for offset in 0i64..i64::try_from(d0).ok()? {
             let v23 = offset + 1i64;

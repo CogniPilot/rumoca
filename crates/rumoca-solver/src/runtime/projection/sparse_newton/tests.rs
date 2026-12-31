@@ -512,3 +512,33 @@ fn structurally_singular_factor_is_rejected_and_new_pattern_recovers() {
         .unwrap();
     assert_same_bits(&actual, &expected);
 }
+
+#[test]
+fn scalar_pivot_matches_column_lu_acceptance_and_substitution() {
+    for value in [
+        0.0,
+        -0.0,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::NAN,
+        f64::from_bits(1),
+        f64::MIN_POSITIVE,
+        -2.5,
+        f64::MAX,
+    ] {
+        let lu = DenseMatrix::filled(1, 1, value).lu();
+        let pivot = ScalarPivot::new(value);
+        assert_eq!(pivot.is_some(), lu.is_invertible());
+        if let Some(pivot) = pivot {
+            for rhs in [0.0, -0.0, 0.125, -2.5, f64::MAX] {
+                let mut expected = [rhs];
+                let mut actual = [rhs];
+                assert!(lu.solve_mut(&mut expected));
+                assert!(pivot.solve_mut(&mut actual));
+                assert_eq!(actual.map(f64::to_bits), expected.map(f64::to_bits));
+            }
+            assert!(!pivot.solve_mut(&mut []));
+            assert!(!pivot.solve_mut(&mut [1.0, 2.0]));
+        }
+    }
+}

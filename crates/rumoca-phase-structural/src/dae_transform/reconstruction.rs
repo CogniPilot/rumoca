@@ -53,7 +53,11 @@ where
         &mut dae::DaeConstruction<'target>,
     ) -> Result<(), dae::DaeConstructionError>,
 {
-    dae::Dae::construct(model.source_map().clone(), build).map(|rebuilt| {
+    dae::Dae::construct(model.source_map().clone(), |target| {
+        target.reserve_replay_capacity(model);
+        build(target)
+    })
+    .map(|rebuilt| {
         rebuilt
             .with_external_tables(model.external_tables().to_vec())
             .with_partial_root(model.partial_root())
@@ -861,10 +865,8 @@ fn rebuild_expression_segment<'source, 'target>(
     start: usize,
     end: usize,
 ) -> Result<(), dae::DaeConstructionError> {
-    if start == end {
-        return Ok(());
-    }
-    for index in start..end {
+    let mut pending = start..end;
+    while let Some(index) = pending.next() {
         let source_id = context
             .source
             .expression_id(index)
@@ -897,17 +899,33 @@ fn rebuild_expression_segment<'source, 'target>(
             }
             continue;
         }
-        target.expressions(|expressions| {
-            let mut rebuilder = ExpressionRebuilder::new(
-                context.source,
-                expressions,
-                context.identities(variables),
-                context.facts,
-                context.candidate,
-                rebuilt,
-            )
-            .inlining_calls(context.inline_calls)
-            .replacing_literals(context.literal_expressions);
+        let next = quotients.scope_end(context.source, source_id, end, rebuilt);
+        rebuild_model_values(context, target, variables, rebuilt, quotients, index..next)?;
+        pending.start = next;
+    }
+    Ok(())
+}
+
+fn rebuild_model_values<'source, 'target>(
+    context: RebuildContext<'source, '_, 'target>,
+    target: &mut dae::DaeConstruction<'target>,
+    variables: &[ReservedVariable<'target>],
+    rebuilt: &mut [Option<dae::ExprId<'target>>],
+    quotients: &RuntimeQuotientReplayPlan<'target>,
+    indices: std::ops::Range<usize>,
+) -> Result<(), dae::DaeConstructionError> {
+    target.expressions(|expressions| {
+        let mut rebuilder = ExpressionRebuilder::new(
+            context.source,
+            expressions,
+            context.identities(variables),
+            context.facts,
+            context.candidate,
+            rebuilt,
+        )
+        .inlining_calls(context.inline_calls)
+        .replacing_literals(context.literal_expressions);
+        for index in indices {
             let source_id = context
                 .source
                 .expression_id(index)
@@ -917,10 +935,9 @@ fn rebuild_expression_segment<'source, 'target>(
             } else {
                 rebuilder.rebuild(source_id)?;
             }
-            Ok(())
-        })?;
-    }
-    Ok(())
+        }
+        Ok(())
+    })
 }
 
 fn rebuild_closed_literal<'source, 'target>(
@@ -975,6 +992,12 @@ fn static_definition_milestones(source: dae::DaeView<'_>) -> (Vec<usize>, Vec<(u
         ]
         .into_iter()
         .flatten()
+        .chain(
+            variable
+                .table_clock()
+                .into_iter()
+                .flat_map(|clock| [clock.start, clock.shift]),
+        )
         .map(|expression| expression.index() as usize)
         .max();
         match ready {

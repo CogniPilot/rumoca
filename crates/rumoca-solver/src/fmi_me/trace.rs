@@ -269,15 +269,15 @@ impl MeTraceRecorder {
     /// Returns whether the row entered the trace. A suppressed row is not a
     /// failure: it is the policy's answer for evidence the trace already
     /// carries at that exact instant, and it costs no FMI getter.
-    pub(super) fn record_with<E, F>(
+    pub(super) fn record_with<E, V>(
         &mut self,
         role: TraceObservationRole,
         time: f64,
-        evaluate: F,
+        evaluate: impl FnOnce(Option<&[String]>) -> Result<V, E>,
     ) -> Result<bool, E>
     where
         E: From<MeTraceViolation>,
-        F: FnOnce(Option<&[String]>) -> Result<Vec<f64>, E>,
+        V: AsRef<[f64]>,
     {
         let time = canonical_coordinate(time);
         let decision = self.decide(role, time)?;
@@ -286,7 +286,7 @@ impl MeTraceRecorder {
         }
         let requested = self.selection.as_ref().map(|_| self.names.as_slice());
         let values = evaluate(requested)?;
-        self.commit_selected(decision, role, time, &values)?;
+        self.commit_selected(decision, role, time, values.as_ref())?;
         Ok(true)
     }
 

@@ -274,15 +274,29 @@ pub(crate) fn visit_operands(op: &mut LinearOp, visit: &mut impl FnMut(&mut Reg,
             table_id,
             column,
             input,
+            clock,
             ..
         } => {
             visit(table_id, Operand::Single);
             visit(column, Operand::Single);
             visit(input, Operand::Single);
+            if let Some(clock) = clock {
+                visit(&mut clock.start, Operand::Single);
+                visit(&mut clock.shift, Operand::Single);
+            }
         }
-        LinearOp::TableNextEvent { table_id, time, .. } => {
+        LinearOp::TableNextEvent {
+            table_id,
+            time,
+            clock,
+            ..
+        } => {
             visit(table_id, Operand::Single);
             visit(time, Operand::Single);
+            if let Some(clock) = clock {
+                visit(&mut clock.start, Operand::Single);
+                visit(&mut clock.shift, Operand::Single);
+            }
         }
         LinearOp::Binary { lhs, rhs, .. } | LinearOp::Compare { lhs, rhs, .. } => {
             visit(lhs, Operand::Single);

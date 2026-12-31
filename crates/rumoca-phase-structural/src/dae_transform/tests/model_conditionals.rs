@@ -1,4 +1,5 @@
 //! Shared function callbacks retain their issued model-scope suspension.
+use super::super::runtime_quotients::RuntimeQuotientReplayPlan;
 use super::*;
 
 fn suspended_identity_function<'dae>(
@@ -283,6 +284,37 @@ fn closed_constant_conditional_with_consumer() -> dae::Dae {
         Ok(())
     })
     .unwrap()
+}
+
+#[test]
+fn replay_groups_the_guard_but_stops_at_each_arm_and_the_close() {
+    closed_constant_conditional_with_consumer().inspect(|view| {
+        let plan = RuntimeQuotientReplayPlan::collect(view).unwrap();
+        let owner = view.model_conditional_at(0).unwrap();
+        let close = owner.expression();
+        let dae::ExpressionOperation::Conditional(operands) =
+            view.expression(close).unwrap().operation()
+        else {
+            panic!("checked model selection");
+        };
+        let first = owner.condition();
+        let taken = operands.get(1).unwrap();
+        let other = operands.get(2).unwrap();
+        let end = view.expression_count();
+        let mut rebuilt = vec![None; end];
+        assert!(taken.index() > first.index() + 1);
+        for (start, boundary) in [(first, taken), (taken, other), (other, close)] {
+            assert_eq!(
+                plan.scope_end(view, start, end, &rebuilt),
+                boundary.index() as usize
+            );
+        }
+        let guard = owner.guard_operations().next().unwrap();
+        let index = guard.index() as usize;
+        assert_eq!(plan.scope_end(view, first, index, &rebuilt), index);
+        rebuilt[index] = Some(guard);
+        assert_eq!(plan.scope_end(view, first, end, &rebuilt), index);
+    });
 }
 
 #[test]

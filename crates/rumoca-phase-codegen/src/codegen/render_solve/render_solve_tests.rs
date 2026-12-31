@@ -662,6 +662,7 @@ fn native_family_override_error_reports_op_kind() {
 fn unsupported_typed_op_error_reports_op_kind() {
     let cfg = SolveRowCConfig::from_value(&Value::from_serialize(()));
     let ops = vec![solve::LinearOp::TableNextEvent {
+        clock: None,
         dst: 0,
         table_id: 0,
         time: 1,

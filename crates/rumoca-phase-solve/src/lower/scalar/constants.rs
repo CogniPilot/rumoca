@@ -286,7 +286,7 @@ impl<'dae> ScalarSelector<'dae> {
             | dae::PureBuiltin::Log
             | dae::PureBuiltin::Log10 => {
                 let value = self.constant_real_inner(argument(0)?, scalar, reach, active)?;
-                Ok(constant_unary_builtin(unary_builtin(builtin), value))
+                Ok(rumoca_eval_solve::eval_unary(unary_builtin(builtin), value))
             }
             // `smooth` and `noEvent` are value-transparent: only event handling
             // differs. `homotopy` is not — its run-time value interpolates
@@ -317,7 +317,11 @@ impl<'dae> ScalarSelector<'dae> {
             dae::PureBuiltin::Atan2 => {
                 let lhs = self.constant_real_inner(argument(0)?, scalar, reach, active)?;
                 let rhs = self.constant_real_inner(argument(1)?, scalar, reach, active)?;
-                Ok(rumoca_core::real_math::atan2(lhs, rhs))
+                Ok(rumoca_eval_solve::eval_binary(
+                    solve::BinaryOp::Atan2,
+                    lhs,
+                    rhs,
+                ))
             }
             dae::PureBuiltin::Min | dae::PureBuiltin::Max if arguments.len() == 2 => {
                 let lhs = argument(0)?;
@@ -504,33 +508,6 @@ enum ConstantReach {
 /// Nesting bound for translation-time branch selection. A conditional chain
 /// deeper than this is a construction defect rather than a model.
 const STRUCTURAL_BRANCH_DEPTH_LIMIT: usize = 64;
-
-/// Apply the scalar unary operator this file emits for the same builtin, so a
-/// folded coefficient and its runtime program never disagree.
-fn constant_unary_builtin(op: solve::UnaryOp, value: f64) -> f64 {
-    match op {
-        solve::UnaryOp::Neg => -value,
-        solve::UnaryOp::Not => f64::from(u8::from(value == 0.0)),
-        solve::UnaryOp::Abs => value.abs(),
-        solve::UnaryOp::Sign => rumoca_core::modelica_sign(value),
-        solve::UnaryOp::Sqrt => value.sqrt(),
-        solve::UnaryOp::Floor => value.floor(),
-        solve::UnaryOp::Ceil => value.ceil(),
-        solve::UnaryOp::Trunc => value.trunc(),
-        solve::UnaryOp::Sin => rumoca_core::real_math::sin(value),
-        solve::UnaryOp::Cos => rumoca_core::real_math::cos(value),
-        solve::UnaryOp::Tan => rumoca_core::real_math::tan(value),
-        solve::UnaryOp::Asin => rumoca_core::real_math::asin(value),
-        solve::UnaryOp::Acos => rumoca_core::real_math::acos(value),
-        solve::UnaryOp::Atan => rumoca_core::real_math::atan(value),
-        solve::UnaryOp::Sinh => rumoca_core::real_math::sinh(value),
-        solve::UnaryOp::Cosh => rumoca_core::real_math::cosh(value),
-        solve::UnaryOp::Tanh => rumoca_core::real_math::tanh(value),
-        solve::UnaryOp::Exp => rumoca_core::real_math::exp(value),
-        solve::UnaryOp::Log => rumoca_core::real_math::log(value),
-        solve::UnaryOp::Log10 => rumoca_core::real_math::log10(value),
-    }
-}
 
 fn check_constant_recursion<'dae>(
     active: &[dae::ExprId<'dae>],

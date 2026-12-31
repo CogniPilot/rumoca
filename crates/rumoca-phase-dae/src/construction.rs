@@ -282,10 +282,17 @@ pub(crate) fn construct_with_evidence(
         return Err(ToDaeError::unbalanced_from_detail(analysis.balance));
     }
     let variable_plan = plan_variable_construction(flat, &analysis)?;
-    let external_tables = native_tables::build_external_tables(flat, &analysis.constants)?;
+    let (external_tables, table_bindings) =
+        native_tables::build_external_tables(flat, &analysis.constants)?;
 
     let dae = dae::Dae::construct(source_map, |construction| {
-        build_checked(flat, &analysis, &variable_plan, construction)
+        build_checked(
+            flat,
+            &analysis,
+            &variable_plan,
+            &table_bindings,
+            construction,
+        )
     })
     .map_err(ToDaeError::from)?;
     Ok(crate::DaeConstructionResult {
@@ -361,6 +368,7 @@ fn build_checked<'dae>(
     flat: &flat::Model,
     analysis: &Analysis,
     variable_plan: &VariableConstructionPlan,
+    table_bindings: &native_tables::TableBindings<'_>,
     construction: &mut dae::DaeConstruction<'dae>,
 ) -> Result<(), dae::DaeConstructionError> {
     let value_types = reserve_value_types(flat, analysis, construction)?;
@@ -381,6 +389,7 @@ fn build_checked<'dae>(
         &value_types,
         &analysis_functions,
         variable_plan,
+        table_bindings,
     )?;
     let coordinates = variable_identities.coordinates;
     clocks.define_event_conditions(construction, &coordinates)?;
@@ -420,7 +429,7 @@ fn build_checked<'dae>(
             derived_parameters: &analysis.derived_parameters,
             initial_parameters: &analysis.initial_parameters,
             evaluable_parameters: &analysis.evaluable_parameters,
-            native_table_ids: &analysis.native_table_ids,
+            table_bindings,
         },
         variable_plan,
         variable_identities.reserved,

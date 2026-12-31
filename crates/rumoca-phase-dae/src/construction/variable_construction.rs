@@ -17,6 +17,7 @@ pub(super) fn insert_variable_identities<'flat, 'dae>(
     value_types: &HashMap<VarName, dae::ValueTypeId<'dae>>,
     functions: &FunctionRegistry<'_, 'dae>,
     plan: &VariableConstructionPlan,
+    table_bindings: &native_tables::TableBindings<'_>,
 ) -> Result<VariableIdentityPass<'flat, 'dae>, dae::DaeConstructionError> {
     let mut coordinates = ModelCoordinates::new();
     let mut reserved = (0..flat.variables.len()).map(|_| None).collect::<Vec<_>>();
@@ -42,7 +43,7 @@ pub(super) fn insert_variable_identities<'flat, 'dae>(
                     derived_parameters: &analysis.derived_parameters,
                     initial_parameters: &analysis.initial_parameters,
                     evaluable_parameters: &analysis.evaluable_parameters,
-                    native_table_ids: &analysis.native_table_ids,
+                    table_bindings,
                 },
                 VariableSpec {
                     flat: variable,
@@ -157,7 +158,7 @@ pub(super) struct VariableDefinitionContext<'scope, 'dae> {
     /// Parameters STRUCT-T10(a) may fold (MLS §18.6).
     pub(super) evaluable_parameters: &'scope HashSet<VarName>,
     /// The one-based id of each native table handle (MLS §12.9.7).
-    pub(super) native_table_ids: &'scope HashMap<VarName, u64>,
+    pub(super) table_bindings: &'scope native_tables::TableBindings<'scope>,
 }
 
 #[derive(Clone, Copy)]
@@ -273,7 +274,16 @@ fn lower_variable_attributes<'dae>(
     // A native table handle is folded to its opaque integer id by the binding
     // above; its declared `start` is the same ExternalObject constructor call,
     // which is not numeric, so no start attribute is materialized for it.
-    let is_native_table_handle = context.native_table_ids.contains_key(&variable.flat.name);
+    let table = context.table_bindings.get(&variable.flat.name);
+    let is_native_table_handle = table.is_some();
+    let table_clock = table
+        .and_then(|binding| binding.clock)
+        .map(|clock| {
+            clock.try_map(|operand| {
+                lower_variable_attribute_expression(construction, context, variable, operand)
+            })
+        })
+        .transpose()?;
     let start = if is_native_table_handle {
         None
     } else if variable.flat.start.is_none() && needs_default_start(variable) {
@@ -290,24 +300,11 @@ fn lower_variable_attributes<'dae>(
             variable.flat.start.as_ref(),
         )?
     };
-    let min = lower_optional_variable_attribute(
-        construction,
-        context,
-        variable,
-        variable.flat.min.as_ref(),
-    )?;
-    let max = lower_optional_variable_attribute(
-        construction,
-        context,
-        variable,
-        variable.flat.max.as_ref(),
-    )?;
-    let nominal = lower_optional_variable_attribute(
-        construction,
-        context,
-        variable,
-        variable.flat.nominal.as_ref(),
-    )?;
+    let mut attribute =
+        |value| lower_optional_variable_attribute(construction, context, variable, value);
+    let min = attribute(variable.flat.min.as_ref())?;
+    let max = attribute(variable.flat.max.as_ref())?;
+    let nominal = attribute(variable.flat.nominal.as_ref())?;
     let derived_parameter = context.derived_parameters.contains_key(&variable.flat.name)
         || context.initial_parameters.contains_key(&variable.flat.name);
     let input = context
@@ -325,6 +322,7 @@ fn lower_variable_attributes<'dae>(
     Ok(dae::VariableAttributes {
         component_ref: variable.flat.component_ref.clone(),
         binding,
+        table_clock,
         start,
         start_confidence: start_confidence::start_confidence(context.flat, variable.flat)
             .filter(|_| !is_native_table_handle)
@@ -401,16 +399,17 @@ fn lower_variable_binding<'dae>(
     context: VariableDefinitionContext<'_, 'dae>,
     variable: VariableSpec<'_, 'dae>,
 ) -> Result<Option<dae::ExprId<'dae>>, dae::DaeConstructionError> {
-    if let Some(&id) = context.native_table_ids.get(&variable.flat.name) {
+    if let Some(table) = context.table_bindings.get(&variable.flat.name) {
         // MLS §12.9.7: a native table handle is folded to its opaque integer
         // table id here; the ExternalObject constructor call is not lowered,
         // and the loaded table descriptor travels with the DAE (see to_dae).
         let provenance = dae::DaeProvenance::source(variable.flat.source_span)?;
-        let id = i64::try_from(id).map_err(|_| dae::DaeConstructionError::CapacityExceeded {
-            arena: "native table id",
-            attempted_index: usize::MAX,
-            span: variable.flat.source_span,
-        })?;
+        let id =
+            i64::try_from(table.id).map_err(|_| dae::DaeConstructionError::CapacityExceeded {
+                arena: "native table id",
+                attempted_index: usize::MAX,
+                span: variable.flat.source_span,
+            })?;
         return construction
             .expressions(|expressions| {
                 expressions

@@ -267,3 +267,59 @@ fn no_trace_session_defers_authored_expression_reporting_metadata() {
             .is_empty()
     );
 }
+
+#[test]
+fn output_getter_recycles_the_previous_buffer_only_after_a_successful_read() {
+    let host = host_with_input();
+    let mut values = Vec::with_capacity(32);
+    let capacity = values.capacity();
+    let first = host.kernel.borrow().unwrap().observe().unwrap();
+    {
+        let kernel = host.kernel.borrow().unwrap();
+        kernel.get_outputs(&first, 0.0, &mut values).unwrap();
+    }
+    assert_eq!(values, [1.0]);
+    set_input(&host, 2.0);
+    let other = host_with_input();
+    let foreign = other.kernel.borrow().unwrap().observe().unwrap();
+    let kernel = host.kernel.borrow().unwrap();
+    assert!(kernel.get_outputs(&foreign, 0.0, &mut values).is_err());
+    assert_eq!(values, [1.0]);
+    kernel
+        .get_outputs(&kernel.observe().unwrap(), 0.0, &mut values)
+        .unwrap();
+    assert_eq!(values, [2.0]);
+    assert!(values.capacity() >= capacity);
+    kernel.get_outputs(&first, 0.0, &mut values).unwrap();
+    assert_eq!(values, [1.0]);
+}
+
+#[test]
+fn trace_sample_repopulates_the_coordinate_and_selection_after_a_failed_read() {
+    let mut host = host_with_input();
+    let twice = ["u".to_owned(), "u".to_owned()];
+    let missing = ["u".to_owned(), "missing".to_owned()];
+    assert_eq!(
+        host.trace_sample
+            .read_current(&host.kernel, Some(&twice))
+            .unwrap(),
+        [1.0, 1.0]
+    );
+    set_input(&host, 2.0);
+    assert_eq!(
+        host.trace_sample.read_current(&host.kernel, None).unwrap(),
+        [2.0]
+    );
+    assert!(
+        host.trace_sample
+            .read_current(&host.kernel, Some(&missing))
+            .is_err()
+    );
+    set_input(&host, 3.0);
+    assert_eq!(
+        host.trace_sample
+            .read_current(&host.kernel, Some(&twice))
+            .unwrap(),
+        [3.0, 3.0]
+    );
+}

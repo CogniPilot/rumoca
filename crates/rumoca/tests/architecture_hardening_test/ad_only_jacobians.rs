@@ -92,6 +92,10 @@ const VERIFICATION_BATTERIES: &[(&str, &str)] = &[
         "broadcast division JVPs against independent primal differences",
     ),
     (
+        "crates/rumoca-terrain/src/fit/tests.rs",
+        "compiled roof profile adjoint against independent loss differences for every weight",
+    ),
+    (
         "crates/rumoca/tests/suite_core/jacobian_admission_battery.rs",
         "admission battery: every admitted AD pair against central differences",
     ),

@@ -27,6 +27,21 @@ impl ScalarExecutionView<'_> {
         Ok(values)
     }
 
+    /// The caller keeps its last complete row on failure. After a successful
+    /// read it lends the previous row's storage to the next evaluation.
+    pub(crate) fn replace_visible_values(
+        &self,
+        y: &[f64],
+        params: &[f64],
+        t: f64,
+        values: &mut Vec<f64>,
+    ) -> Result<(), RuntimeSolveError> {
+        let mut next = self.scalar.visible_scratch.borrow_mut();
+        self.visible_values_into(y, params, t, &mut next)?;
+        std::mem::swap(values, &mut *next);
+        Ok(())
+    }
+
     pub(super) fn visible_values_into(
         &self,
         y: &[f64],

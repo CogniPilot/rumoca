@@ -168,6 +168,11 @@ impl DenseMatrix {
         result
     }
 
+    /// Accumulate the outer product in place. A mismatched axis leaves the matrix unchanged.
+    pub fn add_outer_product(&mut self, left: &[f64], right: &[f64]) -> Option<()> {
+        products::array_add_outer_product(self.shape(), &mut self.values, left, right)
+    }
+
     /// Factor a square system with row partial pivoting.
     pub fn lu(self) -> DenseLu {
         DenseLu::new(self)

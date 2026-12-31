@@ -389,6 +389,7 @@ fn compiled_table_row_invokes_jit_with_active_external_tables() {
         LinearOp::Const { dst: 1, value: 1.0 },
         LinearOp::Const { dst: 2, value: 1.0 },
         LinearOp::TableLookup {
+            clock: None,
             quantity: rumoca_core::table_runtime::TableQuantity::Value,
             dst: 3,
             table_id: 0,
@@ -418,6 +419,7 @@ fn general_runtime_table_lookup_failure_is_error_not_silent_zero() {
         LinearOp::Const { dst: 1, value: 1.0 },
         LinearOp::Const { dst: 2, value: 1.0 },
         LinearOp::TableLookup {
+            clock: None,
             quantity: rumoca_core::table_runtime::TableQuantity::Value,
             dst: 3,
             table_id: 0,
@@ -461,6 +463,7 @@ fn general_runtime_table_lookup_invalid_column_is_error_not_clamped() {
         LinearOp::Const { dst: 1, value: 2.0 },
         LinearOp::Const { dst: 2, value: 1.0 },
         LinearOp::TableLookup {
+            clock: None,
             quantity: rumoca_core::table_runtime::TableQuantity::Value,
             dst: 3,
             table_id: 0,
@@ -749,6 +752,7 @@ fn assignment_table_fault_is_decoded_inside_its_invocation_scope() {
         LinearOp::LoadP { dst: 1, index: 1 },
         LinearOp::Const { dst: 2, value: 1.0 },
         LinearOp::TableLookup {
+            clock: None,
             quantity: rumoca_core::table_runtime::TableQuantity::Value,
             dst: 3,
             table_id: 0,
@@ -801,6 +805,7 @@ fn tensor_table_dual_row(input: rumoca_ir_solve::TensorInputKind) -> Vec<LinearO
         },
         LinearOp::Const { dst: 5, value: 1.0 },
         LinearOp::TableLookup {
+            clock: None,
             quantity: rumoca_core::table_runtime::TableQuantity::Value,
             dst: 6,
             table_id: 4,
@@ -808,6 +813,7 @@ fn tensor_table_dual_row(input: rumoca_ir_solve::TensorInputKind) -> Vec<LinearO
             input: 0,
         },
         LinearOp::TableLookup {
+            clock: None,
             quantity: rumoca_core::table_runtime::TableQuantity::Slope,
             dst: 7,
             table_id: 4,
@@ -833,6 +839,7 @@ fn native_curvature_is_read_from_the_active_table() {
         LinearOp::Const { dst: 0, value: 1.0 },
         LinearOp::LoadY { dst: 1, index: 0 },
         LinearOp::TableLookup {
+            clock: None,
             quantity: rumoca_core::table_runtime::TableQuantity::Curvature,
             dst: 2,
             table_id: 0,
@@ -961,6 +968,7 @@ fn native_table_fault_after_sine_row() -> Vec<LinearOp> {
             arg: 2,
         },
         LinearOp::TableLookup {
+            clock: None,
             quantity: rumoca_core::table_runtime::TableQuantity::Value,
             dst: 4,
             table_id: 0,
@@ -1337,4 +1345,79 @@ fn a_long_assignment_schedule_is_cut_between_segments_and_keeps_commit_order() {
     for (index, value) in y.iter().enumerate() {
         assert_eq!(*value, 5.0 + index as f64, "y[{index}]");
     }
+}
+
+#[test]
+fn table_clock_is_read_at_each_call_and_selects_the_scheduled_float() {
+    use rumoca_core::table_runtime::{TableClock, TableQuantity};
+
+    let mut tables = [ExternalTableData {
+        id: 1,
+        data: vec![vec![0., 2.], vec![0.5, 2.], vec![0.5, 5.], vec![1., 5.]].into(),
+        columns: vec![2],
+        smoothness: 1,
+        extrapolation: 3,
+        axis: rumoca_core::TableAxis::TimeParameters,
+    }];
+    let clock = Some(TableClock { start: 2, shift: 3 });
+    let lookup = |dst, quantity| LinearOp::TableLookup {
+        clock,
+        quantity,
+        dst,
+        table_id: 0,
+        column: 0,
+        input: 1,
+    };
+    let row = vec![
+        LinearOp::Const { dst: 0, value: 1. },
+        LinearOp::LoadY { dst: 1, index: 0 },
+        LinearOp::LoadP { dst: 2, index: 0 },
+        LinearOp::LoadP { dst: 3, index: 1 },
+        lookup(4, TableQuantity::Value),
+        lookup(5, TableQuantity::Slope),
+        lookup(6, TableQuantity::Curvature),
+        LinearOp::TableNextEvent {
+            clock,
+            dst: 7,
+            table_id: 0,
+            time: 1,
+        },
+        LinearOp::StoreOutputRange {
+            start: 4,
+            count: 4,
+            stride: 1,
+        },
+    ];
+    let plan = plan_row(&row).unwrap();
+    let compiled = compile_residual_rows(&[row]).unwrap();
+    let check = |tables: &[ExternalTableData], time, p: [f64; 2], expected: [f64; 4]| {
+        let mut out = [f64::NAN; 4];
+        compiled
+            .call_with_external_tables(&[time], &p, 0., tables, &mut out)
+            .unwrap();
+        assert_eq!(out, expected);
+        let mut interpreted = [f64::NAN; 4];
+        execute_row(
+            &plan,
+            &mut Vec::new(),
+            row_inputs(&[time], &p, 0., None, tables),
+            &mut interpreted,
+        )
+        .unwrap();
+        assert_eq!(interpreted, expected);
+    };
+    check(&tables, 0.2, [0.3, 0.2], [0., 0., 0., 0.3]);
+    check(&tables, 0.2, [0.2, 0.2], [2., 0., 0., 0.7]);
+    check(&tables, 0.7_f64.next_down(), [0.2, 0.2], [2., 0., 0., 1.2]);
+    check(&tables, 0.7, [0.2, 0.2], [5., 0., 0., 1.2]);
+
+    // Akima reproduces this quadratic. All three quantities follow the
+    // shifted origin and remain zero before the independent activation.
+    tables[0].smoothness = 2;
+    tables[0].data = (0..5)
+        .map(|i| vec![f64::from(i), f64::from(i * i)])
+        .collect();
+    check(&tables, 2.25, [2.5, 1.], [0., 0., 0., 2.5]);
+    check(&tables, 2.25, [2., 1.], [1.5625, 2.5, 2., 3.]);
+    assert_eq!(compiled.jit_call_count(), 6);
 }

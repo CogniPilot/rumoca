@@ -12,7 +12,15 @@ model System "Great white with a moving snout, trunk and caudal contact shell"
   input Real burst(min=0,max=1)=0;
   output Real cadence=plant.frequency;
   output Real thrust=plant.tailThrust;
+  output Real forebodyYaw=plant.forebody[1],trunkFlex=plant.trunkFlex;
+  output Real peduncle=plant.x[6]-trunkFlex,caudal=plant.x[8]-plant.x[6],finAngle=plant.finAngle;
+  extends Rumoca.Marine.Environment.SwimmerDisplacement(
+    wakeStations=plant.buoyArm,wakeRadius=plant.sliceRadius,wakeHeading=yaw,wakePitch=plant.x[3],
+    wakeForward=plant.u,wakeLateral=plant.v,wakeVolume={.5*stripVolume,.5*stripVolume});
 protected
+  // Each interior buoyancy sample straddles two strips. Keep the full end volumes.
+  Real stripVolume[6]={(if i==1 then 1 else .5)*plant.surfaceVolume[i]+
+    (if i==6 then 1 else .5)*plant.surfaceVolume[i+1] for i in 1:6};
   Real depth=max(0,surface[1]-sites[1,3]);
   Real position[3](start=initialPosition,each fixed=true),yaw(start=spawn.yawENU,fixed=true);
   Plant plant(east=position[1],north=position[2],z=position[3],heading=yaw,surface=surface[1],

@@ -1,4 +1,5 @@
 use super::*;
+use crate::emit::status;
 
 /// A frame of `cells` cells taken the way generated code takes it: bumped
 /// from `top` while it fits before `end`, or grown. Returns the frame's base
@@ -88,14 +89,16 @@ fn active_owner_refuses_reentry_and_other_owners_remain_independent() {
             unsafe { std::ptr::copy_nonoverlapping(exact.as_ptr(), frame, exact.len()) };
             let live_top = scratch.top;
             super::super::native_fault::foreign("the outer invocation's fault");
-            assert_eq!(
-                owner.invoke(|_| panic!("overlapping callback must not run")),
-                FAILURE
-            );
+            let refused = owner.invoke(|_| panic!("overlapping callback must not run"));
+            assert_eq!(refused, FAILURE);
+            assert!(matches!(
+                status::check(refused),
+                Err(CompileError::Backend(_))
+            ));
             assert!(
                 matches!(
-                    super::super::native_fault::take(5),
-                    Some(CompileError::SourceOperation { message, .. })
+                    status::check(status::NATIVE_BODY_FOREIGN_ERROR),
+                    Err(CompileError::SourceOperation { message, .. })
                         if message == "the outer invocation's fault"
                 ),
                 "a refused entry keeps the holder's fault record"
@@ -113,6 +116,39 @@ fn active_owner_refuses_reentry_and_other_owners_remain_independent() {
         5
     );
     assert_eq!(owner.invoke(|_| 3), 3);
+}
+
+#[test]
+fn runtime_tensor_descriptors_expire_on_success_and_failure() {
+    use rumoca_core::{ExtentConstraint, SourceId, Span};
+    use rumoca_ir_solve::{
+        SolveArithmeticProfile, SolveRuntimeTensorType, SolveScalarType, SolveValueKind,
+    };
+
+    let owner = ScratchOwner::default();
+    let ty = SolveRuntimeTensorType::construct(
+        SolveScalarType::real(SolveArithmeticProfile::BINARY64),
+        Box::new([ExtentConstraint::Flexible]),
+    )
+    .unwrap();
+    let span = Span::from_offsets(SourceId::from_source_name("runtime_tensor.mo"), 1, 2);
+    for result in [0, FAILURE, 0] {
+        let value = rumoca_eval_solve::RuntimeTensorValue::fill(
+            &ty,
+            &[1],
+            SolveValueKind::Real64(1.0_f64.to_bits()),
+            span,
+        )
+        .unwrap();
+        let code = owner.invoke(|arena| {
+            // SAFETY: the callback holds the exclusive scratch lease.
+            let scratch = unsafe { &mut *arena };
+            scratch.runtime_tensors.insert(0, value);
+            result
+        });
+        assert_eq!(code, result);
+        assert!(owner.0.borrow().runtime_tensors.is_empty());
+    }
 }
 
 #[test]
@@ -253,7 +289,7 @@ fn materialized_tensor_extents_only_allocate_pointer_sized_stack_handles() {
     create_slot(&mut builder, 512 * 512 * 8).unwrap();
     create_slot(&mut builder, 8).unwrap();
     assert!(create_slot(&mut builder, 7).is_err());
-    super::super::status::succeed(&mut builder);
+    status::succeed(&mut builder);
     finalize(builder);
     assert_eq!(context.func.sized_stack_slots.len(), 2);
     assert!(
@@ -288,7 +324,7 @@ fn with_native_function(
     builder.seal_block(entry);
     let _frame = enter(&mut builder);
     body(&mut builder);
-    super::super::status::succeed(&mut builder);
+    status::succeed(&mut builder);
     finalize(builder);
     context.func
 }
@@ -346,7 +382,7 @@ fn a_function_without_slots_builds_only_its_body() {
 fn an_exit_before_the_first_slot_restores_the_same_frame_as_success() {
     let func = with_native_function(|builder| {
         let failed = builder.ins().iconst(types::I8, 1);
-        super::super::status::propagate(builder, failed);
+        status::propagate(builder, failed);
         create_slot(builder, 64).unwrap();
     });
     let flags = cranelift_codegen::settings::Flags::new(cranelift_codegen::settings::builder());
@@ -423,7 +459,7 @@ fn a_failed_lowering_leaves_no_frame_layout_behind() {
         builder.seal_block(entry);
         let _frame = enter(&mut builder);
         create_slot(&mut builder, 3)?;
-        super::super::status::succeed(&mut builder);
+        status::succeed(&mut builder);
         finalize(builder);
         Ok(())
     }

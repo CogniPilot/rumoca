@@ -402,12 +402,14 @@ impl<'dae> DaeView<'dae> {
             .then_some(ExpressionView { dae: self.dae, id })
     }
 
+    #[inline]
     pub fn continuous_equation(self, index: usize) -> Option<ResidualEquationView<'dae>> {
         Some(residual_equation_view(
             self.dae.storage.continuous_equations.get(index)?,
         ))
     }
 
+    #[inline]
     pub fn continuous_owner(self, index: usize) -> Option<ContinuousOwnerView<'dae>> {
         #[cfg(test)]
         scalar_owner_tests::OWNER_VIEWS.with(|count| count.set(count.get() + 1));
@@ -425,6 +427,7 @@ impl<'dae> DaeView<'dae> {
         )
     }
 
+    #[inline]
     pub fn continuous_owners(self) -> impl ExactSizeIterator<Item = ContinuousOwnerView<'dae>> {
         (0..self.continuous_owner_count()).map(move |index| {
             self.continuous_owner(index)
@@ -642,6 +645,8 @@ impl<'dae> VariableView<'dae> {
             |view| view.attributes().component_ref.as_ref();
         fn binding -> Option<ExprId<'dae>> =
             |view| view.attributes().binding.map(ExprId::from_raw);
+        fn table_clock -> Option<rumoca_core::table_runtime::TableClock<ExprId<'dae>>> =
+            |view| view.attributes().table_clock.map(|clock| clock.map(ExprId::from_raw));
         fn start -> Option<ExprId<'dae>> =
             |view| view.attributes().start.map(ExprId::from_raw);
         fn start_confidences -> &'dae [Option<rumoca_core::StartConfidence>] =
@@ -1311,7 +1316,9 @@ impl<'dae> ExpressionView<'dae> {
         }
     }
 
-    #[inline]
+    // Most visitors match only a few variants. Inline the dispatch so they can
+    // read those operands directly, keeping the larger projections out of line.
+    #[inline(always)]
     pub fn operation(self) -> ExpressionOperation<'dae> {
         match self.node() {
             ExprNode::Literal(value) => ExpressionOperation::Literal(value),

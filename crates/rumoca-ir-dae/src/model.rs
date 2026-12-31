@@ -215,7 +215,8 @@ pub(crate) use construction_checks::{
 /// 66 retains the canonical enumeration declaration of an external return.
 /// 67 retains ordered procedure statements inside function bodies.
 /// 68 preserves event calls of functions declaring no results.
-pub const DAE_SCHEMA_VERSION: u16 = 68;
+/// 69 carries parameter-bound time table activation and origin expressions.
+pub const DAE_SCHEMA_VERSION: u16 = 69;
 
 pub use domains::Domains;
 pub(crate) use domains::insert_domain;
@@ -263,6 +264,7 @@ pub(crate) struct VariableEntry {
 pub(crate) struct VariableAttributesWire {
     component_ref: Option<ComponentReference>,
     binding: Option<u32>,
+    table_clock: Option<rumoca_core::table_runtime::TableClock<u32>>,
     start: Option<u32>,
     start_confidence: Vec<Option<rumoca_core::StartConfidence>>,
     fixed: Option<Vec<bool>>,
@@ -391,6 +393,8 @@ pub struct PhysicalAttributes {
 pub struct VariableAttributes<'dae> {
     pub component_ref: Option<ComponentReference>,
     pub binding: Option<ExprId<'dae>>,
+    /// Constructor timing operands of a parameterized native time table.
+    pub table_clock: Option<rumoca_core::table_runtime::TableClock<ExprId<'dae>>>,
     pub start: Option<ExprId<'dae>>,
     /// How confident the `start` is as a guess (MLS §8.6.2), scalarized as
     /// `fixed` is: empty when nothing writes a start, so a default stands in
@@ -1030,6 +1034,25 @@ impl<'dae> DaeConstruction<'dae> {
         events => Events,
         clocks => Clocks,
         temporal => Temporal,
+    }
+
+    /// Size the fresh construction arenas for a replay of an existing DAE.
+    /// Only lengths cross the boundary. Every entry still needs a fresh owner.
+    pub fn reserve_replay_capacity(&mut self, source: &Dae) {
+        let previous = &source.storage;
+        self.storage
+            .expressions
+            .reserve_replay(&previous.expressions);
+        self.storage.variables.reserve(previous.variables.len());
+        self.storage
+            .variable_by_name
+            .reserve(previous.variables.len());
+        self.storage
+            .continuous_equations
+            .reserve(previous.continuous_equations.len());
+        self.storage
+            .continuous_equation_owners
+            .reserve(previous.continuous_equation_owners.len());
     }
 
     /// Register the Resolve-proven predefined `String` declaration before any

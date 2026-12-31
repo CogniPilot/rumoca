@@ -3,6 +3,7 @@
 // SPEC_0021 file-size exception - split plan: extract the tensor-node op variants and their accessors into linear_op/tensor.rs, keeping scalar register ops here; tracked as RDD2/GALEC cleanup debt (SPEC_0021 follow-up).
 
 use rumoca_core::StructuredIndexDomain;
+use rumoca_core::table_runtime::{TableClock, table_inputs};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -1140,6 +1141,7 @@ pub enum LinearOp {
     TableLookup {
         dst: Reg,
         quantity: rumoca_core::table_runtime::TableQuantity,
+        clock: Option<TableClock<Reg>>,
         table_id: Reg,
         column: Reg,
         input: Reg,
@@ -1147,6 +1149,7 @@ pub enum LinearOp {
     /// Host-backed table next-event lookup (`getNextTimeEvent`).
     TableNextEvent {
         dst: Reg,
+        clock: Option<TableClock<Reg>>,
         table_id: Reg,
         time: Reg,
     },
@@ -1994,7 +1997,7 @@ fn validate_op_sources<'a>(
             conditional_capture_range(cx, index_start, count),
         LinearOp::Move { src, .. } | LinearOp::Unary { arg: src, .. }
         | LinearOp::LoadIndexedP { index: src, .. } | LinearOp::LoadIndexedSeed { index: src, .. }
-        | LinearOp::StoreOutput { src } => single_source(cx, src),
+        | LinearOp::StoreOutput { src } => scalar_sources(cx, [src]),
         LinearOp::StoreOutputRange { start, count, stride } =>
             output_range(cx, start, count, stride),
         LinearOp::LoadIndexedRegister { base, stride, ref dimensions, ref indices, .. } =>
@@ -2023,9 +2026,9 @@ fn validate_op_sources<'a>(
         LinearOp::PureCallDirectional { ref input_starts, ref site, .. } =>
             directional_call(cx, input_starts, site),
         LinearOp::Binary { lhs, rhs, .. } | LinearOp::Compare { lhs, rhs, .. } =>
-            two_sources(cx, lhs, rhs),
+            scalar_sources(cx, [lhs, rhs]),
         LinearOp::Select { cond, if_true, if_false, .. } =>
-            three_sources(cx, cond, if_true, if_false),
+            scalar_sources(cx, [cond, if_true, if_false]),
         LinearOp::LinearSolveComponent { matrix_start, rhs_start, n, component, .. } =>
             linear_solve_sources(cx, matrix_start, rhs_start, n, component).map(Some),
         LinearOp::DotProduct { lhs_start, rhs_start, count, lhs_stride, rhs_stride, .. } =>
@@ -2051,10 +2054,11 @@ fn validate_op_sources<'a>(
         LinearOp::TensorIdentity { size, lanes, .. } => tensor_identity(cx, size, lanes),
         LinearOp::TensorLoad { count, seed_start, lanes, .. } =>
             tensor_load(cx, count, seed_start, lanes),
-        LinearOp::TableBounds { table_id, .. } => single_source(cx, table_id),
-        LinearOp::TableLookup { table_id, column, input, .. } =>
-            three_sources(cx, table_id, column, input),
-        LinearOp::TableNextEvent { table_id, time, .. } => two_sources(cx, table_id, time),
+        LinearOp::TableBounds { table_id, .. } => scalar_sources(cx, [table_id]),
+        LinearOp::TableLookup { table_id, column, input, clock, .. } =>
+            scalar_sources(cx, table_inputs([table_id, column, input], clock)),
+        LinearOp::TableNextEvent { table_id, time, clock, .. } =>
+            scalar_sources(cx, table_inputs([table_id, time], clock)),
         LinearOp::RandomInitialState { .. } | LinearOp::RandomResult { .. }
         | LinearOp::RandomState { .. } | LinearOp::ImpureRandomInit { .. }
         | LinearOp::ImpureRandom { .. } | LinearOp::ImpureRandomInteger { .. } =>
@@ -2113,34 +2117,16 @@ fn conditional_capture_range(
     Ok(None)
 }
 
-/// One operation whose only source is a single scalar register.
-fn single_source(cx: OpSources<'_>, src: Reg) -> Result<Option<Reg>, ScalarProgramRegisterError> {
-    cx.require(src)?;
-    Ok(Some(src))
-}
-
-/// One operation reading exactly two scalar source registers.
-fn two_sources(
+fn scalar_sources(
     cx: OpSources<'_>,
-    first: Reg,
-    second: Reg,
+    sources: impl IntoIterator<Item = Reg>,
 ) -> Result<Option<Reg>, ScalarProgramRegisterError> {
-    cx.require(first)?;
-    cx.require(second)?;
-    Ok(Some(first.max(second)))
-}
-
-/// One operation reading exactly three scalar source registers.
-fn three_sources(
-    cx: OpSources<'_>,
-    first: Reg,
-    second: Reg,
-    third: Reg,
-) -> Result<Option<Reg>, ScalarProgramRegisterError> {
-    cx.require(first)?;
-    cx.require(second)?;
-    cx.require(third)?;
-    Ok(Some(first.max(second).max(third)))
+    let mut highest = None;
+    for source in sources {
+        cx.require(source)?;
+        highest = highest.max(Some(source));
+    }
+    Ok(highest)
 }
 
 /// One compact affine register range projected as consecutive outputs.
@@ -2993,7 +2979,7 @@ fn random_sources(cx: OpSources<'_>) -> Result<Option<Reg>, ScalarProgramRegiste
             ..
         } => {
             cx.projection(state_index, state_len)?;
-            two_sources(cx, local_seed, global_seed)
+            scalar_sources(cx, [local_seed, global_seed])
         }
         LinearOp::RandomResult {
             state_start,
@@ -3009,9 +2995,11 @@ fn random_sources(cx: OpSources<'_>) -> Result<Option<Reg>, ScalarProgramRegiste
             cx.projection(state_index, state_len)?;
             cx.require_range(state_start, state_len).map(Some)
         }
-        LinearOp::ImpureRandomInit { seed, .. } => single_source(cx, seed),
-        LinearOp::ImpureRandom { id, .. } => single_source(cx, id),
-        LinearOp::ImpureRandomInteger { id, imin, imax, .. } => three_sources(cx, id, imin, imax),
+        LinearOp::ImpureRandomInit { seed, .. } => scalar_sources(cx, [seed]),
+        LinearOp::ImpureRandom { id, .. } => scalar_sources(cx, [id]),
+        LinearOp::ImpureRandomInteger { id, imin, imax, .. } => {
+            scalar_sources(cx, [id, imin, imax])
+        }
         _ => Err(cx.tensor_error("random source validation requires a random operation")),
     }
 }

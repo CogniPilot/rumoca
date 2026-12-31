@@ -393,26 +393,36 @@ pub(super) fn accept_step<T: RootScanTarget>(
     target: &mut T,
     policy: &MeRootSearchPolicy,
     proposal: MeStepProposal,
+    workspace: &mut RootScanWorkspace,
 ) -> Result<MeAcceptedStep, MeSessionError> {
-    let width = policy.state_count();
-    let mut left_states = try_filled(width, 0.0, "accepted-step left sample")?;
-    target.sample_states(proposal.previous().time(), &mut left_states)?;
-    policy.require_endpoint_agreement(
-        "accepted-interval left endpoint",
+    let mut sample = |point: &MeContinuousPoint, context, label| {
+        let states = workspace.sample_buffer(policy.state_count(), context)?;
+        target.sample_states(point.time(), states)?;
+        // Checked points are finite. Identical bits prove agreement and
+        // allow the scan to use the proposal's own storage, including -0.
+        if states.len() == point.width()
+            && states
+                .iter()
+                .zip(point.states())
+                .all(|(a, b)| a.to_bits() == b.to_bits())
+        {
+            return Ok(None);
+        }
+        policy.require_endpoint_agreement(label, point, states)?;
+        Ok::<_, MeSessionError>(Some(std::mem::take(states)))
+    };
+    let left = sample(
         proposal.previous(),
-        &left_states,
+        "accepted-step left sample",
+        "accepted-interval left endpoint",
     )?;
-    let mut right_states = try_filled(width, 0.0, "accepted-step right sample")?;
-    target.sample_states(proposal.accepted().time(), &mut right_states)?;
-    policy.require_endpoint_agreement(
-        "accepted-interval right endpoint",
+    let right = sample(
         proposal.accepted(),
-        &right_states,
+        "accepted-step right sample",
+        "accepted-interval right endpoint",
     )?;
     Ok(MeAcceptedStep::from_validated_proposal(
-        proposal,
-        left_states,
-        right_states,
+        proposal, left, right,
     ))
 }
 
@@ -439,6 +449,21 @@ pub(super) struct RootScanWorkspace {
     upper: ScanSample,
     states: Vec<f64>,
     indicators: Vec<f64>,
+}
+
+impl RootScanWorkspace {
+    pub(super) fn recycle_states(&mut self, states: Vec<f64>) {
+        self.states = states;
+    }
+
+    pub(super) fn sample_buffer(
+        &mut self,
+        width: usize,
+        context: &'static str,
+    ) -> Result<&mut Vec<f64>, MeSessionError> {
+        resize_scan_values(&mut self.states, width, context)?;
+        Ok(&mut self.states)
+    }
 }
 
 /// The checked monotone coordinate grid one accepted interval is scanned on.
@@ -986,7 +1011,7 @@ mod tests {
         let request = MeAdvanceRequest::new(previous.clone(), None, accepted.time(), None, None)?;
         let candidate = MeStepCandidate::new(accepted.time(), accepted.states().to_vec(), 3);
         let proposal = MeStepProposal::bind(request, candidate, previous.width())?;
-        let step = accept_step(target, &policy, proposal)?;
+        let step = accept_step(target, &policy, proposal, &mut RootScanWorkspace::default())?;
         scan_accepted_interval(target, &policy, &step, retained)
     }
 
@@ -1274,6 +1299,34 @@ mod tests {
         let application = scan(&mut target, &point(0.3, 0.05), &point(0.5, 0.25), &[0.05])
             .expect("the scan succeeds");
         assert!(application.is_none());
+    }
+
+    #[test]
+    fn accepted_steps_share_only_bit_identical_endpoint_samples() {
+        let accept = |start, end| {
+            let request = MeAdvanceRequest::new(point(0.25, start), None, 1.0, None, None).unwrap();
+            let candidate = MeStepCandidate::new(1.0, vec![end], 3);
+            let proposal = MeStepProposal::bind(request, candidate, 1).unwrap();
+            accept_step(
+                &mut LinearCrossing::new(),
+                &policy(),
+                proposal,
+                &mut RootScanWorkspace::default(),
+            )
+            .unwrap()
+        };
+        let exact = accept(0.0, 0.75);
+        assert!(std::ptr::eq(exact.left_states(), exact.previous().states()));
+        assert!(std::ptr::eq(
+            exact.right_states(),
+            exact.accepted().states()
+        ));
+
+        let near = accept(-0.0, 0.75 + f64::EPSILON);
+        assert_eq!(near.left_states()[0].to_bits(), 0.0_f64.to_bits());
+        assert_eq!(near.previous().states()[0].to_bits(), (-0.0_f64).to_bits());
+        assert_eq!(near.right_states(), [0.75]);
+        assert_ne!(near.right_states(), near.accepted().states());
     }
 
     #[test]

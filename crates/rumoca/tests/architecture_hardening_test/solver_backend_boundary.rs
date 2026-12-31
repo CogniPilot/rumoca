@@ -93,23 +93,35 @@ pub(super) fn solver_backend_dep_is_banned(_section: &str, dependency: &str) -> 
         || BANNED_EXACT.contains(&dependency)
 }
 
-/// Cargo locks optional, build, dev and target-specific dependencies too,
-/// including renamed dependencies under their actual package names.
+/// Resolve transitive references from lockfiles. A standalone tool can have
+/// an ignored lockfile, so also check its declared dependencies on a fresh checkout.
 #[test]
 fn numerical_reference_libraries_stay_out_of_the_workspace() {
     let root = workspace_root();
-    let standalone = workspace_crate_dirs(&root)
-        .into_iter()
-        .map(|dir| dir.join("Cargo.lock"))
-        .filter(|path| path.is_file());
-    for path in std::iter::once(root.join("Cargo.lock")).chain(standalone) {
-        let names = locked_packages(&path);
+    let check = |path: &Path, names: BTreeSet<String>| {
         for package in ["diffsol", "nalgebra", "faer", "faer-traits"] {
             assert!(
                 !names.contains(package),
                 "{package} entered {}",
                 path.display()
             );
+        }
+    };
+    let lock = root.join("Cargo.lock");
+    check(&lock, locked_packages(&lock));
+    for dir in workspace_crate_dirs(&root) {
+        let lock = dir.join("Cargo.lock");
+        if lock.is_file() {
+            check(&lock, locked_packages(&lock));
+        }
+        let manifest = dir.join("Cargo.toml");
+        if manifest.is_file() {
+            let content = fs::read_to_string(&manifest).expect("read crate manifest");
+            let names = all_manifest_dependency_names(&content)
+                .into_iter()
+                .map(|(_, name)| name)
+                .collect();
+            check(&manifest, names);
         }
     }
 }

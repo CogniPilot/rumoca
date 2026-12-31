@@ -16,6 +16,7 @@ pub use kinematic_states::{KinematicStates, NonKinematicReason};
 mod register_dependencies;
 #[cfg(test)]
 mod register_dependencies_tests;
+mod runtime;
 mod state_jacobian;
 pub(crate) use register_dependencies::DependencyRegisters;
 mod compact_placement;
@@ -34,6 +35,7 @@ mod tensor_update_tests;
 #[cfg(test)]
 mod shared_dependency_tests;
 
+use runtime::apply_runtime_dependency;
 use std::cmp::Reverse;
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -2197,10 +2199,10 @@ impl DependencyWalk<'_> {
         copy_dependency(&mut self.registers, dst, src, self.span)
     }
 
-    fn union<const N: usize>(
+    fn union(
         &mut self,
         dst: Reg,
-        sources: [Reg; N],
+        sources: impl IntoIterator<Item = Reg>,
     ) -> Result<(), StructuralPatternError> {
         set_union_dependency(&mut self.registers, dst, sources, self.span)
     }
@@ -3641,58 +3643,6 @@ struct LinearSolveDependency {
     n: usize,
 }
 
-fn apply_runtime_dependency(
-    registers: &mut DependencyRegisters,
-    operation: &LinearOp,
-    span: Option<Span>,
-) -> Result<(), StructuralPatternError> {
-    match operation {
-        LinearOp::TableBounds { dst, table_id, .. } => {
-            copy_dependency(registers, *dst, *table_id, span)
-        }
-        LinearOp::TableLookup {
-            dst,
-            table_id,
-            column,
-            input,
-            ..
-        } => set_union_dependency(registers, *dst, [*table_id, *column, *input], span),
-        LinearOp::TableNextEvent {
-            dst,
-            table_id,
-            time,
-        } => set_union_dependency(registers, *dst, [*table_id, *time], span),
-        LinearOp::RandomInitialState {
-            dst,
-            local_seed,
-            global_seed,
-            ..
-        } => set_union_dependency(registers, *dst, [*local_seed, *global_seed], span),
-        LinearOp::RandomResult {
-            dst,
-            state_start,
-            state_len,
-            ..
-        }
-        | LinearOp::RandomState {
-            dst,
-            state_start,
-            state_len,
-            ..
-        } => set_range_dependency(registers, *dst, *state_start, *state_len, span),
-        LinearOp::ImpureRandomInit { dst, seed } => copy_dependency(registers, *dst, *seed, span),
-        LinearOp::ImpureRandom { dst, id, .. } => copy_dependency(registers, *dst, *id, span),
-        LinearOp::ImpureRandomInteger {
-            dst,
-            id,
-            imin,
-            imax,
-            ..
-        } => set_union_dependency(registers, *dst, [*id, *imin, *imax], span),
-        _ => unreachable!("runtime dependency operation is classified by the exhaustive caller"),
-    }
-}
-
 fn set_empty_dependency(registers: &mut DependencyRegisters, dst: Reg) {
     registers.set(dst, DependencyState::empty());
 }
@@ -3712,10 +3662,10 @@ fn copy_dependency(
     Ok(())
 }
 
-fn set_union_dependency<const N: usize>(
+fn set_union_dependency(
     registers: &mut DependencyRegisters,
     dst: Reg,
-    sources: [Reg; N],
+    sources: impl IntoIterator<Item = Reg>,
     span: Option<Span>,
 ) -> Result<(), StructuralPatternError> {
     let dependencies = union_registers(registers, sources, span)?;
@@ -3787,9 +3737,9 @@ fn register_range(
     Ok(dependencies)
 }
 
-fn union_registers<const N: usize>(
+fn union_registers(
     registers: &DependencyRegisters,
-    operands: [Reg; N],
+    operands: impl IntoIterator<Item = Reg>,
     span: Option<Span>,
 ) -> Result<DependencyState, StructuralPatternError> {
     operands

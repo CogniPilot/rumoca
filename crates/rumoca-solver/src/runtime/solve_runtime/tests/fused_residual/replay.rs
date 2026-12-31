@@ -176,3 +176,83 @@ fn a_free_coordinate_keeps_its_current_value_on_every_replay() {
         assert_eq!(counts.fused.get() == 0, replayed);
     }
 }
+
+fn scalar_trial_model() -> solve::SolveModel {
+    use solve::{BinaryOp as B, LinearOp as L};
+    let mut primal = rows(false);
+    primal[2] = vec![
+        L::LoadY { dst: 0, index: 4 },
+        L::LoadP { dst: 1, index: 0 },
+        L::LoadTime { dst: 2 },
+        L::Binary {
+            dst: 3,
+            op: B::Mul,
+            lhs: 0,
+            rhs: 0,
+        },
+        L::Binary {
+            dst: 4,
+            op: B::Sub,
+            lhs: 3,
+            rhs: 1,
+        },
+        L::Binary {
+            dst: 5,
+            op: B::Add,
+            lhs: 4,
+            rhs: 2,
+        },
+        L::StoreOutput { src: 5 },
+    ];
+    let mut model = fused_model_with(primal);
+    let mut jvp = rows(true);
+    jvp[2] = vec![
+        L::LoadY { dst: 0, index: 4 },
+        L::LoadSeed { dst: 1, index: 4 },
+        L::Binary {
+            dst: 2,
+            op: B::Mul,
+            lhs: 0,
+            rhs: 1,
+        },
+        L::Binary {
+            dst: 3,
+            op: B::Add,
+            lhs: 2,
+            rhs: 2,
+        },
+        L::StoreOutput { src: 3 },
+    ];
+    set_test_implicit_jvp(&mut model, jvp, "scalar_trial_jvp.mo");
+    let blocks = [0..4, 4..5].map(|range| solve::AlgebraicProjectionBlock {
+        rows: range.clone().collect(),
+        y_indices: range.collect(),
+        tearing: None,
+        alternate_charts: Vec::new(),
+    });
+    model.problem.continuous.algebraic_projection_plan.blocks = Vec::from(blocks).into();
+    derive_test_structural_artifacts(&mut model);
+    model
+}
+
+#[test]
+fn a_scalar_trial_is_reused_only_for_identical_reads_and_success() {
+    let (runtime, counts) = fused_runtime_with(&scalar_trial_model());
+    let projection = super::super::native_projection_jvp::selected_projection(&runtime, false);
+    reset(&counts);
+    let evaluate =
+        |z, p, t, other| projection.eval_implicit_residual_row(4, &[other, 0., 0., 0., z], &[p], t);
+    assert_eq!(evaluate(2., 1., 0., 2.).unwrap(), Some(3.));
+    assert_eq!(evaluate(2., 1., 0., 3.).unwrap(), Some(3.));
+    assert_eq!(counts.single.get(), 1);
+    assert_eq!(evaluate(2., 1., -0., 3.).unwrap(), Some(3.));
+    assert_eq!(evaluate(2., 4., -0., 3.).unwrap(), Some(0.));
+    assert_eq!(evaluate(3., 4., -0., 3.).unwrap(), Some(5.));
+    assert_eq!(counts.single.get(), 4);
+    counts.fail_single.set(true);
+    assert!(evaluate(4., 4., -0., 3.).is_err());
+    assert!(evaluate(3., 4., -0., 3.).is_err());
+    counts.fail_single.set(false);
+    assert_eq!(evaluate(3., 4., -0., 3.).unwrap(), Some(5.));
+    assert_eq!(counts.single.get(), 7);
+}

@@ -17,6 +17,7 @@ fn time_table() -> (f64, Vec<rumoca_core::ExternalTableData>) {
 
 fn table_value_op() -> LinearOp {
     LinearOp::TableLookup {
+        clock: None,
         quantity: rumoca_core::table_runtime::TableQuantity::Value,
         dst: 3,
         table_id: 0,
@@ -69,6 +70,7 @@ fn eval_row_supports_solve_ir_table_bounds_and_next_event_ops() {
             max: true,
         },
         LinearOp::TableNextEvent {
+            clock: None,
             dst: 3,
             table_id: 0,
             time: 1,
@@ -118,6 +120,7 @@ fn eval_row_hydrates_serialized_external_table_data() {
         LinearOp::LoadP { dst: 0, index: 0 },
         LinearOp::Const { dst: 1, value: 0.0 },
         LinearOp::TableNextEvent {
+            clock: None,
             dst: 2,
             table_id: 0,
             time: 1,
@@ -181,6 +184,7 @@ fn table_next_event(tables: &[rumoca_core::ExternalTableData], time: f64) -> f64
             value: time,
         },
         LinearOp::TableNextEvent {
+            clock: None,
             dst: 2,
             table_id: 0,
             time: 1,
@@ -359,6 +363,7 @@ fn eval_row_missing_table_next_event_preserves_diagnostic_without_a_column() {
         },
         LinearOp::Const { dst: 1, value: 0.0 },
         LinearOp::TableNextEvent {
+            clock: None,
             dst: 2,
             table_id: 0,
             time: 1,

@@ -49,7 +49,7 @@ fn operation_3(
     v0: f64,
 ) -> bool {
     let mut v1: bool;
-    v1 = ((v0).abs() <= f64::from_bits(9218868437227405311));
+    v1 = (v0.abs() <= f64::from_bits(9218868437227405311));
     v1
 }
 
@@ -62,7 +62,7 @@ pub(crate) fn array_event_order(
 ) -> bool {
     let mut v3: bool;
     let mut v4: f64;
-    v4 = rumoca_real_max(v2, (f64::from_bits(4427486594234968593) * (f64::from_bits(4607182418800017408) + rumoca_real_max((v0).abs(), (v1).abs()))));
+    v4 = rumoca_real_max(v2, (f64::from_bits(4427486594234968593) * (f64::from_bits(4607182418800017408) + rumoca_real_max(v0.abs(), v1.abs()))));
     v3 = ((operation_3(v0) && operation_3(v1)) && ((v0 <= v1) || ((v0 - v1) <= v4)));
     v3
 }
@@ -75,7 +75,7 @@ pub(crate) fn array_changed(
     v2: f64,
 ) -> bool {
     let mut v3: bool;
-    v3 = (((v0 - v1)).abs() > ((v2).abs() * rumoca_real_max(f64::from_bits(4607182418800017408), rumoca_real_max((v0).abs(), (v1).abs()))));
+    v3 = ((v0 - v1).abs() > (v2.abs() * rumoca_real_max(f64::from_bits(4607182418800017408), rumoca_real_max(v0.abs(), v1.abs()))));
     v3
 }
 
@@ -89,8 +89,8 @@ pub(crate) fn array_transition(
 ) -> (bool, f64) {
     let mut v4: bool;
     let mut v5: f64;
-    v4 = (if ((v0).abs() > v2) { (((v1).abs() <= v2) || v3) } else { (((v1).abs() > v2) && v3) });
-    v5 = (if ((v1).abs() > v2) { v1 } else { (-v0) });
+    v4 = (if (v0.abs() > v2) { ((v1.abs() <= v2) || v3) } else { ((v1.abs() > v2) && v3) });
+    v5 = (if (v1.abs() > v2) { v1 } else { (-v0) });
     (v4, v5)
 }
 
@@ -102,7 +102,7 @@ pub(crate) fn array_coincides(
     v2: f64,
 ) -> bool {
     let mut v3: bool;
-    v3 = (((v1 - v0)).abs() <= v2);
+    v3 = ((v1 - v0).abs() <= v2);
     v3
 }
 
@@ -114,7 +114,7 @@ fn operation_8(
     v2: f64,
 ) -> f64 {
     let mut v3: f64;
-    v3 = rumoca_real_max(((v2 * f64::from_bits(4372995238176751616)) * ((v0).abs() + (v1).abs())), f64::from_bits(4503599627370496));
+    v3 = rumoca_real_max(((v2 * f64::from_bits(4372995238176751616)) * (v0.abs() + v1.abs())), f64::from_bits(4503599627370496));
     v3
 }
 
@@ -143,7 +143,7 @@ pub(crate) fn array_grid(
     let mut v7: f64;
     v6 = (v1 - v0);
     v4 = ((v6 > f64::from_bits(0)) && operation_3(v6));
-    v3 = (if (v4 && (v2 > f64::from_bits(0))) { ((v6 / v2)).ceil() } else { f64::from_bits(0) });
+    v3 = (if (v4 && (v2 > f64::from_bits(0))) { (v6 / v2).ceil() } else { f64::from_bits(0) });
     v5 = ((v3 >= f64::from_bits(4607182418800017408)) && (v3 <= f64::from_bits(4845873199050653696)));
     if v5 {
         v7 = (v6 / v3);
@@ -182,7 +182,7 @@ pub(crate) fn array_agreement(
 ) -> (f64, bool) {
     let mut v5: f64;
     let mut v6: bool;
-    v5 = rumoca_real_max(v3, (v4 * rumoca_real_max(rumoca_real_max(v0, (v1).abs()), (v2).abs())));
-    v6 = (((v1 - v2)).abs() <= v5);
+    v5 = rumoca_real_max(v3, (v4 * rumoca_real_max(rumoca_real_max(v0, v1.abs()), v2.abs())));
+    v6 = ((v1 - v2).abs() <= v5);
     (v5, v6)
 }

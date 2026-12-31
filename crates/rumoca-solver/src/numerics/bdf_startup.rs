@@ -26,7 +26,7 @@ fn operation_0(
     v1: f64,
 ) -> bool {
     let mut v2: bool;
-    v2 = ((v0 * (v1).sqrt()) < f64::from_bits(4607182418800017408));
+    v2 = ((v0 * v1.sqrt()) < f64::from_bits(4607182418800017408));
     v2
 }
 
@@ -57,8 +57,8 @@ fn operation_2(
     let mut v8: f64;
     v5 = operation_0(v1, v2);
     v6 = (if v5 { f64::from_bits(4587366580439587226) } else { f64::from_bits(4602678819172646912) });
-    v7 = (v0 * ((v6 / rumoca_real_max(v6, v1))).sqrt());
-    v8 = (if (v1 > f64::from_bits(0)) { rumoca_real_min(v3, (v0 * rumoca_real_min(f64::from_bits(4627730092099895296), ((v6).portable_powf((f64::from_bits(4607182418800017408) / f64::from_bits(4613937818241073152))) / (((v2).portable_powf((f64::from_bits(4607182418800017408) / f64::from_bits(4613937818241073152))) * v1)).sqrt())))) } else { f64::from_bits(0) });
+    v7 = (v0 * (v6 / rumoca_real_max(v6, v1)).sqrt());
+    v8 = (if (v1 > f64::from_bits(0)) { rumoca_real_min(v3, (v0 * rumoca_real_min(f64::from_bits(4627730092099895296), ((v6).portable_powf((f64::from_bits(4607182418800017408) / f64::from_bits(4613937818241073152))) / ((v2).portable_powf((f64::from_bits(4607182418800017408) / f64::from_bits(4613937818241073152))) * v1).sqrt())))) } else { f64::from_bits(0) });
     v4 = [v7, (if v5 { f64::from_bits(4602678819172646912) } else { f64::from_bits(4607182418800017408) }), operation_1(v8, v7, v5)];
     Some(v4)
 }
@@ -94,7 +94,7 @@ fn operation_4(
     v3: f64,
 ) -> f64 {
     let mut v4: f64;
-    v4 = (if ((v2).abs() > f64::from_bits(0)) { rumoca_real_min(v0, ((f64::from_bits(4576918229304087675) * rumoca_real_max((v1).abs(), v3)) / (v2).abs())) } else { v0 });
+    v4 = (if (v2.abs() > f64::from_bits(0)) { rumoca_real_min(v0, ((f64::from_bits(4576918229304087675) * rumoca_real_max(v1.abs(), v3)) / v2.abs())) } else { v0 });
     v4
 }
 
@@ -106,7 +106,7 @@ fn operation_5(
     v2: f64,
 ) -> f64 {
     let mut v3: f64;
-    v3 = rumoca_real_max(((v2 * f64::from_bits(4372995238176751616)) * ((v0).abs() + (v1).abs())), f64::from_bits(4503599627370496));
+    v3 = rumoca_real_max(((v2 * f64::from_bits(4372995238176751616)) * (v0.abs() + v1.abs())), f64::from_bits(4503599627370496));
     v3
 }
 
@@ -128,7 +128,7 @@ fn operation_7(
     v1: f64,
 ) -> f64 {
     let mut v2: f64;
-    v2 = rumoca_real_max(rumoca_real_min(((f64::from_bits(4616189618054758400) * f64::from_bits(4372995238176751616)) * (v1).abs()), f64::from_bits(4412443251819771522)), (f64::from_bits(4611686018427387904) * operation_6(v0, f64::from_bits(0))));
+    v2 = rumoca_real_max(rumoca_real_min(((f64::from_bits(4616189618054758400) * f64::from_bits(4372995238176751616)) * v1.abs()), f64::from_bits(4412443251819771522)), (f64::from_bits(4611686018427387904) * operation_6(v0, f64::from_bits(0))));
     v2
 }
 
@@ -164,7 +164,7 @@ fn operation_9(
     v3: f64,
 ) -> f64 {
     let mut v4: f64;
-    v4 = (v0 / (v2 + (v3 * (v1).abs())));
+    v4 = (v0 / (v2 + (v3 * v1.abs())));
     v4
 }
 
@@ -202,7 +202,7 @@ fn operation_12(
     v1: f64,
 ) -> f64 {
     let mut v2: f64;
-    v2 = ((v0 / v1)).sqrt();
+    v2 = (v0 / v1).sqrt();
     v2
 }
 
@@ -212,7 +212,7 @@ fn operation_13(
     v0: f64,
 ) -> bool {
     let mut v1: bool;
-    v1 = ((v0).abs() <= f64::from_bits(9218868437227405311));
+    v1 = (v0.abs() <= f64::from_bits(9218868437227405311));
     v1
 }
 
@@ -282,7 +282,7 @@ fn operation_16(
     v3: f64,
 ) -> f64 {
     let mut v4: f64;
-    v4 = (v0 + ((v1).abs() * (v2 / v3)));
+    v4 = (v0 + (v1.abs() * (v2 / v3)));
     v4
 }
 
@@ -345,7 +345,7 @@ fn operation_19(
     v5: f64,
 ) -> f64 {
     let mut v6: f64;
-    v6 = (operation_9((v0 * (v1 - v2)), v3, v4, v5)).abs();
+    v6 = operation_9((v0 * (v1 - v2)), v3, v4, v5).abs();
     v6
 }
 
@@ -436,7 +436,7 @@ fn operation_23(
     v3: f64,
 ) -> f64 {
     let mut v4: f64;
-    v4 = (if (((v2 * v3) > f64::from_bits(4607182418800017408)) && (v1 > f64::from_bits(0))) { rumoca_real_min(v2, (v0 * ((f64::from_bits(4611686018427387904) / v1)).sqrt())) } else { v2 });
+    v4 = (if (((v2 * v3) > f64::from_bits(4607182418800017408)) && (v1 > f64::from_bits(0))) { rumoca_real_min(v2, (v0 * (f64::from_bits(4611686018427387904) / v1).sqrt())) } else { v2 });
     v4
 }
 
@@ -460,14 +460,14 @@ fn operation_24(
     let mut v13: f64;
     let mut v14: f64;
     let mut v15: f64;
-    v9 = ((v1).abs() / (v6).sqrt());
+    v9 = (v1.abs() / v6.sqrt());
     v10 = rumoca_real_max(v4, v9);
-    v11 = rumoca_real_min((v2).abs(), rumoca_real_max(v10, (v7 * (v2).abs())));
-    v12 = ((v5 - (v6 * (v3).abs()))).abs();
-    v13 = (v7).sqrt();
+    v11 = rumoca_real_min(v2.abs(), rumoca_real_max(v10, (v7 * v2.abs())));
+    v12 = (v5 - (v6 * v3.abs())).abs();
+    v13 = v7.sqrt();
     v14 = rumoca_real_max((v13 * v5), (v12 + (v6 * rumoca_real_max((v4 / v13), v9))));
     v15 = (v0 / rumoca_real_min((v5 + (v6 * v11)), v14));
-    v8 = [(operation_9(v0, v2, v5, v6)).abs(), (v15 * v15)];
+    v8 = [operation_9(v0, v2, v5, v6).abs(), (v15 * v15)];
     Some(v8)
 }
 
@@ -513,7 +513,7 @@ fn operation_27(
 ) -> f64 {
     let mut v4: f64;
     let mut v5: f64;
-    v5 = rumoca_real_min(((f64::from_bits(4607182418800017408) / rumoca_real_max(f64::from_bits(4607182418800017408), v1))).portable_powf((f64::from_bits(4607182418800017408) / f64::from_bits(4613937818241073152))), ((f64::from_bits(4607182418800017408) / rumoca_real_max(f64::from_bits(4607182418800017408), v2))).sqrt());
+    v5 = rumoca_real_min(((f64::from_bits(4607182418800017408) / rumoca_real_max(f64::from_bits(4607182418800017408), v1))).portable_powf((f64::from_bits(4607182418800017408) / f64::from_bits(4613937818241073152))), (f64::from_bits(4607182418800017408) / rumoca_real_max(f64::from_bits(4607182418800017408), v2)).sqrt());
     v4 = operation_1((v0 * v5), v3, true);
     v4
 }
@@ -526,7 +526,7 @@ fn operation_28(
     v2: bool,
 ) -> f64 {
     let mut v3: f64;
-    v3 = (v0 + (if v2 { v1 } else { (v1).abs() }));
+    v3 = (v0 + (if v2 { v1 } else { v1.abs() }));
     v3
 }
 
@@ -632,7 +632,7 @@ fn operation_31(
     v6: bool,
 ) -> Option<[f64; 3usize]> {
     let mut v7: [f64; 3usize];
-    v7 = [(if (v4 && (!v5)) { (v0 + (v3).abs()) } else { v0 }), (if (v5 && (!v4)) { rumoca_real_max(v1, (v3).abs()) } else { v1 }), (if (v4 || v5) { v2 } else { (v2 + (if v6 { v3 } else { (v3).abs() })) })];
+    v7 = [(if (v4 && (!v5)) { (v0 + v3.abs()) } else { v0 }), (if (v5 && (!v4)) { rumoca_real_max(v1, v3.abs()) } else { v1 }), (if (v4 || v5) { v2 } else { (v2 + (if v6 { v3 } else { v3.abs() })) })];
     Some(v7)
 }
 

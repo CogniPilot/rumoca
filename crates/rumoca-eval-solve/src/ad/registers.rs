@@ -195,11 +195,13 @@ impl<'a> AdBuilder<'a> {
         table_id: Reg,
         column: Reg,
         input: Reg,
+        clock: Option<rumoca_core::table_runtime::TableClock<Reg>>,
     ) -> Result<Reg, SolveDerivationError> {
         let dst = self.alloc_reg()?;
         self.ops.push(LinearOp::TableLookup {
             quantity,
             dst,
+            clock,
             table_id,
             column,
             input,
@@ -211,10 +213,12 @@ impl<'a> AdBuilder<'a> {
         &mut self,
         table_id: Reg,
         time: Reg,
+        clock: Option<rumoca_core::table_runtime::TableClock<Reg>>,
     ) -> Result<Reg, SolveDerivationError> {
         let dst = self.alloc_reg()?;
         self.ops.push(LinearOp::TableNextEvent {
             dst,
+            clock,
             table_id,
             time,
         });
