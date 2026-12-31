@@ -1,6 +1,9 @@
 //! Backward differences on a uniform grid. Rejected trials use separate
 //! storage and cannot alter the last accepted polynomial.
 
+#[cfg(test)]
+mod tests;
+
 use super::equations::{Failure, Trial, finite};
 use super::{
     MeIntegrationError, MeNumericalFailure, accepted_interval_contains, decay::Series, kernels,
@@ -236,17 +239,33 @@ impl History {
             kernels::sample_coordinates([self.left_time, self.time, time]);
         match extension {
             Extension::Differences(step) => {
-                let order = step.order.index() as i64;
-                let mut weights = [0.0; 2 * WEIGHTS.len()];
-                grid::array_weights(order, from_right, &mut weights).ok_or_else(invalid_grid)?;
-                for ((out, &left), &row) in states.iter_mut().zip(&self.left).zip(&self.rows) {
-                    *out = grid::array_interpolate(order, left, row, &weights, from_left)
-                        .ok_or_else(invalid_grid)?;
-                }
+                on_grid!(
+                    step.order,
+                    self,
+                    interpolate_rows,
+                    states,
+                    from_left,
+                    from_right
+                )?;
             }
             Extension::Series => self.series.sample(from_left, states),
         }
         finite(states).map_err(|_| numerical(failure, "nonfinite BDF sample"))
+    }
+
+    fn interpolate_rows<const K: i64>(
+        &self,
+        states: &mut [f64],
+        from_left: f64,
+        from_right: f64,
+    ) -> Result<(), MeIntegrationError> {
+        let mut weights = [0.0; 2 * WEIGHTS.len()];
+        grid::array_weights(K, from_right, &mut weights).ok_or_else(invalid_grid)?;
+        for ((out, &left), &row) in states.iter_mut().zip(&self.left).zip(&self.rows) {
+            *out = grid::array_interpolate(K, left, row, &weights, from_left)
+                .ok_or_else(invalid_grid)?;
+        }
+        Ok(())
     }
 }
 
