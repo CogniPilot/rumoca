@@ -73,6 +73,9 @@ const edits = new Map([
       + "import {revealClock,revealSpan} from './generated/scene-projections.mjs';\n"
       + '\n'
       + '// Register the visual root separately from scenery, camera targets and collision meshes.\n'],
+    // The cue is the library's recording, which the site publishes once (librarySounds, site.mjs).
+    ["const spawnCue=new URL('./assets/audio/magic-smite.mp3',import.meta.url);\n",
+      "const spawnCue=new URL('../library/audio/Effects/magic-smite.opus',import.meta.url);\n"],
     ['const scanDuration=900;\n',
       'const scan=revealClock(0,0,0);\n'],
     ['  const offset=previous?.playhead??previous?.offset??(removing?scanDuration:0);\n',
