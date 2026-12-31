@@ -1,6 +1,7 @@
 const WORKSPACE_METADATA_PATH = 'rumoca-workspace.json';
 const WORKSPACE_EDITOR_STATE_PATH = 'rumoca-editor-state.json';
 const WORKSPACE_CACHE_PREFIX = 'rumoca-cache/';
+const LIBRARY_PREFIX = 'libraries/';
 const WORKSPACE_SCHEMA_VERSION = 1;
 const WORKSPACE_EDITOR_STATE_VERSION = 1;
 const WORKSPACE_EDITOR_STATE_KEYS = new Set([
@@ -369,6 +370,19 @@ export function createWorkspaceFilesystem() {
         updateActiveDocumentContent(source);
     }
 
+    // A library lives in a folder of its own, which holds nothing else when it
+    // is chosen, so its files and the user's never share a path.
+    function freeLibraryFolder(fileName) {
+        const name = normalizePath(fileName).split('/').pop().replace(/\.zip$/i, '') || 'library';
+        const taken = (folder) => folders.has(folder)
+            || Array.from(files.keys()).some((path) => path === folder || path.startsWith(`${folder}/`));
+        let folder = `${LIBRARY_PREFIX}${name}`;
+        for (let count = 2; taken(folder); count += 1) {
+            folder = `${LIBRARY_PREFIX}${name} (${count})`;
+        }
+        return folder;
+    }
+
     function replacePackageArchive(archiveId, fileName, archiveFiles) {
         const normalizedArchiveId = String(archiveId || '').trim();
         if (!normalizedArchiveId) {
@@ -377,6 +391,7 @@ export function createWorkspaceFilesystem() {
 
         removePackageArchive(normalizedArchiveId);
 
+        const folder = freeLibraryFolder(fileName);
         const normalizedEntries = Object.entries(archiveFiles || {})
             .map((
                 [path, content],
@@ -385,6 +400,7 @@ export function createWorkspaceFilesystem() {
                 normalizeArchiveFileContent(path, content),
             ])
             .filter(([path]) => Boolean(path))
+            .map(([path, content]) => [`${folder}/${path}`, content])
             .sort(([lhs], [rhs]) => lhs.localeCompare(rhs));
 
         for (const [path, content] of normalizedEntries) {
@@ -409,7 +425,9 @@ export function createWorkspaceFilesystem() {
         const archive = packageArchives.get(normalizedArchiveId);
         if (archive) {
             for (const path of archive.paths) {
-                files.delete(path);
+                if (files.get(path)?.archiveId === normalizedArchiveId) {
+                    files.delete(path);
+                }
             }
         }
         packageArchives.delete(normalizedArchiveId);

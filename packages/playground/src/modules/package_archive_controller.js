@@ -784,18 +784,7 @@ export function createPackageArchiveController({
 
             for (const { path, file: zipFile } of moFiles) {
                 const content = await zipFile.async('string');
-                const parts = path.split('/');
-                let normalizedPath;
-                if (parts.length > 1 && /(?:Standard)?Library|^MSL/i.test(parts[0])) {
-                    normalizedPath = parts.slice(1).join('/');
-                } else if (parts.length > 0) {
-                    parts[0] = parts[0].replace(/[\s-][\d.]+$/, '');
-                    normalizedPath = parts.join('/');
-                } else {
-                    normalizedPath = path;
-                }
-
-                data[normalizedPath] = content;
+                data[path] = content;
                 processedCount++;
                 if (processedCount % 50 === 0 || processedCount === moFiles.length) {
                     const extractPercent = (processedCount / moFiles.length) * 100;
@@ -827,12 +816,13 @@ export function createPackageArchiveController({
                 workspaceFs?.removePackageArchive(previousArchiveId);
                 workspaceFs?.removeCacheFile?.(packageArchiveCachePath(previousArchiveId));
             }
+            workspaceFs.replacePackageArchive(archiveId, file.name, data);
             loadedPackageArchives.set(archiveId, {
                 file_name: file.name,
                 file_count: fileCount,
-                files: data,
+                files: workspaceFs.getPackageArchiveFiles(archiveId),
+                archive_files: data,
             });
-            workspaceFs?.replacePackageArchive(archiveId, file.name, data);
             onPackageArchivesChanged?.();
             packageArchiveRowIds.set(index, archiveId);
             rebuildStagedSourceRootsFromArchives();
@@ -867,12 +857,15 @@ export function createPackageArchiveController({
                 workspaceFs?.removePackageArchive(archiveId);
                 workspaceFs?.removeCacheFile?.(packageArchiveCachePath(archiveId));
                 if (previousArchiveId && previousArchiveEntry) {
-                    loadedPackageArchives.set(previousArchiveId, previousArchiveEntry);
-                    workspaceFs?.replacePackageArchive(
+                    workspaceFs.replacePackageArchive(
                         previousArchiveId,
                         previousArchiveEntry.file_name,
-                        previousArchiveEntry.files,
+                        previousArchiveEntry.archive_files,
                     );
+                    loadedPackageArchives.set(previousArchiveId, {
+                        ...previousArchiveEntry,
+                        files: workspaceFs.getPackageArchiveFiles(previousArchiveId),
+                    });
                     packageArchiveRowIds.set(index, previousArchiveId);
                 } else {
                     packageArchiveRowIds.delete(index);

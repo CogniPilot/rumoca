@@ -93,11 +93,11 @@ function packageArchiveRoundTrip() {
 
   const archiveFiles = restored.getPackageArchiveFiles("msl");
   assert(
-    archiveFiles["Modelica/package.mo"]?.includes("package Modelica"),
+    archiveFiles["libraries/Modelica/Modelica/package.mo"]?.includes("package Modelica"),
     "expected restored archive to keep package.mo contents",
   );
   assert(
-    archiveFiles["Modelica/Icons.mo"]?.includes("package Icons"),
+    archiveFiles["libraries/Modelica/Modelica/Icons.mo"]?.includes("package Icons"),
     "expected restored archive to keep Icons.mo contents",
   );
 }
@@ -115,7 +115,7 @@ function binaryArchiveRoundTrip() {
   restored.loadArchiveEntries(entries);
 
   const archiveFiles = restored.getPackageArchiveFiles("msl");
-  const restoredCache = archiveFiles["Modelica/cache.bin"];
+  const restoredCache = archiveFiles["libraries/Modelica/Modelica/cache.bin"];
   assert(
     restoredCache instanceof Uint8Array,
     `expected cache archive entry to remain binary, got ${Object.prototype.toString.call(restoredCache)}`,
@@ -145,7 +145,7 @@ function packageArchiveRemovalCleansFiles() {
     "expected no package archives after removal",
   );
   assert(
-    !workspaceFs.listFiles().some((file) => file.path === "Lib/package.mo"),
+    !workspaceFs.listFiles().some((file) => file.path.endsWith("Lib/package.mo")),
     "expected package-archive files to be removed with archive removal",
   );
 }
