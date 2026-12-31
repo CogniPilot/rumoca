@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { constants, gzipSync } from 'node:zlib';
 import {runCodegen} from '../lab/build-weather-runtime.mjs';
 import {describeAst, documentGroup} from './reference-sources.mjs';
 import {modelMetadata} from '../../infra/modelica_models/model-metadata.mjs';
@@ -49,7 +50,8 @@ export function referenceEntries(repo) {
 }
 
 // A view fetches one namespace, never all the component tables and documentation at once.
-function writeHeaders(directory,entries) {
+// The files are published only gzip-compressed; fetchDocumentation unpacks them.
+export function writeHeaders(directory,entries) {
   const groups = new Map(), index = [];
   for (const entry of entries.values()) {
     const {id,parent,path,kind,description} = entry;
@@ -59,8 +61,9 @@ function writeHeaders(directory,entries) {
     groups.get(name).push(entry);
   }
   mkdirSync(directory,{recursive:true});
-  writeFileSync(join(directory,'index.json'),JSON.stringify(index));
-  for (const [name,rows] of groups) writeFileSync(join(directory,name+'.json'),JSON.stringify(rows));
+  for (const [name,rows] of [['index',index],...groups]) {
+    writeFileSync(join(directory,name+'.json.gz'),gzipSync(JSON.stringify(rows),{level:constants.Z_BEST_COMPRESSION}));
+  }
 }
 
 function publishSources(repo,out,revision,paths,changes = new Map()) {

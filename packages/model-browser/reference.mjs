@@ -1,4 +1,4 @@
-import {classUrl, describeAst, documentationGroup, documentedClass, parseSource, safeDocumentation, sourceFor, sourceIndex} from './reference-sources.mjs';
+import {classUrl, describeAst, documentationGroup, documentedClass, fetchDocumentation, parseSource, safeDocumentation, sourceFor, sourceIndex} from './reference-sources.mjs';
 
 const $ = id => document.getElementById(id);
 const elt = (tag,text) => Object.assign(document.createElement(tag), {textContent: text ?? ''});
@@ -182,7 +182,7 @@ try {
   if (directory) {
     // The base deployment may omit optional packs from its published source list.
     const published = new Set(paths);
-    const index = await fetchJson(directory+'/index.json');
+    const index = await fetchDocumentation(directory,'index');
     classes = new Map(index.filter(entry => published.has(entry.path)).map(entry => [entry.id,entry]));
   } else classes = sourceIndex(paths);
   $('doc-packages').append(...[...classes.values()].filter(entry => !entry.parent)
