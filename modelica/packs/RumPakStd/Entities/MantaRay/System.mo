@@ -10,7 +10,17 @@ model System "Gliding ray with two independently hinged contact surfaces"
   input Real breach(min=0,max=1)=0;
   output Real cadence=plant.activity[1];
   output Real thrust=plant.thrust;
+  output Real portWing=plant.wingJoints[1],starboardWing=plant.wingJoints[2];
+  extends Rumoca.Marine.Environment.SwimmerDisplacement(
+    wakeStations={-1.2,-.75,-.35,0,.35,.75,1.2},wakeRadius={.3,.48,.48,.48,.48,.48,.4},
+    wakeHeading=heading,wakePitch=plant.state[8],wakeForward=torso.forward*throughWater,
+    wakeLateral=torso.port*throughWater,wakeVolume=sections);
 protected
+  Real throughWater[3]=swimmingVelocity-water[1,:];
+  // Split the disc between the two sides, retaining each wing's own immersion.
+  constant Real discShare[6]={.08,.18,.24,.24,.18,.08},wingShare[6]={0,.15,.35,.35,.15,0};
+  Real sections[2,6]={{.5*plant.surfaceVolume[1]*discShare[j]+plant.surfaceVolume[i+1]*wingShare[j]
+    for j in 1:6} for i in 1:2};
   Plant plant(pilot={1-patrol,turn,pitch,effort,bank},sprint=sprint,
       breach=breach,autoBreach=patrol,
     initialPosition=spawn.positionENU,initialYaw=spawn.yawENU,

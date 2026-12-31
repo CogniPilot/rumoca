@@ -6,6 +6,7 @@ import {emptyWorldCameraViews, mountSceneCamera} from './scene-camera.mjs';
 import {guardedFrame} from './frame-errors.mjs';
 
 import {groundGrid} from './ground-grid.mjs';
+import {bindHinges} from './linked-visual.mjs';
 import {labRuntime} from './modelica-gltf.mjs';
 
 async function emptyViewport(canvas, signal, redraw, ocean) {
@@ -146,6 +147,8 @@ async function mountEmptyWorld(canvas, reset, signal) {
     const slots = new Map(names.map((name, i) => [name, i]));
     let values;
     const read = name => values?.[slots.get(name)];
+    // Flight effects already drive the panel aircraft's hinges.
+    const poseHinges = access.panel ? undefined : bindHinges(placement.body,read);
     surface.bindLights(placement,read,signal,redraw);
     if (audio?.length || placement.world.ambience || placement.district?.ambience) {
       const effects = media.mountAudioEffects(signal,hud.radio);
@@ -185,6 +188,7 @@ async function mountEmptyWorld(canvas, reset, signal) {
     }, {once:true});
     return (sample,terminal) => {
       values = sample;
+      poseHinges?.();
       heightAboveGround = read('heightAboveTerrain') ?? read('heightAboveAirport');
       cameraPane.impact(placement,terminal ?? read('crashTime') >= 0);
     };

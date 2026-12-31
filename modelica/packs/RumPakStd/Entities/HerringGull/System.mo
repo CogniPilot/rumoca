@@ -12,6 +12,27 @@ model System "Flapping bird interacting with terrain, supports and other entitie
   output Real power=plant.power;
   output Real roll=plant.memory[1];
   output Real immersion=plant.surfaceMotion[1];
+  output Real portShoulder(unit="rad")=plant.joints[1];
+  output Real portWrist(unit="rad")=plant.joints[2];
+  output Real starboardShoulder(unit="rad")=plant.joints[3];
+  output Real starboardWrist(unit="rad")=plant.joints[4];
+  output Real shoulderSweep(unit="rad")=plant.shoulderSweep;
+  output Real wristSweep(unit="rad")=plant.wristSweep;
+  output Real incidence(unit="rad")=plant.memory[5];
+  output Real tailPitch(unit="rad")=plant.tailState[1];
+  output Real tailCant(unit="rad")=plant.tailState[2];
+  output Real tailSpread(unit="rad")=plant.tailState[5]-.30;
+  // The neck lifts as the wings furl on the water. Stabilise the gaze against bank and pitch.
+  output Real neckLift(unit="rad")=.58*plant.shoulderSweep;
+  output Real headPitch(unit="rad")=-neckLift+.248*plant.shoulderSweep-.81*plant.memory[3];
+  output Real headRoll(unit="rad")=.74*roll;
+  output Real toeTuck(unit="rad")=1.22*(1-plant.paddlePose);
+  output Real portFold(unit="rad")=Visual.halfFan-asin(sin(Visual.halfFan)*plant.webSpread[1]);
+  output Real starboardFold(unit="rad")=Visual.halfFan-asin(sin(Visual.halfFan)*plant.webSpread[2]);
+  output Real portHip(unit="rad")=plant.joints[5];
+  output Real starboardHip(unit="rad")=plant.joints[6];
+  output Real portAnkle(unit="rad")=plant.paddleState[2];
+  output Real starboardAnkle(unit="rad")=plant.paddleState[3];
 protected
   Plant plant(initialPosition=spawn.positionENU,initialYaw=spawn.yawENU,
     wind=air[1,1:2],waterCurrent=water[1,1:2],seaLevel=surface[1],offset=0,glideOnly=glideOnly,pilot=pilot,

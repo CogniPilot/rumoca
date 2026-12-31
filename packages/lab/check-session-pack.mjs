@@ -45,20 +45,49 @@ function checkPlanning(Player,archive,digest,args,image,plain) {
   }
 }
 
-// A single frame misses the articulated tail instability under sustained load.
-// Drive through the same controls and output sampling as the live player.
-function checkHumpback(player) {
-  for (const [key,input] of [['ShiftLeft','sprint'],['KeyF','breach']]) {
-    player.key('Home',false);
-    player.key(key,true);
-    for (let i=0;i<150;i++) {
-      assert(sample(player,.02).every(Number.isFinite), 'Nonfinite output during ' + input);
-    }
-    assert.equal(new Map(player.inputs()).get(input),1);
-    assert(Math.abs(player.time()-3)<1e-8, input + ' stopped advancing');
-    player.key(key,false);
-    player.key('Home',true);
-    sample(player,0);
+// A single frame misses the instability under sustained tail loads. Feed the
+// controls through the player and check what reaches the pose and wake binders.
+function checkStroke(player,keys,input,joint,{frames=150,dt=.02,delay=0,swimming=true}={}) {
+  player.key('Home',false);
+  for(let i=0;i<delay;i++) sample(player,dt);
+  for(const key of keys) player.key(key,true);
+  const slot=player.instrument_names().indexOf('system.'+joint);
+  assert(slot>=0,'Missing joint '+joint);
+  let low=Infinity,high=-Infinity,displaced=false,trail=false;
+  for(let i=0;i<frames;i++) {
+    assert(sample(player,dt).every(Number.isFinite),'Nonfinite output during '+input);
+    const angle=player.instruments()[slot];
+    low=Math.min(low,angle);
+    high=Math.max(high,angle);
+    if (!swimming || (displaced && trail)) continue;
+    const water=player.water_surface();
+    const sources=6+32*32+3,release=sources+14*6;
+    assert.equal(water.length,release+48+48*4);
+    assert(water.every(Number.isFinite),'Nonfinite water sample');
+    for(let row=sources;row<release;row+=6) displaced ||= water[row+2]!==0;
+    trail ||= water[release+18]>0 || water[release+22]>0;
+  }
+  assert(new Map(player.inputs()).get(input)>.9,'Inactive control '+input);
+  assert(Math.abs(player.time()-(frames+delay)*dt)<1e-8,input+' stopped advancing');
+  assert(high-low>.05,joint+' did not articulate');
+  if (swimming) assert(displaced && trail,'No displacement or trail during '+input);
+  for(const key of keys) player.key(key,false);
+  player.key('Home',true);
+  sample(player,0);
+}
+
+function checkOceanMotion(player,entity,spawn) {
+  if(entity==='Humpback' && spawn==='offshore') {
+    checkStroke(player,['ShiftLeft'],'sprint','fluke');
+    checkStroke(player,['KeyF'],'breach','front');
+  }
+  if(entity==='GreatWhite' && spawn==='reef') {
+    // The tail remains loaded when the trunk clears the surface on ascent.
+    checkStroke(player,['KeyW','ShiftLeft','KeyF','ArrowUp'],'burst','caudal',{frames:270,dt:1/60,delay:9});
+  }
+  if(entity==='MantaRay' && spawn==='reef') checkStroke(player,['KeyW','KeyF'],'breach','portWing');
+  if(entity==='HerringGull' && spawn==='air') {
+    checkStroke(player,['KeyW'],'effort','portShoulder',{frames:30,swimming:false});
   }
 }
 
@@ -82,9 +111,7 @@ async function exercise(entry, Player, scratch) {
     player.key('Home',true);
     compare(outputs,sample(player,0),native.initial);
     assert.equal(player.time(),0);
-    if (entity==='Humpback' && entry.world==='RumPakStd.Worlds.Ocean.World' && entry.spawn==='offshore') {
-      checkHumpback(player);
-    }
+    if (entry.world==='RumPakStd.Worlds.Ocean.World') checkOceanMotion(player,entity,entry.spawn);
     return {time:native.time,outputs:outputs.length};
   } finally {
     player.free();

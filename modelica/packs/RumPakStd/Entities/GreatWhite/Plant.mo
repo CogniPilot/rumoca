@@ -126,10 +126,12 @@ model Plant "Lamnid swimmer with a laterally driven peduncle, compliant anterior
   input Real ground[9]={0,0,0,0,0,0,1e6,0,0} "Contact loads from the environment in the original body and joint coordinates; element 7 is bottom clearance in metres";
   output Real lockedInertia[8] "Rigid roll/pitch/yaw and coupled yaw/hinge coefficients";
   output Real tailThrust,shaftPower,frequency,finAngle,velocity[2],trunkFlex;
+  output Real u,v "Velocity relative to the water in horizontal body axes";
+  output Real surfaceVolume[7](each unit="m3") "Immersed volume coupled to the free surface";
   output Real forebody[2](start=startForebody,each fixed=true) "Anterior yaw and yaw rate";
   output Real peduncleTorque(unit="N.m"),pectoralLoad[6] "Axial/normal N, roll/yaw N.m, port/starboard normal N";
 protected
-  Real u,v,along,normal,wet,tailWet,finWet,turn,effort,amplitude,rate,target,rawTorque,torque,caudalArm,torqueLimit,powerLimit,limitedTorque;
+  Real along,normal,wet,tailWet,finWet,turn,effort,amplitude,rate,target,rawTorque,torque,caudalArm,torqueLimit,powerLimit,limitedTorque;
   Real lateral,inflow,tailX,tailY,finX,finZ,drag,bodyNormal,sideForce,feather,featherControl,finExposure,lead,leadAngle,leadRate,leadInflow;
   Real immersed[7],buoyMoment,stationHalfHeight[7],tailDepth,caudalHalfHeight;
   Real bowSide,sternSide,bowFlow,sternFlow;
@@ -164,6 +166,8 @@ equation
   for i in 1:7 loop
     stationHalfHeight[i]=sqrt((sliceRadius[i]*cp)^2+(.31*sp)^2);
     immersed[i]=volumeShare[i]*Rumoca.Marine.Hydrodynamics.ellipsoidWetFraction(surface-z-buoyArm[i]*sp-.07*cp,stationHalfHeight[i]);
+    surfaceVolume[i]=.992*mass/1025*immersed[i]*
+      exp(-max(0,surface-z-buoyArm[i]*sp-.07*cp-stationHalfHeight[i])/max(sliceRadius));
   end for;
   wet=sum(immersed);
   buoyMoment=.992*mass*9.81*sum({immersed[i]*(buoyArm[i]*cp-.07*sp) for i in 1:7});
@@ -289,7 +293,8 @@ equation
   // A firmer torso entrains water farther forward during the sprint stroke.
   yawWaterInertia=wet*yawAddedInertia*(1+.35*gaitSprint);
   totalYaw=lockedInertia[3]+yawWaterInertia;
-  totalHinge=lockedInertia[5]+wet*hingeWaterInertia;
+  // The trunk can clear the surface while the caudal foil still carries load.
+  totalHinge=lockedInertia[5]+tailWet*hingeWaterInertia;
   effectiveYaw=totalYaw-scaledForebodyCoupling^2/scaledForebodyInertia;
   determinant=max(1,effectiveYaw*totalHinge-lockedInertia[4]^2);
   forebodyYaw=forebodyX*forebodyFy-forebodyY*forebodyFx-scaledForebodyCoupling*forebodyLoad/scaledForebodyInertia;

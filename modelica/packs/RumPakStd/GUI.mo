@@ -332,6 +332,13 @@ package GUI "Standard world instruments and entity controls"
     parameter Readout watts(outputName="power",label="Effort",displayUnit="W",bank="Swim");
   end Swimming;
 
+  model DisplacingSwimmer "Swimming with a surface wake driven by the body sections"
+    extends Swimming;
+    parameter Rumoca.GUI.DisplacementWake wake(sourceField="system.bowSources",
+      headingField="system.wakeHeading",forwardField="system.wakeForward",
+      lateralField="system.wakeLateral",singleBow=true);
+  end DisplacingSwimmer;
+
   model Powerboat "Shared single-lever helm"
     import Rumoca.GUI.Control;
     import Rumoca.GUI.Readout;

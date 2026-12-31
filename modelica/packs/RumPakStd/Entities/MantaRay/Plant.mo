@@ -34,6 +34,7 @@ model Plant "Mobuliform swimming, gliding and surface breaches in an ENU harbor"
   output Real wingWake[2](start=initialWake,each fixed=true) "Lagged port and starboard axial foil force, N";
   output Real centerOfMass[3],centerVelocity[3] "Dry anatomical mass center and velocity in ENU";
   output Real hingeTorque[2] "Internal muscle torque, N m";
+  output Real surfaceVolume[3](each unit="m3") "Effective disc and wing volumes seen at the waterline";
   output Real bodyProperties[3,7] "Trunk, port and starboard: kg, local COM metres, principal dry moments kg m2";
 
 protected
@@ -61,6 +62,7 @@ equation
   R=MantaContact.basis(state[7],state[8],state[9]);
   v=state[4:6]-currentVelocity;u=transpose(R)*v;
   wet=max(0,min(1,(waterLevel+.28-state[3])/.56));
+  surfaceVolume[1]=.986*bodyProperties[1,1]/rho*wet*exp(-max(0,waterLevel-state[3]-.28)/wingArm);
   direct=directDrive>.5;
   autoPulse=not direct and autoBreach>.5 and mod(state[15]+17,88)<.12 and pilot[1]<.5;
   when {not direct and breach>.5,autoPulse} then reinit(requestAge,0);
@@ -101,6 +103,8 @@ equation
     wingCenter[i,:]={0,(if i==1 then 1 else -1)*(.48+.75*cos(wingJoints[i])),.75*sin(wingJoints[i])};
     comRate[i,:]=cross({(if i==1 then 1 else -1)*wingJoints[i+2],0,0},wingCenter[i,:]-{0,(if i==1 then .48 else -.48),0});
     localWet[i]=max(0,min(1,(waterLevel+.20-state[3]-R[3,:]*site[i,:])/.40));
+    surfaceVolume[i+1]=.986*bodyProperties[i+1,1]/rho*localWet[i]*
+      exp(-max(0,waterLevel-state[3]-R[3,:]*site[i,:]-.20)/wingArm);
     hingeTorque[i]=if muscleDrive>.5 then 2200*max(-1,min(1,wingEffort[i])) else
       max(-6500,min(6500,6200*(wingTarget-wingJoints[i])+1100*(rateTarget-wingJoints[i+2])));
     localStroke[i]=wingJoints[i+2];
