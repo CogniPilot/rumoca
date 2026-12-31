@@ -38,8 +38,13 @@ pub(crate) fn fold_invariant_bindings(
         .collect::<Vec<_>>();
     let algorithms = evaluator.algorithm_relations(&flat.algorithms);
     let initialization = evaluator.algorithm_relations(&flat.initial_algorithms);
+    let assertions = evaluator.assertion_relations(&flat.assert_equations);
+    let initial_assertions = evaluator.assertion_relations(&flat.initial_assert_equations);
+    let compared = assertions.iter().chain(&initial_assertions);
+    let compared = evaluator.closed_over_bindings(compared.flat_map(|fixed| &fixed.compared));
     let mut specialized = evaluator.specialized;
-    let string_bound = evaluator.string_bound;
+    let mut string_bound = evaluator.string_bound;
+    string_bound.extend(compared);
     for variable in flat.variables.values_mut() {
         // Its value is fixed here, so it is not tunable either: setting it
         // at run time would change nothing (MLS §18.3 Evaluate).
@@ -68,6 +73,12 @@ pub(crate) fn fold_invariant_bindings(
     for (index, statements) in algorithms {
         flat.algorithms[index].statements = statements;
     }
+    for fixed in assertions {
+        flat.assert_equations[fixed.index].condition = fixed.condition;
+    }
+    for fixed in initial_assertions {
+        flat.initial_assert_equations[fixed.index].condition = fixed.condition;
+    }
     let inventory = FunctionInventory::new(flat, ctx);
     let decided = initial_algorithms::decide_string_initial_algorithms(flat, &inventory)?;
     // A fully decidable initial algorithm needs the original String reads
@@ -79,16 +90,28 @@ pub(crate) fn fold_invariant_bindings(
     Ok(())
 }
 
-/// Translation reads may run only in bindings. A model algorithm can use
-/// the already proven String values in a relation, without executing calls.
+/// An assertion condition whose String relations translation decided.
+struct FixedAssertion {
+    index: usize,
+    condition: Expression,
+    /// The parameters those relations compare. Their values are part of the
+    /// decision, so none of them is tunable (MLS §18.3 Evaluate).
+    compared: Vec<InstanceId>,
+}
+
+/// Translation reads may run only in bindings. A model algorithm or an
+/// assertion can use the already proven String values in a relation, without
+/// executing calls.
 enum StringScope<'e, 'flat> {
     Binding(&'e mut BindingEvaluator<'flat>),
-    Algorithm(&'e BindingEvaluator<'flat>),
+    Model(&'e BindingEvaluator<'flat>),
 }
 
 struct FixedStringOperations<'e, 'flat> {
     scope: StringScope<'e, 'flat>,
     changed: bool,
+    /// The variables that the relations decided in a model read.
+    compared: Vec<InstanceId>,
 }
 
 impl StatementRewriter for FixedStringOperations<'_, '_> {}
@@ -98,12 +121,15 @@ impl ExpressionRewriter for FixedStringOperations<'_, '_> {
         if matches!(expr, Expression::Binary { op, .. } if op.is_relational())
             && let Some(closed) = match &mut self.scope {
                 StringScope::Binding(evaluator) => evaluator.rewrite_expression(expr).ok(),
-                StringScope::Algorithm(evaluator) => {
+                StringScope::Model(evaluator) => {
                     Some(CachedStrings(evaluator).rewrite_expression(expr))
                 }
             }
             && let Some(result) = super::constant_substituter::literal_string_relation(&closed)
         {
+            if let StringScope::Model(evaluator) = &self.scope {
+                self.compared.extend(evaluator.variable_reads(expr));
+            }
             self.changed = true;
             return result;
         }
@@ -250,18 +276,14 @@ impl<'a> BindingEvaluator<'a> {
         let mut operations = FixedStringOperations {
             scope: StringScope::Binding(self),
             changed: false,
+            compared: Vec::new(),
         };
         let replacement = operations.rewrite_expression(expr);
         operations.changed.then_some(replacement)
     }
 
     fn algorithm_relations(&self, algorithms: &[flat::Algorithm]) -> Vec<(usize, Vec<Statement>)> {
-        if algorithms.is_empty()
-            || !self
-                .values
-                .values()
-                .any(|v| matches!(v, Some(Value::String(_))))
-        {
+        if algorithms.is_empty() || !self.has_string_value() {
             return Vec::new();
         }
         algorithms
@@ -276,13 +298,76 @@ impl<'a> BindingEvaluator<'a> {
                     return None;
                 }
                 let mut operations = FixedStringOperations {
-                    scope: StringScope::Algorithm(self),
+                    scope: StringScope::Model(self),
                     changed: false,
+                    compared: Vec::new(),
                 };
                 let statements = operations.rewrite_statements(&algorithm.statements);
                 operations.changed.then_some((index, statements))
             })
             .collect()
+    }
+
+    /// The conditions whose String relations translation decides. The runtime
+    /// owns no String storage, so a relation left in a condition cannot be
+    /// evaluated there, whatever guards it (MLS §8.3.7).
+    fn assertion_relations(&self, assertions: &[flat::AssertEquation]) -> Vec<FixedAssertion> {
+        if assertions.is_empty() || !self.has_string_value() {
+            return Vec::new();
+        }
+        assertions
+            .iter()
+            .enumerate()
+            .filter(|(_, assertion)| self.reads_string_value(&assertion.condition))
+            .filter_map(|(index, assertion)| {
+                let mut operations = FixedStringOperations {
+                    scope: StringScope::Model(self),
+                    changed: false,
+                    compared: Vec::new(),
+                };
+                let condition = operations.rewrite_expression(&assertion.condition);
+                operations.changed.then_some(FixedAssertion {
+                    index,
+                    condition,
+                    compared: operations.compared,
+                })
+            })
+            .collect()
+    }
+
+    /// The model variables `expression` reads.
+    fn variable_reads(&self, expression: &Expression) -> Vec<InstanceId> {
+        let mut reads = VariableReads {
+            evaluator: self,
+            found: Vec::new(),
+            calls: rumoca_core::CallResultWalk::new(self.flat),
+        };
+        reads.visit_expression(expression);
+        reads.found
+    }
+
+    /// `variables` with every variable their bindings read.
+    fn closed_over_bindings<'v>(
+        &self,
+        variables: impl Iterator<Item = &'v InstanceId>,
+    ) -> rustc_hash::FxHashSet<InstanceId> {
+        let mut closed = rustc_hash::FxHashSet::default();
+        let mut pending = variables.copied().collect::<Vec<_>>();
+        while let Some(id) = pending.pop() {
+            if closed.insert(id)
+                && let Some(variable) = self.variables.get(&id).copied().flatten()
+                && let Some(binding) = &variable.binding
+            {
+                pending.extend(self.variable_reads(binding));
+            }
+        }
+        closed
+    }
+
+    fn has_string_value(&self) -> bool {
+        self.values
+            .values()
+            .any(|value| matches!(value, Some(Value::String(_))))
     }
 
     fn exact_variable(&self, name: &Reference) -> Option<InstanceId> {
@@ -430,6 +515,28 @@ impl ExpressionVisitor for StringReads<'_, '_> {
             } if self.values_only => {}
             _ => self.walk_expression(expr),
         }
+    }
+}
+
+/// Collects the model variables an expression reads.
+struct VariableReads<'e, 'a> {
+    evaluator: &'e BindingEvaluator<'a>,
+    found: Vec<InstanceId>,
+    calls: rumoca_core::CallResultWalk<'a>,
+}
+
+impl ExpressionVisitor for VariableReads<'_, '_> {
+    fn visit_call_result(&mut self, id: rumoca_core::CallResultId) {
+        if let Some(call) = self.calls.first_visit(id) {
+            self.visit_expression(call);
+        }
+    }
+
+    fn visit_expression(&mut self, expr: &Expression) {
+        if let Expression::VarRef { name, .. } = expr {
+            self.found.extend(self.evaluator.exact_variable(name));
+        }
+        self.walk_expression(expr);
     }
 }
 

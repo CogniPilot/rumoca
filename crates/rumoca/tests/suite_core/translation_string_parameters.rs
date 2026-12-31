@@ -55,6 +55,51 @@ package Lib
   equation
     der(n) = (if second then 1 else 0) + (if third then 10 else 0);
   end Called;
+  model Checked
+    parameter Boolean onFile = false;
+    parameter String table = "NoName";
+    parameter Boolean named = false;
+    Real n(start = 0, fixed = true);
+  initial equation
+    assert(not onFile or table <> "NoName" or named, "no table at the start");
+  equation
+    der(n) = 1;
+    assert(not onFile or table <> "NoName" or named, "no table name given");
+  end Checked;
+  model Unnamed
+    extends Checked(onFile = true);
+  end Unnamed;
+  model Named
+    extends Checked(onFile = true, table = "speed");
+  end Named;
+  model InBranch
+    parameter Boolean onFile = false;
+    parameter String table = "NoName";
+    final parameter Boolean csv = if onFile then 1 + 3 == 6 else false;
+    Real n(start = 0, fixed = true);
+  equation
+    der(n) = 1;
+    if onFile then
+      assert(table <> "NoName" or csv, "no table name given");
+    else
+      assert(n < 10, "n is too large");
+    end if;
+  end InBranch;
+  model UnnamedInBranch
+    extends InBranch(onFile = true);
+  end UnnamedInBranch;
+  model Forwarded
+    parameter String given = "speed";
+    parameter String unread = "";
+    extends Checked(table = given);
+  end Forwarded;
+  model UnnamedLater
+    parameter String table = "NoName";
+    Real n(start = 0, fixed = true);
+  equation
+    der(n) = 1;
+    assert(n < 0.5 or table <> "NoName", "no table name given");
+  end UnnamedLater;
 end Lib;
 "#;
 
@@ -140,5 +185,64 @@ fn a_fixed_string_condition_leaves_the_numeric_dependency_tunable() {
         .expect("the numeric parameter can still be changed");
         let column = result.names.iter().position(|name| name == "y").unwrap();
         assert!(result.data[column].iter().all(|&value| value == expected));
+    }
+}
+
+/// An assertion reads a String parameter like any other relation does, also
+/// beside a guard that stays a run-time value (MLS §8.3.7).
+#[test]
+fn an_assertion_compares_a_string_parameter_at_translation() {
+    assert_eq!(last("Lib.Checked", "n"), 1.0, "the check is guarded off");
+    assert_eq!(last("Lib.Named", "n"), 1.0, "the table has a name");
+    // The form of the standard library's table blocks.
+    assert_eq!(last("Lib.InBranch", "n"), 1.0, "the branch is not taken");
+}
+
+/// The comparison is decided with the text the model declares, so the text
+/// is fixed with it, and so is the parameter it comes from. The guard beside
+/// it is not.
+#[test]
+fn a_string_an_assertion_compares_is_not_tunable() {
+    let compiled = Compiler::new()
+        .model("Lib.Forwarded")
+        .compile_str(PACKAGE, "Lib.mo")
+        .unwrap_or_else(|error| panic!("Lib.Forwarded compiles: {error:?}"));
+    let tunable = |name: &str| {
+        compiled.dae.inspect(|view| {
+            view.variables()
+                .find(|(_, variable)| variable.name().as_str() == name)
+                .map(|(_, variable)| variable.is_tunable())
+                .unwrap_or_else(|| panic!("{name} is a DAE variable"))
+        })
+    };
+    assert!(!tunable("table"), "the comparison reads table");
+    assert!(!tunable("given"), "table is bound to given");
+    assert!(tunable("onFile"), "the guard stays a run-time value");
+    assert!(tunable("unread"), "no comparison reads this text");
+}
+
+/// Deciding the comparison doesn't decide the check: one that is violated
+/// still stops the simulation with its own message.
+#[test]
+fn a_violated_string_assertion_still_reports_its_message() {
+    for (model, message) in [
+        ("Lib.Unnamed", "no table"),
+        ("Lib.UnnamedLater", "no table name given"),
+        ("Lib.UnnamedInBranch", "no table name given"),
+    ] {
+        let report = match Compiler::new().model(model).compile_str(PACKAGE, "Lib.mo") {
+            Err(error) => format!("{error:?}"),
+            Ok(compiled) => {
+                let options = SimOptions {
+                    t_end: 1.0,
+                    ..SimOptions::default()
+                };
+                match simulate_dae(&compiled.dae, &options) {
+                    Err(error) => format!("{error:?}"),
+                    Ok(_) => panic!("{model} violates its assertion"),
+                }
+            }
+        };
+        assert!(report.contains(message), "{model}: {report}");
     }
 }
