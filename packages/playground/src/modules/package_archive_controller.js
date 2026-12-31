@@ -1,4 +1,5 @@
 import { JSZip } from '../../vendor/web_deps.js';
+import { renderDocumentationHtml } from '../../vendor/markdown_renderer.js';
 
 function escapeHtmlSafe(value) {
     return String(value ?? '')
@@ -331,51 +332,12 @@ export function createPackageArchiveController({
         });
     }
 
-    function sanitizeDocumentationHtml(rawHtml) {
-        const template = document.createElement('template');
-        template.innerHTML = String(rawHtml || '');
-        const blockedTags = new Set(['script', 'style', 'iframe', 'object', 'embed', 'link', 'meta']);
-        const walker = document.createTreeWalker(template.content, NodeFilter.SHOW_ELEMENT);
-        const toRemove = [];
-
-        while (walker.nextNode()) {
-            const el = walker.currentNode;
-            const tag = el.tagName ? el.tagName.toLowerCase() : '';
-            if (blockedTags.has(tag)) {
-                toRemove.push(el);
-                continue;
-            }
-            if (tag === 'a') {
-                const href = (el.getAttribute('href') || '').trim();
-                if (href) {
-                    el.setAttribute('title', `Link disabled in WASM editor: ${href}`);
-                }
-                el.classList.add('doc-link-disabled');
-                el.removeAttribute('href');
-                el.removeAttribute('target');
-                el.removeAttribute('rel');
-            }
-            for (const attr of Array.from(el.attributes)) {
-                const name = attr.name.toLowerCase();
-                const value = attr.value || '';
-                if (name.startsWith('on')) {
-                    el.removeAttribute(attr.name);
-                } else if ((name === 'href' || name === 'src') && /^\s*javascript:/i.test(value)) {
-                    el.removeAttribute(attr.name);
-                }
-            }
-        }
-
-        toRemove.forEach(node => node.remove());
-        return template.innerHTML;
-    }
-
     function renderDocBlock(rawText) {
         const text = String(rawText || '').trim();
         if (!text) return '';
         const looksLikeHtml = /<\s*[a-zA-Z][^>]*>/.test(text);
         if (looksLikeHtml) {
-            return sanitizeDocumentationHtml(text);
+            return renderDocumentationHtml(text);
         }
         return `<p>${escapeHtmlSafe(text).replace(/\n/g, '<br>')}</p>`;
     }

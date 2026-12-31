@@ -4,6 +4,8 @@ import path from "node:path";
 
 import { chromium } from "playwright-core";
 
+import { checkHtmlCleaner } from "./html_cleaner_browser.mjs";
+
 const SIMULATION_SMOKE_MODEL = "BrowserRunSmoke";
 const SIMULATION_SMOKE_SOURCE = `
 model ${SIMULATION_SMOKE_MODEL}
@@ -49,6 +51,7 @@ async function main() {
   });
 
   try {
+    await checkHtmlCleaner(browser);
     const page = await browser.newPage();
     page.on("console", (message) => {
       console.error(`[wasm-browser] ${message.type()}: ${message.text()}`);
