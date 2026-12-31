@@ -41,6 +41,15 @@ impl<'dae> ScalarCompiler<'_, 'dae> {
         self.ledger.real(register)
     }
 
+    /// Only fold elementary calls in the row format of the shared evaluator.
+    /// A binary32 call may round differently from a rounded binary64 result.
+    pub(super) fn elementary_operand(&self, register: solve::Reg) -> Option<f64> {
+        if self.real_format() != solve::SolveRealFormat::Binary64 {
+            return None;
+        }
+        self.real_register(register).filter(|v| v.is_finite())
+    }
+
     /// The register that already holds `lhs <operator> rhs`, or a new literal
     /// register holding it, without issuing the arithmetic op.
     pub(super) fn fold_binary(

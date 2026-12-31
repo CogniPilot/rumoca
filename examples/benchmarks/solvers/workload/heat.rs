@@ -38,8 +38,7 @@ pub(super) fn solution(y: [f64; 3]) -> [f64; 1] {
     let __r0: f64 = y[0];
     let __r1: f64 = y[1];
     let __r2: f64 = y[2];
-    let __r3: f64 = -1.0;
-    let __r4: f64 = __r3.acos();
+    let __r4: f64 = 3.141592653589793;
     let __r5: f64 = 1.0;
     let __r6: f64 = __r0 + __r5;
     let __r7: f64 = __r4 / __r6;

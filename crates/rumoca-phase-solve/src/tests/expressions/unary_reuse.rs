@@ -19,10 +19,15 @@ fn trig_count(rows: &ScalarProgramBlock) -> usize {
         .count()
 }
 
-fn derivative_model() -> dae::Dae {
-    let source = TestSource::new("Real x; der(x) = sin(x) + cos(x) + sin(x) + cos(x);");
+fn derivative_model(fixed: Option<(dae::PureBuiltin, f64)>) -> dae::Dae {
+    let term = match fixed {
+        Some((op, argument)) => format!("{op:?}({argument})").to_ascii_lowercase(),
+        None => "sin(x)".to_owned(),
+    };
+    let text = format!("Real x; der(x) = {term} + cos(x) + {term} + cos(x);");
+    let source = TestSource::new(&text);
     let declaration = source.at(0, 6);
-    let owner = source.at(8, 48);
+    let owner = source.at(8, text.len() - 1);
     dae::Dae::construct(source.map, |model| {
         let real = model.types(|types| {
             types.intern(
@@ -46,16 +51,20 @@ fn derivative_model() -> dae::Dae {
             let value = expressions
                 .at(owner)
                 .coordinate(dae::CoordinateInput::State(state))?;
-            let mut sum = expressions
-                .at(owner)
-                .builtin(dae::PureBuiltin::Sin, [value])?;
-            for builtin in [
-                dae::PureBuiltin::Cos,
-                dae::PureBuiltin::Sin,
-                dae::PureBuiltin::Cos,
-            ] {
+            let term = match fixed {
+                Some((op, argument)) => (
+                    op,
+                    expressions
+                        .at(owner)
+                        .literal(dae::DaeLiteral::Real(argument))?,
+                ),
+                None => (dae::PureBuiltin::Sin, value),
+            };
+            let cosine = (dae::PureBuiltin::Cos, value);
+            let mut sum = expressions.at(owner).builtin(term.0, [term.1])?;
+            for (builtin, operand) in [cosine, term, cosine] {
                 // Distinct expression occurrences with the identical typed operand.
-                let term = expressions.at(owner).builtin(builtin, [value])?;
+                let term = expressions.at(owner).builtin(builtin, [operand])?;
                 sum = expressions
                     .at(owner)
                     .binary(dae::BinaryOperator::Add, sum, term)?;
@@ -71,7 +80,7 @@ fn derivative_model() -> dae::Dae {
 
 #[test]
 fn lowering_reuses_elementary_values_without_changing_arithmetic_order() {
-    let model = derivative_model();
+    let model = derivative_model(None);
     let lowered = lower_solve_problem(&model).unwrap();
     let [ComputeNode::ScalarPrograms(rows)] = lowered.continuous.derivative_rhs.nodes.as_slice()
     else {
@@ -89,6 +98,44 @@ fn lowering_reuses_elementary_values_without_changing_arithmetic_order() {
         2,
         "each elementary value is constructed once"
     );
+}
+
+#[test]
+fn constant_elementary_calls_fold_only_when_finite() {
+    let model = derivative_model(Some((dae::PureBuiltin::Sin, 3.0)));
+    let lowered = lower_solve_problem(&model).unwrap();
+    let [ComputeNode::ScalarPrograms(rows)] = lowered.continuous.derivative_rhs.nodes.as_slice()
+    else {
+        panic!("scalar derivative program expected");
+    };
+    assert_eq!(
+        trig_count(rows),
+        1,
+        "only the state-dependent cosine remains"
+    );
+    for x in [-2.0, 0.0, 0.7] {
+        let sine = rumoca_eval_solve::eval_unary(UnaryOp::Sin, 3.0);
+        let cosine = rumoca_eval_solve::eval_unary(UnaryOp::Cos, x);
+        let expected = ((sine + cosine) + sine) + cosine;
+        assert_eq!(
+            eval_residual_rows(rows, &[x], &[])[0].to_bits(),
+            expected.to_bits()
+        );
+    }
+
+    let model = derivative_model(Some((dae::PureBuiltin::Exp, 1000.0)));
+    let lowered = lower_solve_problem(&model).unwrap();
+    let [ComputeNode::ScalarPrograms(rows)] = lowered.continuous.derivative_rhs.nodes.as_slice()
+    else {
+        panic!("scalar derivative program expected");
+    };
+    assert!(rows.programs().iter().flatten().any(|op| matches!(
+        op,
+        LinearOp::Unary {
+            op: UnaryOp::Exp,
+            ..
+        }
+    )));
 }
 
 #[test]

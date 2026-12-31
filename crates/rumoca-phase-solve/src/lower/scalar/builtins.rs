@@ -138,7 +138,17 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
                     arguments.get(0).expect("checked unary builtin argument"),
                     scalar,
                 )?;
-                self.solve_unary(unary_builtin(builtin), argument, span)
+                let op = unary_builtin(builtin);
+                // Keep domain failures on the original branch. A call in
+                // a conditional arm may never be executed.
+                if let Some(value) = self
+                    .elementary_operand(argument)
+                    .map(|input| rumoca_eval_solve::eval_unary(op, input))
+                    .filter(|result| result.is_finite())
+                {
+                    return self.constant(value, span);
+                }
+                self.solve_unary(op, argument, span)
             }
             dae::PureBuiltin::Atan2 => self.atan2(arguments, scalar, span),
             dae::PureBuiltin::Div | dae::PureBuiltin::Mod | dae::PureBuiltin::Rem => {
@@ -427,13 +437,15 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
         })?;
         let lhs = self.expression(lhs, scalar)?;
         let rhs = self.expression(rhs, scalar)?;
+        let op = solve::BinaryOp::Atan2;
+        if let (Some(a), Some(b)) = (self.elementary_operand(lhs), self.elementary_operand(rhs)) {
+            let result = rumoca_eval_solve::eval_binary(op, a, b);
+            if result.is_finite() {
+                return self.constant(result, span);
+            }
+        }
         let dst = self.register(span)?;
-        self.emit(solve::LinearOp::Binary {
-            dst,
-            op: solve::BinaryOp::Atan2,
-            lhs,
-            rhs,
-        })?;
+        self.emit(solve::LinearOp::Binary { dst, op, lhs, rhs })?;
         Ok(dst)
     }
 
