@@ -106,6 +106,24 @@ fn multi_output_program_emits_every_store_and_computes_shared_register_once() {
 }
 
 #[test]
+fn rust_fractional_constants_retain_the_solve_payload() {
+    for value in [std::f64::consts::PI, -0.5, f64::from_bits(1)] {
+        let problem = derivative_problem(vec![
+            solve::LinearOp::Const { dst: 0, value },
+            solve::LinearOp::StoreOutput { src: 0 },
+        ]);
+        let rust = render_solve_template_with_empty_dae(
+            &problem,
+            &solve::SolveArtifacts::default(),
+            builtin_template("rust-ode", "model_ode.rs.jinja"),
+            "Fractional",
+        )
+        .unwrap();
+        assert!(rust.contains(&format!("f64::from_bits({})", value.to_bits())));
+    }
+}
+
+#[test]
 fn compact_output_range_expands_only_in_final_textual_rendering() {
     let problem = derivative_problem(vec![
         solve::LinearOp::Const { dst: 0, value: 1.0 },

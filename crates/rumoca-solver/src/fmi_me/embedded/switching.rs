@@ -17,7 +17,7 @@ pub(super) fn initial_margin(y: [f64; 2]) -> [f64; 1] {
     let mut __out = [0.0; 2];
     let __r0: f64 = y[0];
     let __r1: f64 = y[1];
-    let __r2: f64 = 0.5;
+    let __r2: f64 = f64::from_bits(4602678819172646912);
     let __r3: f64 = __r0 * __r1;
     let __r4: f64 = __r2 - __r3;
     let __r6: f64 = 0.0;
@@ -35,7 +35,7 @@ pub(super) fn restart_step(y: [f64; 3]) -> [f64; 1] {
     let __r0: f64 = y[0];
     let __r1: f64 = y[1];
     let __r2: f64 = y[2];
-    let __r3: f64 = 0.5;
+    let __r3: f64 = f64::from_bits(4602678819172646912);
     let __r4: f64 = 2.0;
     let __r5: f64 = __r4 * __r0;
     let __r6: f64 = rumoca_real_max(__r0, __r2);

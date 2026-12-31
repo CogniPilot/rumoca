@@ -837,6 +837,7 @@ fn load_field(op: &solve::LinearOp, key: &str) -> Option<Value> {
     match *op {
         LinearOp::Const { value, .. } => match key {
             "value" if value.is_finite() => Some(Value::from(value)),
+            "bits" => Some(Value::from(value.to_bits())),
             "value_class" => Some(Value::from(float_class(value))),
             _ => None,
         },
@@ -1339,7 +1340,7 @@ fn arithmetic_field(
 pub(super) fn op_keys(op: &solve::LinearOp) -> &'static [&'static str] {
     use solve::LinearOp;
     match op {
-        LinearOp::Const { .. } => &["kind", "dst", "value", "value_class"],
+        LinearOp::Const { .. } => &["kind", "dst", "value", "value_class", "bits"],
         LinearOp::LoadTime { .. } => &["kind", "dst"],
         LinearOp::LoadY { .. } | LinearOp::LoadP { .. } | LinearOp::LoadSeed { .. } => {
             &["kind", "dst", "index"]
