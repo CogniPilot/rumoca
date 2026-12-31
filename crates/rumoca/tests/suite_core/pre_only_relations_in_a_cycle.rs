@@ -93,11 +93,13 @@ fn relations_on_pre_values_are_not_counted_in_a_relation_cycle() {
     }
 }
 
-/// The same cycle with `m` an array, written by one structured update: the
-/// update's scalar targets are what it writes, so the relations on `pre(m)`
-/// are still fixed for the pass. RobotR3 FullRobot writes its modes so.
-const STRUCTURED: &str = r#"
-model FlipWithStructuredPreReads
+/// The same cycle with `m` an array whose equation lists every cell. Such a
+/// constructor is one whole assignment (MLS §10.4.1), not a body repeated
+/// over a domain, so no structured update writes `m`: its cells are written
+/// as the scalar `m` above is, and the relations on `pre(m)` are still
+/// fixed for the pass.
+const ENUMERATED: &str = r#"
+model FlipWithEnumeratedPreReads
   Real x(start = 0, fixed = true);
   Boolean b1;
   Boolean b2;
@@ -119,20 +121,20 @@ equation
   c2 = pre(m[1]) >= 1;
   c3 = pre(m[2]) > 0;
   c4 = pre(m[2]) <> 0;
-end FlipWithStructuredPreReads;
+end FlipWithEnumeratedPreReads;
 "#;
 
 #[test]
-fn relations_on_pre_values_written_by_a_structured_update_are_not_counted() {
+fn relations_on_pre_values_of_an_enumerated_array_are_not_counted() {
     let compiled = Compiler::new()
-        .model("FlipWithStructuredPreReads")
-        .compile_str(STRUCTURED, "FlipWithStructuredPreReads.mo")
+        .model("FlipWithEnumeratedPreReads")
+        .compile_str(ENUMERATED, "FlipWithEnumeratedPreReads.mo")
         .expect("the model compiles");
     let model =
         lower_dae_for_simulation(&compiled.dae, &SimOptions::default()).expect("the model lowers");
     assert!(
-        !model.problem.discrete.structured_updates.is_empty(),
-        "m is written by a structured update"
+        model.problem.discrete.structured_updates.is_empty(),
+        "an array that lists its cells is one whole assignment"
     );
     let events = &model.problem.events;
     let frozen = (0..events.root_relation_refresh_roles.len())
