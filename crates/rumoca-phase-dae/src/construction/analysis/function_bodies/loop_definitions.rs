@@ -271,7 +271,7 @@ fn join_selected_loop(
     // loop selected by it, the path that skips the loop is not reachable and
     // the loop defines what it defines on every path.
     let skipped = definitions.reachable_paths(&[condition], context)[1];
-    definitions.enter_path(&[condition], 1, context);
+    definitions.enter_fall_through(&[condition], targets, context);
     definitions.join_branches(
         std::slice::from_ref(&taken),
         (!skipped, &[]),

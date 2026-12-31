@@ -188,11 +188,22 @@ pub(super) fn resolve_function_conditional(
         exhaustive,
         first_reached,
     } = resolved;
+    if completing_states.is_empty() {
+        definitions.keep_fall_through();
+    }
     // No value join is needed when no reachable branch writes a target. The
     // ordered source statement still owns its conditions and branch effects;
     // construction retains it even when its output projection is empty.
     if branch_states.is_empty() || ordered.is_empty() {
         let conditions = blocks.iter().map(|block| &block.cond).collect::<Vec<_>>();
+        if !completing_states.is_empty() {
+            definitions.join_untouched_undefined_paths(
+                &completing_states,
+                (exhaustive, &conditions),
+                &ordered,
+                context,
+            );
+        }
         let fallthrough = definitions.fallthrough_facts(&conditions, context);
         definitions.join_facts(&branch_states, exhaustive, &fallthrough);
         return Ok(ordered);
@@ -320,7 +331,7 @@ fn resolve_reachable_branches(
         state.define_from_earlier_iterations(&ordered);
     }
     if !resolved.exhaustive {
-        definitions.enter_path(&conditions, conditions.len(), context);
+        definitions.enter_fall_through(&conditions, &ordered, context);
         let fallthrough = std::mem::replace(&mut definitions.folds, remaining);
         definitions.define_from_earlier_iterations(&ordered);
         definitions.folds = fallthrough;
