@@ -747,7 +747,10 @@ fn eval_statement(
             level,
             span,
         } => eval_assert_stmt(condition, message, level.as_deref(), state.env, eval, *span),
-        Statement::Reinit { .. } => Ok(FlowControl::Continue),
+        Statement::Reinit { span, .. } => Err(EvalError::not_constant(
+            "reinit requires a state update",
+            *span,
+        )),
     }
 }
 

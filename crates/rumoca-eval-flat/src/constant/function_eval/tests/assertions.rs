@@ -206,6 +206,38 @@ fn explicit_error_level_is_not_ignored_in_either_spelling() {
 }
 
 #[test]
+fn resultless_effects_cannot_disappear_into_a_constant_value() {
+    for name in ["print", "terminate", "Modelica.Utilities.Streams.print"] {
+        let effect = Statement::FunctionCall {
+            comp: Reference::new(name),
+            args: vec![literal(Literal::String("visible".into()))],
+            outputs: vec![],
+            span: assertion_span(),
+        };
+        let result = evaluate(&function_with(vec![effect]));
+        assert!(
+            matches!(&result, Err(EvalError::NotConstant { span, .. }) if *span == assertion_span()),
+            "{name}: {result:?}"
+        );
+    }
+}
+
+#[test]
+fn a_reinitialization_cannot_be_replaced_with_the_functions_result() {
+    let mut function = function_with(vec![]);
+    let Statement::Assignment { comp, value, .. } = function.body.remove(0) else {
+        unreachable!()
+    };
+    let effect = Statement::Reinit {
+        variable: comp,
+        value,
+        span: assertion_span(),
+    };
+    let result = evaluate(&function_with(vec![effect]));
+    assert!(matches!(result, Err(EvalError::NotConstant { span, .. }) if span == assertion_span()));
+}
+
+#[test]
 fn warning_actions_are_deferred_instead_of_silently_disappearing_in_a_constant() {
     for call in [false, true] {
         let (function, argument) = level_function("warning", call);
