@@ -41,6 +41,8 @@ impl Context {
             package_constant_ambiguities: std::cell::RefCell::default(),
             ignored_call_equations: std::cell::RefCell::default(),
             constant_values_by_occurrence: rustc_hash::FxHashMap::default(),
+            modified_package_scopes: Default::default(),
+            function_package_scopes: Default::default(),
             class_owner_components: rustc_hash::FxHashMap::default(),
             class_package_selections: rustc_hash::FxHashMap::default(),
             component_type_slots: rustc_hash::FxHashMap::default(),

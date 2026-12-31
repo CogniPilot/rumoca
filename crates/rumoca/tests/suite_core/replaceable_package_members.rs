@@ -579,6 +579,103 @@ fn a_selected_package_modifies_the_constants_its_nested_models_and_functions_rea
     }
 }
 
+/// A function and a direct member read see the same occurrence, including
+/// when a redeclaration forwards the package under another name (MLS §7.3).
+#[test]
+fn inline_package_arguments_reach_functions_and_their_helpers() {
+    let source = r#"
+package F
+  package A
+    constant Real c = 10;
+    function f
+      input Real x;
+      output Real y;
+    algorithm
+      y := c*x;
+    end f;
+    function g
+      input Real x;
+      output Real y;
+    algorithm
+      y := f(x);
+    end g;
+  end A;
+  package B = A(c=30);
+  model Inner
+    replaceable package M = A;
+    function wrapped
+      input Real x;
+      output Real y;
+    algorithm
+      y := M.f(x);
+    end wrapped;
+    Real y = M.c*time;
+    Real z = M.f(time);
+    Real w = M.g(time);
+    Real localCall = wrapped(time);
+    Real base = F.A.c*time;
+  end Inner;
+  model Forward
+    replaceable package Medium = A;
+    Inner i(redeclare package M=Medium);
+  end Forward;
+  model Inherited
+    replaceable package Medium = A;
+    extends Inner(redeclare package M=Medium);
+  end Inherited;
+  model Top
+    Inner direct(redeclare package M=A(c=30));
+    Inner named(redeclare package M=B);
+    Inner rebound(redeclare package M=B(c=75));
+    Inherited forwarded(redeclare package Medium=A(c=51));
+    Forward left(redeclare package Medium=A(c=1000));
+    Forward right(redeclare package Medium=A(c=4197));
+    Inner original;
+  end Top;
+end F;
+"#;
+    let compiled = Compiler::new()
+        .model("F.Top")
+        .compile_str(source, "Inline.mo")
+        .expect("compile inline package selections");
+    let result = rumoca_sim::simulate_dae_with_diagnostics(
+        &compiled.dae,
+        &rumoca_sim::SimOptions {
+            t_end: 1.0,
+            dt: Some(0.1),
+            ..Default::default()
+        },
+    )
+    .expect("simulate inline package selections");
+    assert_eq!(result.times.last(), Some(&1.0));
+    for (component, c) in [
+        ("direct", 30.0),
+        ("named", 30.0),
+        ("rebound", 75.0),
+        ("forwarded", 51.0),
+        ("left.i", 1000.0),
+        ("right.i", 4197.0),
+        ("original", 10.0),
+    ] {
+        for (field, factor) in [
+            ("y", c),
+            ("z", c),
+            ("w", c),
+            ("localCall", c),
+            ("base", 10.0),
+        ] {
+            let name = format!("{component}.{field}");
+            let column = result.names.iter().position(|n| n == &name).unwrap();
+            for (time, value) in result.times.iter().zip(&result.data[column]) {
+                assert!(
+                    (value - factor * time).abs() < 1e-9,
+                    "{name} at {time} = {value}"
+                );
+            }
+        }
+    }
+}
+
 /// A package constant whose binding calls a function (`h_default =
 /// f(p_default)`, as `PartialMedium.h_default` calls `specificEnthalpy_pTX`)
 /// is inherited by the selected package, so the call names that package's `f`,

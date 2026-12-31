@@ -83,6 +83,11 @@ pub(super) fn function_exposures(
         .collect::<rustc_hash::FxHashSet<_>>();
     extend(&mut exposures, unexposed);
     propagate(flat, ctx, &mut exposures, &proven);
+    // A specialized helper can still have its declaration package in the
+    // resolved path. Its receiver selects the occurrence's modified scope.
+    for (&instance, scope) in &ctx.function_package_scopes {
+        exposures.insert(instance, BTreeSet::from([scope.clone()]));
+    }
     exposures
         .into_iter()
         .map(|(instance, packages)| (instance, packages.into_iter().collect()))
