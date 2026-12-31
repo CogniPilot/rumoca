@@ -135,6 +135,7 @@ impl ScratchOwner {
         self.0.borrow().first_chunk_cells
     }
 
+    #[inline]
     pub(super) fn invoke(&self, call: impl FnOnce(*mut NativeScratch) -> u8) -> u8 {
         // A refused entry runs nothing, so it leaves the fault record of the
         // invocation that holds this owner as it is.
@@ -148,7 +149,9 @@ impl ScratchOwner {
         };
         lease.scratch.rewind();
         let result = call(&mut *lease.scratch);
-        lease.scratch.runtime_tensors.clear();
+        if !lease.scratch.runtime_tensors.is_empty() {
+            lease.scratch.runtime_tensors.clear();
+        }
         if lease.scratch.trial_fault != 0 {
             forward_trial_fault(&mut lease.scratch);
         }
@@ -173,12 +176,17 @@ struct ScratchLease<'a> {
 }
 
 impl Drop for ScratchLease<'_> {
+    #[inline]
     fn drop(&mut self) {
         if !self.completed {
-            let first = self.scratch.first_chunk_cells;
-            *self.scratch = NativeScratch::with_first_chunk(first);
+            reset_after_unwind(&mut self.scratch);
         }
     }
+}
+
+#[cold]
+fn reset_after_unwind(scratch: &mut NativeScratch) {
+    *scratch = NativeScratch::with_first_chunk(scratch.first_chunk_cells);
 }
 
 unsafe extern "C" fn record_trial_fault_native(scratch: *mut NativeScratch, code: u64) {

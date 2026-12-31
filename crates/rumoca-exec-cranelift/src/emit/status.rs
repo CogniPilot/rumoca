@@ -4,6 +4,7 @@ use super::{CompileError, scratch};
 use crate::NativeSourceFault;
 use cranelift_codegen::ir::{Function, InstBuilder, InstructionData, Opcode, Value, types};
 use cranelift_frontend::FunctionBuilder;
+use std::num::NonZeroU8;
 
 const INDEX_OUT_OF_BOUNDS: i64 = 1;
 const LINEAR_SOLVE_FAILURE: i64 = 2;
@@ -23,76 +24,81 @@ pub(super) const NON_FINITE_FAILURE: u8 = 11;
 pub(super) const INTEGER_CONVERSION_FAILURE: u8 = 12;
 pub(super) const RUNTIME_TENSOR_FAILURE: u8 = 13;
 
+#[inline]
 pub(super) fn check(status: u8) -> Result<(), CompileError> {
+    match NonZeroU8::new(status) {
+        None => Ok(()),
+        Some(code) => Err(failure(code)),
+    }
+}
+
+#[cold]
+fn failure(code: NonZeroU8) -> CompileError {
+    let status = code.get();
     if let Some(fault) = super::native_fault::take(status) {
-        return Err(fault);
+        return fault;
     }
     match status {
-        0 => Ok(()),
-        1 => Err(CompileError::SourceOperation {
+        1 => CompileError::SourceOperation {
             span: None,
             kind: NativeSourceFault::TensorIndex,
             message: "native tensor index check failed (operand details unavailable)".into(),
-        }),
-        2 => Err(CompileError::SourceOperation {
+        },
+        2 => CompileError::SourceOperation {
             span: None,
             kind: NativeSourceFault::LinearSolve,
             message: "native tensor linear solve is singular or non-finite".into(),
-        }),
-        3 => Err(CompileError::SourceOperation {
+        },
+        3 => CompileError::SourceOperation {
             span: None,
             kind: NativeSourceFault::IntegerQuotient,
             message: "native Integer quotient has a zero divisor or no representable result".into(),
-        }),
-        NATIVE_BODY_FAILURE => Err(CompileError::Backend(
+        },
+        NATIVE_BODY_FAILURE => CompileError::Backend(
             "native body host call received operands outside its interface".into(),
-        )),
-        NATIVE_BODY_FOREIGN_ERROR => Err(CompileError::SourceOperation {
+        ),
+        NATIVE_BODY_FOREIGN_ERROR => CompileError::SourceOperation {
             span: None,
             kind: NativeSourceFault::ForeignBody,
             message: "a native foreign body reported an error for its operands".into(),
-        }),
-        6 => Err(CompileError::SourceOperation {
+        },
+        6 => CompileError::SourceOperation {
             span: None,
             kind: NativeSourceFault::RecursionDepth,
             message: "recursive call exceeds the execution profile's depth limit".into(),
-        }),
-        7 => Err(CompileError::SourceOperation {
+        },
+        7 => CompileError::SourceOperation {
             span: None,
             kind: NativeSourceFault::ScalarPayload,
             message:
                 "Integer value is outside its domain or not exactly representable in the scalar ABI"
                     .into(),
-        }),
-        8 => Err(CompileError::SourceOperation {
+        },
+        8 => CompileError::SourceOperation {
             span: None,
             kind: NativeSourceFault::IntegerArithmetic,
             message: "native Integer arithmetic left the checked target domain".into(),
-        }),
-        NON_FINITE_FAILURE => Err(CompileError::Backend(
-            "finite-domain status has no source diagnostic".into(),
-        )),
-        INTEGER_CONVERSION_FAILURE => Err(CompileError::SourceOperation {
+        },
+        NON_FINITE_FAILURE => {
+            CompileError::Backend("finite-domain status has no source diagnostic".into())
+        }
+        INTEGER_CONVERSION_FAILURE => CompileError::SourceOperation {
             span: None,
             kind: NativeSourceFault::IntegerConversion,
             message: "Real value cannot be converted to the checked Integer domain".into(),
-        }),
+        },
         TABLE_FAILURE => match super::host_runtime::take_table_fault() {
-            Some(error) => Err(CompileError::SourceOperation {
+            Some(error) => CompileError::SourceOperation {
                 kind: NativeSourceFault::ExternalTable,
                 message: error.to_string(),
                 span: None,
-            }),
-            None => Err(CompileError::Backend(
-                "native table status has no invocation fault".into(),
-            )),
+            },
+            None => CompileError::Backend("native table status has no invocation fault".into()),
         },
-        scratch::FAILURE => Err(CompileError::Backend(
-            "native scratch allocation or frame contract failed".into(),
-        )),
-        _ => Err(CompileError::Backend(format!(
-            "unknown native kernel status {status}"
-        ))),
+        scratch::FAILURE => {
+            CompileError::Backend("native scratch allocation or frame contract failed".into())
+        }
+        _ => CompileError::Backend(format!("unknown native kernel status {status}")),
     }
 }
 
