@@ -1541,7 +1541,8 @@ fn write_selected_residual_rows<M: ImplicitProjectionModel + ?Sized>(
     selected: &mut [f64],
 ) -> Result<(), RuntimeSolveError> {
     assert_eq!(rows.len(), selected.len());
-    if model.eval_implicit_residual_rows(rows, (y, p, t), selected)? {
+    // One scalar entry needs no batch preparation, gather or scatter.
+    if rows.len() > 1 && model.eval_implicit_residual_rows(rows, (y, p, t), selected)? {
         return Ok(());
     }
     for (slot, &row) in selected.iter_mut().zip(rows) {

@@ -49,6 +49,15 @@ impl ImplicitProjectionModel for UnisolatedSingletonModel {
         Ok(Some(y[0] + 0.3 * y[0].sin() - 1.0))
     }
 
+    fn eval_implicit_residual_rows(
+        &self,
+        _rows: &[usize],
+        _point: (&[f64], &[f64], f64),
+        _out: &mut [f64],
+    ) -> Result<bool, RuntimeSolveError> {
+        panic!("a one-row trial must use the scalar entry directly");
+    }
+
     fn implicit_target(&self, row_idx: usize) -> Option<solve::ScalarSlot> {
         Some(solve::scalar_slot_y(row_idx))
     }
