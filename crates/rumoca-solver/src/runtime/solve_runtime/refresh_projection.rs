@@ -532,16 +532,22 @@ impl ImplicitProjectionModel for RefreshProjectionModel<'_> {
         else {
             return Ok(None);
         };
-        let value = match self
-            .runtime
-            .eval_split_residual_row(coordinate.0, (y, p, t))?
+        let point = RowEvalPoint { y, p, t };
+        let scalar = self.runtime.scalar;
+        let value = if scalar.active_split.get().is_some()
+            && let Some(value) = self
+                .runtime
+                .eval_split_residual_row(coordinate.0, (y, p, t))?
         {
-            Some(value) => value,
-            None => self.runtime.scalar.implicit_scalar_rhs.eval_output(
-                coordinate,
-                RowEvalPoint { y, p, t },
-                self.runtime.row_eval_context(),
-            )?,
+            value
+        } else {
+            scalar.scalar_residuals.evaluate(coordinate.0, point, || {
+                scalar.implicit_scalar_rhs.eval_output(
+                    coordinate,
+                    point,
+                    self.runtime.row_eval_context(),
+                )
+            })?
         };
         self.runtime
             .report_nonfinite_implicit_residual_row_inputs(t, y, row_idx, value);
