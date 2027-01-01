@@ -24,7 +24,15 @@ pub(crate) fn class_flags_compatible(
     let Some(supertype) = supertype else {
         return true;
     };
-    if subtype.class_type != supertype.class_type {
+    use rumoca_core::ClassType::{Block, Model, Record, Type};
+    // MLS §6.4 groups Model with Block, and Type with Record. The
+    // remaining interface requirements still apply within each group.
+    if subtype.class_type != supertype.class_type
+        && !matches!(
+            (&subtype.class_type, &supertype.class_type),
+            (Model | Block, Model | Block) | (Type | Record, Type | Record)
+        )
+    {
         return false;
     }
     if subtype.operator_record != supertype.operator_record {
@@ -897,6 +905,39 @@ end P;
         let function = class(rumoca_core::ClassType::Function, Vec::new());
 
         assert!(!class_flags_compatible(&tree, &function, Some(&package)));
+    }
+
+    #[test]
+    fn a_model_can_implement_a_partial_block_constraint() {
+        let source = r#"
+        partial block Interface
+          input Real u;
+          output Real y;
+        end Interface;
+        model Coil
+          extends Interface;
+        equation
+          y=2*u;
+        end Coil;
+        partial model Base
+          replaceable Interface coil;
+          Real x(start=0,fixed=true);
+        equation
+          coil.u=time;
+          der(x)=coil.y;
+        end Base;
+        model Plant
+          extends Base(redeclare Coil coil);
+        end Plant;
+        "#;
+        let file = "block_interface.mo";
+        let stored = rumoca_phase_parse::parse_to_ast(source, file).unwrap();
+        let mut tree = ast::ClassTree::from_parsed(stored);
+        tree.source_map.add(file, source);
+        let tree = rumoca_phase_resolve::resolve(ast::ParsedTree::new(tree))
+            .unwrap()
+            .into_inner();
+        crate::instantiate_model(&tree, "Plant").expect("Coil extends the full block interface");
     }
 
     #[test]
