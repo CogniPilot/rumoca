@@ -848,6 +848,66 @@ end Derived;
     }
 }
 
+/// A constant can introduce the only call to a function. Its dependencies
+/// belong to the reading occurrence even when the call passes through a
+/// helper and a relative package qualifier (MLS §5.3, §7.3).
+#[test]
+fn calls_in_package_constants_use_the_same_selection_as_model_calls() {
+    let source = r#"
+package BoundCalls
+  package A
+    constant Real c = 10;
+    function scale
+      input Real x;
+      output Real y;
+    algorithm
+      y := c*x;
+    end scale;
+    constant Real doubled = scale(2);
+    package Sub
+      function helper
+        input Real x;
+        output Real y;
+      algorithm
+        y := scale(x);
+      end helper;
+      constant Real d = helper(c);
+    end Sub;
+    package Peer
+      package Relative = Sub;
+      constant Real e = Relative.d + Sub.helper(3) + BoundCalls.A.scale(1);
+      function readE
+        input Real x;
+        output Real y;
+      algorithm
+        y := e*x;
+      end readE;
+      model Probe
+        Real samePackage = doubled*time;
+        Real direct = e*time;
+        Real computed = readE(time);
+      end Probe;
+    end Peer;
+  end A;
+  model Inner
+    replaceable package M = A;
+    M.Peer.Probe p;
+  end Inner;
+  model Pair
+    Inner a(redeclare package M = A(c = 30));
+    Inner b(redeclare package M = A(c = 75));
+  end Pair;
+end BoundCalls;
+"#;
+    let result = simulate_package_model(source, "BoundCalls.Pair");
+    for (prefix, c) in [("a.p", 30.0), ("b.p", 75.0)] {
+        check_package_series(&result, prefix, "samePackage", 2.0 * c);
+        for field in ["direct", "computed"] {
+            check_package_series(&result, prefix, field, c * c + 3.0 * c + 10.0);
+        }
+    }
+}
+
 #[test]
 fn each_enclosing_package_supplies_its_own_modified_constants() {
     let source = r#"

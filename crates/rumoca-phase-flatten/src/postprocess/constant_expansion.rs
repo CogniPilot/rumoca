@@ -76,12 +76,19 @@ pub(super) struct ConstantSubstitutionEnv<'a> {
     /// (see `function_exposures`), or the package a constant was read
     /// through; empty otherwise.
     pub(super) exposures: &'a [String],
-    pub(super) package: Option<crate::pipeline::PackageEnvironment<'a>>,
 }
 
 impl<'a> ConstantSubstitutionEnv<'a> {
     pub(super) fn with_scope<'b>(&'b self, scope: &'b str) -> ConstantSubstitutionEnv<'b> {
-        ConstantSubstitutionEnv { scope, ..*self }
+        ConstantSubstitutionEnv {
+            ctx: self.ctx,
+            live_vars: self.live_vars,
+            locals: self.locals,
+            scope,
+            prefer_scoped_parameters: self.prefer_scoped_parameters,
+            expanding: self.expanding,
+            exposures: self.exposures,
+        }
     }
 
     /// True when the exact constant identity is already being folded further up

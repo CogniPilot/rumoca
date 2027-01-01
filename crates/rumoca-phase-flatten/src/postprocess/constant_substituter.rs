@@ -23,30 +23,6 @@ use super::constant_lookup::{
 use super::*;
 use rumoca_core::{FallibleExpressionRewriter, FallibleStatementRewriter};
 
-pub(crate) fn substitute_package_constant(
-    name: &rumoca_core::Reference,
-    subscripts: Vec<rumoca_core::Subscript>,
-    span: rumoca_core::Span,
-    ctx: &Context,
-    package: crate::pipeline::PackageEnvironment<'_>,
-) -> Result<Option<rumoca_core::Expression>, FlattenError> {
-    let env = ConstantSubstitutionEnv {
-        ctx,
-        live_vars: &rustc_hash::FxHashSet::default(),
-        locals: binding_locals(),
-        scope: "",
-        prefer_scoped_parameters: false,
-        expanding: None,
-        exposures: &[],
-        package: Some(package),
-    };
-    if subscripts.is_empty() {
-        substitute_source_constant(name, span, env)
-    } else {
-        substitute_indexed_constant_var_ref(name, subscripts, span, env)
-    }
-}
-
 pub(crate) fn substitute_known_constants_expr(
     expr: rumoca_core::Expression,
     ctx: &Context,
@@ -75,7 +51,6 @@ pub(super) fn substitute_known_constants_expr_with_options(
             prefer_scoped_parameters,
             expanding: None,
             exposures: &[],
-            package: None,
         },
     )
 }
@@ -483,24 +458,7 @@ fn substitute_source_constant(
     span: rumoca_core::Span,
     env: ConstantSubstitutionEnv<'_>,
 ) -> Result<Option<rumoca_core::Expression>, FlattenError> {
-    let (identity, value) = if let Some(package) = env.package
-        && (env.expanding.is_none() || name.component_ref().is_some_and(|p| p.parts().len() == 1))
-        && let Some(declaration) = name.target_def_id()
-        && !name.span().is_some_and(|source| {
-            env.ctx
-                .imported_constants
-                .contains_key(&(declaration, source))
-        })
-        && let Some((binding, value)) = package.value(env.ctx, declaration)
-    {
-        (
-            SemanticConstantId::Exposure {
-                binding,
-                declaration,
-            },
-            value,
-        )
-    } else if let Some(binding) = selected_source_constant(name, env.ctx) {
+    let (identity, value) = if let Some(binding) = selected_source_constant(name, env.ctx) {
         binding
     } else if let Some((key, value)) = modified_constant_value(name.as_str(), env) {
         return substitute_resolved_generated_constant(&key, value, span, env).map(Some);
@@ -642,10 +600,13 @@ fn substitute_resolved_generated_constant(
         parent: env.expanding,
     };
     let inner = ConstantSubstitutionEnv {
+        ctx: env.ctx,
+        live_vars: env.live_vars,
         locals: binding_locals(),
         scope,
+        prefer_scoped_parameters: env.prefer_scoped_parameters,
         expanding: Some(&frame),
-        ..env
+        exposures: env.exposures,
     };
     substitute_with_env(expr.clone().with_span(span), inner)
 }
@@ -821,7 +782,6 @@ pub(super) fn substitute_exposed_constants_statement(
             prefer_scoped_parameters: false,
             expanding: None,
             exposures,
-            package: None,
         },
     }
     .rewrite_statement(statement)?;
@@ -877,7 +837,6 @@ pub(super) fn substitute_exposed_constants_expr(
             prefer_scoped_parameters: false,
             expanding: None,
             exposures,
-            package: None,
         },
     )
 }

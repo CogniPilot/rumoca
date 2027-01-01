@@ -13,6 +13,16 @@ pub(crate) fn canonicalize_collected_function_calls(
     flat: &mut flat::Model,
     class_index: &ast::ClassDefIndex<'_>,
 ) -> Result<(), FlattenError> {
+    canonicalize_calls(flat, class_index, std::iter::empty())
+}
+
+/// Calls in a package binding and calls in the model must refer to the
+/// same collected instances before package specialization (MLS §7.3).
+pub(super) fn canonicalize_calls<'a>(
+    flat: &mut flat::Model,
+    class_index: &ast::ClassDefIndex<'_>,
+    bindings: impl Iterator<Item = &'a mut rumoca_core::Expression>,
+) -> Result<(), FlattenError> {
     let canonical_functions = collect_canonical_functions(flat)?;
     if canonical_functions.is_empty() {
         return Ok(());
@@ -31,24 +41,24 @@ pub(crate) fn canonicalize_collected_function_calls(
         error: None,
     };
 
+    for binding in bindings {
+        *binding = rewriter.rewrite_expression(binding);
+    }
     for entry in flat.call_results.iter_mut() {
         entry.call = rewriter.rewrite_expression(&entry.call);
     }
     for var in flat.variables.values_mut() {
-        if let Some(binding) = &mut var.binding {
-            *binding = rewriter.rewrite_expression(binding);
-        }
-        if let Some(start) = &mut var.start {
-            *start = rewriter.rewrite_expression(start);
-        }
-        if let Some(min) = &mut var.min {
-            *min = rewriter.rewrite_expression(min);
-        }
-        if let Some(max) = &mut var.max {
-            *max = rewriter.rewrite_expression(max);
-        }
-        if let Some(nominal) = &mut var.nominal {
-            *nominal = rewriter.rewrite_expression(nominal);
+        for expr in [
+            &mut var.binding,
+            &mut var.start,
+            &mut var.min,
+            &mut var.max,
+            &mut var.nominal,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            *expr = rewriter.rewrite_expression(expr);
         }
     }
     for eq in flat

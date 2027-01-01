@@ -226,6 +226,17 @@ fn collect_from_expression(
     rumoca_core::ExpressionVisitor::visit_expression(&mut collector, expr);
 }
 
+pub(super) fn package_calls<'a>(
+    bindings: impl Iterator<Item = &'a rumoca_core::Expression>,
+) -> Vec<FunctionRequest> {
+    let mut calls = FunctionRequests::default();
+    let values = ValueNames::new([]);
+    for binding in bindings {
+        collect_from_expression(binding, &mut calls, &values);
+    }
+    calls.into_entries()
+}
+
 pub(crate) fn collect_function_dep_requests(func: &rumoca_core::Function) -> Vec<FunctionRequest> {
     let mut deps = FunctionRequests::default();
     let values = ValueNames::new(

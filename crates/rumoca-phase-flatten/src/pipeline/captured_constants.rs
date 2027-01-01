@@ -1,6 +1,6 @@
-//! Package constants whose bindings read a modified enclosing declaration.
-//! Keep the resolved expression until the reading occurrence is known. The
-//! ordinary constant substituter still owns expansion and cycle diagnostics.
+//! Package constants and functions form a single lexical dependency graph.
+//! Retain each affected expression until the exact occurrence selecting
+//! its inputs is known. Explicit arguments override the original binding.
 
 use super::{Context, PackageBinding};
 use crate::FlattenError;
@@ -10,7 +10,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 #[derive(Default)]
 pub(crate) struct CapturedConstants {
-    bindings: FxHashMap<DefId, Binding>,
+    bindings: indexmap::IndexMap<DefId, Binding>,
 }
 
 struct Binding {
@@ -24,36 +24,32 @@ struct Binding {
 #[derive(Default)]
 pub(crate) struct ConstantReads {
     pub(crate) pending: Vec<DefId>,
-    current: Option<DefId>,
+    pub(crate) current: Option<DefId>,
     readers: FxHashMap<DefId, Vec<DefId>>,
 }
 
 impl ConstantReads {
-    pub(crate) fn lexical(&mut self, input: DefId) {
+    pub(crate) fn record(&mut self, input: DefId) {
+        self.pending.push(input);
         if let Some(reader) = self.current {
             self.readers.entry(input).or_default().push(reader);
         }
     }
 
-    pub(crate) fn next<'a>(
+    pub(crate) fn binding<'a>(
         &mut self,
         classes: &'a ast::ClassDefIndex<'_>,
-        visited: &mut FxHashSet<DefId>,
+        id: DefId,
     ) -> Option<(DefId, &'a ast::Expression)> {
-        while let Some(id) = self.pending.pop() {
-            if visited.insert(id)
-                && let Some(binding) = package_constant(classes, id)
-            {
-                self.current = Some(id);
-                return Some(binding);
-            }
-        }
-        None
+        let binding = package_constant(classes, id)?;
+        self.current = Some(id);
+        Some(binding)
     }
 
     pub(crate) fn finish(
         self,
         ctx: &Context,
+        tree: &ast::ClassTree,
         classes: &ast::ClassDefIndex<'_>,
         modified: &FxHashSet<DefId>,
     ) -> Result<CapturedConstants, FlattenError> {
@@ -68,18 +64,18 @@ impl ConstantReads {
                 pending.extend(uses.iter().map(|&user| (user, root)));
             }
         }
-        let mut bindings = FxHashMap::default();
+        let mut bindings = indexmap::IndexMap::new();
         for (id, mut inputs) in reached {
             let Some((owner, expr)) = package_constant(classes, id) else {
                 continue;
             };
-            inputs.retain(|&input| classes.parent_def_id(input) != Some(owner));
+            inputs.remove(&id);
             if inputs.is_empty() {
                 continue;
             }
             let mut inputs = inputs.into_iter().collect::<Vec<_>>();
             inputs.sort_unstable_by_key(DefId::index);
-            let expr = crate::ast_lower::expression_from_ast_with_context(
+            let mut expr = crate::ast_lower::expression_from_ast_with_context(
                 expr,
                 crate::ast_lower::LoweringContext {
                     predefined_string_declaration: ctx.predefined_string_declaration,
@@ -87,13 +83,28 @@ impl ConstantReads {
                     ..Default::default()
                 },
             )?;
+            crate::functions::canonicalize_function_calls_in_expression_with_scope(
+                &mut expr,
+                tree,
+                classes,
+                classes.qualified_name(owner),
+            );
             bindings.insert(id, Binding { expr, inputs });
         }
+        bindings.sort_unstable_by(|a, _, b, _| a.index().cmp(&b.index()));
         Ok(CapturedConstants { bindings })
     }
 }
 
 impl CapturedConstants {
+    pub(crate) fn expressions(&self) -> impl Iterator<Item = &Expression> {
+        self.bindings.values().map(|b| &b.expr)
+    }
+
+    pub(crate) fn expressions_mut(&mut self) -> impl Iterator<Item = &mut Expression> {
+        self.bindings.values_mut().map(|b| &mut b.expr)
+    }
+
     pub(crate) fn is_empty(&self) -> bool {
         self.bindings.is_empty()
     }
@@ -101,23 +112,16 @@ impl CapturedConstants {
     pub(crate) fn inputs(&self, id: DefId) -> Option<&[DefId]> {
         Some(&self.bindings.get(&id)?.inputs)
     }
-}
 
-#[derive(Clone, Copy)]
-pub(crate) struct PackageEnvironment<'a> {
-    pub(crate) constants: &'a CapturedConstants,
-    pub(crate) bindings: &'a [PackageBinding],
-}
-
-impl<'a> PackageEnvironment<'a> {
     /// Explicit arguments replace their own declarations, while a dependent
     /// binding sees each of the package selections in its lexical environment.
-    pub(crate) fn value(
-        &self,
+    pub(crate) fn value<'a>(
+        &'a self,
         ctx: &'a Context,
+        bindings: &[PackageBinding],
         declaration: DefId,
     ) -> Option<(PackageBinding, &'a Expression)> {
-        let selected = self.bindings.iter().find_map(|&binding| {
+        let selected = bindings.iter().find_map(|&binding| {
             let package = ctx.package_modifiers.get(&binding)?;
             if !package.contains(declaration) {
                 return None;
@@ -127,7 +131,7 @@ impl<'a> PackageEnvironment<'a> {
                 .get(&(package.scope.clone(), declaration))?;
             Some((binding, value))
         });
-        let Some(capture) = self.constants.bindings.get(&declaration) else {
+        let Some(capture) = self.bindings.get(&declaration) else {
             return selected;
         };
         if selected
@@ -135,7 +139,7 @@ impl<'a> PackageEnvironment<'a> {
         {
             return selected;
         }
-        self.bindings
+        bindings
             .iter()
             .find_map(|&binding| {
                 let package = ctx.package_modifiers.get(&binding)?;

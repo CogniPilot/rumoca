@@ -20,7 +20,7 @@ mod instance_identity;
 mod parameter_limits;
 mod type_alias_packages;
 
-pub(crate) use captured_constants::{CapturedConstants, ConstantReads, PackageEnvironment};
+pub(crate) use captured_constants::{CapturedConstants, ConstantReads};
 pub(crate) use component_alias_injection::*;
 pub(crate) use component_member_scope::{
     ModifiedPackage, PackageBinding, index_modified_constants,
