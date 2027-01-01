@@ -158,11 +158,22 @@ impl Library {
 }
 
 fn identifier(name: &str) -> bool {
-    let mut bytes = name.bytes();
-    bytes
-        .next()
-        .is_some_and(|c| c.is_ascii_alphabetic() || c == b'_')
-        && bytes.all(|c| c.is_ascii_alphanumeric() || c == b'_')
+    !name.contains('.') && model_token(name)
+}
+
+/// Validate the unquoted ASCII names accepted by the OMC survey. The
+/// complete token stays opaque when passed to the compiler and OMC.
+fn model_token(name: &str) -> bool {
+    let mut initial = true;
+    for byte in name.bytes() {
+        match byte {
+            b'a'..=b'z' | b'A'..=b'Z' | b'_' => initial = false,
+            b'0'..=b'9' if !initial => {}
+            b'.' if !initial => initial = true,
+            _ => return false,
+        }
+    }
+    !initial
 }
 
 fn version_token(value: &str) -> bool {

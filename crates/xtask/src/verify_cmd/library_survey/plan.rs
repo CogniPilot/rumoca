@@ -132,9 +132,8 @@ pub(super) fn parse(lib: &Library, bytes: &[u8]) -> Result<Roster> {
         if header.contains("class=\"invalid\"") {
             nonstandard.insert(name.to_string());
         }
-        let mut path = name.split('.');
         ensure!(
-            path.next() == Some(&lib.package) && path.all(identifier),
+            model_token(name) && name.starts_with(&format!("{}.", lib.package)),
             "unexpected OMC target {name}"
         );
         ensure!(

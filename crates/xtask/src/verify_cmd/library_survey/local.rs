@@ -47,7 +47,7 @@ fn directory(root: &Path, args: &Run, commit: &str, tools: &SurveyTools) -> Resu
     );
     let default = root.join("target/library-survey").join(name);
     let default = if let Some(m) = &sel.model {
-        ensure!(m.split('.').all(identifier), "invalid model");
+        ensure!(model_token(m), "invalid model");
         default.join("reproduce").join(&digest(m.as_bytes())[..16])
     } else {
         default
