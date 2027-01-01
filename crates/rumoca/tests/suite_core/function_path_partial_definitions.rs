@@ -261,6 +261,235 @@ fn reads_of_a_partial_value_below_the_top_level_are_refused() {
     }
 }
 
+/// A local written beside an early `return`, then again by every iteration of
+/// a later loop before the loop reads it. On the path past the `return` the
+/// local has no value until the loop writes it.
+const AFTER_EARLY_RETURN: &str = r#"
+model AfterEarlyReturn
+  function f
+    input Real x;
+    output Real y;
+  protected
+    Real d, scale;
+  algorithm
+    y := 0;
+    scale := 1;
+    if x < 0 then
+      d := 1;
+      y := d;
+      return;
+    end if;
+    BETWEEN
+    for i in 1:4 loop
+      if y > 50 then
+        break;
+      end if;
+      d := scale*i;
+      if i == 4 then
+        return;
+      end if;
+      y := y + d;
+    end for;
+  end f;
+  Real y = f(if time < 0.5 then -1 else 1);
+end AfterEarlyReturn;
+"#;
+
+/// A statement that does not write the local says nothing about it: only the
+/// path that skips the statement excludes the paths that leave the local
+/// undefined. The return leaves each of these under one condition: a
+/// conditional that writes, one that writes nothing, and a loop.
+#[test]
+fn a_statement_between_leaves_an_unwritten_local_undefined() {
+    for between in [
+        "scale := 1;",
+        "scale := 1; if x > 5 then scale := 2; end if;",
+        "assert(x < 5, \"in range\");",
+        "for j in 1:2 loop scale := j/2; end for;",
+    ] {
+        let result = simulate(
+            "AfterEarlyReturn",
+            &AFTER_EARLY_RETURN.replace("BETWEEN", between),
+        )
+        .unwrap_or_else(|error| panic!("`{between}`: {error}"));
+        let y = column(&result, "y");
+        assert_eq!(y.first(), Some(&1.0), "`{between}` returns early");
+        assert_eq!(y.last(), Some(&6.0), "`{between}` runs the loop");
+    }
+}
+
+/// The branch that writes the local returns only one level deeper, so the
+/// written path can also continue into the loop. A Newton solver with a
+/// zero-step certificate has this shape: the certificate computes a direction
+/// and returns if it holds; otherwise the loop computes the direction anew.
+const WRITTEN_PATH_CONTINUES: &str = r#"
+model WrittenPathContinues
+  function f
+    input Real x;
+    input Real tol;
+    output Real y;
+  protected
+    Real d, scale;
+  algorithm
+    y := 0;
+    scale := 1;
+    if x < tol then
+      d := 2*x;
+      if d < tol then
+        y := 1;
+        return;
+      end if;
+    end if;
+    scale := 1;
+    for i in 1:3 loop
+      if y > 50 then
+        break;
+      end if;
+      d := -x*scale;
+      if i == 3 then
+        return;
+      end if;
+      y := y + d;
+    end for;
+  end f;
+  Real y = f(if time < 0.25 then 0.25 elseif time < 0.5 then 0.75 else 2, 1);
+end WrittenPathContinues;
+"#;
+
+/// The three paths of one function give their values: the certificate
+/// returns, the written path continues into the loop, and the path that
+/// never wrote the local reaches the loop without it.
+#[test]
+fn a_written_path_that_continues_keeps_the_other_path_undefined() {
+    let result = simulate("WrittenPathContinues", WRITTEN_PATH_CONTINUES)
+        .unwrap_or_else(|error| panic!("every path writes `d` before it reads it: {error}"));
+    let y = column(&result, "y");
+    let (mut returned, mut continued, mut unwritten) = (0, 0, 0);
+    for (sample, time) in result.times.iter().enumerate() {
+        let expected = if *time < 0.24 {
+            returned += 1;
+            1.0
+        } else if *time > 0.26 && *time < 0.49 {
+            continued += 1;
+            -1.5
+        } else if *time > 0.51 {
+            unwritten += 1;
+            -4.0
+        } else {
+            continue;
+        };
+        assert_eq!(y[sample], expected, "y({time})");
+    }
+    assert!(
+        returned > 0 && continued > 0 && unwritten > 0,
+        "each path is sampled: {returned}, {continued}, {unwritten}"
+    );
+}
+
+/// A branch that always fails never reaches the read after it, so it leaves
+/// no undefined path there.
+#[test]
+fn a_branch_that_always_fails_leaves_no_undefined_path() {
+    let result = simulate(
+        "Failing",
+        r#"
+model Failing
+  function f
+    input Real x;
+    output Real y;
+  protected
+    Real d;
+    Boolean ok;
+  algorithm
+    ok := x > -5;
+    y := 0;
+    if ok then
+      d := 6;
+    end if;
+    if not ok then
+      y := 0;
+      assert(false, "bad");
+    end if;
+    y := d;
+  end f;
+  Real y = f(time);
+end Failing;
+"#,
+    )
+    .expect("the taken path writes `d`");
+    assert_eq!(column(&result, "y").last(), Some(&6.0));
+}
+
+/// A read past an early `return` runs only where the function did not
+/// return, whatever stands between: the local the other branch wrote has a
+/// value there.
+#[test]
+fn a_read_past_an_early_return_is_on_the_path_that_did_not_return() {
+    for (rest, expected) in [
+        ("y := d;", 2.0),
+        ("scale := 3; y := d*scale;", 6.0),
+        ("assert(x < 5, \"in range\"); y := d*scale;", 2.0),
+        ("for j in 1:2 loop scale := j; end for; y := d*scale;", 4.0),
+        ("for j in 1:2 loop y := y + d; end for;", 4.0),
+        (
+            "assert(x < 5, \"in range\"); for j in 1:3 loop if y > 50 then break; end if; \
+             y := y + d; if j == 3 then return; end if; end for;",
+            6.0,
+        ),
+    ] {
+        let source = format!(
+            r#"
+model Past
+  function f
+    input Real x;
+    output Real y;
+  protected
+    Real d, scale;
+  algorithm
+    y := 0;
+    scale := 1;
+    if x < 0 then
+      y := 1;
+      return;
+    else
+      d := 2;
+    end if;
+    {rest}
+  end f;
+  Real y = f(if time < 0.5 then -1 else 1);
+end Past;
+"#
+        );
+        let result = simulate("Past", &source).unwrap_or_else(|error| panic!("`{rest}`: {error}"));
+        let y = column(&result, "y");
+        assert_eq!(y.first(), Some(&1.0), "`{rest}` returns early");
+        assert_eq!(y.last(), Some(&expected), "`{rest}`");
+    }
+}
+
+/// A read of the previous iteration's value past the same early `return` is
+/// refused before the run: the loop has no value of the local to start from,
+/// so it must not check for one on entry, where a valid call would stop.
+#[test]
+fn a_loop_does_not_demand_an_entry_value_the_early_return_left_out() {
+    let source = AFTER_EARLY_RETURN
+        .replace("BETWEEN", "assert(x < 5, \"in range\");")
+        .replace("      d := scale*i;\n", "")
+        .replace(
+            "      if i == 4 then",
+            "      if i > 1 then\n        y := y + d;\n      end if;\n      d := scale*i;\n      if i == 4 then",
+        )
+        .replace("      end if;\n      y := y + d;\n    end for", "      end if;\n    end for");
+    let error = Compiler::new()
+        .model("AfterEarlyReturn")
+        .compile_str(&source, "AfterEarlyReturn.mo")
+        .expect_err("the first iteration has no value of `d`");
+    assert!(
+        format!("{error:?}").contains("only some branches"),
+        "{error:?}"
+    );
+}
+
 /// The product decides who raises an unassigned-value check: the stateless
 /// native schedule has no solver or event iteration, so the check owns an
 /// event action and no relation root; a simulation localizes it with a root.

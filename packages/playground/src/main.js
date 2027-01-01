@@ -23,6 +23,8 @@ import {
     normalizePath,
 } from './modules/workspace_fs.js';
 import { loadDefaultWorkspaceEntries } from './modules/default_workspace.js';
+import { testParameters } from './modules/test_parameters.js';
+import { fillModelSelect } from './modules/class_names_view.js';
 
 let editor;
 const workspaceFs = createWorkspaceFilesystem();
@@ -3464,9 +3466,7 @@ function updateSimulationModelOptions(models, selectedModel = '') {
             .filter(Boolean),
     ));
     const preferred = simulationModelPreference(selectedModel);
-    modelSelect.innerHTML = uniqueModels.length === 0
-        ? '<option value="">-- No models --</option>'
-        : uniqueModels.map((model) => `<option value="${model}">${model}</option>`).join('');
+    fillModelSelect(modelSelect, uniqueModels);
     const resolvedSelection = preferred && uniqueModels.includes(preferred)
         ? preferred
         : uniqueModels[0] || '';
@@ -3895,7 +3895,7 @@ function resetCompiledWorkspaceState() {
     window.currentDaeForCompletions = null;
     const modelSelect = document.getElementById('modelSelect');
     if (modelSelect) {
-        modelSelect.innerHTML = '<option value="">-- No models --</option>';
+        fillModelSelect(modelSelect, []);
         modelSelect.value = '';
     }
     scenarioInterface.execute('rumoca.scenario.setSelectedSimulationModel', { model: '' });
@@ -3979,10 +3979,9 @@ function updateSourceBreadcrumbs() {
 
 // Web Worker setup (cache-busted to avoid stale JS/WASM bundles during local iteration)
 const workerCacheBust = String(Date.now());
-const wasmUrlParams = new URLSearchParams(window.location.search);
 const defaultWasmPkgBase = window.rumocaWasmPkgBase || '../rumoca/dist';
 const defaultWasmPkgSubdir = window.rumocaWasmPkgSubdir || 'release-full-web';
-const wasmPkgSubdir = wasmUrlParams.get('smoke_pkg_subdir') || defaultWasmPkgSubdir;
+const wasmPkgSubdir = testParameters(window.location).get('smoke_pkg_subdir') || defaultWasmPkgSubdir;
 let mainThreadWasmModulePromise = null;
 let playgroundInteractiveRuntimePromise = null;
 const workerUrl = new URL(`${defaultWasmPkgBase}/${wasmPkgSubdir}/rumoca_worker.js`, window.location.href);
@@ -4190,7 +4189,7 @@ function sendWorkspaceCommand(command, payload = {}, timeout = 30000) {
 }
 
 function readRumocaSmokeConfig() {
-    const params = new URLSearchParams(window.location.search);
+    const params = testParameters(window.location);
     if (params.get('rumoca_smoke') !== '1') {
         return null;
     }
@@ -4206,7 +4205,7 @@ function readRumocaSmokeConfig() {
 }
 
 function isRumocaSmokeMode() {
-    return new URLSearchParams(window.location.search).get('rumoca_smoke') === '1';
+    return testParameters(window.location).get('rumoca_smoke') === '1';
 }
 
 function ensureRumocaSmokeResultNode() {
@@ -4748,7 +4747,7 @@ async function buildQuickOpenItems() {
                 tags: ['class', 'documentation', classType.toLowerCase()],
                 run: async () => {
                     if (typeof window.selectClass === 'function') {
-                        await window.selectClass(encodeURIComponent(qualifiedName));
+                        await window.selectClass(qualifiedName);
                     }
                 },
             });

@@ -5,16 +5,17 @@ function summarizeRun(run, requested) {
     const { names, allData } = run.payload;
     // allData[0] is time; allData[i + 1] is names[i].
     const time = allData[0];
+    const columns = new Map([['time', time], ...names.map((name, i) => [name, allData[i + 1]])]);
     const wanted = requested?.length ? requested : names.slice(0, MAX_VARIABLES);
     const variables = wanted.slice(0, MAX_VARIABLES).map((name) => {
-        const column = allData[names.indexOf(name) + 1];
-        if (!column) return { name, error: 'no such variable' };
+        const column = columns.get(name);
+        if (!column) return { name, error: `no such variable: ${name}` };
         return {
             name,
             first: column[0],
             last: column[column.length - 1],
-            min: Math.min(...column),
-            max: Math.max(...column),
+            min: column.reduce((least, value) => Math.min(least, value)),
+            max: column.reduce((most, value) => Math.max(most, value)),
         };
     });
     return {

@@ -1,4 +1,6 @@
 import { JSZip } from '../../vendor/web_deps.js';
+import { renderDocumentationHtml } from '../../vendor/markdown_renderer.js';
+import { classTreeRows } from './class_names_view.js';
 
 function escapeHtmlSafe(value) {
     return String(value ?? '')
@@ -331,51 +333,12 @@ export function createPackageArchiveController({
         });
     }
 
-    function sanitizeDocumentationHtml(rawHtml) {
-        const template = document.createElement('template');
-        template.innerHTML = String(rawHtml || '');
-        const blockedTags = new Set(['script', 'style', 'iframe', 'object', 'embed', 'link', 'meta']);
-        const walker = document.createTreeWalker(template.content, NodeFilter.SHOW_ELEMENT);
-        const toRemove = [];
-
-        while (walker.nextNode()) {
-            const el = walker.currentNode;
-            const tag = el.tagName ? el.tagName.toLowerCase() : '';
-            if (blockedTags.has(tag)) {
-                toRemove.push(el);
-                continue;
-            }
-            if (tag === 'a') {
-                const href = (el.getAttribute('href') || '').trim();
-                if (href) {
-                    el.setAttribute('title', `Link disabled in WASM editor: ${href}`);
-                }
-                el.classList.add('doc-link-disabled');
-                el.removeAttribute('href');
-                el.removeAttribute('target');
-                el.removeAttribute('rel');
-            }
-            for (const attr of Array.from(el.attributes)) {
-                const name = attr.name.toLowerCase();
-                const value = attr.value || '';
-                if (name.startsWith('on')) {
-                    el.removeAttribute(attr.name);
-                } else if ((name === 'href' || name === 'src') && /^\s*javascript:/i.test(value)) {
-                    el.removeAttribute(attr.name);
-                }
-            }
-        }
-
-        toRemove.forEach(node => node.remove());
-        return template.innerHTML;
-    }
-
     function renderDocBlock(rawText) {
         const text = String(rawText || '').trim();
         if (!text) return '';
         const looksLikeHtml = /<\s*[a-zA-Z][^>]*>/.test(text);
         if (looksLikeHtml) {
-            return sanitizeDocumentationHtml(text);
+            return renderDocumentationHtml(text);
         }
         return `<p>${escapeHtmlSafe(text).replace(/\n/g, '<br>')}</p>`;
     }
@@ -443,35 +406,6 @@ export function createPackageArchiveController({
         return filtered;
     }
 
-    function renderClassTreeRows(nodes, depth = 0) {
-        let html = '';
-        for (const node of nodes) {
-            const qn = String(node.qualified_name || '');
-            const encodedQn = encodeURIComponent(qn);
-            const children = node.children || [];
-            const hasChildren = children.length > 0;
-            const expanded = hasChildren ? classTreeExpanded.has(qn) : false;
-            const selected = selectedClassQualifiedName === qn ? ' selected' : '';
-            const indent = depth * 14 + 4;
-            const kind = node.partial ? `${node.class_type} partial` : node.class_type;
-
-            html += `<div class="class-tree-row${selected}" style="padding-left:${indent}px">`;
-            if (hasChildren) {
-                html += `<button class="tree-toggle" onclick="toggleClassExpand(event, '${encodedQn}')" title="Expand/collapse">${expanded ? '▾' : '▸'}</button>`;
-            } else {
-                html += '<button class="tree-toggle" disabled title="Leaf class">•</button>';
-            }
-            html += `<button class="tree-item" onclick="selectClass('${encodedQn}')" title="${escapeHtmlSafe(qn)}">${escapeHtmlSafe(node.name)}</button>`;
-            html += `<span class="tree-kind">${escapeHtmlSafe(kind)}</span>`;
-            html += '</div>';
-
-            if (hasChildren && expanded) {
-                html += renderClassTreeRows(children, depth + 1);
-            }
-        }
-        return html;
-    }
-
     function renderClassTree() {
         const panel = document.getElementById('classTreePanel');
         const nodes = classTreeFiltered;
@@ -480,7 +414,12 @@ export function createPackageArchiveController({
             panel.innerHTML = '<div class="class-tree-empty">No matching classes.</div>';
             return;
         }
-        panel.innerHTML = renderClassTreeRows(nodes);
+        panel.replaceChildren(...classTreeRows(nodes, {
+            isExpanded: (name) => classTreeExpanded.has(name),
+            selectedName: selectedClassQualifiedName,
+            onToggle: toggleClassExpand,
+            onSelect: selectClass,
+        }));
     }
 
     function renderClassDocPlaceholder(message) {
@@ -589,17 +528,14 @@ export function createPackageArchiveController({
         }
     }
 
-    function toggleClassExpand(event, encodedQualifiedName) {
-        event.stopPropagation();
-        const qualifiedName = decodeURIComponent(encodedQualifiedName || '');
+    function toggleClassExpand(qualifiedName) {
         if (!qualifiedName) return;
         if (classTreeExpanded.has(qualifiedName)) classTreeExpanded.delete(qualifiedName);
         else classTreeExpanded.add(qualifiedName);
         renderClassTree();
     }
 
-    async function selectClass(encodedQualifiedName) {
-        const qualifiedName = decodeURIComponent(encodedQualifiedName || '');
+    async function selectClass(qualifiedName) {
         if (!qualifiedName) return;
 
         selectedClassQualifiedName = qualifiedName;
@@ -653,7 +589,7 @@ export function createPackageArchiveController({
             if (selectedClassQualifiedName) {
                 const exists = classTreeContainsQualifiedName(classTreeData, selectedClassQualifiedName);
                 if (exists) {
-                    await selectClass(encodeURIComponent(selectedClassQualifiedName));
+                    await selectClass(selectedClassQualifiedName);
                 } else {
                     selectedClassQualifiedName = null;
                     renderClassDocPlaceholder('Select a class to view documentation.');
@@ -677,14 +613,17 @@ export function createPackageArchiveController({
         row.className = 'package-archive-row';
         row.dataset.index = index;
         row.innerHTML = `
-            <input type="file" accept=".zip" onchange="loadPackageArchiveRowFile(${index}, this)" title="Select a ZIP file containing .mo package files">
-            <button class="small danger" onclick="removePackageArchiveRow(${index})" title="Remove this package archive">X</button>
+            <input type="file" accept=".zip" title="Select a ZIP file containing .mo package files">
+            <button class="small danger" title="Remove this package archive">X</button>
             <span class="package-archive-status pending">No file selected</span>
             <div class="package-archive-progress" hidden>
                 <div class="package-archive-progress-track"><div class="package-archive-progress-fill"></div></div>
                 <span class="package-archive-progress-text">0%</span>
             </div>
         `;
+        const input = row.querySelector('input');
+        input.addEventListener('change', () => loadPackageArchiveRowFile(index, input));
+        row.querySelector('button').addEventListener('click', () => removePackageArchiveRow(index));
         list.appendChild(row);
     }
 
@@ -730,11 +669,18 @@ export function createPackageArchiveController({
         setTerminalOutput(`Loaded ${fileCount} .mo files from ${fileName}\n\nParsing source roots...`);
         const importStart = performance.now();
         const sourceRootsJson = JSON.stringify(stagedSourceRoots);
-        const resultJson = await sendWorkspaceCommand(
-            'rumoca.workspace.loadSourceRoots',
-            { sourceRoots: sourceRootsJson },
-            300000,
-        );
+        // Loading replaces what the last load brought in, but not libraries put
+        // back from the parse cache after a removal. A replaced library among
+        // them would stay beside its new version, so start empty. Both commands
+        // go out together: a removal clicked now must come after the load.
+        const [, resultJson] = await Promise.all([
+            sendWorkspaceCommand('rumoca.workspace.clearSourceRootCache', {}),
+            sendWorkspaceCommand(
+                'rumoca.workspace.loadSourceRoots',
+                { sourceRoots: sourceRootsJson },
+                300000,
+            ),
+        ]);
         const result = JSON.parse(resultJson);
         const sourceRootImportMs = Math.round(performance.now() - importStart);
         const elapsed = (sourceRootImportMs / 1000).toFixed(1);
@@ -822,18 +768,7 @@ export function createPackageArchiveController({
 
             for (const { path, file: zipFile } of moFiles) {
                 const content = await zipFile.async('string');
-                const parts = path.split('/');
-                let normalizedPath;
-                if (parts.length > 1 && /(?:Standard)?Library|^MSL/i.test(parts[0])) {
-                    normalizedPath = parts.slice(1).join('/');
-                } else if (parts.length > 0) {
-                    parts[0] = parts[0].replace(/[\s-][\d.]+$/, '');
-                    normalizedPath = parts.join('/');
-                } else {
-                    normalizedPath = path;
-                }
-
-                data[normalizedPath] = content;
+                data[path] = content;
                 processedCount++;
                 if (processedCount % 50 === 0 || processedCount === moFiles.length) {
                     const extractPercent = (processedCount / moFiles.length) * 100;
@@ -865,12 +800,13 @@ export function createPackageArchiveController({
                 workspaceFs?.removePackageArchive(previousArchiveId);
                 workspaceFs?.removeCacheFile?.(packageArchiveCachePath(previousArchiveId));
             }
+            workspaceFs.replacePackageArchive(archiveId, file.name, data);
             loadedPackageArchives.set(archiveId, {
                 file_name: file.name,
                 file_count: fileCount,
-                files: data,
+                files: workspaceFs.getPackageArchiveFiles(archiveId),
+                archive_files: data,
             });
-            workspaceFs?.replacePackageArchive(archiveId, file.name, data);
             onPackageArchivesChanged?.();
             packageArchiveRowIds.set(index, archiveId);
             rebuildStagedSourceRootsFromArchives();
@@ -905,12 +841,15 @@ export function createPackageArchiveController({
                 workspaceFs?.removePackageArchive(archiveId);
                 workspaceFs?.removeCacheFile?.(packageArchiveCachePath(archiveId));
                 if (previousArchiveId && previousArchiveEntry) {
-                    loadedPackageArchives.set(previousArchiveId, previousArchiveEntry);
-                    workspaceFs?.replacePackageArchive(
+                    workspaceFs.replacePackageArchive(
                         previousArchiveId,
                         previousArchiveEntry.file_name,
-                        previousArchiveEntry.files,
+                        previousArchiveEntry.archive_files,
                     );
+                    loadedPackageArchives.set(previousArchiveId, {
+                        ...previousArchiveEntry,
+                        files: workspaceFs.getPackageArchiveFiles(previousArchiveId),
+                    });
                     packageArchiveRowIds.set(index, previousArchiveId);
                 } else {
                     packageArchiveRowIds.delete(index);
@@ -922,8 +861,10 @@ export function createPackageArchiveController({
                 status.textContent = 'Parse error';
                 status.className = 'package-archive-status error';
                 setPackageArchiveProgress(row, 100, 'Parse error', false);
-                setTerminalOutput(`Loaded ${fileCount} files but failed to parse: ${e.message}`);
                 updatePackageArchiveCount();
+                // The compiler was emptied for the load that failed.
+                const failure = `Loaded ${fileCount} files but failed to parse: ${e.message}`;
+                await reloadWorkerSourceRootsFromArchives(() => failure, failure);
             }
         } catch (e) {
             status.textContent = 'Error';
@@ -1053,13 +994,10 @@ export function createPackageArchiveController({
 
     function bindWindowApi() {
         window.removeLoadedPackageArchive = removeLoadedPackageArchive;
-        window.toggleClassExpand = toggleClassExpand;
         window.selectClass = selectClass;
         window.filterClassTree = filterClassTree;
         window.refreshPackageViewer = refreshPackageViewer;
         window.addPackageArchiveRow = addPackageArchiveRow;
-        window.removePackageArchiveRow = removePackageArchiveRow;
-        window.loadPackageArchiveRowFile = loadPackageArchiveRowFile;
         window.loadPackageArchiveFile = loadPackageArchiveFile;
         window.stagePackageArchiveFile = stagePackageArchiveFile;
         window.importLoadedPackageArchivesForSmoke = importLoadedPackageArchivesForSmoke;

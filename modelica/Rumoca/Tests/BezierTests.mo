@@ -4,6 +4,8 @@ model BezierTests "Bezier endpoint and multirotor flatness tests"
     output Boolean passed;
   protected
     constant Real tolerance = 2.0e-9;
+    constant Real pi = 2.0 * asin(1.0);
+    constant Real degree = pi / 180.0;
     Real startDerivative[1, 4];
     Real endDerivative[1, 4];
     Real controlPoint[1, 8];
@@ -25,6 +27,14 @@ model BezierTests "Bezier endpoint and multirotor flatness tests"
     Planning.Bezier.MultirotorTrajectory waypointKnot;
     Planning.Bezier.MultirotorTrajectory waypointEnd;
     Planning.Bezier.MultirotorTrajectory waypointHold;
+    Real localWaypoint[3];
+    Real localVelocity[3];
+    Real localAcceleration[3];
+    Real localJerk[3];
+    Real localSnap[3];
+    Real yaw;
+    Real yawRate;
+    Real yawAcceleration;
   algorithm
     startDerivative := [1.0, -0.5, 0.25, -0.125];
     endDerivative := [2.0, 0.75, -0.1, 0.2];
@@ -129,6 +139,46 @@ model BezierTests "Bezier endpoint and multirotor flatness tests"
     assert(Tests.Assertions.maxAbsVector(
         waypointHold.position - waypoints[1, :]) < 1.0e-9,
       "Waypoint trajectory did not hold the first waypoint before the start");
+
+    // Headings on both sides of half a turn are close: 3 to -3 rad turns by
+    // 0.28 rad through pi, and the next segment starts where this one ended.
+    waypointYaw := {3.0, -3.0, 3.1};
+    waypointKnot := Planning.Bezier.waypointTrajectory(
+      waypoints, waypointVelocities, waypointYaw, segmentDurations,
+      0.5 * segmentDurations[1]);
+    assert(abs(waypointKnot.yaw - pi) < tolerance
+      and waypointKnot.yawRate > 0.0
+      and waypointKnot.yawRate < 1.0,
+      "Heading did not turn the short way");
+    waypointKnot := Planning.Bezier.waypointTrajectory(
+      waypoints, waypointVelocities, waypointYaw, segmentDurations,
+      segmentDurations[1]);
+    waypointEnd := Planning.Bezier.waypointTrajectory(
+      waypoints, waypointVelocities, waypointYaw, segmentDurations,
+      segmentDurations[1] + segmentDurations[2]);
+    assert(abs(waypointKnot.yaw - (2.0 * pi - 3.0)) < tolerance
+      and abs(waypointEnd.yaw - 3.1) < tolerance,
+      "Heading jumped at a waypoint");
+    (localWaypoint, localVelocity, localAcceleration, localJerk, localSnap,
+      yaw, yawRate, yawAcceleration) := Planning.Bezier.trackWaypointTrajectory(
+      waypoints, waypointVelocities, waypointYaw, segmentDurations, 3,
+      0.5 * segmentDurations[1]);
+    assert(abs(yaw - pi) < tolerance,
+      "The fixed-capacity plan did not turn the short way");
+    // A step of at most half a turn stays as given, sign included.
+    assert(Tests.Assertions.maxAbsVector(
+        Planning.Bezier.continuousHeadings({0.0, pi, 0.0, -pi, -4.0, 9.0})
+          - {0.0, pi, 0.0, -pi, -4.0, 9.0 - 4.0 * pi}) < tolerance,
+      "Headings lost the direction they were given in");
+    // Also when the step is rounded past half a turn, and after an added turn.
+    assert(Tests.Assertions.maxAbsVector(
+        Planning.Bezier.continuousHeadings({8.0 * degree, -172.0 * degree})
+          - {8.0 * degree, -172.0 * degree}) < tolerance
+      and Tests.Assertions.maxAbsVector(
+        Planning.Bezier.continuousHeadings(
+            {92.0 * degree, -179.0 * degree, 1.0 * degree})
+          - {92.0 * degree, 181.0 * degree, 361.0 * degree}) < tolerance,
+      "A half turn changed its direction");
 
     passed := true;
   end run;

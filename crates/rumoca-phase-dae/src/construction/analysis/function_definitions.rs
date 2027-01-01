@@ -1522,15 +1522,16 @@ impl FunctionDefinitions {
         if let rumoca_core::Statement::For { span, .. } = statement {
             self.track_exit_flag_values(*span);
         }
-        self.define_where_no_undefined_path_remains();
+        self.define_where_no_undefined_path_remains(|_| true);
     }
 
     /// Define every tracked value whose undefined paths no execution reaches
     /// any more.
-    fn define_where_no_undefined_path_remains(&mut self) {
+    fn define_where_no_undefined_path_remains(&mut self, selected: impl Fn(&VarName) -> bool) {
         let defined = self
             .branch_only
             .iter()
+            .filter(|(name, _)| selected(name))
             .filter(|(_, definition)| {
                 definition
                     .undefined_when
@@ -1603,7 +1604,32 @@ impl FunctionDefinitions {
         let scope = context.fact_scope();
         self.facts = self.facts.entering(conditions, ordinal, scope);
         self.map_undefined_paths(|paths| paths.entering(conditions, ordinal, scope));
-        self.define_where_no_undefined_path_remains();
+        self.define_where_no_undefined_path_remains(|_| true);
+    }
+
+    /// Take the path past a conditional over `conditions` that has no `else`,
+    /// before its branches rejoin this certificate. The join reads this path's
+    /// definition of each value in `written`, so such a value whose undefined
+    /// paths cannot fall through is defined here. Any other tracked value
+    /// keeps its remaining undefined paths, possibly none: the paths that ran
+    /// a branch still leave it undefined, and `join_untouched_undefined_paths`
+    /// adds them again.
+    pub(super) fn enter_fall_through(
+        &mut self,
+        conditions: &[&Expression],
+        written: &[VarName],
+        context: FunctionValidationContext<'_>,
+    ) {
+        let scope = context.fact_scope();
+        self.facts = self.facts.entering(conditions, conditions.len(), scope);
+        self.map_undefined_paths(|paths| paths.entering(conditions, conditions.len(), scope));
+        self.define_where_no_undefined_path_remains(|name| written.contains(name));
+    }
+
+    /// No branch completes, so the fall-through is the only path past the
+    /// conditional.
+    pub(super) fn keep_fall_through(&mut self) {
+        self.define_where_no_undefined_path_remains(|_| true);
     }
 
     /// Whether any execution reaches each branch of a conditional over
@@ -1808,7 +1834,7 @@ impl FunctionDefinitions {
     /// the fall-through, when there is no `else`) leaves them on, after the
     /// statements of the branch ran. A branch that no longer lists a value as
     /// undefined defines it on every path it takes.
-    fn join_untouched_undefined_paths(
+    pub(super) fn join_untouched_undefined_paths(
         &mut self,
         branches: &[Self],
         (exhaustive, conditions): (bool, &[&Expression]),
