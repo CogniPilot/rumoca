@@ -795,13 +795,22 @@ fn resolve_exposed_source_constant<'a>(
     span: rumoca_core::Span,
     env: ConstantSubstitutionEnv<'a>,
 ) -> Result<Option<(SemanticConstantId, &'a rumoca_core::Expression)>, FlattenError> {
-    // A written package prefix selects its own exposure. Qualification
-    // preserves the source parts even for a bare name (MLS §5.3).
+    // A written package prefix selects its own exposure, unless it is a slot
+    // the exposing packages redeclare. Qualification preserves the source
+    // parts even for a bare name (MLS §5.3).
     if !env.exposures.is_empty()
-        && let Some([.., prefix, _]) = name.component_ref().map(|path| path.parts())
-        && env.ctx.package_def_ids.contains(&prefix.def_id)
+        && let Some([prefix @ .., constant]) = name.component_ref().map(|path| path.parts())
+        && let Some(package) = prefix.last()
+        && env.ctx.package_def_ids.contains(&package.def_id)
     {
-        return Ok(unmodified_source_constant(name, env.ctx));
+        return Ok(super::function_exposures::redeclared_slot_value(
+            env.ctx,
+            env.exposures,
+            prefix,
+            constant.def_id,
+        )
+        .map(|value| (SemanticConstantId::Declaration(constant.def_id), value))
+        .or_else(|| unmodified_source_constant(name, env.ctx)));
     }
     if let Some(declaration) = name.target_def_id()
         && let Some(value) = super::function_exposures::exposed_constant_value(

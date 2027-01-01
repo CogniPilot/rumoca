@@ -199,6 +199,37 @@ pub(super) fn exposed_constant_value<'a>(
     Ok(first)
 }
 
+/// The value the exposing packages give the constant `target` read through
+/// their package slot `slot` (`In.k`), where their extends clauses redeclare
+/// that slot (MLS §7.3).
+///
+/// A redeclared package leaves its constants in the scope of the package that
+/// redeclares it and in the scope of the slot. The first alone does not tell
+/// which slot selected the value, so both have to agree. `None` when they do
+/// not in every exposing package: the written path then answers for itself.
+pub(super) fn redeclared_slot_value<'a>(
+    ctx: &'a Context,
+    exposures: &[String],
+    slot: &[rumoca_core::ComponentRefPart],
+    target: DefId,
+) -> Option<&'a Expression> {
+    let slot = slot
+        .iter()
+        .map(|part| part.ident.as_str())
+        .collect::<Vec<_>>()
+        .join(".");
+    let value_in = |scope: String| ctx.constant_values_by_scope.get(&(scope, target));
+    let mut values = exposures.iter().map(|package| {
+        std::iter::once(package.as_str())
+            .chain(crate::path_utils::enclosing_scopes(package))
+            .find_map(|scope| Some((scope, value_in(scope.to_owned())?)))
+            .filter(|(scope, value)| value_in(format!("{scope}.{slot}")) == Some(*value))
+            .map(|(_, value)| value)
+    });
+    let first = values.next()??;
+    values.all(|value| value == Some(first)).then_some(first)
+}
+
 struct CallCollector<'ctx> {
     ctx: &'ctx Context,
     inherited: Vec<String>,
