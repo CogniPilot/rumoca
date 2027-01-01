@@ -1020,15 +1020,10 @@ fn apply_class_override_constant_modifiers(
             ctx,
         ) {
             if let Some(slot) = slot {
-                ctx.modified_package_scopes
-                    .entry((owner, slot))
-                    .or_insert_with(|| ModifiedPackage {
-                        target: class_override.target_def_id,
-                        scope: scope.to_owned(),
-                        declarations: Default::default(),
-                    })
-                    .declarations
-                    .insert(declaration);
+                ctx.package_modifiers
+                    .entry(PackageBinding::Modified(owner, slot))
+                    .or_insert_with(|| ModifiedPackage::new(class_override.target_def_id, scope))
+                    .argument(declaration);
                 ctx.constant_values_by_scope
                     .insert((scope.to_owned(), declaration), value.clone());
             }

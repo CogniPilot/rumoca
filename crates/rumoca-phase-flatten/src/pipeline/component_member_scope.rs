@@ -25,62 +25,71 @@ impl PackageBinding {
     pub(crate) fn package(self, ctx: &Context) -> DefId {
         match self {
             Self::Package(package) => package,
-            Self::Modified(component, slot) => {
-                ctx.modified_package_scopes[&(component, slot)].target
-            }
-        }
-    }
-
-    pub(crate) fn modified_declarations(self, ctx: &Context) -> Option<&FxHashSet<DefId>> {
-        match self {
-            Self::Package(package) => ctx.named_package_modifiers.get(&package),
-            Self::Modified(component, slot) => {
-                Some(&ctx.modified_package_scopes[&(component, slot)].declarations)
-            }
+            Self::Modified(..) => ctx.package_modifiers[&self].target,
         }
     }
 
     pub(crate) fn scope(self, ctx: &Context) -> &String {
         match self {
             Self::Package(package) => &ctx.target_def_names[&package],
-            Self::Modified(component, slot) => {
-                &ctx.modified_package_scopes[&(component, slot)].scope
-            }
+            Self::Modified(..) => &ctx.package_modifiers[&self].scope,
         }
     }
 }
 
-/// A constant may depend on a modified declaration through other constants.
+/// An explicit argument overrides the declaration even when its current
+/// value equals the default. A dependent binding can still change when
+/// a different enclosing package is selected.
+#[derive(PartialEq)]
+enum Change {
+    Argument,
+    Dependent,
+}
+
+pub(crate) struct ModifiedPackage {
+    pub(crate) target: DefId,
+    pub(crate) scope: String,
+    constants: FxHashMap<DefId, Change>,
+}
+
+impl ModifiedPackage {
+    pub(crate) fn new(target: DefId, scope: &str) -> Self {
+        Self {
+            target,
+            scope: scope.to_owned(),
+            constants: Default::default(),
+        }
+    }
+
+    pub(crate) fn argument(&mut self, id: DefId) {
+        self.constants.insert(id, Change::Argument);
+    }
+
+    pub(crate) fn is_argument(&self, id: DefId) -> bool {
+        self.constants.get(&id) == Some(&Change::Argument)
+    }
+
+    pub(crate) fn contains(&self, id: DefId) -> bool {
+        self.constants.contains_key(&id)
+    }
+
+    pub(crate) fn declarations(&self) -> impl Iterator<Item = DefId> + '_ {
+        self.constants.keys().copied()
+    }
+}
+
 /// Extraction has already evaluated each binding in the selected scope.
-/// Include the differing exposures as well as the direct modifier arguments.
-pub(crate) fn index_modified_constants(ctx: &mut Context, classes: &ast::ClassDefIndex<'_>) {
-    let mut named = ctx
-        .component_packages()
-        .filter(|id| {
-            classes.get(*id).is_some_and(|class| {
-                class.end_name_token.is_none()
-                    && class
-                        .extends
-                        .iter()
-                        .any(|base| !base.modifications.is_empty())
-            })
-        })
-        .map(|id| (id, FxHashSet::default()))
-        .collect::<FxHashMap<_, _>>();
-    if ctx.modified_package_scopes.is_empty() && named.is_empty() {
+/// Index dependent constants alongside the explicit modifier arguments.
+pub(crate) fn index_modified_constants(ctx: &mut Context) {
+    if ctx.package_modifiers.is_empty() {
         return;
     }
     let mut affected = FxHashMap::<&str, Vec<_>>::default();
-    for (package, declarations) in &mut named {
-        if let Some(scope) = ctx.target_def_names.get(package) {
-            affected.entry(scope).or_default().push(declarations);
-        }
-    }
-    for package in ctx.modified_package_scopes.values_mut() {
+    for package in ctx.package_modifiers.values_mut() {
         affected
             .entry(&package.scope)
             .or_default()
-            .push(&mut package.declarations);
+            .push(&mut package.constants);
     }
     for (scope, declaration) in ctx.constant_values_by_scope.keys() {
         if let Some(sets) = affected.get_mut(scope.as_str())
@@ -90,12 +99,12 @@ pub(crate) fn index_modified_constants(ctx: &mut Context, classes: &ast::ClassDe
                 .is_some_and(Option::is_none)
         {
             for set in sets {
-                set.insert(*declaration);
+                set.entry(*declaration).or_insert(Change::Dependent);
             }
         }
     }
-    named.retain(|_, declarations| !declarations.is_empty());
-    ctx.named_package_modifiers = named;
+    ctx.package_modifiers
+        .retain(|_, package| !package.constants.is_empty());
 }
 
 #[derive(Default)]
@@ -179,6 +188,7 @@ impl Context {
         self.class_package_selections =
             package_selections(overlay, index, &component_members.type_packages);
         self.component_members = std::sync::Arc::new(component_members);
+        self.seed_named_packages(overlay, index);
         Ok(())
     }
 
@@ -190,13 +200,16 @@ impl Context {
         instance: rumoca_core::InstanceId,
         mut slot: rumoca_core::DefId,
     ) -> Option<(rumoca_core::InstanceId, rumoca_core::DefId)> {
-        if self.modified_package_scopes.is_empty() {
+        if self.package_modifiers.is_empty() {
             return None;
         }
         let owner = self.constant_owner_for_class(instance)?;
         let selected = self.class_package_selections.get(&instance)?;
         for _ in 0..selected.len() {
-            if self.modified_package_scopes.contains_key(&(owner, slot)) {
+            if self
+                .package_modifiers
+                .contains_key(&PackageBinding::Modified(owner, slot))
+            {
                 return Some((owner, slot));
             }
             slot = selected.get(&slot)?.package;
@@ -235,15 +248,47 @@ impl Context {
             .and_then(|selections| selections.get(&slot)?.enclosing)
             .into_iter()
             .flat_map(|component| self.type_package_bindings(component))
-            .filter(|binding| binding.modified_declarations(self).is_some());
+            .filter(|binding| self.package_modifiers.contains_key(binding));
         Some(std::iter::once(selected).chain(parents))
     }
 
-    fn component_packages(&self) -> impl Iterator<Item = DefId> + '_ {
-        self.component_members
+    /// A short package can be used only as the qualifier of a call or
+    /// constant, without any component whose type mentions it.
+    fn seed_named_packages(
+        &mut self,
+        overlay: &ast::InstanceOverlay,
+        index: &ast::ClassDefIndex<'_>,
+    ) {
+        let declared = overlay
+            .classes
+            .values()
+            .filter_map(|body| body.class_def_id)
+            .collect::<FxHashSet<_>>();
+        let local = declared
+            .into_iter()
+            .filter_map(|class| index.get(class))
+            .flat_map(|body| body.classes.values())
+            .filter_map(|class| class.def_id);
+        let selected = self
+            .component_members
             .type_packages
             .values()
-            .map(|frame| frame.package)
+            .map(|frame| frame.package);
+        for id in local.chain(selected) {
+            if let Some(class) = index.get(id)
+                && class.class_type == rumoca_core::ClassType::Package
+                && class.end_name_token.is_none()
+                && class
+                    .extends
+                    .iter()
+                    .any(|base| !base.modifications.is_empty())
+                && let Some(scope) = index.qualified_name(id)
+            {
+                self.package_modifiers
+                    .entry(PackageBinding::Package(id))
+                    .or_insert_with(|| ModifiedPackage::new(id, scope));
+            }
+        }
     }
 
     /// The package a class slot denotes inside `class_instance` (MLS §7.3):
@@ -283,6 +328,11 @@ impl Context {
                         std::iter::once(exposure.package)
                             .chain(exposure.slot.map(|slot| slot.declaration))
                     }),
+            )
+            .chain(
+                self.package_modifiers
+                    .values()
+                    .map(|package| package.target),
             )
             .filter(|package| self.package_def_ids.contains(package))
             .filter_map(|package| self.target_def_names.get(&package).cloned())

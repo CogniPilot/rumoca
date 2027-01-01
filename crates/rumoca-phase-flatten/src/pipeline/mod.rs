@@ -1,5 +1,6 @@
 use super::*;
 
+mod captured_constants;
 mod class_modifiers;
 mod component_alias_injection;
 mod component_member_scope;
@@ -19,8 +20,11 @@ mod instance_identity;
 mod parameter_limits;
 mod type_alias_packages;
 
+pub(crate) use captured_constants::{CapturedConstants, ConstantReads, PackageEnvironment};
 pub(crate) use component_alias_injection::*;
-pub(crate) use component_member_scope::{PackageBinding, index_modified_constants};
+pub(crate) use component_member_scope::{
+    ModifiedPackage, PackageBinding, index_modified_constants,
+};
 pub(crate) use constant_injection::*;
 pub(crate) use constant_terminals::*;
 pub(crate) use context_and_tests::*;

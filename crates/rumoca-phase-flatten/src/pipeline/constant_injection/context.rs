@@ -16,14 +16,6 @@ impl ConstantOccurrenceId {
     }
 }
 
-/// An inline modifier is written in the enclosing scope and bound in
-/// the receiving package. The declaration set tracks which reads it changes.
-pub(crate) struct ModifiedPackage {
-    pub(crate) target: rumoca_core::DefId,
-    pub(crate) scope: String,
-    pub(crate) declarations: rustc_hash::FxHashSet<rumoca_core::DefId>,
-}
-
 /// Context for flattening.
 pub(crate) struct Context {
     /// The flat model's shared calls as of the last evaluation round, so a
@@ -71,13 +63,10 @@ pub(crate) struct Context {
     /// exact Resolve declaration identity.
     pub(crate) constant_values_by_occurrence:
         rustc_hash::FxHashMap<ConstantOccurrenceId, rumoca_core::Expression>,
-    /// A component can redeclare two slots to the same package with different
-    /// arguments. Each such slot exposes its own scope (MLS §7.2–7.3).
-    pub(crate) modified_package_scopes:
-        rustc_hash::FxHashMap<(rumoca_core::InstanceId, rumoca_core::DefId), ModifiedPackage>,
-    /// Declarations changed by a short package definition with arguments.
-    pub(crate) named_package_modifiers:
-        rustc_hash::FxHashMap<rumoca_core::DefId, rustc_hash::FxHashSet<rumoca_core::DefId>>,
+    /// Named packages and individual redeclared slots each expose a distinct
+    /// set of effective constant bindings (MLS §7.2–7.3).
+    pub(crate) package_modifiers:
+        rustc_hash::FxHashMap<crate::pipeline::PackageBinding, crate::pipeline::ModifiedPackage>,
     /// The package explicitly supplying a directly imported constant. An
     /// unqualified source occurrence can otherwise look like a lexical read.
     pub(crate) imported_constants:

@@ -31,15 +31,12 @@ pub(crate) fn specialize_package_constants(
     ctx: &mut Context,
     classes: &ast::ClassDefIndex<'_>,
 ) -> Result<(), FlattenError> {
-    if ctx.class_package_selections.is_empty() && ctx.named_package_modifiers.is_empty() {
+    if ctx.class_package_selections.is_empty() && ctx.package_modifiers.is_empty() {
         return Ok(());
     }
-    let lexical = LexicalCalls::collect(flat, classes, ctx);
-    if flat.functions.is_empty() {
-        return Ok(());
-    }
+    let lexical = LexicalCalls::collect(flat, classes, ctx)?;
     let uses = package_dependencies(flat, ctx, &lexical);
-    if uses.is_empty() {
+    if uses.is_empty() && lexical.captures.is_empty() {
         return Ok(());
     }
     let mut rewriter = Specializer {
@@ -106,19 +103,23 @@ struct LexicalCalls {
     unqualified: FxHashSet<(DefId, Span)>,
     receivers: FxHashMap<Span, Receiver>,
     modified: FxHashSet<DefId>,
+    captures: crate::pipeline::CapturedConstants,
     /// A relative call through a nested package can read its enclosing
     /// package's constants. Record the declarations, even through aliases.
     enclosing: FxHashMap<Receiver, Vec<DefId>>,
 }
 
 impl LexicalCalls {
-    fn collect(model: &flat::Model, classes: &ast::ClassDefIndex<'_>, ctx: &mut Context) -> Self {
+    fn collect(
+        model: &flat::Model,
+        classes: &ast::ClassDefIndex<'_>,
+        ctx: &mut Context,
+    ) -> Result<Self, FlattenError> {
         let mut calls = Self {
             modified: ctx
-                .modified_package_scopes
+                .package_modifiers
                 .values()
-                .flat_map(|p| p.declarations.iter().copied())
-                .chain(ctx.named_package_modifiers.values().flatten().copied())
+                .flat_map(|package| package.declarations())
                 .collect(),
             ..Self::default()
         };
@@ -136,6 +137,8 @@ impl LexicalCalls {
             calls: &mut calls,
             class: None,
             imported_constants: &mut ctx.imported_constants,
+            packages: &ctx.package_def_ids,
+            reads: Default::default(),
         };
         while let Some(id) = pending.pop() {
             if visited.insert(id)
@@ -145,18 +148,29 @@ impl LexicalCalls {
                 let _ = collector.visit_class_def(class);
             }
         }
-        if !calls.modified.is_empty() {
+        if !collector.calls.modified.is_empty() {
+            // A redeclaration can leave the source tail unresolved until
+            // instantiation. Include the exposures extracted for those reads.
+            collector
+                .reads
+                .pending
+                .extend(ctx.constant_values_by_declaration.keys().copied());
+            while let Some((owner, expr)) = collector.reads.next(classes, &mut visited) {
+                collector.class = Some(owner);
+                let _ = collector.visit_expression(expr);
+            }
+            let reads = collector.reads;
+            calls.captures = reads.finish(ctx, classes, &calls.modified)?;
             calls.index_nested_packages(classes, ctx);
         }
-        calls
+        Ok(calls)
     }
 
     fn index_nested_packages(&mut self, classes: &ast::ClassDefIndex<'_>, ctx: &Context) {
         let selected = ctx
-            .modified_package_scopes
+            .package_modifiers
             .values()
             .map(|p| p.target)
-            .chain(ctx.named_package_modifiers.keys().copied())
             .collect::<FxHashSet<_>>();
         let receivers = self.receivers.values().copied().collect::<FxHashSet<_>>();
         for receiver in receivers {
@@ -191,7 +205,7 @@ impl LexicalCalls {
                     .keys()
                     .filter_map(|&slot| ctx.selected_package_bindings(instance, slot))
                     .flatten()
-                    .any(|binding| binding.modified_declarations(ctx).is_some())
+                    .any(|binding| ctx.package_modifiers.contains_key(&binding))
                     .then_some(instance)
             });
         let nested = ctx
@@ -200,7 +214,7 @@ impl LexicalCalls {
             .iter()
             .filter_map(|(&class, &owner)| {
                 ctx.type_package_bindings(owner)
-                    .any(|binding| binding.modified_declarations(ctx).is_some())
+                    .any(|binding| ctx.package_modifiers.contains_key(&binding))
                     .then_some(class)
             });
         modified
@@ -232,6 +246,8 @@ struct CallCollector<'a> {
     calls: &'a mut LexicalCalls,
     class: Option<DefId>,
     imported_constants: &'a mut FxHashMap<(DefId, Span), DefId>,
+    packages: &'a FxHashSet<DefId>,
+    reads: crate::pipeline::ConstantReads,
 }
 
 impl Visitor for CallCollector<'_> {
@@ -251,10 +267,10 @@ impl Visitor for CallCollector<'_> {
         use ast::ComponentReferenceContext as Use;
         if !comp.local && !comp.span.is_dummy() {
             match context {
-                Use::Expression => self.record_import(comp),
+                Use::Expression => self.record_constant(comp),
                 Use::ExpressionFunctionCallTarget
                 | Use::EquationFunctionCallTarget
-                | Use::StatementFunctionCallTarget => self.record_call(comp),
+                | Use::StatementFunctionCallTarget => self.record_selection(comp),
                 _ => {}
             }
         }
@@ -271,19 +287,41 @@ impl CallCollector<'_> {
             .lexical_binding(self.class?, &head.ident.text, None)
     }
 
-    fn record_import(&mut self, comp: &ast::ComponentReference) {
-        if let Some(head) = comp.parts.first()
-            && let Some(id) = head.def_id
-            && self.calls.modified.contains(&id)
-            && let Some((found, None)) = self.binding(head)
+    fn record_constant(&mut self, comp: &ast::ComponentReference) {
+        if self.calls.modified.is_empty() {
+            return;
+        }
+        let Some(head) = comp.parts.first() else {
+            return;
+        };
+        let Some(id) = head.def_id else { return };
+        if self.packages.contains(&id) && comp.parts.len() > 1 {
+            self.record_selection(comp);
+            if let Some(target) = comp.target_def_id() {
+                self.reads.pending.push(target);
+            }
+            return;
+        }
+        let Some(package) = self
+            .classes
+            .parent_def_id(id)
+            .filter(|p| self.packages.contains(p))
+        else {
+            return;
+        };
+        if let Some((found, source)) = self.binding(head)
             && found == id
-            && let Some(package) = self.classes.parent_def_id(id)
         {
-            self.imported_constants.insert((id, comp.span), package);
+            if source.is_some() {
+                self.reads.pending.push(id);
+                self.reads.lexical(id);
+            } else {
+                self.imported_constants.insert((id, comp.span), package);
+            }
         }
     }
 
-    fn record_call(&mut self, comp: &ast::ComponentReference) {
+    fn record_selection(&mut self, comp: &ast::ComponentReference) {
         let Some(head) = comp.parts.first() else {
             return;
         };
@@ -325,9 +363,13 @@ impl ExpressionVisitor for Dependencies<'_> {
         }
         if !self.lexical.modified.is_empty()
             && let Some(declaration) = name.target_def_id()
-            && self.lexical.modified.contains(&declaration)
         {
-            self.slots.push(declaration);
+            if self.lexical.modified.contains(&declaration) {
+                self.slots.push(declaration);
+            }
+            if let Some(inputs) = self.lexical.captures.inputs(declaration) {
+                self.slots.extend(inputs.iter().copied());
+            }
         }
         self.walk_var_ref(name, subscripts);
     }
@@ -439,7 +481,7 @@ impl Specializer<'_> {
                 .constant_owner_for_class(owner)
                 .into_iter()
                 .flat_map(|component| self.ctx.type_package_bindings(component))
-                .filter(|binding| binding.modified_declarations(self.ctx).is_some())
+                .filter(|binding| self.ctx.package_modifiers.contains_key(binding))
                 .collect(),
         };
         let Some(receiver) = self.lexical.receiver(name) else {
@@ -451,8 +493,8 @@ impl Specializer<'_> {
         let mut bindings = Vec::new();
         if self
             .ctx
-            .named_package_modifiers
-            .contains_key(&receiver.slot)
+            .package_modifiers
+            .contains_key(&PackageBinding::Package(receiver.slot))
         {
             bindings.push(PackageBinding::Package(receiver.slot));
         }
@@ -476,9 +518,9 @@ impl Specializer<'_> {
         let lexical = self.lexical.target(name).is_some();
         let mut receivers = self.receivers(name, owner, lexical);
         receivers.retain(|binding| {
-            binding.modified_declarations(self.ctx).map_or_else(
+            self.ctx.package_modifiers.get(binding).map_or_else(
                 || self.caller.is_some(),
-                |declarations| reads.iter().any(|read| declarations.contains(read)),
+                |package| reads.iter().any(|&read| package.contains(read)),
             )
         });
         let slots = reads
@@ -549,6 +591,36 @@ impl Specializer<'_> {
         }
     }
 
+    fn captured_bindings(&self, name: &Reference) -> Option<Vec<PackageBinding>> {
+        let (leaf, prefix) = name.component_ref()?.parts().split_last()?;
+        let inputs = self.lexical.captures.inputs(leaf.def_id)?;
+        if !prefix.is_empty() && self.lexical.receiver(name).is_none() {
+            return None;
+        }
+        if self
+            .ctx
+            .imported_constants
+            .contains_key(&(leaf.def_id, name.span()?))
+        {
+            return None;
+        }
+        let owner = self
+            .caller
+            .as_ref()
+            .map(|caller| caller.owner)
+            .or(name.instance_id())?;
+        let bindings = self.receivers(name, owner, true);
+        bindings
+            .iter()
+            .any(|binding| {
+                self.ctx
+                    .package_modifiers
+                    .get(binding)
+                    .is_some_and(|package| inputs.iter().any(|&input| package.contains(input)))
+            })
+            .then_some(bindings)
+    }
+
     fn member(&self, name: &Reference) -> Option<Reference> {
         let caller = self.caller.as_ref()?;
         let owner = caller.owner;
@@ -605,9 +677,24 @@ impl FallibleExpressionRewriter for Specializer<'_> {
         subscripts: &[Subscript],
         span: Span,
     ) -> Result<Expression, Self::Error> {
+        let subscripts = self.rewrite_subscripts(subscripts)?;
+        if let Some(bindings) = self.captured_bindings(name)
+            && let Some(value) = crate::postprocess::substitute_package_constant(
+                name,
+                subscripts.clone(),
+                span,
+                self.ctx,
+                crate::pipeline::PackageEnvironment {
+                    constants: &self.lexical.captures,
+                    bindings: &bindings,
+                },
+            )?
+        {
+            return Ok(value);
+        }
         Ok(Expression::VarRef {
             name: self.member(name).unwrap_or_else(|| name.clone()),
-            subscripts: self.rewrite_subscripts(subscripts)?,
+            subscripts,
             span,
         })
     }

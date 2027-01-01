@@ -427,6 +427,13 @@ fn record_extends_modification(
             } else {
                 value
             };
+            if let Some(id) = class_index.def_id_by_qualified_name(prefix)
+                && let Some(package) = ctx
+                    .package_modifiers
+                    .get_mut(&crate::pipeline::PackageBinding::Package(id))
+            {
+                package.argument(def_id);
+            }
             ctx.record_constant_value(&full_name, def_id, value);
         }
     }

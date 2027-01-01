@@ -314,7 +314,7 @@ pub(super) fn selected_source_constant<'a>(
     name: &rumoca_core::Reference,
     ctx: &'a Context,
 ) -> Option<(SemanticConstantId, &'a rumoca_core::Expression)> {
-    if ctx.modified_package_scopes.is_empty() && ctx.named_package_modifiers.is_empty() {
+    if ctx.package_modifiers.is_empty() {
         return None;
     }
     let path = name.component_ref()?;
@@ -421,7 +421,7 @@ fn modified_member<'a>(
     let class = name.instance_id()?;
     let value = |binding: PackageBinding| {
         if let PackageBinding::Package(_) = binding
-            && !binding.modified_declarations(ctx)?.contains(&declaration)
+            && !ctx.package_modifiers.get(&binding)?.contains(declaration)
         {
             return None;
         }

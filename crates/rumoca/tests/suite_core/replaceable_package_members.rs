@@ -791,6 +791,63 @@ end Levels;
     }
 }
 
+/// A binding may depend on another nested constant and on an enclosing
+/// selection. An explicit override of that binding wins even if it happens
+/// to evaluate to the same value as the original default (MLS §7.2).
+#[test]
+fn nested_constant_bindings_use_their_selected_lexical_environment() {
+    let source = r#"
+package Derived
+  package A
+    constant Real c = 10;
+    package Sub
+      import originalC = Derived.A.c;
+      constant Real d = 2*c;
+      constant Real e = d+c;
+      constant Real mixed = c+originalC;
+      function scale
+        input Real x;
+        output Real y;
+      algorithm
+        y := e*x;
+      end scale;
+      model Probe
+        Real direct = e*time;
+        Real computed = scale(time);
+        Real combined = mixed*time;
+      end Probe;
+    end Sub;
+    model Outer
+      package Fixed = Sub(d = 2*10);
+      package Original = Derived.A.Sub(d = 7);
+      Sub.Probe p;
+      Real viaSub = Sub.e*time;
+      Real fixed = Fixed.e*time;
+      Real original = Original.e*time;
+    end Outer;
+  end A;
+  model Inner
+    replaceable package M = A;
+    M.Outer q;
+    Real qualified = M.Sub.e*time;
+  end Inner;
+  model Pair
+    Inner a(redeclare package M = A(c = 30));
+    Inner b(redeclare package M = A(c = 75));
+  end Pair;
+end Derived;
+"#;
+    let result = simulate_package_model(source, "Derived.Pair");
+    for (prefix, c) in [("a", 30.0), ("b", 75.0)] {
+        for field in ["qualified", "q.viaSub", "q.p.direct", "q.p.computed"] {
+            check_package_series(&result, prefix, field, 3.0 * c);
+        }
+        check_package_series(&result, prefix, "q.p.combined", c + 10.0);
+        check_package_series(&result, prefix, "q.fixed", 20.0 + c);
+        check_package_series(&result, prefix, "q.original", 17.0);
+    }
+}
+
 #[test]
 fn each_enclosing_package_supplies_its_own_modified_constants() {
     let source = r#"
@@ -799,8 +856,10 @@ package Layers
     constant Real c = 10;
     package Middle
       constant Real d = 100;
+      constant Real subtotal = c + d;
       package Leaf
         constant Real e = 101;
+        constant Real sumOfGains = subtotal + e;
         function total
           input Real x;
           output Real y;
@@ -810,6 +869,7 @@ package Layers
         model Probe
           Real direct = (c + d + e)*time;
           Real computed = total(time);
+          Real derived = sumOfGains*time;
         end Probe;
       end Leaf;
       model Stage
@@ -841,7 +901,7 @@ end Layers;
         ("a.q.original.p", 20.0),
         ("b.q.original.p", 20.0),
     ] {
-        for field in ["direct", "computed"] {
+        for field in ["direct", "computed", "derived"] {
             check_package_series(&result, prefix, field, factor);
         }
     }
