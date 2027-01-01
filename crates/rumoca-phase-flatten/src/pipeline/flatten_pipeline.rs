@@ -1045,7 +1045,6 @@ pub(crate) fn finalize_flat_model(
     finalize_flat_connections(flat, overlay, options, connector_quantity, flatten_graph)?;
 
     collect_flat_functions(ctx, flat, overlay, tree, class_index, model_name)?;
-    mark_record_constructor_calls(flat, tree)?;
     index_modified_constants(ctx);
     functions::specialize_package_constants(flat, ctx, overlay, tree, class_index)?;
     // Function-call equations now carry their function's identity; give each

@@ -621,3 +621,61 @@ fn clocked_function_reads_the_redeclared_package_constants() {
     assert_eq!(calls.references.len(), 1);
     assert_eq!(selected_count(&model, &calls.references[0]), 5);
 }
+
+#[test]
+fn a_captured_constant_collects_and_certifies_its_functions_record_constructor() {
+    let source = r#"
+partial package Base
+    constant Real gain=1;
+    constant Real defaultValue=value(gain);
+    replaceable partial function value
+        input Real p;
+        output Real h;
+    end value;
+end Base;
+package Concrete
+    extends Base;
+    record State
+        Real x;
+    end State;
+    redeclare function extends value
+    protected
+        State state;
+    algorithm
+        state := State(x=p);
+        h := state.x;
+    end value;
+end Concrete;
+model Plant
+    package Medium = Concrete(gain=2);
+    Real y = Medium.defaultValue;
+end Plant;
+"#;
+    let model = Fixture::prepare(source, "captured_constructor.mo", "Plant")
+        .flatten()
+        .expect("record calls in a captured function must have constructor identity");
+    let function = model
+        .functions
+        .values()
+        .find(|f| f.name.as_str() == "Plant.Medium.value")
+        .expect("inherited binding calls the selected implementation");
+    let rumoca_core::Statement::Assignment {
+        value:
+            rumoca_core::Expression::FunctionCall {
+                name,
+                is_constructor: true,
+                ..
+            },
+        ..
+    } = &function.body[0]
+    else {
+        panic!("expected a record constructor, got {:?}", function.body);
+    };
+    let constructor = &model.functions[name.var_name()];
+    assert!(constructor.is_constructor);
+    let target = name
+        .resolved_function()
+        .expect("exact constructor instance");
+    assert_eq!(Some(target.instance_id), constructor.instance_id);
+    assert_eq!(name.target_def_id(), constructor.def_id);
+}

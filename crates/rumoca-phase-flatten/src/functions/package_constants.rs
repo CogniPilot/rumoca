@@ -34,6 +34,7 @@ pub(crate) fn specialize_package_constants(
     classes: &ast::ClassDefIndex<'_>,
 ) -> Result<(), FlattenError> {
     if ctx.class_package_selections.is_empty() && ctx.package_modifiers.is_empty() {
+        crate::postprocess::mark_record_constructor_calls(flat, tree)?;
         return super::canonicalize_collected_function_calls(flat, classes);
     }
     let mut lexical = LexicalCalls::collect(flat, tree, classes, ctx)?;
@@ -41,6 +42,11 @@ pub(crate) fn specialize_package_constants(
     if !extra.is_empty() {
         super::collect_requested_functions(flat, overlay, tree, classes, None, extra)?;
     }
+    crate::postprocess::mark_record_constructors_with_bindings(
+        flat,
+        tree,
+        lexical.captures.expressions_mut(),
+    )?;
     super::call_canonicalization::canonicalize_calls(
         flat,
         classes,
