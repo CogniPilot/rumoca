@@ -336,8 +336,9 @@ pub(super) fn resolve_component_nested_type_overrides(
     class_def: Option<&ast::ClassDef>,
     mod_env: &ast::ModificationEnvironment,
     type_overrides: &TypeOverrideMap,
+    writer: Option<(ast::BodyId, DefId)>,
 ) -> InstantiateResult<NestedTypeOverrides> {
-    let (class_overrides, has_forwarding_class_redeclare) =
+    let (mut class_overrides, has_forwarding_class_redeclare) =
         extract_component_class_overrides(tree, comp, class_def, type_overrides)?;
 
     let mut nested_type_overrides = type_overrides.clone();
@@ -352,7 +353,8 @@ pub(super) fn resolve_component_nested_type_overrides(
     {
         nested_type_overrides.specialize_inherited_nested_types(tree, effective_package_def_id);
     }
-    for class_override in class_overrides.values() {
+    for class_override in class_overrides.values_mut() {
+        class_override.package_origin = type_overrides.package_origin(tree, class_override, writer);
         nested_type_overrides.insert_class_override(class_override);
     }
 
@@ -598,6 +600,7 @@ mod tests {
                 Some(&target_class),
                 &ast::ModificationEnvironment::new(),
                 &TypeOverrideMap::new(),
+                None,
             )
             .expect("component-field redeclare must not require a nested class DefId");
 

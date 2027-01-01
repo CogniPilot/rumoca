@@ -1397,6 +1397,7 @@ fn instantiate_component(
     let qualified_name = ctx.current_path();
     handle_inner_outer(tree, comp, ctx, overlay, &qualified_name, &type_name)?;
     let type_info = validated_component_type_info(tree, comp, ctx, &qualified_name, &type_name)?;
+    let declaration_source_scope = component_declaration_source_scope(ctx, comp);
     let (class_overrides, has_forwarding_class_redeclare, nested_type_overrides) =
         resolve_component_nested_type_overrides(
             tree,
@@ -1404,6 +1405,10 @@ fn instantiate_component(
             type_info.class_def,
             ctx.mod_env(),
             scope.type_overrides,
+            scope
+                .owner_class_id
+                .map(ast::BodyId)
+                .zip(declaration_source_scope),
         )?;
 
     validate_final_type_attribute_overrides(
@@ -1430,7 +1435,6 @@ fn instantiate_component(
     let (dims, dims_expr) = resolve_component_shape(tree, comp, ctx, overlay, class_def, &scope)?;
     prepare_attribute_broadcasts(&dims, &dims_expr, &mut attrs);
     let type_id = component_type_id(tree, &type_name, class_def, is_primitive);
-    let declaration_source_scope = component_declaration_source_scope(ctx, comp);
     // MLS §7.2. An extends clause can replace the binding while the
     // declaration (including its dimensions) still belongs to the base.
     let binding_source_scope = if binding_from_modification {

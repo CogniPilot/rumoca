@@ -99,14 +99,10 @@ fn class_identity_reaches(
     root: &ast::ClassDef,
     target_def_id: DefId,
 ) -> bool {
-    const MAX_DEPTH: usize = 32;
     let mut pending = vec![root];
     let mut visited = std::collections::HashSet::new();
 
-    for _ in 0..MAX_DEPTH {
-        let Some(class) = pending.pop() else {
-            return false;
-        };
+    while let Some(class) = pending.pop() {
         let Some(def_id) = class.def_id else {
             continue;
         };

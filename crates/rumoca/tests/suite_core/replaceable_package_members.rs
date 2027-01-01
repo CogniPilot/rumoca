@@ -847,6 +847,75 @@ end Layers;
     }
 }
 
+#[test]
+fn a_redeclared_subpackage_keeps_the_occurrence_that_selected_it() {
+    use std::fmt::Write;
+
+    let mut bases = String::new();
+    for level in 1..=40 {
+        writeln!(
+            bases,
+            "model Reader{level} extends Reader{}; end Reader{level};",
+            level - 1
+        )
+        .unwrap();
+    }
+    let source = format!(
+        r#"
+package Captured
+  package A
+    constant Real c = 10;
+    package Sub
+      constant Real d = 4;
+      function total
+        input Real x;
+        output Real y;
+      algorithm
+        y := (c + d)*x;
+      end total;
+      model Probe
+        Real direct = (c + d)*time;
+        Real computed = total(time);
+      end Probe;
+    end Sub;
+    model Q
+      extends Reader40(redeclare package N = Sub(d = 15));
+      Forward relative(redeclare package K = Sub);
+      Reader40 original(redeclare package N = Captured.A.Sub(d = 7));
+    end Q;
+  end A;
+  model Reader0
+    replaceable package N = A.Sub;
+    N.Probe p;
+    Real call = N.total(time);
+  end Reader0;
+  {bases}
+  model Forward
+    replaceable package K = A.Sub;
+    Reader40 reader(redeclare package N = K);
+  end Forward;
+  model Inner
+    replaceable package M = A;
+    M.Q q;
+  end Inner;
+  model Top
+    Inner i(redeclare package M = A(c = 30));
+  end Top;
+end Captured;
+"#
+    );
+    let result = simulate_package_model(&source, "Captured.Top");
+    for (prefix, factor) in [
+        ("i.q", 45.0),
+        ("i.q.relative.reader", 34.0),
+        ("i.q.original", 17.0),
+    ] {
+        for field in ["call", "p.direct", "p.computed"] {
+            check_package_series(&result, prefix, field, factor);
+        }
+    }
+}
+
 /// A package constant whose binding calls a function (`h_default =
 /// f(p_default)`, as `PartialMedium.h_default` calls `specificEnthalpy_pTX`)
 /// is inherited by the selected package, so the call names that package's `f`,

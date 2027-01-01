@@ -187,10 +187,11 @@ impl LexicalCalls {
             .class_package_selections
             .iter()
             .filter_map(|(&instance, selections)| {
-                let owner = ctx.constant_owner_for_class(instance)?;
                 selections
                     .keys()
-                    .any(|slot| ctx.modified_package_scopes.contains_key(&(owner, *slot)))
+                    .filter_map(|&slot| ctx.selected_package_bindings(instance, slot))
+                    .flatten()
+                    .any(|binding| binding.modified_declarations(ctx).is_some())
                     .then_some(instance)
             });
         let nested = ctx
@@ -365,8 +366,7 @@ fn package_dependencies(flat: &flat::Model, ctx: &Context, lexical: &LexicalCall
     let slots: FxHashSet<_> = ctx
         .class_package_selections
         .values()
-        .flat_map(|selections| selections.iter())
-        .filter_map(|(slot, package)| ctx.package_names(*package).map(|_| *slot))
+        .flat_map(|selections| selections.keys().copied())
         .collect();
     let mut callers = FxHashMap::<_, Vec<_>>::default();
     let mut pending = Vec::new();
@@ -445,8 +445,8 @@ impl Specializer<'_> {
         let Some(receiver) = self.lexical.receiver(name) else {
             return if lexical { enclosing() } else { Vec::new() };
         };
-        if let Some(selected) = PackageBinding::selected(self.ctx, owner, receiver.slot) {
-            return vec![selected];
+        if let Some(bindings) = self.ctx.selected_package_bindings(owner, receiver.slot) {
+            return bindings.collect();
         }
         let mut bindings = Vec::new();
         if self

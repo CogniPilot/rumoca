@@ -87,10 +87,7 @@ pub(crate) struct Context {
         rustc_hash::FxHashMap<rumoca_core::FunctionInstanceId, String>,
     /// Package redeclarations each class occurrence applies: slot to selected
     /// package (MLS §7.3).
-    pub(crate) class_package_selections: rustc_hash::FxHashMap<
-        rumoca_core::InstanceId,
-        rustc_hash::FxHashMap<rumoca_core::DefId, rumoca_core::DefId>,
-    >,
+    pub(crate) class_package_selections: crate::pipeline::PackageSelections,
     /// Instance path of each instantiated component occurrence, as the exact
     /// reference Instantiate proved for it (one part per enclosing component,
     /// each carrying its Resolve declaration identity).

@@ -6,7 +6,7 @@
 //! [`TypeOverrideMap`].
 
 use super::class_hierarchy::{
-    extends_base_classes, find_all_nested_classes_in_hierarchy, find_nested_class_in_hierarchy,
+    class_hierarchy, find_all_nested_classes_in_hierarchy, find_nested_class_in_hierarchy,
 };
 use super::override_map::TypeOverrideMap;
 use super::redeclare_values::resolve_redeclare_value_def_id;
@@ -99,29 +99,10 @@ fn collect_nested_overrides_in_extends_chain(
     mod_env: Option<&ast::ModificationEnvironment>,
     overrides: &mut TypeOverrideMap,
 ) {
-    const MAX_DEPTH: usize = 32;
-
-    let mut to_visit = vec![root];
-    let mut visited_def_ids = std::collections::HashSet::<DefId>::new();
-    let mut visited_names = std::collections::HashSet::<String>::new();
-
-    for _ in 0..MAX_DEPTH {
-        if to_visit.is_empty() {
-            break;
-        }
-
-        let mut next = Vec::new();
-        for class in to_visit.drain(..) {
-            if is_visited_class(class, &mut visited_def_ids, &mut visited_names) {
-                continue;
-            }
-
-            insert_nested_class_overrides(class, overrides);
-            insert_extends_redeclare_overrides(tree, class, mod_env, overrides);
-            collect_type_attributes(tree, class, overrides);
-            next.extend(extends_base_classes(tree, class));
-        }
-        to_visit = next;
+    for class in class_hierarchy(tree, root) {
+        insert_nested_class_overrides(class, overrides);
+        insert_extends_redeclare_overrides(tree, class, mod_env, overrides);
+        collect_type_attributes(tree, class, overrides);
     }
 }
 
@@ -207,6 +188,7 @@ pub(crate) struct ExtendsClassRedeclaration<'a> {
     /// Every inherited declaration of the redeclared alias (MLS §7.1.2).
     pub(crate) alias_def_ids: Vec<DefId>,
     pub(crate) target_def_id: DefId,
+    pub(crate) member_of: Option<DefId>,
     pub(crate) prefixes: &'a ast::ExtendModification,
     pub(crate) modifications: &'a [ast::Expression],
     pub(crate) each_flags: &'a [bool],
@@ -226,27 +208,13 @@ pub(crate) fn extends_class_redeclarations<'a>(
     root: &'a ast::ClassDef,
     mod_env: Option<&ast::ModificationEnvironment>,
 ) -> Vec<ExtendsClassRedeclaration<'a>> {
-    const MAX_DEPTH: usize = 32;
-
     let mut found = Vec::new();
-    let mut to_visit = vec![root];
-    let mut visited_def_ids = std::collections::HashSet::<DefId>::new();
-    let mut visited_names = std::collections::HashSet::<String>::new();
-    for _ in 0..MAX_DEPTH {
-        let mut next = Vec::new();
-        for class in to_visit.drain(..) {
-            if is_visited_class(class, &mut visited_def_ids, &mut visited_names) {
-                continue;
-            }
-            walk_class_extends_modifications(class, |_, ext_mod| {
-                found.extend(extends_class_redeclaration(tree, root, mod_env, ext_mod));
-            });
-            next.extend(extends_base_classes(tree, class));
-        }
-        if next.is_empty() {
-            break;
-        }
-        to_visit = next;
+    for class in class_hierarchy(tree, root) {
+        walk_class_extends_modifications(class, |_, ext_mod| {
+            found.extend(extends_class_redeclaration(
+                tree, root, class, mod_env, ext_mod,
+            ));
+        });
     }
     found
 }
@@ -254,20 +222,30 @@ pub(crate) fn extends_class_redeclarations<'a>(
 fn extends_class_redeclaration<'a>(
     tree: &'a ast::ClassTree,
     root: &'a ast::ClassDef,
+    writer: &'a ast::ClassDef,
     mod_env: Option<&ast::ModificationEnvironment>,
     ext_mod: &'a ast::ExtendModification,
 ) -> Option<ExtendsClassRedeclaration<'a>> {
     let (target_name, value_expr) = redeclare_target_value(ext_mod)?;
-    let ast::Expression::ClassModification {
-        modifications,
-        each_flags,
-        final_flags,
-        ..
-    } = value_expr
-    else {
-        return None;
+    let (modifications, each_flags, final_flags) = match value_expr {
+        ast::Expression::ClassModification {
+            modifications,
+            each_flags,
+            final_flags,
+            ..
+        } => (
+            modifications.as_slice(),
+            each_flags.as_slice(),
+            final_flags.as_slice(),
+        ),
+        ast::Expression::ComponentReference(_) => (&[][..], &[][..], &[][..]),
+        _ => return None,
     };
     let target_def_id = resolve_redeclare_value_def_id(tree, value_expr, mod_env)?;
+    let member_of = writer.def_id.and_then(|id| {
+        let reference = super::redeclare_modifiers::class_redeclare_target_ref(value_expr)?;
+        crate::type_lookup::package_member_owner(tree, id, reference)
+    });
     let alias_def_ids = find_all_nested_classes_in_hierarchy(tree, root, target_name)
         .into_iter()
         .filter_map(|declaration| declaration.def_id)
@@ -275,22 +253,12 @@ fn extends_class_redeclaration<'a>(
     Some(ExtendsClassRedeclaration {
         alias_def_ids,
         target_def_id,
+        member_of,
         prefixes: ext_mod,
         modifications,
         each_flags,
         final_flags,
     })
-}
-
-fn is_visited_class(
-    class: &ast::ClassDef,
-    visited_def_ids: &mut std::collections::HashSet<DefId>,
-    visited_names: &mut std::collections::HashSet<String>,
-) -> bool {
-    match class.def_id {
-        Some(def_id) => !visited_def_ids.insert(def_id),
-        None => !visited_names.insert(class.name.text.to_string()),
-    }
 }
 
 fn insert_nested_class_overrides(class: &ast::ClassDef, overrides: &mut TypeOverrideMap) {

@@ -5,7 +5,7 @@
 //! alias declaration identity proved by Resolve and by the alias source path,
 //! because an alias can be reached either way from a component declaration.
 
-use super::class_hierarchy::extends_base_classes;
+use super::class_hierarchy::class_hierarchy;
 use crate::type_lookup::find_member_type_in_class;
 use rumoca_core::DefId;
 use rumoca_ir_ast as ast;
@@ -24,6 +24,7 @@ pub(crate) struct ClassModifierValues {
 #[derive(Debug, Clone)]
 struct TypeSelection {
     target_def_id: DefId,
+    package_origin: Option<ast::instance::PackageOrigin>,
     modifier_values: Option<Arc<ClassModifierValues>>,
 }
 
@@ -31,6 +32,7 @@ impl TypeSelection {
     fn new(target_def_id: DefId) -> Self {
         Self {
             target_def_id,
+            package_origin: None,
             modifier_values: None,
         }
     }
@@ -121,6 +123,7 @@ impl TypeOverrideMap {
             class_override.alias_def_id,
             TypeSelection {
                 target_def_id: class_override.target_def_id,
+                package_origin: class_override.package_origin,
                 modifier_values,
             },
         );
@@ -138,13 +141,42 @@ impl TypeOverrideMap {
         alias_def_id: DefId,
         target_def_id: DefId,
         values: &Arc<ClassModifierValues>,
+        origin: Option<ast::instance::PackageOrigin>,
     ) {
         if let Some(selection) = self.targets_by_alias_def_id.get_mut(&alias_def_id)
             && selection.target_def_id == target_def_id
             && selection.modifier_values.is_none()
         {
             selection.modifier_values = Some(Arc::clone(values));
+            selection.package_origin = origin;
         }
+    }
+
+    /// A forwarded slot carries the origin of the selected package, even
+    /// when the forwarding class has no lexical relationship to it.
+    pub(crate) fn package_origin(
+        &self,
+        tree: &ast::ClassTree,
+        selection: &ast::ClassOverride,
+        writer: Option<(ast::BodyId, DefId)>,
+    ) -> Option<ast::instance::PackageOrigin> {
+        if tree
+            .get_class_by_def_id(selection.target_def_id)?
+            .class_type
+            != rumoca_core::ClassType::Package
+        {
+            return None;
+        }
+        let reference = selection.target_ref.as_ref()?;
+        if let Some(rhs) = reference.target_def_id()
+            && let Some(forwarded) = self.targets_by_alias_def_id.get(&rhs)
+            && forwarded.target_def_id != rhs
+        {
+            return forwarded.package_origin;
+        }
+        let (body, declared_in) = writer?;
+        let member_of = crate::type_lookup::package_member_owner(tree, declared_in, reference)?;
+        Some(ast::instance::PackageOrigin { body, member_of })
     }
 
     pub(crate) fn extend_from(&mut self, other: &TypeOverrideMap) {
@@ -221,9 +253,10 @@ impl TypeOverrideMap {
                     .filter(|(scope, _)| *scope == ast::SourceScope::Occurrence(body))
                     .map(|(_, args)| args.clone())
                     .unwrap_or_default();
-                let selected =
+                let mut selected =
                     ast::ClassOverride::new(alias, *alias_def_id, selection.target_def_id, None)
                         .with_modifier_args(arguments);
+                selected.package_origin = selection.package_origin;
                 Some((*alias_def_id, selected))
             })
             .collect()
@@ -250,18 +283,7 @@ impl TypeOverrideMap {
         let Some(effective_package) = tree.get_class_by_def_id(effective_package_def_id) else {
             return;
         };
-        let mut hierarchy = vec![effective_package];
-        let mut visited = std::collections::HashSet::new();
-
-        for index in 0..hierarchy.len() {
-            let class = hierarchy[index];
-            if let Some(def_id) = class.def_id
-                && !visited.insert(def_id)
-            {
-                continue;
-            }
-            hierarchy.extend(extends_base_classes(tree, class));
-        }
+        let hierarchy = class_hierarchy(tree, effective_package).collect::<Vec<_>>();
 
         let member_names: std::collections::HashSet<String> = hierarchy
             .iter()

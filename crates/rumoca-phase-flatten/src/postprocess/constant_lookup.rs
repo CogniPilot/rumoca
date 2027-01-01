@@ -431,10 +431,10 @@ fn modified_member<'a>(
         Some((binding, value))
     };
     match prefix.last() {
-        Some(part) => value(
-            PackageBinding::selected(ctx, class, part.def_id)
-                .unwrap_or(PackageBinding::Package(part.def_id)),
-        ),
+        Some(part) => match ctx.selected_package_bindings(class, part.def_id) {
+            Some(mut selected) => selected.find_map(value),
+            None => value(PackageBinding::Package(part.def_id)),
+        },
         None => ctx
             .type_package_bindings(ctx.constant_owner_for_class(class)?)
             .find_map(value),

@@ -1,4 +1,6 @@
-use super::type_alias_packages::{TypePackage, component_type_packages, package_chain};
+use super::type_alias_packages::{
+    TypePackage, component_type_packages, package_chain, package_selections,
+};
 use super::*;
 use rumoca_core::{DefId, InstanceId};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -173,27 +175,11 @@ impl Context {
                 self.root_class_instance = Some(class_data.instance_id);
             }
         }
-        self.seed_package_selections(overlay);
-        component_members.type_packages = component_type_packages(overlay, index, self)?;
+        component_members.type_packages = component_type_packages(overlay, index)?;
+        self.class_package_selections =
+            package_selections(overlay, index, &component_members.type_packages);
         self.component_members = std::sync::Arc::new(component_members);
         Ok(())
-    }
-
-    /// Record each class occurrence's virtual class selections (MLS §7.3).
-    fn seed_package_selections(&mut self, overlay: &InstanceOverlay) {
-        self.class_package_selections = overlay
-            .classes
-            .values()
-            .filter(|class_data| !class_data.class_overrides.is_empty())
-            .map(|class_data| {
-                let selections = class_data
-                    .class_overrides
-                    .iter()
-                    .map(|(slot, selection)| (*slot, selection.target_def_id))
-                    .collect();
-                (class_data.instance_id, selections)
-            })
-            .collect();
     }
 
     /// An extends clause may forward another slot of this same class
@@ -213,7 +199,7 @@ impl Context {
             if self.modified_package_scopes.contains_key(&(owner, slot)) {
                 return Some((owner, slot));
             }
-            slot = *selected.get(&slot)?;
+            slot = selected.get(&slot)?.package;
         }
         None
     }
@@ -235,6 +221,24 @@ impl Context {
         })
     }
 
+    /// A call through a redeclared slot sees the same enclosing scope
+    /// as an instance whose type uses that slot.
+    pub(crate) fn selected_package_bindings(
+        &self,
+        owner: InstanceId,
+        slot: DefId,
+    ) -> Option<impl Iterator<Item = PackageBinding> + '_> {
+        let selected = PackageBinding::selected(self, owner, slot)?;
+        let parents = self
+            .class_package_selections
+            .get(&owner)
+            .and_then(|selections| selections.get(&slot)?.enclosing)
+            .into_iter()
+            .flat_map(|component| self.type_package_bindings(component))
+            .filter(|binding| binding.modified_declarations(self).is_some());
+        Some(std::iter::once(selected).chain(parents))
+    }
+
     fn component_packages(&self) -> impl Iterator<Item = DefId> + '_ {
         self.component_members
             .type_packages
@@ -253,7 +257,7 @@ impl Context {
         let package = class_instance
             .and_then(|instance| self.class_package_selections.get(&instance))
             .and_then(|selections| selections.get(&slot))
-            .copied()
+            .map(|selection| selection.package)
             .unwrap_or(slot);
         if !self.package_def_ids.contains(&package) {
             return None;
@@ -263,16 +267,6 @@ impl Context {
             .map(|name| (package, name.as_str()))
     }
 
-    /// The qualified name of a package declaration, as the one exposing
-    /// package of a constant read through it.
-    pub(crate) fn package_names(&self, package: rumoca_core::DefId) -> Option<&[String]> {
-        self.package_def_ids
-            .contains(&package)
-            .then(|| self.target_def_names.get(&package))
-            .flatten()
-            .map(std::slice::from_ref)
-    }
-
     /// Qualified names of every package a class occurrence selects by
     /// redeclaration or a component type is spelled through, by a slot or
     /// outright (`PureMedium.BaseProperties medium`): the packages whose
@@ -280,7 +274,7 @@ impl Context {
     pub(crate) fn selected_package_names(&self) -> Vec<String> {
         self.class_package_selections
             .values()
-            .flat_map(|selections| selections.values().copied())
+            .flat_map(|selections| selections.values().map(|selection| selection.package))
             .chain(
                 self.component_members
                     .type_packages

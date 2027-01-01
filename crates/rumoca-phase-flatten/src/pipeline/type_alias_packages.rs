@@ -16,11 +16,13 @@ pub(super) struct PackageSlot {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct TypePackage {
+pub(crate) struct TypePackage {
     pub(super) package: DefId,
     pub(super) slot: Option<PackageSlot>,
-    enclosing: Option<InstanceId>,
+    pub(super) enclosing: Option<InstanceId>,
 }
+
+pub(crate) type PackageSelections = FxHashMap<InstanceId, FxHashMap<DefId, TypePackage>>;
 
 impl TypePackage {
     fn named(package: DefId) -> Self {
@@ -85,45 +87,76 @@ pub(super) fn package_chain(
     })
 }
 
-/// A replaceable package may itself be a relative alias in another
-/// selected package. Its own slot and any enclosing slot are independent.
+/// Resolve a package relative to the body that wrote the selection. A
+/// forwarding class can be outside the package containing the original call.
 fn slot_package(
-    component: &ast::InstanceData,
-    slot: DefId,
+    slot: PackageSlot,
     overlay: &ast::InstanceOverlay,
     index: &ast::ClassDefIndex<'_>,
-    ctx: &super::Context,
-) -> Option<(TypePackage, Option<DefId>)> {
-    let (package, _) = ctx.selected_package(slot, component.owner_class_id)?;
-    let body = component.owner_class_id;
-    let member_of = if package == slot {
-        index.parent_def_id(slot)
-    } else {
-        body.and_then(|id| overlay.classes.get(&id))
-            .and_then(|class| class.class_overrides.get(&slot))
-            .and_then(|selection| selection.target_ref.as_ref())
-            .filter(|path| !path.local)
-            .and_then(|path| index.parent_def_id(path.root_def_id()?))
+) -> Option<(TypePackage, Option<Member>)> {
+    let body = overlay.classes.get(&slot.body.0)?;
+    let selection = body.class_overrides.get(&slot.declaration);
+    let package = selection.map_or(slot.declaration, |s| s.target_def_id);
+    if index.get(package)?.class_type != ClassType::Package {
+        return None;
+    }
+    let selected = TypePackage {
+        package,
+        slot: Some(slot),
+        enclosing: None,
     };
-    let (_, enclosing) = relative_package(index, package, member_of)?;
-    let slot = body.map(|id| PackageSlot {
-        body: BodyId(id),
-        declaration: slot,
+    let origin = match selection {
+        Some(selected) => selected.package_origin,
+        None => index
+            .parent_def_id(package)
+            .map(|member_of| ast::instance::PackageOrigin {
+                body: slot.body,
+                member_of,
+            }),
+    };
+    let member = origin.and_then(|origin| {
+        let writer = overlay.classes.get(&origin.body.0)?;
+        let (_, enclosing) = relative_package(index, package, Some(origin.member_of))?;
+        Some(Member {
+            parent: writer.owner_component_id.unwrap_or(writer.instance_id),
+            package: enclosing?,
+            nested: Some(selected),
+            ty: None,
+        })
     });
-    Some((
-        TypePackage {
-            package,
-            slot,
-            enclosing: None,
-        },
-        enclosing,
-    ))
+    Some((selected, member))
+}
+
+/// Capture package slots used by expressions as well as those used by types.
+pub(super) fn package_selections(
+    overlay: &ast::InstanceOverlay,
+    index: &ast::ClassDefIndex<'_>,
+    packages: &FxHashMap<InstanceId, TypePackage>,
+) -> PackageSelections {
+    let mut selections = PackageSelections::default();
+    for body in overlay.classes.values() {
+        for &declaration in body.class_overrides.keys() {
+            let slot = PackageSlot {
+                body: BodyId(body.instance_id),
+                declaration,
+            };
+            if let Some((selected, member)) = slot_package(slot, overlay, index) {
+                let resolved = member
+                    .and_then(|member| member.selection(index, packages))
+                    .unwrap_or(selected);
+                selections
+                    .entry(body.instance_id)
+                    .or_default()
+                    .insert(declaration, resolved);
+            }
+        }
+    }
+    selections
 }
 
 pub(super) fn component_type_packages(
     overlay: &ast::InstanceOverlay,
     index: &ast::ClassDefIndex<'_>,
-    ctx: &super::Context,
 ) -> Result<FxHashMap<InstanceId, TypePackage>, crate::FlattenError> {
     let mut packages = FxHashMap::default();
     let mut members = FxHashMap::default();
@@ -141,25 +174,17 @@ pub(super) fn component_type_packages(
     }
     for component in overlay.components.values() {
         let id = component.instance_id;
-        let parent = component
-            .owner_class_id
-            .and_then(|id| overlay.classes.get(&id))
-            .map(|body| body.owner_component_id.unwrap_or(body.instance_id));
-        if let Some(slot) = component.type_reference_root_def_id {
-            let Some((selected, enclosing)) = slot_package(component, slot, overlay, index, ctx)
+        if let Some(declaration) = component.type_reference_root_def_id {
+            let Some(body) = component.owner_class_id.map(BodyId) else {
+                continue;
+            };
+            let Some((selected, member)) =
+                slot_package(PackageSlot { body, declaration }, overlay, index)
             else {
                 continue;
             };
-            if let Some((parent, package)) = parent.zip(enclosing) {
-                members.insert(
-                    id,
-                    Member {
-                        parent,
-                        package,
-                        nested: Some(selected),
-                        ty: None,
-                    },
-                );
+            if let Some(member) = member {
+                members.insert(id, member);
             } else {
                 packages.insert(id, selected);
             }
@@ -189,6 +214,10 @@ pub(super) fn component_type_packages(
                 (enclosing, Some(named))
             }
         };
+        let parent = component
+            .owner_class_id
+            .and_then(|id| overlay.classes.get(&id))
+            .map(|body| body.owner_component_id.unwrap_or(body.instance_id));
         if let Some((parent, package)) = parent.zip(package) {
             members.insert(
                 id,

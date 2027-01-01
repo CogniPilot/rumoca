@@ -499,6 +499,14 @@ impl ModificationValue {
     }
 }
 
+/// A relative package name can capture constants of its enclosing package.
+/// Forwarding the selection keeps the body where that name was written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PackageOrigin {
+    pub body: crate::BodyId,
+    pub member_of: DefId,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ClassOverride {
     pub alias: String,
@@ -506,6 +514,8 @@ pub struct ClassOverride {
     pub target_def_id: DefId,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target_ref: Option<ComponentReference>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub package_origin: Option<PackageOrigin>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub modifier_args: Vec<Expression>,
 }
@@ -524,6 +534,7 @@ impl ClassOverride {
             alias_def_id,
             target_def_id,
             target_ref,
+            package_origin: None,
             modifier_args: Vec::new(),
         }
     }
