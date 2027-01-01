@@ -81,6 +81,7 @@ impl OmcSimSettings {
 /// Outcome of a single `simulate(...)` request inside a session.
 #[derive(Debug, Clone)]
 pub(super) struct OmcSimOutcome {
+    pub(super) library_root: Option<PathBuf>,
     pub(super) result_file: Option<String>,
     pub(super) fresh_result: Option<FreshResultFile>,
     pub(super) raw_reply: String,
@@ -111,6 +112,7 @@ impl std::fmt::Display for OmcEvalError {
 
 /// A warm, reusable OMC interactive session.
 pub(super) struct OmcSession {
+    library_root: Option<PathBuf>,
     child: Child,
     socket: zmq::Socket,
     // The context must outlive the socket; keep it owned by the session.
@@ -148,13 +150,10 @@ impl OutputFormat {
 }
 
 impl OmcSession {
-    /// Spawn an `omc --interactive=zmq` process, connect to it, and load the MSL
-    /// once. `msl_load_exprs` are evaluated in order (e.g. `loadFile("...")`);
-    /// the session is refused unless its `ModelicaServices` is `services_package`.
+    /// Load the declared packages once per worker and check their source paths.
     pub(super) fn spawn(
         work_dir: &Path,
-        msl_load_exprs: &[String],
-        services_package: &Path,
+        sources: &super::sources::Sources,
         omc_threads: usize,
         startup_timeout: Duration,
         load_timeout: Duration,
@@ -209,6 +208,7 @@ impl OmcSession {
         };
 
         let mut session = OmcSession {
+            library_root: sources.library_root.clone(),
             child,
             socket,
             _ctx: ctx,
@@ -216,18 +216,18 @@ impl OmcSession {
             work_dir: work_dir.to_path_buf(),
         };
 
-        for expr in msl_load_exprs {
+        for expr in &sources.commands {
             let expr = expr.trim().trim_end_matches(';');
             session.eval(expr, load_timeout).map_err(|error| {
-                anyhow!("failed to load MSL into omc session ({expr}): {error}")
+                anyhow!("failed to load source into omc session ({expr}): {error}")
             })?;
         }
-        let source = session
-            .eval("getSourceFile(ModelicaServices)", load_timeout)
-            .map_err(|error| {
-                anyhow!("failed to query the omc session ModelicaServices: {error}")
-            })?;
-        require_services_source(&source, services_package)?;
+        for (name, expected) in &sources.expected {
+            let source = session
+                .eval(&format!("getSourceFile({name})"), load_timeout)
+                .map_err(|error| anyhow!("failed to query the omc session {name}: {error}"))?;
+            require_source(name, &source, expected)?;
+        }
         // Drain any accumulated load-time diagnostics so they do not leak into
         // the first model's error string.
         let _ = session.eval("getErrorString()", load_timeout);
@@ -285,12 +285,10 @@ impl OmcSession {
             Err(OmcEvalError::Timeout) => return Err(OmcEvalError::Timeout),
             Err(other) => return Err(other),
         };
-        Ok(FreshResultFile::from_request(
-            &expected_result,
-            prior_result,
-            &record,
-            error,
-        ))
+        let mut outcome =
+            FreshResultFile::from_request(&expected_result, prior_result, &record, error);
+        outcome.library_root.clone_from(&self.library_root);
+        Ok(outcome)
     }
 
     /// Kill the underlying process. Used before respawning after a hang.
@@ -415,23 +413,15 @@ fn find_port_file(work_dir: &Path, needle: &str) -> Option<PathBuf> {
     })
 }
 
-/// Strip the surrounding quotes OMC puts around string replies and unescape the
-/// common `\n`/`\"` sequences.
-/// Refuse a session whose `ModelicaServices` (the `getSourceFile` reply) is not
-/// the pinned OpenModelica package: other services resolve resources
-/// differently, so its references would not be OMC's.
-fn require_services_source(reply: &str, services_package: &Path) -> Result<()> {
+/// Refuse references that use a different file, including host ModelicaServices.
+fn require_source(name: &str, reply: &str, package: &Path) -> Result<()> {
     let source = unquote_omc_string(reply);
-    let expected = std::fs::canonicalize(services_package).with_context(|| {
-        format!(
-            "pinned ModelicaServices '{}' is not readable",
-            services_package.display()
-        )
-    })?;
+    let expected = std::fs::canonicalize(package)
+        .with_context(|| format!("pinned {name} '{}' is not readable", package.display()))?;
     // OMC reports the file it parsed, normalized its own way; compare files.
     if std::fs::canonicalize(&source).ok().as_deref() != Some(expected.as_path()) {
         bail!(
-            "omc session loaded ModelicaServices from '{source}', not the pinned '{}'",
+            "omc session loaded {name} from '{source}', not the pinned '{}'",
             expected.display()
         );
     }
@@ -449,6 +439,7 @@ fn unquote_omc_string(text: &str) -> String {
 
 pub(super) fn parse_sim_record(record: &str, error: String) -> OmcSimOutcome {
     OmcSimOutcome {
+        library_root: None,
         fresh_result: None,
         raw_reply: record.to_string(),
         result_file: extract_record_string(record, "resultFile").filter(|value| !value.is_empty()),
@@ -586,6 +577,7 @@ pub(super) fn fake_session(
         .spawn()
         .expect("fake omc process");
     let session = OmcSession {
+        library_root: None,
         child,
         socket,
         _ctx: ctx,
@@ -751,15 +743,24 @@ mod tests {
         let detour = root
             .path()
             .join("ModelicaServices 4.1.0/../services/ModelicaServices/package.mo");
-        require_services_source(&format!("\"{}\"\n", detour.display()), &pinned)
-            .expect("the pinned package");
-        let refused = require_services_source(&format!("\"{}\"", generic.display()), &pinned)
-            .expect_err("the generic MSL services are refused");
+        require_source(
+            "ModelicaServices",
+            &format!("\"{}\"\n", detour.display()),
+            &pinned,
+        )
+        .expect("the pinned package");
+        let refused = require_source(
+            "ModelicaServices",
+            &format!("\"{}\"", generic.display()),
+            &pinned,
+        )
+        .expect_err("the generic MSL services are refused");
         assert!(
             refused.to_string().contains("ModelicaServices 4.1.0"),
             "{refused}"
         );
-        let missing = require_services_source("\"\"", &pinned).expect_err("no services loaded");
+        let missing =
+            require_source("ModelicaServices", "\"\"", &pinned).expect_err("no services loaded");
         assert!(missing.to_string().contains("not the pinned"), "{missing}");
     }
 

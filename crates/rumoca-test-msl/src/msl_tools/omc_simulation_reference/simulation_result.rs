@@ -14,6 +14,7 @@ use super::{
 };
 use super::{round3, summarize_omc_error_with_assertions};
 
+mod external_warnings;
 #[cfg(test)]
 mod tests;
 
@@ -186,7 +187,11 @@ pub(super) fn build_session_model_result(outcome: &OmcSimOutcome, elapsed: f64) 
                     .nth(1)
                     .is_some_and(|level| level.trim() == "error")
         });
-    let assertion_failures = simulation_assertion_failures(&outcome.error, &outcome.messages);
+    let assertion_failures = simulation_assertion_failures(
+        &outcome.error,
+        &outcome.messages,
+        outcome.library_root.as_deref(),
+    );
     let fatal = missing_result
         || !fresh
         || messages_failed
@@ -352,7 +357,8 @@ pub(super) fn model_termination(diagnostics: &str) -> Option<TraceTermination> {
     })
 }
 
-fn simulation_assertion_failures(error: &str, messages: &str) -> Vec<String> {
+fn simulation_assertion_failures(error: &str, messages: &str, root: Option<&Path>) -> Vec<String> {
+    let mut warnings = external_warnings::SourceWarnings::new(root);
     let mut failures = omc_assertion_failure_lines(error);
     let finished = simulation_finished(messages);
     for entry in log_entries(messages) {
@@ -365,7 +371,9 @@ fn simulation_assertion_failures(error: &str, messages: &str) -> Vec<String> {
         // A warning is not a failure; neither is OMC's info-level notice of a
         // declared min/max bound in a run it reports finished (MLS 3.7 4.9.1
         // states the bound as an assertion; OMC only notes it and continues).
-        if level == Some("warning") || (finished && min_max_notice(&entry, level)) {
+        if level == Some("warning")
+            || (finished && (min_max_notice(&entry, level) || warnings.proves_warning(&entry)))
+        {
             continue;
         }
         for line in entry {

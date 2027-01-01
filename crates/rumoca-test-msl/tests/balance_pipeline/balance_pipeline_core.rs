@@ -358,7 +358,11 @@ struct ParsedMslBatch {
 }
 
 fn parse_msl_batch(msl_dir: &Path, timings: &mut MslPhaseTimings) -> ParsedMslBatch {
-    let mo_files = find_mo_files(msl_dir);
+    let mo_files = if parity_config().library_root.is_some() {
+        balance_pipeline_library::sources(msl_dir).expect("read installed library sources")
+    } else {
+        find_mo_files(msl_dir)
+    };
     let total_mo_files = mo_files.len();
     println!("Parsing {} MSL files in parallel...", total_mo_files);
     let parse_start = Instant::now();
@@ -1170,6 +1174,34 @@ fn prepare_compiled_source_root(
     })
 }
 
+fn select_for_run(
+    source: &CompiledSourceRoot,
+    names: &[String],
+    simulate: bool,
+) -> (CompileSelection, bool) {
+    if parity_config().library_root.is_some() {
+        // Use every reported model, including ones Rumoca cannot discover.
+        // Each gets a worker result and an independent OMC attempt.
+        let targets = balance_pipeline_library::targets().expect("library survey targets");
+        let selection = CompileSelection {
+            compile_names: targets.clone(),
+            sim_names: targets,
+            classification: BTreeMap::new(),
+        };
+        return (selection, true);
+    }
+    let (ordered, focused) = ordered_compile_candidates(source, names);
+    let selection = select_compile_models_for_run(
+        source.tree(),
+        ordered,
+        simulate,
+        sim_subset_limit(),
+        sim_shard(),
+    )
+    .unwrap_or_else(|error| panic!("invalid MSL selection: {error}"));
+    (selection, focused)
+}
+
 pub(super) fn run_msl_test(run_simulation: bool) -> MslSummary {
     let core_start = Instant::now();
     let mut timings = MslPhaseTimings::default();
@@ -1178,7 +1210,10 @@ pub(super) fn run_msl_test(run_simulation: bool) -> MslSummary {
     reset_flatten_phase_timing_stats();
     prepare_sim_trace_dirs(run_simulation);
 
-    let msl_dir = ensure_msl_downloaded().expect("Failed to download MSL");
+    let msl_dir = parity_config()
+        .library_root
+        .clone()
+        .unwrap_or_else(|| ensure_msl_downloaded().expect("Failed to download MSL"));
     let parsed = parse_msl_batch(&msl_dir, &mut timings);
 
     if parsed.successes.is_empty() {
@@ -1212,16 +1247,8 @@ pub(super) fn run_msl_test(run_simulation: bool) -> MslSummary {
     println!("Discovered {} model classes in MSL", total_models);
     log_simulation_run_configuration(run_simulation);
 
-    let (ordered, focused) = ordered_compile_candidates(&source_root, &model_names);
+    let (selection, focused) = select_for_run(&source_root, &model_names, run_simulation);
     drop(model_names);
-    let selection = select_compile_models_for_run(
-        source_root.tree(),
-        ordered,
-        run_simulation,
-        sim_subset_limit(),
-        sim_shard(),
-    )
-    .unwrap_or_else(|error| panic!("invalid MSL selection: {error}"));
     let compile_count = selection.compile_names.len();
     log_compile_scope(compile_count);
 
@@ -1237,11 +1264,13 @@ pub(super) fn run_msl_test(run_simulation: bool) -> MslSummary {
         &context,
         simulation_threads,
     );
-    apply_source_partial_classification(
-        &mut chunked_output.model_results,
-        &selection.classification,
-    )
-    .unwrap_or_else(|error| panic!("invalid source partial classification: {error}"));
+    if parity_config().library_root.is_none() {
+        apply_source_partial_classification(
+            &mut chunked_output.model_results,
+            &selection.classification,
+        )
+        .unwrap_or_else(|error| panic!("invalid source partial classification: {error}"));
+    }
 
     timings.compile_seconds = chunked_output.compile_only_seconds;
     timings.render_and_write_seconds = chunked_output.render_and_write_seconds;
@@ -1292,5 +1321,9 @@ pub(super) fn test_msl_all() {
     print_simulation_results(&summary);
     print_timing_breakdown(&summary);
     print_failure_details(&summary);
-    print_final_stats(&summary);
+    if parity_config().library_root.is_some() {
+        balance_pipeline_library::compare(&summary).expect("run library comparison");
+    } else {
+        print_final_stats(&summary);
+    }
 }

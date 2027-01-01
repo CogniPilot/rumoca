@@ -100,6 +100,10 @@ pub(crate) struct MslParityConfig {
     /// Explicit simulation-targets file (absolute, or relative to the
     /// workspace / harness crate).
     pub sim_targets_file: Option<PathBuf>,
+    /// Isolated set of OMC-installed packages for a library survey.
+    pub library_root: Option<PathBuf>,
+    /// The same packages with OMC's tool-specific ModelicaServices.
+    pub omc_library_root: Option<PathBuf>,
     /// Include ModelicaTest sources in the discovered model set (the same as
     /// naming `ModelicaTest` in `include_libraries`).
     pub include_modelica_test: Option<bool>,
@@ -252,6 +256,7 @@ impl MslParityConfig {
     pub(super) fn is_partial_run(&self) -> bool {
         self.target_scope() != MslTargetScope::RootExamples
             || self.sim_targets_file.is_some()
+            || self.library_root.is_some()
             || self.sim_match.as_ref().is_some_and(|patterns| !patterns.is_empty())
             || self.sim_limit.is_some()
             || self.sim_set_mode() != SimSetMode::Full

@@ -538,7 +538,7 @@ pub(super) fn build_sim_output_payload<'a>(
     let pipeline_progress =
         build_pipeline_progress_payload(context, metrics, trace_summary, state, assertions.len());
     let payload = json!({
-        "msl_version": MSL_VERSION,
+        "msl_version": if args.library_root.is_some() { "external" } else { MSL_VERSION },
         "omc_version": context.omc_version,
         "git_commit": context.git_commit,
         // OMC version + MSL source fingerprint; a later run re-runs OMC when this

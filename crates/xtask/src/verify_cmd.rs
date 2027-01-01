@@ -5,6 +5,7 @@ mod gate;
 #[cfg(test)]
 mod gate_tests;
 mod kani;
+mod library_survey;
 mod msl_cargo_setup_timing;
 mod msl_hotspots;
 mod msl_local_run;
@@ -215,6 +216,8 @@ pub(crate) struct VerifyMslParityArgs {
     /// Explicit simulation-targets JSON file (absolute or workspace-relative)
     #[arg(long)]
     sim_targets_file: Option<PathBuf>,
+    #[command(flatten)]
+    survey: library_survey::Options,
     /// Include ModelicaTest sources in the discovered model set
     #[arg(long)]
     include_modelica_test: bool,
@@ -346,6 +349,7 @@ impl VerifyMslParityArgs {
                 value.to_string_lossy().into_owned().into(),
             );
         }
+        self.survey.apply(&mut config);
         if let Some(value) = &self.target_scope {
             config.insert("target_scope".into(), value.clone().into());
         }
@@ -563,6 +567,7 @@ fn write_parity_config(root: &Path, args: &VerifyMslParityArgs) -> Result<()> {
             .with_context(|| format!("failed to create {}", parent.display()))?;
     }
     let mut config = args.clone();
+    config.survey.resolve(root)?;
     let promoted = if args.quality_baseline.is_some() || args.uses_baseline_relative_quality_gate()
     {
         let resolved = resolve_msl_quality_baseline(root, args)?;
@@ -683,6 +688,9 @@ pub(crate) enum VerifyCommand {
     Binaries,
     /// Rustdoc/docs gate with warnings denied
     Docs,
+    /// Plan, stage or report a nightly comparison with the OpenModelica suite
+    #[command(subcommand)]
+    LibrarySurvey(library_survey::Survey),
     /// Full MSL/OMC parity gate harness
     MslParity(Box<VerifyMslParityArgs>),
     /// Promote an MSL quality snapshot over the published baseline when it
@@ -920,6 +928,7 @@ pub(crate) fn run(args: VerifyArgs, root: &Path) -> Result<()> {
         VerifyCommand::Quick(args) => run_verify_suite(root, VerifySuite::Quick, args.early_exit),
         VerifyCommand::Binaries => test_cmd::run_workspace_binary_build(root),
         VerifyCommand::Docs => test_cmd::run_workspace_docs(root),
+        VerifyCommand::LibrarySurvey(command) => library_survey::run(root, command),
         VerifyCommand::MslParity(args) => parity_sweep::run(root, &args, &mut run_msl_quality_gate),
         VerifyCommand::MslRatchet(args) => msl_quality_baseline::run_ratchet(root, &args),
         VerifyCommand::MslAccuracyChanges(args) => {
@@ -1493,7 +1502,7 @@ fn run_msl_quality_gate(root: &Path, args: &VerifyMslParityArgs) -> Result<()> {
     let mut cargo_setup_steps = Vec::new();
 
     let merge_only = args.merge_shards.is_some();
-    if !merge_only {
+    if !merge_only && args.survey.library_root.is_none() {
         modelica_dependency_cache::ensure_omc_services_library(root, false)?;
     }
     let test_target = if merge_only {

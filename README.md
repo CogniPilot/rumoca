@@ -95,6 +95,8 @@ Try Rumoca on a problem you know well. If it gives the wrong answer, takes too l
 
 We’re looking for experts in computational fluid dynamics, general relativity, control theory, machine learning, physical AI, and other fields to review the compiler’s numerical methods. A reference solution or benchmark from your field gives us a way to measure whether a change helps.
 
+The [nightly Buildings report](https://cognipilot.github.io/rumoca/library-report/) shows which models compile and simulate in Rumoca and how closely their traces match OpenModelica. You can [run the comparison locally](CONTRIBUTING.md#nightly-library-comparison) for the full library or one example.
+
 The [contributing guidelines](CONTRIBUTING.md) cover setup, verification, and pull requests. The [specification index](spec/README.md) lists the project's design rules. [Report an issue](https://github.com/CogniPilot/rumoca/issues).
 
 ```sh

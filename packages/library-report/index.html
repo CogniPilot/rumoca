@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self' https://raw.githubusercontent.com; base-uri 'none'; form-action 'none'">
+  <title>Buildings • Rumoca library report</title>
+  <link rel="icon" href="rumoca.svg">
+  <link rel="stylesheet" href="report.css">
+  <script src="report.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#models">Skip to model results</a>
+  <header>
+    <nav class="wrap" aria-label="Rumoca">
+      <a class="brand" href="https://cognipilot.github.io/rumoca/"><img src="rumoca.svg" width="32" height="32" alt="">Rumoca</a>
+      <a href="https://cognipilot.github.io/rumoca/user-guide/">User guide</a>
+      <a href="https://github.com/CogniPilot/rumoca/commits/library-reports/">Report history</a>
+      <a href="https://github.com/CogniPilot/rumoca/actions/workflows/nightly.yml">Nightly runs ↗</a>
+    </nav>
+  </header>
+  <main class="wrap">
+    <p class="eyebrow" id="kind">Library comparison</p>
+    <h1 id="title">Buildings</h1>
+    <p id="loading" role="status">Loading model results…</p>
+    <noscript>Enable JavaScript to filter results or read the <a href="https://github.com/CogniPilot/rumoca/blob/library-reports/README.md">Markdown report</a>.</noscript>
+    <section id="report" hidden>
+      <div id="origin"></div>
+      <p id="notice" role="status" hidden></p>
+      <div class="summary">
+        <section class="card">
+          <h2>Coverage on OMC’s successful models</h2>
+          <div id="metrics"></div>
+          <p id="goal"></p>
+        </section>
+        <section class="card">
+          <h2>Most common blockers</h2>
+          <p class="subtle">Select a group to inspect the affected models.</p>
+          <div id="blockers"></div>
+        </section>
+      </div>
+      <details class="method">
+        <summary>How to read the results</summary>
+        <p id="roster"></p>
+        <p>Compilation uses the models the published OpenModelica (OMC) run compiled. Simulation and trace counts use the models it simulated. Every missing job, simulation failure and skipped trace stays in the corresponding denominator. Blockers group models in the simulation set by their first remaining problem.</p>
+        <p id="evidence"></p>
+        <p>A high score requires a strict-high trace comparison under the <a href="https://cognipilot.github.io/rumoca/dev-guide/tooling/msl-quality-gate.html">Rumoca quality criteria</a>. Max L1 is the largest bounded normalized L1 error across compared channels. A model’s details include a command to run it locally.</p>
+        <ul id="issues"></ul>
+      </details>
+      <section id="models" tabindex="-1">
+        <div class="row"><h2>Model results</h2><a id="download" href="results.json">Results JSON ↗</a></div>
+        <div class="filters">
+          <label>Find a model or error
+            <input id="query" type="search" placeholder="e.g. Airflow or EI006" spellcheck="false">
+          </label>
+          <label>Upstream set
+            <select id="scope">
+              <option value="all">All models</option>
+              <option value="compiled">OMC compiled</option>
+              <option value="simulated">OMC simulated</option>
+              <option value="excluded">OMC did not simulate</option>
+            </select>
+          </label>
+          <label>Outcome
+            <select id="outcome">
+              <option value="all">All outcomes</option>
+              <option value="compile">Compilation failures</option>
+              <option value="sim">Simulation failures</option>
+              <option value="reference">Local OMC failures</option>
+              <option value="absent">No comparison</option>
+              <option value="deviation">Deviation</option>
+              <option value="fallback">Fallback</option>
+              <option value="near">Near</option>
+              <option value="high">High</option>
+              <option value="unreported">Missing jobs</option>
+            </select>
+          </label>
+          <label>Compiler message
+            <select id="diagnostic"></select>
+          </label>
+          <button id="clear" type="button">Reset</button>
+        </div>
+        <div class="row" id="pagination">
+          <span id="count" role="status"></span>
+          <button id="prev" type="button" aria-label="Previous page">←</button>
+          <button id="next" type="button" aria-label="Next page">→</button>
+        </div>
+        <div class="scroll" tabindex="0" role="region" aria-label="Model results table">
+          <table>
+            <thead><tr><th>Model</th><th>Compile</th><th>Rumoca</th><th>Local OMC</th><th>Trace band</th><th>Reason</th></tr></thead>
+            <tbody id="rows"></tbody>
+          </table>
+        </div>
+        <p hidden id="empty">No models match these filters.</p>
+      </section>
+    </section>
+    <footer>
+      <a href="https://github.com/CogniPilot/rumoca/blob/main/CONTRIBUTING.md#nightly-library-comparison">Run the comparison locally ↗</a>
+      <a href="https://libraries.openmodelica.org/branches/master/Buildings_latest/Buildings_latest.html">Upstream Buildings results ↗</a>
+    </footer>
+  </main>
+  <script type="application/json" id="snapshot">null</script>
+</body>
+</html>

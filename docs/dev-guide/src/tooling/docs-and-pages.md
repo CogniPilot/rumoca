@@ -2,11 +2,12 @@
 
 ## Site Layout
 
-GitHub Pages serves one artifact assembled by the WASM build job in CI:
+The WASM build job assembles these paths in one GitHub Pages artifact.
 
 ```text
 https://cognipilot.github.io/rumoca/            ← playground (packages/playground)
 https://cognipilot.github.io/rumoca/library/    ← Model Browser (packages/model-browser)
+https://cognipilot.github.io/rumoca/library-report/ ← Buildings parity report
 https://cognipilot.github.io/rumoca/user-guide/ ← mdBook, docs/user-guide
 https://cognipilot.github.io/rumoca/dev-guide/  ← mdBook, docs/dev-guide
 https://cognipilot.github.io/rumoca/pkg/<subdir>/ ← rumoca-bind-wasm package
@@ -17,6 +18,20 @@ The WASM build job stages the Model Browser under `gh-pages/library/` and assemb
 the playground and both books alongside it. Pull requests build the catalog.
 Pushes to `main` publish the complete site. When a release tag is pushed with
 the same commit, the tag run handles deployment. See [the CI workflow](https://github.com/CogniPilot/rumoca/blob/main/.github/workflows/ci.yml).
+
+## Nightly Buildings report
+
+The Pages build copies `packages/library-report` and includes an available
+snapshot of `results.json` from the `library-reports` branch. The dashboard
+checks that branch for the latest nightly data when opened online. It shows
+the bundled snapshot if the request fails, with the date and revision of
+the results on display. Publishing the data branch leaves the guides and
+playground in place.
+
+To check the dashboard locally, run `cargo xtask verify library-survey run`.
+Open `target/library-survey/Buildings_latest/report/index.html` to see the
+results for your checkout. The downloaded `library-report` workflow artifact
+also works offline.
 
 ## Modelica library reference
 

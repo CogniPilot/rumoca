@@ -28,8 +28,7 @@ const SESSION_RECYCLE_MODELS: usize = 25;
 
 /// What every session of a pool is started with.
 pub(super) struct SessionPoolConfig {
-    pub(super) msl_exprs: Vec<String>,
-    pub(super) services_package: PathBuf,
+    pub(super) sources: super::sources::Sources,
     pub(super) work_dir: PathBuf,
     pub(super) omc_threads: usize,
     pub(super) startup_timeout: Duration,
@@ -101,8 +100,7 @@ fn run_worker<J: SessionJob>(
         if session.is_none() {
             match OmcSession::spawn(
                 &config.work_dir,
-                &config.msl_exprs,
-                &config.services_package,
+                &config.sources,
                 config.omc_threads,
                 config.startup_timeout,
                 config.load_timeout,
