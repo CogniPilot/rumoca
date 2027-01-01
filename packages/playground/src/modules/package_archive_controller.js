@@ -669,11 +669,18 @@ export function createPackageArchiveController({
         setTerminalOutput(`Loaded ${fileCount} .mo files from ${fileName}\n\nParsing source roots...`);
         const importStart = performance.now();
         const sourceRootsJson = JSON.stringify(stagedSourceRoots);
-        const resultJson = await sendWorkspaceCommand(
-            'rumoca.workspace.loadSourceRoots',
-            { sourceRoots: sourceRootsJson },
-            300000,
-        );
+        // Loading replaces what the last load brought in, but not libraries put
+        // back from the parse cache after a removal. A replaced library among
+        // them would stay beside its new version, so start empty. Both commands
+        // go out together: a removal clicked now must come after the load.
+        const [, resultJson] = await Promise.all([
+            sendWorkspaceCommand('rumoca.workspace.clearSourceRootCache', {}),
+            sendWorkspaceCommand(
+                'rumoca.workspace.loadSourceRoots',
+                { sourceRoots: sourceRootsJson },
+                300000,
+            ),
+        ]);
         const result = JSON.parse(resultJson);
         const sourceRootImportMs = Math.round(performance.now() - importStart);
         const elapsed = (sourceRootImportMs / 1000).toFixed(1);
@@ -854,8 +861,10 @@ export function createPackageArchiveController({
                 status.textContent = 'Parse error';
                 status.className = 'package-archive-status error';
                 setPackageArchiveProgress(row, 100, 'Parse error', false);
-                setTerminalOutput(`Loaded ${fileCount} files but failed to parse: ${e.message}`);
                 updatePackageArchiveCount();
+                // The compiler was emptied for the load that failed.
+                const failure = `Loaded ${fileCount} files but failed to parse: ${e.message}`;
+                await reloadWorkerSourceRootsFromArchives(() => failure, failure);
             }
         } catch (e) {
             status.textContent = 'Error';

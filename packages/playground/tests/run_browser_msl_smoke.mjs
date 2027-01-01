@@ -6,6 +6,7 @@ import { chromium } from "playwright-core";
 
 import { checkClassNames } from "./class_names_browser.mjs";
 import { checkHtmlCleaner } from "./html_cleaner_browser.mjs";
+import { checkLibrarySwap } from "./library_swap_browser.mjs";
 
 const SIMULATION_SMOKE_MODEL = "BrowserRunSmoke";
 const SIMULATION_SMOKE_SOURCE = `
@@ -54,6 +55,7 @@ async function main() {
   try {
     await checkHtmlCleaner(browser);
     await checkClassNames(browser);
+    await checkLibrarySwap(browser, smokeUrl);
     const page = await browser.newPage();
     page.on("console", (message) => {
       console.error(`[wasm-browser] ${message.type()}: ${message.text()}`);
