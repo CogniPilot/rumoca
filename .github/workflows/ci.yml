@@ -3703,15 +3703,33 @@ jobs:
           find gh-pages -type f
           EOF
 
+      # The pinned release can predate the dashboard. Stage this static
+      # Pages content from the workflow revision in a separate checkout.
+      - name: Check out the Pages dashboard for release recovery
+        if: github.event_name == 'workflow_dispatch' && steps.site.outputs.assemble == 'true'
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ env.CI_WORKFLOW_SHA }}
+          path: .release-workflow
+          sparse-checkout: |
+            packages/library-report
+            assets/brand
+          persist-credentials: false
+
       - name: Stage the Buildings report alongside the guides
         if: steps.site.outputs.assemble == 'true'
         shell: bash
         run: |
           set -euo pipefail
-          node --test packages/library-report/report.test.cjs
+          root=.
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            root=.release-workflow
+            test "$(git -C "$root" rev-parse HEAD)" = "$CI_WORKFLOW_SHA"
+          fi
+          node --test "$root/packages/library-report/report.test.cjs"
           site=gh-pages/library-report
           mkdir -p "$site"
-          cp packages/library-report/{index.html,report.js,report.css} assets/brand/rumoca.svg "$site/"
+          cp "$root"/packages/library-report/{index.html,report.js,report.css} "$root/assets/brand/rumoca.svg" "$site/"
           # Nightly updates data independently. Keep a snapshot in the Pages
           # artifact when one is available at deployment time.
           data="$RUNNER_TEMP/buildings-results.json"
