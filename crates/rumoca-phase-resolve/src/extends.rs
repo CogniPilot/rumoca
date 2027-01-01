@@ -62,32 +62,28 @@ impl Resolver {
             .def_id
             .expect("Class DefId should be set in registration phase");
 
-        // Class-local imports are visible here. Excluding the declaration
-        // itself lets a redeclaration extend the same slot in its base.
-        for extend in &mut class.extends {
-            self.resolve_extends(extend, class_scope, class_def_id, emit_errors);
+        // The parser puts the implicit class-extends base first. It can
+        // only denote the inherited slot. During the fixed point, lexical
+        // lookup could bind it permanently to an unrelated outer declaration
+        // before the enclosing class has published its inherited members.
+        for (i, extend) in class.extends.iter_mut().enumerate() {
+            if extend.base_def_id.is_some() {
+                continue;
+            }
+            if class.is_class_extends && i == 0 {
+                self.resolve_base_by_inheritance(extend, class_def_id, emit_errors);
+            } else {
+                self.resolve_extends(extend, class_scope, class_def_id, emit_errors);
+            }
         }
 
         if class.is_redeclare {
-            let class_name = class.name.text.as_ref();
-            let class_extends_target = class.extends.iter().find_map(|extend| {
-                let extends_same_slot = extend
-                    .base_name
-                    .name
-                    .last()
-                    .is_some_and(|part| part.text.as_ref() == class_name);
-                extends_same_slot.then_some(extend.base_def_id).flatten()
-            });
-            // MLS §5.3.2 / §7.3: a `redeclare` element without an `extends`
-            // clause of its own replaces the same-named element inherited by
-            // the *enclosing* class. That enclosing class is the owner of the
-            // parent scope (SPEC_0002), addressed by its `DefId` (SPEC_0001).
-            let inherited_target = self
+            // The element being replaced is independent of any explicit base
+            // of its replacement, even if the two declarations share a name.
+            class.redeclare_target_def_id = self
                 .enclosing_class_def_id(class_def_id)
-                .and_then(|container| self.lookup_inherited_class_member(container, class_name));
-            class.redeclare_target_def_id = class_extends_target
-                .or(inherited_target)
-                .filter(|target| *target != class_def_id);
+                .and_then(|owner| self.lookup_inherited_class_member(owner, &class.name.text))
+                .filter(|slot| *slot != class_def_id);
         }
     }
 
@@ -103,9 +99,6 @@ impl Resolver {
         current_class_def_id: DefId,
         emit_errors: bool,
     ) {
-        if extend.base_def_id.is_some() {
-            return;
-        }
         let base_name = &extend.base_name;
 
         // Handle qualified names (e.g., "Package.SubPackage.Model")
@@ -157,8 +150,8 @@ impl Resolver {
         self.stats.extends_resolved += 1;
     }
 
-    /// Normal lookup failed: fall back to inherited member lookup for simple
-    /// names, and report the base class as missing when that also fails.
+    /// Resolve the implicit class-extends slot or a simple base name whose
+    /// lexical lookup failed. Diagnose missing slots at the fixed point.
     fn resolve_base_by_inheritance(
         &mut self,
         extend: &mut ast::Extend,

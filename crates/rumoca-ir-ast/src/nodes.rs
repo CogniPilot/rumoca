@@ -519,6 +519,9 @@ pub struct ClassDef {
     pub is_replaceable: bool,
     /// True if declared with element-level `redeclare` prefix.
     pub is_redeclare: bool,
+    /// The declaration uses the class-extends form (MLS §7.3.1). The first
+    /// extends clause refers to the slot replaced in the enclosing class.
+    pub is_class_extends: bool,
     /// Resolved inherited class slot replaced by this declaration (MLS §7.3).
     ///
     /// This is semantic identity, not a same-spelling heuristic. It is
@@ -600,6 +603,7 @@ impl Default for ClassDef {
             is_outer: false,
             is_replaceable: false,
             is_redeclare: false,
+            is_class_extends: false,
             redeclare_target_def_id: None,
             constrainedby: None,
             constraining_modifications: Vec::new(),
