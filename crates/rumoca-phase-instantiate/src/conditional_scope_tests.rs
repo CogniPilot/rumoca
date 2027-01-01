@@ -414,3 +414,92 @@ fn indexed_boolean_fixed_rejects_invalid_indices_even_on_uniform_arrays() {
         ));
     }
 }
+
+/// A modifier written above a component may reference another parameter of
+/// that same occurrence, including a parameter with an outer override.
+#[test]
+fn state_select_reads_the_selected_occurrence_in_a_nested_modifier() {
+    let source = r#"
+    model Properties
+        parameter Boolean preferred = false;
+        Real x[2];
+    end Properties;
+    model Volume
+        parameter Boolean preferred = false;
+        Properties medium(x(each stateSelect=if medium.preferred then
+            StateSelect.prefer else StateSelect.default));
+    end Volume;
+    model Layer
+        Volume volume;
+    end Layer;
+    model Plant
+        Layer first(volume(medium(preferred=true)));
+        Layer second;
+    end Plant;
+    "#;
+    let instance = instantiate(source, "Plant");
+    let select = |prefix: &str| {
+        let selected = instance
+            .components
+            .values()
+            .filter(|c| c.qualified_name.to_flat_string().starts_with(prefix))
+            .map(|c| c.state_select)
+            .collect::<Vec<_>>();
+        assert!(!selected.is_empty(), "{prefix}");
+        selected
+    };
+    assert!(
+        select("first.volume.medium.x")
+            .iter()
+            .all(|s| *s == rumoca_core::StateSelect::Prefer)
+    );
+    assert!(
+        select("second.volume.medium.x")
+            .iter()
+            .all(|s| *s == rumoca_core::StateSelect::Default)
+    );
+}
+
+#[test]
+fn fixed_reads_the_selected_occurrence_at_any_depth() {
+    let source = r#"
+    model Cell
+        parameter Boolean locked = false;
+        Real x(start=1);
+    end Cell;
+    model Group
+        Cell cell;
+    end Group;
+    model Plant
+        Group a(cell(locked=true, x(fixed=a.cell.locked)));
+        Group b(cell(x(fixed=b.cell.locked)));
+        Cell c(locked=true, x(fixed=c.locked));
+    end Plant;
+    "#;
+    let overlay = instantiate(source, "Plant");
+    for (name, value) in [("a.cell.x", true), ("b.cell.x", false), ("c.x", true)] {
+        assert_eq!(fixed_value(&overlay, name), Some(vec![value]), "{name}");
+    }
+}
+
+#[test]
+fn fixed_cannot_borrow_the_local_value_for_an_unbound_sibling() {
+    let source = r#"
+    model Cell
+        parameter Boolean locked;
+        Real x(start=1);
+    end Cell;
+    model Plant
+        Cell peer;
+        Cell cell(locked=true, x(fixed=peer.locked));
+    end Plant;
+    "#;
+    let error = instantiate_result(source, "Plant").unwrap_err();
+    assert!(
+        matches!(
+            *error,
+            crate::InstantiateError::UnsupportedFixedAttribute { .. }
+        ),
+        "{error}"
+    );
+}

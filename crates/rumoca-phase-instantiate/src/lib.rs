@@ -1658,6 +1658,7 @@ fn prepare_component_binding_info(
         mod_env: ctx.mod_env(),
         effective_components,
         resolvers: Resolvers::new(resolve_effective_components_for_eval, &scope_paths)
+            .with_component_owner(scope.owner_class_id.map(ast::BodyId))
             .with_outer_values(scope.outer_values),
     };
     let ComponentAttrsAndBinding {

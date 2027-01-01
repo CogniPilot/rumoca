@@ -3,7 +3,7 @@ use super::*;
 pub(super) fn eval_scoped_string_condition_with_depth(
     condition: &ast::Expression,
     env: ConditionEvalEnv<'_>,
-    scope_prefix: Option<&str>,
+    scope_prefix: Option<&ast::QualifiedName>,
     depth: usize,
 ) -> Option<bool> {
     if depth > MAX_EXPR_EVAL_DEPTH {
@@ -31,7 +31,7 @@ pub(super) fn eval_scoped_string_condition_with_depth(
             eval_scoped_string_condition_with_depth(
                 &resolved_expr,
                 env,
-                next_scope.as_deref(),
+                next_scope.as_ref(),
                 depth + 1,
             )
         })
@@ -97,7 +97,7 @@ pub(super) fn eval_scoped_string_condition_with_depth(
 }
 
 struct ScopedEvalState<'a> {
-    scope_prefix: Option<&'a str>,
+    scope_prefix: Option<&'a ast::QualifiedName>,
     depth: usize,
 }
 
@@ -127,7 +127,7 @@ fn eval_scoped_or(
     lhs: &ast::Expression,
     rhs: &ast::Expression,
     env: ConditionEvalEnv<'_>,
-    scope_prefix: Option<&str>,
+    scope_prefix: Option<&ast::QualifiedName>,
     depth: usize,
 ) -> Option<bool> {
     let recurse = |expr| eval_scoped_string_condition_with_depth(expr, env, scope_prefix, depth);
@@ -145,7 +145,7 @@ fn eval_scoped_and(
     lhs: &ast::Expression,
     rhs: &ast::Expression,
     env: ConditionEvalEnv<'_>,
-    scope_prefix: Option<&str>,
+    scope_prefix: Option<&ast::QualifiedName>,
     depth: usize,
 ) -> Option<bool> {
     let recurse = |expr| eval_scoped_string_condition_with_depth(expr, env, scope_prefix, depth);
@@ -163,7 +163,7 @@ fn eval_scoped_enum_equality(
     lhs: &ast::Expression,
     rhs: &ast::Expression,
     env: ConditionEvalEnv<'_>,
-    scope_prefix: Option<&str>,
+    scope_prefix: Option<&ast::QualifiedName>,
     depth: usize,
 ) -> Option<bool> {
     let lhs_val = enum_value_for_comparison_with_depth(

@@ -79,14 +79,13 @@ pub fn eval_state_select_expr_with_source_scope(
         tree: ctx.tree,
         resolvers: ctx.resolvers,
     };
-    let scope_prefix = source_scope.map(ast::QualifiedName::to_flat_string);
-    eval_state_select_expr_with_depth(expr, env, scope_prefix.as_deref(), 0)
+    eval_state_select_expr_with_depth(expr, env, source_scope, 0)
 }
 
 fn eval_state_select_expr_with_depth(
     expr: &ast::Expression,
     env: ConditionEvalEnv<'_>,
-    scope_prefix: Option<&str>,
+    scope_prefix: Option<&ast::QualifiedName>,
     depth: usize,
 ) -> Option<rumoca_core::StateSelect> {
     if depth > super::MAX_EXPR_EVAL_DEPTH {
@@ -106,7 +105,7 @@ fn eval_state_select_expr_with_depth(
                 env.resolvers,
                 scope_prefix,
             )?;
-            eval_state_select_expr_with_depth(&resolved_expr, env, next_scope.as_deref(), depth + 1)
+            eval_state_select_expr_with_depth(&resolved_expr, env, next_scope.as_ref(), depth + 1)
         }
         ast::Expression::Parenthesized { inner, .. } => {
             eval_state_select_expr_with_depth(inner, env, scope_prefix, depth + 1)
@@ -131,7 +130,7 @@ fn eval_if_state_select(
     branches: &[(ast::Expression, ast::Expression)],
     else_branch: &ast::Expression,
     env: ConditionEvalEnv<'_>,
-    scope_prefix: Option<&str>,
+    scope_prefix: Option<&ast::QualifiedName>,
     depth: usize,
 ) -> Option<rumoca_core::StateSelect> {
     for (cond, branch_expr) in branches {
