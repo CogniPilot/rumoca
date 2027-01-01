@@ -1038,3 +1038,33 @@ fn a_parsed_batch_shares_the_definition_its_caller_keeps() {
         .expect("the session holds the parsed document");
     assert!(std::ptr::eq(held, &*kept));
 }
+
+#[test]
+fn two_sessions_share_the_definition_of_one_parsed_document() {
+    let document = ParsedSourceDocument::parse("Kept.mo", "model Kept\n  Real x;\nend Kept;\n")
+        .expect("the model parses");
+    let kept = document.shared_definition();
+
+    let mut from_document = Session::default();
+    from_document.replace_in_memory_source_set(
+        "library",
+        SourceRootKind::DurableExternal,
+        vec![document],
+        None,
+    );
+    let mut from_definition = Session::default();
+    from_definition.replace_parsed_source_set(
+        "library",
+        SourceRootKind::DurableExternal,
+        vec![("Kept.mo".to_string(), std::sync::Arc::clone(&kept))],
+        None,
+    );
+
+    for session in [&from_document, &from_definition] {
+        let held = session
+            .get_document("Kept.mo")
+            .and_then(Document::parsed)
+            .expect("the session holds the parsed document");
+        assert!(std::ptr::eq(held, &*kept));
+    }
+}

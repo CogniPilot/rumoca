@@ -605,7 +605,8 @@ impl Session {
         }
 
         for stale_root_key in stale_root_keys {
-            let _ = self.replace_parsed_source_set(&stale_root_key, kind, Vec::new(), exclude_uri);
+            let _ =
+                self.replace_in_memory_source_set(&stale_root_key, kind, Vec::new(), exclude_uri);
         }
 
         inserted_count
