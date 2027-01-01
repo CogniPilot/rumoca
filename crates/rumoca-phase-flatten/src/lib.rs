@@ -557,9 +557,7 @@ fn flatten_ref_with_connector_quantity_policy_and_warnings(
         .collect();
     ctx.seed_declared_types(tree, &class_index);
     ctx.seed_record_constructor_inputs(&class_index);
-    ctx.seed_component_member_scopes(overlay);
-    ctx.component_type_alias_packages =
-        pipeline::component_type_alias_packages(overlay, tree, &class_index, &ctx)?;
+    ctx.seed_component_member_scopes(overlay, &class_index)?;
     let mut flat = flat::Model::new();
     flat.predefined_string_declaration = ctx.predefined_string_declaration;
     flat.predefined_terminate_declaration = ctx.predefined_intrinsics.termination();

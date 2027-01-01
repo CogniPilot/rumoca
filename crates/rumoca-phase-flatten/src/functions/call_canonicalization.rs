@@ -13,6 +13,16 @@ pub(crate) fn canonicalize_collected_function_calls(
     flat: &mut flat::Model,
     class_index: &ast::ClassDefIndex<'_>,
 ) -> Result<(), FlattenError> {
+    canonicalize_calls(flat, class_index, std::iter::empty())
+}
+
+/// Calls in a package binding and calls in the model must refer to the
+/// same collected instances before package specialization (MLS §7.3).
+pub(super) fn canonicalize_calls<'a>(
+    flat: &mut flat::Model,
+    class_index: &ast::ClassDefIndex<'_>,
+    bindings: impl Iterator<Item = &'a mut rumoca_core::Expression>,
+) -> Result<(), FlattenError> {
     let canonical_functions = collect_canonical_functions(flat)?;
     if canonical_functions.is_empty() {
         return Ok(());
@@ -31,24 +41,24 @@ pub(crate) fn canonicalize_collected_function_calls(
         error: None,
     };
 
+    for binding in bindings {
+        *binding = rewriter.rewrite_expression(binding);
+    }
     for entry in flat.call_results.iter_mut() {
         entry.call = rewriter.rewrite_expression(&entry.call);
     }
     for var in flat.variables.values_mut() {
-        if let Some(binding) = &mut var.binding {
-            *binding = rewriter.rewrite_expression(binding);
-        }
-        if let Some(start) = &mut var.start {
-            *start = rewriter.rewrite_expression(start);
-        }
-        if let Some(min) = &mut var.min {
-            *min = rewriter.rewrite_expression(min);
-        }
-        if let Some(max) = &mut var.max {
-            *max = rewriter.rewrite_expression(max);
-        }
-        if let Some(nominal) = &mut var.nominal {
-            *nominal = rewriter.rewrite_expression(nominal);
+        for expr in [
+            &mut var.binding,
+            &mut var.start,
+            &mut var.min,
+            &mut var.max,
+            &mut var.nominal,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            *expr = rewriter.rewrite_expression(expr);
         }
     }
     for eq in flat
@@ -811,20 +821,23 @@ fn resolved_function_reference(
 /// callee `package` itself declares, or that `package` does not expose as a
 /// function, keeps its identity.
 pub(crate) fn expose_inherited_function_calls(
-    expr: &mut rumoca_core::Expression,
+    expr: &rumoca_core::Expression,
     tree: &ast::ClassTree,
     class_index: &ast::ClassDefIndex<'_>,
     package: (&str, rumoca_core::DefId),
-) {
-    *expr = InheritedFunctionCallExposer {
+) -> Option<rumoca_core::Expression> {
+    let mut exposer = InheritedFunctionCallExposer {
         tree,
         class_index,
         package,
-    }
-    .rewrite_expression(expr);
+        changed: false,
+    };
+    let exposed = exposer.rewrite_expression(expr);
+    exposer.changed.then_some(exposed)
 }
 
 struct InheritedFunctionCallExposer<'a> {
+    changed: bool,
     tree: &'a ast::ClassTree,
     class_index: &'a ast::ClassDefIndex<'a>,
     package: (&'a str, rumoca_core::DefId),
@@ -880,8 +893,10 @@ impl ExpressionRewriter for InheritedFunctionCallExposer<'_> {
         else {
             return self.walk_expression(expr);
         };
+        let exposed = self.exposed_reference(name);
+        self.changed |= exposed.is_some();
         rumoca_core::Expression::FunctionCall {
-            name: self.exposed_reference(name).unwrap_or_else(|| name.clone()),
+            name: exposed.unwrap_or_else(|| name.clone()),
             args: self.rewrite_expressions(args),
             is_constructor: false,
             span: *span,

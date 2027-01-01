@@ -1,7 +1,6 @@
 use crate::path_utils;
-use rumoca_core::{DefId, TypeId};
-use rumoca_ir_ast as ast;
-use rustc_hash::FxHashSet;
+use rumoca_core::{ComponentPath, DefId, TypeId};
+use rumoca_ir_ast::{self as ast, instance::TypePackageOrigin};
 
 use super::inheritance;
 use super::type_overrides::resolve_redeclare_value_def_id;
@@ -15,6 +14,64 @@ pub(super) struct TypeInfo<'a> {
     pub(super) class_def: Option<&'a ast::ClassDef>,
     pub(super) is_primitive: bool,
     pub(super) is_discrete: bool,
+}
+
+fn lexical_root(
+    tree: &ast::ClassTree,
+    declared_in: DefId,
+    first: &str,
+) -> Option<(DefId, Option<DefId>)> {
+    let scope = tree.get_class_by_def_id(declared_in)?.scope_id?;
+    let name = ComponentPath::from_parts([first]);
+    let (root, owner) = tree
+        .scope_tree
+        .lookup_with_member_scope(scope, &name, None)?;
+    Some((
+        root,
+        owner.and_then(|id| tree.scope_to_class.get(&id).copied()),
+    ))
+}
+
+/// Only a lexical member can capture its enclosing occurrence. An import
+/// or an absolute name can point at the same declaration independently.
+pub(super) fn package_member_owner(
+    tree: &ast::ClassTree,
+    declared_in: DefId,
+    reference: &ast::ComponentReference,
+) -> Option<DefId> {
+    if reference.local {
+        return None;
+    }
+    let head = reference.parts.first()?;
+    lexical_root(tree, declared_in, &head.ident.text)?.1
+}
+
+/// Retain the lexical source of an effective component type before the
+/// structured name is discarded (MLS §5.3, §7.3). The same declaration can
+/// later be instantiated through several different package slots.
+pub(super) fn type_package_origin(
+    tree: &ast::ClassTree,
+    component: &ast::Component,
+    declared_in: Option<DefId>,
+) -> Option<TypePackageOrigin> {
+    let (head, rest) = component.type_name.name.split_first()?;
+    let lookup = declared_in.and_then(|id| lexical_root(tree, id, &head.text));
+    let member_of = lookup.and_then(|(_, owner)| owner);
+    let Some((_, members)) = rest.split_last() else {
+        return member_of.map(TypePackageOrigin::Member);
+    };
+    // Resolve can omit the package for a relative path to a type the
+    // package declares itself. Only the first segment is a lexical lookup.
+    let package = component.type_package_def_id.or_else(|| {
+        let mut owner = lookup?.0;
+        for member in members {
+            let scope = tree.get_class_by_def_id(owner)?.scope_id?;
+            let name = ComponentPath::from_parts([member.text.as_ref()]);
+            owner = tree.scope_tree.lookup_member(scope, &name)?;
+        }
+        Some(owner)
+    })?;
+    Some(TypePackageOrigin::Qualified { package, member_of })
 }
 
 /// Map a builtin primitive name to its TypeId in the class tree.
@@ -98,68 +155,11 @@ pub(super) fn find_member_type_in_class<'a>(
     class: &'a ast::ClassDef,
     member_name: &str,
 ) -> Option<&'a ast::ClassDef> {
-    // MLS §7.3: extends-modification redeclarations override inherited
-    // replaceable declarations in this class context.
-    if let Some(redeclared) = find_extends_redeclared_member_type(tree, class, member_name) {
-        return Some(redeclared);
-    }
-
-    // Then check direct nested classes.
-    if let Some(member) = class.classes.get(member_name) {
-        return Some(member);
-    }
-
-    // Follow extends chain to find the member in base classes.
-    // Also follow ALL extends (not just single), since packages can have
-    // multiple inheritance-like extends clauses.
-    const MAX_DEPTH: usize = 15;
-    let mut visited = FxHashSet::default();
-    let mut to_visit: Vec<Option<&ast::ClassDef>> = class
-        .extends
-        .iter()
-        .map(|ext| {
-            let base_name = ext.base_name.to_string();
-            ext.base_def_id
-                .and_then(|def_id| tree.get_class_by_def_id(def_id))
-                .or_else(|| find_class_in_tree(tree, &base_name))
-        })
-        .collect();
-
-    for _ in 0..MAX_DEPTH {
-        if to_visit.is_empty() {
-            break;
-        }
-        let mut next_visit = Vec::new();
-        for current in to_visit.drain(..) {
-            let Some(bc) = current else { continue };
-            // Resolved declaration identity is the only admissible cycle key.
-            // Unresolved fixtures remain eligible for traversal rather than being
-            // merged by their display spelling.
-            if let Some(def_id) = bc.def_id
-                && !visited.insert(def_id)
-            {
-                continue;
-            }
-
-            if let Some(member) = find_extends_redeclared_member_type(tree, bc, member_name) {
-                return Some(member);
-            }
-            if let Some(member) = bc.classes.get(member_name) {
-                return Some(member);
-            }
-            for ext in &bc.extends {
-                let next_name = ext.base_name.to_string();
-                next_visit.push(
-                    ext.base_def_id
-                        .and_then(|def_id| tree.get_class_by_def_id(def_id))
-                        .or_else(|| find_class_in_tree(tree, &next_name)),
-                );
-            }
-        }
-        to_visit = next_visit;
-    }
-
-    None
+    // An extends-redeclaration takes precedence over the original member.
+    super::type_overrides::class_hierarchy(tree, class).find_map(|owner| {
+        find_extends_redeclared_member_type(tree, owner, member_name)
+            .or_else(|| owner.classes.get(member_name))
+    })
 }
 
 /// Check if inner and outer types are compatible using resolved identity.

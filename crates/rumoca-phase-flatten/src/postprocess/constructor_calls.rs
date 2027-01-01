@@ -14,6 +14,16 @@ pub(crate) fn mark_record_constructor_calls(
     flat: &mut flat::Model,
     tree: &ast::ClassTree,
 ) -> Result<(), FlattenError> {
+    mark_record_constructors_with_bindings(flat, tree, std::iter::empty())
+}
+
+/// A package binding can bring its own calls and additional function bodies
+/// into the model. Certify both before assigning collected call identities.
+pub(crate) fn mark_record_constructors_with_bindings<'a>(
+    flat: &mut flat::Model,
+    tree: &ast::ClassTree,
+    bindings: impl Iterator<Item = &'a mut rumoca_core::Expression>,
+) -> Result<(), FlattenError> {
     let constructor_def_ids = tree
         .def_map
         .keys()
@@ -39,6 +49,9 @@ pub(crate) fn mark_record_constructor_calls(
         declared_constructor_records: &declared_constructor_records,
         refusal: &refusal,
     };
+    for binding in bindings {
+        marker.mark_expr(binding);
+    }
     for entry in flat.call_results.iter_mut() {
         marker.mark_expr(&mut entry.call);
     }

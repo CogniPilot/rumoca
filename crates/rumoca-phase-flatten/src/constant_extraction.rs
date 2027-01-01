@@ -1149,12 +1149,13 @@ pub(super) fn canonicalize_constant_function_calls(
     if let Some(scope) = function_scope
         && let Some(package) = scope.exposing_package
     {
-        functions::expose_inherited_function_calls(
-            &mut expr,
+        return functions::expose_inherited_function_calls(
+            &expr,
             scope.tree,
             scope.class_index,
             package,
-        );
+        )
+        .unwrap_or(expr);
     } else if let Some(scope) = function_scope {
         functions::canonicalize_function_calls_in_expression_with_scope(
             &mut expr,

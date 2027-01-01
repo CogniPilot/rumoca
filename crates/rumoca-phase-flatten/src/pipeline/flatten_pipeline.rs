@@ -1045,11 +1045,8 @@ pub(crate) fn finalize_flat_model(
     finalize_flat_connections(flat, overlay, options, connector_quantity, flatten_graph)?;
 
     collect_flat_functions(ctx, flat, overlay, tree, class_index, model_name)?;
-    mark_record_constructor_calls(flat, tree)?;
-    // Attach callable identity before the rewrite fixed point so rewritten
-    // calls retain the exact collected target.
-    functions::canonicalize_collected_function_calls(flat, class_index)?;
-    functions::specialize_package_constants(flat, ctx, class_index)?;
+    index_modified_constants(ctx);
+    functions::specialize_package_constants(flat, ctx, overlay, tree, class_index)?;
     // Function-call equations now carry their function's identity; give each
     // its generated evaluating function before any later pass reads them.
     functions::lower_evaluated_calls(flat)?;

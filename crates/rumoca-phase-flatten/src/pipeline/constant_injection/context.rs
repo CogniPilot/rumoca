@@ -16,13 +16,6 @@ impl ConstantOccurrenceId {
     }
 }
 
-/// An inline modifier is written in the enclosing scope and bound in
-/// the receiving package. The declaration set tracks which reads it changes.
-pub(crate) struct ModifiedPackage {
-    pub(crate) scope: String,
-    pub(crate) declarations: rustc_hash::FxHashSet<rumoca_core::DefId>,
-}
-
 /// Context for flattening.
 pub(crate) struct Context {
     /// The flat model's shared calls as of the last evaluation round, so a
@@ -70,36 +63,20 @@ pub(crate) struct Context {
     /// exact Resolve declaration identity.
     pub(crate) constant_values_by_occurrence:
         rustc_hash::FxHashMap<ConstantOccurrenceId, rumoca_core::Expression>,
-    /// A component can redeclare two slots to the same package with different
-    /// arguments. Each such slot exposes its own scope (MLS §7.2–7.3).
-    pub(crate) modified_package_scopes:
-        rustc_hash::FxHashMap<(rumoca_core::InstanceId, rumoca_core::DefId), ModifiedPackage>,
+    /// Named packages and individual redeclared slots each expose a distinct
+    /// set of effective constant bindings (MLS §7.2–7.3).
+    pub(crate) package_modifiers:
+        rustc_hash::FxHashMap<crate::pipeline::PackageBinding, crate::pipeline::ModifiedPackage>,
+    /// The package explicitly supplying a directly imported constant. An
+    /// unqualified source occurrence can otherwise look like a lexical read.
+    pub(crate) imported_constants:
+        rustc_hash::FxHashMap<(rumoca_core::DefId, rumoca_core::Span), rumoca_core::DefId>,
     /// The occurrence scope of a function specialized through a modified slot.
     pub(crate) function_package_scopes:
         rustc_hash::FxHashMap<rumoca_core::FunctionInstanceId, String>,
-    /// Owning component occurrence for each instantiated class occurrence.
-    pub(crate) class_owner_components:
-        rustc_hash::FxHashMap<rumoca_core::InstanceId, rumoca_core::InstanceId>,
     /// Package redeclarations each class occurrence applies: slot to selected
     /// package (MLS §7.3).
-    pub(crate) class_package_selections: rustc_hash::FxHashMap<
-        rumoca_core::InstanceId,
-        rustc_hash::FxHashMap<rumoca_core::DefId, rumoca_core::DefId>,
-    >,
-    /// The class slot each component occurrence's type is spelled through
-    /// (`Medium` in `Medium.BaseProperties medium`) and its owning class
-    /// occurrence.
-    pub(crate) component_type_slots: rustc_hash::FxHashMap<
-        rumoca_core::InstanceId,
-        (rumoca_core::DefId, Option<rumoca_core::InstanceId>),
-    >,
-    /// The package each component occurrence's type is spelled through when
-    /// Resolve resolved the type outright and no slot is recorded
-    /// (`package Medium = Moist` with `Medium.BaseProperties medium` gives
-    /// `Moist`): the package whose constants the component's class reads
-    /// (MLS §5.3, §7.3). See `pipeline::component_type_alias_packages`.
-    pub(crate) component_type_alias_packages:
-        rustc_hash::FxHashMap<rumoca_core::InstanceId, rumoca_core::DefId>,
+    pub(crate) class_package_selections: crate::pipeline::PackageSelections,
     /// Instance path of each instantiated component occurrence, as the exact
     /// reference Instantiate proved for it (one part per enclosing component,
     /// each carrying its Resolve declaration identity).

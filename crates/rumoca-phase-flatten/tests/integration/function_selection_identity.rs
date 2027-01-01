@@ -78,13 +78,22 @@ struct Fixture {
 
 impl Fixture {
     fn prepare(source: &str, file_name: &str, model_name: &str) -> Self {
+        Self::prepare_with_options(source, file_name, model_name, Default::default())
+    }
+
+    fn prepare_with_options(
+        source: &str,
+        file_name: &str,
+        model_name: &str,
+        options: rumoca_phase_instantiate::InstantiateOptions,
+    ) -> Self {
         let stored = rumoca_phase_parse::parse_to_ast(source, file_name).expect("source parses");
         let mut tree = ast::ClassTree::from_parsed(stored);
         tree.source_map.add(file_name, source);
         let resolved =
             rumoca_phase_resolve::resolve(ast::ParsedTree::new(tree)).expect("source resolves");
         let ast::InstancedTree { tree, mut overlay } =
-            rumoca_phase_instantiate::instantiate(resolved, model_name)
+            rumoca_phase_instantiate::instantiate_with_options(resolved, model_name, options)
                 .expect("model instantiates");
         rumoca_phase_typecheck::typecheck_instanced(&tree, &mut overlay, model_name)
             .expect("model typechecks");
@@ -321,6 +330,11 @@ package F
   package A
     constant Real c=10;
     function f input Real x; output Real y; algorithm y:=c*x; end f;
+    model P
+      Real y = c*time;
+      Real z = f(time);
+      Real base = F.A.f(time);
+    end P;
   end A;
   package B=A(c=30);
   model Parent
@@ -329,6 +343,8 @@ package F
   end Parent;
   model Inner
     extends Parent;
+    L.P left;
+    R.P right;
     Real x, y, z;
   equation
     x=L.f(time);
@@ -354,6 +370,128 @@ end F;
         .map(|call| selected_count(&model, call))
         .collect();
     assert_eq!(values, [1000, 4197, 10, 30, 10, 10]);
+
+    // MLS §5.3, §7.3: the model belongs to the selected package. A call
+    // explicitly through F.A still sees the original declaration.
+    for (prefix, expected) in [
+        ("both.left", 1000),
+        ("both.right", 4197),
+        ("named.left", 30),
+        ("named.right", 10),
+    ] {
+        check_package_bindings(&model, prefix, expected);
+        let base = &model.variables[&rumoca_core::VarName::new(format!("{prefix}.base"))].binding;
+        let Some(rumoca_core::Expression::FunctionCall { name, .. }) = base else {
+            panic!("expected an explicit call in {prefix}.base")
+        };
+        assert_eq!(selected_count(&model, name), 10, "{prefix}.base");
+    }
+}
+
+fn check_package_bindings(model: &flat::Model, prefix: &str, expected: i64) {
+    let binding = |field| {
+        model.variables[&rumoca_core::VarName::new(format!("{prefix}.{field}"))]
+            .binding
+            .as_ref()
+            .expect("nested model binding")
+    };
+    let rumoca_core::Expression::FunctionCall { name, .. } = binding("z") else {
+        panic!("expected a call in {prefix}.z")
+    };
+    assert_eq!(selected_count(model, name), expected, "{prefix}.z");
+    let rumoca_core::Expression::Binary { lhs, .. } = binding("y") else {
+        panic!("expected a product in {prefix}.y")
+    };
+    assert!(
+        matches!(
+            lhs.as_ref(),
+            rumoca_core::Expression::Literal { value: rumoca_core::Literal::Integer(v), .. }
+                if *v == expected
+        ),
+        "{prefix}.y: {lhs:?}"
+    );
+}
+
+/// Same declaration under two distinct selections, past the default depth
+/// limit. Reverse the component order too, so a child can precede its parent.
+#[test]
+fn deeply_nested_members_retain_the_selecting_package_slot() {
+    std::thread::Builder::new()
+        .stack_size(32 * 1024 * 1024)
+        .spawn(check_deep_package_selections)
+        .expect("start deep instantiation")
+        .join()
+        .expect("deep package selections");
+}
+
+fn check_deep_package_selections() {
+    use std::fmt::Write;
+    const DEPTH: usize = 48;
+    let mut source = String::from(
+        r#"
+package F
+  package A
+    constant Real c=10;
+    function f input Real x; output Real y; algorithm y:=c*x; end f;
+    model C0
+      package Original0=F.A;
+      Real y=c*time;
+      Real z=f(time);
+"#,
+    );
+    for level in 1..=DEPTH {
+        let previous = level - 1;
+        writeln!(source, "      package Original{level}=Original{previous};").unwrap();
+    }
+    writeln!(source, "      Real base=Original{DEPTH}.f(time); end C0;").unwrap();
+    for level in 1..=DEPTH {
+        let previous = level - 1;
+        writeln!(
+            source,
+            "    model C{level} C{previous} child; end C{level};"
+        )
+        .unwrap();
+    }
+    writeln!(
+        source,
+        r#"
+  end A;
+  model Inner
+    replaceable package M=A;
+    M.C{DEPTH} root;
+  end Inner;
+  model Pair
+    Inner a(redeclare package M=A(c=30));
+    Inner b(redeclare package M=A(c=75));
+  end Pair;
+end F;
+"#
+    )
+    .unwrap();
+    let mut fixture = Fixture::prepare_with_options(
+        &source,
+        "<deep-package>",
+        "F.Pair",
+        rumoca_phase_instantiate::InstantiateOptions {
+            depth_limit: DEPTH + 4,
+            ..Default::default()
+        },
+    );
+    let flat = fixture.flatten().expect("flatten deep selections");
+    fixture.overlay.components.reverse();
+    let reversed = fixture.flatten().expect("flatten reversed components");
+    for (owner, expected) in [("a", 30), ("b", 75)] {
+        let prefix = format!("{owner}.root{}", ".child".repeat(DEPTH));
+        for model in [&flat, &reversed] {
+            check_package_bindings(model, &prefix, expected);
+            let base =
+                &model.variables[&rumoca_core::VarName::new(format!("{prefix}.base"))].binding;
+            let Some(rumoca_core::Expression::FunctionCall { name, .. }) = base else {
+                panic!("expected an explicit call through the alias chain")
+            };
+            assert_eq!(selected_count(model, name), 10, "{prefix}.base");
+        }
+    }
 }
 
 #[test]
@@ -482,4 +620,62 @@ fn clocked_function_reads_the_redeclared_package_constants() {
     calls.visit_expression(value);
     assert_eq!(calls.references.len(), 1);
     assert_eq!(selected_count(&model, &calls.references[0]), 5);
+}
+
+#[test]
+fn a_captured_constant_collects_and_certifies_its_functions_record_constructor() {
+    let source = r#"
+partial package Base
+    constant Real gain=1;
+    constant Real defaultValue=value(gain);
+    replaceable partial function value
+        input Real p;
+        output Real h;
+    end value;
+end Base;
+package Concrete
+    extends Base;
+    record State
+        Real x;
+    end State;
+    redeclare function extends value
+    protected
+        State state;
+    algorithm
+        state := State(x=p);
+        h := state.x;
+    end value;
+end Concrete;
+model Plant
+    package Medium = Concrete(gain=2);
+    Real y = Medium.defaultValue;
+end Plant;
+"#;
+    let model = Fixture::prepare(source, "captured_constructor.mo", "Plant")
+        .flatten()
+        .expect("record calls in a captured function must have constructor identity");
+    let function = model
+        .functions
+        .values()
+        .find(|f| f.name.as_str() == "Plant.Medium.value")
+        .expect("inherited binding calls the selected implementation");
+    let rumoca_core::Statement::Assignment {
+        value:
+            rumoca_core::Expression::FunctionCall {
+                name,
+                is_constructor: true,
+                ..
+            },
+        ..
+    } = &function.body[0]
+    else {
+        panic!("expected a record constructor, got {:?}", function.body);
+    };
+    let constructor = &model.functions[name.var_name()];
+    assert!(constructor.is_constructor);
+    let target = name
+        .resolved_function()
+        .expect("exact constructor instance");
+    assert_eq!(Some(target.instance_id), constructor.instance_id);
+    assert_eq!(name.target_def_id(), constructor.def_id);
 }

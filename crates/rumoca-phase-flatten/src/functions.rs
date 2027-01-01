@@ -149,8 +149,19 @@ pub(crate) fn collect_functions(
     class_index: &ast::ClassDefIndex<'_>,
     caller_scope: Option<&str>,
 ) -> Result<(), FlattenError> {
+    let requests = collect_function_call_requests(flat);
+    collect_requested_functions(flat, overlay, tree, class_index, caller_scope, requests)
+}
+
+fn collect_requested_functions(
+    flat: &mut flat::Model,
+    overlay: &ast::InstanceOverlay,
+    tree: &ast::ClassTree,
+    class_index: &ast::ClassDefIndex<'_>,
+    caller_scope: Option<&str>,
+    initial_calls: Vec<FunctionRequest>,
+) -> Result<(), FlattenError> {
     let type_catalog = FunctionTypeCatalog::new(overlay);
-    let initial_calls = collect_function_call_requests(flat);
     let mut pending: Vec<(FunctionRequest, Option<String>)> = initial_calls
         .iter()
         .cloned()

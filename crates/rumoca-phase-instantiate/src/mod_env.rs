@@ -261,12 +261,19 @@ fn attach_extends_redeclare_class_modifiers(
             )?;
             written.extends_arguments = Some((scope, args));
         }
+        let origin = match (scope, redeclaration.member_of) {
+            (ast::SourceScope::Occurrence(body), Some(member_of)) => {
+                Some(ast::instance::PackageOrigin { body, member_of })
+            }
+            _ => None,
+        };
         let written = Arc::new(written);
         for alias_def_id in redeclaration.alias_def_ids {
             overrides.attach_class_modifier_values(
                 alias_def_id,
                 redeclaration.target_def_id,
                 &written,
+                origin,
             );
         }
     }

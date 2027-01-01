@@ -1,256 +1,358 @@
-//! The package a component's type is spelled through, when Resolve resolved
-//! the type outright (MLS §5.3, §7.3).
+//! One package exposure per component occurrence (MLS §5.3, §7.3).
 //!
-//! `package Medium = Modelica.Media.Air.MoistAir` is not replaceable, so
-//! `Medium.BaseProperties medium` resolves straight to the type class and
-//! Instantiate records no type root: nothing says which package the
-//! component's class reads its package constants from. That package is the
-//! one the first segment of the type name denotes, through any short class
-//! definitions (`package Medium = MoistAir` extends `MoistAir` and adds
-//! nothing). It is accepted only when the component's type class is declared
-//! in it or in a package it extends; otherwise there is no answer, and the
-//! constant lookup falls back to what the declaration alone determines.
+//! A package declaration alone cannot distinguish two slots with different
+//! arguments. Follow lexical member types through the owning class bodies,
+//! retaining the body and slot of the original selection. The overlay already
+//! distinguishes explicit paths, imports and lexical members.
 
-use rumoca_core::{DefId, InstanceId};
-use rumoca_ir_ast as ast;
+use rumoca_core::{ClassType, DefId, InstanceId};
+use rumoca_ir_ast::{self as ast, BodyId, instance::TypePackageOrigin};
 use rustc_hash::{FxHashMap, FxHashSet};
 
-/// Short class definitions followed before giving up (a cycle or a chain this
-/// long is not an alias the lookup relies on).
-const MAX_ALIAS_DEPTH: usize = 16;
-
-#[derive(Clone, Copy)]
-struct LexicalPackage {
-    id: DefId,
-    unqualified_member: bool,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct PackageSlot {
+    pub(super) body: BodyId,
+    pub(super) declaration: DefId,
 }
 
-/// For each component whose qualified type has no recorded root, the package
-/// its type name is spelled through.
-pub(crate) fn component_type_alias_packages(
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct TypePackage {
+    pub(super) package: DefId,
+    pub(super) slot: Option<PackageSlot>,
+    pub(super) enclosing: Option<InstanceId>,
+}
+
+pub(crate) type PackageSelections = FxHashMap<InstanceId, FxHashMap<DefId, TypePackage>>;
+
+impl TypePackage {
+    fn named(package: DefId) -> Self {
+        Self {
+            package,
+            slot: None,
+            enclosing: None,
+        }
+    }
+}
+
+/// An unresolved lexical edge. A sibling inherits an existing selection.
+/// A nested package adds its own frame, retaining access to outer constants.
+struct Member {
+    parent: InstanceId,
+    package: DefId,
+    nested: Option<TypePackage>,
+    ty: Option<DefId>,
+}
+
+impl Member {
+    fn selection(
+        self,
+        index: &ast::ClassDefIndex<'_>,
+        packages: &FxHashMap<InstanceId, TypePackage>,
+    ) -> Option<TypePackage> {
+        let parent = package_chain(packages, self.parent)
+            .find(|(_, frame)| exposes_package(index, frame.package, self.package));
+        let selection = if let Some(mut nested) = self.nested {
+            nested.enclosing = parent.map(|(id, _)| id);
+            nested
+        } else if let Some((id, frame)) = parent {
+            if inherits_package(index, frame.package, self.package) {
+                frame
+            } else {
+                TypePackage {
+                    enclosing: Some(id),
+                    ..TypePackage::named(self.package)
+                }
+            }
+        } else {
+            TypePackage::named(self.package)
+        };
+        self.ty
+            .is_none_or(|ty| exposes(index, selection.package, ty))
+            .then_some(selection)
+    }
+}
+
+/// Only nested package selections add links. Walking a chain of sibling
+/// component types reuses the same frame and costs no additional lookup.
+pub(super) fn package_chain(
+    packages: &FxHashMap<InstanceId, TypePackage>,
+    component: InstanceId,
+) -> impl Iterator<Item = (InstanceId, TypePackage)> + '_ {
+    let mut current = Some(component);
+    std::iter::from_fn(move || {
+        let id = current?;
+        let frame = *packages.get(&id)?;
+        current = frame.enclosing;
+        Some((id, frame))
+    })
+}
+
+/// Resolve a package relative to the body that wrote the selection. A
+/// forwarding class can be outside the package containing the original call.
+fn slot_package(
+    slot: PackageSlot,
     overlay: &ast::InstanceOverlay,
-    tree: &ast::ClassTree,
-    class_index: &ast::ClassDefIndex<'_>,
-    ctx: &super::Context,
-) -> Result<FxHashMap<InstanceId, DefId>, crate::FlattenError> {
-    let package_def_ids = &ctx.package_def_ids;
-    // A class instance no component owns (the model being flattened, and any
-    // other such instance in the overlay) reads its constants through the
-    // package that declares its class (`TwoPhaseWater.ExtendedProperties`
-    // simulated on its own reads TwoPhaseWater's `nS`), when that package
-    // declares or inherits the class.
-    let root = overlay
+    index: &ast::ClassDefIndex<'_>,
+) -> Option<(TypePackage, Option<Member>)> {
+    let body = overlay.classes.get(&slot.body.0)?;
+    let selection = body.class_overrides.get(&slot.declaration);
+    let package = selection.map_or(slot.declaration, |s| s.target_def_id);
+    if index.get(package)?.class_type != ClassType::Package {
+        return None;
+    }
+    let selected = TypePackage {
+        package,
+        slot: Some(slot),
+        enclosing: None,
+    };
+    let origin = match selection {
+        Some(selected) => selected.package_origin,
+        None => index
+            .parent_def_id(package)
+            .map(|member_of| ast::instance::PackageOrigin {
+                body: slot.body,
+                member_of,
+            }),
+    };
+    let member = origin.and_then(|origin| {
+        let writer = overlay.classes.get(&origin.body.0)?;
+        let (_, enclosing) = relative_package(index, package, Some(origin.member_of))?;
+        Some(Member {
+            parent: writer.owner_component_id.unwrap_or(writer.instance_id),
+            package: enclosing?,
+            nested: Some(selected),
+            ty: None,
+        })
+    });
+    Some((selected, member))
+}
+
+/// Capture package slots used by expressions as well as those used by types.
+pub(super) fn package_selections(
+    overlay: &ast::InstanceOverlay,
+    index: &ast::ClassDefIndex<'_>,
+    packages: &FxHashMap<InstanceId, TypePackage>,
+) -> PackageSelections {
+    let mut selections = PackageSelections::default();
+    for body in overlay.classes.values() {
+        for &declaration in body.class_overrides.keys() {
+            let slot = PackageSlot {
+                body: BodyId(body.instance_id),
+                declaration,
+            };
+            if let Some((selected, member)) = slot_package(slot, overlay, index) {
+                let resolved = member
+                    .and_then(|member| member.selection(index, packages))
+                    .unwrap_or(selected);
+                selections
+                    .entry(body.instance_id)
+                    .or_default()
+                    .insert(declaration, resolved);
+            }
+        }
+    }
+    selections
+}
+
+pub(super) fn component_type_packages(
+    overlay: &ast::InstanceOverlay,
+    index: &ast::ClassDefIndex<'_>,
+) -> Result<FxHashMap<InstanceId, TypePackage>, crate::FlattenError> {
+    let mut packages = FxHashMap::default();
+    let mut members = FxHashMap::default();
+    for class in overlay
         .classes
         .values()
         .filter(|class| class.owner_component_id.is_none())
-        .filter_map(|class| {
-            let model = class.class_def_id?;
-            let package = class_index.parent_def_id(model)?;
-            (package_def_ids.contains(&package)
-                && declares_or_inherits(class_index, package, model))
-            .then_some((
-                class.instance_id,
-                LexicalPackage {
-                    id: package,
-                    unqualified_member: false,
-                },
-            ))
-        });
-    let mut packages = lexical_packages(overlay, tree, class_index, package_def_ids)?;
-    packages.extend(root);
-    let mut result = FxHashMap::default();
-    for (&id, &lexical) in &packages {
-        let Some(component) = overlay.get_component(id) else {
-            result.insert(id, lexical.id);
-            continue;
-        };
-        let package = enclosing_exposure(overlay, class_index, ctx, &packages, id);
-        // Check the selected type after following its enclosing instance:
-        // the type may be a redeclaration absent from the lexical base.
-        if component
-            .type_def_id
-            .is_some_and(|ty| declares_or_inherits(class_index, package, ty))
+    {
+        if let Some(package) = class
+            .class_def_id
+            .and_then(|ty| declaring_package(index, ty))
         {
-            result.insert(id, package);
+            packages.insert(class.instance_id, TypePackage::named(package));
         }
     }
-    Ok(result)
-}
-
-/// The packages named by the original type paths, and the subset of their
-/// components whose types are unqualified members of those packages.
-fn lexical_packages(
-    overlay: &ast::InstanceOverlay,
-    tree: &ast::ClassTree,
-    class_index: &ast::ClassDefIndex<'_>,
-    package_def_ids: &FxHashSet<DefId>,
-) -> Result<FxHashMap<InstanceId, LexicalPackage>, crate::FlattenError> {
-    let class_scopes: FxHashMap<DefId, rumoca_core::ScopeId> = tree
-        .scope_to_class
-        .iter()
-        .map(|(scope, class)| (*class, *scope))
-        .collect();
-    let mut packages = FxHashMap::default();
-    for component in overlay.components.values().filter(|component| {
-        component.type_reference_root_def_id.is_none() && component.type_def_id.is_some()
-    }) {
-        let Some(declared_in) = component.declaration_scope() else {
+    for component in overlay.components.values() {
+        let id = component.instance_id;
+        if let Some(declaration) = component.type_reference_root_def_id {
+            let Some(body) = component.owner_class_id.map(BodyId) else {
+                continue;
+            };
+            let Some((selected, member)) =
+                slot_package(PackageSlot { body, declaration }, overlay, index)
+            else {
+                continue;
+            };
+            if let Some(member) = member {
+                members.insert(id, member);
+            } else {
+                packages.insert(id, selected);
+            }
+            continue;
+        }
+        let Some(ty) = component.type_def_id else {
             continue;
         };
-        class_index.get(declared_in).ok_or_else(|| {
-            crate::FlattenError::missing_source_context(format!(
+        if let Some(class) = component.declaration_scope()
+            && index.get(class).is_none()
+        {
+            return Err(crate::FlattenError::missing_source_context(format!(
                 "component `{}` is declared in {}, a class the class tree does not hold",
                 component.qualified_name.to_flat_string(),
-                ast::UnknownScope(ast::SourceScope::Lexical(declared_in))
-            ))
-        })?;
-        let Some(&scope) = class_scopes.get(&declared_in) else {
+                ast::UnknownScope(ast::SourceScope::Lexical(class))
+            )));
+        }
+        let Some(origin) = component.type_package_origin else {
             continue;
         };
-        let type_path = rumoca_core::ComponentPath::from_flat_path(&component.type_name);
-        let package = match type_path.len() {
-            0 => None,
-            1 => member_package(tree, scope, &type_path),
-            _ => type_path.prefix(1).and_then(|head| {
-                tree.scope_tree
-                    .lookup(scope, &head)
-                    .and_then(|spelled| alias_target(class_index, spelled))
-            }),
+        let (package, nested) = match origin {
+            TypePackageOrigin::Member(owner) => (enclosing_package(index, owner), None),
+            TypePackageOrigin::Qualified { package, member_of } => {
+                let Some((named, enclosing)) = relative_package(index, package, member_of) else {
+                    continue;
+                };
+                (enclosing, Some(named))
+            }
         };
-        if let Some(package) = package.filter(|package| package_def_ids.contains(package)) {
-            packages.insert(
-                component.instance_id,
-                LexicalPackage {
-                    id: package,
-                    unqualified_member: type_path.len() == 1,
+        let parent = component
+            .owner_class_id
+            .and_then(|id| overlay.classes.get(&id))
+            .map(|body| body.owner_component_id.unwrap_or(body.instance_id));
+        if let Some((parent, package)) = parent.zip(package) {
+            members.insert(
+                id,
+                Member {
+                    parent,
+                    package,
+                    nested: nested.map(TypePackage::named),
+                    ty: Some(ty),
                 },
             );
+        } else if let Some(package) = nested.or(package).filter(|&p| exposes(index, p, ty)) {
+            packages.insert(id, TypePackage::named(package));
         }
     }
+    resolve_members(index, &mut packages, members);
     Ok(packages)
 }
 
-/// An unqualified type declared alongside the enclosing class is inherited
-/// through the same package (MLS §7.3). Explicit paths, imports and
-/// encapsulated boundaries end the walk. Consult the original lexical map
-/// throughout so neither alias selection nor a redeclaration depends on
-/// the order of components in the instance overlay.
-fn enclosing_exposure(
-    overlay: &ast::InstanceOverlay,
+/// Resolve every member once, even if children precede parents in the
+/// overlay. Descend from the first known exposure without a recursion limit.
+fn resolve_members(
     index: &ast::ClassDefIndex<'_>,
-    ctx: &super::Context,
-    packages: &FxHashMap<InstanceId, LexicalPackage>,
-    mut component: InstanceId,
-) -> DefId {
-    let mut package = packages[&component].id;
-    while packages
-        .get(&component)
-        .is_some_and(|lexical| lexical.unqualified_member)
-    {
-        let Some(owner) = overlay
-            .get_component(component)
-            .and_then(|data| data.owner_class_id)
-            .and_then(|class| ctx.constant_owner_for_class(class))
-        else {
-            break;
-        };
-        let Some(parent) = ctx
-            .component_type_package(owner)
-            .map(|(id, _)| id)
-            .or_else(|| packages.get(&owner).map(|lexical| lexical.id))
-        else {
-            break;
-        };
-        if !inherits_package(index, parent, package) {
-            break;
+    packages: &mut FxHashMap<InstanceId, TypePackage>,
+    mut members: FxHashMap<InstanceId, Member>,
+) {
+    let mut path = Vec::new();
+    let ids = members.keys().copied().collect::<Vec<_>>();
+    for mut id in ids {
+        while let Some(member) = members.remove(&id) {
+            let parent = member.parent;
+            path.push((id, member));
+            id = parent;
         }
-        component = owner;
-        package = parent;
+        while let Some((id, member)) = path.pop() {
+            if let Some(selection) = member.selection(index, packages) {
+                packages.insert(id, selection);
+            }
+        }
     }
-    package
 }
 
-/// For a type named by one identifier (`ExtendedProperties medium` written
-/// inside the package that declares it), the class whose member the name is:
-/// the first scope, walking outward from where the component was declared,
-/// that declares or inherits it (MLS 3.7 section 5.3, in Resolve's order). A
-/// name an import supplies, or one found past an encapsulated boundary, has
-/// no enclosing package to read constants through, so there is no answer.
-fn member_package(
-    tree: &ast::ClassTree,
-    scope: rumoca_core::ScopeId,
-    name: &rumoca_core::ComponentPath,
-) -> Option<DefId> {
-    let mut current = Some(scope);
-    while let Some(scope_id) = current {
-        let scope = tree.scope_tree.get(scope_id)?;
-        if tree.scope_tree.lookup_member(scope_id, name).is_some() {
-            return tree.scope_to_class.get(&scope_id).copied();
-        }
-        if scope
-            .imports
-            .iter()
-            .any(|import| import.resolves(name).is_some())
-            || scope.is_encapsulated()
-        {
+/// Determine which package occurrence a qualified type or call can inherit.
+/// Each unmodified alias is resolved where it was written. A relative
+/// `K = Sub` can keep the surrounding selection, while `K = G.A.Sub`
+/// starts at G even though both aliases denote the same declaration.
+pub(crate) fn relative_package(
+    index: &ast::ClassDefIndex<'_>,
+    package: DefId,
+    member_of: Option<DefId>,
+) -> Option<(DefId, Option<DefId>)> {
+    let mut anchor = member_of.and_then(|owner| enclosing_package(index, owner));
+    let target = super::follow_package_alias(index, package, |alias, base| {
+        anchor = anchor.and_then(|outer| {
+            let first = base.base_name.name.first()?;
+            let parent = index.parent_def_id(alias)?;
+            let (_, owner) = index.lexical_binding(parent, &first.text, Some(alias))?;
+            let package = enclosing_package(index, owner?)?;
+            if exposes_package(index, outer, package) {
+                Some(outer)
+            } else {
+                Some(package)
+            }
+        });
+    })?;
+    (index.get(target)?.class_type == ClassType::Package).then_some((target, anchor))
+}
+
+/// A selection of a derived package also selects its inherited subpackages.
+pub(crate) fn exposes_package(
+    index: &ast::ClassDefIndex<'_>,
+    selected: DefId,
+    package: DefId,
+) -> bool {
+    std::iter::once(package)
+        .chain(lexical_parents(index, package))
+        .any(|id| inherits_package(index, selected, id))
+}
+
+/// Every enclosing class in which a member can find lexical names (§5.3).
+fn lexical_parents<'a>(
+    index: &'a ast::ClassDefIndex<'_>,
+    mut class: DefId,
+) -> impl Iterator<Item = DefId> + 'a {
+    std::iter::from_fn(move || {
+        if index.get(class)?.encapsulated {
             return None;
         }
-        current = scope.parent;
-    }
-    None
+        class = index.parent_def_id(class)?;
+        Some(class)
+    })
 }
 
-/// The class a chain of short class definitions without modifications ends
-/// at; any other class is its own target.
-fn alias_target(class_index: &ast::ClassDefIndex<'_>, mut class: DefId) -> Option<DefId> {
-    for _ in 0..MAX_ALIAS_DEPTH {
-        let def = class_index.get(class)?;
-        let [extend] = def.extends.as_slice() else {
-            return Some(class);
-        };
-        let pure_alias = extend.modifications.is_empty()
-            && def.components.is_empty()
-            && def.classes.is_empty()
-            && def.equations.is_empty()
-            && def.algorithms.is_empty();
-        if !pure_alias {
-            return Some(class);
-        }
-        class = extend.base_def_id?;
-    }
-    None
+fn declaring_package(index: &ast::ClassDefIndex<'_>, ty: DefId) -> Option<DefId> {
+    enclosing_package(index, index.parent_def_id(ty)?)
 }
 
-/// Whether `type_class` is declared in `package` or in a package `package`
-/// extends, directly or through its bases.
-fn declares_or_inherits(
-    class_index: &ast::ClassDefIndex<'_>,
+/// A member can be declared within any number of locally nested models.
+fn enclosing_package(index: &ast::ClassDefIndex<'_>, class: DefId) -> Option<DefId> {
+    std::iter::once(class)
+        .chain(lexical_parents(index, class))
+        .find(|&id| {
+            index
+                .get(id)
+                .is_some_and(|def| def.class_type == ClassType::Package)
+        })
+}
+
+fn exposes(index: &ast::ClassDefIndex<'_>, package: DefId, ty: DefId) -> bool {
+    declaring_package(index, ty)
+        .is_some_and(|declaring| inherits_package(index, package, declaring))
+}
+
+fn inherits_package(index: &ast::ClassDefIndex<'_>, package: DefId, declaring: DefId) -> bool {
+    package == declaring || package_bases(index, package).any(|base| base == declaring)
+}
+
+/// Each base of a selected package, once even for a diamond.
+pub(super) fn package_bases<'a>(
+    index: &'a ast::ClassDefIndex<'_>,
     package: DefId,
-    type_class: DefId,
-) -> bool {
-    let Some(declaring) = class_index.parent_def_id(type_class) else {
-        return false;
-    };
-    inherits_package(class_index, package, declaring)
-}
-
-fn inherits_package(
-    class_index: &ast::ClassDefIndex<'_>,
-    package: DefId,
-    declaring: DefId,
-) -> bool {
+) -> impl Iterator<Item = DefId> + 'a {
     let mut pending = vec![package];
     let mut seen = FxHashSet::default();
-    while let Some(class) = pending.pop() {
-        if class == declaring {
-            return true;
+    std::iter::from_fn(move || {
+        while let Some(class) = pending.pop() {
+            if !seen.insert(class) {
+                continue;
+            }
+            if let Some(def) = index.get(class) {
+                pending.extend(def.extends.iter().filter_map(|extend| extend.base_def_id));
+            }
+            if class != package {
+                return Some(class);
+            }
         }
-        if !seen.insert(class) {
-            continue;
-        }
-        if let Some(def) = class_index.get(class) {
-            pending.extend(def.extends.iter().filter_map(|extend| extend.base_def_id));
-        }
-    }
-    false
+        None
+    })
 }

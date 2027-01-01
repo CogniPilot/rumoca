@@ -579,6 +579,40 @@ fn a_selected_package_modifies_the_constants_its_nested_models_and_functions_rea
     }
 }
 
+fn simulate_package_model(source: &str, model: &str) -> rumoca_sim::SimResult {
+    let compiled = Compiler::new()
+        .model(model)
+        .compile_str(source, &format!("{model}.mo"))
+        .unwrap_or_else(|error| panic!("{model} should compile: {error:?}"));
+    let result = rumoca_sim::simulate_dae_with_diagnostics(
+        &compiled.dae,
+        &rumoca_sim::SimOptions {
+            t_end: 1.0,
+            dt: Some(0.1),
+            ..Default::default()
+        },
+    )
+    .unwrap_or_else(|error| panic!("{model} should simulate: {error:?}"));
+    assert_eq!(result.times.last(), Some(&1.0));
+    result
+}
+
+fn check_package_series(result: &rumoca_sim::SimResult, prefix: &str, field: &str, factor: f64) {
+    let name = format!("{prefix}.{field}");
+    let column = result
+        .names
+        .iter()
+        .position(|n| n == &name)
+        .unwrap_or_else(|| panic!("missing {name}"));
+    assert_eq!(result.times.len(), result.data[column].len());
+    for (time, value) in result.times.iter().zip(&result.data[column]) {
+        assert!(
+            (value - factor * time).abs() < 1e-9,
+            "{name} at {time} = {value}, expected {factor} * {time}"
+        );
+    }
+}
+
 /// A function and a direct member read see the same occurrence, including
 /// when a redeclaration forwards the package under another name (MLS §7.3).
 #[test]
@@ -599,10 +633,23 @@ package F
     algorithm
       y := f(x);
     end g;
+    model P
+      Real y = c*time;
+      Real z = f(time);
+      Real w;
+    equation
+      w = g(time);
+    end P;
+    model Q
+      P nested;
+      F.A.P original;
+    end Q;
   end A;
   package B = A(c=30);
   model Inner
     replaceable package M = A;
+    M.P p;
+    M.Q q;
     function wrapped
       input Real x;
       output Real y;
@@ -634,20 +681,7 @@ package F
   end Top;
 end F;
 "#;
-    let compiled = Compiler::new()
-        .model("F.Top")
-        .compile_str(source, "Inline.mo")
-        .expect("compile inline package selections");
-    let result = rumoca_sim::simulate_dae_with_diagnostics(
-        &compiled.dae,
-        &rumoca_sim::SimOptions {
-            t_end: 1.0,
-            dt: Some(0.1),
-            ..Default::default()
-        },
-    )
-    .expect("simulate inline package selections");
-    assert_eq!(result.times.last(), Some(&1.0));
+    let result = simulate_package_model(source, "F.Top");
     for (component, c) in [
         ("direct", 30.0),
         ("named", 30.0),
@@ -662,16 +696,342 @@ end F;
             ("z", c),
             ("w", c),
             ("localCall", c),
+            ("p.y", c),
+            ("p.z", c),
+            ("p.w", c),
+            ("q.nested.y", c),
+            ("q.nested.z", c),
+            ("q.original.y", 10.0),
+            ("q.original.z", 10.0),
             ("base", 10.0),
         ] {
-            let name = format!("{component}.{field}");
-            let column = result.names.iter().position(|n| n == &name).unwrap();
-            for (time, value) in result.times.iter().zip(&result.data[column]) {
-                assert!(
-                    (value - factor * time).abs() < 1e-9,
-                    "{name} at {time} = {value}"
-                );
-            }
+            check_package_series(&result, component, field, factor);
+        }
+    }
+}
+
+/// Relative subpackage names share the surrounding instance. An explicit
+/// name for the original package still sees its own constants (MLS §5.3, §7.3).
+#[test]
+fn nested_package_members_keep_lexical_and_explicit_reads_distinct() {
+    let source = r#"
+package Levels
+  package A
+    constant Real c = 10;
+    constant Real doubled = 2*c;
+    record Gain
+      Real k;
+    end Gain;
+    constant Gain gain = Gain(k=5);
+    function scale
+      input Real x;
+      output Real y;
+    algorithm
+      y := (doubled + Levels.A.c)*x;
+    end scale;
+    package Sub
+      model Probe
+        Real direct=c*time;
+        Real helper=scale(time);
+        Real field=gain.k*time;
+      end Probe;
+      function readC
+        input Real x;
+        output Real y;
+      algorithm
+        y := c*x;
+      end readC;
+    end Sub;
+    model Outer
+      import Original = Levels.A.Sub;
+      import originalC = Levels.A.c;
+      import originalCall = Levels.A.Sub.readC;
+      package Raw = Levels.A.Sub;
+      model Local
+        package K = Sub;
+        package L = K;
+        L.Probe p;
+        Real viaAlias = K.readC(time);
+      end Local;
+      Local localModel;
+      Real aliasBase = Raw.readC(time);
+      Real imported = Original.readC(time);
+      Real constantBase = originalC*time;
+      Real importedFunction = originalCall(time);
+      Real viaSub = Sub.readC(time);
+      Real base = Levels.A.Sub.readC(time);
+    end Outer;
+  end A;
+  model Inner
+    replaceable package M=A;
+    M.Outer q;
+  end Inner;
+  model Pair
+    Inner a(redeclare package M=A(c=30, gain=Levels.A.Gain(k=11)));
+    Inner b(redeclare package M=A(c=75, gain=Levels.A.Gain(k=17)));
+  end Pair;
+end Levels;
+"#;
+    let result = simulate_package_model(source, "Levels.Pair");
+    for (prefix, c, gain) in [("a.q", 30.0, 11.0), ("b.q", 75.0, 17.0)] {
+        for (field, factor) in [
+            ("localModel.p.direct", c),
+            ("localModel.p.helper", 2.0 * c + 10.0),
+            ("localModel.p.field", gain),
+            ("localModel.viaAlias", c),
+            ("viaSub", c),
+            ("aliasBase", 10.0),
+            ("imported", 10.0),
+            ("constantBase", 10.0),
+            ("importedFunction", 10.0),
+            ("base", 10.0),
+        ] {
+            check_package_series(&result, prefix, field, factor);
+        }
+    }
+}
+
+/// A binding may depend on another nested constant and on an enclosing
+/// selection. An explicit override of that binding wins even if it happens
+/// to evaluate to the same value as the original default (MLS §7.2).
+#[test]
+fn nested_constant_bindings_use_their_selected_lexical_environment() {
+    let source = r#"
+package Derived
+  package A
+    constant Real c = 10;
+    package Sub
+      import originalC = Derived.A.c;
+      constant Real d = 2*c;
+      constant Real e = d+c;
+      constant Real mixed = c+originalC;
+      function scale
+        input Real x;
+        output Real y;
+      algorithm
+        y := e*x;
+      end scale;
+      model Probe
+        Real direct = e*time;
+        Real computed = scale(time);
+        Real combined = mixed*time;
+      end Probe;
+    end Sub;
+    model Outer
+      package Fixed = Sub(d = 2*10);
+      package Original = Derived.A.Sub(d = 7);
+      Sub.Probe p;
+      Real viaSub = Sub.e*time;
+      Real fixed = Fixed.e*time;
+      Real original = Original.e*time;
+    end Outer;
+  end A;
+  model Inner
+    replaceable package M = A;
+    M.Outer q;
+    Real qualified = M.Sub.e*time;
+  end Inner;
+  model Pair
+    Inner a(redeclare package M = A(c = 30));
+    Inner b(redeclare package M = A(c = 75));
+  end Pair;
+end Derived;
+"#;
+    let result = simulate_package_model(source, "Derived.Pair");
+    for (prefix, c) in [("a", 30.0), ("b", 75.0)] {
+        for field in ["qualified", "q.viaSub", "q.p.direct", "q.p.computed"] {
+            check_package_series(&result, prefix, field, 3.0 * c);
+        }
+        check_package_series(&result, prefix, "q.p.combined", c + 10.0);
+        check_package_series(&result, prefix, "q.fixed", 20.0 + c);
+        check_package_series(&result, prefix, "q.original", 17.0);
+    }
+}
+
+/// A constant can introduce the only call to a function. Its dependencies
+/// belong to the reading occurrence even when the call passes through a
+/// helper and a relative package qualifier (MLS §5.3, §7.3).
+#[test]
+fn calls_in_package_constants_use_the_same_selection_as_model_calls() {
+    let source = r#"
+package BoundCalls
+  package A
+    constant Real c = 10;
+    function scale
+      input Real x;
+      output Real y;
+    algorithm
+      y := c*x;
+    end scale;
+    constant Real doubled = scale(2);
+    package Sub
+      function helper
+        input Real x;
+        output Real y;
+      algorithm
+        y := scale(x);
+      end helper;
+      constant Real d = helper(c);
+    end Sub;
+    package Peer
+      package Relative = Sub;
+      constant Real e = Relative.d + Sub.helper(3) + BoundCalls.A.scale(1);
+      function readE
+        input Real x;
+        output Real y;
+      algorithm
+        y := e*x;
+      end readE;
+      model Probe
+        Real samePackage = doubled*time;
+        Real direct = e*time;
+        Real computed = readE(time);
+      end Probe;
+    end Peer;
+  end A;
+  model Inner
+    replaceable package M = A;
+    M.Peer.Probe p;
+  end Inner;
+  model Pair
+    Inner a(redeclare package M = A(c = 30));
+    Inner b(redeclare package M = A(c = 75));
+  end Pair;
+end BoundCalls;
+"#;
+    let result = simulate_package_model(source, "BoundCalls.Pair");
+    for (prefix, c) in [("a.p", 30.0), ("b.p", 75.0)] {
+        check_package_series(&result, prefix, "samePackage", 2.0 * c);
+        for field in ["direct", "computed"] {
+            check_package_series(&result, prefix, field, c * c + 3.0 * c + 10.0);
+        }
+    }
+}
+
+#[test]
+fn each_enclosing_package_supplies_its_own_modified_constants() {
+    let source = r#"
+package Layers
+  package A
+    constant Real c = 10;
+    package Middle
+      constant Real d = 100;
+      constant Real subtotal = c + d;
+      package Leaf
+        constant Real e = 101;
+        constant Real sumOfGains = subtotal + e;
+        function total
+          input Real x;
+          output Real y;
+        algorithm
+          y := (c + d + e)*x;
+        end total;
+        model Probe
+          Real direct = (c + d + e)*time;
+          Real computed = total(time);
+          Real derived = sumOfGains*time;
+        end Probe;
+      end Leaf;
+      model Stage
+        replaceable package N = Leaf(e = 3);
+        N.Probe p;
+      end Stage;
+    end Middle;
+    model Q
+      replaceable package K = Middle(d = 2);
+      package Original = Layers.A.Middle(d = 7);
+      K.Stage s;
+      Original.Stage original;
+    end Q;
+  end A;
+  model Inner
+    replaceable package M = A;
+    M.Q q;
+  end Inner;
+  model Pair
+    Inner a(redeclare package M = A(c = 30));
+    Inner b(redeclare package M = A(c = 75));
+  end Pair;
+end Layers;
+"#;
+    let result = simulate_package_model(source, "Layers.Pair");
+    for (prefix, factor) in [
+        ("a.q.s.p", 35.0),
+        ("b.q.s.p", 80.0),
+        ("a.q.original.p", 20.0),
+        ("b.q.original.p", 20.0),
+    ] {
+        for field in ["direct", "computed", "derived"] {
+            check_package_series(&result, prefix, field, factor);
+        }
+    }
+}
+
+#[test]
+fn a_redeclared_subpackage_keeps_the_occurrence_that_selected_it() {
+    use std::fmt::Write;
+
+    let mut bases = String::new();
+    for level in 1..=40 {
+        writeln!(
+            bases,
+            "model Reader{level} extends Reader{}; end Reader{level};",
+            level - 1
+        )
+        .unwrap();
+    }
+    let source = format!(
+        r#"
+package Captured
+  package A
+    constant Real c = 10;
+    package Sub
+      constant Real d = 4;
+      function total
+        input Real x;
+        output Real y;
+      algorithm
+        y := (c + d)*x;
+      end total;
+      model Probe
+        Real direct = (c + d)*time;
+        Real computed = total(time);
+      end Probe;
+    end Sub;
+    model Q
+      extends Reader40(redeclare package N = Sub(d = 15));
+      Forward relative(redeclare package K = Sub);
+      Reader40 original(redeclare package N = Captured.A.Sub(d = 7));
+    end Q;
+  end A;
+  model Reader0
+    replaceable package N = A.Sub;
+    N.Probe p;
+    Real call = N.total(time);
+  end Reader0;
+  {bases}
+  model Forward
+    replaceable package K = A.Sub;
+    Reader40 reader(redeclare package N = K);
+  end Forward;
+  model Inner
+    replaceable package M = A;
+    M.Q q;
+  end Inner;
+  model Top
+    Inner i(redeclare package M = A(c = 30));
+  end Top;
+end Captured;
+"#
+    );
+    let result = simulate_package_model(&source, "Captured.Top");
+    for (prefix, factor) in [
+        ("i.q", 45.0),
+        ("i.q.relative.reader", 34.0),
+        ("i.q.original", 17.0),
+    ] {
+        for field in ["call", "p.direct", "p.computed"] {
+            check_package_series(&result, prefix, field, factor);
         }
     }
 }
@@ -689,7 +1049,7 @@ partial package PM
     output Real y;
   end g;
   replaceable function f
-    input Real p;
+    input Real p=p_default;
     output Real h;
   algorithm
     h := g(p);
@@ -715,10 +1075,74 @@ model Top
   Sensor s(redeclare package Medium = M);
 end Top;
 
+model Rebound
+  package A = M(p_default = 3);
+  package B = M(p_default = 5);
+  Sensor first(redeclare package Medium = A);
+  Sensor second(redeclare package Medium = B);
+end Rebound;
+
 model Direct
   Real h = M.h_default;
 end Direct;
 "#;
+
+/// A default on f also reads the selected constant. Specializing f must
+/// preserve the redeclared g reached from its body (MLS §7.1, §7.3).
+#[test]
+fn inherited_constant_call_keeps_the_derived_function_when_a_default_is_specialized() {
+    let result = simulate_package_model(INHERITED_CONSTANT_CALL, "Rebound");
+    for (name, expected) in [("first.h", 9.0), ("second.h", 15.0)] {
+        let index = result.names.iter().position(|n| n == name).unwrap();
+        for value in &result.data[index] {
+            assert!((value - expected).abs() < 1e-12, "{name} = {value}");
+        }
+    }
+}
+
+/// The package exposing the call and the one supplying its argument
+/// are different frames in the same lexical environment (MLS §7.1).
+#[test]
+fn an_inherited_call_in_a_nested_package_uses_the_outer_argument() {
+    let source = r#"
+package Outer
+  constant Real c=10;
+  partial package Base
+    constant Real h=calc(c);
+    replaceable partial function g input Real x; output Real y; end g;
+    function calc
+      input Real x=c;
+      output Real y;
+    algorithm
+      y := g(x)+c;
+    end calc;
+    model Child Real y=h*time; end Child;
+  end Base;
+  package Impl
+    extends Base;
+    redeclare function extends g algorithm y:=3*x; end g;
+  end Impl;
+  package Via=Impl;
+  model Pair
+    Via.Child child;
+    Real direct=Impl.h*time;
+  end Pair;
+end Outer;
+model Sensor
+  replaceable package M=Outer;
+  M.Pair pair;
+end Sensor;
+model Enclosed
+  Sensor a(redeclare package M=Outer(c=30));
+  Sensor b(redeclare package M=Outer(c=7));
+end Enclosed;
+"#;
+    let result = simulate_package_model(source, "Enclosed");
+    for (prefix, slope) in [("a.pair", 120.0), ("b.pair", 28.0)] {
+        check_package_series(&result, prefix, "child.y", slope);
+        check_package_series(&result, prefix, "direct", slope);
+    }
+}
 
 #[test]
 fn an_inherited_constant_calls_the_selected_packages_functions() {
@@ -750,6 +1174,7 @@ fn an_inherited_constant_calls_the_selected_packages_functions() {
 const ROOT_PACKAGE_ALIAS: &str = r#"
 partial package PM
   constant Real cp_const;
+  constant Real cv[2];
   constant Real T0 = 298.15;
   function hf
     input Real T;
@@ -761,20 +1186,27 @@ partial package PM
     Real T = 300;
     Real h;
     Real u;
+    Real v;
   equation
     h = hf(T);
     u = cp_const*(T - T0);
+    v = cv[2]*(T - T0);
   end BP;
 end PM;
 
 package M
-  extends PM(cp_const = 2, T0 = 273.15);
+  extends PM(cp_const = 2, cv = {1, 2}, T0 = 273.15);
 end M;
 
 model Root
   replaceable package Medium = M;
   Medium.BP medium;
 end Root;
+
+model Pair
+  Root a(redeclare package Medium=M(cp_const=3, cv={1,4}));
+  Root b;
+end Pair;
 "#;
 
 #[test]
@@ -791,10 +1223,37 @@ fn a_local_package_alias_selects_the_package_of_its_nested_models() {
         },
     )
     .expect("Root simulates");
-    for name in ["medium.h", "medium.u"] {
+    for name in ["medium.h", "medium.u", "medium.v"] {
         let column = result.names.iter().position(|n| n == name).unwrap();
         for value in &result.data[column] {
             assert!((value - 53.7).abs() < 1e-9, "{name} = {value}");
+        }
+    }
+}
+
+/// An outer argument beats an inherited extends modifier for a function,
+/// a scalar read and an indexed read. The other occurrence stays unchanged.
+#[test]
+fn inline_arguments_override_inherited_package_bindings() {
+    let compiled = Compiler::new()
+        .model("Pair")
+        .compile_str(ROOT_PACKAGE_ALIAS, "Pair.mo")
+        .expect("compile the two package selections");
+    let result = rumoca_sim::simulate_dae_with_diagnostics(
+        &compiled.dae,
+        &rumoca_sim::SimOptions {
+            t_end: 0.1,
+            ..Default::default()
+        },
+    )
+    .expect("simulate the two package selections");
+    for (owner, cp, cv) in [("a", 3.0, 4.0), ("b", 2.0, 2.0)] {
+        for (field, factor) in [("h", cp), ("u", cp), ("v", cv)] {
+            let name = format!("{owner}.medium.{field}");
+            let column = result.names.iter().position(|n| n == &name).unwrap();
+            for value in &result.data[column] {
+                assert!((value - factor * 26.85).abs() < 1e-9, "{name} = {value}");
+            }
         }
     }
 }

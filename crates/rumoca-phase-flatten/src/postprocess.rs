@@ -59,7 +59,9 @@ pub(crate) use when_discrete_reads::freeze_current_discrete_selections;
 
 pub(crate) use constant_lookup::constant_expr_preserves_array_shape;
 pub(crate) use constant_substituter::substitute_known_constants_expr;
-pub(crate) use constructor_calls::mark_record_constructor_calls;
+pub(crate) use constructor_calls::{
+    mark_record_constructor_calls, mark_record_constructors_with_bindings,
+};
 pub(super) use field_access::{
     drop_invalid_field_access_bindings, expand_record_array_field_projections_in_equations,
     normalize_record_array_field_access_bindings, resolve_nested_constructor_field_access_bindings,

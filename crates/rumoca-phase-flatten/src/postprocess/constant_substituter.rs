@@ -16,8 +16,9 @@ use super::constant_lookup::{
     named_constructor_arg, project_record_constant, record_member_constant_value,
     reference_key_has_array_shape, resolve_constant_field_access, resolve_constant_value_expr,
     resolve_constant_value_expr_for_ref, resolve_indexed_constant_field_access,
-    resolve_inline_indexed_constant, resolve_projected_constant_path, resolve_source_constant,
-    resolve_varref_through_constant_aliases, scalar_parameter_literal,
+    resolve_inline_indexed_constant, resolve_projected_constant_path,
+    resolve_varref_through_constant_aliases, scalar_parameter_literal, selected_source_constant,
+    unmodified_source_constant,
 };
 use super::*;
 use rumoca_core::{FallibleExpressionRewriter, FallibleStatementRewriter};
@@ -355,21 +356,13 @@ fn substitute_indexed_constant_var_ref(
         return Ok(None);
     }
 
-    // MLS §7.2: an element of a constant an extends modification of the
-    // exposing package binds (`extends Base(table = [...])`, read as `table[:, 1]`)
-    // selects from that binding, exactly as an unsubscripted read does.
-    let modified = (!name.is_generated())
-        .then(|| modified_constant_value(name.as_str(), env))
-        .flatten();
-    let constant_expr = if let Some((key, value)) = modified {
-        substitute_resolved_generated_constant(&key, value, span, env)?
-    } else if name.is_generated() {
+    let constant_expr = if name.is_generated() {
         let Some(value) = resolve_constant_value_expr(name.as_str(), env.ctx) else {
             return Ok(None);
         };
         substitute_resolved_generated_constant(name.as_str(), value, span, env)?
-    } else if let Some((identity, value)) = resolve_exposed_source_constant(name, span, env)? {
-        substitute_resolved_source_constant(name.as_str(), identity, value, span, env)?
+    } else if let Some(value) = substitute_source_constant(name, span, env)? {
+        value
     } else {
         if name.target_def_id().is_none()
             && generated_constant_candidate_exists(name.as_str(), env.ctx, env.scope)
@@ -444,7 +437,10 @@ fn substitute_scalar_var_ref(
         return substitute_generated_scalar_var_ref(name, span, env);
     }
     if name.target_def_id().is_some() {
-        return substitute_source_scalar_var_ref(name, span, env);
+        return match substitute_source_constant(name, span, env)? {
+            Some(value) => Ok(Some(value)),
+            None => record_member_source_constant(name, span, env),
+        };
     }
     if generated_constant_candidate_exists(key, env.ctx, env.scope) {
         return Err(FlattenError::missing_source_context(format!(
@@ -454,19 +450,22 @@ fn substitute_scalar_var_ref(
     Ok(None)
 }
 
-fn substitute_source_scalar_var_ref(
+/// Scalar and indexed reads have the same precedence (MLS §7.2–7.3).
+/// An outer package argument overrides even an inherited extends binding
+/// already materialized under the component's flattened name.
+fn substitute_source_constant(
     name: &rumoca_core::Reference,
     span: rumoca_core::Span,
     env: ConstantSubstitutionEnv<'_>,
 ) -> Result<Option<rumoca_core::Expression>, FlattenError> {
-    // MLS §7.2: a constant an extends modification of the exposing package
-    // binds (`extends Base(k = 1)`) takes that binding, which outranks the
-    // declaration default and is keyed by the rendered exposing-package name.
-    if let Some((key, value)) = modified_constant_value(name.as_str(), env) {
+    let (identity, value) = if let Some(binding) = selected_source_constant(name, env.ctx) {
+        binding
+    } else if let Some((key, value)) = modified_constant_value(name.as_str(), env) {
         return substitute_resolved_generated_constant(&key, value, span, env).map(Some);
-    }
-    let Some((identity, value)) = resolve_exposed_source_constant(name, span, env)? else {
-        return record_member_source_constant(name, span, env);
+    } else if let Some(binding) = resolve_exposed_source_constant(name, span, env)? {
+        binding
+    } else {
+        return Ok(None);
     };
     Ok(Some(substitute_resolved_source_constant(
         name.as_str(),
@@ -687,8 +686,8 @@ fn substitute_resolved_source_constant(
         // evaluated in that package: the names its binding reads resolve
         // there (MLS §7.3, §5.3), not in the declaring class.
         exposures: match semantic_id {
-            SemanticConstantId::Exposure { package, .. } => {
-                env.ctx.package_names(package).unwrap_or(env.exposures)
+            SemanticConstantId::Exposure { binding, .. } => {
+                std::slice::from_ref(binding.scope(env.ctx))
             }
             SemanticConstantId::Occurrence(_) | SemanticConstantId::Declaration(_) => env.exposures,
         },
@@ -796,6 +795,14 @@ fn resolve_exposed_source_constant<'a>(
     span: rumoca_core::Span,
     env: ConstantSubstitutionEnv<'a>,
 ) -> Result<Option<(SemanticConstantId, &'a rumoca_core::Expression)>, FlattenError> {
+    // A written package prefix selects its own exposure. Qualification
+    // preserves the source parts even for a bare name (MLS §5.3).
+    if !env.exposures.is_empty()
+        && let Some([.., prefix, _]) = name.component_ref().map(|path| path.parts())
+        && env.ctx.package_def_ids.contains(&prefix.def_id)
+    {
+        return Ok(unmodified_source_constant(name, env.ctx));
+    }
     if let Some(declaration) = name.target_def_id()
         && let Some(value) = super::function_exposures::exposed_constant_value(
             env.ctx,
@@ -807,7 +814,7 @@ fn resolve_exposed_source_constant<'a>(
     {
         return Ok(Some((SemanticConstantId::Declaration(declaration), value)));
     }
-    Ok(resolve_source_constant(name, env.ctx))
+    Ok(unmodified_source_constant(name, env.ctx))
 }
 
 /// Fold known constants in one expression of a function exposed through

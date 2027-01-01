@@ -17,8 +17,13 @@ pub enum InheritedMember {
     Ambiguous,
 }
 
-fn inherited_candidate(definition: DefId, exclude: Option<DefId>) -> Option<DefId> {
-    (exclude != Some(definition)).then_some(definition)
+impl InheritedMember {
+    fn candidate(self, exclude: Option<DefId>) -> Option<DefId> {
+        match self {
+            Self::Unique(id) if Some(id) != exclude => Some(id),
+            Self::Unique(_) | Self::Ambiguous => None,
+        }
+    }
 }
 
 /// MLS §5.3: Scope tree for name lookup.
@@ -131,38 +136,7 @@ impl ScopeTree {
     /// MLS §5.3.1: Name lookup starts in the current scope and proceeds
     /// to enclosing scopes until the name is found or global scope is reached.
     pub fn lookup(&self, scope: ScopeId, name: &ComponentPath) -> Option<DefId> {
-        let mut current = Some(scope);
-
-        while let Some(scope_id) = current {
-            let Some(s) = self.get(scope_id) else {
-                break;
-            };
-
-            if let Some(&def_id) = s.members.get(name) {
-                return Some(def_id);
-            }
-
-            if let Some(def_id) = s.imports.iter().find_map(|import| import.resolves(name)) {
-                return Some(def_id);
-            }
-
-            if let Some(inherited) = s.inherited_members.get(name) {
-                return match inherited {
-                    InheritedMember::Unique(def_id) => Some(*def_id),
-                    InheritedMember::Ambiguous => None,
-                };
-            }
-
-            // MLS §5.3.1: an encapsulated boundary exposes predefined names,
-            // but neither enclosing scopes nor arbitrary top-level classes.
-            if s.is_encapsulated() {
-                return self.predefined_members.get(name).copied();
-            }
-
-            current = self.next_lookup_scope(scope_id, s);
-        }
-
-        None
+        self.lookup_excluding(scope, name, None)
     }
 
     /// Look up a name only in the given scope (no parent search).
@@ -180,10 +154,7 @@ impl ScopeTree {
         if let Some(def_id) = scope.members.get(name) {
             return Some(*def_id);
         }
-        match scope.inherited_members.get(name) {
-            Some(InheritedMember::Unique(def_id)) => Some(*def_id),
-            Some(InheritedMember::Ambiguous) | None => None,
-        }
+        scope.inherited_members.get(name)?.candidate(None)
     }
 
     /// Construct the unambiguous declaration view owned by one class scope.
@@ -233,6 +204,20 @@ impl ScopeTree {
         name: &ComponentPath,
         exclude: Option<DefId>,
     ) -> Option<DefId> {
+        self.lookup_with_member_scope(scope, name, exclude)
+            .map(|(definition, _)| definition)
+    }
+
+    /// Return the declaration and the scope whose member was selected.
+    /// An import or predefined name exposes a declaration without inheriting
+    /// an enclosing occurrence. Use the same precedence and boundaries as
+    /// ordinary lookup, including ambiguous inherited names (MLS §5.3.1).
+    pub fn lookup_with_member_scope(
+        &self,
+        scope: ScopeId,
+        name: &ComponentPath,
+        exclude: Option<DefId>,
+    ) -> Option<(DefId, Option<ScopeId>)> {
         let mut current = Some(scope);
 
         while let Some(scope_id) = current {
@@ -246,8 +231,8 @@ impl ScopeTree {
                 .get(name)
                 .copied()
                 .filter(|&id| exclude.is_none_or(|ex| id != ex));
-            if member_result.is_some() {
-                return member_result;
+            if let Some(id) = member_result {
+                return Some((id, Some(scope_id)));
             }
 
             // Check imports (skip if it matches the excluded DefId)
@@ -256,23 +241,23 @@ impl ScopeTree {
                 .iter()
                 .find_map(|import| import.resolves(name))
                 .filter(|&id| exclude.is_none_or(|ex| id != ex));
-            if import_result.is_some() {
-                return import_result;
+            if let Some(id) = import_result {
+                return Some((id, None));
             }
 
             if let Some(inherited) = s.inherited_members.get(name) {
-                return match inherited {
-                    InheritedMember::Unique(def_id) => inherited_candidate(*def_id, exclude),
-                    InheritedMember::Ambiguous => None,
-                };
+                return inherited.candidate(exclude).map(|id| (id, Some(scope_id)));
             }
 
+            // MLS §5.3.1: an encapsulated boundary exposes predefined names,
+            // but neither enclosing scopes nor arbitrary top-level classes.
             if s.is_encapsulated() {
                 return self
                     .predefined_members
                     .get(name)
                     .copied()
-                    .filter(|&id| exclude.is_none_or(|ex| id != ex));
+                    .filter(|&id| exclude.is_none_or(|ex| id != ex))
+                    .map(|id| (id, None));
             }
 
             current = self.next_lookup_scope(scope_id, s);
@@ -412,6 +397,48 @@ impl Import {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lookup_distinguishes_inherited_members_from_imports_of_the_same_declaration() {
+        let mut tree = ScopeTree::new();
+        let package = tree.create_scope(ScopeId::GLOBAL, ScopeKind::Package);
+        let class = tree.create_scope(package, ScopeKind::Class);
+        let name = ComponentPath::from_parts(["Member"]);
+        let id = DefId(17);
+        tree.set_inherited_members(
+            package,
+            [(name.clone(), InheritedMember::Unique(id))]
+                .into_iter()
+                .collect(),
+        );
+        assert_eq!(
+            tree.lookup_with_member_scope(class, &name, None),
+            Some((id, Some(package)))
+        );
+        tree.set_imports(
+            class,
+            vec![Import::Renamed {
+                alias: name.clone(),
+                path: vec!["Base".into(), "Member".into()],
+                def_id: id,
+            }],
+        );
+        assert_eq!(
+            tree.lookup_with_member_scope(class, &name, None),
+            Some((id, None))
+        );
+        tree.add_member(class, name.clone(), DefId(23));
+        assert_eq!(
+            tree.lookup_with_member_scope(class, &name, None),
+            Some((DefId(23), Some(class)))
+        );
+        assert_eq!(
+            tree.lookup_with_member_scope(class, &name, Some(DefId(23))),
+            Some((id, None))
+        );
+        let isolated = tree.create_scope(class, ScopeKind::Encapsulated);
+        assert_eq!(tree.lookup_with_member_scope(isolated, &name, None), None);
+    }
 
     #[test]
     fn predefined_member_identity_is_not_replaced_by_global_shadowing() {

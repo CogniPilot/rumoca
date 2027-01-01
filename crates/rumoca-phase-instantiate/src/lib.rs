@@ -1191,6 +1191,7 @@ struct InstanceDataBuild<'a> {
     type_name: String,
     type_def_id: Option<DefId>,
     type_reference_root_def_id: Option<DefId>,
+    type_package_origin: Option<ast::instance::TypePackageOrigin>,
     declaration_source_scope: Option<rumoca_core::DefId>,
     class_overrides: ast::ClassOverrideMap,
     has_forwarding_class_redeclare: bool,
@@ -1259,6 +1260,7 @@ fn build_instance_data(
         // type names using lexical package anchors.
         type_def_id: args.type_def_id.or(args.comp.type_name.def_id),
         type_reference_root_def_id: args.type_reference_root_def_id,
+        type_package_origin: args.type_package_origin,
         declaration_source_scope: args.declaration_source_scope,
         class_overrides: args.class_overrides,
         has_forwarding_class_redeclare: args.has_forwarding_class_redeclare,
@@ -1395,6 +1397,7 @@ fn instantiate_component(
     let qualified_name = ctx.current_path();
     handle_inner_outer(tree, comp, ctx, overlay, &qualified_name, &type_name)?;
     let type_info = validated_component_type_info(tree, comp, ctx, &qualified_name, &type_name)?;
+    let declaration_source_scope = component_declaration_source_scope(ctx, comp);
     let (class_overrides, has_forwarding_class_redeclare, nested_type_overrides) =
         resolve_component_nested_type_overrides(
             tree,
@@ -1402,6 +1405,10 @@ fn instantiate_component(
             type_info.class_def,
             ctx.mod_env(),
             scope.type_overrides,
+            scope
+                .owner_class_id
+                .map(ast::BodyId)
+                .zip(declaration_source_scope),
         )?;
 
     validate_final_type_attribute_overrides(
@@ -1428,7 +1435,6 @@ fn instantiate_component(
     let (dims, dims_expr) = resolve_component_shape(tree, comp, ctx, overlay, class_def, &scope)?;
     prepare_attribute_broadcasts(&dims, &dims_expr, &mut attrs);
     let type_id = component_type_id(tree, &type_name, class_def, is_primitive);
-    let declaration_source_scope = component_declaration_source_scope(ctx, comp);
     // MLS §7.2. An extends clause can replace the binding while the
     // declaration (including its dimensions) still belongs to the base.
     let binding_source_scope = if binding_from_modification {
@@ -1459,6 +1465,10 @@ fn instantiate_component(
         ctx.inherited_evaluate(),
     );
     let effective_variability = resolve_effective_variability(comp, ctx.inherited_variability());
+    let type_reference_root_def_id = (comp.type_name.name.len() > 1)
+        .then_some(comp.type_name.def_id)
+        .flatten()
+        .filter(|root_def_id| Some(*root_def_id) != comp.type_def_id);
     let (instance_data, binding_for_record_expansion, binding_source_for_record_expansion) =
         build_instance_data(InstanceDataBuild {
             instance_id,
@@ -1468,10 +1478,12 @@ fn instantiate_component(
             dims_expr,
             type_name: type_name.clone(),
             type_def_id: comp.type_def_id,
-            type_reference_root_def_id: (comp.type_name.name.len() > 1)
-                .then_some(comp.type_name.def_id)
-                .flatten()
-                .filter(|root_def_id| Some(*root_def_id) != comp.type_def_id),
+            type_reference_root_def_id,
+            type_package_origin: if type_reference_root_def_id.is_none() && class_def.is_some() {
+                type_lookup::type_package_origin(tree, comp, declaration_source_scope)
+            } else {
+                None
+            },
             declaration_source_scope,
             class_overrides: class_overrides.clone(),
             has_forwarding_class_redeclare,
