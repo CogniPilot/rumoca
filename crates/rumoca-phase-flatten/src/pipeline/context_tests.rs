@@ -52,6 +52,7 @@ mod tests {
             type_name: String::new(),
             type_def_id: None,
             type_reference_root_def_id: None,
+            type_package_origin: None,
             declaration_source_scope: None,
             class_overrides: ast::ClassOverrideMap::default(),
             has_forwarding_class_redeclare: false,
@@ -1900,8 +1901,7 @@ mod tests {
         let tree = ClassTree::default();
         let class_index = ast::ClassDefIndex::from_tree(&tree);
 
-        let packages =
-            component_type_alias_packages(&overlay, &tree, &class_index, &Context::new());
+        let packages = Context::new().seed_component_member_scopes(&overlay, &class_index);
         assert!(
             matches!(packages, Err(FlattenError::MissingSourceContext { .. })),
             "the type-alias lookup must refuse the component, not skip it"

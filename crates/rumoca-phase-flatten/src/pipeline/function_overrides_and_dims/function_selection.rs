@@ -292,15 +292,27 @@ pub(super) fn exact_override_package_for_source_package<'a>(
     if let (Some(package), None) = (by_alias.next(), by_alias.next()) {
         return Ok(Some(*package));
     }
-    let has_active = !active.is_empty();
-    let mut candidates = if has_active { active } else { inherited };
     // MLS §4.5.1: a short class definition without modifications
     // (`package Medium = ConstantPropertyLiquidWater`) denotes the class it
     // names, so selections that reach one package through its aliases are one.
-    let selected = |def_id| {
-        resolve_package_alias_chain(ctx.tree, ctx.class_index, def_id)
-            .map_or(def_id, |selected| selected.def_id)
-    };
+    let selected = |def_id| package_alias_target(ctx.class_index, def_id).unwrap_or(def_id);
+    // A bare call in M.P uses M's selection even when a sibling slot
+    // redeclares the same base package (MLS §5.3, §7.3).
+    if prefix.is_none()
+        && let Some(package) = reference
+            .instance_id()
+            .and_then(|instance| ctx.component_members?.class_package(instance))
+    {
+        let selection = selected(package);
+        if let Some(candidate) = inherited.iter().find(|p| selected(p.def_id) == selection) {
+            return Ok(Some(*candidate));
+        }
+        if selection == selected(source_package) {
+            return Ok(None);
+        }
+    }
+    let has_active = !active.is_empty();
+    let mut candidates = if has_active { active } else { inherited };
     let mut seen = FxHashSet::default();
     candidates.retain(|package| seen.insert(selected(package.def_id)));
     // A call already spelled through one of the selected packages

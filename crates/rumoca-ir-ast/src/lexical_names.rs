@@ -37,6 +37,27 @@ fn entry<T>(table: &Table<T>, class: DefId, compute: impl FnOnce() -> T) -> Arc<
 }
 
 impl ClassDefIndex<'_> {
+    /// The declaration a name denotes and the class supplying it as a
+    /// member. An import can refer to the same declaration as a lexical
+    /// member while selecting a different package instance (MLS §13.2).
+    pub fn lexical_binding(
+        &self,
+        class: DefId,
+        first: &str,
+        exclude: Option<DefId>,
+    ) -> Option<(DefId, Option<DefId>)> {
+        let scope = self.get(class)?.scope_id?;
+        let name = ComponentPath::from_parts([first]);
+        let (definition, owner) = self
+            .tree
+            .scope_tree
+            .lookup_with_member_scope(scope, &name, exclude)?;
+        Some((
+            definition,
+            owner.and_then(|id| self.tree.scope_to_class.get(&id).copied()),
+        ))
+    }
+
     /// The names `class` declares or inherits, a declaration of its own before
     /// an inherited one. Empty for a declaration that is not a class.
     pub fn member_def_ids(&self, class: DefId) -> Arc<MemberDefIds> {

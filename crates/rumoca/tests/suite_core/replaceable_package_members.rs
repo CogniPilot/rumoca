@@ -599,10 +599,23 @@ package F
     algorithm
       y := f(x);
     end g;
+    model P
+      Real y = c*time;
+      Real z = f(time);
+      Real w;
+    equation
+      w = g(time);
+    end P;
+    model Q
+      P nested;
+      F.A.P original;
+    end Q;
   end A;
   package B = A(c=30);
   model Inner
     replaceable package M = A;
+    M.P p;
+    M.Q q;
     function wrapped
       input Real x;
       output Real y;
@@ -662,9 +675,117 @@ end F;
             ("z", c),
             ("w", c),
             ("localCall", c),
+            ("p.y", c),
+            ("p.z", c),
+            ("p.w", c),
+            ("q.nested.y", c),
+            ("q.nested.z", c),
+            ("q.original.y", 10.0),
+            ("q.original.z", 10.0),
             ("base", 10.0),
         ] {
             let name = format!("{component}.{field}");
+            let column = result.names.iter().position(|n| n == &name).unwrap();
+            for (time, value) in result.times.iter().zip(&result.data[column]) {
+                assert!(
+                    (value - factor * time).abs() < 1e-9,
+                    "{name} at {time} = {value}"
+                );
+            }
+        }
+    }
+}
+
+/// Relative subpackage names share the surrounding instance. An explicit
+/// name for the original package still sees its own constants (MLS §5.3, §7.3).
+#[test]
+fn nested_package_members_keep_lexical_and_explicit_reads_distinct() {
+    let source = r#"
+package Levels
+  package A
+    constant Real c = 10;
+    constant Real doubled = 2*c;
+    record Gain
+      Real k;
+    end Gain;
+    constant Gain gain = Gain(k=5);
+    function scale
+      input Real x;
+      output Real y;
+    algorithm
+      y := (doubled + Levels.A.c)*x;
+    end scale;
+    package Sub
+      model Probe
+        Real direct=c*time;
+        Real helper=scale(time);
+        Real field=gain.k*time;
+      end Probe;
+      function readC
+        input Real x;
+        output Real y;
+      algorithm
+        y := c*x;
+      end readC;
+    end Sub;
+    model Outer
+      import Original = Levels.A.Sub;
+      import originalC = Levels.A.c;
+      import originalCall = Levels.A.Sub.readC;
+      package Raw = Levels.A.Sub;
+      model Local
+        package K = Sub;
+        package L = K;
+        L.Probe p;
+        Real viaAlias = K.readC(time);
+      end Local;
+      Local localModel;
+      Real aliasBase = Raw.readC(time);
+      Real imported = Original.readC(time);
+      Real constantBase = originalC*time;
+      Real importedFunction = originalCall(time);
+      Real viaSub = Sub.readC(time);
+      Real base = Levels.A.Sub.readC(time);
+    end Outer;
+  end A;
+  model Inner
+    replaceable package M=A;
+    M.Outer q;
+  end Inner;
+  model Pair
+    Inner a(redeclare package M=A(c=30, gain=Levels.A.Gain(k=11)));
+    Inner b(redeclare package M=A(c=75, gain=Levels.A.Gain(k=17)));
+  end Pair;
+end Levels;
+"#;
+    let compiled = Compiler::new()
+        .model("Levels.Pair")
+        .compile_str(source, "Levels.mo")
+        .expect("compile relative and explicit selections");
+    let result = rumoca_sim::simulate_dae_with_diagnostics(
+        &compiled.dae,
+        &rumoca_sim::SimOptions {
+            t_end: 1.0,
+            dt: Some(0.5),
+            ..Default::default()
+        },
+    )
+    .expect("simulate nested selections");
+    assert_eq!(result.times.last(), Some(&1.0));
+    for (prefix, c, gain) in [("a.q", 30.0, 11.0), ("b.q", 75.0, 17.0)] {
+        for (field, factor) in [
+            ("localModel.p.direct", c),
+            ("localModel.p.helper", 2.0 * c + 10.0),
+            ("localModel.p.field", gain),
+            ("localModel.viaAlias", c),
+            ("viaSub", c),
+            ("aliasBase", 10.0),
+            ("imported", 10.0),
+            ("constantBase", 10.0),
+            ("importedFunction", 10.0),
+            ("base", 10.0),
+        ] {
+            let name = format!("{prefix}.{field}");
             let column = result.names.iter().position(|n| n == &name).unwrap();
             for (time, value) in result.times.iter().zip(&result.data[column]) {
                 assert!(
@@ -750,6 +871,7 @@ fn an_inherited_constant_calls_the_selected_packages_functions() {
 const ROOT_PACKAGE_ALIAS: &str = r#"
 partial package PM
   constant Real cp_const;
+  constant Real cv[2];
   constant Real T0 = 298.15;
   function hf
     input Real T;
@@ -761,20 +883,27 @@ partial package PM
     Real T = 300;
     Real h;
     Real u;
+    Real v;
   equation
     h = hf(T);
     u = cp_const*(T - T0);
+    v = cv[2]*(T - T0);
   end BP;
 end PM;
 
 package M
-  extends PM(cp_const = 2, T0 = 273.15);
+  extends PM(cp_const = 2, cv = {1, 2}, T0 = 273.15);
 end M;
 
 model Root
   replaceable package Medium = M;
   Medium.BP medium;
 end Root;
+
+model Pair
+  Root a(redeclare package Medium=M(cp_const=3, cv={1,4}));
+  Root b;
+end Pair;
 "#;
 
 #[test]
@@ -791,10 +920,37 @@ fn a_local_package_alias_selects_the_package_of_its_nested_models() {
         },
     )
     .expect("Root simulates");
-    for name in ["medium.h", "medium.u"] {
+    for name in ["medium.h", "medium.u", "medium.v"] {
         let column = result.names.iter().position(|n| n == name).unwrap();
         for value in &result.data[column] {
             assert!((value - 53.7).abs() < 1e-9, "{name} = {value}");
+        }
+    }
+}
+
+/// An outer argument beats an inherited extends modifier for a function,
+/// a scalar read and an indexed read. The other occurrence stays unchanged.
+#[test]
+fn inline_arguments_override_inherited_package_bindings() {
+    let compiled = Compiler::new()
+        .model("Pair")
+        .compile_str(ROOT_PACKAGE_ALIAS, "Pair.mo")
+        .expect("compile the two package selections");
+    let result = rumoca_sim::simulate_dae_with_diagnostics(
+        &compiled.dae,
+        &rumoca_sim::SimOptions {
+            t_end: 0.1,
+            ..Default::default()
+        },
+    )
+    .expect("simulate the two package selections");
+    for (owner, cp, cv) in [("a", 3.0, 4.0), ("b", 2.0, 2.0)] {
+        for (field, factor) in [("h", cp), ("u", cp), ("v", cv)] {
+            let name = format!("{owner}.medium.{field}");
+            let column = result.names.iter().position(|n| n == &name).unwrap();
+            for value in &result.data[column] {
+                assert!((value - factor * 26.85).abs() < 1e-9, "{name} = {value}");
+            }
         }
     }
 }

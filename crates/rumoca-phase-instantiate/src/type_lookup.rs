@@ -1,6 +1,6 @@
 use crate::path_utils;
-use rumoca_core::{DefId, TypeId};
-use rumoca_ir_ast as ast;
+use rumoca_core::{ComponentPath, DefId, TypeId};
+use rumoca_ir_ast::{self as ast, instance::TypePackageOrigin};
 use rustc_hash::FxHashSet;
 
 use super::inheritance;
@@ -15,6 +15,38 @@ pub(super) struct TypeInfo<'a> {
     pub(super) class_def: Option<&'a ast::ClassDef>,
     pub(super) is_primitive: bool,
     pub(super) is_discrete: bool,
+}
+
+/// Retain the lexical source of an effective component type before the
+/// structured name is discarded (MLS §5.3, §7.3). The same declaration can
+/// later be instantiated through several different package slots.
+pub(super) fn type_package_origin(
+    tree: &ast::ClassTree,
+    component: &ast::Component,
+    declared_in: Option<DefId>,
+) -> Option<TypePackageOrigin> {
+    let (head, rest) = component.type_name.name.split_first()?;
+    let scope = declared_in.and_then(|id| tree.get_class_by_def_id(id)?.scope_id);
+    let lookup = scope.and_then(|scope| {
+        let name = ComponentPath::from_parts([head.text.as_ref()]);
+        tree.scope_tree.lookup_with_member_scope(scope, &name, None)
+    });
+    let member_of = lookup.and_then(|(_, owner)| tree.scope_to_class.get(&owner?).copied());
+    let Some((_, members)) = rest.split_last() else {
+        return member_of.map(TypePackageOrigin::Member);
+    };
+    // Resolve can omit the package for a relative path to a type the
+    // package declares itself. Only the first segment is a lexical lookup.
+    let package = component.type_package_def_id.or_else(|| {
+        let mut owner = lookup?.0;
+        for member in members {
+            let scope = tree.get_class_by_def_id(owner)?.scope_id?;
+            let name = ComponentPath::from_parts([member.text.as_ref()]);
+            owner = tree.scope_tree.lookup_member(scope, &name)?;
+        }
+        Some(owner)
+    })?;
+    Some(TypePackageOrigin::Qualified { package, member_of })
 }
 
 /// Map a builtin primitive name to its TypeId in the class tree.

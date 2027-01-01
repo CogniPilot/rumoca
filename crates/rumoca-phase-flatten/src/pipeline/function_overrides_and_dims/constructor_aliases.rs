@@ -157,21 +157,14 @@ fn nested_package_alias_target_ref<'a>(
         return None;
     }
     let ext = class_def.extends.first()?;
-    if let Some(def_id) = ext.base_def_id {
-        return Some(ResolvedClassRef {
-            name: tree.def_map.get(&def_id)?.clone(),
-            def_id,
-            class_def: class_index.get(def_id)?,
-        });
-    }
-    let (class_def, name) =
-        resolve_class_in_scope_indexed(class_index, &ext.base_name.to_string(), class_scope);
-    let class_def = class_def?;
-    Some(ResolvedClassRef {
-        name: name?,
-        def_id: class_def.def_id?,
-        class_def,
-    })
+    let base = ext.base_def_id.or(ext.base_name.def_id).or_else(|| {
+        resolve_class_in_scope_indexed(class_index, &ext.base_name.to_string(), class_scope)
+            .0?
+            .def_id
+    })?;
+    // Resolve the alias here. The function rewrite fixed point must not
+    // collect another spelling of the same function for every alias hop.
+    resolve_package_alias_chain(tree, class_index, base)
 }
 
 // A package that only extends another is an alias of it unless the extends
@@ -197,22 +190,38 @@ pub(super) fn resolve_package_alias_chain<'a>(
     class_index: &'a rumoca_ir_ast::ClassDefIndex<'a>,
     def_id: rumoca_core::DefId,
 ) -> Option<ResolvedClassRef<'a>> {
-    let mut current_def_id = def_id;
-    let mut visited = FxHashSet::default();
+    let target = package_alias_target(class_index, def_id)?;
+    resolved_class_ref_for_def_id(tree, class_index, target)
+}
 
+/// Follow only short definitions that preserve every package member.
+/// An alias chain is bounded by its distinct declarations (MLS §4.5.1).
+pub(in crate::pipeline) fn package_alias_target(
+    index: &rumoca_ir_ast::ClassDefIndex<'_>,
+    id: rumoca_core::DefId,
+) -> Option<rumoca_core::DefId> {
+    follow_package_alias(index, id, |_, _| {})
+}
+
+pub(in crate::pipeline) fn follow_package_alias(
+    index: &rumoca_ir_ast::ClassDefIndex<'_>,
+    mut id: rumoca_core::DefId,
+    mut step: impl FnMut(rumoca_core::DefId, &rumoca_ir_ast::Extend),
+) -> Option<rumoca_core::DefId> {
+    let mut visited = FxHashSet::default();
     loop {
-        if !visited.insert(current_def_id) {
+        let class = index.get(id)?;
+        if class.class_type != rumoca_core::ClassType::Package
+            || !is_package_alias_definition(class)
+        {
+            return Some(id);
+        }
+        if !visited.insert(id) {
             return None;
         }
-        let current = resolved_class_ref_for_def_id(tree, class_index, current_def_id)?;
-        if current.class_def.class_type != rumoca_core::ClassType::Package
-            || !is_package_alias_definition(current.class_def)
-        {
-            return Some(current);
-        }
-        let ext = current.class_def.extends.first()?;
-        let next_def_id = ext.base_def_id.or(ext.base_name.def_id)?;
-        current_def_id = next_def_id;
+        let ext = class.extends.first()?;
+        step(id, ext);
+        id = ext.base_def_id.or(ext.base_name.def_id)?;
     }
 }
 

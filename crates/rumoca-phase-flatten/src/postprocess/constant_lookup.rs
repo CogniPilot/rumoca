@@ -306,6 +306,43 @@ pub(super) fn resolve_source_constant<'a>(
     name: &rumoca_core::Reference,
     ctx: &'a Context,
 ) -> Option<(SemanticConstantId, &'a rumoca_core::Expression)> {
+    selected_source_constant(name, ctx).or_else(|| unmodified_source_constant(name, ctx))
+}
+
+pub(super) fn selected_source_constant<'a>(
+    name: &rumoca_core::Reference,
+    ctx: &'a Context,
+) -> Option<(SemanticConstantId, &'a rumoca_core::Expression)> {
+    if ctx.modified_package_scopes.is_empty() {
+        return None;
+    }
+    let path = name.component_ref()?;
+    let (leaf, prefix) = path.parts().split_last()?;
+    let declaration = leaf.def_id;
+    if let Some(&package) = ctx.imported_constants.get(&(declaration, path.span())) {
+        let scope = ctx.target_def_names.get(&package)?;
+        let value = ctx
+            .constant_values_by_scope
+            .get(&(scope.clone(), declaration))?;
+        return Some((
+            SemanticConstantId::Exposure {
+                package,
+                declaration,
+            },
+            value,
+        ));
+    }
+    let (key, value) = modified_member(name, prefix, declaration, ctx)?;
+    Some((
+        SemanticConstantId::ModifiedPackage { key, declaration },
+        value,
+    ))
+}
+
+pub(super) fn unmodified_source_constant<'a>(
+    name: &rumoca_core::Reference,
+    ctx: &'a Context,
+) -> Option<(SemanticConstantId, &'a rumoca_core::Expression)> {
     let declaration = name.target_def_id()?;
     let occurrence = name
         .instance_id()
@@ -315,7 +352,7 @@ pub(super) fn resolve_source_constant<'a>(
     // occurrence-wide override of the declaration may belong to another
     // slot, even when both packages inherit the same constant (MLS §7.3).
     if let Some(occurrence) = occurrence
-        && let Some(value) = occurrence_constant(name, occurrence, declaration, ctx)
+        && let Some(value) = occurrence_constant(name, occurrence, ctx)
     {
         return Some((SemanticConstantId::Occurrence(occurrence), value));
     }
@@ -356,19 +393,40 @@ pub(super) fn resolve_source_constant<'a>(
 fn occurrence_constant<'a>(
     name: &rumoca_core::Reference,
     occurrence: crate::ConstantOccurrenceId,
-    declaration: rumoca_core::DefId,
     ctx: &'a Context,
 ) -> Option<&'a rumoca_core::Expression> {
-    if let Some(prefix) = name.component_ref()?.parts().iter().rev().nth(1)
-        && ctx.package_def_ids.contains(&prefix.def_id)
+    let (_, prefix) = name.component_ref()?.parts().split_last()?;
+    if prefix
+        .last()
+        .is_some_and(|part| ctx.package_def_ids.contains(&part.def_id))
     {
-        let key = ctx.modified_package_key(name.instance_id()?, prefix.def_id)?;
-        let package = ctx.modified_package_scopes.get(&key)?;
-        return ctx
-            .constant_values_by_scope
-            .get(&(package.scope.clone(), declaration));
+        return None;
     }
     ctx.constant_values_by_occurrence.get(&occurrence)
+}
+
+/// Both scalar reads and record projections start with the same package
+/// member. A prefix selects its slot explicitly. A bare member uses the
+/// enclosing occurrence's type package (MLS §5.3, §7.3).
+fn modified_member<'a>(
+    name: &rumoca_core::Reference,
+    prefix: &[rumoca_core::ComponentRefPart],
+    declaration: rumoca_core::DefId,
+    ctx: &'a Context,
+) -> Option<(
+    (rumoca_core::InstanceId, rumoca_core::DefId),
+    &'a rumoca_core::Expression,
+)> {
+    let class = name.instance_id()?;
+    let key = match prefix.last() {
+        Some(part) => ctx.modified_package_key(class, part.def_id)?,
+        None => ctx.modified_type_package_key(ctx.constant_owner_for_class(class)?)?,
+    };
+    let package = ctx.modified_package_scopes.get(&key)?;
+    let value = ctx
+        .constant_values_by_scope
+        .get(&(package.scope.clone(), declaration))?;
+    Some((key, value))
 }
 
 pub(super) fn generated_constant_candidate_exists(name: &str, ctx: &Context, scope: &str) -> bool {
@@ -620,19 +678,28 @@ pub(super) fn record_member_constant_value(
     ctx: &Context,
 ) -> Option<(String, rumoca_core::Expression)> {
     let parts = name.component_ref()?.parts();
-    if parts.len() < 3 || parts.iter().any(|part| !part.subs.is_empty()) {
+    if parts.len() < 2 || parts.iter().any(|part| !part.subs.is_empty()) {
         return None;
     }
-    let (package_index, package_name) = parts[..parts.len() - 2]
+    let selection = parts[..parts.len() - 2]
         .iter()
         .enumerate()
         .rev()
         .find_map(|(index, slot)| {
             ctx.selected_package(slot.def_id, name.instance_id())
                 .map(|(_, package_name)| (index, package_name))
-        })?;
-    let record_key = format!("{package_name}.{}", parts[package_index + 1].ident);
-    let fields = &parts[package_index + 2..];
+        });
+    let root = selection.map_or(0, |(i, _)| i + 1);
+    let fields = &parts[root + 1..];
+    if let Some((slot, record)) = modified_member(name, &parts[..root], parts[root].def_id, ctx) {
+        let scope = &ctx.modified_package_scopes[&slot].scope;
+        let key = parts[root..].iter().fold(scope.to_owned(), |key, part| {
+            format!("{key}.{}", part.ident)
+        });
+        return project_record_constant(record, fields, ctx).map(|value| (key, value));
+    }
+    let (_, package_name) = selection?;
+    let record_key = format!("{package_name}.{}", parts[root].ident);
     let member_key = fields.iter().fold(record_key.clone(), |key, field| {
         format!("{key}.{}", field.ident)
     });

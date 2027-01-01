@@ -32,6 +32,7 @@ use constructor_aliases::{
     collect_component_constructor_aliases_for_class, resolve_class_ref_name,
     resolve_package_alias_chain,
 };
+pub(super) use constructor_aliases::{follow_package_alias, package_alias_target};
 pub(crate) use exact_identity_queries::resolve_function_extends_target_def_id;
 use exact_identity_queries::{
     collect_function_exposures_for_implementation, exact_function_member_name,

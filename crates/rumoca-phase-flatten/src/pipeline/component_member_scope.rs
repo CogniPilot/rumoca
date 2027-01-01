@@ -1,11 +1,29 @@
+use super::type_alias_packages::{TypePackage, component_type_packages};
 use super::*;
+use rumoca_core::{DefId, InstanceId};
+use rustc_hash::FxHashMap;
 
 #[derive(Default)]
 pub(crate) struct ComponentMemberScopes {
+    pub(crate) class_owner_components: FxHashMap<InstanceId, InstanceId>,
+    type_packages: FxHashMap<InstanceId, TypePackage>,
     members: IndexMap<rumoca_core::ComponentPath, indexmap::IndexSet<String>>,
 }
 
 impl ComponentMemberScopes {
+    /// The type's package for the precise class occurrence attached to a
+    /// source reference. Every pass rewriting the call uses this same index.
+    pub(crate) fn class_package(&self, class: InstanceId) -> Option<DefId> {
+        let owner = self
+            .class_owner_components
+            .get(&class)
+            .copied()
+            .unwrap_or(class);
+        self.type_packages
+            .get(&owner)
+            .map(|exposure| exposure.package)
+    }
+
     pub(crate) fn insert_component_member_path(&mut self, path: &rumoca_core::ComponentPath) {
         let parts = path.parts();
         for child_index in 0..parts.len() {
@@ -35,9 +53,12 @@ impl ComponentMemberScopes {
 }
 
 impl Context {
-    pub(crate) fn seed_component_member_scopes(&mut self, overlay: &InstanceOverlay) {
+    pub(crate) fn seed_component_member_scopes(
+        &mut self,
+        overlay: &InstanceOverlay,
+        index: &ast::ClassDefIndex<'_>,
+    ) -> Result<(), FlattenError> {
         let mut component_members = ComponentMemberScopes::default();
-        self.class_owner_components.clear();
         self.component_instance_references.clear();
         self.root_class_instance = None;
         for instance_data in overlay.components.values() {
@@ -52,19 +73,20 @@ impl Context {
             component_members
                 .insert_component_member_path(&class_data.qualified_name.to_component_path());
             if let Some(owner_component) = class_data.owner_component_id {
-                self.class_owner_components
+                component_members
+                    .class_owner_components
                     .insert(class_data.instance_id, owner_component);
             } else {
                 self.root_class_instance = Some(class_data.instance_id);
             }
         }
-        self.component_members = std::sync::Arc::new(component_members);
         self.seed_package_selections(overlay);
+        component_members.type_packages = component_type_packages(overlay, index, self)?;
+        self.component_members = std::sync::Arc::new(component_members);
+        Ok(())
     }
 
-    /// Record each class occurrence's package redeclarations (slot to selected
-    /// package) and the package slot each component occurrence's type is
-    /// spelled through (`Medium.BaseProperties medium`).
+    /// Record each class occurrence's virtual class selections (MLS §7.3).
     fn seed_package_selections(&mut self, overlay: &InstanceOverlay) {
         self.class_package_selections = overlay
             .classes
@@ -77,19 +99,6 @@ impl Context {
                     .map(|(slot, selection)| (*slot, selection.target_def_id))
                     .collect();
                 (class_data.instance_id, selections)
-            })
-            .collect();
-        self.component_type_slots = overlay
-            .components
-            .values()
-            .filter_map(|instance_data| {
-                Some((
-                    instance_data.instance_id,
-                    (
-                        instance_data.type_reference_root_def_id?,
-                        instance_data.owner_class_id,
-                    ),
-                ))
             })
             .collect();
     }
@@ -114,6 +123,16 @@ impl Context {
             slot = *selected.get(&slot)?;
         }
         None
+    }
+
+    /// The modifier of the package supplying a component's type, including
+    /// through lexical members of other types in that package.
+    pub(crate) fn modified_type_package_key(
+        &self,
+        component: InstanceId,
+    ) -> Option<(InstanceId, DefId)> {
+        let slot = self.component_members.type_packages.get(&component)?.slot?;
+        self.modified_package_key(slot.body.0, slot.declaration)
     }
 
     /// The package a class slot denotes inside `class_instance` (MLS §7.3):
@@ -155,8 +174,15 @@ impl Context {
         self.class_package_selections
             .values()
             .flat_map(|selections| selections.values().copied())
-            .chain(self.component_type_slots.values().map(|&(slot, _)| slot))
-            .chain(self.component_type_alias_packages.values().copied())
+            .chain(
+                self.component_members
+                    .type_packages
+                    .values()
+                    .flat_map(|exposure| {
+                        std::iter::once(exposure.package)
+                            .chain(exposure.slot.map(|slot| slot.declaration))
+                    }),
+            )
             .filter(|package| self.package_def_ids.contains(package))
             .filter_map(|package| self.target_def_names.get(&package).cloned())
             .collect()
@@ -170,7 +196,7 @@ impl Context {
         component: rumoca_core::InstanceId,
         declaration: rumoca_core::DefId,
     ) -> Option<(rumoca_core::DefId, &rumoca_core::Expression)> {
-        let package = *self.component_type_alias_packages.get(&component)?;
+        let package = self.component_constant_package(component)?;
         let name = self.target_def_names.get(&package)?;
         self.constant_values_by_scope
             .get(&(name.clone(), declaration))
@@ -297,8 +323,10 @@ impl Context {
         &self,
         component: rumoca_core::InstanceId,
     ) -> Option<(rumoca_core::DefId, &str)> {
-        let &(slot, owner_class) = self.component_type_slots.get(&component)?;
-        self.selected_package(slot, owner_class)
+        let exposure = self.component_members.type_packages.get(&component)?;
+        exposure.slot?;
+        let package = exposure.package;
+        Some((package, self.target_def_names.get(&package)?.as_str()))
     }
 
     /// The package selecting the type of a component occurrence, either
@@ -307,20 +335,18 @@ impl Context {
         &self,
         component: rumoca_core::InstanceId,
     ) -> Option<rumoca_core::DefId> {
-        self.component_type_alias_packages
+        self.component_members
+            .type_packages
             .get(&component)
-            .copied()
-            .or_else(|| {
-                self.component_type_package(component)
-                    .map(|(package, _)| package)
-            })
+            .map(|exposure| exposure.package)
     }
 
     pub(crate) fn constant_owner_for_class(
         &self,
         class_instance: rumoca_core::InstanceId,
     ) -> Option<rumoca_core::InstanceId> {
-        self.class_owner_components
+        self.component_members
+            .class_owner_components
             .get(&class_instance)
             .copied()
             .or_else(|| {
@@ -342,7 +368,10 @@ impl Context {
         &self,
         class_instance: rumoca_core::InstanceId,
     ) -> Option<&rumoca_core::ComponentReference> {
-        let owner = self.class_owner_components.get(&class_instance)?;
+        let owner = self
+            .component_members
+            .class_owner_components
+            .get(&class_instance)?;
         self.component_instance_references.get(owner)
     }
 

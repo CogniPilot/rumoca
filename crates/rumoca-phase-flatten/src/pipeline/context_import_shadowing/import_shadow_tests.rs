@@ -121,7 +121,11 @@ fn instance_component_member_shadows_import_alias_during_equation_qualification(
         },
     );
     let mut ctx = Context::new();
-    ctx.seed_component_member_scopes(&overlay);
+    ctx.seed_component_member_scopes(
+        &overlay,
+        &ast::ClassDefIndex::from_tree(&ast::ClassTree::default()),
+    )
+    .unwrap();
 
     let imported_medium = rumoca_core::DefId::new(31);
     let dynamic_viscosity = rumoca_core::DefId::new(32);

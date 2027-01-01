@@ -1023,6 +1023,7 @@ fn apply_class_override_constant_modifiers(
                 ctx.modified_package_scopes
                     .entry((owner, slot))
                     .or_insert_with(|| ModifiedPackage {
+                        target: class_override.target_def_id,
                         scope: scope.to_owned(),
                         declarations: Default::default(),
                     })
@@ -1177,7 +1178,12 @@ pub(crate) fn inject_alias_constants_from_specialized_child_components(
         if shared && child.is_primitive {
             continue;
         }
-        let alias_scope = (!shared).then(|| format!("{}.{alias}", request.comp_scope));
+        // An explicit selection already populated the alias, including its
+        // outer modifiers. Replaying the package defaults here would undo
+        // those modifiers when a child uses the alias (MLS §7.2–7.3).
+        let populated = selected.is_some() && selected == package.def_id;
+        let alias_scope =
+            (!shared && !populated).then(|| format!("{}.{alias}", request.comp_scope));
         let child_scope = (!child.is_primitive).then(|| child_path.to_flat_string());
         let scopes = [
             alias_scope.as_deref(),

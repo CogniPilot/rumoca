@@ -534,6 +534,21 @@ impl ClassOverride {
     }
 }
 
+/// How a statically resolved component type found its enclosing class.
+/// A lexical member can inherit the enclosing occurrence's package selection.
+/// A qualified type names its own package (MLS §5.3 and §7.3).
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub enum TypePackageOrigin {
+    /// The class that supplied an unqualified member.
+    Member(DefId),
+    /// The package named by a qualified type. A relative prefix such as
+    /// `Sub` in `Sub.P` can itself be a lexical member of a selected package.
+    Qualified {
+        package: DefId,
+        member_of: Option<DefId>,
+    },
+}
+
 /// Instance-specific data for a component.
 ///
 /// This is stored in an overlay map keyed by DefId, rather than
@@ -574,6 +589,9 @@ pub struct InstanceData {
     /// For `Medium.State`, this identifies the `Medium` class/package slot
     /// without recovering semantic structure from the rendered type name.
     pub type_reference_root_def_id: Option<DefId>,
+    /// For a type resolved without a dynamic root, its lexical origin.
+    #[serde(default)]
+    pub type_package_origin: Option<TypePackageOrigin>,
     /// Lexical scope where this component declaration was written.
     #[serde(default)]
     pub declaration_source_scope: Option<DefId>,
@@ -723,6 +741,7 @@ impl Default for InstanceData {
             type_name: String::new(),
             type_def_id: None,
             type_reference_root_def_id: None,
+            type_package_origin: None,
             declaration_source_scope: None,
             class_overrides: IndexMap::default(),
             has_forwarding_class_redeclare: false,

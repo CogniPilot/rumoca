@@ -1191,6 +1191,7 @@ struct InstanceDataBuild<'a> {
     type_name: String,
     type_def_id: Option<DefId>,
     type_reference_root_def_id: Option<DefId>,
+    type_package_origin: Option<ast::instance::TypePackageOrigin>,
     declaration_source_scope: Option<rumoca_core::DefId>,
     class_overrides: ast::ClassOverrideMap,
     has_forwarding_class_redeclare: bool,
@@ -1259,6 +1260,7 @@ fn build_instance_data(
         // type names using lexical package anchors.
         type_def_id: args.type_def_id.or(args.comp.type_name.def_id),
         type_reference_root_def_id: args.type_reference_root_def_id,
+        type_package_origin: args.type_package_origin,
         declaration_source_scope: args.declaration_source_scope,
         class_overrides: args.class_overrides,
         has_forwarding_class_redeclare: args.has_forwarding_class_redeclare,
@@ -1459,6 +1461,10 @@ fn instantiate_component(
         ctx.inherited_evaluate(),
     );
     let effective_variability = resolve_effective_variability(comp, ctx.inherited_variability());
+    let type_reference_root_def_id = (comp.type_name.name.len() > 1)
+        .then_some(comp.type_name.def_id)
+        .flatten()
+        .filter(|root_def_id| Some(*root_def_id) != comp.type_def_id);
     let (instance_data, binding_for_record_expansion, binding_source_for_record_expansion) =
         build_instance_data(InstanceDataBuild {
             instance_id,
@@ -1468,10 +1474,12 @@ fn instantiate_component(
             dims_expr,
             type_name: type_name.clone(),
             type_def_id: comp.type_def_id,
-            type_reference_root_def_id: (comp.type_name.name.len() > 1)
-                .then_some(comp.type_name.def_id)
-                .flatten()
-                .filter(|root_def_id| Some(*root_def_id) != comp.type_def_id),
+            type_reference_root_def_id,
+            type_package_origin: if type_reference_root_def_id.is_none() && class_def.is_some() {
+                type_lookup::type_package_origin(tree, comp, declaration_source_scope)
+            } else {
+                None
+            },
             declaration_source_scope,
             class_overrides: class_overrides.clone(),
             has_forwarding_class_redeclare,

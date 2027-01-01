@@ -4,7 +4,7 @@ High-level release summary by `0.x` line. Patch releases are rolled up into thei
 
 ## 0.12.0
 
-See the [release notes](https://github.com/CogniPilot/rumoca/releases/tag/v0.12.0) for changes since 0.11.1. This release adds a browser simulator with a drivable City world, separate downloads for the Modelica library and Standard Pack, and GPU robot training benchmarks. The compiler can read fixed parameters from packaged text files. The solver now keeps values on either side of a state event separate when interpolating delayed signals.
+See the [release notes](https://github.com/CogniPilot/rumoca/releases/tag/v0.12.0) for changes since 0.11.1. This release adds a browser simulator with a drivable City world, separate downloads for the Modelica library and Standard Pack, and GPU robot training benchmarks. The compiler can read fixed parameters from packaged text files. Nested models and functions now use the constants set by inline package redeclarations ([#1198](https://github.com/CogniPilot/rumoca/issues/1198)). The solver now keeps values on either side of a state event separate when interpolating delayed signals.
 
 ## 0.11.0
 

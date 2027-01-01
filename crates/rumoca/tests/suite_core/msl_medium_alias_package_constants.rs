@@ -180,3 +180,52 @@ fn an_inherited_medium_alias_wins_over_the_enclosing_package_alias() {
         );
     }
 }
+
+/// The inherited model computes h through a package function and u directly
+/// with cv_const. Both read the same modified water instance (MLS §7.3).
+#[test]
+fn inline_water_heat_capacities_reach_base_properties() {
+    let root = rumoca_core::required_msl_root(env!("CARGO_MANIFEST_DIR"));
+    let source = r#"
+model WaterSource
+  replaceable package Medium = Modelica.Media.Water.ConstantPropertyLiquidWater;
+  Medium.BaseProperties medium;
+equation
+  medium.p = 101325;
+  medium.T = 303.15 + time;
+end WaterSource;
+
+model ModifiedWater
+  WaterSource source(redeclare package Medium =
+    Modelica.Media.Water.ConstantPropertyLiquidWater(cp_const=1000, cv_const=1000));
+  output Real enthalpy = source.medium.h;
+  output Real internalEnergy = source.medium.u;
+end ModifiedWater;
+"#;
+    let compiled = Compiler::new()
+        .model("ModifiedWater")
+        .source_root(root.to_string_lossy().as_ref())
+        .compile_str_dae(source, "ModifiedWater.mo")
+        .expect("compile modified water");
+    let result = rumoca_sim::simulate_dae_with_diagnostics(
+        &compiled.dae,
+        &rumoca_sim::SimOptions {
+            t_end: 1.0,
+            dt: Some(0.5),
+            ..Default::default()
+        },
+    )
+    .expect("simulate modified water");
+    assert_eq!(result.times.last(), Some(&1.0));
+    for name in ["enthalpy", "internalEnergy"] {
+        let column = result.names.iter().position(|n| n == name).unwrap();
+        for (time, value) in result.times.iter().zip(&result.data[column]) {
+            // The library's zero-enthalpy temperature is 273.15 K.
+            let expected = 1000.0 * (30.0 + time);
+            assert!(
+                (value - expected).abs() < 1e-7,
+                "{name} at {time} = {value}"
+            );
+        }
+    }
+}
