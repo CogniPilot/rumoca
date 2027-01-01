@@ -161,6 +161,27 @@ fn external_parity_requires_an_isolated_directory_and_an_exact_roster() {
     }
 }
 
+#[test]
+fn parity_resolves_both_libraries_from_the_workspace_before_serializing() {
+    let workspace = tempfile::tempdir().unwrap();
+    let root = workspace.path();
+    fs::create_dir(root.join("rumoca")).unwrap();
+    let mut dirs = Options {
+        library_root: Some(PathBuf::from("rumoca")),
+        omc_library_root: Some(PathBuf::from("omc")),
+    };
+    assert!(dirs.resolve(root).is_err());
+    fs::create_dir(root.join("omc")).unwrap();
+    dirs.resolve(root).unwrap();
+    let mut config = serde_json::Map::new();
+    dirs.apply(&mut config);
+    for (key, path) in [("library_root", "rumoca"), ("omc_library_root", "omc")] {
+        let expected = root.join(path).canonicalize().unwrap();
+        assert_eq!(config[key], json!(expected));
+    }
+    assert_eq!(config["all_omc_targets"], true);
+}
+
 fn fixture(root: &Path, measured: bool) -> Plan {
     let mut lib = example();
     let roster = lib.roster.as_ref().unwrap();
