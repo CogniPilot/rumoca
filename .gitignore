@@ -42,6 +42,7 @@ msl
 !packages/rumoca-web/*.html
 !packages/rumoca-web/viz/*.html
 !packages/model-browser/reference.html
+!packages/library-report/index.html
 # The simulation viewer's pages and markup are source.
 !packages/lab/*.html
 !packages/lab/viewer/**/*.html

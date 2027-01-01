@@ -50,6 +50,11 @@ fn run_simulation_parity_reference_command(
         "--rumoca-stage-workers".to_string(),
         msl_stage_parallelism().to_string(),
     ];
+    if let Some(root) = &parity_config().library_root {
+        let root = parity_config().omc_library_root.as_ref().unwrap_or(root);
+        args.push("--library-root".into());
+        args.push(root.to_string_lossy().into_owned());
+    }
     // The canonical flow restricts the OMC baseline to models rumoca already
     // simulates, which keeps the gate fast. The long-budget diagnostic lanes opt
     // out via `all_omc_targets` because their whole point is to compare models
@@ -203,6 +208,21 @@ fn reference_stage_failure(error: io::Error) -> MslParityUnmeasuredReason {
 
 const OMC_UNAVAILABLE_PREFIX: &str = "omc unavailable:";
 
+fn parity_context(omc_version: String) -> io::Result<ParityStepContext> {
+    Ok(ParityStepContext {
+        tools_exe: resolve_msl_tools_exe()?,
+        omc_version,
+        workers: omc_parity_workers(),
+        omc_threads: omc_parity_threads(),
+    })
+}
+
+/// External surveys use their own roster and never reuse the pinned MSL cache.
+pub(crate) fn run_library_reference(targets: &Path) -> io::Result<()> {
+    let context = parity_context(current_omc_version()?)?;
+    run_simulation_parity_reference_command(&context, targets, false)
+}
+
 fn run_msl_parity_reference_stage(summary: &MslSummary) -> io::Result<()> {
     let stage_start = Instant::now();
     let force_refresh = force_omc_parity_refresh_enabled();
@@ -215,12 +235,7 @@ fn run_msl_parity_reference_stage(summary: &MslSummary) -> io::Result<()> {
     }
     let omc_version = current_omc_version()
         .map_err(|error| io::Error::other(format!("{OMC_UNAVAILABLE_PREFIX} {error}")))?;
-    let context = ParityStepContext {
-        tools_exe: resolve_msl_tools_exe()?,
-        omc_version,
-        workers: omc_parity_workers(),
-        omc_threads: omc_parity_threads(),
-    };
+    let context = parity_context(omc_version)?;
     println!(
         "MSL parity targets: simulation={} (workers={})",
         sim_targets.len(),

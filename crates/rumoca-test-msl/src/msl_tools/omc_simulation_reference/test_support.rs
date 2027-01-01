@@ -21,6 +21,7 @@ pub(super) fn test_args() -> Args {
         balance_results_file: None,
         results_dir: None,
         target_models_file: None,
+        library_root: None,
         trace_exclusions_file: None,
         reference_policy: Default::default(),
         rumoca_sim_ok_only: false,

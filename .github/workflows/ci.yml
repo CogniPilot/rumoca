@@ -3698,6 +3698,26 @@ jobs:
           find gh-pages -type f
           EOF
 
+      - name: Stage the Buildings report alongside the guides
+        if: steps.site.outputs.assemble == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --test packages/library-report/report.test.cjs
+          site=gh-pages/library-report
+          mkdir -p "$site"
+          cp packages/library-report/{index.html,report.js,report.css} assets/brand/rumoca.svg "$site/"
+          # Nightly updates data independently. Keep a snapshot in the Pages
+          # artifact when one is available at deployment time.
+          data="$RUNNER_TEMP/buildings-results.json"
+          if curl -fsS --max-time 12 --max-filesize 16777216 \
+              "https://raw.githubusercontent.com/CogniPilot/rumoca/library-reports/results.json" -o "$data" &&
+              jq -e '.schema == 1 and .focused == false and .libraries[0].library.id == "Buildings_latest"' "$data" >/dev/null; then
+            cp "$data" "$site/results.json"
+          else
+            echo "No saved Buildings report. The dashboard will request the latest nightly results."
+          fi
+
       - name: Set up Python for the F-16 browser lab
         if: steps.site.outputs.assemble == 'true' && hashFiles('packages/playground/labs/f16/build.mjs') != ''
         uses: actions/setup-python@v6

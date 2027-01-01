@@ -141,7 +141,12 @@ fn build_summary_from_counters(
 ) -> MslSummary {
     MslSummary {
         git_commit: current_git_commit(),
-        msl_version: MSL_VERSION.to_string(),
+        msl_version: if parity_config().library_root.is_some() {
+            "external"
+        } else {
+            MSL_VERSION
+        }
+        .to_string(),
         total_mo_files: inputs.total_mo_files,
         parse_errors: inputs.parse_errors,
         resolve_errors: 0,

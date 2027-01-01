@@ -32,6 +32,7 @@ mod retry_policy;
 mod runtime;
 mod session_pool;
 mod simulation_result;
+mod sources;
 mod speed_report;
 mod state_selection;
 #[cfg(test)]
@@ -110,6 +111,9 @@ pub struct Args {
     /// Optional explicit model list JSON (array or object.model_names)
     #[arg(long)]
     target_models_file: Option<PathBuf>,
+    /// Compare the exact installed library closure used for this survey.
+    #[arg(long, requires_all = ["target_models_file", "results_dir", "force"], conflicts_with_all = ["calibration_pass", "audit_reference_tolerances"])]
+    library_root: Option<PathBuf>,
     /// Optional trace-exclusion model list JSON (array or object.model_names)
     #[arg(long)]
     trace_exclusions_file: Option<PathBuf>,
@@ -373,7 +377,10 @@ struct InitialConditionSummary {
 }
 
 fn reference_paths(args: &Args) -> MslPaths {
-    let paths = MslPaths::current();
+    let mut paths = MslPaths::current();
+    if let Some(root) = &args.library_root {
+        paths.msl_dir.clone_from(root);
+    }
     match &args.results_dir {
         Some(dir) => paths.with_results_dir(dir),
         None if args.reference_policy.audit_reference_tolerances => {
@@ -680,7 +687,7 @@ fn run_dry_run(paths: &MslPaths, model_names: &[String], args: &Args) -> Result<
     // Emit the exact command stream a persistent session worker would send:
     // the one-time MSL loads followed by a `simulate(...)` per model.
     let sample = model_names.iter().take(10).cloned().collect::<Vec<_>>();
-    let mut lines = msl_load_lines(paths)?;
+    let mut lines = sources::Sources::new(args, paths)?.commands;
     for model in &sample {
         if args.use_experiment_stop_time {
             lines.push(format!(
@@ -878,8 +885,7 @@ fn session_pool_config(
     models: usize,
 ) -> Result<SessionPoolConfig> {
     Ok(SessionPoolConfig {
-        msl_exprs: msl_load_lines(paths)?,
-        services_package: omc_services_package(paths),
+        sources: sources::Sources::new(args, paths)?,
         work_dir: paths.sim_work_dir.clone(),
         omc_threads: args.omc_threads,
         startup_timeout: Duration::from_secs(60),
@@ -933,7 +939,7 @@ fn run_session_pending(
         .count();
     let total = models.len();
     println!(
-        "OMC session pool: {} persistent omc worker(s) ({pinned} pinned; {physical_cores} physical cores, headroom reserved) over {total} models (MSL loaded once per worker)",
+        "OMC session pool: {} persistent omc worker(s) ({pinned} pinned; {physical_cores} physical cores, headroom reserved) over {total} models (sources loaded once per worker)",
         config.worker_count
     );
     let job = TimedSimulation {
@@ -1343,6 +1349,9 @@ fn hydrate_omc_fields_from_cached(current: &mut SimModelResult, cached: &SimMode
 /// cohort model is absent, so one constant covering every entry would publish a
 /// false rationale the moment a non-stochastic model is excluded.
 fn load_trace_exclusions(args: &Args, paths: &MslPaths) -> Result<BTreeMap<String, String>> {
+    if args.library_root.is_some() && args.trace_exclusions_file.is_none() {
+        return Ok(BTreeMap::new());
+    }
     let default_file = paths.repo_root.join(TRACE_EXCLUSIONS_FILE_REL);
     let file = args
         .trace_exclusions_file
@@ -1580,13 +1589,17 @@ fn finalize_and_write_output(
         &trace_summary,
         &assertions,
     );
-    let agreeing_models = agreeing_model_names(&trace_report);
-    speed_report::write_and_print_speed_comparison(
-        paths,
-        rumoca_runtimes,
-        &state,
-        &agreeing_models,
-    )?;
+    // The speed dashboard and its web assets belong to the MSL report.
+    // The library survey renders its own summary from the comparison JSON.
+    if args.library_root.is_none() {
+        let agreeing_models = agreeing_model_names(&trace_report);
+        speed_report::write_and_print_speed_comparison(
+            paths,
+            rumoca_runtimes,
+            &state,
+            &agreeing_models,
+        )?;
+    }
     Ok(())
 }
 

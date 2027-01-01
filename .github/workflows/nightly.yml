@@ -8,6 +8,7 @@ name: Nightly
 #   * the cross-backend MSL suites (`msl-external-tests`), which exercise
 #     generated Solve targets outside the pull-request critical path;
 #   * a real fuzzing budget for the parser.
+#   * the OpenModelica development Buildings roster and public trace report.
 #   * once a week (Sundays, UTC) or on request, a survey of every Buildings
 #     library example and validation model (`buildings-survey`), whose
 #     compiling, simulating models feed the Buildings gate's target list.
@@ -24,6 +25,11 @@ on:
         required: false
         default: '4'
         type: string
+      library_survey:
+        description: 'Compare development Buildings against OMC and publish the report from main'
+        required: false
+        default: false
+        type: boolean
       buildings_survey:
         description: 'Run the Buildings library survey now (it otherwise runs on Sundays)'
         required: false
@@ -415,6 +421,216 @@ jobs:
             target/msl/results/sim_trace_comparison.json
             target/msl/results/msl_band_table.json
           if-no-files-found: warn
+
+  # Compare the full development Buildings roster. Keep the weekly survey
+  # of the released library independent of this OMC comparison.
+  library-plan:
+    name: Freeze OpenModelica library versions and model lists
+    if: github.event_name == 'schedule' || inputs.library_survey
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Resolve the OMC reports and build the survey CLI once
+        id: plan
+        env:
+          CARGO_PROFILE_DEV_DEBUG: '0'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo xtask verify library-survey plan --out target/library-plan --only Buildings_latest
+          install -s target/debug/xtask target/library-plan/xtask
+          echo "matrix=$(cat target/library-plan/matrix.json)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: library-plan
+          path: target/library-plan
+          if-no-files-found: error
+          retention-days: 7
+
+  library-shards:
+    name: ${{ matrix.name }} (models ${{ matrix.first }}–${{ matrix.last }})
+    needs: [library-plan, msl-sweep-build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      max-parallel: 12
+      matrix: ${{ fromJSON(needs.library-plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/apt-install
+        with:
+          packages: libudev-dev zstd
+      - uses: DeterminateSystems/nix-installer-action@v22
+        with:
+          determinate: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: library-plan
+          path: target/library-plan
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: '*-nix-closure'
+          path: target/nix-cache
+          merge-multiple: true
+      - name: Import the same compiler and OMC closures as the MSL sweep
+        shell: bash
+        run: |
+          set -euo pipefail
+          for archive in target/nix-cache/{openmodelica-cli,msl-artifacts}-closure.nar.zst; do
+            zstd --decompress --stdout "$archive" | nix-store --import
+          done
+          nix build .#openmodelica-cli --out-link result-openmodelica
+          nix build .#msl-artifacts --out-link result-msl-artifacts
+          echo "$PWD/result-openmodelica/bin" >> "$GITHUB_PATH"
+          chmod +x target/library-plan/xtask
+      - name: Install this revision and its dependencies in an isolated package directory
+        shell: bash
+        env:
+          TASK: ${{ matrix.task }}
+        run: |
+          set -euo pipefail
+          target/library-plan/xtask verify library-survey stage \
+            --plan target/library-plan --task "$TASK" --out target/library
+          install -D -m644 target/library/inputs.json target/library/results/inputs.json
+      - name: Compile, simulate and compare all requested targets with OMC
+        shell: bash
+        run: |
+          set -euo pipefail
+          export OPENMODELICALIBRARY="$PWD/target/library/home/.openmodelica/libraries"
+          # Some packages have no models both compilers simulate. The report
+          # verifies the two outputs, and records those runs as unmeasured.
+          target/library-plan/xtask verify msl-parity \
+            --library-root "$PWD/target/library/rumoca" \
+            --omc-library-root "$OPENMODELICALIBRARY" \
+            --sim-targets-file "$PWD/target/library/targets.json" \
+            --results-dir "$PWD/target/library/results" \
+            --no-remote-quality-baseline --allow-unmeasured-parity \
+            --prebuilt-test-binary "$PWD/result-msl-artifacts/bin/msl_tests" \
+            --prebuilt-model-worker "$PWD/result-msl-artifacts/bin/rumoca-worker" \
+            --prebuilt-sim-worker "$PWD/result-msl-artifacts/bin/rumoca-sim-worker" \
+            --stage-parallelism 3 --sim-parallelism 3 \
+            --sim-worker-memory-mb 2048 --sim-total-memory-mb 6144 \
+            --monitor-interval-secs 30 --budget-profile ci
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: library-results-${{ matrix.task }}
+          path: |
+            target/library/results/inputs.json
+            target/library/results/msl_results.json
+            target/library/results/omc_simulation_reference.json
+            target/library/results/sim_trace_comparison.json
+            target/library/results/msl_band_table.json
+          if-no-files-found: warn
+          retention-days: 7
+
+  library-report:
+    name: Library compilation and trace parity report
+    needs: [library-plan, library-shards]
+    if: ${{ !cancelled() && needs.library-plan.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      report-id: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: library-plan
+          path: target/library-plan
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: library-results-*
+          path: target/library-results
+      - name: Reconcile all planned models, including missing jobs
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          chmod +x target/library-plan/xtask
+          target/library-plan/xtask verify library-survey report \
+            --plan target/library-plan --artifacts target/library-results --out target/library-report \
+            --commit "$GITHUB_SHA" --run "$GITHUB_RUN_ID"
+      - uses: actions/upload-artifact@v6
+        id: upload
+        if: ${{ !cancelled() }}
+        with:
+          name: library-report
+          path: target/library-report
+          if-no-files-found: error
+          retention-days: 30
+      - name: Link the report in the run summary
+        if: ${{ !cancelled() && steps.upload.outcome == 'success' }}
+        env:
+          REPORT: ${{ steps.upload.outputs.artifact-url }}
+        shell: bash
+        run: |
+          {
+            head -n 10 target/library-report/README.md
+            echo
+            echo "[Download the per-library report and JSON]($REPORT)"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # Only the publisher can write. It consumes the report by artifact ID and
+  # never builds or executes a package, a compiler, or downloaded scripts.
+  publish-library-report:
+    name: Publish the nightly report on the library-reports branch
+    needs: library-report
+    if: >-
+      !cancelled() && github.ref == 'refs/heads/main' &&
+      (github.event_name == 'schedule' || inputs.library_survey) &&
+      needs.library-report.outputs.report-id != ''
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v8
+        with:
+          artifact-ids: ${{ needs.library-report.outputs.report-id }}
+          path: ${{ runner.temp }}/report
+          merge-multiple: true
+      - name: Append the validated report to its own branch
+        shell: bash
+        run: |
+          set -euo pipefail
+          report="$RUNNER_TEMP/report"
+          jq -e --arg sha "$GITHUB_SHA" --arg run "$GITHUB_RUN_ID" \
+            '.commit == $sha and (.run | tostring) == $run and .focused == false and
+             any(.libraries[]; .results.totals.received > 0)' "$report/results.json"
+          ref=refs/heads/library-reports
+          previous=$(git ls-remote origin "$ref")
+          parent=()
+          if [[ -n "$previous" ]]; then
+            git fetch --no-tags --depth=1 origin "$ref"
+            git cat-file -e FETCH_HEAD:results.json
+            parent=(-p FETCH_HEAD)
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          export GIT_INDEX_FILE="$RUNNER_TEMP/report-index"
+          git read-tree --empty
+          git --work-tree="$report" add -f -- README.md results.json 'libraries/*.md'
+          tree=$(git write-tree)
+          commit=$(git commit-tree "$tree" "${parent[@]}" -m "Library survey for $GITHUB_SHA (run $GITHUB_RUN_ID)")
+          git push origin "$commit:$ref"
+          {
+            echo "[Buildings dashboard](https://cognipilot.github.io/rumoca/library-report/)"
+            echo "[Permanent report for this run](https://github.com/$GITHUB_REPOSITORY/blob/$commit/README.md)"
+          } >> "$GITHUB_STEP_SUMMARY"
 
   # The Buildings survey runs weekly: a schedule-triggered run on a Sunday
   # (UTC), or a dispatch that asks for it.

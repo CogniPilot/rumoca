@@ -5,6 +5,7 @@ mod balance_pipeline_balance_cohort;
 mod balance_pipeline_config;
 mod balance_pipeline_core;
 mod balance_pipeline_example_targets;
+mod balance_pipeline_library;
 mod balance_pipeline_merge;
 mod balance_pipeline_perf;
 mod balance_pipeline_quality_gate;

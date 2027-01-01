@@ -302,6 +302,71 @@ cargo xtask help repo msl
 cargo xtask help repo cli install
 ```
 
+## Nightly library comparison
+
+The [Buildings dashboard](https://cognipilot.github.io/rumoca/library-report/)
+shows where each example stopped and how closely the completed simulations
+match OpenModelica (OMC). Select a failure or a trace band, then open a
+model to copy its local command. The [nightly workflow](https://github.com/CogniPilot/rumoca/actions/workflows/nightly.yml)
+also saves an offline `library-report` artifact with HTML, Markdown and JSON.
+
+### Run it locally
+
+Run from the repository root with `omc` on `PATH` and the standard build
+tools installed. OMC compiles and executes code from the library, including
+external functions. Use a trusted source or an isolated environment. A
+complete run can take several hours.
+
+```bash
+cargo xtask verify library-survey run --jobs 3
+```
+
+Open `target/library-survey/Buildings_latest/report/index.html` during or
+after the run. Each completed batch updates the report. After an interruption
+run the same command with `--resume`. This reuses the model list, package
+index and verified batches for the same Git commit and selection. Use a new
+`--out` directory after changing the compiler or library inputs.
+
+For one model, use its fully qualified name. This keeps the staged sources
+and traces and prints their location.
+
+```bash
+cargo xtask verify library-survey run --model Buildings.Fluid.Sources.Examples.PropertySource_h
+```
+
+The command writes a report before returning an error for missing results or
+a run without any trace comparison. For a single model that fails to compile,
+read its phase and diagnostic in the report and inspect `task-0.log`.
+
+### Read the results
+
+The planner follows the development version of Buildings in
+[OpenModelica’s test configuration](https://github.com/OpenModelica/OpenModelicaLibraryTesting/blob/master/configs/conf.json).
+It snapshots the names and revision from the
+[Buildings_latest report](https://libraries.openmodelica.org/branches/master/Buildings_latest/Buildings_latest.html).
+Both compilers receive the same Buildings revision. OMC uses its own
+ModelicaServices implementation and Rumoca uses the corresponding generic
+implementation. See `plan/plan.json` and the per-batch `inputs.json` for
+the recorded inputs.
+
+- The compile target includes every named example that OMC built upstream.
+- The simulation and high-parity targets include every example that OMC
+  both built and simulated upstream. High parity requires the strict
+  high band on at least 95% of those examples.
+- Trace comparisons use fresh OMC simulations with Rumoca’s comparison
+  settings. OMC’s separate checks against the library’s saved reference
+  data do not determine the target. A failed local OMC run, missing trace
+  or skipped comparison cannot count as high.
+
+The full list includes upstream failures so readers can inspect both
+compilers’ results. The report separates missing jobs from compiler errors.
+These runs leave the MSL quality baseline unchanged.
+
+The scheduled workflow tests `Buildings_latest`. For a manual run, enable
+`library_survey` under **Nightly → Run workflow**. Runs on `main` publish to
+the [library-reports branch](https://github.com/CogniPilot/rumoca/tree/library-reports).
+The dashboard reads this branch independently of guide deployments.
+
 ## Parser Grammar Regeneration
 
 The Modelica parser is generated from
