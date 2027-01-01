@@ -318,6 +318,74 @@ fn a_statement_between_leaves_an_unwritten_local_undefined() {
     }
 }
 
+/// The branch that writes the local returns only one level deeper, so the
+/// written path can also continue into the loop. A Newton solver with a
+/// zero-step certificate has this shape: the certificate computes a direction
+/// and returns if it holds; otherwise the loop computes the direction anew.
+const WRITTEN_PATH_CONTINUES: &str = r#"
+model WrittenPathContinues
+  function f
+    input Real x;
+    input Real tol;
+    output Real y;
+  protected
+    Real d, scale;
+  algorithm
+    y := 0;
+    scale := 1;
+    if x < tol then
+      d := 2*x;
+      if d < tol then
+        y := 1;
+        return;
+      end if;
+    end if;
+    scale := 1;
+    for i in 1:3 loop
+      if y > 50 then
+        break;
+      end if;
+      d := -x*scale;
+      if i == 3 then
+        return;
+      end if;
+      y := y + d;
+    end for;
+  end f;
+  Real y = f(if time < 0.25 then 0.25 elseif time < 0.5 then 0.75 else 2, 1);
+end WrittenPathContinues;
+"#;
+
+/// The three paths of one function give their values: the certificate
+/// returns, the written path continues into the loop, and the path that
+/// never wrote the local reaches the loop without it.
+#[test]
+fn a_written_path_that_continues_keeps_the_other_path_undefined() {
+    let result = simulate("WrittenPathContinues", WRITTEN_PATH_CONTINUES)
+        .unwrap_or_else(|error| panic!("every path writes `d` before it reads it: {error}"));
+    let y = column(&result, "y");
+    let (mut returned, mut continued, mut unwritten) = (0, 0, 0);
+    for (sample, time) in result.times.iter().enumerate() {
+        let expected = if *time < 0.24 {
+            returned += 1;
+            1.0
+        } else if *time > 0.26 && *time < 0.49 {
+            continued += 1;
+            -1.5
+        } else if *time > 0.51 {
+            unwritten += 1;
+            -4.0
+        } else {
+            continue;
+        };
+        assert_eq!(y[sample], expected, "y({time})");
+    }
+    assert!(
+        returned > 0 && continued > 0 && unwritten > 0,
+        "each path is sampled: {returned}, {continued}, {unwritten}"
+    );
+}
+
 /// A branch that always fails never reaches the read after it, so it leaves
 /// no undefined path there.
 #[test]
