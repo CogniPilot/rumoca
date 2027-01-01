@@ -30,15 +30,15 @@ Composition of the shipped binaries:
 
 | License | Crates |
 |---|---|
-| Apache License 2.0 | 491 |
+| Apache License 2.0 | 504 |
 | MIT License | 86 |
 | Unicode License v3 | 19 |
 | ISC License | 8 |
 | zlib License | 7 |
+| BSD 3-Clause "New" or "Revised" License | 5 |
 | BSD 2-Clause "Simplified" License | 3 |
 | Community Data License Agreement Permissive 2.0 | 2 |
 | Mozilla Public License 2.0 | 2 |
-| BSD 3-Clause "New" or "Revised" License | 1 |
 
 Where a crate is offered under more than one license, the one shown is the one
 Rumoca selects, in the preference order recorded in `infra/licenses/about.toml`
@@ -599,10 +599,14 @@ Used by:
 
 Used by:
 
+- [hound 3.5.1](https://github.com/ruuda/hound)
 - [lru-slab 0.1.2](https://github.com/Ralith/lru-slab)
 - [miette 7.6.0](https://github.com/zkat/miette)
+- [multiversion-macros 0.8.1](https://github.com/calebzulawski/multiversion)
+- [multiversion 0.8.1](https://github.com/calebzulawski/multiversion)
 - [secrecy 0.8.0](https://github.com/iqlusioninc/crates/tree/main/secrecy)
 - [static_assertions 1.1.0](https://github.com/nvzqz/static-assertions-rs)
+- [target-features 0.1.6](https://github.com/calebzulawski/target-features)
 - [tinyvec 1.11.0](https://github.com/Lokathor/tinyvec)
 - [utf8_iter 1.0.4](https://github.com/hsivonen/utf8_iter)
 - [zeroize 1.9.0](https://github.com/RustCrypto/utils)
@@ -1929,6 +1933,7 @@ Used by:
 
 Used by:
 
+- [zerocopy-derive 0.8.52](https://github.com/google/zerocopy)
 - [zerocopy 0.8.52](https://github.com/google/zerocopy)
 
 ```
@@ -2142,6 +2147,219 @@ Used by:
 
 Used by:
 
+- [moxcms 0.8.2](https://github.com/awxkee/moxcms.git)
+- [pxfm 0.2.5](https://github.com/awxkee/pxfm)
+
+```
+                                 Apache License
+                           Version 2.0, January 2004
+                        http://www.apache.org/licenses/
+
+   TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
+
+   1. Definitions.
+
+      "License" shall mean the terms and conditions for use, reproduction,
+      and distribution as defined by Sections 1 through 9 of this document.
+
+      "Licensor" shall mean the copyright owner or entity authorized by
+      the copyright owner that is granting the License.
+
+      "Legal Entity" shall mean the union of the acting entity and all
+      other entities that control, are controlled by, or are under common
+      control with that entity. For the purposes of this definition,
+      "control" means (i) the power, direct or indirect, to cause the
+      direction or management of such entity, whether by contract or
+      otherwise, or (ii) ownership of fifty percent (50%) or more of the
+      outstanding shares, or (iii) beneficial ownership of such entity.
+
+      "You" (or "Your") shall mean an individual or Legal Entity
+      exercising permissions granted by this License.
+
+      "Source" form shall mean the preferred form for making modifications,
+      including but not limited to software source code, documentation
+      source, and configuration files.
+
+      "Object" form shall mean any form resulting from mechanical
+      transformation or translation of a Source form, including but
+      not limited to compiled object code, generated documentation,
+      and conversions to other media types.
+
+      "Work" shall mean the work of authorship, whether in Source or
+      Object form, made available under the License, as indicated by a
+      copyright notice that is included in or attached to the work
+      (an example is provided in the Appendix below).
+
+      "Derivative Works" shall mean any work, whether in Source or Object
+      form, that is based on (or derived from) the Work and for which the
+      editorial revisions, annotations, elaborations, or other modifications
+      represent, as a whole, an original work of authorship. For the purposes
+      of this License, Derivative Works shall not include works that remain
+      separable from, or merely link (or bind by name) to the interfaces of,
+      the Work and Derivative Works thereof.
+
+      "Contribution" shall mean any work of authorship, including
+      the original version of the Work and any modifications or additions
+      to that Work or Derivative Works thereof, that is intentionally
+      submitted to Licensor for inclusion in the Work by the copyright owner
+      or by an individual or Legal Entity authorized to submit on behalf of
+      the copyright owner. For the purposes of this definition, "submitted"
+      means any form of electronic, verbal, or written communication sent
+      to the Licensor or its representatives, including but not limited to
+      communication on electronic mailing lists, source code control systems,
+      and issue tracking systems that are managed by, or on behalf of, the
+      Licensor for the purpose of discussing and improving the Work, but
+      excluding communication that is conspicuously marked or otherwise
+      designated in writing by the copyright owner as "Not a Contribution."
+
+      "Contributor" shall mean Licensor and any individual or Legal Entity
+      on behalf of whom a Contribution has been received by Licensor and
+      subsequently incorporated within the Work.
+
+   2. Grant of Copyright License. Subject to the terms and conditions of
+      this License, each Contributor hereby grants to You a perpetual,
+      worldwide, non-exclusive, no-charge, royalty-free, irrevocable
+      copyright license to reproduce, prepare Derivative Works of,
+      publicly display, publicly perform, sublicense, and distribute the
+      Work and such Derivative Works in Source or Object form.
+
+   3. Grant of Patent License. Subject to the terms and conditions of
+      this License, each Contributor hereby grants to You a perpetual,
+      worldwide, non-exclusive, no-charge, royalty-free, irrevocable
+      (except as stated in this section) patent license to make, have made,
+      use, offer to sell, sell, import, and otherwise transfer the Work,
+      where such license applies only to those patent claims licensable
+      by such Contributor that are necessarily infringed by their
+      Contribution(s) alone or by combination of their Contribution(s)
+      with the Work to which such Contribution(s) was submitted. If You
+      institute patent litigation against any entity (including a
+      cross-claim or counterclaim in a lawsuit) alleging that the Work
+      or a Contribution incorporated within the Work constitutes direct
+      or contributory patent infringement, then any patent licenses
+      granted to You under this License for that Work shall terminate
+      as of the date such litigation is filed.
+
+   4. Redistribution. You may reproduce and distribute copies of the
+      Work or Derivative Works thereof in any medium, with or without
+      modifications, and in Source or Object form, provided that You
+      meet the following conditions:
+
+      (a) You must give any other recipients of the Work or
+          Derivative Works a copy of this License; and
+
+      (b) You must cause any modified files to carry prominent notices
+          stating that You changed the files; and
+
+      (c) You must retain, in the Source form of any Derivative Works
+          that You distribute, all copyright, patent, trademark, and
+          attribution notices from the Source form of the Work,
+          excluding those notices that do not pertain to any part of
+          the Derivative Works; and
+
+      (d) If the Work includes a "NOTICE" text file as part of its
+          distribution, then any Derivative Works that You distribute must
+          include a readable copy of the attribution notices contained
+          within such NOTICE file, excluding those notices that do not
+          pertain to any part of the Derivative Works, in at least one
+          of the following places: within a NOTICE text file distributed
+          as part of the Derivative Works; within the Source form or
+          documentation, if provided along with the Derivative Works; or,
+          within a display generated by the Derivative Works, if and
+          wherever such third-party notices normally appear. The contents
+          of the NOTICE file are for informational purposes only and
+          do not modify the License. You may add Your own attribution
+          notices within Derivative Works that You distribute, alongside
+          or as an addendum to the NOTICE text from the Work, provided
+          that such additional attribution notices cannot be construed
+          as modifying the License.
+
+      You may add Your own copyright statement to Your modifications and
+      may provide additional or different license terms and conditions
+      for use, reproduction, or distribution of Your modifications, or
+      for any such Derivative Works as a whole, provided Your use,
+      reproduction, and distribution of the Work otherwise complies with
+      the conditions stated in this License.
+
+   5. Submission of Contributions. Unless You explicitly state otherwise,
+      any Contribution intentionally submitted for inclusion in the Work
+      by You to the Licensor shall be under the terms and conditions of
+      this License, without any additional terms or conditions.
+      Notwithstanding the above, nothing herein shall supersede or modify
+      the terms of any separate license agreement you may have executed
+      with Licensor regarding such Contributions.
+
+   6. Trademarks. This License does not grant permission to use the trade
+      names, trademarks, service marks, or product names of the Licensor,
+      except as required for reasonable and customary use in describing the
+      origin of the Work and reproducing the content of the NOTICE file.
+
+   7. Disclaimer of Warranty. Unless required by applicable law or
+      agreed to in writing, Licensor provides the Work (and each
+      Contributor provides its Contributions) on an "AS IS" BASIS,
+      WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or
+      implied, including, without limitation, any warranties or conditions
+      of TITLE, NON-INFRINGEMENT, MERCHANTABILITY, or FITNESS FOR A
+      PARTICULAR PURPOSE. You are solely responsible for determining the
+      appropriateness of using or redistributing the Work and assume any
+      risks associated with Your exercise of permissions under this License.
+
+   8. Limitation of Liability. In no event and under no legal theory,
+      whether in tort (including negligence), contract, or otherwise,
+      unless required by applicable law (such as deliberate and grossly
+      negligent acts) or agreed to in writing, shall any Contributor be
+      liable to You for damages, including any direct, indirect, special,
+      incidental, or consequential damages of any character arising as a
+      result of this License or out of the use or inability to use the
+      Work (including but not limited to damages for loss of goodwill,
+      work stoppage, computer failure or malfunction, or any and all
+      other commercial damages or losses), even if such Contributor
+      has been advised of the possibility of such damages.
+
+   9. Accepting Warranty or Additional Liability. While redistributing
+      the Work or Derivative Works thereof, You may choose to offer,
+      and charge a fee for, acceptance of support, warranty, indemnity,
+      or other liability obligations and/or rights consistent with this
+      License. However, in accepting such obligations, You may act only
+      on Your own behalf and on Your sole responsibility, not on behalf
+      of any other Contributor, and only if You agree to indemnify,
+      defend, and hold each Contributor harmless for any liability
+      incurred by, or claims asserted against, such Contributor by reason
+      of your accepting any such warranty or additional liability.
+
+   END OF TERMS AND CONDITIONS
+
+   APPENDIX: How to apply the Apache License to your work.
+
+      To apply the Apache License to your work, attach the following
+      boilerplate notice, with the fields enclosed by brackets "[]"
+      replaced with your own identifying information. (Don't include
+      the brackets!)  The text should be enclosed in the appropriate
+      comment syntax for the file format. We also recommend that a
+      file or class name and description of purpose be included on the
+      same "printed page" as the copyright notice for easier
+      identification within third-party archives.
+
+   Copyright 2024 Radzivon Bartoshyk
+
+   Licensed under the Apache License, Version 2.0 (the "License");
+   you may not use this file except in compliance with the License.
+   You may obtain a copy of the License at
+
+       http://www.apache.org/licenses/LICENSE-2.0
+
+   Unless required by applicable law or agreed to in writing, software
+   distributed under the License is distributed on an "AS IS" BASIS,
+   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+   See the License for the specific language governing permissions and
+   limitations under the License.
+
+```
+
+<a name="license-10"></a>
+## Apache License 2.0
+
+Used by:
+
 - [codespan-reporting 0.13.1](https://github.com/brendanzab/codespan)
 - [mesh-loader 0.1.13](https://github.com/openrr/mesh-loader)
 - [minijinja 2.21.0](https://github.com/mitsuhiko/minijinja)
@@ -2153,6 +2371,9 @@ Used by:
 - [tls-listener 0.11.2](https://github.com/tmccombs/tls-listener)
 - [unicode-linebreak 0.1.5](https://github.com/axelf4/unicode-linebreak)
 - [ureq 2.12.1](https://github.com/algesten/ureq)
+- [zune-core 0.5.6](https://github.com/etemesi254/zune-image)
+- [zune-inflate 0.2.56](https://github.com/etemesi254/zune-image/tree/dev/crates/zune-inflate)
+- [zune-jpeg 0.5.19](https://github.com/etemesi254/zune-image/tree/dev/crates/zune-jpeg)
 
 ```
                                  Apache License
@@ -2359,11 +2580,12 @@ Used by:
 
 ```
 
-<a name="license-10"></a>
+<a name="license-11"></a>
 ## Apache License 2.0
 
 Used by:
 
+- [bit_field 0.10.4](https://github.com/phil-opp/rust-bit-field)
 - [ipnetwork 0.20.0](https://github.com/achanda/ipnetwork)
 - [winapi 0.3.9](https://github.com/retep998/winapi-rs)
 
@@ -2572,7 +2794,7 @@ Used by:
 
 ```
 
-<a name="license-11"></a>
+<a name="license-12"></a>
 ## Apache License 2.0
 
 Used by:
@@ -2813,7 +3035,7 @@ Used by:
 
 ```
 
-<a name="license-12"></a>
+<a name="license-13"></a>
 ## Apache License 2.0
 
 Used by:
@@ -3025,7 +3247,7 @@ limitations under the License.
 
 ```
 
-<a name="license-13"></a>
+<a name="license-14"></a>
 ## Apache License 2.0
 
 Used by:
@@ -3246,7 +3468,7 @@ limitations under the License.
 
 ```
 
-<a name="license-14"></a>
+<a name="license-15"></a>
 ## Apache License 2.0
 
 Used by:
@@ -3458,7 +3680,7 @@ limitations under the License.
 
 ```
 
-<a name="license-15"></a>
+<a name="license-16"></a>
 ## Apache License 2.0
 
 Used by:
@@ -3669,7 +3891,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-<a name="license-16"></a>
+<a name="license-17"></a>
 ## Apache License 2.0
 
 Used by:
@@ -3881,7 +4103,7 @@ limitations under the License.
 
 ```
 
-<a name="license-17"></a>
+<a name="license-18"></a>
 ## Apache License 2.0
 
 Used by:
@@ -4093,7 +4315,7 @@ limitations under the License.
 
 ```
 
-<a name="license-18"></a>
+<a name="license-19"></a>
 ## Apache License 2.0
 
 Used by:
@@ -4305,7 +4527,7 @@ limitations under the License.
 
 ```
 
-<a name="license-19"></a>
+<a name="license-20"></a>
 ## Apache License 2.0
 
 Used by:
@@ -4517,7 +4739,7 @@ limitations under the License.
 
 ```
 
-<a name="license-20"></a>
+<a name="license-21"></a>
 ## Apache License 2.0
 
 Used by:
@@ -4729,7 +4951,7 @@ limitations under the License.
 
 ```
 
-<a name="license-21"></a>
+<a name="license-22"></a>
 ## Apache License 2.0
 
 Used by:
@@ -4941,7 +5163,7 @@ limitations under the License.
 
 ```
 
-<a name="license-22"></a>
+<a name="license-23"></a>
 ## Apache License 2.0
 
 Used by:
@@ -5153,7 +5375,7 @@ limitations under the License.
 
 ```
 
-<a name="license-23"></a>
+<a name="license-24"></a>
 ## Apache License 2.0
 
 Used by:
@@ -5365,7 +5587,7 @@ limitations under the License.
 
 ```
 
-<a name="license-24"></a>
+<a name="license-25"></a>
 ## Apache License 2.0
 
 Used by:
@@ -5577,7 +5799,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-<a name="license-25"></a>
+<a name="license-26"></a>
 ## Apache License 2.0
 
 Used by:
@@ -5651,6 +5873,7 @@ Used by:
 - [oid-registry 0.8.1](https://github.com/rusticata/oid-registry.git)
 - [once_cell 1.21.4](https://github.com/matklad/once_cell)
 - [openssl-probe 0.2.1](https://github.com/rustls/openssl-probe)
+- [opus 0.4.0](https://github.com/SpaceManiac/opus-rs)
 - [parking 2.2.1](https://github.com/smol-rs/parking)
 - [parking_lot 0.12.5](https://github.com/Amanieu/parking_lot)
 - [parking_lot_core 0.9.12](https://github.com/Amanieu/parking_lot)
@@ -5663,6 +5886,7 @@ Used by:
 - [pnet_base 0.35.0](https://github.com/libpnet/libpnet)
 - [pnet_datalink 0.35.0](https://github.com/libpnet/libpnet)
 - [pnet_sys 0.35.0](https://github.com/libpnet/libpnet)
+- [png 0.18.1](https://github.com/image-rs/image-png)
 - [postcard 1.1.3](https://github.com/jamesmunns/postcard)
 - [rayon-core 1.13.0](https://github.com/rayon-rs/rayon)
 - [rayon 1.12.0](https://github.com/rayon-rs/rayon)
@@ -5918,7 +6142,7 @@ limitations under the License.
 
 ```
 
-<a name="license-26"></a>
+<a name="license-27"></a>
 ## Apache License 2.0
 
 Used by:
@@ -6133,7 +6357,7 @@ limitations under the License.
 
 ```
 
-<a name="license-27"></a>
+<a name="license-28"></a>
 ## Apache License 2.0
 
 Used by:
@@ -6348,7 +6572,7 @@ limitations under the License.
 
 ```
 
-<a name="license-28"></a>
+<a name="license-29"></a>
 ## Apache License 2.0
 
 Used by:
@@ -6582,7 +6806,7 @@ limitations under the License.
 
 ```
 
-<a name="license-29"></a>
+<a name="license-30"></a>
 ## Apache License 2.0
 
 Used by:
@@ -6794,7 +7018,7 @@ limitations under the License.
 
 ```
 
-<a name="license-30"></a>
+<a name="license-31"></a>
 ## Apache License 2.0
 
 Used by:
@@ -6995,7 +7219,7 @@ APPENDIX: How to apply the Apache License to your work.
 
 ```
 
-<a name="license-31"></a>
+<a name="license-32"></a>
 ## Apache License 2.0
 
 Used by:
@@ -7210,7 +7434,7 @@ limitations under the License.
 
 ```
 
-<a name="license-32"></a>
+<a name="license-33"></a>
 ## Apache License 2.0
 
 Used by:
@@ -7424,7 +7648,7 @@ limitations under the License.
 
 ```
 
-<a name="license-33"></a>
+<a name="license-34"></a>
 ## Apache License 2.0
 
 Used by:
@@ -7636,7 +7860,7 @@ limitations under the License.
 
 ```
 
-<a name="license-34"></a>
+<a name="license-35"></a>
 ## Apache License 2.0
 
 Used by:
@@ -7848,7 +8072,7 @@ limitations under the License.
 
 ```
 
-<a name="license-35"></a>
+<a name="license-36"></a>
 ## Apache License 2.0
 
 Used by:
@@ -8059,7 +8283,7 @@ Used by:
    limitations under the License.
 ```
 
-<a name="license-36"></a>
+<a name="license-37"></a>
 ## Apache License 2.0
 
 Used by:
@@ -8271,7 +8495,7 @@ Used by:
 
 ```
 
-<a name="license-37"></a>
+<a name="license-38"></a>
 ## Apache License 2.0
 
 Used by:
@@ -8513,7 +8737,79 @@ governing permissions and
 limitations under the License.
 ```
 
-<a name="license-38"></a>
+<a name="license-39"></a>
+## Apache License 2.0
+
+Used by:
+
+- [bytemuck 1.25.0](https://github.com/Lokathor/bytemuck)
+
+```
+Apache License
+Version 2.0, January 2004
+http://www.apache.org/licenses/
+
+TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
+
+    1. Definitions.
+
+        "License" shall mean the terms and conditions for use, reproduction, and distribution as defined by Sections 1 through 9 of this document.
+
+        "Licensor" shall mean the copyright owner or entity authorized by the copyright owner that is granting the License.
+
+        "Legal Entity" shall mean the union of the acting entity and all other entities that control, are controlled by, or are under common control with that entity. For the purposes of this definition, "control" means (i) the power, direct or indirect, to cause the direction or management of such entity, whether by contract or otherwise, or (ii) ownership of fifty percent (50%) or more of the outstanding shares, or (iii) beneficial ownership of such entity.
+
+        "You" (or "Your") shall mean an individual or Legal Entity exercising permissions granted by this License.
+
+        "Source" form shall mean the preferred form for making modifications, including but not limited to software source code, documentation source, and configuration files.
+
+        "Object" form shall mean any form resulting from mechanical transformation or translation of a Source form, including but not limited to compiled object code, generated documentation, and conversions to other media types.
+
+        "Work" shall mean the work of authorship, whether in Source or Object form, made available under the License, as indicated by a copyright notice that is included in or attached to the work (an example is provided in the Appendix below).
+
+        "Derivative Works" shall mean any work, whether in Source or Object form, that is based on (or derived from) the Work and for which the editorial revisions, annotations, elaborations, or other modifications represent, as a whole, an original work of authorship. For the purposes of this License, Derivative Works shall not include works that remain separable from, or merely link (or bind by name) to the interfaces of, the Work and Derivative Works thereof.
+
+        "Contribution" shall mean any work of authorship, including the original version of the Work and any modifications or additions to that Work or Derivative Works thereof, that is intentionally submitted to Licensor for inclusion in the Work by the copyright owner or by an individual or Legal Entity authorized to submit on behalf of the copyright owner. For the purposes of this definition, "submitted" means any form of electronic, verbal, or written communication sent to the Licensor or its representatives, including but not limited to communication on electronic mailing lists, source code control systems, and issue tracking systems that are managed by, or on behalf of, the Licensor for the purpose of discussing and improving the Work, but excluding communication that is conspicuously marked or otherwise designated in writing by the copyright owner as "Not a Contribution."
+
+        "Contributor" shall mean Licensor and any individual or Legal Entity on behalf of whom a Contribution has been received by Licensor and subsequently incorporated within the Work.
+    2. Grant of Copyright License. Subject to the terms and conditions of this License, each Contributor hereby grants to You a perpetual, worldwide, non-exclusive, no-charge, royalty-free, irrevocable copyright license to reproduce, prepare Derivative Works of, publicly display, publicly perform, sublicense, and distribute the Work and such Derivative Works in Source or Object form.
+    3. Grant of Patent License. Subject to the terms and conditions of this License, each Contributor hereby grants to You a perpetual, worldwide, non-exclusive, no-charge, royalty-free, irrevocable (except as stated in this section) patent license to make, have made, use, offer to sell, sell, import, and otherwise transfer the Work, where such license applies only to those patent claims licensable by such Contributor that are necessarily infringed by their Contribution(s) alone or by combination of their Contribution(s) with the Work to which such Contribution(s) was submitted. If You institute patent litigation against any entity (including a cross-claim or counterclaim in a lawsuit) alleging that the Work or a Contribution incorporated within the Work constitutes direct or contributory patent infringement, then any patent licenses granted to You under this License for that Work shall terminate as of the date such litigation is filed.
+    4. Redistribution. You may reproduce and distribute copies of the Work or Derivative Works thereof in any medium, with or without modifications, and in Source or Object form, provided that You meet the following conditions:
+        (a) You must give any other recipients of the Work or Derivative Works a copy of this License; and
+        (b) You must cause any modified files to carry prominent notices stating that You changed the files; and
+        (c) You must retain, in the Source form of any Derivative Works that You distribute, all copyright, patent, trademark, and attribution notices from the Source form of the Work, excluding those notices that do not pertain to any part of the Derivative Works; and
+        (d) If the Work includes a "NOTICE" text file as part of its distribution, then any Derivative Works that You distribute must include a readable copy of the attribution notices contained within such NOTICE file, excluding those notices that do not pertain to any part of the Derivative Works, in at least one of the following places: within a NOTICE text file distributed as part of the Derivative Works; within the Source form or documentation, if provided along with the Derivative Works; or, within a display generated by the Derivative Works, if and wherever such third-party notices normally appear. The contents of the NOTICE file are for informational purposes only and do not modify the License. You may add Your own attribution notices within Derivative Works that You distribute, alongside or as an addendum to the NOTICE text from the Work, provided that such additional attribution notices cannot be construed as modifying the License.
+
+        You may add Your own copyright statement to Your modifications and may provide additional or different license terms and conditions for use, reproduction, or distribution of Your modifications, or for any such Derivative Works as a whole, provided Your use, reproduction, and distribution of the Work otherwise complies with the conditions stated in this License.
+    5. Submission of Contributions. Unless You explicitly state otherwise, any Contribution intentionally submitted for inclusion in the Work by You to the Licensor shall be under the terms and conditions of this License, without any additional terms or conditions. Notwithstanding the above, nothing herein shall supersede or modify the terms of any separate license agreement you may have executed with Licensor regarding such Contributions.
+    6. Trademarks. This License does not grant permission to use the trade names, trademarks, service marks, or product names of the Licensor, except as required for reasonable and customary use in describing the origin of the Work and reproducing the content of the NOTICE file.
+    7. Disclaimer of Warranty. Unless required by applicable law or agreed to in writing, Licensor provides the Work (and each Contributor provides its Contributions) on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied, including, without limitation, any warranties or conditions of TITLE, NON-INFRINGEMENT, MERCHANTABILITY, or FITNESS FOR A PARTICULAR PURPOSE. You are solely responsible for determining the appropriateness of using or redistributing the Work and assume any risks associated with Your exercise of permissions under this License.
+    8. Limitation of Liability. In no event and under no legal theory, whether in tort (including negligence), contract, or otherwise, unless required by applicable law (such as deliberate and grossly negligent acts) or agreed to in writing, shall any Contributor be liable to You for damages, including any direct, indirect, special, incidental, or consequential damages of any character arising as a result of this License or out of the use or inability to use the Work (including but not limited to damages for loss of goodwill, work stoppage, computer failure or malfunction, or any and all other commercial damages or losses), even if such Contributor has been advised of the possibility of such damages.
+    9. Accepting Warranty or Additional Liability. While redistributing the Work or Derivative Works thereof, You may choose to offer, and charge a fee for, acceptance of support, warranty, indemnity, or other liability obligations and/or rights consistent with this License. However, in accepting such obligations, You may act only on Your own behalf and on Your sole responsibility, not on behalf of any other Contributor, and only if You agree to indemnify, defend, and hold each Contributor harmless for any liability incurred by, or claims asserted against, such Contributor by reason of your accepting any such warranty or additional liability.
+
+END OF TERMS AND CONDITIONS
+
+APPENDIX: How to apply the Apache License to your work.
+
+To apply the Apache License to your work, attach the following boilerplate notice, with the fields enclosed by brackets "[]" replaced with your own identifying information. (Don't include the brackets!) The text should be enclosed in the appropriate comment syntax for the file format. We also recommend that a file or class name and description of purpose be included on the same "printed page" as the copyright notice for easier identification within third-party archives.
+
+Copyright [yyyy] [name of copyright owner]
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+
+```
+
+<a name="license-40"></a>
 ## Apache License 2.0
 
 Used by:
@@ -8725,76 +9021,76 @@ limitations under the License.
 
 ```
 
-<a name="license-39"></a>
+<a name="license-41"></a>
 ## Apache License 2.0
 
 Used by:
 
 - [hcdformat 1.0.0](https://github.com/CogniPilot/hcdformat)
-- [rumoca 0.11.1](https://github.com/CogniPilot/rumoca)
-- [rumoca-allocator 0.11.1](https://github.com/CogniPilot/rumoca)
-- [rumoca-bind-python 0.11.1](https://github.com/CogniPilot/rumoca)
-- [rumoca-bind-wasm 0.11.1](https://github.com/CogniPilot/rumoca)
-- [rumoca-bind-wasm-bdf 0.11.1](https://github.com/CogniPilot/rumoca)
-- [rumoca-bind-wasm-galec 0.11.1](https://github.com/CogniPilot/rumoca)
-- [rumoca-codec 0.11.1](https://github.com/CogniPilot/rumoca)
-- [rumoca-codec-flatbuffers 0.11.1](https://github.com/CogniPilot/rumoca)
-- [rumoca-compile 0.11.1](https://github.com/CogniPilot/rumoca)
-- [rumoca-contracts 0.11.1](https://github.com/CogniPilot/rumoca)
-- [rumoca-core 0.11.1](https://github.com/CogniPilot/rumoca)
-- [rumoca-eval-ast 0.11.1](https://github.com/CogniPilot/rumoca)
-- [rumoca-eval-dae 0.11.1](https://github.com/CogniPilot/rumoca)
-- [rumoca-eval-flat 0.11.1](https://github.com/CogniPilot/rumoca)
-- [rumoca-eval-galec 0.11.1](https://github.com/CogniPilot/rumoca)
-- [rumoca-eval-solve 0.11.1](https://github.com/CogniPilot/rumoca)
-- [rumoca-exec-cranelift 0.11.1](https://github.com/CogniPilot/rumoca)
-- [rumoca-exec-cuda 0.11.1](https://github.com/CogniPilot/rumoca)
-- [rumoca-exec-mlir 0.11.1](https://github.com/CogniPilot/rumoca)
-- [rumoca-exec-wasm 0.11.1](https://github.com/CogniPilot/rumoca)
-- [rumoca-import-hcdf 0.11.1](https://github.com/CogniPilot/rumoca)
-- [rumoca-import-mjcf 0.11.1](https://github.com/CogniPilot/rumoca)
-- [rumoca-import-robot 0.11.1](https://github.com/CogniPilot/rumoca)
-- [rumoca-import-sdf 0.11.1](https://github.com/CogniPilot/rumoca)
-- [rumoca-input 0.11.1](https://github.com/CogniPilot/rumoca)
-- [rumoca-input-gamepad 0.11.1](https://github.com/CogniPilot/rumoca)
-- [rumoca-input-keyboard 0.11.1](https://github.com/CogniPilot/rumoca)
-- [rumoca-ir-ast 0.11.1](https://github.com/CogniPilot/rumoca)
-- [rumoca-ir-dae 0.11.1](https://github.com/CogniPilot/rumoca)
-- [rumoca-ir-flat 0.11.1](https://github.com/CogniPilot/rumoca)
-- [rumoca-ir-galec 0.11.1](https://github.com/CogniPilot/rumoca)
-- [rumoca-ir-solve 0.11.1](https://github.com/CogniPilot/rumoca)
-- [rumoca-macros 0.11.1](https://github.com/CogniPilot/rumoca)
-- [rumoca-mat 0.11.1](https://github.com/CogniPilot/rumoca)
-- [rumoca-opt 0.11.1](https://github.com/CogniPilot/rumoca)
-- [rumoca-phase-autodiff 0.11.1](https://github.com/CogniPilot/rumoca)
-- [rumoca-phase-codegen 0.11.1](https://github.com/CogniPilot/rumoca)
-- [rumoca-phase-dae 0.11.1](https://github.com/CogniPilot/rumoca)
-- [rumoca-phase-flatten 0.11.1](https://github.com/CogniPilot/rumoca)
-- [rumoca-phase-galec 0.11.1](https://github.com/CogniPilot/rumoca)
-- [rumoca-phase-instantiate 0.11.1](https://github.com/CogniPilot/rumoca)
-- [rumoca-phase-parse 0.11.1](https://github.com/CogniPilot/rumoca)
-- [rumoca-phase-parse-galec 0.11.1](https://github.com/CogniPilot/rumoca)
-- [rumoca-phase-resolve 0.11.1](https://github.com/CogniPilot/rumoca)
-- [rumoca-phase-schedule 0.11.1](https://github.com/CogniPilot/rumoca)
-- [rumoca-phase-solve 0.11.1](https://github.com/CogniPilot/rumoca)
-- [rumoca-phase-structural 0.11.1](https://github.com/CogniPilot/rumoca)
-- [rumoca-phase-typecheck 0.11.1](https://github.com/CogniPilot/rumoca)
-- [rumoca-phase-workspace 0.11.1](https://github.com/CogniPilot/rumoca)
-- [rumoca-reference 0.11.1](https://github.com/CogniPilot/rumoca)
-- [rumoca-runtime-fmi-ls 0.11.1](https://github.com/CogniPilot/rumoca)
-- [rumoca-signal-frame 0.11.1](https://github.com/CogniPilot/rumoca)
-- [rumoca-sim 0.11.1](https://github.com/CogniPilot/rumoca)
-- [rumoca-solver 0.11.1](https://github.com/CogniPilot/rumoca)
-- [rumoca-tool-build-info 0.11.1](https://github.com/CogniPilot/rumoca)
-- [rumoca-tool-fmt 0.11.1](https://github.com/CogniPilot/rumoca)
-- [rumoca-tool-lint 0.11.1](https://github.com/CogniPilot/rumoca)
-- [rumoca-tool-lsp 0.11.1](https://github.com/CogniPilot/rumoca)
-- [rumoca-tool-lsp-galec 0.11.1](https://github.com/CogniPilot/rumoca)
-- [rumoca-transport-udp 0.11.1](https://github.com/CogniPilot/rumoca)
-- [rumoca-transport-websocket 0.11.1](https://github.com/CogniPilot/rumoca)
-- [rumoca-transport-zenoh 0.11.1](https://github.com/CogniPilot/rumoca)
-- [rumoca-worker 0.11.1](https://github.com/CogniPilot/rumoca)
-- [xtask 0.11.1](https://github.com/CogniPilot/rumoca)
+- [rumoca 0.12.0](https://github.com/CogniPilot/rumoca)
+- [rumoca-allocator 0.12.0](https://github.com/CogniPilot/rumoca)
+- [rumoca-bind-python 0.12.0](https://github.com/CogniPilot/rumoca)
+- [rumoca-bind-wasm 0.12.0](https://github.com/CogniPilot/rumoca)
+- [rumoca-bind-wasm-bdf 0.12.0](https://github.com/CogniPilot/rumoca)
+- [rumoca-bind-wasm-galec 0.12.0](https://github.com/CogniPilot/rumoca)
+- [rumoca-codec 0.12.0](https://github.com/CogniPilot/rumoca)
+- [rumoca-codec-flatbuffers 0.12.0](https://github.com/CogniPilot/rumoca)
+- [rumoca-compile 0.12.0](https://github.com/CogniPilot/rumoca)
+- [rumoca-contracts 0.12.0](https://github.com/CogniPilot/rumoca)
+- [rumoca-core 0.12.0](https://github.com/CogniPilot/rumoca)
+- [rumoca-eval-ast 0.12.0](https://github.com/CogniPilot/rumoca)
+- [rumoca-eval-dae 0.12.0](https://github.com/CogniPilot/rumoca)
+- [rumoca-eval-flat 0.12.0](https://github.com/CogniPilot/rumoca)
+- [rumoca-eval-galec 0.12.0](https://github.com/CogniPilot/rumoca)
+- [rumoca-eval-solve 0.12.0](https://github.com/CogniPilot/rumoca)
+- [rumoca-exec-cranelift 0.12.0](https://github.com/CogniPilot/rumoca)
+- [rumoca-exec-cuda 0.12.0](https://github.com/CogniPilot/rumoca)
+- [rumoca-exec-mlir 0.12.0](https://github.com/CogniPilot/rumoca)
+- [rumoca-exec-wasm 0.12.0](https://github.com/CogniPilot/rumoca)
+- [rumoca-import-hcdf 0.12.0](https://github.com/CogniPilot/rumoca)
+- [rumoca-import-mjcf 0.12.0](https://github.com/CogniPilot/rumoca)
+- [rumoca-import-robot 0.12.0](https://github.com/CogniPilot/rumoca)
+- [rumoca-import-sdf 0.12.0](https://github.com/CogniPilot/rumoca)
+- [rumoca-input 0.12.0](https://github.com/CogniPilot/rumoca)
+- [rumoca-input-gamepad 0.12.0](https://github.com/CogniPilot/rumoca)
+- [rumoca-input-keyboard 0.12.0](https://github.com/CogniPilot/rumoca)
+- [rumoca-ir-ast 0.12.0](https://github.com/CogniPilot/rumoca)
+- [rumoca-ir-dae 0.12.0](https://github.com/CogniPilot/rumoca)
+- [rumoca-ir-flat 0.12.0](https://github.com/CogniPilot/rumoca)
+- [rumoca-ir-galec 0.12.0](https://github.com/CogniPilot/rumoca)
+- [rumoca-ir-solve 0.12.0](https://github.com/CogniPilot/rumoca)
+- [rumoca-macros 0.12.0](https://github.com/CogniPilot/rumoca)
+- [rumoca-mat 0.12.0](https://github.com/CogniPilot/rumoca)
+- [rumoca-opt 0.12.0](https://github.com/CogniPilot/rumoca)
+- [rumoca-phase-autodiff 0.12.0](https://github.com/CogniPilot/rumoca)
+- [rumoca-phase-codegen 0.12.0](https://github.com/CogniPilot/rumoca)
+- [rumoca-phase-dae 0.12.0](https://github.com/CogniPilot/rumoca)
+- [rumoca-phase-flatten 0.12.0](https://github.com/CogniPilot/rumoca)
+- [rumoca-phase-galec 0.12.0](https://github.com/CogniPilot/rumoca)
+- [rumoca-phase-instantiate 0.12.0](https://github.com/CogniPilot/rumoca)
+- [rumoca-phase-parse 0.12.0](https://github.com/CogniPilot/rumoca)
+- [rumoca-phase-parse-galec 0.12.0](https://github.com/CogniPilot/rumoca)
+- [rumoca-phase-resolve 0.12.0](https://github.com/CogniPilot/rumoca)
+- [rumoca-phase-schedule 0.12.0](https://github.com/CogniPilot/rumoca)
+- [rumoca-phase-solve 0.12.0](https://github.com/CogniPilot/rumoca)
+- [rumoca-phase-structural 0.12.0](https://github.com/CogniPilot/rumoca)
+- [rumoca-phase-typecheck 0.12.0](https://github.com/CogniPilot/rumoca)
+- [rumoca-phase-workspace 0.12.0](https://github.com/CogniPilot/rumoca)
+- [rumoca-reference 0.12.0](https://github.com/CogniPilot/rumoca)
+- [rumoca-runtime-fmi-ls 0.12.0](https://github.com/CogniPilot/rumoca)
+- [rumoca-signal-frame 0.12.0](https://github.com/CogniPilot/rumoca)
+- [rumoca-sim 0.12.0](https://github.com/CogniPilot/rumoca)
+- [rumoca-solver 0.12.0](https://github.com/CogniPilot/rumoca)
+- [rumoca-tool-build-info 0.12.0](https://github.com/CogniPilot/rumoca)
+- [rumoca-tool-fmt 0.12.0](https://github.com/CogniPilot/rumoca)
+- [rumoca-tool-lint 0.12.0](https://github.com/CogniPilot/rumoca)
+- [rumoca-tool-lsp 0.12.0](https://github.com/CogniPilot/rumoca)
+- [rumoca-tool-lsp-galec 0.12.0](https://github.com/CogniPilot/rumoca)
+- [rumoca-transport-udp 0.12.0](https://github.com/CogniPilot/rumoca)
+- [rumoca-transport-websocket 0.12.0](https://github.com/CogniPilot/rumoca)
+- [rumoca-transport-zenoh 0.12.0](https://github.com/CogniPilot/rumoca)
+- [rumoca-worker 0.12.0](https://github.com/CogniPilot/rumoca)
+- [xtask 0.12.0](https://github.com/CogniPilot/rumoca)
 - [allocator-api2 0.2.21](https://github.com/zakarumych/allocator-api2)
 - [anyhow 1.0.103](https://github.com/dtolnay/anyhow)
 - [asn1-rs-impl 0.2.0](https://github.com/rusticata/asn1-rs.git)
@@ -8809,10 +9105,13 @@ Used by:
 - [dirs 6.0.0](https://github.com/soc/dirs-rs)
 - [dyn-clone 1.0.20](https://github.com/dtolnay/dyn-clone)
 - [fastbloom 0.17.0](https://github.com/tomtomwombat/fastbloom/)
+- [fdeflate 0.3.7](https://github.com/image-rs/fdeflate)
 - [gilrs-core 0.6.8](https://gitlab.com/gilrs-project/gilrs)
 - [gilrs 0.11.2](https://gitlab.com/gilrs-project/gilrs)
+- [half 2.7.1](https://github.com/VoidStarKat/half-rs)
 - [ident_case 1.0.1](https://github.com/TedDriggs/ident_case)
 - [image-webp 0.2.5](https://github.com/image-rs/image-webp)
+- [image 0.25.10](https://github.com/image-rs/image)
 - [indoc 2.0.7](https://github.com/dtolnay/indoc)
 - [itoa 1.0.18](https://github.com/dtolnay/itoa)
 - [keyed-set 1.1.0](https://github.com/p-avital/keyed-set-rs)
@@ -9003,7 +9302,7 @@ limitations under the License.
 
 ```
 
-<a name="license-40"></a>
+<a name="license-42"></a>
 ## Apache License 2.0
 
 Used by:
@@ -9254,7 +9553,7 @@ limitations under the License.
 
 ```
 
-<a name="license-41"></a>
+<a name="license-43"></a>
 ## BSD 2-Clause "Simplified" License
 
 Used by:
@@ -9291,7 +9590,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ```
 
-<a name="license-42"></a>
+<a name="license-44"></a>
 ## BSD 2-Clause "Simplified" License
 
 Used by:
@@ -9325,7 +9624,57 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ```
 
-<a name="license-43"></a>
+<a name="license-45"></a>
+## BSD 3-Clause "New" or "Revised" License
+
+Used by:
+
+- [opusic-sys 0.7.9](https://github.com/DoumanAsh/opusic-sys)
+
+```
+/***********************************************************************
+Copyright (C) 2015 Vidyo
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions
+are met:
+- Redistributions of source code must retain the above copyright notice,
+this list of conditions and the following disclaimer.
+- Redistributions in binary form must reproduce the above copyright
+notice, this list of conditions and the following disclaimer in the
+documentation and/or other materials provided with the distribution.
+- Neither the name of Internet Society, IETF or IETF Trust, nor the
+names of specific contributors, may be used to endorse or promote
+products derived from this software without specific prior written
+permission.
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE
+LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+POSSIBILITY OF SUCH DAMAGE.
+***********************************************************************/
+
+#ifndef SILK_MACROS_ARM64_H
+#define SILK_MACROS_ARM64_H
+
+#include <arm_neon.h>
+
+#undef silk_ADD_SAT32
+#define silk_ADD_SAT32(a, b) (vqadds_s32((a), (b)))
+
+#undef silk_SUB_SAT32
+#define silk_SUB_SAT32(a, b) (vqsubs_s32((a), (b)))
+
+#endif /* SILK_MACROS_ARM64_H */
+
+```
+
+<a name="license-46"></a>
 ## BSD 3-Clause "New" or "Revised" License
 
 Used by:
@@ -9365,7 +9714,113 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ```
 
-<a name="license-44"></a>
+<a name="license-47"></a>
+## BSD 3-Clause "New" or "Revised" License
+
+Used by:
+
+- [lebe 0.5.3](https://github.com/johannesvollmer/lebe)
+
+```
+Copyright (c) 2022 Contributors to the lebe Project. All rights reserved.
+
+Redistribution and use in source and binary forms, with or without modification,
+are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice,
+this list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+this list of conditions and the following disclaimer in the documentation
+and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its contributors
+may be used to endorse or promote products derived from this software without
+specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE
+USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+```
+
+<a name="license-48"></a>
+## BSD 3-Clause "New" or "Revised" License
+
+Used by:
+
+- [exr 1.74.3](https://github.com/johannesvollmer/exrs)
+
+```
+Copyright (c) <year> <owner>.
+
+Redistribution and use in source and binary forms, with or without modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice, this list of conditions and the following disclaimer in the documentation and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its contributors may be used to endorse or promote products derived from this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+```
+
+<a name="license-49"></a>
+## BSD 3-Clause "New" or "Revised" License
+
+Used by:
+
+- [ogg 0.9.2](https://github.com/RustAudio/ogg)
+
+```
+NOTE:
+The full list of contributors can be obtained by looking
+at the VCS log (originally, this crate was git versioned,
+there you can do "git shortlog -sn" for this task).
+
+License text
+------------
+Copyright (c) 2016-2017 est31 <MTest31@outlook.com> and contributors
+Copyright (c) 2002-2015 Xiph.org Foundation
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions
+are met:
+
+- Redistributions of source code must retain the above copyright
+notice, this list of conditions and the following disclaimer.
+
+- Redistributions in binary form must reproduce the above copyright
+notice, this list of conditions and the following disclaimer in the
+documentation and/or other materials provided with the distribution.
+
+- Neither the name of the Xiph.org Foundation nor the names of its
+contributors may be used to endorse or promote products derived from
+this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+``AS IS'' AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED.  IN NO EVENT SHALL THE FOUNDATION
+OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+```
+
+<a name="license-50"></a>
 ## Community Data License Agreement Permissive 2.0
 
 Used by:
@@ -9438,7 +9893,7 @@ insights.
 
 ```
 
-<a name="license-45"></a>
+<a name="license-51"></a>
 ## ISC License
 
 Used by:
@@ -9462,7 +9917,7 @@ Used by:
 
 ```
 
-<a name="license-46"></a>
+<a name="license-52"></a>
 ## ISC License
 
 Used by:
@@ -9485,7 +9940,7 @@ TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
 THIS SOFTWARE.
 ```
 
-<a name="license-47"></a>
+<a name="license-53"></a>
 ## ISC License
 
 Used by:
@@ -9509,7 +9964,7 @@ THIS SOFTWARE.
 
 ```
 
-<a name="license-48"></a>
+<a name="license-54"></a>
 ## ISC License
 
 Used by:
@@ -9533,7 +9988,7 @@ CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
 ```
 
-<a name="license-49"></a>
+<a name="license-55"></a>
 ## ISC License
 
 Used by:
@@ -9557,7 +10012,7 @@ PERFORMANCE OF THIS SOFTWARE.
 
 ```
 
-<a name="license-50"></a>
+<a name="license-56"></a>
 ## ISC License
 
 Used by:
@@ -9580,7 +10035,7 @@ THIS SOFTWARE.
 
 ```
 
-<a name="license-51"></a>
+<a name="license-57"></a>
 ## ISC License
 
 Used by:
@@ -9610,7 +10065,7 @@ third-party/chromium/LICENSE.
 
 ```
 
-<a name="license-52"></a>
+<a name="license-58"></a>
 ## ISC License
 
 Used by:
@@ -9636,7 +10091,7 @@ IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.Apache License
 
 ```
 
-<a name="license-53"></a>
+<a name="license-59"></a>
 ## MIT License
 
 Used by:
@@ -9666,7 +10121,7 @@ THE SOFTWARE.
 
 ```
 
-<a name="license-54"></a>
+<a name="license-60"></a>
 ## MIT License
 
 Used by:
@@ -9697,7 +10152,7 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ```
 
-<a name="license-55"></a>
+<a name="license-61"></a>
 ## MIT License
 
 Used by:
@@ -9728,7 +10183,7 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ```
 
-<a name="license-56"></a>
+<a name="license-62"></a>
 ## MIT License
 
 Used by:
@@ -9746,7 +10201,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 ```
 
-<a name="license-57"></a>
+<a name="license-63"></a>
 ## MIT License
 
 Used by:
@@ -9777,7 +10232,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ```
 
-<a name="license-58"></a>
+<a name="license-64"></a>
 ## MIT License
 
 Used by:
@@ -9813,7 +10268,7 @@ DEALINGS IN THE SOFTWARE.
 
 ```
 
-<a name="license-59"></a>
+<a name="license-65"></a>
 ## MIT License
 
 Used by:
@@ -9844,7 +10299,7 @@ THE SOFTWARE.
 
 ```
 
-<a name="license-60"></a>
+<a name="license-66"></a>
 ## MIT License
 
 Used by:
@@ -9873,7 +10328,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-<a name="license-61"></a>
+<a name="license-67"></a>
 ## MIT License
 
 Used by:
@@ -9909,7 +10364,7 @@ DEALINGS IN THE SOFTWARE.
 
 ```
 
-<a name="license-62"></a>
+<a name="license-68"></a>
 ## MIT License
 
 Used by:
@@ -9945,7 +10400,7 @@ DEALINGS IN THE SOFTWARE.
 
 ```
 
-<a name="license-63"></a>
+<a name="license-69"></a>
 ## MIT License
 
 Used by:
@@ -9975,7 +10430,7 @@ THE SOFTWARE.
 
 ```
 
-<a name="license-64"></a>
+<a name="license-70"></a>
 ## MIT License
 
 Used by:
@@ -10005,7 +10460,7 @@ SOFTWARE.
 
 ```
 
-<a name="license-65"></a>
+<a name="license-71"></a>
 ## MIT License
 
 Used by:
@@ -10046,7 +10501,7 @@ DEALINGS IN THE SOFTWARE.
 
 ```
 
-<a name="license-66"></a>
+<a name="license-72"></a>
 ## MIT License
 
 Used by:
@@ -10084,7 +10539,7 @@ DEALINGS IN THE SOFTWARE.
 
 ```
 
-<a name="license-67"></a>
+<a name="license-73"></a>
 ## MIT License
 
 Used by:
@@ -10114,7 +10569,7 @@ SOFTWARE.
 
 ```
 
-<a name="license-68"></a>
+<a name="license-74"></a>
 ## MIT License
 
 Used by:
@@ -10132,7 +10587,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 ```
 
-<a name="license-69"></a>
+<a name="license-75"></a>
 ## MIT License
 
 Used by:
@@ -10167,7 +10622,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-<a name="license-70"></a>
+<a name="license-76"></a>
 ## MIT License
 
 Used by:
@@ -10199,7 +10654,7 @@ SOFTWARE.
 
 ```
 
-<a name="license-71"></a>
+<a name="license-77"></a>
 ## MIT License
 
 Used by:
@@ -10231,7 +10686,7 @@ SOFTWARE.
 
 ```
 
-<a name="license-72"></a>
+<a name="license-78"></a>
 ## MIT License
 
 Used by:
@@ -10264,7 +10719,7 @@ SOFTWARE.
 
 ```
 
-<a name="license-73"></a>
+<a name="license-79"></a>
 ## MIT License
 
 Used by:
@@ -10301,7 +10756,7 @@ SOFTWARE.
 
 ```
 
-<a name="license-74"></a>
+<a name="license-80"></a>
 ## MIT License
 
 Used by:
@@ -10333,7 +10788,7 @@ SOFTWARE.
 
 ```
 
-<a name="license-75"></a>
+<a name="license-81"></a>
 ## MIT License
 
 Used by:
@@ -10365,7 +10820,7 @@ SOFTWARE.
 
 ```
 
-<a name="license-76"></a>
+<a name="license-82"></a>
 ## MIT License
 
 Used by:
@@ -10397,7 +10852,7 @@ SOFTWARE.
 
 ```
 
-<a name="license-77"></a>
+<a name="license-83"></a>
 ## MIT License
 
 Used by:
@@ -10429,7 +10884,7 @@ SOFTWARE.
 
 ```
 
-<a name="license-78"></a>
+<a name="license-84"></a>
 ## MIT License
 
 Used by:
@@ -10462,7 +10917,7 @@ SOFTWARE.
 
 ```
 
-<a name="license-79"></a>
+<a name="license-85"></a>
 ## MIT License
 
 Used by:
@@ -10495,7 +10950,7 @@ SOFTWARE.
 
 ```
 
-<a name="license-80"></a>
+<a name="license-86"></a>
 ## MIT License
 
 Used by:
@@ -10527,7 +10982,7 @@ SOFTWARE.
 
 ```
 
-<a name="license-81"></a>
+<a name="license-87"></a>
 ## MIT License
 
 Used by:
@@ -10559,7 +11014,7 @@ SOFTWARE.
 
 ```
 
-<a name="license-82"></a>
+<a name="license-88"></a>
 ## MIT License
 
 Used by:
@@ -10590,7 +11045,7 @@ USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ```
 
-<a name="license-83"></a>
+<a name="license-89"></a>
 ## MIT License
 
 Used by:
@@ -10623,7 +11078,7 @@ SOFTWARE.
 
 ```
 
-<a name="license-84"></a>
+<a name="license-90"></a>
 ## MIT License
 
 Used by:
@@ -10655,7 +11110,7 @@ SOFTWARE.
 
 ```
 
-<a name="license-85"></a>
+<a name="license-91"></a>
 ## MIT License
 
 Used by:
@@ -10687,7 +11142,7 @@ SOFTWARE.
 
 ```
 
-<a name="license-86"></a>
+<a name="license-92"></a>
 ## MIT License
 
 Used by:
@@ -10720,7 +11175,7 @@ SOFTWARE.
 
 ```
 
-<a name="license-87"></a>
+<a name="license-93"></a>
 ## MIT License
 
 Used by:
@@ -10755,7 +11210,7 @@ DEALINGS IN THE SOFTWARE.
 
 ```
 
-<a name="license-88"></a>
+<a name="license-94"></a>
 ## MIT License
 
 Used by:
@@ -10785,7 +11240,7 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ```
 
-<a name="license-89"></a>
+<a name="license-95"></a>
 ## MIT License
 
 Used by:
@@ -10820,7 +11275,7 @@ SOFTWARE.
 
 ```
 
-<a name="license-90"></a>
+<a name="license-96"></a>
 ## MIT License
 
 Used by:
@@ -10852,7 +11307,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-<a name="license-91"></a>
+<a name="license-97"></a>
 ## MIT License
 
 Used by:
@@ -10886,7 +11341,7 @@ Some files in the "tests/data" subdirectory of this repository are under other
 licences; see files named LICENSE.*.txt for details.
 ```
 
-<a name="license-92"></a>
+<a name="license-98"></a>
 ## MIT License
 
 Used by:
@@ -10920,7 +11375,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ```
 
-<a name="license-93"></a>
+<a name="license-99"></a>
 ## MIT License
 
 Used by:
@@ -10957,7 +11412,7 @@ THE SOFTWARE.
 
 ```
 
-<a name="license-94"></a>
+<a name="license-100"></a>
 ## MIT License
 
 Used by:
@@ -10990,7 +11445,7 @@ THE SOFTWARE.
 
 ```
 
-<a name="license-95"></a>
+<a name="license-101"></a>
 ## MIT License
 
 Used by:
@@ -11024,7 +11479,7 @@ SOFTWARE.
 
 ```
 
-<a name="license-96"></a>
+<a name="license-102"></a>
 ## MIT License
 
 Used by:
@@ -11056,7 +11511,7 @@ SOFTWARE.
 
 ```
 
-<a name="license-97"></a>
+<a name="license-103"></a>
 ## MIT License
 
 Used by:
@@ -11089,7 +11544,7 @@ SOFTWARE.
 
 ```
 
-<a name="license-98"></a>
+<a name="license-104"></a>
 ## MIT License
 
 Used by:
@@ -11121,7 +11576,7 @@ SOFTWARE.
 
 ```
 
-<a name="license-99"></a>
+<a name="license-105"></a>
 ## MIT License
 
 Used by:
@@ -11154,7 +11609,7 @@ THE SOFTWARE.
 
 ```
 
-<a name="license-100"></a>
+<a name="license-106"></a>
 ## MIT License
 
 Used by:
@@ -11189,7 +11644,7 @@ FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
 OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-<a name="license-101"></a>
+<a name="license-107"></a>
 ## MIT License
 
 Used by:
@@ -11208,7 +11663,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 ```
 
-<a name="license-102"></a>
+<a name="license-108"></a>
 ## MIT License
 
 Used by:
@@ -11241,7 +11696,7 @@ SOFTWARE.
 
 ```
 
-<a name="license-103"></a>
+<a name="license-109"></a>
 ## MIT License
 
 Used by:
@@ -11273,7 +11728,7 @@ SOFTWARE.
 
 ```
 
-<a name="license-104"></a>
+<a name="license-110"></a>
 ## MIT License
 
 Used by:
@@ -11304,7 +11759,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-<a name="license-105"></a>
+<a name="license-111"></a>
 ## MIT License
 
 Used by:
@@ -11339,7 +11794,7 @@ THE SOFTWARE.
 
 ```
 
-<a name="license-106"></a>
+<a name="license-112"></a>
 ## MIT License
 
 Used by:
@@ -11372,7 +11827,7 @@ THE SOFTWARE.
 
 ```
 
-<a name="license-107"></a>
+<a name="license-113"></a>
 ## Mozilla Public License 2.0
 
 Used by:
@@ -11756,7 +12211,7 @@ Exhibit B - "Incompatible With Secondary Licenses" Notice
 
 ```
 
-<a name="license-108"></a>
+<a name="license-114"></a>
 ## Mozilla Public License 2.0
 
 Used by:
@@ -12140,7 +12595,7 @@ Exhibit B - "Incompatible With Secondary Licenses" Notice
 
 ```
 
-<a name="license-109"></a>
+<a name="license-115"></a>
 ## Unicode License v3
 
 Used by:
@@ -12190,7 +12645,7 @@ authorization of the copyright holder.
 
 ```
 
-<a name="license-110"></a>
+<a name="license-116"></a>
 ## Unicode License v3
 
 Used by:
@@ -12264,7 +12719,7 @@ ICU 1.8.1 to ICU 57.1 © 1995-2016 International Business Machines Corporation a
 
 ```
 
-<a name="license-111"></a>
+<a name="license-117"></a>
 ## zlib License
 
 Used by:
@@ -12292,7 +12747,7 @@ freely, subject to the following restrictions:
 3. This notice may not be removed or altered from any source distribution.
 ```
 
-<a name="license-112"></a>
+<a name="license-118"></a>
 ## zlib License
 
 Used by:
@@ -12320,7 +12775,7 @@ freely, subject to the following restrictions:
 3. This notice may not be removed or altered from any source distribution.
 ```
 
-<a name="license-113"></a>
+<a name="license-119"></a>
 ## zlib License
 
 Used by:
@@ -12350,7 +12805,7 @@ the following restrictions:
 3. This notice may not be removed or altered from any source distribution.
 ```
 
-<a name="license-114"></a>
+<a name="license-120"></a>
 ## zlib License
 
 Used by:

@@ -2,6 +2,10 @@
 
 High-level release summary by `0.x` line. Patch releases are rolled up into their parent series.
 
+## 0.12.0
+
+See the [release notes](https://github.com/CogniPilot/rumoca/releases/tag/v0.12.0) for changes since 0.11.1. This release adds a browser simulator with a drivable City world, separate downloads for the Modelica library and Standard Pack, and GPU robot training benchmarks. The compiler can read fixed parameters from packaged text files. The solver now keeps values on either side of a state event separate when interpolating delayed signals.
+
 ## 0.11.0
 
 See [release notes](https://github.com/CogniPilot/rumoca/releases/tag/v0.11.0) for changes since 0.10.4, including numeric FMI 3 co-simulation ensembles and hybrid models on CUDA, Modelica events and typed records in the `rust-fixed-ode` target, callable WGSL for stateless models, opt-in OpenModelica compatibility policies, checked parameter-only event admission for FMI hosts, `break` and early exit in function loops, Diffsol on a pinned maintenance fork, many redeclaration, flattening and structural fixes, and faster preparation, projection and Cranelift execution.
