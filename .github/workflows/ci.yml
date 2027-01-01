@@ -11,21 +11,22 @@ on:
     # runner. Every job is gated off for that event, so the closing run itself
     # is an instant no-op.
     types: [opened, synchronize, reopened, closed]
-  # One bounded recovery of the immutable release; execute this workflow on main.
+  # Recover only reviewed source commits using the workflow on main.
   workflow_dispatch:
     inputs:
       recovery_release:
-        description: Recover the immutable v0.10.3 release
+        description: Recover a pinned release
         required: true
         type: choice
-        options: [v0.10.3]
+        options: [v0.12.0, v0.10.3]
 
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
   RUST_BACKTRACE: 1
   # Content identity and workflow identity are deliberately different in recovery.
-  CI_SOURCE_SHA: ${{ github.event_name == 'workflow_dispatch' && 'd01ad41f0a01e8fe529f4f78358c5c2947d52f0d' || github.sha }}
+  CI_RECOVERY_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.recovery_release || '' }}
+  CI_SOURCE_SHA: ${{ github.event_name == 'workflow_dispatch' && (inputs.recovery_release == 'v0.12.0' && 'ac883e750e30b4c3c7f3f979d2e83aa6b59ada05' || 'd01ad41f0a01e8fe529f4f78358c5c2947d52f0d') || github.sha }}
   CI_WORKFLOW_SHA: ${{ github.workflow_sha }}
 
 # Prevent duplicate runs
@@ -33,7 +34,7 @@ concurrency:
   # Keep one measurement per main SHA so PRs can compare to their actual test
   # merge parent. Supersede older runs of the same PR by PR number, including
   # fork PRs. Deploy jobs check whether their source is still current.
-  group: ${{ github.workflow }}-${{ github.event_name == 'workflow_dispatch' && 'v0.10.3' || github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('{0}-{1}', github.ref_name, github.sha) }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'workflow_dispatch' && inputs.recovery_release || github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('{0}-{1}', github.ref_name, github.sha) }}
   cancel-in-progress: ${{ github.event_name != 'push' }}
 
 permissions:
@@ -73,11 +74,15 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if [[ '${{ github.event_name }}' == workflow_dispatch ]]; then
-            test '${{ github.ref }}' = refs/heads/main
-            test '${{ inputs.recovery_release }}' = v0.10.3
-            test "$(git rev-parse 'refs/tags/v0.10.3^{commit}')" = "$CI_SOURCE_SHA"
-            test "$(git rev-parse HEAD^{tree})" = 44e7f5a097b4215b03c6213b1014db8d3dc53028
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            test "$GITHUB_REF" = refs/heads/main
+            case "$CI_RECOVERY_TAG" in
+              v0.12.0) tree=67cbe34bf31dc4ef0e351d268cb3f5491bb7195e ;;
+              v0.10.3) tree=44e7f5a097b4215b03c6213b1014db8d3dc53028 ;;
+              *) exit 1 ;;
+            esac
+            test "$(git rev-parse "refs/tags/$CI_RECOVERY_TAG^{commit}")" = "$CI_SOURCE_SHA"
+            test "$(git rev-parse HEAD^{tree})" = "$tree"
           fi
           mapfile -t tags < <(git tag --points-at "$CI_SOURCE_SHA" 'v*' | sort -V)
           if [ "${#tags[@]}" -eq 0 ]; then
@@ -88,7 +93,7 @@ jobs:
           fi
 
           tag="${tags[$((${#tags[@]} - 1))]}"
-          if [[ '${{ github.event_name }}' == workflow_dispatch ]]; then tag=v0.10.3; fi
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then tag="$CI_RECOVERY_TAG"; fi
           if [ "${#tags[@]}" -gt 1 ]; then
             echo "::warning::Multiple v* tags point at $CI_SOURCE_SHA: ${tags[*]}. Using $tag."
           fi
@@ -913,7 +918,7 @@ jobs:
       - name: Run workspace tests
         if: runner.os == 'macOS' && matrix.part == 'test' && !cancelled() && steps.test-prerequisites.outcome == 'success'
         shell: bash
-        run: bash .github/scripts/run-workspace-tests.sh cargo xtask verify workspace ${{ github.event_name != 'workflow_dispatch' && '--timings' || '' }}
+        run: bash .github/scripts/run-workspace-tests.sh cargo xtask verify workspace ${{ env.CI_RECOVERY_TAG != 'v0.10.3' && '--timings' || '' }}
 
       # Cargo's report joins compiling and linking; this tells them apart.
       - name: Sample compiler and linker processes (Windows)
@@ -940,7 +945,7 @@ jobs:
           launcher_dir=$(mktemp -d "$runner_temp/rumoca-xtask.XXXXXX")
           trap 'rm -rf -- "$launcher_dir"' EXIT
           cp -- "$target_dir/debug/xtask.exe" "$launcher_dir/xtask.exe"
-          bash .github/scripts/run-workspace-tests.sh "$launcher_dir/xtask.exe" verify workspace ${{ github.event_name != 'workflow_dispatch' && '--timings' || '' }}
+          bash .github/scripts/run-workspace-tests.sh "$launcher_dir/xtask.exe" verify workspace ${{ env.CI_RECOVERY_TAG != 'v0.10.3' && '--timings' || '' }}
 
       - name: Upload build timings (macOS and Windows)
         if: runner.os != 'Linux' && matrix.part == 'test' && !cancelled()
@@ -967,7 +972,7 @@ jobs:
       # size. The flight models stay off this path; the full gate takes minutes.
       # The immutable v0.10.3 recovery checkout predates this row and its gate.
       - name: Install the pinned ARM cross toolchain (Linux)
-        if: matrix.part == 'binaries' && github.event_name != 'workflow_dispatch'
+        if: matrix.part == 'binaries' && env.CI_RECOVERY_TAG != 'v0.10.3'
         shell: bash
         run: |
           set -euo pipefail
@@ -983,7 +988,7 @@ jobs:
           echo "ARM_TOOLCHAIN_ROOT=$RUNNER_TEMP/arm-toolchain" >> "$GITHUB_ENV"
 
       - name: Embedded comparison pin (Linux)
-        if: matrix.part == 'binaries' && github.event_name != 'workflow_dispatch'
+        if: matrix.part == 'binaries' && env.CI_RECOVERY_TAG != 'v0.10.3'
         shell: bash
         run: |
           set -euo pipefail
@@ -1317,9 +1322,9 @@ jobs:
     name: Full-MSL LSP/Editor Gate
     runs-on: ubuntu-24.04
     # This gate's editor part runs the full-MSL LSP probes and the VS Code
-    # smoke; its WASM browser part is the editor-wasm-browser-smoke job. A
-    # manual run checks out the v0.10.3 recovery source, whose gate has no
-    # parts, so there this job runs all of it, WASM browser smoke included.
+    # smoke. Its WASM browser part is the editor-wasm-browser-smoke job.
+    # The v0.10.3 source predates that split, so its recovery runs the
+    # full gate here, including the WASM browser smoke.
     # Hosted runners can exhaust 30 minutes on a cold build.
     timeout-minutes: 60
     steps:
@@ -1342,11 +1347,11 @@ jobs:
           rustup component add rust-src
 
       - name: Install the WASM target for the v0.10.3 recovery gate
-        if: github.event_name == 'workflow_dispatch'
+        if: env.CI_RECOVERY_TAG == 'v0.10.3'
         run: rustup target add wasm32-unknown-unknown
 
       - name: Install wasm-pack (prebuilt) for the v0.10.3 recovery gate
-        if: github.event_name == 'workflow_dispatch'
+        if: env.CI_RECOVERY_TAG == 'v0.10.3'
         uses: taiki-e/install-action@v2
         with:
           tool: wasm-pack@0.15.0
@@ -1433,7 +1438,7 @@ jobs:
       - name: Run the editor part of the full-MSL LSP/editor gate
         run: |
           set -euo pipefail
-          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+          if [[ "$CI_RECOVERY_TAG" == v0.10.3 ]]; then
             # The v0.10.3 recovery source's gate has no parts: run all of it.
             cargo xtask verify lsp-msl-completion-timings --require-runtimes
           else
@@ -1452,9 +1457,9 @@ jobs:
   editor-wasm-browser-smoke:
     # The WASM browser part of the full-MSL LSP/editor gate, run against the
     # release full-web package the npm job builds instead of a second build.
-    # On a manual run (the v0.10.3 recovery source) the editor job runs the
-    # whole gate, and this job only says so, so the recovery deploy still
-    # finds it green. It runs when the npm job it needs succeeds.
+    # Only the v0.10.3 recovery runs the whole gate in the editor job.
+    # That recovery still requires this job to confirm the exception.
+    # Each newer release runs the WASM browser checks here.
     if: github.event.action != 'closed'
     name: Full-MSL WASM Browser Editor Gate
     needs: [wasm-npm]
@@ -1506,7 +1511,7 @@ jobs:
       - *cargo-registry
 
       - name: Cache MSL
-        if: github.event_name != 'workflow_dispatch'
+        if: env.CI_RECOVERY_TAG != 'v0.10.3'
         uses: actions/cache@v5
         continue-on-error: true
         with:
@@ -1514,30 +1519,30 @@ jobs:
           key: msl-v4.1.0-release-zip-layout-v3
 
       - name: Ensure MSL
-        if: github.event_name != 'workflow_dispatch'
+        if: env.CI_RECOVERY_TAG != 'v0.10.3'
         shell: bash
         run: .github/scripts/ensure-msl-release-zip.sh
 
       - uses: actions/download-artifact@v8
-        if: github.event_name != 'workflow_dispatch'
+        if: env.CI_RECOVERY_TAG != 'v0.10.3'
         with:
           name: wasm-npm-full-web
 
       - name: Unpack the full-web npm package
-        if: github.event_name != 'workflow_dispatch'
+        if: env.CI_RECOVERY_TAG != 'v0.10.3'
         run: tar -xzf wasm-npm-full-web.tgz && rm wasm-npm-full-web.tgz
 
       - name: Run the WASM browser part of the full-MSL LSP/editor gate
         run: |
           set -euo pipefail
-          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+          if [[ "$CI_RECOVERY_TAG" == v0.10.3 ]]; then
             echo "The editor job runs the whole v0.10.3 full-MSL LSP/editor gate."
           else
             cargo xtask verify lsp-msl-completion-timings --require-runtimes --part wasm-browser --skip-wasm-build
           fi
 
       - name: Upload full-MSL WASM browser report
-        if: always() && github.event_name != 'workflow_dispatch'
+        if: always() && env.CI_RECOVERY_TAG != 'v0.10.3'
         uses: actions/upload-artifact@v6
         with:
           name: lsp-msl-wasm-browser-report
@@ -1650,7 +1655,7 @@ jobs:
           monitor &
           monitor_pid=$!
           trap 'kill "$monitor_pid" 2>/dev/null || true' EXIT
-          ./target/debug/xtask coverage run ${{ github.event_name != 'workflow_dispatch' && '--timings' || '' }}
+          ./target/debug/xtask coverage run ${{ env.CI_RECOVERY_TAG != 'v0.10.3' && '--timings' || '' }}
 
       - name: Upload build timings
         if: ${{ !cancelled() }}
@@ -3449,7 +3454,7 @@ jobs:
       - name: Pack the library, runtimes, /sim inputs and compiler
         run: |
           set -euo pipefail
-          # What exists: a workflow_dispatch recovery checkout builds none of it.
+          # What exists: the v0.10.3 checkout builds none of it.
           # The smoke steps serve the same /sim inputs the site was built from.
           paths=()
           [[ -e gh-pages ]] && paths+=(gh-pages)
@@ -4062,7 +4067,7 @@ jobs:
           PLAYGROUND_PART: ${{ matrix.part }}
         run: |
           set -euo pipefail
-          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+          if [[ "$CI_RECOVERY_TAG" == v0.10.3 ]]; then
             # The v0.10.3 recovery source's gate has no parts: one leg runs
             # all of it, as the single job did.
             if [[ "$PLAYGROUND_PART" == guide-tests ]]; then
@@ -4614,10 +4619,36 @@ jobs:
   # ============================================================================
   deploy:
     name: Deploy
-    # Publish from a tag push, or the explicitly pinned v0.10.3 recovery on main.
-    # Ordinary main pushes never publish. Recovery keeps content and workflow
-    # identities separate and reuses the full gate set below.
-    if: github.event.action != 'closed' && (((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')) && needs.detect-release-tag.outputs.is_release == 'true')
+    # The PR-only tested-main lookup is a skipped ancestor of msl-merge
+    # on tag pushes and recovery runs. Check every direct gate explicitly
+    # so the implicit success() check cannot suppress publication.
+    if: >-
+      github.event.action != 'closed' && (!cancelled() && !failure() &&
+      ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
+       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')) &&
+      needs.detect-release-tag.outputs.is_release == 'true' &&
+      needs.detect-release-tag.result == 'success' &&
+      needs.musl-setup-smoke.result == 'success' &&
+      needs.fmt.result == 'success' &&
+      needs.lint.result == 'success' &&
+      needs.test.result == 'success' &&
+      needs.coverage-gate.result == 'success' &&
+      needs.kani.result == 'success' &&
+      needs.nix-checks.result == 'success' &&
+      needs.msl-merge.result == 'success' &&
+      needs.modelicatest-gate.result == 'success' &&
+      needs.modelica-models-gate.result == 'success' &&
+      needs.editor-msl-smoke.result == 'success' &&
+      needs.editor-wasm-browser-smoke.result == 'success' &&
+      needs.template-runtime-tests.result == 'success' &&
+      needs.docs.result == 'success' &&
+      needs.vscode.result == 'success' &&
+      needs.deploy-pages.result == 'success' &&
+      needs.playground.result == 'success' &&
+      needs.build-wasm.result == 'success' &&
+      needs.build-rust-binaries.result == 'success' &&
+      needs.build-python-wheels.result == 'success' &&
+      needs.build-python-sdist.result == 'success')
     # Gate every publish on a fully green build: the release deploys to all
     # sites only when every test, gate, and build job has passed, so we never
     # publish to one site off a partially red run. A publish step failing is the

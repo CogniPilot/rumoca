@@ -6,44 +6,59 @@ import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 
 const workflow = readFileSync(new URL('../workflows/ci.yml', import.meta.url), 'utf8');
-const source = 'd01ad41f0a01e8fe529f4f78358c5c2947d52f0d';
-const tree = '44e7f5a097b4215b03c6213b1014db8d3dc53028';
-function runDetection({ event = 'workflow_dispatch', ref = 'refs/heads/main', input = 'v0.10.3', tagSha = source, actualTree = tree } = {}) {
+const releases = {
+  'v0.10.3': ['d01ad41f0a01e8fe529f4f78358c5c2947d52f0d', '44e7f5a097b4215b03c6213b1014db8d3dc53028'],
+  'v0.12.0': ['ac883e750e30b4c3c7f3f979d2e83aa6b59ada05', '67cbe34bf31dc4ef0e351d268cb3f5491bb7195e'],
+};
+const [source, tree] = releases['v0.12.0'];
+
+function runDetection({ event = 'workflow_dispatch', ref = 'refs/heads/main', input = 'v0.12.0',
+  tagSha = source, actualTree = tree } = {}) {
+  const github = { event_name: event, ref, sha: event === 'push' ? source : 'a'.repeat(40) };
+  const inputs = { recovery_release: input };
+  const envValue = name => {
+    const expression = workflow.split('  ' + name + ': ${{ ')[1].split(' }}')[0];
+    return new Function('github', 'inputs', 'return ' + expression)(github, inputs);
+  };
   const dir = mkdtempSync(join(tmpdir(), 'release-recovery-'));
   try {
     writeFileSync(join(dir, 'git'), `#!/bin/sh
 case "$*" in
-  "rev-parse refs/tags/v0.10.3^{commit}") echo "$TAG_SHA" ;;
+  "rev-parse refs/tags/$TEST_TAG^{commit}") echo "$TAG_SHA" ;;
   "rev-parse HEAD^{tree}") echo "$ACTUAL_TREE" ;;
-  "tag --points-at "*) echo v0.10.3 ;;
+  "tag --points-at "*) echo "$TEST_TAG" ;;
   *) exit 19 ;;
 esac
 `, { mode: 0o755 });
     const block = workflow.split('      - name: Detect v* tag for current commit\n')[1].split('      - name: Retain release')[0];
-    let script = block.split('        run: |\n')[1].replace(/^          /gm, '');
-    script = script.replaceAll("${{ github.event_name }}", event).replaceAll("${{ github.ref }}", ref).replaceAll("${{ inputs.recovery_release }}", input);
+    const script = block.split('        run: |\n')[1].replace(/^          /gm, '');
     const result = spawnSync('bash', ['-e', '-c', script], {
-      encoding: 'utf8', env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, CI_SOURCE_SHA: source,
+      encoding: 'utf8', env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, CI_SOURCE_SHA: envValue('CI_SOURCE_SHA'),
+        GITHUB_EVENT_NAME: event, GITHUB_REF: ref, CI_RECOVERY_TAG: envValue('CI_RECOVERY_TAG'),
+        TEST_TAG: input || 'v0.12.0',
         CI_WORKFLOW_SHA: 'a'.repeat(40), TAG_SHA: tagSha, ACTUAL_TREE: actualTree,
         GITHUB_OUTPUT: join(dir, 'output'), RUNNER_TEMP: dir },
     });
     return { ...result, provenance: result.status === 0 ? readFileSync(join(dir, 'release-provenance.txt'), 'utf8') : null };
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }
-test('recovery records distinct fixed-workflow and immutable source identities', () => {
-  const result = runDetection(); assert.equal(result.status, 0, result.stderr);
-  assert.match(result.provenance, new RegExp(`source=${source}`));
-  assert.match(result.provenance, new RegExp(`workflow=${'a'.repeat(40)}`));
-  assert.match(result.provenance, /tag=v0\.10\.3/);
-});
+for (const [input, [tagSha, actualTree]] of Object.entries(releases)) {
+  test(`recovery binds ${input} to its own source and the current workflow`, () => {
+    const result = runDetection({ input, tagSha, actualTree });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.provenance, [
+      'source=' + tagSha, 'workflow=' + 'a'.repeat(40), 'tag=' + input, 'tree=' + actualTree, '',
+    ].join('\n'));
+  });
+}
 for (const [name, options] of [
   ['moved tag', { tagSha: 'b'.repeat(40) }],
   ['changed source tree', { actualTree: 'b'.repeat(40) }],
-  ['different recovery release', { input: 'v0.10.4' }],
+  ['different recovery release', { input: 'v0.12.1' }],
   ['dispatch from another branch', { ref: 'refs/heads/other' }],
 ]) test(`${name} refuses recovery`, () => assert.notEqual(runDetection(options).status, 0));
 test('ordinary tag detection still records its content identity', () => {
-  assert.equal(runDetection({ event: 'push', ref: 'refs/tags/v0.10.3', input: '' }).status, 0);
+  assert.equal(runDetection({ event: 'push', ref: 'refs/tags/v0.12.0', input: '' }).status, 0);
 });
 test('all own-source checkouts bind and verify the content SHA; external corpus stays pinned', () => {
   const steps = workflow.split(/(?=^      - )/m).filter(x => x.includes('uses: actions/checkout@v5'));
@@ -79,4 +94,39 @@ test('the executed checkout guard refuses a main checkout under the tagged conte
       assert.equal(result.status, expected);
     }
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('deploy requires all direct gates even when the PR-only baseline was skipped', () => {
+  const deploy = workflow.split('\n  deploy:\n')[1];
+  const gates = deploy.match(/\n    needs: \[([^\]]+)\]/)[1].split(', ');
+  const predicate = deploy.match(/\n    if: >-\n((?:      .+\n)+)/)[1]
+    .replace(/needs\.([\w-]+)/g, "needs['$1']");
+  const evaluate = new Function('github', 'needs', 'startsWith', 'cancelled', 'failure',
+    'return (' + predicate + ')');
+  const needs = Object.fromEntries(gates.map(id => [id, { result: 'success' }]));
+  needs['detect-release-tag'].outputs = { is_release: 'true' };
+  const push = { event_name: 'push', ref: 'refs/tags/v0.12.0', event: {} };
+  const recovery = { ...push, event_name: 'workflow_dispatch', ref: 'refs/heads/main' };
+  const allowed = (github, cancel = false, failed = false) => evaluate(
+    github, needs, (value, prefix) => value.startsWith(prefix), () => cancel, () => failed,
+  );
+  for (const event of [push, recovery]) {
+    assert.equal(allowed(event), true);
+    assert.equal(allowed(event, true), false);
+    assert.equal(allowed(event, false, true), false);
+    for (const gate of gates) {
+      for (const result of ['skipped', 'failure', 'cancelled']) {
+        needs[gate].result = result;
+        assert.equal(allowed(event), false, gate + ' was ' + result);
+      }
+      needs[gate].result = 'success';
+    }
+  }
+  assert.equal(allowed({ ...push, event: { action: 'closed' } }), false);
+  assert.equal(allowed({ ...push, ref: 'refs/heads/main' }), false);
+  assert.equal(allowed({ ...push, event_name: 'pull_request' }), false);
+  assert.equal(allowed({ ...recovery, ref: 'refs/heads/fix' }), false);
+  needs['detect-release-tag'].outputs.is_release = 'false';
+  assert.equal(allowed(push), false);
+  assert.equal(allowed(recovery), false);
 });
