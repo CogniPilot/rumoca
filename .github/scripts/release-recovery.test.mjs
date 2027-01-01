@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { readFileSync, mkdirSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -72,7 +72,7 @@ test('all own-source checkouts bind and verify the content SHA; external corpus 
   // asset site's deployment, the post-deploy /sim smoke, the MSL tested-main lookup, the four
   // parts Build WASM runs in parallel (npm packages, guide examples, library and /sim, library timing),
   // the WASM browser part of the full-MSL editor gate and the linear algebra benchmark.
-  assert.equal(own, 35); assert.equal(helpers, 2); assert.equal(external, 1);
+  assert.equal(own, 35); assert.equal(helpers, 3); assert.equal(external, 1);
   assert.equal((workflow.match(/name: Verify source checkout identity/g) || []).length, own);
   assert.equal((workflow.match(/test "\$\(git rev-parse HEAD\)" = "\$CI_SOURCE_SHA"/g) || []).length, own);
 });
@@ -129,4 +129,39 @@ test('deploy requires all direct gates even when the PR-only baseline was skippe
   needs['detect-release-tag'].outputs.is_release = 'false';
   assert.equal(allowed(push), false);
   assert.equal(allowed(recovery), false);
+});
+
+test('Pages stages the tested dashboard from the selected revision without changing the release sources', () => {
+  const stage = workflow.split('      - name: Stage the Buildings report alongside the guides\n')[1].split('\n      - name:')[0];
+  const script = stage.split('        run: |\n')[1].replace(/^          /gm, '');
+  const dir = mkdtempSync(join(tmpdir(), 'recovery-pages-'));
+  const sha = 'a'.repeat(40);
+  try {
+    // The tagged tree predates the dashboard. Only the workflow checkout has it.
+    const root = join(dir, '.release-workflow');
+    mkdirSync(join(root, 'packages/library-report'), { recursive: true });
+    mkdirSync(join(root, 'assets/brand'), { recursive: true });
+    for (const file of ['index.html', 'report.js', 'report.css', 'report.test.cjs']) {
+      writeFileSync(join(root, 'packages/library-report', file), file);
+    }
+    writeFileSync(join(root, 'assets/brand/rumoca.svg'), 'brand');
+    writeFileSync(join(dir, 'git'), `#!/usr/bin/env bash
+[[ "$*" == "-C .release-workflow rev-parse HEAD" ]] && echo ${sha}
+`, { mode: 0o755 });
+    writeFileSync(join(dir, 'node'), '#!/usr/bin/env bash\n[[ "$1" == --test && -f "$2" ]]\n', { mode: 0o755 });
+    writeFileSync(join(dir, 'curl'), '#!/usr/bin/env bash\nexit 22\n', { mode: 0o755 });
+    const run = (event, workflowSha) => spawnSync('bash', ['-c', script], {
+      cwd: dir, encoding: 'utf8',
+      env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, RUNNER_TEMP: dir,
+        GITHUB_EVENT_NAME: event, CI_WORKFLOW_SHA: workflowSha },
+    });
+    // A regular build cannot take the recovery copy or quietly omit a missing dashboard.
+    assert.notEqual(run('push', sha).status, 0);
+    assert.notEqual(run('workflow_dispatch', 'b'.repeat(40)).status, 0);
+    const result = run('workflow_dispatch', sha);
+    assert.equal(result.status, 0, result.stderr);
+    for (const file of ['index.html', 'report.js', 'report.css', 'rumoca.svg']) {
+      assert.equal(readFileSync(join(dir, 'gh-pages/library-report', file), 'utf8'), file === 'rumoca.svg' ? 'brand' : file);
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
