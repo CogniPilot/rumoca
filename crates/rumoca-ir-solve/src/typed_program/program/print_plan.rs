@@ -24,7 +24,7 @@ mod tensor;
 mod tensor_publication;
 pub(super) mod window_products;
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::OnceLock};
 
 use serde::Serialize;
 
@@ -283,12 +283,42 @@ pub struct SolvePrintPlan {
     region_links: BTreeMap<usize, region_link::RegionLink>,
 }
 
+/// A program's [`SolvePrintPlan`], built the first time it is read: most
+/// programs are executed and never ask for one.
+///
+/// It is a function of the program's slots, register types, operations and
+/// storage plan, which never change after assembly, so it takes no part in
+/// equality, and its `Debug` output does not say whether it has been built.
+#[derive(Clone, Default)]
+pub(super) struct PrintPlanCell(OnceLock<SolvePrintPlan>);
+
+impl std::fmt::Debug for PrintPlanCell {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("PrintPlanCell")
+    }
+}
+
+impl PartialEq for PrintPlanCell {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for PrintPlanCell {}
+
 impl super::TypedProgram {
-    /// The print projection of this body, assembled from its storage plan;
-    /// printers spell it.
+    /// The print projection of this body, built from its storage plan the
+    /// first time it is asked for; printers spell it.
     #[must_use]
     pub fn print_plan(&self) -> &SolvePrintPlan {
-        &self.print
+        self.print.0.get_or_init(|| {
+            SolvePrintPlan::of(
+                &self.slots,
+                &self.register_types,
+                &self.operations,
+                &self.storage,
+            )
+        })
     }
 }
 
@@ -360,7 +390,7 @@ impl SolvePrintPlan {
             .collect()
     }
 
-    pub(super) fn of(
+    fn of(
         slots: &[SolveSlot],
         register_types: &[SolveValueType],
         operations: &[SolveSpannedOperation],

@@ -231,7 +231,7 @@ impl Serialize for TypedProgram {
         fields.serialize_field("operations", &self.operations)?;
         fields.serialize_field("assigned_states", &self.assigned_states)?;
         fields.serialize_field("storage", &Derived(&self.storage))?;
-        fields.serialize_field("print", &Derived(&self.print))?;
+        fields.serialize_field("print", &Derived(self.print_plan()))?;
         fields.serialize_field("may_fault", &Derived(MayFault(self)))?;
         if !host_view {
             fields.serialize_field(

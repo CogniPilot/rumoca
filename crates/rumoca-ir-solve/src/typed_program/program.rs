@@ -734,7 +734,9 @@ pub struct TypedProgram {
     operations: Box<[SolveSpannedOperation]>,
     assigned_states: AssignedStateLayout,
     storage: SolveStoragePlan,
-    print: SolvePrintPlan,
+    /// The print projection, built on first use; see
+    /// [`print_plan::PrintPlanCell`].
+    print: print_plan::PrintPlanCell,
     /// What a C printer reads beside the program, built on first use; see
     /// [`print_layout::PrintLayout`].
     print_layout: print_layout::PrintLayoutCell,
@@ -765,7 +767,6 @@ impl TypedProgram {
             &operations,
             read_flow.register_last_reads(),
         );
-        let print = SolvePrintPlan::of(&slots, &register_types, &operations, &storage);
         let mut program = Self {
             arithmetic,
             slots: slots.into_boxed_slice(),
@@ -774,7 +775,7 @@ impl TypedProgram {
             operations: operations.into_boxed_slice(),
             assigned_states,
             storage,
-            print,
+            print: print_plan::PrintPlanCell::default(),
             print_layout: print_layout::PrintLayoutCell::default(),
             read_flow,
             fault_flow,

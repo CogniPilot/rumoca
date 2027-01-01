@@ -16,7 +16,8 @@ type Key = [u8; 32];
 
 #[derive(Default)]
 struct Entries {
-    values: HashMap<Key, Vec<u8>>,
+    /// Boxed, so that an entry takes the bytes the budget counts.
+    values: HashMap<Key, Box<[u8]>>,
     insertion_order: VecDeque<Key>,
     bytes: usize,
 }
@@ -79,7 +80,10 @@ pub struct NativeCompilationUsage {
 impl CacheKvStore for Store {
     fn get(&self, key: &[u8]) -> Option<Cow<'_, [u8]>> {
         let entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
-        entries.values.get(key).cloned().map(Cow::Owned)
+        entries
+            .values
+            .get(key)
+            .map(|bytes| Cow::Owned(bytes.to_vec()))
     }
 
     fn insert(&mut self, key: &[u8], bytes: Vec<u8>) {
@@ -102,7 +106,7 @@ impl CacheKvStore for Store {
         }
         entries.bytes += weight;
         entries.insertion_order.push_back(key);
-        entries.values.insert(key, bytes);
+        entries.values.insert(key, bytes.into_boxed_slice());
     }
 }
 

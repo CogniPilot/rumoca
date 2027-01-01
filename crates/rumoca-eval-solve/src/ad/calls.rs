@@ -338,7 +338,10 @@ impl<'a> AdBuilder<'a> {
         for operation in primal {
             region.lower_op(operation.clone())?;
         }
-        Ok(region.ops)
+        // The region lives as long as the model; drop the room it grew into.
+        let mut ops = region.ops;
+        ops.shrink_to_fit();
+        Ok(ops)
     }
 
     pub(super) fn derived_conditional_program(
