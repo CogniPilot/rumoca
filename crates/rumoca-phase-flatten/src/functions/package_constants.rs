@@ -2,7 +2,7 @@
 //! package members (MLS §7.1, §7.3). Specialize by the resolved selections
 //! a function actually uses, before its constants are folded.
 
-use crate::{Context, FlattenError};
+use crate::{Context, FlattenError, pipeline::PackageBinding};
 use rumoca_core::{
     CallResultId, DefId, Expression, ExpressionVisitor, FallibleExpressionRewriter,
     FallibleStatementRewriter, Function, FunctionInstanceId, InstanceId, Reference, Span,
@@ -13,49 +13,15 @@ use rumoca_ir_flat::{self as flat, StatementVisitor};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::ops::ControlFlow;
 
-/// Named packages share a binding. An inline redeclaration belongs to
-/// one slot of one component, even when it keeps the same package.
-#[derive(Clone, Copy, Eq, Hash, PartialEq)]
-enum SlotBinding {
-    Package(DefId),
-    Modified(InstanceId, DefId),
-}
-
-impl SlotBinding {
-    fn selected(ctx: &Context, owner: InstanceId, slot: DefId) -> Option<Self> {
-        if let Some((component, modified)) = ctx.modified_package_key(owner, slot) {
-            return Some(Self::Modified(component, modified));
-        }
-        let (package, _) = ctx.selected_package(slot, Some(owner))?;
-        (package != slot).then_some(Self::Package(package))
-    }
-
-    fn enclosing(ctx: &Context, class: InstanceId) -> Option<Self> {
-        let owner = ctx.constant_owner_for_class(class)?;
-        let (component, slot) = ctx.modified_type_package_key(owner)?;
-        Some(Self::Modified(component, slot))
-    }
-
-    fn scope(self, ctx: &Context) -> &str {
-        match self {
-            Self::Package(package) => &ctx.target_def_names[&package],
-            Self::Modified(component, slot) => {
-                &ctx.modified_package_scopes[&(component, slot)].scope
-            }
-        }
-    }
-}
-
 #[derive(Eq, Hash, PartialEq)]
 struct Selections {
-    slots: Vec<(DefId, SlotBinding)>,
-    receiver: Option<SlotBinding>,
+    slots: Vec<(DefId, PackageBinding)>,
+    receivers: std::sync::Arc<[PackageBinding]>,
 }
 
-#[derive(Clone, Copy)]
 struct Caller {
     owner: InstanceId,
-    receiver: Option<SlotBinding>,
+    receivers: std::sync::Arc<[PackageBinding]>,
 }
 
 type Uses = FxHashMap<FunctionInstanceId, Vec<DefId>>;
@@ -65,10 +31,9 @@ pub(crate) fn specialize_package_constants(
     ctx: &mut Context,
     classes: &ast::ClassDefIndex<'_>,
 ) -> Result<(), FlattenError> {
-    if ctx.class_package_selections.is_empty() {
+    if ctx.class_package_selections.is_empty() && ctx.named_package_modifiers.is_empty() {
         return Ok(());
     }
-    index_modified_constants(ctx);
     let lexical = LexicalCalls::collect(flat, classes, ctx);
     if flat.functions.is_empty() {
         return Ok(());
@@ -119,34 +84,6 @@ pub(crate) fn specialize_package_constants(
     Ok(())
 }
 
-/// A constant may depend on a modified declaration through other constants.
-/// Extraction has already evaluated each binding in the selected scope.
-/// Include the differing exposures as well as the direct modifier arguments.
-fn index_modified_constants(ctx: &mut Context) {
-    if ctx.modified_package_scopes.is_empty() {
-        return;
-    }
-    let mut affected = FxHashMap::<&str, Vec<_>>::default();
-    for package in ctx.modified_package_scopes.values_mut() {
-        affected
-            .entry(&package.scope)
-            .or_default()
-            .push(&mut package.declarations);
-    }
-    for (scope, declaration) in ctx.constant_values_by_scope.keys() {
-        if let Some(sets) = affected.get_mut(scope.as_str())
-            && ctx
-                .constant_values_by_declaration
-                .get(declaration)
-                .is_some_and(Option::is_none)
-        {
-            for set in sets {
-                set.insert(*declaration);
-            }
-        }
-    }
-}
-
 fn slot_read(name: &Reference) -> Option<DefId> {
     let path = name.component_ref()?;
     let [slot, _, ..] = path.parts() else {
@@ -181,6 +118,7 @@ impl LexicalCalls {
                 .modified_package_scopes
                 .values()
                 .flat_map(|p| p.declarations.iter().copied())
+                .chain(ctx.named_package_modifiers.values().flatten().copied())
                 .collect(),
             ..Self::default()
         };
@@ -190,7 +128,7 @@ impl LexicalCalls {
             .values()
             .filter_map(|function| function.def_id)
             .collect::<Vec<_>>();
-        if !ctx.modified_package_scopes.is_empty() {
+        if !calls.modified.is_empty() {
             pending.extend(Self::modified_classes(model, ctx));
         }
         let mut collector = CallCollector {
@@ -207,7 +145,7 @@ impl LexicalCalls {
                 let _ = collector.visit_class_def(class);
             }
         }
-        if !ctx.modified_package_scopes.is_empty() {
+        if !calls.modified.is_empty() {
             calls.index_nested_packages(classes, ctx);
         }
         calls
@@ -218,6 +156,7 @@ impl LexicalCalls {
             .modified_package_scopes
             .values()
             .map(|p| p.target)
+            .chain(ctx.named_package_modifiers.keys().copied())
             .collect::<FxHashSet<_>>();
         let receivers = self.receivers.values().copied().collect::<FxHashSet<_>>();
         for receiver in receivers {
@@ -258,7 +197,11 @@ impl LexicalCalls {
             .component_members
             .class_owner_components
             .iter()
-            .filter_map(|(&class, &owner)| ctx.modified_type_package_key(owner).map(|_| class));
+            .filter_map(|(&class, &owner)| {
+                ctx.type_package_bindings(owner)
+                    .any(|binding| binding.modified_declarations(ctx).is_some())
+                    .then_some(class)
+            });
         modified
             .chain(nested)
             .filter_map(|id| model.instance_relations.get(&id)?.declaration)
@@ -488,52 +431,72 @@ struct Specializer<'a> {
 }
 
 impl Specializer<'_> {
-    fn receiver(&self, name: &Reference, owner: InstanceId, lexical: bool) -> Option<SlotBinding> {
-        let enclosing = || match self.caller {
-            Some(caller) => caller.receiver,
-            None => SlotBinding::enclosing(self.ctx, owner),
+    fn receivers(&self, name: &Reference, owner: InstanceId, lexical: bool) -> Vec<PackageBinding> {
+        let enclosing = || match &self.caller {
+            Some(caller) => caller.receivers.to_vec(),
+            None => self
+                .ctx
+                .constant_owner_for_class(owner)
+                .into_iter()
+                .flat_map(|component| self.ctx.type_package_bindings(component))
+                .filter(|binding| binding.modified_declarations(self.ctx).is_some())
+                .collect(),
         };
         let Some(receiver) = self.lexical.receiver(name) else {
-            return lexical.then(enclosing).flatten();
+            return if lexical { enclosing() } else { Vec::new() };
         };
-        if let Some(selected) = SlotBinding::selected(self.ctx, owner, receiver.slot) {
-            return Some(selected);
+        if let Some(selected) = PackageBinding::selected(self.ctx, owner, receiver.slot) {
+            return vec![selected];
         }
-        let packages = self.lexical.enclosing.get(&receiver)?;
-        let binding @ SlotBinding::Modified(component, declaration) = enclosing()? else {
-            return None;
-        };
-        let selected = &self.ctx.modified_package_scopes[&(component, declaration)];
-        packages.contains(&selected.target).then_some(binding)
+        let mut bindings = Vec::new();
+        if self
+            .ctx
+            .named_package_modifiers
+            .contains_key(&receiver.slot)
+        {
+            bindings.push(PackageBinding::Package(receiver.slot));
+        }
+        if let Some(parents) = self.lexical.enclosing.get(&receiver) {
+            bindings.extend(
+                enclosing()
+                    .into_iter()
+                    .filter(|binding| parents.contains(&binding.package(self.ctx))),
+            );
+        }
+        bindings
     }
 
     fn bindings(&self, name: &Reference, id: FunctionInstanceId) -> Option<(Caller, Selections)> {
         let owner = self
             .caller
+            .as_ref()
             .map(|caller| caller.owner)
             .or(name.instance_id())?;
         let reads = self.uses.get(&id)?;
         let lexical = self.lexical.target(name).is_some();
-        let receiver = self
-            .receiver(name, owner, lexical)
-            .filter(|binding| match binding {
-                // A top-level call is already collected through its named
-                // package. A call inside a shared helper still names the slot.
-                SlotBinding::Package(_) => self.caller.is_some(),
-                SlotBinding::Modified(component, slot) => {
-                    let package = &self.ctx.modified_package_scopes[&(*component, *slot)];
-                    reads.iter().any(|read| package.declarations.contains(read))
-                }
-            });
+        let mut receivers = self.receivers(name, owner, lexical);
+        receivers.retain(|binding| {
+            binding.modified_declarations(self.ctx).map_or_else(
+                || self.caller.is_some(),
+                |declarations| reads.iter().any(|read| declarations.contains(read)),
+            )
+        });
         let slots = reads
             .iter()
             .filter(|_| lexical)
-            .filter_map(|&slot| Some((slot, SlotBinding::selected(self.ctx, owner, slot)?)))
+            .filter_map(|&slot| Some((slot, PackageBinding::selected(self.ctx, owner, slot)?)))
             .collect::<Vec<_>>();
-        if slots.is_empty() && receiver.is_none() {
+        if slots.is_empty() && receivers.is_empty() {
             return None;
         }
-        Some((Caller { owner, receiver }, Selections { slots, receiver }))
+        let receivers = std::sync::Arc::<[PackageBinding]>::from(receivers);
+        Some((
+            Caller {
+                owner,
+                receivers: receivers.clone(),
+            },
+            Selections { slots, receivers },
+        ))
     }
 
     fn callee(&mut self, name: &Reference) -> Option<Reference> {
@@ -550,7 +513,7 @@ impl Specializer<'_> {
                 function.name = selected.clone();
                 function.instance_id = Some(instance_id);
                 self.selected.insert(key, (selected.clone(), instance_id));
-                if let Some(receiver) = caller.receiver {
+                if let Some(receiver) = caller.receivers.first() {
                     let scope = receiver.scope(self.ctx).to_owned();
                     self.ctx.function_package_scopes.insert(instance_id, scope);
                 }
@@ -587,7 +550,7 @@ impl Specializer<'_> {
     }
 
     fn member(&self, name: &Reference) -> Option<Reference> {
-        let caller = self.caller?;
+        let caller = self.caller.as_ref()?;
         let owner = caller.owner;
         let path = name.component_ref()?;
         let parts = path.parts();
@@ -600,18 +563,17 @@ impl Specializer<'_> {
         }
         let (binding, fields) = match parts {
             [leaf] => {
-                let binding = caller.receiver?;
-                let scope = binding.scope(self.ctx);
-                if !self
-                    .ctx
-                    .constant_values_by_scope
-                    .contains_key(&(scope.to_owned(), leaf.def_id))
-                {
-                    return None;
-                }
+                let binding = caller.receivers.iter().copied().find(|binding| {
+                    self.ctx
+                        .constant_values_by_scope
+                        .contains_key(&(binding.scope(self.ctx).to_owned(), leaf.def_id))
+                })?;
                 (binding, parts)
             }
-            [slot, fields @ ..] => (SlotBinding::selected(self.ctx, owner, slot.def_id)?, fields),
+            [slot, fields @ ..] => (
+                PackageBinding::selected(self.ctx, owner, slot.def_id)?,
+                fields,
+            ),
             [] => return None,
         };
         let mut qualified = binding.scope(self.ctx).to_owned();

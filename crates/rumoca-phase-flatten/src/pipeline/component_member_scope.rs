@@ -1,7 +1,100 @@
-use super::type_alias_packages::{TypePackage, component_type_packages};
+use super::type_alias_packages::{TypePackage, component_type_packages, package_chain};
 use super::*;
 use rumoca_core::{DefId, InstanceId};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
+
+/// Named packages share a binding. An inline redeclaration belongs to
+/// one slot of one component, even when it keeps the same package.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub(crate) enum PackageBinding {
+    Package(DefId),
+    Modified(InstanceId, DefId),
+}
+
+impl PackageBinding {
+    pub(crate) fn selected(ctx: &Context, owner: InstanceId, slot: DefId) -> Option<Self> {
+        if let Some((component, modified)) = ctx.modified_package_key(owner, slot) {
+            return Some(Self::Modified(component, modified));
+        }
+        let (package, _) = ctx.selected_package(slot, Some(owner))?;
+        (package != slot).then_some(Self::Package(package))
+    }
+
+    pub(crate) fn package(self, ctx: &Context) -> DefId {
+        match self {
+            Self::Package(package) => package,
+            Self::Modified(component, slot) => {
+                ctx.modified_package_scopes[&(component, slot)].target
+            }
+        }
+    }
+
+    pub(crate) fn modified_declarations(self, ctx: &Context) -> Option<&FxHashSet<DefId>> {
+        match self {
+            Self::Package(package) => ctx.named_package_modifiers.get(&package),
+            Self::Modified(component, slot) => {
+                Some(&ctx.modified_package_scopes[&(component, slot)].declarations)
+            }
+        }
+    }
+
+    pub(crate) fn scope(self, ctx: &Context) -> &String {
+        match self {
+            Self::Package(package) => &ctx.target_def_names[&package],
+            Self::Modified(component, slot) => {
+                &ctx.modified_package_scopes[&(component, slot)].scope
+            }
+        }
+    }
+}
+
+/// A constant may depend on a modified declaration through other constants.
+/// Extraction has already evaluated each binding in the selected scope.
+/// Include the differing exposures as well as the direct modifier arguments.
+pub(crate) fn index_modified_constants(ctx: &mut Context, classes: &ast::ClassDefIndex<'_>) {
+    let mut named = ctx
+        .component_packages()
+        .filter(|id| {
+            classes.get(*id).is_some_and(|class| {
+                class.end_name_token.is_none()
+                    && class
+                        .extends
+                        .iter()
+                        .any(|base| !base.modifications.is_empty())
+            })
+        })
+        .map(|id| (id, FxHashSet::default()))
+        .collect::<FxHashMap<_, _>>();
+    if ctx.modified_package_scopes.is_empty() && named.is_empty() {
+        return;
+    }
+    let mut affected = FxHashMap::<&str, Vec<_>>::default();
+    for (package, declarations) in &mut named {
+        if let Some(scope) = ctx.target_def_names.get(package) {
+            affected.entry(scope).or_default().push(declarations);
+        }
+    }
+    for package in ctx.modified_package_scopes.values_mut() {
+        affected
+            .entry(&package.scope)
+            .or_default()
+            .push(&mut package.declarations);
+    }
+    for (scope, declaration) in ctx.constant_values_by_scope.keys() {
+        if let Some(sets) = affected.get_mut(scope.as_str())
+            && ctx
+                .constant_values_by_declaration
+                .get(declaration)
+                .is_some_and(Option::is_none)
+        {
+            for set in sets {
+                set.insert(*declaration);
+            }
+        }
+    }
+    named.retain(|_, declarations| !declarations.is_empty());
+    ctx.named_package_modifiers = named;
+}
 
 #[derive(Default)]
 pub(crate) struct ComponentMemberScopes {
@@ -125,14 +218,28 @@ impl Context {
         None
     }
 
-    /// The modifier of the package supplying a component's type, including
-    /// through lexical members of other types in that package.
-    pub(crate) fn modified_type_package_key(
+    /// Each package selected by this type, nearest first. Relative nested
+    /// packages retain their enclosing occurrence and its distinct arguments.
+    pub(crate) fn type_package_bindings(
         &self,
         component: InstanceId,
-    ) -> Option<(InstanceId, DefId)> {
-        let slot = self.component_members.type_packages.get(&component)?.slot?;
-        self.modified_package_key(slot.body.0, slot.declaration)
+    ) -> impl Iterator<Item = PackageBinding> + '_ {
+        package_chain(&self.component_members.type_packages, component).map(|(_, frame)| {
+            let key = frame
+                .slot
+                .and_then(|slot| self.modified_package_key(slot.body.0, slot.declaration));
+            match key {
+                Some((component, slot)) => PackageBinding::Modified(component, slot),
+                None => PackageBinding::Package(frame.package),
+            }
+        })
+    }
+
+    fn component_packages(&self) -> impl Iterator<Item = DefId> + '_ {
+        self.component_members
+            .type_packages
+            .values()
+            .map(|frame| frame.package)
     }
 
     /// The package a class slot denotes inside `class_instance` (MLS §7.3):

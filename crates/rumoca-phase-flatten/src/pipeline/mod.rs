@@ -20,6 +20,7 @@ mod parameter_limits;
 mod type_alias_packages;
 
 pub(crate) use component_alias_injection::*;
+pub(crate) use component_member_scope::{PackageBinding, index_modified_constants};
 pub(crate) use constant_injection::*;
 pub(crate) use constant_terminals::*;
 pub(crate) use context_and_tests::*;

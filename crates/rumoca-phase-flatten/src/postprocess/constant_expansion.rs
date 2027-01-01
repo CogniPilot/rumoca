@@ -13,15 +13,10 @@ use super::*;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum SemanticConstantId {
     Occurrence(ConstantOccurrenceId),
-    /// Two slots on one component can modify the same inherited declaration.
-    ModifiedPackage {
-        key: (rumoca_core::InstanceId, rumoca_core::DefId),
-        declaration: rumoca_core::DefId,
-    },
-    /// A declaration as an element of the package a component's type is
-    /// selected from (MLS §7.1, §7.3).
+    /// A slot and a named package can each give the same declaration
+    /// a distinct value, including two slots of the same occurrence.
     Exposure {
-        package: rumoca_core::DefId,
+        binding: crate::pipeline::PackageBinding,
         declaration: rumoca_core::DefId,
     },
     Declaration(rumoca_core::DefId),

@@ -10,6 +10,7 @@
 
 use super::constant_expansion::SemanticConstantId;
 use super::*;
+use crate::pipeline::PackageBinding;
 
 pub(super) fn resolve_indexed_constant_field_access(
     base: &rumoca_core::Expression,
@@ -313,7 +314,7 @@ pub(super) fn selected_source_constant<'a>(
     name: &rumoca_core::Reference,
     ctx: &'a Context,
 ) -> Option<(SemanticConstantId, &'a rumoca_core::Expression)> {
-    if ctx.modified_package_scopes.is_empty() {
+    if ctx.modified_package_scopes.is_empty() && ctx.named_package_modifiers.is_empty() {
         return None;
     }
     let path = name.component_ref()?;
@@ -326,15 +327,18 @@ pub(super) fn selected_source_constant<'a>(
             .get(&(scope.clone(), declaration))?;
         return Some((
             SemanticConstantId::Exposure {
-                package,
+                binding: PackageBinding::Package(package),
                 declaration,
             },
             value,
         ));
     }
-    let (key, value) = modified_member(name, prefix, declaration, ctx)?;
+    let (binding, value) = modified_member(name, prefix, declaration, ctx)?;
     Some((
-        SemanticConstantId::ModifiedPackage { key, declaration },
+        SemanticConstantId::Exposure {
+            binding,
+            declaration,
+        },
         value,
     ))
 }
@@ -362,7 +366,7 @@ pub(super) fn unmodified_source_constant<'a>(
     {
         return Some((
             SemanticConstantId::Exposure {
-                package,
+                binding: PackageBinding::Package(package),
                 declaration,
             },
             value,
@@ -380,7 +384,7 @@ pub(super) fn unmodified_source_constant<'a>(
     {
         return Some((
             SemanticConstantId::Exposure {
-                package,
+                binding: PackageBinding::Package(package),
                 declaration,
             },
             value,
@@ -413,20 +417,28 @@ fn modified_member<'a>(
     prefix: &[rumoca_core::ComponentRefPart],
     declaration: rumoca_core::DefId,
     ctx: &'a Context,
-) -> Option<(
-    (rumoca_core::InstanceId, rumoca_core::DefId),
-    &'a rumoca_core::Expression,
-)> {
+) -> Option<(PackageBinding, &'a rumoca_core::Expression)> {
     let class = name.instance_id()?;
-    let key = match prefix.last() {
-        Some(part) => ctx.modified_package_key(class, part.def_id)?,
-        None => ctx.modified_type_package_key(ctx.constant_owner_for_class(class)?)?,
+    let value = |binding: PackageBinding| {
+        if let PackageBinding::Package(_) = binding
+            && !binding.modified_declarations(ctx)?.contains(&declaration)
+        {
+            return None;
+        }
+        let value = ctx
+            .constant_values_by_scope
+            .get(&(binding.scope(ctx).clone(), declaration))?;
+        Some((binding, value))
     };
-    let package = ctx.modified_package_scopes.get(&key)?;
-    let value = ctx
-        .constant_values_by_scope
-        .get(&(package.scope.clone(), declaration))?;
-    Some((key, value))
+    match prefix.last() {
+        Some(part) => value(
+            PackageBinding::selected(ctx, class, part.def_id)
+                .unwrap_or(PackageBinding::Package(part.def_id)),
+        ),
+        None => ctx
+            .type_package_bindings(ctx.constant_owner_for_class(class)?)
+            .find_map(value),
+    }
 }
 
 pub(super) fn generated_constant_candidate_exists(name: &str, ctx: &Context, scope: &str) -> bool {
@@ -692,7 +704,7 @@ pub(super) fn record_member_constant_value(
     let root = selection.map_or(0, |(i, _)| i + 1);
     let fields = &parts[root + 1..];
     if let Some((slot, record)) = modified_member(name, &parts[..root], parts[root].def_id, ctx) {
-        let scope = &ctx.modified_package_scopes[&slot].scope;
+        let scope = slot.scope(ctx);
         let key = parts[root..].iter().fold(scope.to_owned(), |key, part| {
             format!("{key}.{}", part.ident)
         });

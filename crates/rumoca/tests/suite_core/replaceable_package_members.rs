@@ -579,6 +579,40 @@ fn a_selected_package_modifies_the_constants_its_nested_models_and_functions_rea
     }
 }
 
+fn simulate_package_model(source: &str, model: &str) -> rumoca_sim::SimResult {
+    let compiled = Compiler::new()
+        .model(model)
+        .compile_str(source, &format!("{model}.mo"))
+        .unwrap_or_else(|error| panic!("{model} should compile: {error:?}"));
+    let result = rumoca_sim::simulate_dae_with_diagnostics(
+        &compiled.dae,
+        &rumoca_sim::SimOptions {
+            t_end: 1.0,
+            dt: Some(0.1),
+            ..Default::default()
+        },
+    )
+    .unwrap_or_else(|error| panic!("{model} should simulate: {error:?}"));
+    assert_eq!(result.times.last(), Some(&1.0));
+    result
+}
+
+fn check_package_series(result: &rumoca_sim::SimResult, prefix: &str, field: &str, factor: f64) {
+    let name = format!("{prefix}.{field}");
+    let column = result
+        .names
+        .iter()
+        .position(|n| n == &name)
+        .unwrap_or_else(|| panic!("missing {name}"));
+    assert_eq!(result.times.len(), result.data[column].len());
+    for (time, value) in result.times.iter().zip(&result.data[column]) {
+        assert!(
+            (value - factor * time).abs() < 1e-9,
+            "{name} at {time} = {value}, expected {factor} * {time}"
+        );
+    }
+}
+
 /// A function and a direct member read see the same occurrence, including
 /// when a redeclaration forwards the package under another name (MLS §7.3).
 #[test]
@@ -647,20 +681,7 @@ package F
   end Top;
 end F;
 "#;
-    let compiled = Compiler::new()
-        .model("F.Top")
-        .compile_str(source, "Inline.mo")
-        .expect("compile inline package selections");
-    let result = rumoca_sim::simulate_dae_with_diagnostics(
-        &compiled.dae,
-        &rumoca_sim::SimOptions {
-            t_end: 1.0,
-            dt: Some(0.1),
-            ..Default::default()
-        },
-    )
-    .expect("simulate inline package selections");
-    assert_eq!(result.times.last(), Some(&1.0));
+    let result = simulate_package_model(source, "F.Top");
     for (component, c) in [
         ("direct", 30.0),
         ("named", 30.0),
@@ -684,14 +705,7 @@ end F;
             ("q.original.z", 10.0),
             ("base", 10.0),
         ] {
-            let name = format!("{component}.{field}");
-            let column = result.names.iter().position(|n| n == &name).unwrap();
-            for (time, value) in result.times.iter().zip(&result.data[column]) {
-                assert!(
-                    (value - factor * time).abs() < 1e-9,
-                    "{name} at {time} = {value}"
-                );
-            }
+            check_package_series(&result, component, field, factor);
         }
     }
 }
@@ -758,20 +772,7 @@ package Levels
   end Pair;
 end Levels;
 "#;
-    let compiled = Compiler::new()
-        .model("Levels.Pair")
-        .compile_str(source, "Levels.mo")
-        .expect("compile relative and explicit selections");
-    let result = rumoca_sim::simulate_dae_with_diagnostics(
-        &compiled.dae,
-        &rumoca_sim::SimOptions {
-            t_end: 1.0,
-            dt: Some(0.5),
-            ..Default::default()
-        },
-    )
-    .expect("simulate nested selections");
-    assert_eq!(result.times.last(), Some(&1.0));
+    let result = simulate_package_model(source, "Levels.Pair");
     for (prefix, c, gain) in [("a.q", 30.0, 11.0), ("b.q", 75.0, 17.0)] {
         for (field, factor) in [
             ("localModel.p.direct", c),
@@ -785,14 +786,63 @@ end Levels;
             ("importedFunction", 10.0),
             ("base", 10.0),
         ] {
-            let name = format!("{prefix}.{field}");
-            let column = result.names.iter().position(|n| n == &name).unwrap();
-            for (time, value) in result.times.iter().zip(&result.data[column]) {
-                assert!(
-                    (value - factor * time).abs() < 1e-9,
-                    "{name} at {time} = {value}"
-                );
-            }
+            check_package_series(&result, prefix, field, factor);
+        }
+    }
+}
+
+#[test]
+fn each_enclosing_package_supplies_its_own_modified_constants() {
+    let source = r#"
+package Layers
+  package A
+    constant Real c = 10;
+    package Middle
+      constant Real d = 100;
+      package Leaf
+        constant Real e = 101;
+        function total
+          input Real x;
+          output Real y;
+        algorithm
+          y := (c + d + e)*x;
+        end total;
+        model Probe
+          Real direct = (c + d + e)*time;
+          Real computed = total(time);
+        end Probe;
+      end Leaf;
+      model Stage
+        replaceable package N = Leaf(e = 3);
+        N.Probe p;
+      end Stage;
+    end Middle;
+    model Q
+      replaceable package K = Middle(d = 2);
+      package Original = Layers.A.Middle(d = 7);
+      K.Stage s;
+      Original.Stage original;
+    end Q;
+  end A;
+  model Inner
+    replaceable package M = A;
+    M.Q q;
+  end Inner;
+  model Pair
+    Inner a(redeclare package M = A(c = 30));
+    Inner b(redeclare package M = A(c = 75));
+  end Pair;
+end Layers;
+"#;
+    let result = simulate_package_model(source, "Layers.Pair");
+    for (prefix, factor) in [
+        ("a.q.s.p", 35.0),
+        ("b.q.s.p", 80.0),
+        ("a.q.original.p", 20.0),
+        ("b.q.original.p", 20.0),
+    ] {
+        for field in ["direct", "computed"] {
+            check_package_series(&result, prefix, field, factor);
         }
     }
 }

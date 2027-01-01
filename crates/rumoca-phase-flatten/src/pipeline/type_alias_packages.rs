@@ -19,6 +19,7 @@ pub(super) struct PackageSlot {
 pub(super) struct TypePackage {
     pub(super) package: DefId,
     pub(super) slot: Option<PackageSlot>,
+    enclosing: Option<InstanceId>,
 }
 
 impl TypePackage {
@@ -26,35 +27,97 @@ impl TypePackage {
         Self {
             package,
             slot: None,
+            enclosing: None,
         }
-    }
-
-    /// Siblings read the same package. A relative path through a nested
-    /// package also keeps the outer slot for reads of its lexical constants.
-    fn expose(
-        self,
-        index: &ast::ClassDefIndex<'_>,
-        ctx: &super::Context,
-        package: DefId,
-    ) -> Option<Self> {
-        if inherits_package(index, self.package, package) {
-            return Some(self);
-        }
-        let slot = self.slot?;
-        let (outer, _) = ctx.selected_package(slot.declaration, Some(slot.body.0))?;
-        exposes_package(index, outer, package).then_some(Self {
-            package,
-            slot: Some(slot),
-        })
     }
 }
 
-/// An unresolved lexical edge. Only the parent can supply its selection.
+/// An unresolved lexical edge. A sibling inherits an existing selection.
+/// A nested package adds its own frame, retaining access to outer constants.
 struct Member {
     parent: InstanceId,
     package: DefId,
-    nested: Option<DefId>,
-    ty: DefId,
+    nested: Option<TypePackage>,
+    ty: Option<DefId>,
+}
+
+impl Member {
+    fn selection(
+        self,
+        index: &ast::ClassDefIndex<'_>,
+        packages: &FxHashMap<InstanceId, TypePackage>,
+    ) -> Option<TypePackage> {
+        let parent = package_chain(packages, self.parent)
+            .find(|(_, frame)| exposes_package(index, frame.package, self.package));
+        let selection = if let Some(mut nested) = self.nested {
+            nested.enclosing = parent.map(|(id, _)| id);
+            nested
+        } else if let Some((id, frame)) = parent {
+            if inherits_package(index, frame.package, self.package) {
+                frame
+            } else {
+                TypePackage {
+                    enclosing: Some(id),
+                    ..TypePackage::named(self.package)
+                }
+            }
+        } else {
+            TypePackage::named(self.package)
+        };
+        self.ty
+            .is_none_or(|ty| exposes(index, selection.package, ty))
+            .then_some(selection)
+    }
+}
+
+/// Only nested package selections add links. Walking a chain of sibling
+/// component types reuses the same frame and costs no additional lookup.
+pub(super) fn package_chain(
+    packages: &FxHashMap<InstanceId, TypePackage>,
+    component: InstanceId,
+) -> impl Iterator<Item = (InstanceId, TypePackage)> + '_ {
+    let mut current = Some(component);
+    std::iter::from_fn(move || {
+        let id = current?;
+        let frame = *packages.get(&id)?;
+        current = frame.enclosing;
+        Some((id, frame))
+    })
+}
+
+/// A replaceable package may itself be a relative alias in another
+/// selected package. Its own slot and any enclosing slot are independent.
+fn slot_package(
+    component: &ast::InstanceData,
+    slot: DefId,
+    overlay: &ast::InstanceOverlay,
+    index: &ast::ClassDefIndex<'_>,
+    ctx: &super::Context,
+) -> Option<(TypePackage, Option<DefId>)> {
+    let (package, _) = ctx.selected_package(slot, component.owner_class_id)?;
+    let body = component.owner_class_id;
+    let member_of = if package == slot {
+        index.parent_def_id(slot)
+    } else {
+        body.and_then(|id| overlay.classes.get(&id))
+            .and_then(|class| class.class_overrides.get(&slot))
+            .and_then(|selection| selection.target_ref.as_ref())
+            .filter(|path| !path.local)
+            .and_then(|path| index.parent_def_id(path.root_def_id()?))
+    };
+    let (_, enclosing) = relative_package(index, package, member_of)?;
+    let slot = body.map(|id| PackageSlot {
+        body: BodyId(id),
+        declaration: slot,
+    });
+    Some((
+        TypePackage {
+            package,
+            slot,
+            enclosing: None,
+        },
+        enclosing,
+    ))
 }
 
 pub(super) fn component_type_packages(
@@ -78,18 +141,27 @@ pub(super) fn component_type_packages(
     }
     for component in overlay.components.values() {
         let id = component.instance_id;
+        let parent = component
+            .owner_class_id
+            .and_then(|id| overlay.classes.get(&id))
+            .map(|body| body.owner_component_id.unwrap_or(body.instance_id));
         if let Some(slot) = component.type_reference_root_def_id {
-            if let Some((package, _)) = ctx.selected_package(slot, component.owner_class_id) {
-                packages.insert(
+            let Some((selected, enclosing)) = slot_package(component, slot, overlay, index, ctx)
+            else {
+                continue;
+            };
+            if let Some((parent, package)) = parent.zip(enclosing) {
+                members.insert(
                     id,
-                    TypePackage {
+                    Member {
+                        parent,
                         package,
-                        slot: component.owner_class_id.map(|body| PackageSlot {
-                            body: BodyId(body),
-                            declaration: slot,
-                        }),
+                        nested: Some(selected),
+                        ty: None,
                     },
                 );
+            } else {
+                packages.insert(id, selected);
             }
             continue;
         }
@@ -108,10 +180,6 @@ pub(super) fn component_type_packages(
         let Some(origin) = component.type_package_origin else {
             continue;
         };
-        let parent = component
-            .owner_class_id
-            .and_then(|id| overlay.classes.get(&id))
-            .map(|body| body.owner_component_id.unwrap_or(body.instance_id));
         let (package, nested) = match origin {
             TypePackageOrigin::Member(owner) => (enclosing_package(index, owner), None),
             TypePackageOrigin::Qualified { package, member_of } => {
@@ -127,15 +195,15 @@ pub(super) fn component_type_packages(
                 Member {
                     parent,
                     package,
-                    nested,
-                    ty,
+                    nested: nested.map(TypePackage::named),
+                    ty: Some(ty),
                 },
             );
         } else if let Some(package) = nested.or(package).filter(|&p| exposes(index, p, ty)) {
             packages.insert(id, TypePackage::named(package));
         }
     }
-    resolve_members(index, ctx, &mut packages, members);
+    resolve_members(index, &mut packages, members);
     Ok(packages)
 }
 
@@ -143,7 +211,6 @@ pub(super) fn component_type_packages(
 /// overlay. Descend from the first known exposure without a recursion limit.
 fn resolve_members(
     index: &ast::ClassDefIndex<'_>,
-    ctx: &super::Context,
     packages: &mut FxHashMap<InstanceId, TypePackage>,
     mut members: FxHashMap<InstanceId, Member>,
 ) {
@@ -156,14 +223,7 @@ fn resolve_members(
             id = parent;
         }
         while let Some((id, member)) = path.pop() {
-            let mut selection = packages
-                .get(&member.parent)
-                .and_then(|&parent| parent.expose(index, ctx, member.package))
-                .unwrap_or_else(|| TypePackage::named(member.package));
-            if let Some(nested) = member.nested {
-                selection.package = nested;
-            }
-            if exposes(index, selection.package, member.ty) {
+            if let Some(selection) = member.selection(index, packages) {
                 packages.insert(id, selection);
             }
         }

@@ -686,11 +686,8 @@ fn substitute_resolved_source_constant(
         // evaluated in that package: the names its binding reads resolve
         // there (MLS §7.3, §5.3), not in the declaring class.
         exposures: match semantic_id {
-            SemanticConstantId::ModifiedPackage { key, .. } => {
-                std::slice::from_ref(&env.ctx.modified_package_scopes[&key].scope)
-            }
-            SemanticConstantId::Exposure { package, .. } => {
-                env.ctx.package_names(package).unwrap_or(env.exposures)
+            SemanticConstantId::Exposure { binding, .. } => {
+                std::slice::from_ref(binding.scope(env.ctx))
             }
             SemanticConstantId::Occurrence(_) | SemanticConstantId::Declaration(_) => env.exposures,
         },

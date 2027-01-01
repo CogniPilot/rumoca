@@ -75,6 +75,9 @@ pub(crate) struct Context {
     /// arguments. Each such slot exposes its own scope (MLS §7.2–7.3).
     pub(crate) modified_package_scopes:
         rustc_hash::FxHashMap<(rumoca_core::InstanceId, rumoca_core::DefId), ModifiedPackage>,
+    /// Declarations changed by a short package definition with arguments.
+    pub(crate) named_package_modifiers:
+        rustc_hash::FxHashMap<rumoca_core::DefId, rustc_hash::FxHashSet<rumoca_core::DefId>>,
     /// The package explicitly supplying a directly imported constant. An
     /// unqualified source occurrence can otherwise look like a lexical read.
     pub(crate) imported_constants:

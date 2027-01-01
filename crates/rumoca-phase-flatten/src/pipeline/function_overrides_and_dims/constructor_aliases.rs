@@ -172,8 +172,11 @@ fn nested_package_alias_target_ref<'a>(
 // is then a distinct selection (MLS 7.3) whose constants and members the
 // instance must see.
 fn is_package_alias_definition(class_def: &rumoca_ir_ast::ClassDef) -> bool {
+    has_only_package_base(class_def) && class_def.extends[0].modifications.is_empty()
+}
+
+fn has_only_package_base(class_def: &rumoca_ir_ast::ClassDef) -> bool {
     class_def.extends.len() == 1
-        && class_def.extends[0].modifications.is_empty()
         && class_def.imports.is_empty()
         && class_def.classes.is_empty()
         && class_def.components.is_empty()
@@ -211,9 +214,7 @@ pub(in crate::pipeline) fn follow_package_alias(
     let mut visited = FxHashSet::default();
     loop {
         let class = index.get(id)?;
-        if class.class_type != rumoca_core::ClassType::Package
-            || !is_package_alias_definition(class)
-        {
+        if class.class_type != rumoca_core::ClassType::Package || !has_only_package_base(class) {
             return Some(id);
         }
         if !visited.insert(id) {
@@ -221,6 +222,11 @@ pub(in crate::pipeline) fn follow_package_alias(
         }
         let ext = class.extends.first()?;
         step(id, ext);
+        // The base's lexical origin still matters when the alias has its
+        // own arguments. Keep that package as the selected declaration.
+        if !ext.modifications.is_empty() {
+            return Some(id);
+        }
         id = ext.base_def_id.or(ext.base_name.def_id)?;
     }
 }
