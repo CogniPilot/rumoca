@@ -34,6 +34,7 @@ mod if_arm_at_located_root;
 mod if_branch_checks;
 mod inactive_when_assertion;
 mod inherited_function_bindings;
+mod inherited_function_package_slots;
 mod initial_assertions;
 mod initial_boolean_parameter;
 mod initial_relation_refresh_owner;
