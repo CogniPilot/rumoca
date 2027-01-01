@@ -1049,7 +1049,7 @@ partial package PM
     output Real y;
   end g;
   replaceable function f
-    input Real p;
+    input Real p=p_default;
     output Real h;
   algorithm
     h := g(p);
@@ -1075,10 +1075,74 @@ model Top
   Sensor s(redeclare package Medium = M);
 end Top;
 
+model Rebound
+  package A = M(p_default = 3);
+  package B = M(p_default = 5);
+  Sensor first(redeclare package Medium = A);
+  Sensor second(redeclare package Medium = B);
+end Rebound;
+
 model Direct
   Real h = M.h_default;
 end Direct;
 "#;
+
+/// A default on f also reads the selected constant. Specializing f must
+/// preserve the redeclared g reached from its body (MLS §7.1, §7.3).
+#[test]
+fn inherited_constant_call_keeps_the_derived_function_when_a_default_is_specialized() {
+    let result = simulate_package_model(INHERITED_CONSTANT_CALL, "Rebound");
+    for (name, expected) in [("first.h", 9.0), ("second.h", 15.0)] {
+        let index = result.names.iter().position(|n| n == name).unwrap();
+        for value in &result.data[index] {
+            assert!((value - expected).abs() < 1e-12, "{name} = {value}");
+        }
+    }
+}
+
+/// The package exposing the call and the one supplying its argument
+/// are different frames in the same lexical environment (MLS §7.1).
+#[test]
+fn an_inherited_call_in_a_nested_package_uses_the_outer_argument() {
+    let source = r#"
+package Outer
+  constant Real c=10;
+  partial package Base
+    constant Real h=calc(c);
+    replaceable partial function g input Real x; output Real y; end g;
+    function calc
+      input Real x=c;
+      output Real y;
+    algorithm
+      y := g(x)+c;
+    end calc;
+    model Child Real y=h*time; end Child;
+  end Base;
+  package Impl
+    extends Base;
+    redeclare function extends g algorithm y:=3*x; end g;
+  end Impl;
+  package Via=Impl;
+  model Pair
+    Via.Child child;
+    Real direct=Impl.h*time;
+  end Pair;
+end Outer;
+model Sensor
+  replaceable package M=Outer;
+  M.Pair pair;
+end Sensor;
+model Enclosed
+  Sensor a(redeclare package M=Outer(c=30));
+  Sensor b(redeclare package M=Outer(c=7));
+end Enclosed;
+"#;
+    let result = simulate_package_model(source, "Enclosed");
+    for (prefix, slope) in [("a.pair", 120.0), ("b.pair", 28.0)] {
+        check_package_series(&result, prefix, "child.y", slope);
+        check_package_series(&result, prefix, "direct", slope);
+    }
+}
 
 #[test]
 fn an_inherited_constant_calls_the_selected_packages_functions() {

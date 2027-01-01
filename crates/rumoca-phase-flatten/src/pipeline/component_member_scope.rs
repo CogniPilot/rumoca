@@ -247,8 +247,7 @@ impl Context {
             .get(&owner)
             .and_then(|selections| selections.get(&slot)?.enclosing)
             .into_iter()
-            .flat_map(|component| self.type_package_bindings(component))
-            .filter(|binding| self.package_modifiers.contains_key(binding));
+            .flat_map(|component| self.type_package_bindings(component));
         Some(std::iter::once(selected).chain(parents))
     }
 
@@ -312,11 +311,11 @@ impl Context {
             .map(|name| (package, name.as_str()))
     }
 
-    /// Qualified names of every package a class occurrence selects by
+    /// Every package a class occurrence selects by
     /// redeclaration or a component type is spelled through, by a slot or
     /// outright (`PureMedium.BaseProperties medium`): the packages whose
     /// constants a selection exposes.
-    pub(crate) fn selected_package_names(&self) -> Vec<String> {
+    pub(super) fn selected_packages(&self) -> impl Iterator<Item = DefId> + '_ {
         self.class_package_selections
             .values()
             .flat_map(|selections| selections.values().map(|selection| selection.package))
@@ -335,6 +334,10 @@ impl Context {
                     .map(|package| package.target),
             )
             .filter(|package| self.package_def_ids.contains(package))
+    }
+
+    pub(crate) fn selected_package_names(&self) -> Vec<String> {
+        self.selected_packages()
             .filter_map(|package| self.target_def_names.get(&package).cloned())
             .collect()
     }

@@ -178,8 +178,9 @@ impl LexicalCalls {
             }
         }
         let reads = collector.reads;
-        calls.captures = reads.finish(ctx, tree, classes, &calls.modified)?;
         calls.index_nested_packages(classes, ctx);
+        let relative = calls.enclosing.keys().map(|receiver| receiver.slot);
+        calls.captures = reads.finish(ctx, tree, classes, &calls.modified, relative)?;
         Ok(calls)
     }
 
@@ -513,6 +514,7 @@ struct Specializer<'a> {
 
 impl Specializer<'_> {
     fn receivers(&self, name: &Reference, owner: InstanceId, lexical: bool) -> Vec<PackageBinding> {
+        let needed = |binding| self.lexical.captures.is_receiver(self.ctx, binding);
         let enclosing = || match &self.caller {
             Some(caller) => caller.receivers.to_vec(),
             None => self
@@ -520,21 +522,20 @@ impl Specializer<'_> {
                 .constant_owner_for_class(owner)
                 .into_iter()
                 .flat_map(|component| self.ctx.type_package_bindings(component))
-                .filter(|binding| self.ctx.package_modifiers.contains_key(binding))
+                .filter(|&binding| needed(binding))
                 .collect(),
         };
         let Some(receiver) = self.lexical.receiver(name) else {
             return if lexical { enclosing() } else { Vec::new() };
         };
         if let Some(bindings) = self.ctx.selected_package_bindings(owner, receiver.slot) {
-            return bindings.collect();
+            return bindings
+                .enumerate()
+                .filter_map(|(i, b)| (i == 0 || needed(b)).then_some(b))
+                .collect();
         }
         let mut bindings = Vec::new();
-        if self
-            .ctx
-            .package_modifiers
-            .contains_key(&PackageBinding::Package(receiver.slot))
-        {
+        if needed(PackageBinding::Package(receiver.slot)) {
             bindings.push(PackageBinding::Package(receiver.slot));
         }
         if let Some(parents) = self.lexical.enclosing.get(&receiver) {

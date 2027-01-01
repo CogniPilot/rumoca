@@ -331,20 +331,28 @@ fn exposes(index: &ast::ClassDefIndex<'_>, package: DefId, ty: DefId) -> bool {
 }
 
 fn inherits_package(index: &ast::ClassDefIndex<'_>, package: DefId, declaring: DefId) -> bool {
-    if package == declaring {
-        return true;
-    }
+    package == declaring || package_bases(index, package).any(|base| base == declaring)
+}
+
+/// Each base of a selected package, once even for a diamond.
+pub(super) fn package_bases<'a>(
+    index: &'a ast::ClassDefIndex<'_>,
+    package: DefId,
+) -> impl Iterator<Item = DefId> + 'a {
     let mut pending = vec![package];
     let mut seen = FxHashSet::default();
-    while let Some(class) = pending.pop() {
-        if class == declaring {
-            return true;
+    std::iter::from_fn(move || {
+        while let Some(class) = pending.pop() {
+            if !seen.insert(class) {
+                continue;
+            }
+            if let Some(def) = index.get(class) {
+                pending.extend(def.extends.iter().filter_map(|extend| extend.base_def_id));
+            }
+            if class != package {
+                return Some(class);
+            }
         }
-        if seen.insert(class)
-            && let Some(def) = index.get(class)
-        {
-            pending.extend(def.extends.iter().filter_map(|extend| extend.base_def_id));
-        }
-    }
-    false
+        None
+    })
 }

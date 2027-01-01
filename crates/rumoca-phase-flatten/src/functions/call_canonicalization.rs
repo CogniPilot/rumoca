@@ -821,20 +821,23 @@ fn resolved_function_reference(
 /// callee `package` itself declares, or that `package` does not expose as a
 /// function, keeps its identity.
 pub(crate) fn expose_inherited_function_calls(
-    expr: &mut rumoca_core::Expression,
+    expr: &rumoca_core::Expression,
     tree: &ast::ClassTree,
     class_index: &ast::ClassDefIndex<'_>,
     package: (&str, rumoca_core::DefId),
-) {
-    *expr = InheritedFunctionCallExposer {
+) -> Option<rumoca_core::Expression> {
+    let mut exposer = InheritedFunctionCallExposer {
         tree,
         class_index,
         package,
-    }
-    .rewrite_expression(expr);
+        changed: false,
+    };
+    let exposed = exposer.rewrite_expression(expr);
+    exposer.changed.then_some(exposed)
 }
 
 struct InheritedFunctionCallExposer<'a> {
+    changed: bool,
     tree: &'a ast::ClassTree,
     class_index: &'a ast::ClassDefIndex<'a>,
     package: (&'a str, rumoca_core::DefId),
@@ -890,8 +893,10 @@ impl ExpressionRewriter for InheritedFunctionCallExposer<'_> {
         else {
             return self.walk_expression(expr);
         };
+        let exposed = self.exposed_reference(name);
+        self.changed |= exposed.is_some();
         rumoca_core::Expression::FunctionCall {
-            name: self.exposed_reference(name).unwrap_or_else(|| name.clone()),
+            name: exposed.unwrap_or_else(|| name.clone()),
             args: self.rewrite_expressions(args),
             is_constructor: false,
             span: *span,

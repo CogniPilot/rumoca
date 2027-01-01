@@ -249,6 +249,8 @@ impl ScopeTree {
                 return inherited.candidate(exclude).map(|id| (id, Some(scope_id)));
             }
 
+            // MLS §5.3.1: an encapsulated boundary exposes predefined names,
+            // but neither enclosing scopes nor arbitrary top-level classes.
             if s.is_encapsulated() {
                 return self
                     .predefined_members

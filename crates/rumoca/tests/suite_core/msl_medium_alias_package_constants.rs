@@ -182,7 +182,8 @@ fn an_inherited_medium_alias_wins_over_the_enclosing_package_alias() {
 }
 
 /// The inherited model computes h through a package function and u directly
-/// with cv_const. Both read the same modified water instance (MLS §7.3).
+/// with cv_const. Both must use the capacities of their respective water
+/// instances, even though both streams have the same base medium (MLS §7.3).
 #[test]
 fn inline_water_heat_capacities_reach_base_properties() {
     let root = rumoca_core::required_msl_root(env!("CARGO_MANIFEST_DIR"));
@@ -196,10 +197,14 @@ equation
 end WaterSource;
 
 model ModifiedWater
-  WaterSource source(redeclare package Medium =
+  WaterSource first(redeclare package Medium =
     Modelica.Media.Water.ConstantPropertyLiquidWater(cp_const=1000, cv_const=1000));
-  output Real enthalpy = source.medium.h;
-  output Real internalEnergy = source.medium.u;
+  WaterSource second(redeclare package Medium =
+    Modelica.Media.Water.ConstantPropertyLiquidWater(cp_const=4197, cv_const=4197));
+  output Real h1 = first.medium.h;
+  output Real u1 = first.medium.u;
+  output Real h2 = second.medium.h;
+  output Real u2 = second.medium.u;
 end ModifiedWater;
 "#;
     let compiled = Compiler::new()
@@ -217,11 +222,16 @@ end ModifiedWater;
     )
     .expect("simulate modified water");
     assert_eq!(result.times.last(), Some(&1.0));
-    for name in ["enthalpy", "internalEnergy"] {
+    for (name, capacity) in [
+        ("h1", 1000.0),
+        ("u1", 1000.0),
+        ("h2", 4197.0),
+        ("u2", 4197.0),
+    ] {
         let column = result.names.iter().position(|n| n == name).unwrap();
         for (time, value) in result.times.iter().zip(&result.data[column]) {
             // The library's zero-enthalpy temperature is 273.15 K.
-            let expected = 1000.0 * (30.0 + time);
+            let expected = capacity * (30.0 + time);
             assert!(
                 (value - expected).abs() < 1e-7,
                 "{name} at {time} = {value}"

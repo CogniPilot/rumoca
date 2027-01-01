@@ -11,6 +11,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 #[derive(Default)]
 pub(crate) struct CapturedConstants {
     bindings: indexmap::IndexMap<DefId, Binding>,
+    inherited: indexmap::IndexMap<DefId, indexmap::IndexMap<DefId, Expression>>,
 }
 
 struct Binding {
@@ -52,6 +53,7 @@ impl ConstantReads {
         tree: &ast::ClassTree,
         classes: &ast::ClassDefIndex<'_>,
         modified: &FxHashSet<DefId>,
+        relative: impl Iterator<Item = DefId>,
     ) -> Result<CapturedConstants, FlattenError> {
         // Propagate each modified input once along the reverse edges. A
         // sibling binding can itself depend on an enclosing selection.
@@ -66,7 +68,7 @@ impl ConstantReads {
         }
         let mut bindings = indexmap::IndexMap::new();
         for (id, mut inputs) in reached {
-            let Some((owner, expr)) = package_constant(classes, id) else {
+            let Some((_, expr)) = package_constant(classes, id) else {
                 continue;
             };
             inputs.remove(&id);
@@ -75,7 +77,7 @@ impl ConstantReads {
             }
             let mut inputs = inputs.into_iter().collect::<Vec<_>>();
             inputs.sort_unstable_by_key(DefId::index);
-            let mut expr = crate::ast_lower::expression_from_ast_with_context(
+            let expr = crate::ast_lower::expression_from_ast_with_context(
                 expr,
                 crate::ast_lower::LoweringContext {
                     predefined_string_declaration: ctx.predefined_string_declaration,
@@ -83,26 +85,92 @@ impl ConstantReads {
                     ..Default::default()
                 },
             )?;
-            crate::functions::canonicalize_function_calls_in_expression_with_scope(
-                &mut expr,
-                tree,
-                classes,
-                classes.qualified_name(owner),
-            );
             bindings.insert(id, Binding { expr, inputs });
         }
         bindings.sort_unstable_by(|a, _, b, _| a.index().cmp(&b.index()));
-        Ok(CapturedConstants { bindings })
+        let mut captures = CapturedConstants {
+            bindings,
+            ..Default::default()
+        };
+        captures.resolve_calls(ctx, tree, classes, relative);
+        Ok(captures)
     }
 }
 
 impl CapturedConstants {
+    /// MLS §7.1: a binding inherited from a base calls the functions
+    /// exposed by the derived package, even when its arguments depend
+    /// only on an outer package. Resolve each exposure once, retaining
+    /// the lexical arguments until we know which occurrence reads them.
+    fn resolve_calls(
+        &mut self,
+        ctx: &Context,
+        tree: &ast::ClassTree,
+        classes: &ast::ClassDefIndex<'_>,
+        relative: impl Iterator<Item = DefId>,
+    ) {
+        if self.bindings.is_empty() {
+            return;
+        }
+        let mut by_owner = FxHashMap::<DefId, Vec<DefId>>::default();
+        for &id in self.bindings.keys() {
+            if let Some(owner) = classes.parent_def_id(id) {
+                by_owner.entry(owner).or_default().push(id);
+            }
+        }
+        let mut selected = ctx.selected_packages().chain(relative).collect::<Vec<_>>();
+        selected.sort_unstable_by_key(DefId::index);
+        selected.dedup();
+        for package in selected {
+            let Some(name) = classes.qualified_name(package) else {
+                continue;
+            };
+            let inherited = super::type_alias_packages::package_bases(classes, package)
+                .filter_map(|base| by_owner.get(&base))
+                .flatten()
+                .filter_map(|&id| {
+                    let expr = crate::functions::expose_inherited_function_calls(
+                        &self.bindings[&id].expr,
+                        tree,
+                        classes,
+                        (name, package),
+                    )?;
+                    Some((id, expr))
+                })
+                .collect::<indexmap::IndexMap<_, _>>();
+            if !inherited.is_empty() {
+                self.inherited.insert(package, inherited);
+            }
+        }
+        for (owner, ids) in by_owner {
+            for id in ids {
+                crate::functions::canonicalize_function_calls_in_expression_with_scope(
+                    &mut self.bindings[&id].expr,
+                    tree,
+                    classes,
+                    classes.qualified_name(owner),
+                );
+            }
+        }
+    }
+
+    pub(crate) fn is_receiver(&self, ctx: &Context, binding: PackageBinding) -> bool {
+        ctx.package_modifiers.contains_key(&binding)
+            || self.inherited.contains_key(&binding.package(ctx))
+    }
+
     pub(crate) fn expressions(&self) -> impl Iterator<Item = &Expression> {
-        self.bindings.values().map(|b| &b.expr)
+        self.bindings
+            .values()
+            .map(|b| &b.expr)
+            .chain(self.inherited.values().flat_map(|v| v.values()))
     }
 
     pub(crate) fn expressions_mut(&mut self) -> impl Iterator<Item = &mut Expression> {
-        self.bindings.values_mut().map(|b| &mut b.expr)
+        self.bindings
+            .values_mut()
+            .map(|b| &mut b.expr)
+            .chain(self.inherited.values_mut().flat_map(|v| v.values_mut()))
     }
 
     pub(crate) fn is_empty(&self) -> bool {
@@ -139,6 +207,10 @@ impl CapturedConstants {
         {
             return selected;
         }
+        let expr = bindings
+            .iter()
+            .find_map(|b| self.inherited.get(&b.package(ctx))?.get(&declaration))
+            .unwrap_or(&capture.expr);
         bindings
             .iter()
             .find_map(|&binding| {
@@ -147,7 +219,7 @@ impl CapturedConstants {
                     .inputs
                     .iter()
                     .any(|&id| package.contains(id))
-                    .then_some((binding, &capture.expr))
+                    .then_some((binding, expr))
             })
             .or(selected)
     }
