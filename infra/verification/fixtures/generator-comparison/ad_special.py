@@ -241,7 +241,8 @@ def compare(inputs, before, after):
         "passed": not details,
         "bit_exact": before == after,
         "required_quiet_nan_words": nan_words,
-        "exact_except_quiet_nan_representation": set(counts) <= {
+        "exact_except_quiet_nan_representation": set(counts)
+        <= {
             "qnan_sign",
             "qnan_payload",
             "qnan_sign_payload",

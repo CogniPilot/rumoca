@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Prove a destination for each terminal update on the immutable shared DoStep.
+//! Prove a destination for each terminal update in the deployed method.
 //! Keep its scalar operand read at exactly the original ordinal. No extension
 //! of register lifetimes, arithmetic substitution, or FP finiteness premise.
 
 use super::*;
 use rumoca_ir_solve::{SolveOperation as Op, SolveRegisterId as Reg, SolveValueKind, TypedProgram};
 
-/// Operation ordinals and register/slot IDs belong to this deployed DoStep only.
+/// Operation ordinals and register/slot IDs belong to this deployed lifecycle method only.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 #[non_exhaustive]
 pub struct TerminalPlan {

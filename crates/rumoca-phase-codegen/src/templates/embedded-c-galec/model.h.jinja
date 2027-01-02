@@ -3,7 +3,7 @@
     word; the instance-owned working memory that follows is generated from
     the Solve programs. Methods with a scratch frame share one union, since
     the six methods never run together on one State. Solve can issue a
-    scratch-free terminal plan for DoStep or InitializeStatesAndOutputs. -#}
+    terminal plan without a frame for DoStep or InitializeStatesAndOutputs. -#}
 {%- import "galec-c-symbols.jinja" as c_symbol_policy -%}
 {%- import "galec-solve-c.jinja" as solve_c -%}
 {%- set c_symbols = c_symbol_policy.symbols -%}
