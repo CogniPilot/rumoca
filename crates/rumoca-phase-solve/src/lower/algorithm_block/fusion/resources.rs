@@ -2,6 +2,9 @@
 //! Deployed straight-line Solve subset only. No inference about loops or
 //! owners in the logical source, C placement, stack, timing or WCET.
 
+#[cfg(test)]
+mod exhaustive;
+
 use super::*;
 use rumoca_ir_solve as solve;
 use std::fmt::Write;
@@ -118,30 +121,5 @@ impl RefinedAlgorithmBlock {
     pub fn replay_deployed_resource_certificate(&self, report: &str) -> Option<String> {
         let expected = self.deployed_resource_certificate()?;
         (expected == report).then_some(expected)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_dynamic_coordinate_outside_its_extent_has_no_receipt() {
-        let arithmetic = SolveArithmeticProfile::BINARY64;
-        let span = Span::from_offsets(rumoca_core::SourceId::from_source_name("index.alg"), 1, 2);
-        for index in [0, 1, 2, 3] {
-            let program = solve::TypedProgram::construct(arithmetic, |builder| {
-                let zero = builder.constant(SolveValue::real(arithmetic, 0.0), span)?;
-                let array = builder.fill(zero, vec![2], span)?;
-                let i = builder.constant(SolveValue::integer(arithmetic, index).unwrap(), span)?;
-                builder.project_element_dynamic(array, &[i], span)?;
-                Ok(())
-            })
-            .unwrap();
-            assert_eq!(
-                record_indices(&mut String::new(), &program).is_some(),
-                (1..=2).contains(&index)
-            );
-        }
     }
 }

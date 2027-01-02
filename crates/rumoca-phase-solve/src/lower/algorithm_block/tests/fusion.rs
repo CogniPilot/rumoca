@@ -256,8 +256,8 @@ fn deployed_resources_cover_all_methods_and_only_the_deployed_slice() {
         .filter(|l| l.starts_with("method "))
         .collect();
     assert_eq!(methods.len(), 6);
-    // 1 input, 4 paired outputs, 6 status slots. No deployed step locals.
-    assert_eq!(methods[5].split_whitespace().nth(3), Some("15"));
+    // 1 clock, 1 input, 4 paired outputs, 6 status slots. No deployed step locals.
+    assert_eq!(methods[5].split_whitespace().nth(3), Some("16"));
     assert_eq!(
         report.lines().filter(|l| l.starts_with("axis ")).count(),
         16
@@ -269,7 +269,7 @@ fn deployed_resources_cover_all_methods_and_only_the_deployed_slice() {
     );
     for bad in [
         report.replace("axis ", "unknown "),
-        report.replace(" 15 ", " 1 "),
+        report.replace(" 16 ", " 1 "),
         report.trim_end().to_owned(),
     ] {
         assert!(block.replay_deployed_resource_certificate(&bad).is_none());
