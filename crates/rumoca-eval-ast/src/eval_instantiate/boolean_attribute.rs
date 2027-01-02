@@ -14,8 +14,7 @@ pub fn try_eval_uniform_boolean_attribute(
         tree: ctx.tree,
         resolvers: ctx.resolvers,
     };
-    let scope = source_scope.map(ast::QualifiedName::to_flat_string);
-    eval_uniform(expression, env, scope.as_deref(), 0)
+    eval_uniform(expression, env, source_scope, 0)
 }
 
 /// Evaluate a Boolean attribute into its per-element values (MLS 3.6 §4.8,
@@ -36,14 +35,13 @@ pub fn eval_boolean_attribute_values(
         tree: ctx.tree,
         resolvers: ctx.resolvers,
     };
-    let scope = source_scope.map(ast::QualifiedName::to_flat_string);
-    eval_values(expression, env, scope.as_deref(), 0)
+    eval_values(expression, env, source_scope, 0)
 }
 
 fn eval_values(
     expression: &ast::Expression,
     env: ConditionEvalEnv<'_>,
-    scope: Option<&str>,
+    scope: Option<&ast::QualifiedName>,
     depth: usize,
 ) -> Option<Vec<bool>> {
     if depth > MAX_EXPR_EVAL_DEPTH {
@@ -65,7 +63,7 @@ fn eval_values(
                 env.resolvers,
                 scope,
             )?;
-            eval_values(&binding, env, binding_scope.as_deref(), depth + 1)
+            eval_values(&binding, env, binding_scope.as_ref(), depth + 1)
         }
         ast::Expression::Array { elements, .. } => {
             let mut values = Vec::with_capacity(elements.len());
@@ -81,7 +79,7 @@ fn eval_values(
 fn eval_uniform(
     expression: &ast::Expression,
     env: ConditionEvalEnv<'_>,
-    scope: Option<&str>,
+    scope: Option<&ast::QualifiedName>,
     depth: usize,
 ) -> Option<bool> {
     if depth > MAX_EXPR_EVAL_DEPTH {
@@ -103,7 +101,7 @@ fn eval_uniform(
                 env.resolvers,
                 scope,
             )?;
-            eval_uniform(&binding, env, binding_scope.as_deref(), depth + 1)
+            eval_uniform(&binding, env, binding_scope.as_ref(), depth + 1)
         }
         ast::Expression::Parenthesized { inner, .. } => recurse(inner),
         ast::Expression::Array { elements, .. } => {

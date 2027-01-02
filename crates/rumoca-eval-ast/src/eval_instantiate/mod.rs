@@ -74,6 +74,7 @@ pub struct Resolvers<'a> {
     scope_paths: &'a dyn ast::ScopePaths,
     instance_integers: Option<InstanceIntegers<'a>>,
     outer_values: OuterValues<'a>,
+    component_owner: Option<ast::BodyId>,
 }
 
 impl<'a> Resolvers<'a> {
@@ -83,6 +84,7 @@ impl<'a> Resolvers<'a> {
             scope_paths,
             instance_integers: None,
             outer_values: OuterValues::default(),
+            component_owner: None,
         }
     }
 
@@ -94,6 +96,14 @@ impl<'a> Resolvers<'a> {
         values: &'a FxHashMap<String, i64>,
     ) -> Self {
         self.instance_integers = Some(InstanceIntegers { scope, values });
+        self
+    }
+
+    /// The occurrence whose effective declarations and modifications the
+    /// evaluator is inspecting.
+    #[must_use]
+    pub fn with_component_owner(mut self, owner: Option<ast::BodyId>) -> Self {
+        self.component_owner = owner;
         self
     }
 
@@ -332,7 +342,7 @@ fn eval_param_ref(
         if let Some(source_scope) = mod_value.written_scope() {
             // An unknown scope is a fault the phase records; reading another
             // scope instead would give a wrong value with no error.
-            let scope_prefix = resolvers.scope_path(source_scope).ok()?.to_flat_string();
+            let scope_prefix = resolvers.scope_path(source_scope).ok()?;
             if let Some(val) = eval_scoped_string_condition_with_depth(
                 &mod_value.value,
                 ConditionEvalEnv {
@@ -341,7 +351,7 @@ fn eval_param_ref(
                     tree,
                     resolvers,
                 },
-                Some(scope_prefix.as_str()),
+                Some(&scope_prefix),
                 depth + 1,
             ) {
                 return Some(val);
@@ -405,7 +415,7 @@ fn eval_param_ref(
         resolvers,
         None,
     )?;
-    eval_scoped_string_condition_with_depth(&binding, env, binding_scope.as_deref(), depth + 1)
+    eval_scoped_string_condition_with_depth(&binding, env, binding_scope.as_ref(), depth + 1)
 }
 
 /// Build a ast::QualifiedName from a ast::ComponentReference's parts.
@@ -477,7 +487,7 @@ fn enum_value_for_comparison_with_depth(
     effective_components: &IndexMap<String, ast::Component>,
     tree: &ast::ClassTree,
     resolvers: Resolvers<'_>,
-    scope_prefix: Option<&str>,
+    scope_prefix: Option<&ast::QualifiedName>,
     depth: usize,
 ) -> Option<String> {
     // MLS §4.8: a compile-time condition may only use values that are actually
@@ -552,7 +562,7 @@ fn get_enum_value_with_depth(
     effective_components: &IndexMap<String, ast::Component>,
     tree: &ast::ClassTree,
     resolvers: Resolvers<'_>,
-    scope_prefix: Option<&str>,
+    scope_prefix: Option<&ast::QualifiedName>,
     depth: usize,
 ) -> Option<ResolvedValueText> {
     // Prevent deep recursion
@@ -582,7 +592,7 @@ fn get_enum_value_with_depth(
                 effective_components,
                 tree,
                 resolvers,
-                next_scope.as_deref(),
+                next_scope.as_ref(),
                 depth + 1,
             )
         })
@@ -653,16 +663,11 @@ fn get_enum_value_with_depth(
     }
 }
 
-fn parent_dotted_scope(path: &str) -> Option<String> {
-    let enclosing = rumoca_core::ComponentPath::from_flat_path(path).parent()?;
-    (!enclosing.is_root()).then(|| enclosing.to_flat_string())
-}
-
 fn eval_if_enum_value(
     branches: &[(ast::Expression, ast::Expression)],
     else_branch: &ast::Expression,
     env: ConditionEvalEnv<'_>,
-    scope_prefix: Option<&str>,
+    scope_prefix: Option<&ast::QualifiedName>,
     depth: usize,
 ) -> Option<ResolvedValueText> {
     for (cond, branch_expr) in branches {
@@ -699,10 +704,13 @@ fn resolve_component_ref_expr(
     effective_components: &IndexMap<String, ast::Component>,
     tree: &ast::ClassTree,
     resolvers: Resolvers<'_>,
-    scope_prefix: Option<&str>,
-) -> Option<(ast::Expression, Option<String>)> {
-    let dotted = component_ref_to_dotted_no_subscripts(comp_ref)?;
-    let candidate_paths = candidate_paths_for_ref(comp_ref, dotted.as_str(), scope_prefix);
+    scope_prefix: Option<&ast::QualifiedName>,
+) -> Option<(ast::Expression, Option<ast::QualifiedName>)> {
+    if comp_ref.parts.is_empty() || comp_ref.parts.iter().any(|part| part.subs.is_some()) {
+        return None;
+    }
+    let path = ast::QualifiedName::from_component_reference(comp_ref);
+    let candidate_paths = candidate_paths_for_ref(comp_ref, &path, scope_prefix, resolvers).ok()?;
 
     lookup_exact_component_ref(
         comp_ref.target_def_id(),
@@ -714,16 +722,20 @@ fn resolve_component_ref_expr(
     .ok()?
     .or_else(|| {
         resolve_component_ref_from_record_defaults(comp_ref, effective_components, tree, resolvers)
-            .map(|expr| (expr, parent_dotted_scope(&dotted)))
+            .map(|expr| (expr, path.parent().filter(|p| !p.is_empty())))
     })
     .or_else(|| {
         if comp_ref.parts.len() != 1 {
             return None;
         }
         let prefix = scope_prefix?;
-        let scoped_expr =
-            resolve_scoped_record_field_expr(prefix, dotted.as_str(), effective_components, tree)?;
-        Some((scoped_expr, Some(prefix.to_string())))
+        let scoped_expr = resolve_scoped_record_field_expr(
+            simple_component_name(prefix)?,
+            path.last_name()?,
+            effective_components,
+            tree,
+        )?;
+        Some((scoped_expr, Some(prefix.clone())))
     })
     .or_else(|| {
         resolve_class_redeclare_field_expr(comp_ref, mod_env, tree, resolvers)
@@ -769,19 +781,30 @@ fn resolve_class_redeclare_field_expr(
     component_expr_for_structural_eval(field_component).cloned()
 }
 
+// MLS §7.2. A modifier value is read in the body where it was
+// written. Only a reference whose complete parent path reaches the
+// selected body denotes one of its local declarations.
 fn candidate_paths_for_ref(
-    comp_ref: &ast::ComponentReference,
-    dotted: &str,
-    scope_prefix: Option<&str>,
-) -> Vec<String> {
+    reference: &ast::ComponentReference,
+    path: &ast::QualifiedName,
+    written: Option<&ast::QualifiedName>,
+    resolvers: Resolvers<'_>,
+) -> Result<Vec<ast::QualifiedName>, ast::UnknownScope> {
     let mut paths = Vec::with_capacity(2);
-    if comp_ref.parts.len() == 1
-        && let Some(prefix) = scope_prefix
-    {
-        paths.push(format!("{prefix}.{dotted}"));
+    if let Some(written) = written {
+        if !path.is_dotted() {
+            paths.push(written.join(path));
+        } else if !reference.local
+            && let Some(body) = resolvers.component_owner
+            && let Some(parent) = path.parent()
+            && written.join(&parent) == resolvers.scope_path(ast::SourceScope::Occurrence(body))?
+            && let Some(name) = path.last_name()
+        {
+            return Ok(vec![ast::QualifiedName::from_ident(name)]);
+        }
     }
-    paths.push(dotted.to_string());
-    paths
+    paths.push(path.clone());
+    Ok(paths)
 }
 
 /// The value an exact candidate path names, with the scope it is read in.
@@ -789,54 +812,55 @@ fn candidate_paths_for_ref(
 /// caller must stop, not try another source.
 fn lookup_exact_component_ref(
     target: Option<rumoca_core::DefId>,
-    candidate_paths: &[String],
+    candidate_paths: &[ast::QualifiedName],
     mod_env: &ast::ModificationEnvironment,
     effective_components: &IndexMap<String, ast::Component>,
     resolvers: Resolvers<'_>,
-) -> Result<Option<(ast::Expression, Option<String>)>, ast::UnknownScope> {
+) -> Result<Option<(ast::Expression, Option<ast::QualifiedName>)>, ast::UnknownScope> {
     for candidate in candidate_paths {
         // MLS §7.2.4: a modifier may read an enclosing declaration that
         // shares a name with a local member. Neither that member nor its
         // applied modifications can provide the enclosing value.
-        let component = effective_components.get(candidate.as_str());
+        let component =
+            simple_component_name(candidate).and_then(|name| effective_components.get(name));
         if let Some((requested, local)) = target.zip(component.and_then(|c| c.def_id))
             && requested != local
         {
             continue;
         }
-        if let Some(mod_value) = mod_env.get(&ast::QualifiedName::from_dotted(candidate))
+        if let Some(mod_value) = mod_env.get(candidate)
             && !transparent_self_modifier(candidate, &mod_value.value)
         {
             // No written scope: the modifier is read where its target lives.
             let scope = match mod_value.written_scope() {
-                Some(scope) => Some(resolvers.scope_path(scope)?.to_flat_string()),
-                None => parent_dotted_scope(candidate),
+                Some(scope) => Some(resolvers.scope_path(scope)?),
+                None => candidate.parent().filter(|p| !p.is_empty()),
             };
             return Ok(Some((mod_value.value.clone(), scope)));
         }
         if let Some(comp) = component {
             return Ok(component_expr_for_structural_eval(comp)
-                .map(|expr| (expr.clone(), parent_dotted_scope(candidate))));
+                .map(|expr| (expr.clone(), candidate.parent().filter(|p| !p.is_empty()))));
         }
     }
     Ok(None)
 }
 
-fn transparent_self_modifier(candidate: &str, value: &ast::Expression) -> bool {
+fn simple_component_name(path: &ast::QualifiedName) -> Option<&str> {
+    let [(name, subs)] = path.parts.as_slice() else {
+        return None;
+    };
+    subs.is_empty().then_some(name.as_str())
+}
+
+fn transparent_self_modifier(candidate: &ast::QualifiedName, value: &ast::Expression) -> bool {
     let ast::Expression::ComponentReference(comp_ref) = value else {
         return false;
     };
     if comp_ref.parts.len() != 1 || comp_ref.parts[0].subs.is_some() {
         return false;
     }
-    let Some(name) = rumoca_core::ComponentPath::from_flat_path(candidate)
-        .into_parts()
-        .last()
-        .cloned()
-    else {
-        return false;
-    };
-    comp_ref.parts[0].ident.text.as_ref() == name
+    candidate.last_name() == Some(comp_ref.parts[0].ident.text.as_ref())
 }
 
 fn resolve_scoped_record_field_expr(

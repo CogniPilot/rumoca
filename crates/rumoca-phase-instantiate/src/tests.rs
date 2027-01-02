@@ -392,15 +392,24 @@ fn test_extract_attributes_evaluates_outer_state_select_in_modifier_source_scope
         ),
     );
 
-    let mut p_t_explicit = make_component("Medium.pT_explicit", "Boolean", None);
-    p_t_explicit.variability = rumoca_core::Variability::Parameter(make_token("parameter"));
-    p_t_explicit.binding = Some(make_if_expr(
-        make_bool_expr(true),
-        make_bool_expr(true),
-        make_bool_expr(false),
-    ));
+    // Qualified overrides belong to the modification environment. The
+    // effective declarations of the selected class are keyed by local names.
+    mod_env.add(
+        ast::QualifiedName::from_dotted("Medium.pT_explicit"),
+        ast::ModificationValue::simple(
+            make_if_expr(
+                make_bool_expr(true),
+                make_bool_expr(true),
+                make_bool_expr(false),
+            ),
+            1,
+        ),
+    );
+    let mut local = make_component("pT_explicit", "Boolean", None);
+    local.variability = rumoca_core::Variability::Parameter(make_token("parameter"));
+    local.binding = Some(make_bool_expr(false));
     let mut effective_components = IndexMap::default();
-    effective_components.insert("Medium.pT_explicit".to_string(), p_t_explicit);
+    effective_components.insert("pT_explicit".to_string(), local);
 
     let tree = state_select_test_tree();
     let eval_ctx = make_eval_ctx_with(&tree, &mod_env, &effective_components, &bodies);
