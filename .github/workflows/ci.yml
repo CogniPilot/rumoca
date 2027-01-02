@@ -999,6 +999,17 @@ jobs:
           cargo run --locked -p rumoca --bin rumoca --features fmu-packaging -- \
             compile examples/models/GalecCounter.mo --model GalecCounter \
             --target galec-production --cache-dir "$RUNNER_TEMP/beta2-cache" -o "$out"
+          # Capture pins from this trusted build before replay. Never take them from a receipt.
+          cli="${CARGO_TARGET_DIR:-target}/debug/rumoca"
+          entry=examples/models/GalecCounter.mo
+          package="$out/GalecCounter.efmu"
+          sha() { sha256sum "$1" | cut -d' ' -f1; }
+          pins=(--compiler "$cli" --compiler-sha256 "$(sha "$cli")"
+                --entry "$entry" --entry-sha256 "$(sha "$entry")"
+                --model GalecCounter --target galec-production
+                --package "$package" --receipt-sha256 "$(sha "$package.evidence.json")")
+          "$py" -B infra/verification/replay_efmu.py "${pins[@]}" > "$out/replay.json"
+          "$py" -B infra/verification/test_replay_efmu.py "${pins[@]}"
           "$py" -B infra/verification/check_efmi_beta2.py \
             --package "$out/GalecCounter.efmu" --report "$out/beta2.json" \
             --checker target/verification/efmi-compliancechecker
@@ -1008,7 +1019,10 @@ jobs:
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: efmi-beta2-compatibility
-          path: ${{ runner.temp }}/beta2/beta2.json
+          path: |
+            ${{ runner.temp }}/beta2/beta2.json
+            ${{ runner.temp }}/beta2/replay.json
+            ${{ runner.temp }}/beta2/GalecCounter.efmu.evidence.json
           if-no-files-found: error
 
       # The embedded comparison pin: one small fixture, the same equations as
