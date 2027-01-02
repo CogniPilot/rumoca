@@ -211,7 +211,7 @@ impl ShapeEnvironment {
         else {
             return None;
         };
-        let [Subscript::Expr { expr, .. }] = subscripts.as_slice() else {
+        let [index @ Subscript::Expr { expr, .. }] = subscripts.as_slice() else {
             return None;
         };
         let binder = runtime_record_fields::whole_value_reference(expr)?;
@@ -226,14 +226,12 @@ impl ShapeEnvironment {
         else {
             return None;
         };
-        let (lo, hi) = self.proven_integer_bounds(expr)?;
-        let start = usize::try_from(lo.checked_sub(1)?).ok()?;
-        let end = usize::try_from(hi).ok()?;
-        let selected = elements.get(start..end)?;
+        let candidates = self.proven_index_range(index)?;
+        let selected = elements.get(candidates.clone())?;
         let value = self.proven_value(literal_field(flat, selected.first()?, *field_def_id)?)?;
         for (index, element) in elements.iter().enumerate() {
             let field = literal_field(flat, element, *field_def_id)?;
-            if (start..end).contains(&index) && self.proven_value(field) != Some(value) {
+            if candidates.contains(&index) && self.proven_value(field) != Some(value) {
                 return None;
             }
         }
