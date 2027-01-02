@@ -78,6 +78,12 @@ pub(crate) struct WarmLatencySnapshot {
     pub(crate) measurements: Vec<WarmLatencyMeasurement>,
 }
 
+impl WarmLatencySnapshot {
+    pub(super) fn within_budget(&self) -> bool {
+        self.measurements.iter().all(|sample| sample.within_budget)
+    }
+}
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum NavigationRequestPath {
@@ -104,6 +110,7 @@ pub(crate) struct WarmLatencyMeasurement {
     pub(crate) request_path: Option<NavigationRequestPath>,
     pub(crate) semantic_layer: Option<String>,
     pub(crate) samples: usize,
+    pub(crate) raw_samples_ms: Vec<u64>,
     pub(crate) p50_ms: u64,
     pub(crate) p95_ms: u64,
     pub(crate) budget_ms: u64,

@@ -5,6 +5,7 @@
 //! member-wise and class-flag comparisons used by `is_type_subtype_cached`.
 
 mod declared;
+mod reference;
 
 pub(crate) use declared::declared_component_match;
 
@@ -123,26 +124,34 @@ pub(crate) fn members_plug_compatible(
     supertype: &ast::ClassDef,
 ) -> bool {
     let mut proof = InterfaceProof::default();
-    proof.classes(tree, subtype, supertype) && proof.finish(tree)
+    proof.classes(tree, subtype, supertype, InterfaceScope::Public) && proof.finish(tree)
 }
 
-#[derive(Default, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum InterfaceScope {
-    #[default]
     Public,
+    Inheritance,
     Declared,
 }
 
-/// Traverse reachable member obligations once per ordered declaration pair.
+/// A public comparison cannot discharge the inheritance requirements of a
+/// fixed occurrence of the same two types (MLS §§6.3.2, 6.4).
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct MemberObligation {
+    replacement: DefId,
+    required: DefId,
+    scope: InterfaceScope,
+}
+
+/// Traverse each reachable obligation once.
 /// Repeated and recursive type pairs do not grow the Rust call stack.
 #[derive(Default)]
 struct InterfaceProof<'tree> {
-    scope: InterfaceScope,
     // All pending member pairs share this tree. Build its index only for a
     // fixed member whose type path differs from the required path.
     classes: std::cell::OnceCell<ast::ClassDefIndex<'tree>>,
-    pending: Vec<(DefId, DefId)>,
-    seen: FxHashSet<(DefId, DefId)>,
+    pending: Vec<MemberObligation>,
+    seen: FxHashSet<MemberObligation>,
     inherited: crate::inheritance::InheritanceCache,
 }
 
@@ -152,41 +161,43 @@ impl<'tree> InterfaceProof<'tree> {
         tree: &'tree ast::ClassTree,
         a: &ast::ClassDef,
         b: &ast::ClassDef,
+        scope: InterfaceScope,
     ) -> bool {
-        if self.scope == InterfaceScope::Declared {
+        if scope == InterfaceScope::Declared {
             return self.declared_classes(tree, a, b);
         }
-        let mut public = |class: &ast::ClassDef| {
+        let mut effective = |class: &ast::ClassDef| {
             let mut members = crate::inheritance::get_effective_components_with_cache(
                 tree,
                 class,
                 &mut self.inherited,
             )
             .ok()?;
-            members.retain(|_, c| !c.is_protected);
+            if scope == InterfaceScope::Public {
+                members.retain(|_, c| !c.is_protected);
+            }
             Some(members)
         };
-        let (Some(sub), Some(sup)) = (public(a), public(b)) else {
+        let (Some(sub), Some(sup)) = (effective(a), effective(b)) else {
             return false;
         };
-        self.members(tree, &sub, &sup, &b.class_type)
+        self.members(tree, &sub, &sup, &b.class_type, scope)
     }
 
     fn finish(mut self, tree: &'tree ast::ClassTree) -> bool {
         while let Some(pair) = self.pending.pop() {
-            if pair.0 == pair.1 || !self.seen.insert(pair) {
+            if !self.seen.insert(pair) {
                 continue;
             }
             let compatible = match (
-                tree.get_class_by_def_id(pair.0),
-                tree.get_class_by_def_id(pair.1),
+                tree.get_class_by_def_id(pair.replacement),
+                tree.get_class_by_def_id(pair.required),
             ) {
                 (Some(a), Some(b)) => {
-                    class_flags_compatible(tree, a, Some(b)) && self.classes(tree, a, b)
+                    class_flags_compatible(tree, a, Some(b)) && self.classes(tree, a, b, pair.scope)
                 }
-                // Public interfaces can compare primitive bases. The stronger
-                // declared proof requires identical predefined ids (above).
-                _ => self.scope == InterfaceScope::Public,
+                // Only the public view can rely on primitive-base comparison.
+                _ => pair.scope == InterfaceScope::Public,
             };
             if !compatible {
                 return false;
@@ -203,7 +214,13 @@ pub(crate) fn public_members_plug_compatible<S: std::hash::BuildHasher>(
     class_type: &rumoca_core::ClassType,
 ) -> bool {
     let mut proof = InterfaceProof::default();
-    proof.members(tree, sub_members, super_members, class_type) && proof.finish(tree)
+    proof.members(
+        tree,
+        sub_members,
+        super_members,
+        class_type,
+        InterfaceScope::Public,
+    ) && proof.finish(tree)
 }
 
 impl<'tree> InterfaceProof<'tree> {
@@ -213,6 +230,7 @@ impl<'tree> InterfaceProof<'tree> {
         sub_members: &indexmap::IndexMap<String, ast::Component, S>,
         super_members: &indexmap::IndexMap<String, ast::Component, S>,
         class_type: &rumoca_core::ClassType,
+        scope: InterfaceScope,
     ) -> bool {
         let corresponding_members: FxHashSet<(DefId, DefId)> = super_members
             .iter()
@@ -222,28 +240,23 @@ impl<'tree> InterfaceProof<'tree> {
             let Some(a_comp) = sub_members.get(name) else {
                 return false;
             };
+            // MLS §6.4 (TYPE-008) is directional. A fixed requirement
+            // cannot become a slot. A replaceable member may become fixed.
+            if !b_comp.is_replaceable && a_comp.is_replaceable {
+                return false;
+            }
             if b_comp.is_final && !final_contents_match(a_comp, b_comp, &corresponding_members) {
                 return false;
             }
-            if let Some(pair) = a_comp.type_def_id.zip(b_comp.type_def_id)
-                && pair.0 != pair.1
+            if a_comp.is_protected != b_comp.is_protected
+                || !component_interfaces_compatible(tree, a_comp, b_comp)
+                || !self.require_member_types(tree, a_comp, b_comp, scope)
             {
-                self.pending.push(pair);
-            }
-            if !component_interfaces_compatible(tree, a_comp, b_comp) {
                 return false;
             }
-            let compatible = match self.scope {
-                InterfaceScope::Public => {
-                    member_replaceability_compatible(tree, &self.classes, a_comp, b_comp)
-                }
-                // Declaration pairs already prove fixed paths while following
-                // aliases. They need no additional whole-tree class index.
-                InterfaceScope::Declared => {
-                    declared::members_match(tree, a_comp, b_comp, &corresponding_members)
-                }
-            };
-            if !compatible {
+            if scope == InterfaceScope::Declared
+                && !declared::members_match(tree, a_comp, b_comp, &corresponding_members)
+            {
                 return false;
             }
             if std::mem::discriminant(&a_comp.causality)
@@ -279,7 +292,7 @@ impl<'tree> InterfaceProof<'tree> {
         // *input* without a default, which nothing in the constrained usage will
         // ever bind.
         for (name, member) in sub_members {
-            if super_members.contains_key(name) {
+            if member.is_protected || super_members.contains_key(name) {
                 continue;
             }
             // A default means a declaration equation (binding); `start` is not a
@@ -401,30 +414,45 @@ fn equivalent_condition(
     }
 }
 
-/// MLS §§6.3.1, 6.4. Compare the two occurrences of a required member.
-/// A replacement may introduce its own slots. Those slots say nothing
-/// about whether the class reference naming the replacement is fixed.
-fn member_replaceability_compatible<'tree>(
-    tree: &'tree ast::ClassTree,
-    classes: &std::cell::OnceCell<ast::ClassDefIndex<'tree>>,
-    replacement: &ast::Component,
-    constraint: &ast::Component,
-) -> bool {
-    if constraint.is_replaceable {
-        return true;
+impl<'tree> InterfaceProof<'tree> {
+    fn require_member_types(
+        &mut self,
+        tree: &'tree ast::ClassTree,
+        replacement: &ast::Component,
+        required: &ast::Component,
+        enclosing: InterfaceScope,
+    ) -> bool {
+        let Some((a, b)) = replacement.type_def_id.zip(required.type_def_id) else {
+            return enclosing != InterfaceScope::Declared;
+        };
+        if a == b && replacement.type_name.resolved_path == required.type_name.resolved_path {
+            return true;
+        }
+        let scope = if enclosing == InterfaceScope::Declared {
+            // The declaration proof checks transparent aliases itself.
+            InterfaceScope::Declared
+        } else if required.is_replaceable {
+            InterfaceScope::Public
+        } else {
+            let index = self
+                .classes
+                .get_or_init(|| ast::ClassDefIndex::from_tree(tree));
+            let Some(view) =
+                reference::comparison(index, (&replacement.type_name, a), (&required.type_name, b))
+            else {
+                return false;
+            };
+            view
+        };
+        if a != b {
+            self.pending.push(MemberObligation {
+                replacement: a,
+                required: b,
+                scope,
+            });
+        }
+        true
     }
-    if replacement.is_replaceable {
-        return false;
-    }
-    let Some((a, b)) = replacement.type_def_id.zip(constraint.type_def_id) else {
-        return true;
-    };
-    if a == b {
-        return true;
-    }
-    let index = classes.get_or_init(|| ast::ClassDefIndex::from_tree(tree));
-    !index.proves_transitively_non_replaceable_path([b])
-        || index.proves_transitively_non_replaceable_path([a])
 }
 
 /// Compare only interface properties whose incompatibility is provable from

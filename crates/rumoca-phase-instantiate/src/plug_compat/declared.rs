@@ -19,15 +19,12 @@ pub(crate) fn declared_component_match(
     ) else {
         return false;
     };
-    let mut proof = InterfaceProof {
-        scope: InterfaceScope::Declared,
-        ..Default::default()
-    };
+    let mut proof = InterfaceProof::default();
     matches!(b.class_type, ClassType::Model | ClassType::Block)
         && slot.constraining_modifications.is_empty()
         && slot.modifications.is_empty()
         && class_flags_compatible(tree, a, Some(b))
-        && proof.classes(tree, a, b)
+        && proof.classes(tree, a, b, InterfaceScope::Declared)
         && proof.finish(tree)
 }
 
@@ -44,7 +41,13 @@ impl<'tree> InterfaceProof<'tree> {
         let via_alias = left.def_id != a.def_id || right.def_id != b.def_id;
         left.components.len() == right.components.len()
             && (!via_alias || class_flags_compatible(tree, left, Some(right)))
-            && self.members(tree, &left.components, &right.components, &right.class_type)
+            && self.members(
+                tree,
+                &left.components,
+                &right.components,
+                &right.class_type,
+                InterfaceScope::Declared,
+            )
     }
 }
 
@@ -114,12 +117,10 @@ pub(super) fn members_match(
             && !c.is_redeclare
     };
     // Sufficient proof only. Do not infer compatibility across changes in
-    // replaceability, declared variability, or availability of a default.
+    // declared variability or availability of a default.
     direct(a)
         && direct(b)
-        && a.is_replaceable == b.is_replaceable
         && std::mem::discriminant(&a.variability) == std::mem::discriminant(&b.variability)
         && (b.binding.is_none() || a.binding.is_some())
-        && a.is_protected == b.is_protected
         && equivalent_selections(&a.shape_expr, &b.shape_expr, members)
 }

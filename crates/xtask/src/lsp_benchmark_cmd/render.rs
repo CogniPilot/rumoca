@@ -944,38 +944,26 @@ mod tests {
     }
 
     fn sample_warm_latency_measurements() -> Vec<WarmLatencyMeasurement> {
-        vec![
-            WarmLatencyMeasurement {
-                label: "local completion".to_string(),
-                request_path: None,
-                semantic_layer: Some("class_interface".to_string()),
-                samples: 20,
-                p50_ms: 4,
-                p95_ms: 9,
-                budget_ms: 30,
-                within_budget: true,
-            },
-            WarmLatencyMeasurement {
-                label: "hover".to_string(),
-                request_path: Some(NavigationRequestPath::QueryOnly),
-                semantic_layer: Some("class_interface".to_string()),
-                samples: 20,
-                p50_ms: 3,
-                p95_ms: 5,
-                budget_ms: 30,
-                within_budget: true,
-            },
-            WarmLatencyMeasurement {
-                label: "save diagnostics".to_string(),
-                request_path: None,
-                semantic_layer: Some("model_stage".to_string()),
-                samples: 20,
-                p50_ms: 72,
-                p95_ms: 108,
-                budget_ms: 250,
-                within_budget: true,
-            },
+        [
+            ("local completion", 4, 9, 30, "class_interface", None),
+            (
+                "hover",
+                3,
+                5,
+                30,
+                "class_interface",
+                Some(NavigationRequestPath::QueryOnly),
+            ),
+            ("save diagnostics", 72, 108, 250, "model_stage", None),
         ]
+        .into_iter()
+        .map(|(label, median, tail, budget, layer, path)| {
+            let mut samples = [median; 20];
+            samples[18..].fill(tail);
+            super::super::build_warm_latency_measurement(label, budget, &samples, path, Some(layer))
+                .unwrap()
+        })
+        .collect()
     }
 
     fn sample_lsp_api_validation() -> LspApiValidationReport {

@@ -24,3 +24,7 @@ name = "modelica-flat-variables.jinja"
 [[partials]]
 template = "enumerations.jinja"
 name = "modelica-flat-enumerations.jinja"
+
+[[partials]]
+template = "equations.jinja"
+name = "modelica-flat-equations.jinja"

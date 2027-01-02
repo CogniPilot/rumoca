@@ -100,89 +100,66 @@ test("collectDefinitionUris reads both uri and targetUri shapes", () => {
   ]);
 });
 
-test("assertMslCompletionCacheProof accepts a valid warm cache proof", () => {
-  const summary = {
-    sourceRootStageTimings: {
-      uri: "/tmp/Resistor.mo",
-      builtResolvedTree: false,
-      classNameCountAfterEnsure: 42,
-      sessionCacheDelta: {
-        namespace_completion_cache_hits: 1,
-        namespace_completion_cache_misses: 0,
-        standard_resolved_builds: 0,
-        semantic_navigation_builds: 0,
-      },
-    },
-    coldStageTimings: {
-      uri: "/tmp/Resistor.mo",
-      builtResolvedTree: false,
-      classNameCountAfterEnsure: 42,
-      sessionCacheDelta: {
-        namespace_completion_cache_hits: 1,
-        namespace_completion_cache_misses: 0,
-        source_root_files_parsed: 0,
-        standard_resolved_builds: 0,
-        semantic_navigation_builds: 0,
-      },
-    },
-    warmStageTimings: {
-      uri: "/tmp/Resistor.mo",
-      builtResolvedTree: false,
-      classNameCountAfterEnsure: 42,
-      sessionCacheDelta: {
-        namespace_completion_cache_hits: 1,
-        namespace_completion_cache_misses: 0,
-        source_root_files_parsed: 0,
-        standard_resolved_builds: 0,
-        semantic_navigation_builds: 0,
-      },
+function cacheHit() {
+  return {
+    uri: "/tmp/Resistor.mo",
+    requestWasStale: false,
+    builtResolvedTree: false,
+    classNameCountAfterEnsure: 42,
+    sessionCacheDelta: {
+      namespace_completion_cache_hits: 1,
+      namespace_completion_cache_misses: 0,
+      source_root_files_parsed: 0,
+      standard_resolved_builds: 0,
+      semantic_navigation_builds: 0,
     },
   };
+}
 
-  assert.doesNotThrow(() => assertMslCompletionCacheProof(summary, "/tmp/Resistor.mo"));
+function checkLog(...entries) {
+  const documentPath = "/tmp/Resistor.mo";
+  const raw = entries.map((entry) => JSON.stringify(entry)).join("\n");
+  assertMslCompletionCacheProof(collectDocumentCompletionTimings(raw, documentPath), documentPath);
+}
+
+test("assertMslCompletionCacheProof accepts a valid warm cache proof", () => {
+  const load = cacheHit();
+  load.sessionCacheDelta.source_root_files_parsed = 3;
+  const other = { ...cacheHit(), uri: "/tmp/Other.mo" };
+  assert.doesNotThrow(() => checkLog(load, other, cacheHit(), cacheHit()));
 });
 
 test("assertMslCompletionCacheProof rejects warm cache regressions", () => {
-  const summary = {
-    sourceRootStageTimings: {
-      uri: "/tmp/Resistor.mo",
-      builtResolvedTree: false,
-      classNameCountAfterEnsure: 42,
-      sessionCacheDelta: {
-        namespace_completion_cache_hits: 1,
-        namespace_completion_cache_misses: 0,
-        standard_resolved_builds: 0,
-        semantic_navigation_builds: 0,
-      },
-    },
-    coldStageTimings: {
-      uri: "/tmp/Resistor.mo",
-      builtResolvedTree: false,
-      classNameCountAfterEnsure: 42,
-      sessionCacheDelta: {
-        namespace_completion_cache_hits: 1,
-        namespace_completion_cache_misses: 0,
-        source_root_files_parsed: 0,
-        standard_resolved_builds: 0,
-        semantic_navigation_builds: 0,
-      },
-    },
-    warmStageTimings: {
-      uri: "/tmp/Resistor.mo",
-      builtResolvedTree: false,
-      classNameCountAfterEnsure: 42,
-      sessionCacheDelta: {
-        namespace_completion_cache_hits: 0,
-        namespace_completion_cache_misses: 1,
-        source_root_files_parsed: 3,
-        standard_resolved_builds: 0,
-        semantic_navigation_builds: 0,
-      },
-    },
-  };
-
+  const warm = cacheHit();
+  warm.sessionCacheDelta.namespace_completion_cache_hits = 0;
+  warm.sessionCacheDelta.namespace_completion_cache_misses = 1;
+  warm.sessionCacheDelta.source_root_files_parsed = 3;
   assert.throws(
-    () => assertMslCompletionCacheProof(summary, "/tmp/Resistor.mo"),
+    () => checkLog(cacheHit(), cacheHit(), warm),
     /warm completion should hit the namespace completion cache/,
   );
+});
+
+test("three completion requests require three unambiguous timings for the document", () => {
+  const other = { ...cacheHit(), uri: "/tmp/Other.mo" };
+  assert.throws(() => checkLog(cacheHit(), other, cacheHit()), /expected source-root load/);
+  assert.throws(() => checkLog(cacheHit(), cacheHit()), /expected source-root load/);
+  assert.throws(() => checkLog(cacheHit(), cacheHit(), cacheHit(), cacheHit()), /ambiguous/);
+});
+
+test("each cache stage requires fresh evidence and explicit counters", () => {
+  for (const index of [0, 1, 2]) {
+    const rows = [cacheHit(), cacheHit(), cacheHit()];
+    const row = rows[index];
+    row.requestWasStale = true;
+    assert.throws(() => checkLog(...rows), /fresh completion/);
+    delete row.requestWasStale;
+    assert.throws(() => checkLog(...rows), /fresh completion/);
+    row.requestWasStale = false;
+    row.sessionCacheDelta.namespace_completion_cache_hits = "1";
+    assert.throws(() => checkLog(...rows), /should hit/);
+    row.sessionCacheDelta.namespace_completion_cache_hits = 1;
+    delete row.sessionCacheDelta.namespace_completion_cache_misses;
+    assert.throws(() => checkLog(...rows), /should not miss/);
+  }
 });

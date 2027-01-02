@@ -899,6 +899,7 @@ fn support_partials_are_shared_and_are_not_artifacts() {
         partials,
         vec![
             "base-modelica/enumerations.jinja".to_string(),
+            "base-modelica/equations.jinja".to_string(),
             "base-modelica/functions.jinja".to_string(),
             "base-modelica/variables.jinja".to_string(),
             "c-ode/library_functions.c.jinja".to_string(),

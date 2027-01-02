@@ -2,7 +2,7 @@
 //! partition before either raw report can assign a band, and on the same
 //! comparator bytes used to bind a saved table.
 
-use super::{BandRow, TraceExitKind, TraceExitRecord, ensure_metric_identity};
+use super::{BandRow, TraceExitKind, TraceExitMap, ensure_metric_identity, is_trace_candidate};
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 use serde_json::{Map, Value};
@@ -24,6 +24,12 @@ impl<'a> Comparison<'a> {
             .context(missing)?;
         let exits = Exits::read(header, models.len(), |name| models.contains_key(name))?;
         Ok(Self { models, exits })
+    }
+    pub(in crate::msl_tools) fn check_attempts<'b>(
+        &self,
+        status: impl Fn(&str) -> Option<&'b str>,
+    ) -> Result<()> {
+        self.exits.check_attempts(self.models.keys(), status)
     }
 }
 
@@ -58,8 +64,8 @@ impl<'a> Exits<'a> {
             nonidentifiable: read_map("trace_nonidentifiable", "trace_nonidentifiable_models")?,
         };
         let mut names = BTreeSet::new();
-        let maps = [exits.missing, exits.skipped, exits.nonidentifiable];
-        for name in maps.into_iter().flatten().flat_map(Object::keys) {
+        for (category, name, entry) in exits.entries() {
+            check_map(category, name, entry)?;
             if is_compared(name) || !names.insert(name) {
                 bail!("multiple trace outcomes for `{name}`");
             }
@@ -71,15 +77,47 @@ impl<'a> Exits<'a> {
         Ok(exits)
     }
 
-    // Legacy strings cannot distinguish policy from a comparator failure.
-    // Count only what typed records prove and bound the unknown remainder.
+    fn entries(&self) -> impl Iterator<Item = (TraceExitMap, &'a String, &'a Value)> {
+        [
+            (TraceExitMap::MissingTrace, self.missing),
+            (TraceExitMap::Skipped, self.skipped),
+            (TraceExitMap::Nonidentifiable, self.nonidentifiable),
+        ]
+        .into_iter()
+        .flat_map(|(category, entries)| {
+            entries
+                .into_iter()
+                .flatten()
+                .map(move |(name, entry)| (category, name, entry))
+        })
+    }
+
+    // A retry can replace a result while leaving an older comparison on disk.
+    // Check claims in this direction only: partial runs may omit an outcome.
+    fn check_attempts<'m, 's>(
+        &self,
+        compared: impl Iterator<Item = &'m String>,
+        status: impl Fn(&str) -> Option<&'s str>,
+    ) -> Result<()> {
+        for name in compared {
+            require_candidate(name, status(name))?;
+        }
+        for (_, name, entry) in self.entries() {
+            if known_kind(entry).is_some() {
+                require_candidate(name, status(name))?;
+            }
+        }
+        Ok(())
+    }
+
+    // The producer counts by kind alone. Only unrecognized entries widen the range.
     fn check_policy_count(&self, count: usize) -> Result<()> {
         let mut policy = 0;
         let mut unknown = 0;
         for entry in self.skipped.into_iter().flat_map(Object::values) {
-            match TraceExitRecord::deserialize(entry) {
-                Ok(record) => policy += usize::from(record.kind == TraceExitKind::PolicyExcluded),
-                Err(_) => unknown += 1,
+            match known_kind(entry) {
+                Some(kind) => policy += usize::from(kind == TraceExitKind::PolicyExcluded),
+                None => unknown += 1,
             }
         }
         if !(policy..=policy + unknown).contains(&count) {
@@ -87,6 +125,33 @@ impl<'a> Exits<'a> {
         }
         Ok(())
     }
+}
+
+fn require_candidate(name: &str, status: Option<&str>) -> Result<()> {
+    if !is_trace_candidate(status) {
+        bail!(
+            "trace outcome for `{name}` requires sim_ok, found {}",
+            status.unwrap_or("no simulation status")
+        );
+    }
+    Ok(())
+}
+
+// A legacy string or an unknown kind is not evidence of a particular category.
+fn known_kind(entry: &Value) -> Option<TraceExitKind> {
+    TraceExitKind::deserialize(entry.get("kind")?).ok()
+}
+
+fn check_map(map: TraceExitMap, name: &str, entry: &Value) -> Result<()> {
+    if let Some(kind) = known_kind(entry)
+        && kind.outcome_map() != map
+    {
+        bail!(
+            "trace outcome for `{name}` has kind {kind:?} in {map:?}, expected {:?}",
+            kind.outcome_map()
+        );
+    }
+    Ok(())
 }
 
 fn declared(header: &Object, key: &str) -> Result<Option<usize>> {
@@ -109,7 +174,11 @@ pub(super) fn check_count(header: &Object, key: &str, actual: usize) -> Result<(
     Ok(())
 }
 
-pub(super) fn validate_bound(bytes: &[u8], rows: &[BandRow]) -> Result<()> {
+pub(super) fn validate_bound(
+    bytes: &[u8],
+    rows: &[BandRow],
+    attempts: Option<&BTreeMap<String, Option<String>>>,
+) -> Result<()> {
     #[derive(Deserialize)]
     struct Projection {
         models: BTreeMap<String, Identity>,
@@ -121,7 +190,12 @@ pub(super) fn validate_bound(bytes: &[u8], rows: &[BandRow]) -> Result<()> {
         model_name: String,
     }
     let Projection { models, header } = serde_json::from_slice(bytes)?;
-    Exits::read(&header, models.len(), |name| models.contains_key(name))?;
+    let exits = Exits::read(&header, models.len(), |name| models.contains_key(name))?;
+    if let Some(attempts) = attempts {
+        exits.check_attempts(models.keys(), |name| {
+            attempts.get(name).and_then(|status| status.as_deref())
+        })?;
+    }
     for (key, metric) in &models {
         ensure_metric_identity(key, &metric.model_name)?;
     }

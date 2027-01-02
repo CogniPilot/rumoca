@@ -32,32 +32,26 @@ pub(crate) struct LspMslTimingsArgs {
     pub(crate) skip_wasm_build: bool,
 }
 
-pub(crate) fn run_lsp_msl_completion_timings(
+pub(crate) fn run_lsp_msl_completion_timings(root: &Path, args: LspMslTimingsArgs) -> Result<()> {
+    publication::run(root, |dir| {
+        let msl_root = crate::verify_cmd::cached_msl_source_root(root)?;
+        collect_report(root, &msl_root, args, dir)
+    })
+}
+
+fn collect_report(
     root: &Path,
     msl_archive_root: &Path,
     args: LspMslTimingsArgs,
-) -> Result<()> {
+    report_dir: &Path,
+) -> Result<LspMslCompletionBenchmarkReport> {
     let runs = |selected| args.part.is_none_or(|part| part == selected);
     let wasm_package = if args.skip_wasm_build {
         wasm_smoke::WasmSmokePackage::Built
     } else {
         wasm_smoke::WasmSmokePackage::Build
     };
-    let modelica_paths = msl_source_root_paths(msl_archive_root)?;
-    let report_dir = root.join("target/lsp-msl-benchmark");
-    fs::create_dir_all(&report_dir)
-        .with_context(|| format!("failed to create {}", report_dir.display()))?;
-
-    let mut report = LspMslCompletionBenchmarkReport {
-        lsp_binary: String::new(),
-        modelica_paths,
-        probe_results: Vec::new(),
-        lsp_api_validation: empty_lsp_api_validation_report(),
-        vscode_runtime_smoke: empty_runtime_smoke_report("VS Code"),
-        wasm_runtime_smoke: empty_runtime_smoke_report("WASM"),
-        wasm_surface_validation: empty_surface_coverage_report("WASM"),
-        vscode_surface_validation: empty_surface_coverage_report("VS Code"),
-    };
+    let mut report = initial_report(msl_source_root_paths(msl_archive_root)?);
     if runs(LspMslGatePart::Editor) {
         let lsp_binary = build_lsp_binary(root)?;
         report.lsp_binary = lsp_binary.display().to_string();
@@ -67,7 +61,7 @@ pub(crate) fn run_lsp_msl_completion_timings(
                 &lsp_binary,
                 &report.modelica_paths,
                 msl_archive_root,
-                &report_dir,
+                report_dir,
                 *probe,
             )?);
         }
@@ -76,24 +70,19 @@ pub(crate) fn run_lsp_msl_completion_timings(
             &lsp_binary,
             &report.modelica_paths,
             msl_archive_root,
-            &report_dir,
+            report_dir,
         ) {
             Ok(validation) => validation,
             Err(error) => {
-                print_partial_completion_report(
-                    &lsp_binary,
-                    &report.modelica_paths,
-                    report.probe_results,
-                    empty_lsp_api_validation_report(),
-                    &format!("LSP API validation failed: {error}"),
-                );
+                println!("{}", render_lsp_completion_table(&report));
+                eprintln!("Partial completion report only: LSP API validation failed: {error}");
                 return Err(error);
             }
         };
         report.vscode_runtime_smoke = run_vscode_runtime_smoke(
             root,
             msl_archive_root,
-            &report_dir,
+            report_dir,
             args.runtime.install_prereqs,
             args.runtime.require_runtimes,
         )?;
@@ -104,7 +93,7 @@ pub(crate) fn run_lsp_msl_completion_timings(
         report.wasm_runtime_smoke = run_wasm_runtime_smoke(
             root,
             msl_archive_root,
-            &report_dir,
+            report_dir,
             args.runtime.require_runtimes,
             wasm_package,
         )?;
@@ -112,20 +101,20 @@ pub(crate) fn run_lsp_msl_completion_timings(
             build_surface_coverage_report(root, "WASM", WASM_SURFACE_SPECS)?;
     }
 
-    let report_path = report_dir.join("lsp-msl-completion-report.json");
-    fs::write(
-        &report_path,
-        format!(
-            "{}\n",
-            serde_json::to_string_pretty(&report).context("failed to encode benchmark report")?
-        ),
-    )
-    .with_context(|| format!("failed to write {}", report_path.display()))?;
+    Ok(report)
+}
 
-    println!("{}", render_lsp_completion_table(&report));
-    println!("Report JSON: {}", display_output_path(root, &report_path));
-    println!("Timing Dir: {}", display_output_path(root, &report_dir));
-    Ok(())
+fn initial_report(modelica_paths: Vec<String>) -> LspMslCompletionBenchmarkReport {
+    LspMslCompletionBenchmarkReport {
+        lsp_binary: String::new(),
+        modelica_paths,
+        probe_results: Vec::new(),
+        lsp_api_validation: empty_lsp_api_validation_report(),
+        vscode_runtime_smoke: empty_runtime_smoke_report("VS Code"),
+        wasm_runtime_smoke: empty_runtime_smoke_report("WASM"),
+        wasm_surface_validation: empty_surface_coverage_report("WASM"),
+        vscode_surface_validation: empty_surface_coverage_report("VS Code"),
+    }
 }
 
 fn empty_lsp_api_validation_report() -> LspApiValidationReport {
@@ -151,27 +140,6 @@ fn empty_surface_coverage_report(area: &str) -> SurfaceCoverageReport {
         area: area.to_string(),
         entries: Vec::new(),
     }
-}
-
-fn print_partial_completion_report(
-    lsp_binary: &Path,
-    modelica_paths: &[String],
-    probe_results: Vec<LspCompletionProbeReport>,
-    lsp_api_validation: LspApiValidationReport,
-    reason: &str,
-) {
-    let report = LspMslCompletionBenchmarkReport {
-        lsp_binary: lsp_binary.display().to_string(),
-        modelica_paths: modelica_paths.to_vec(),
-        probe_results,
-        lsp_api_validation,
-        vscode_runtime_smoke: empty_runtime_smoke_report("VS Code"),
-        wasm_runtime_smoke: empty_runtime_smoke_report("WASM"),
-        wasm_surface_validation: empty_surface_coverage_report("WASM"),
-        vscode_surface_validation: empty_surface_coverage_report("VS Code"),
-    };
-    println!("{}", runtime::render_lsp_completion_table(&report));
-    eprintln!("Partial completion report only: {reason}");
 }
 
 fn build_lsp_binary(root: &Path) -> Result<PathBuf> {

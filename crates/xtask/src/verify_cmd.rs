@@ -904,7 +904,9 @@ pub(crate) fn run(args: VerifyArgs, root: &Path) -> Result<()> {
         VerifyCommand::PythonReference(args) => bench::python_reference::run(root, &args),
         VerifyCommand::Examples => run_examples_smoke(root),
         VerifyCommand::VscodeMsl(args) => run_vscode_editor_msl_smoke(root, args.install_prereqs),
-        VerifyCommand::LspMslCompletionTimings(args) => run_lsp_msl_completion_timings(root, args),
+        VerifyCommand::LspMslCompletionTimings(args) => {
+            lsp_benchmark_cmd::run_lsp_msl_completion_timings(root, args)
+        }
         VerifyCommand::WasmEditorMsl => run_wasm_editor_msl_smoke(root),
         VerifyCommand::EditorMsl(args) => run_editor_msl_smoke(root, args.install_prereqs),
         VerifyCommand::Architecture => test_cmd::run_architecture_gates(root),
@@ -1439,14 +1441,6 @@ fn extract_msl_release_zip(data: &[u8], msl_root: &Path) -> Result<()> {
     }
 
     Ok(())
-}
-
-fn run_lsp_msl_completion_timings(
-    root: &Path,
-    args: lsp_benchmark_cmd::LspMslTimingsArgs,
-) -> Result<()> {
-    let msl_root = cached_msl_source_root(root)?;
-    lsp_benchmark_cmd::run_lsp_msl_completion_timings(root, &msl_root, args)
 }
 
 fn run_lint_policy_checks(root: &Path) -> Result<()> {
