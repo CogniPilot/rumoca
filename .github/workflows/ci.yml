@@ -4759,8 +4759,37 @@ jobs:
         if: matrix.smoke_python_system == 'x86_64-darwin'
         run: softwareupdate --install-rosetta --agree-to-license
 
+      # Retry only the upstream archive transfer, before the installer changes
+      # the host. Pin from https://releases.nixos.org/nix/nix-2.36.1/install
+      # (Linux.x86_64). Update the version and digest together.
+      - name: Fetch the pinned Linux x86_64 Nix archive
+        if: matrix.nix_system == 'x86_64-linux'
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          archive=nix-2.36.1-x86_64-linux.tar.xz
+          curl --disable --fail --show-error --silent --location --proto '=https' --proto-redir '=https' \
+            --connect-timeout 15 --max-time 90 --retry 3 --retry-max-time 180 \
+            --output "$archive" "https://releases.nixos.org/nix/nix-2.36.1/$archive"
+          printf '%s  %s\n' f2e2db957cdd61d1553e1080e984044413cf46c714ce06ba2e2cc9b84297e678 "$archive" | sha256sum --check
+
+      - name: Install Nix from the verified Linux x86_64 archive
+        if: matrix.nix_system == 'x86_64-linux'
+        uses: DeterminateSystems/nix-installer-action@ef8a148080ab6020fd15196c2084a2eea5ff2d25 # v22
+        with:
+          determinate: false
+          source-tag: v3.26.0
+          nix-package-url: file://${{ runner.temp }}/nix-2.36.1-x86_64-linux.tar.xz
+
+      - name: Verify the installed upstream Nix version
+        if: matrix.nix_system == 'x86_64-linux'
+        shell: bash
+        run: test "$(nix --version)" = 'nix (Nix) 2.36.1'
+
       - name: Install Nix
-        if: runner.os != 'Windows'
+        if: runner.os != 'Windows' && matrix.nix_system != 'x86_64-linux'
         uses: DeterminateSystems/nix-installer-action@v22
         with:
           determinate: false

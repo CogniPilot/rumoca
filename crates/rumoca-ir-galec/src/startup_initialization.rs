@@ -4,8 +4,8 @@
 //! in only one arm is never enough.
 
 use crate::ast::{
-    Block, Condition, Dimension, Expression, InterfaceKind, Name, Reference, Spanned, Statement,
-    TypeRef, VariableDeclaration,
+    Block, Condition, Dimension, Expression, IfStatement, InterfaceKind, Name, Reference, Spanned,
+    Statement, TypeRef, VariableDeclaration,
 };
 use crate::package::CheckedAlgorithmBlock;
 use rumoca_core::Span;
@@ -141,28 +141,7 @@ fn collect(
                     write(&mut result, target, shapes, iterators);
                 }
             }
-            Statement::If(statement) => {
-                if let [branch] = statement.branches.as_slice()
-                    && matches!(
-                        branch.condition,
-                        Condition::Expression(Expression::Bool(true))
-                    )
-                {
-                    union(&mut result, collect(&branch.body, shapes, iterators));
-                } else if iterators.is_empty()
-                    && let Some(else_body) = &statement.else_body
-                {
-                    // A conditional inside a loop may select different arms
-                    // per iterator binding. Intersecting their already ranged
-                    // images could falsely cover, e.g. a[i,j] vs a[j,i].
-                    // Refuse that unresolved binding correlation.
-                    let mut definite = collect(else_body, shapes, iterators);
-                    for branch in &statement.branches {
-                        definite = intersection(definite, collect(&branch.body, shapes, iterators));
-                    }
-                    union(&mut result, definite);
-                }
-            }
+            Statement::If(statement) => collect_if(&mut result, statement, shapes, iterators),
             Statement::For(loop_) => {
                 let range = constant(&loop_.start, shapes)
                     .zip(constant(&loop_.stop, shapes))
@@ -186,6 +165,34 @@ fn collect(
     result
 }
 
+fn collect_if(
+    result: &mut Coverage,
+    statement: &IfStatement,
+    shapes: &Shapes,
+    iterators: &mut Iterators,
+) {
+    if let [branch] = statement.branches.as_slice()
+        && matches!(
+            branch.condition,
+            Condition::Expression(Expression::Bool(true))
+        )
+    {
+        union(result, collect(&branch.body, shapes, iterators));
+    } else if iterators.is_empty()
+        && let Some(else_body) = &statement.else_body
+    {
+        // A conditional inside a loop may select different arms
+        // per iterator binding. Intersecting their already ranged
+        // images could falsely cover, e.g. a[i,j] vs a[j,i].
+        // Refuse that unresolved binding correlation.
+        let mut definite = collect(else_body, shapes, iterators);
+        for branch in &statement.branches {
+            definite = intersection(definite, collect(&branch.body, shapes, iterators));
+        }
+        union(result, definite);
+    }
+}
+
 fn write(result: &mut Coverage, target: &Reference, shapes: &Shapes, iterators: &Iterators) {
     let Reference::State(parts) = target else {
         return;
@@ -204,26 +211,7 @@ fn write(result: &mut Coverage, target: &Reference, shapes: &Shapes, iterators: 
         part.subscripts
             .iter()
             .zip(shape)
-            .map(|(subscript, size)| {
-                let axis = if let Some(index) = constant(subscript, shapes) {
-                    (index, index)
-                } else if let Expression::Ref(Reference::Local(local)) = subscript {
-                    if !local.subscripts.is_empty() {
-                        return None;
-                    }
-                    let position = iterators
-                        .iter()
-                        .rposition(|(name, _)| name == &key(&local.name))?;
-                    // a[i,i] covers a diagonal, not the Cartesian product
-                    if !used.insert(position) {
-                        return None;
-                    }
-                    iterators[position].1
-                } else {
-                    return None;
-                };
-                (axis.0 >= 1 && axis.1 <= *size).then_some(axis)
-            })
+            .map(|(subscript, size)| subscript_axis(subscript, *size, shapes, iterators, &mut used))
             .collect::<Option<Rectangle>>()
     } else {
         None
@@ -231,6 +219,33 @@ fn write(result: &mut Coverage, target: &Reference, shapes: &Shapes, iterators: 
     if let Some(region) = region {
         result.entry(name).or_default().push(region);
     }
+}
+
+fn subscript_axis(
+    subscript: &Expression,
+    size: i64,
+    shapes: &Shapes,
+    iterators: &Iterators,
+    used: &mut BTreeSet<usize>,
+) -> Option<Axis> {
+    let axis = if let Some(index) = constant(subscript, shapes) {
+        (index, index)
+    } else if let Expression::Ref(Reference::Local(local)) = subscript {
+        if !local.subscripts.is_empty() {
+            return None;
+        }
+        let position = iterators
+            .iter()
+            .rposition(|(name, _)| name == &key(&local.name))?;
+        // a[i,i] covers a diagonal, not the Cartesian product
+        if !used.insert(position) {
+            return None;
+        }
+        iterators[position].1
+    } else {
+        return None;
+    };
+    (axis.0 >= 1 && axis.1 <= size).then_some(axis)
 }
 
 fn union(to: &mut Coverage, from: Coverage) {
@@ -242,25 +257,29 @@ fn union(to: &mut Coverage, from: Coverage) {
 fn intersection(a: Coverage, b: Coverage) -> Coverage {
     let mut result = Coverage::new();
     for (name, rectangles) in a {
-        if let Some(other) = b.get(&name) {
-            for left in rectangles {
-                for right in other {
-                    if let Some(region) = left
-                        .iter()
-                        .zip(right)
-                        .map(|(a, b)| {
-                            let axis = (a.0.max(b.0), a.1.min(b.1));
-                            (axis.0 <= axis.1).then_some(axis)
-                        })
-                        .collect::<Option<Rectangle>>()
-                    {
-                        result.entry(name.clone()).or_default().push(region);
-                    }
-                }
+        let Some(other) = b.get(&name) else {
+            continue;
+        };
+        for left in rectangles {
+            for region in other
+                .iter()
+                .filter_map(|right| rectangle_intersection(&left, right))
+            {
+                result.entry(name.clone()).or_default().push(region);
             }
         }
     }
     result
+}
+
+fn rectangle_intersection(left: &[Axis], right: &[Axis]) -> Option<Rectangle> {
+    left.iter()
+        .zip(right)
+        .map(|(a, b)| {
+            let axis = (a.0.max(b.0), a.1.min(b.1));
+            (axis.0 <= axis.1).then_some(axis)
+        })
+        .collect()
 }
 
 /// Partition only at interval boundaries. This is symbolic rectangular
