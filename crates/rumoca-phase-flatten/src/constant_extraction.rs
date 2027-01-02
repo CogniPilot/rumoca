@@ -1364,19 +1364,15 @@ pub(super) fn materialize_record_constant_alias_fields(
     let Some(value) = ctx.constant_values.get(alias_name) else {
         return;
     };
+    // A literal has no record fields. A scalar's attributes belong to its
+    // declaration and do not travel with its value (MLS §§4.9, 7.2).
+    if matches!(value, rumoca_core::Expression::Literal { .. }) {
+        return;
+    }
     let indexed_fields = crate::record_constant_arrays::record_array_field_suffixes(value);
-    // MLS 3.7 §7.2: a field an extends modification gave its own value keeps
-    // it when the record it belongs to takes another record's value
-    // (`extends B(data(MM = 5))` with `B`'s `data = Gas`: `MM` stays 5).
-    let modified_fields = ctx
-        .modified_constant_keys
-        .iter()
-        .filter(|key| {
-            key.strip_prefix(full_name)
-                .is_some_and(|rest| rest.starts_with('.') || rest.starts_with('['))
-        })
-        .cloned()
-        .collect::<rustc_hash::FxHashSet<String>>();
+    // Each lookup already uses the full destination field path. Preserve
+    // explicit overrides without scanning every modification in the model.
+    let modified_fields = &ctx.modified_constant_keys;
 
     propagate_alias_fields_in_map(
         ctx.values.integers_mut(),
@@ -1385,7 +1381,7 @@ pub(super) fn materialize_record_constant_alias_fields(
         full_name,
         alias_name,
         indexed_fields.as_deref(),
-        &modified_fields,
+        modified_fields,
     );
     propagate_alias_fields_in_map(
         ctx.values.reals_mut(),
@@ -1394,7 +1390,7 @@ pub(super) fn materialize_record_constant_alias_fields(
         full_name,
         alias_name,
         indexed_fields.as_deref(),
-        &modified_fields,
+        modified_fields,
     );
     propagate_alias_fields_in_map(
         ctx.values.booleans_mut(),
@@ -1403,7 +1399,7 @@ pub(super) fn materialize_record_constant_alias_fields(
         full_name,
         alias_name,
         indexed_fields.as_deref(),
-        &modified_fields,
+        modified_fields,
     );
     propagate_alias_fields_in_map(
         ctx.values.enumerations_mut(),
@@ -1412,7 +1408,7 @@ pub(super) fn materialize_record_constant_alias_fields(
         full_name,
         alias_name,
         indexed_fields.as_deref(),
-        &modified_fields,
+        modified_fields,
     );
     propagate_alias_fields_in_map(
         &mut ctx.constant_values,
@@ -1421,7 +1417,7 @@ pub(super) fn materialize_record_constant_alias_fields(
         full_name,
         alias_name,
         indexed_fields.as_deref(),
-        &modified_fields,
+        modified_fields,
     );
     propagate_alias_fields_in_map(
         ctx.values.dimensions_mut(),
@@ -1430,7 +1426,7 @@ pub(super) fn materialize_record_constant_alias_fields(
         full_name,
         alias_name,
         indexed_fields.as_deref(),
-        &modified_fields,
+        modified_fields,
     );
 }
 
