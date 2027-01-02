@@ -92,7 +92,6 @@ fn pair_members(
         let Some((suffix, indices)) = extract_suffix(member.as_str(), source_path) else {
             continue;
         };
-        let indices = strip_explicit_path_indices(&indices, source_path);
         let Some(counterpart) = find_matching_var_b_indexed(&suffix, &indices, &target_index)
         else {
             continue;

@@ -104,6 +104,17 @@ package Sliced
     end for;
     connect(extra.rendered, s.entities[3]);
   end AliasLoop;
+  model Panel
+    Sink bays[3](each n=2);
+  end Panel;
+  model FixedPort
+    Panel racks[2];
+    Entity first[2,3];
+    Entity second[2,3];
+  equation
+    connect(racks.bays.entities[1], first.rendered);
+    connect(second.rendered, racks.bays.entities[2]);
+  end FixedPort;
 end Sliced;
 "#;
 
@@ -245,4 +256,23 @@ fn a_dimension_carried_by_a_type_alias_takes_the_range_index() {
     let (sliced, slice_scalars) = connections("Sliced.AliasSlice");
     assert_eq!(sliced, looped);
     assert_eq!(slice_scalars, loop_scalars);
+}
+
+#[test]
+fn a_fixed_port_preserves_the_free_axes_of_enclosing_arrays() {
+    let mut expected = Vec::new();
+    for rack in 1..=2 {
+        for bay in 1..=3 {
+            for (port, group) in [(1, "first"), (2, "second")] {
+                let mut pair = vec![
+                    format!("{group}[{rack},{bay}].rendered.x"),
+                    format!("racks[{rack}].bays[{bay}].entities[{port}].x"),
+                ];
+                pair.sort();
+                expected.push(pair);
+            }
+        }
+    }
+    expected.sort();
+    assert_eq!(connection_sets("Sliced.FixedPort"), expected);
 }

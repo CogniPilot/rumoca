@@ -268,7 +268,6 @@ impl ConnectionVarIndex {
 /// Built once for `(path_b, subs_b)` and reused for each sub-variable from the
 /// opposite connector to avoid repeated scans in hot loops.
 struct ConnectionSubMatchIndex {
-    path_explicit_index_count: usize,
     exact_by_suffix: FxHashMap<String, rumoca_core::VarName>,
     by_suffix_and_indices: FxHashMap<String, rumoca_core::VarName>,
 }
@@ -276,10 +275,6 @@ struct ConnectionSubMatchIndex {
 impl ConnectionSubMatchIndex {
     fn new(path: &str, subs: &[rumoca_core::VarName], var_index: &ConnectionVarIndex) -> Self {
         let path_segments = path_segments_of(path);
-        let path_explicit_index_count = path_segments
-            .iter()
-            .filter(|segment| extract_array_index(segment).is_some())
-            .count();
 
         let mut exact_by_suffix: FxHashMap<String, rumoca_core::VarName> = FxHashMap::default();
         let mut by_suffix_and_indices: FxHashMap<String, rumoca_core::VarName> =
@@ -305,11 +300,9 @@ impl ConnectionSubMatchIndex {
                 &fallback_parts
             };
 
-            let Some((suffix, normalized_indices)) = extract_suffix_and_indices_for_path(
-                b_parts,
-                &path_segments,
-                path_explicit_index_count,
-            ) else {
+            let Some((suffix, normalized_indices)) =
+                extract_suffix_and_indices_for_path(b_parts, &path_segments)
+            else {
                 continue;
             };
 
@@ -319,7 +312,6 @@ impl ConnectionSubMatchIndex {
         }
 
         Self {
-            path_explicit_index_count,
             exact_by_suffix,
             by_suffix_and_indices,
         }
@@ -328,12 +320,6 @@ impl ConnectionSubMatchIndex {
     fn find_match(&self, suffix: &str, normalized_indices_a: &str) -> Option<rumoca_core::VarName> {
         if let Some(var) = self.exact_by_suffix.get(suffix) {
             return Some(var.clone());
-        }
-
-        // If A has no indices and B path is also not explicitly indexed, there is
-        // nothing else to match beyond the exact-name check above.
-        if normalized_indices_a.is_empty() && self.path_explicit_index_count == 0 {
-            return None;
         }
 
         self.by_suffix_and_indices
@@ -938,10 +924,9 @@ fn validate_expanded_connector_connection(
         let Some((suffix_a, indices_a)) = extract_suffix(sub_a.as_str(), ctx.path_a) else {
             continue;
         };
-        let normalized_indices_a = strip_explicit_path_indices(&indices_a, ctx.path_a);
 
         let Some(var_b_match) =
-            find_matching_var_b_indexed(&suffix_a, &normalized_indices_a, &sub_match_index)
+            find_matching_var_b_indexed(&suffix_a, &indices_a, &sub_match_index)
         else {
             continue;
         };
@@ -975,7 +960,6 @@ fn count_expanded_connector_matches(
             let Some((suffix, indices)) = extract_suffix(member.as_str(), source_path) else {
                 return false;
             };
-            let indices = strip_explicit_path_indices(&indices, source_path);
             find_matching_var_b_indexed(&suffix, &indices, &target_index).is_some()
         })
         .count()
@@ -1423,11 +1407,9 @@ fn connect_sub_variable(
     let Some((suffix_a, indices_a)) = extract_suffix(sub_a.as_str(), path_a) else {
         return Ok(false);
     };
-    let normalized_indices_a = strip_explicit_path_indices(&indices_a, path_a);
 
     // Find matching variable in B with same suffix and array indices
-    let Some(var_b_match) =
-        find_matching_var_b_indexed(&suffix_a, &normalized_indices_a, sub_match_index)
+    let Some(var_b_match) = find_matching_var_b_indexed(&suffix_a, &indices_a, sub_match_index)
     else {
         return Ok(false);
     };

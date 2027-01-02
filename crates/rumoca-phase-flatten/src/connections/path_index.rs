@@ -60,66 +60,58 @@ pub(super) fn compare_path_part_with_mode(
     }
 }
 
-/// Append index text to `indices`, preferring `name_part` index and optionally
-/// falling back to `segment` when name has no explicit index.
-fn append_indices(
-    indices: &mut String,
-    name_part: &str,
-    segment: &str,
-    allow_segment_fallback: bool,
-) {
-    if let Some(idx) = extract_array_index(name_part) {
-        indices.push_str(&idx);
-        return;
+/// The member name and the coordinates left free by the connector reference
+/// (MLS §§9.3, 10.6). In `bank.port[2]`, the second port is fixed on every
+/// bank. Matching `bank[i].port[2].ready` therefore keeps `i`, wherever the
+/// fixed and free axes occur in the path.
+pub(super) fn extract_suffix(full_name: &str, prefix: &str) -> Option<(String, String)> {
+    if let Some(rest) = full_name
+        .strip_prefix(prefix)
+        .and_then(|tail| tail.strip_prefix('.'))
+    {
+        return Some((rest.to_owned(), String::new()));
     }
-    if allow_segment_fallback && let Some(idx) = extract_array_index(segment) {
-        indices.push_str(&idx);
-    }
+    extract_suffix_and_indices_for_path(&path_segments_of(full_name), &path_segments_of(prefix))
 }
 
-/// Extract the suffix after a prefix, handling array indices.
-///
-/// For example:
-/// - extract_suffix("r1.n.v", "r1.n") returns Some(("v", ""))
-/// - extract_suffix("resistor[1].p.v", "resistor.p") returns Some(("v", "[1]"))
-///
-/// Returns (suffix, array_indices) where array_indices is the index pattern found.
-pub(super) fn extract_suffix(full_name: &str, prefix: &str) -> Option<(String, String)> {
-    // First try exact prefix match.
-    let prefix_dot = format!("{}.", prefix);
-    if full_name.starts_with(&prefix_dot) {
-        return Some((full_name[prefix_dot.len()..].to_string(), String::new()));
-    }
-
-    // Try matching with array indices.
-    let prefix_segments = path_segments_of(prefix);
-    let name_parts = path_segments_of(full_name);
-
-    if name_parts.len() <= prefix_segments.len() {
+pub(super) fn extract_suffix_and_indices_for_path<S: std::borrow::Borrow<str>>(
+    parts: &[S],
+    path: &[&str],
+) -> Option<(String, String)> {
+    let (prefix, member) = parts.split_at_checked(path.len())?;
+    if member.is_empty() {
         return None;
     }
-
-    // Collect array indices as we match segments.
-    let mut indices = String::new();
-
-    for (i, segment) in prefix_segments.iter().enumerate() {
-        if i >= name_parts.len() {
+    let mut free = String::new();
+    for (part, &segment) in prefix.iter().zip(path) {
+        let name = part.borrow();
+        if !compare_path_part_with_mode(name, segment, true) {
             return None;
         }
-
-        let name_part = name_parts[i];
-
-        if !compare_path_part_with_mode(name_part, segment, true) {
-            return None;
+        if extract_array_index(segment).is_none()
+            && let Some(indices) = extract_array_index(name)
+        {
+            append_coordinates(&mut free, &indices)?;
         }
-
-        // Preserve connector-element indices from segment when flattened names
-        // store the connector as an indexless array field (e.g., n[2] vs n.i).
-        append_indices(&mut indices, name_part, segment, true);
     }
+    Some((member.join("."), free))
+}
 
-    let suffix = name_parts[prefix_segments.len()..].join(".");
-    Some((suffix, indices))
+/// Free coordinates can span several component arrays on one side
+/// and a single multidimensional array on the other.
+fn append_coordinates(free: &mut String, indices: &str) -> Option<()> {
+    for group in balanced_index_groups(indices)? {
+        if group.contains(',')
+            && let Some(values) = parse_literal_index_group_values(group)
+        {
+            for value in values {
+                free.push_str(&format!("[{value}]"));
+            }
+        } else {
+            free.push_str(group);
+        }
+    }
+    Some(())
 }
 
 /// Extract array index from a path part.
@@ -266,32 +258,6 @@ fn matching_index_group_end(text: &str, start: usize) -> Option<usize> {
         }
     }
     None
-}
-
-/// Remove index groups that are fixed by explicit indices in `path`.
-///
-/// Example:
-/// - `indices="[1][2]"`, `path="s[1].p"` -> `"[2]"`
-/// - `indices="[1]"`, `path="resistor[1].p"` -> `""`
-pub(super) fn strip_explicit_path_indices(indices: &str, path: &str) -> String {
-    let explicit_count = path_segments_of(path)
-        .into_iter()
-        .filter(|segment| extract_array_index(segment).is_some())
-        .count();
-    strip_explicit_index_count(indices, explicit_count)
-}
-
-/// Remove the first `explicit_count` bracket groups from an index pattern.
-pub(super) fn strip_explicit_index_count(indices: &str, explicit_count: usize) -> String {
-    if explicit_count == 0 {
-        return indices.to_string();
-    }
-    let groups = extract_index_groups(indices);
-    if groups.len() <= explicit_count {
-        String::new()
-    } else {
-        groups[explicit_count..].concat()
-    }
 }
 
 /// True if `full_name` carries an index on the last segment of `prefix` where
@@ -460,34 +426,6 @@ pub(super) fn scalar_size_from_dims(dims: &[i64]) -> usize {
     }
 }
 
-pub(super) fn extract_suffix_and_indices_for_path(
-    parts: &[String],
-    path_segments: &[&str],
-    path_explicit_index_count: usize,
-) -> Option<(String, String)> {
-    if parts.len() <= path_segments.len() {
-        return None;
-    }
-
-    let mut matched_prefix_indices = String::new();
-    for (i, segment) in path_segments.iter().enumerate() {
-        if i >= parts.len() || !compare_path_part_with_mode(parts[i].as_str(), segment, true) {
-            return None;
-        }
-        append_indices(
-            &mut matched_prefix_indices,
-            parts[i].as_str(),
-            segment,
-            true,
-        );
-    }
-
-    let suffix = parts[path_segments.len()..].join(".");
-    let normalized_indices =
-        strip_explicit_index_count(&matched_prefix_indices, path_explicit_index_count);
-    Some((suffix, normalized_indices))
-}
-
 pub(super) fn suffix_indices_key(suffix: &str, normalized_indices: &str) -> String {
     format!("{suffix}\x1f{normalized_indices}")
 }
@@ -497,10 +435,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_strip_explicit_index_count() {
-        assert_eq!(strip_explicit_index_count("[1][2]", 1), "[2]");
-        assert_eq!(strip_explicit_index_count("[1]", 1), "");
-        assert_eq!(strip_explicit_index_count("[1][2]", 0), "[1][2]");
+    fn fixed_segments_do_not_consume_free_coordinates() {
+        let member = "s[1].box[2].slot[3].p[4].v";
+        for (path, expected) in [
+            ("s[1].box.slot[3].p", "[2][4]"),
+            ("s.box[2].slot.p[4]", "[1][3]"),
+            ("s.box.slot.p", "[1][2][3][4]"),
+        ] {
+            assert_eq!(
+                extract_suffix(member, path),
+                Some(("v".to_owned(), expected.to_owned()))
+            );
+        }
+        assert!(extract_suffix(member, "s.box[1].slot.p").is_none());
+        assert_eq!(
+            extract_suffix("matrix[2,4].p.v", "matrix.p"),
+            Some(("v".to_owned(), "[2][4]".to_owned()))
+        );
     }
 
     #[test]
