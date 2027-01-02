@@ -119,7 +119,5 @@ fn navigation_rename_edit(
 }
 
 fn navigation_location_uri(uri: &str, fallback_uri: &Url) -> Url {
-    Url::from_file_path(uri)
-        .ok()
-        .unwrap_or_else(|| fallback_uri.clone())
+    crate::helpers::session_document_url(uri).unwrap_or_else(|| fallback_uri.clone())
 }

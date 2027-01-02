@@ -1068,3 +1068,42 @@ fn two_sessions_share_the_definition_of_one_parsed_document() {
         assert!(std::ptr::eq(held, &*kept));
     }
 }
+
+#[test]
+fn reopening_after_a_body_only_edit_selects_the_current_dependency() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("Lib");
+    let cache = temp.path().join("cache");
+    write_source_root_file(&root.join("package.mo"), "package Lib end Lib;");
+    for (name, value) in [("A", 2), ("B", 5)] {
+        write_source_root_file(
+            &root.join(format!("{name}.mo")),
+            &format!("within Lib; package {name} constant Integer k={value}; end {name};"),
+        );
+    }
+    for (selected, unused) in [("A", "B"), ("B", "A")] {
+        write_source_root_file(
+            &root.join("M.mo"),
+            &format!("within Lib; model M Real x; equation x={selected}.k; end M;"),
+        );
+        for expected in [
+            SourceRootActivityKind::ColdIndexBuild,
+            SourceRootActivityKind::WarmCacheRestore,
+        ] {
+            let mut session = Session::default();
+            let report = index_source_root_with_cache(&mut session, &cache, &root);
+            assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
+            let status = session.source_root_status("external::Lib").unwrap();
+            assert_eq!(status.last_completed.unwrap().kind, expected);
+            let files = session.strict_target_source_files("Lib.M").unwrap();
+            let reaches = |name: &str| {
+                files
+                    .iter()
+                    .any(|uri| std::path::Path::new(uri).ends_with(format!("{name}.mo")))
+            };
+            assert!(reaches(selected), "{files:?}");
+            assert!(!reaches(unused), "{files:?}");
+            session.compile_model("Lib.M").unwrap();
+        }
+    }
+}

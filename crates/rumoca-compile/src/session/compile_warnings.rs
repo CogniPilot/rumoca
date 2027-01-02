@@ -24,9 +24,10 @@ impl SynthesizedInners {
 /// The warnings a successful strict compile already established, kept so the
 /// model's Save diagnostics can report them without instantiating, flattening
 /// and building the DAE a second time: the synthesized inners of its typed
-/// overlay and the structural selections of its DAE artifact.
+/// overlay, unit warnings and structural selections of its DAE artifact.
 #[derive(Debug, Clone)]
 pub(super) struct StrictCompileWarnings {
+    pub(super) unit_metadata: Vec<CommonDiagnostic>,
     pub(super) synthesized_inners: Vec<String>,
     pub(super) synthesized_inner_messages: Vec<String>,
     pub(super) structural_selections: Vec<rumoca_phase_dae::StructuralSelection>,

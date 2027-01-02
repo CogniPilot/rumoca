@@ -21,7 +21,11 @@ use super::band_table::{
     self, BandChangedModel, BandTransitions, ChannelsChangedModel, CoverageDroppedModel,
     EnteredModel, LeftModel, load_or_derive_band_table,
 };
-use super::common::{MslPaths, get_git_commit, unix_timestamp_seconds, write_pretty_json};
+use super::common::{
+    MSL_RESULTS_FILE, ModelResultNames, MslPaths, TRACE_COMPARISON_FILE, get_git_commit,
+    read_optional_json, read_required_json, resolve_path, unix_timestamp_seconds,
+    write_pretty_json,
+};
 use anyhow::{Context, Result, bail};
 use clap::Args as ClapArgs;
 use indexmap::{IndexMap, IndexSet};
@@ -35,9 +39,7 @@ use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const MSL_RESULTS_FILE: &str = "msl_results.json";
 const PACKAGE_PASS_RATES_FILE: &str = "msl_package_pass_rates.json";
-const TRACE_COMPARISON_FILE: &str = "sim_trace_comparison.json";
 const DEFAULT_OUTPUT_JSON: &str = "msl_transition_diff.json";
 const DEFAULT_OUTPUT_MD: &str = "msl_transition_diff.md";
 
@@ -236,14 +238,6 @@ fn resolve_input_paths(args: Args) -> Result<InputPaths> {
         output_json,
         output_md,
     })
-}
-
-fn resolve_path(repo_root: &Path, path: PathBuf) -> PathBuf {
-    if path.is_absolute() {
-        path
-    } else {
-        repo_root.join(path)
-    }
 }
 
 fn build_report_from_paths(paths: &InputPaths) -> Result<TransitionDiffReport> {
@@ -552,10 +546,12 @@ fn collect_model_states(
         bail!("MSL results JSON is missing model_results array");
     };
 
+    let mut names = ModelResultNames::default();
     let mut states = IndexMap::new();
     for (index, model) in model_results.iter().enumerate() {
         let model_name = required_str(model, "model_name")
             .with_context(|| format!("invalid model_results[{index}]"))?;
+        names.record(model_name)?;
         let phase_reached = required_str(model, "phase_reached")
             .with_context(|| format!("invalid model_results entry for {model_name}"))?
             .to_string();
@@ -989,22 +985,6 @@ fn print_band_transitions(comparison: &BandTableComparison) {
     }
 }
 
-fn read_required_json(path: &Path) -> Result<Value> {
-    if !path.is_file() {
-        bail!("missing input file '{}'", path.display());
-    }
-    let raw =
-        fs::read_to_string(path).with_context(|| format!("failed to read {}", path.display()))?;
-    serde_json::from_str(&raw).with_context(|| format!("invalid JSON {}", path.display()))
-}
-
-fn read_optional_json(path: &Path) -> Result<Option<Value>> {
-    if !path.is_file() {
-        return Ok(None);
-    }
-    read_required_json(path).map(Some)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1088,6 +1068,17 @@ mod tests {
         assert_eq!(deltas[0].delta.flatten_passed, 1);
         assert_eq!(deltas[1].delta.n, -1);
         assert_eq!(deltas[3].delta.n, 1);
+    }
+
+    #[test]
+    fn phase_transitions_never_choose_between_two_rows_by_position() {
+        let ok = json!({"model_name": "Alpha", "phase_reached": "Success", "sim_status": "sim_ok"});
+        let failed = json!({"model_name": "Alpha", "phase_reached": "Success", "sim_status": "sim_solver_fail"});
+        for rows in [[&ok, &failed], [&failed, &ok], [&ok, &ok]] {
+            let results = json!({"model_results": rows});
+            let error = collect_model_states(&results, None).unwrap_err();
+            assert!(error.to_string().contains("duplicate MSL result `Alpha`"));
+        }
     }
 
     #[test]

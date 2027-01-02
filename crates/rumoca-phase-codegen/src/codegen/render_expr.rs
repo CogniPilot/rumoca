@@ -254,6 +254,9 @@ fn render_var_ref(var_ref: &Value, cfg: &ExprConfig) -> RenderResult {
         {
             return Ok(value.clone());
         }
+        if let Some(literal) = super::lookup_symbol_value(cfg.literal_symbols.as_ref(), &raw_name) {
+            return Ok(literal);
+        }
         super::emitted_variable_symbol(&raw_name, cfg)
     } else if cfg.subscript_underscore {
         // Underscore style: x[1] -> x_1, x[1,2] -> x_1_2.

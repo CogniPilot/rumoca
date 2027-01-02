@@ -9,6 +9,7 @@
 mod binding_values;
 mod constant_array;
 
+use crate::unit_metadata::UnitAttribute;
 use rumoca_core::{ComponentPath, DefId, InstanceId, TypeId};
 use rumoca_eval_ast::eval::VariabilityLevel;
 use rumoca_ir_ast::{
@@ -106,6 +107,7 @@ pub(crate) use constant_array::{ConstantArray, Element, ungroup};
 pub(crate) struct InstanceSemanticScope {
     by_id: HashMap<InstanceId, ComponentSemantics>,
     constant_arrays: HashMap<InstanceId, ConstantArray>,
+    unit_literals: HashMap<(InstanceId, UnitAttribute), rumoca_core::Token>,
     path_by_id: HashMap<InstanceId, ComponentPath>,
     terminal_subscripts_by_id: HashMap<InstanceId, Vec<i64>>,
     source_def_by_id: HashMap<InstanceId, DefId>,
@@ -162,6 +164,47 @@ impl InstanceSemanticScope {
         let candidates =
             self.resolve_reference(reference, prefix_len, class_instance_id, current_scope);
         self.consensus(candidates)
+    }
+
+    /// Pair a written unit with the concrete children of this declaration only.
+    pub(crate) fn bind_unit_literal(
+        &mut self,
+        owner: Option<InstanceId>,
+        scope: Option<&ComponentPath>,
+        declaration: DefId,
+        attribute: UnitAttribute,
+        token: &rumoca_core::Token,
+    ) -> bool {
+        let children = match owner {
+            Some(id) => self.class_children.get(&(id, declaration)),
+            None => self.by_source_def.get(&declaration),
+        };
+        let mut bound = false;
+        for &id in children.into_iter().flatten() {
+            // Declaration-only overlays have no class bodies. Require the exact
+            // parent of the resolved declaration, never a lexical ancestor.
+            if owner.is_none()
+                && self
+                    .path_by_id
+                    .get(&id)
+                    .and_then(ComponentPath::parent)
+                    .as_ref()
+                    != scope
+            {
+                continue;
+            }
+            self.unit_literals.insert((id, attribute), token.clone());
+            bound = true;
+        }
+        bound
+    }
+
+    pub(crate) fn take_unit_literal(
+        &mut self,
+        instance: InstanceId,
+        attribute: UnitAttribute,
+    ) -> Option<rumoca_core::Token> {
+        self.unit_literals.remove(&(instance, attribute))
     }
 
     pub(crate) fn lookup_declaration(

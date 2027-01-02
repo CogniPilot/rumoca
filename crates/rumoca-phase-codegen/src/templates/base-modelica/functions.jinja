@@ -18,12 +18,15 @@
   "sanitize_dots": false,
   "quote_dotted": true,
   "quote_function_names": true,
+  "literal_symbols": literal_symbols | default(none),
   "one_based_index": true,
   "modelica_builtins": true
 } -%}
 {#- One component of a function, with its sizes and its default or start value -#}
 {%- macro function_param(param) -%}
-{{ param.type_name }} {{ param.name }}
+{%- set decl = flat.enumeration_declarations[param.effective_type.canonical_type] | default(none)
+    if enum_names is defined and param.effective_type | default(none) else none -%}
+{{ enum_names[decl.name] if decl else param.type_name }} {{ param.name }}
 {%- if param.shape_expr | length > 0 -%}
 [{%- for sub in param.shape_expr -%}
 {%- if sub is mapping and "Index" in sub -%}{{ sub.Index.value }}

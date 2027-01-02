@@ -43,7 +43,6 @@ impl TypeChecker {
         self.evaluate_all_dimensions_multi_pass(tree, overlay, &record_aliases);
         self.validate_dimensions(overlay);
         self.validate_expanded_connection_indices(overlay);
-        self.validate_effective_unit_metadata(overlay);
         let previous_function_bindings = self.reachable_function_bindings.replace(Vec::new());
         let previous_constant_bindings = self.reachable_constant_bindings.replace(Vec::new());
         self.check_instanced_equations(tree, overlay, model_name, &type_table);
@@ -69,43 +68,6 @@ impl TypeChecker {
             self.finalize_effective_types(overlay, &type_table);
         }
         self.flush_eval_warnings();
-    }
-
-    /// MLS §19 applies to the evaluated effective unit string, not merely a
-    /// string-literal token in the source. Inherited and outer modifications
-    /// reach this boundary in their actual String value.
-    fn validate_effective_unit_metadata(&mut self, overlay: &InstanceOverlay) {
-        for component in overlay.components.values() {
-            self.check_unit_attribute(component, "unit", component.unit.as_deref());
-            self.check_unit_attribute(component, "displayUnit", component.display_unit.as_deref());
-        }
-    }
-
-    fn check_unit_attribute(
-        &mut self,
-        component: &rumoca_ir_ast::InstanceData,
-        name: &str,
-        value: Option<&str>,
-    ) {
-        let Some(unit) = value else { return };
-        if let Err(error) = crate::unit_syntax::validate_unit_expression(unit) {
-            let Some(span) = self
-                .diagnostic_location_span(&component.source_location, "effective unit metadata")
-            else {
-                return;
-            };
-            let mut diagnostic = TypeCheckError::phase_diagnostic(
-                "ET010",
-                format!("invalid {name} for `{}`: {error}", component.qualified_name),
-                "component with invalid effective unit",
-                span,
-            )
-            .to_diagnostic();
-            if self.unit_metadata_policy == crate::UnitMetadataPolicy::Warn {
-                diagnostic.severity = rumoca_core::DiagnosticSeverity::Warning;
-            }
-            self.diagnostics.emit(diagnostic);
-        }
     }
 
     /// Instantiation replaces connect equations by endpoint paths. Check the
@@ -536,6 +498,7 @@ impl TypeChecker {
             tree.get_class_by_qualified_name(crate::path_utils::class_name_leaf(model_name))
         });
         let Some(model_class) = model_class else {
+            self.validate_effective_unit_metadata(overlay);
             return;
         };
 
@@ -561,6 +524,7 @@ impl TypeChecker {
                 );
             }
         }
+        self.validate_effective_unit_metadata(overlay);
         self.check_instanced_bindings(tree, overlay, type_table);
 
         self.current_declaration_semantics = previous_declarations;

@@ -30,5 +30,7 @@
 {%- if var.binding is not none %} = {{ render_expr(var.binding, cfg) }}{% elif is_param_or_const and var.start is not none and (var.fixed is none or false not in var.fixed) %} = {{ render_expr(var.start, cfg) }}{% endif -%}
 {%- endmacro -%}
 {%- macro var_type(flat, name, flat_type_names) -%}
-{{ flat_type_names[name] | default(flat.variable_type_names[name] | default("Real")) }}
+{%- if enum_names is defined and name in flat_type_names -%}{{ enum_names[flat_type_names[name]] }}
+{%- else -%}{{ flat_type_names[name] | default(flat.variable_type_names[name] | default("Real")) }}
+{%- endif -%}
 {%- endmacro -%}

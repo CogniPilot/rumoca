@@ -9,7 +9,7 @@ mod extra_tests;
 use crate::text_position::span_to_range;
 use lsp_types::{Diagnostic, DiagnosticSeverity, NumberOrString, Position, Range};
 #[cfg(feature = "server")]
-use lsp_types::{DiagnosticRelatedInformation, Location, Url};
+use lsp_types::{DiagnosticRelatedInformation, Location};
 use rumoca_compile::Session;
 use rumoca_compile::compile::SemanticDiagnosticsMode;
 #[cfg(test)]
@@ -335,7 +335,7 @@ fn build_strict_compile_diagnostic(
             origin_range.start.line + 1,
             origin_range.start.character + 1
         ));
-        if let Some(uri) = library_origin_url(&origin_file) {
+        if let Some(uri) = crate::helpers::session_document_url(&origin_file) {
             related_information = Some(vec![DiagnosticRelatedInformation {
                 location: Location {
                     uri,
@@ -372,17 +372,6 @@ fn strict_failure_message(failure: &ModelFailureDiagnostic) -> String {
         }
     }
     message
-}
-
-/// Build a document URL for a library origin file name, when it names a real
-/// path (source-root files use absolute paths). Relative or synthesized names
-/// yield `None`; the origin then survives only in the message text.
-#[cfg(feature = "server")]
-fn library_origin_url(file_name: &str) -> Option<Url> {
-    if file_name.contains("://") {
-        return Url::parse(file_name).ok();
-    }
-    Url::from_file_path(file_name).ok()
 }
 
 fn diagnostic_key(diag: &Diagnostic) -> String {

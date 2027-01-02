@@ -328,9 +328,7 @@ impl<'tree, 'index, 'name> ClassDependencyCollector<'tree, 'index, 'name> {
         // imported definitions into the class scope. Use the resolved scope
         // imports rather than Name::def_id so the dependency graph tracks the
         // imported classes instead of only the package path.
-        for &identity in &import.base_path().resolved_path {
-            self.add_class_dep_by_def_id(identity);
-        }
+        self.collect_resolved_path(import.base_path());
         match import {
             ast::Import::Qualified { path, .. } => {
                 if !self.add_resolved_import_dep(path, scope_imports) {
@@ -414,10 +412,24 @@ impl<'tree, 'index, 'name> ClassDependencyCollector<'tree, 'index, 'name> {
         found
     }
 
-    fn add_class_dep_from_name(&mut self, name: &ast::Name) {
-        for &identity in &name.resolved_path {
-            self.add_class_dep_by_def_id(identity);
+    /// A lexical parent is retained with its child. Making it an independent
+    /// dependency would also hash every unrelated sibling in the package.
+    /// Keep each non-lexical step (aliases, inherited exposures) and the leaf.
+    fn collect_resolved_path(&mut self, name: &ast::Name) {
+        let mut path = name.resolved_path.iter().copied().peekable();
+        while let Some(id) = path.next() {
+            if path
+                .peek()
+                .is_some_and(|&next| self.class_index.parent_def_id(next) == Some(id))
+            {
+                continue;
+            }
+            self.add_class_dep_by_def_id(id);
         }
+    }
+
+    fn add_class_dep_from_name(&mut self, name: &ast::Name) {
+        self.collect_resolved_path(name);
         let Some(def_id) = name.def_id else {
             return;
         };

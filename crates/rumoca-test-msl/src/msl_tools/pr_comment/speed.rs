@@ -8,14 +8,18 @@
 //! toolchain) and the FMU path. A methodology block states the recorded
 //! conditions of both tools' runs.
 
+#[cfg(test)]
+mod tests;
+
 use std::collections::BTreeMap;
-use std::fs;
 use std::path::Path;
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use serde_json::Value;
 
-use super::{json_f64, json_str, json_u64, nonnegative_json_f64, positive_json_f64};
+use super::{
+    json_f64, json_str, json_u64, nonnegative_json_f64, positive_json_f64, read_json_file,
+};
 
 const SIZE_BINS: &[(u64, Option<u64>)] = &[
     (1, Some(9)),
@@ -860,13 +864,6 @@ fn speed_bins(records: &[SpeedRecord]) -> Vec<(String, Vec<&SpeedRecord>)> {
         .collect()
 }
 
-fn read_json_file(path: &Path) -> Result<Value> {
-    serde_json::from_str(
-        &fs::read_to_string(path).with_context(|| format!("failed to read {}", path.display()))?,
-    )
-    .with_context(|| format!("failed to parse {}", path.display()))
-}
-
 fn median_value(values: impl IntoIterator<Item = f64>) -> f64 {
     let mut values: Vec<f64> = values.into_iter().filter(|v| v.is_finite()).collect();
     if values.is_empty() {
@@ -880,9 +877,6 @@ fn median_value(values: impl IntoIterator<Item = f64>) -> f64 {
         values[middle]
     }
 }
-
-#[cfg(test)]
-mod tests;
 
 /// What the rows record about the one-time resolution plan: a compile that
 /// built the plan itself carries that one-time cost in its `compile_seconds`.

@@ -868,8 +868,16 @@ fn validate_mutation_save_path(
     client.did_close(&workspace.msl_uri)?;
     client.open_and_wait(save_uri, VALIDATION_SAVE_SOURCE)?;
     let save_start = read_diagnostics_timings(diagnostics_timing_path)?.len();
-    let (save_cold_ms, save_cold) = client.save_and_wait(save_uri, VALIDATION_SAVE_SOURCE)?;
-    let (save_warm_ms, _) = client.save_and_wait(save_uri, VALIDATION_SAVE_SOURCE)?;
+    let (save_cold_ms, save_cold) = client.save_and_wait(
+        save_uri,
+        LspStdioClient::OPEN_VERSION,
+        VALIDATION_SAVE_SOURCE,
+    )?;
+    let (save_warm_ms, _) = client.save_and_wait(
+        save_uri,
+        LspStdioClient::OPEN_VERSION,
+        VALIDATION_SAVE_SOURCE,
+    )?;
     let save_timings =
         diagnostics_entries_since(diagnostics_timing_path, save_start, "save", save_key)?;
     ensure_diagnostics_validation_entries(&save_timings)?;
@@ -1256,12 +1264,13 @@ fn capture_save_diagnostics_snapshot(
     )?;
     let uri_key = uri_path_string(&uri)?;
     client.open_and_wait(&uri, VALIDATION_SAVE_SOURCE)?;
-    client.save_and_wait(&uri, VALIDATION_SAVE_SOURCE)?;
+    client.save_and_wait(&uri, LspStdioClient::OPEN_VERSION, VALIDATION_SAVE_SOURCE)?;
 
     let start = read_diagnostics_timings(diagnostics_timing_path)?.len();
     let mut samples = Vec::with_capacity(WARM_LATENCY_SAMPLE_COUNT);
     for _ in 0..WARM_LATENCY_SAMPLE_COUNT {
-        let (save_ms, _) = client.save_and_wait(&uri, VALIDATION_SAVE_SOURCE)?;
+        let (save_ms, _) =
+            client.save_and_wait(&uri, LspStdioClient::OPEN_VERSION, VALIDATION_SAVE_SOURCE)?;
         samples.push(save_ms);
     }
     let entries = diagnostics_entries_since(diagnostics_timing_path, start, "save", &uri_key)?;

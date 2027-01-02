@@ -165,6 +165,7 @@ fn dae_model_outcome_and_warnings_with_options(
             DaeModelOutcome::Success(artifact),
             Some((synthesized_inners, synthesized_inner_messages)),
         ) => Some(StrictCompileWarnings {
+            unit_metadata: unit_metadata.clone(),
             synthesized_inners,
             synthesized_inner_messages,
             structural_selections: artifact.structural_selections.clone(),

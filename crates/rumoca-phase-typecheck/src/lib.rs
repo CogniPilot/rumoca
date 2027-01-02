@@ -39,6 +39,7 @@ mod semantic_scope;
 #[cfg(test)]
 mod tests;
 mod typechecker;
+mod unit_metadata;
 pub mod unit_syntax;
 
 use rumoca_core::{

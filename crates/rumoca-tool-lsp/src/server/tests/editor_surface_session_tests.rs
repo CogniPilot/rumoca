@@ -158,3 +158,45 @@ fn did_close_source_root_document_restores_cached_session_document() {
         );
     });
 }
+
+#[test]
+fn notebook_and_embedded_documents_keep_distinct_workspace_locations() {
+    run_async_test(async {
+        let service = new_test_service();
+        let server = service.inner();
+        let cases = [
+            ("CellOne", "vscode-notebook-cell:/example.ipynb#one"),
+            ("CellTwo", "vscode-notebook-cell:/example.ipynb#two"),
+            ("BlockOne", "embedded-modelica://first/block0.mo"),
+            ("BlockTwo", "embedded-modelica://second/block0.mo"),
+        ];
+        for (name, key) in cases {
+            server
+                .did_open(DidOpenTextDocumentParams {
+                    text_document: TextDocumentItem::new(
+                        Url::parse(key).unwrap(),
+                        "modelica".into(),
+                        1,
+                        format!("model {name} end {name};"),
+                    ),
+                })
+                .await;
+        }
+        let symbols = server
+            .symbol(WorkspaceSymbolParams {
+                query: String::new(),
+                work_done_progress_params: WorkDoneProgressParams::default(),
+                partial_result_params: PartialResultParams::default(),
+            })
+            .await
+            .unwrap()
+            .unwrap();
+        for (name, key) in cases {
+            let symbol = symbols
+                .iter()
+                .find(|symbol| symbol.name == name)
+                .unwrap_or_else(|| panic!("missing symbol {name}"));
+            assert_eq!(symbol.location.uri.as_str(), key);
+        }
+    });
+}

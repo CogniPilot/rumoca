@@ -20,3 +20,7 @@ name = "modelica-flat-functions.jinja"
 [[partials]]
 template = "variables.jinja"
 name = "modelica-flat-variables.jinja"
+
+[[partials]]
+template = "enumerations.jinja"
+name = "modelica-flat-enumerations.jinja"

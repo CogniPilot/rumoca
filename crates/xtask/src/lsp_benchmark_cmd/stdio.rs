@@ -45,6 +45,8 @@ impl Drop for LspStdioClient {
 }
 
 impl LspStdioClient {
+    pub(super) const OPEN_VERSION: i32 = 1;
+
     pub(super) fn spawn(
         root: &Path,
         lsp_binary: &Path,
@@ -99,7 +101,7 @@ impl LspStdioClient {
         let params = json!({
             "processId": std::process::id(),
             "rootUri": workspace_uri,
-            "capabilities": {},
+            "capabilities": {"textDocument":{"publishDiagnostics":{"versionSupport":true}}},
             "workspaceFolders": [{
                 "uri": workspace_uri,
                 "name": "full-msl-benchmark",
@@ -114,11 +116,12 @@ impl LspStdioClient {
         Ok(response)
     }
 
-    /// A notification has no response ID. Send only one mutation at a time and
-    /// stop its clock at the matching diagnostics, before any follow-up work.
+    /// Notifications have no response ID. Require our negotiated content version
+    /// and serialize mutations, including repeated saves of the same version.
     fn notify_for_diagnostics(
         &mut self,
         document_uri: &Url,
+        expected_version: i32,
         method: &str,
         params: impl FnOnce() -> Value,
     ) -> Result<(u64, Value)> {
@@ -126,26 +129,29 @@ impl LspStdioClient {
         self.notify(method, params())?;
         let diagnostics = self.recv_matching(DIAGNOSTICS_TIMEOUT, |message| {
             message.get("method").and_then(Value::as_str) == Some("textDocument/publishDiagnostics")
-                && message
-                    .get("params")
-                    .and_then(|params| params.get("uri"))
-                    .and_then(Value::as_str)
-                    == Some(document_uri.as_str())
+                && message["params"]["uri"] == document_uri.as_str()
+                && message["params"]["version"] == expected_version
+                && message["params"]["diagnostics"].is_array()
         })?;
         Ok((started.elapsed().as_millis() as u64, diagnostics))
     }
 
     pub(super) fn open_and_wait(&mut self, document_uri: &Url, text: &str) -> Result<(u64, Value)> {
-        self.notify_for_diagnostics(document_uri, "textDocument/didOpen", || {
-            json!({
-                "textDocument": {
-                    "uri": document_uri,
-                    "languageId": "modelica",
-                    "version": 1,
-                    "text": text,
-                }
-            })
-        })
+        self.notify_for_diagnostics(
+            document_uri,
+            Self::OPEN_VERSION,
+            "textDocument/didOpen",
+            || {
+                json!({
+                    "textDocument": {
+                        "uri": document_uri,
+                        "languageId": "modelica",
+                        "version": Self::OPEN_VERSION,
+                        "text": text,
+                    }
+                })
+            },
+        )
     }
 
     pub(super) fn change_and_wait(
@@ -154,7 +160,7 @@ impl LspStdioClient {
         version: i32,
         text: &str,
     ) -> Result<(u64, Value)> {
-        self.notify_for_diagnostics(document_uri, "textDocument/didChange", || {
+        self.notify_for_diagnostics(document_uri, version, "textDocument/didChange", || {
             json!({
                 "textDocument": {
                     "uri": document_uri,
@@ -165,8 +171,13 @@ impl LspStdioClient {
         })
     }
 
-    pub(super) fn save_and_wait(&mut self, document_uri: &Url, text: &str) -> Result<(u64, Value)> {
-        self.notify_for_diagnostics(document_uri, "textDocument/didSave", || {
+    pub(super) fn save_and_wait(
+        &mut self,
+        document_uri: &Url,
+        version: i32,
+        text: &str,
+    ) -> Result<(u64, Value)> {
+        self.notify_for_diagnostics(document_uri, version, "textDocument/didSave", || {
             json!({
                 "textDocument": { "uri": document_uri },
                 "text": text,

@@ -570,6 +570,24 @@ fn work_lanes_keep_indexing_off_interactive_and_strict_paths() {
     });
 }
 
+async fn assert_completion_contains_label(
+    server: &ModelicaLanguageServer,
+    request: CompletionParams,
+    label: &str,
+) {
+    let response = server
+        .completion(request)
+        .await
+        .expect("completion should succeed");
+    let Some(CompletionResponse::Array(items)) = response else {
+        panic!("expected array completion response");
+    };
+    assert!(
+        items.iter().any(|item| item.label == label),
+        "completion should include {label}"
+    );
+}
+
 fn write_test_source_root(root: &Path, package_name: &str) -> PathBuf {
     let lib = root.join(package_name);
     std::fs::create_dir_all(&lib).expect("mkdir test source root");

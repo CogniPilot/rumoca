@@ -228,30 +228,53 @@ impl Session {
         model_name: &str,
         record_compile_timings: bool,
     ) -> TypedModelOutcome {
+        self.typed_model_with_warnings(tree, mode, model_name, record_compile_timings)
+            .0
+    }
+
+    pub(super) fn typed_model_with_warnings(
+        &mut self,
+        tree: &ast::ClassTree,
+        mode: ResolveBuildMode,
+        model_name: &str,
+        record_compile_timings: bool,
+    ) -> (TypedModelOutcome, &[CommonDiagnostic]) {
+        let (typed, warnings) =
+            self.lookup_or_build_typed_model(tree, mode, model_name, record_compile_timings);
+        let current = self
+            .unit_metadata_warnings_by_model
+            .entry(model_name.to_string())
+            .or_default();
+        *current = warnings;
+        (typed, current)
+    }
+
+    fn lookup_or_build_typed_model(
+        &mut self,
+        tree: &ast::ClassTree,
+        mode: ResolveBuildMode,
+        model_name: &str,
+        record_compile_timings: bool,
+    ) -> (TypedModelOutcome, Vec<CommonDiagnostic>) {
         let instruments = PhaseInstruments::session_stage(record_compile_timings);
         let Some(model_key) = self.model_key_query(model_name) else {
             record_typed_model_cache_miss();
             record_instantiated_model_cache_miss();
             let instantiated =
                 self.build_instantiated_model(tree, model_name, record_compile_timings);
-            let (typed, warnings) = typecheck_phase(
+            return typecheck_phase(
                 tree,
                 model_name,
                 instantiated,
                 self.compile_policies.unit_metadata,
                 instruments,
             );
-            self.unit_metadata_warnings_by_model
-                .insert(model_name.to_string(), warnings);
-            return typed;
         };
 
         let fingerprint = self.model_dependency_fingerprint(tree, mode, model_name);
         if let Some((cached, warnings)) = self.cached_typed_model(&model_key, mode, fingerprint) {
             record_typed_model_cache_hit();
-            self.unit_metadata_warnings_by_model
-                .insert(model_name.to_string(), warnings);
-            return cached;
+            return (cached, warnings);
         }
 
         record_typed_model_cache_miss();
@@ -272,18 +295,7 @@ impl Session {
             typed.clone(),
             warnings.clone(),
         );
-        self.unit_metadata_warnings_by_model
-            .insert(model_name.to_string(), warnings);
-        typed
-    }
-
-    pub(in crate::session) fn typed_model_query(
-        &mut self,
-        tree: &ast::ClassTree,
-        mode: ResolveBuildMode,
-        model_name: &str,
-    ) -> TypedModelOutcome {
-        self.typed_model_query_impl(tree, mode, model_name, false)
+        (typed, warnings)
     }
 
     fn cached_flat_model(

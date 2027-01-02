@@ -79,22 +79,39 @@ fn document_mutations_wait_for_their_own_diagnostics() -> anyhow::Result<()> {
         completion_progress_path: None,
         next_id: 1,
     };
-    for version in [1, 2, 2] {
+    for (ordinal, version) in [1, 2, 2].into_iter().enumerate() {
+        for stale in [json!(version - 1), json!("2"), Value::Null] {
+            tx.send(LspInbound::Json(json!({
+                "method":"textDocument/publishDiagnostics",
+                "params":{"uri":uri, "version":stale, "diagnostics":[]}
+            })))?;
+        }
+        tx.send(LspInbound::Json(json!({
+            "method":"textDocument/publishDiagnostics",
+            "params":{"uri":uri, "diagnostics":[]}
+        })))?;
+        tx.send(LspInbound::Json(json!({
+            "method":"textDocument/publishDiagnostics",
+            "params":{"uri":uri, "version":version, "diagnostics":{}}
+        })))?;
         for (method, path) in [
             ("window/logMessage", uri.as_str()),
             ("textDocument/publishDiagnostics", "file:///other.mo"),
             ("textDocument/publishDiagnostics", uri.as_str()),
         ] {
             tx.send(LspInbound::Json(
-                json!({"method":method, "params":{"uri":path, "version":version}}),
+                json!({"method":method, "params":{"uri":path, "version":version, "diagnostics":[], "ordinal":ordinal}}),
             ))?;
         }
     }
     drop(tx);
     let (_, open) = client.open_and_wait(&uri, "model A end A;")?;
     let (_, change) = client.change_and_wait(&uri, 2, "model B end B;")?;
-    let (_, save) = client.save_and_wait(&uri, "model B end B;")?;
-    for (diagnostics, version) in [(open, 1), (change, 2), (save, 2)] {
+    let (_, save) = client.save_and_wait(&uri, 2, "model B end B;")?;
+    for (ordinal, (diagnostics, version)) in
+        [(open, 1), (change, 2), (save, 2)].into_iter().enumerate()
+    {
+        assert_eq!(diagnostics["params"]["ordinal"], ordinal);
         assert_eq!(diagnostics["method"], "textDocument/publishDiagnostics");
         assert_eq!(diagnostics["params"]["uri"], uri.as_str());
         assert_eq!(diagnostics["params"]["version"], version);

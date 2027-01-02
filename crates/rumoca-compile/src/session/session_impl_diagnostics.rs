@@ -468,8 +468,10 @@ impl Session {
 
         record_body_semantic_diagnostics_cache_miss();
         record_body_semantic_diagnostics_build();
-        let typed = self.typed_model_query(tree, mode.resolve_build_mode(), model_name);
-        let outcome = build_model_diagnostics_for_typed_model(tree, model_name, typed);
+        let (typed, unit_warnings) =
+            self.typed_model_with_warnings(tree, mode.resolve_build_mode(), model_name, false);
+        let outcome =
+            build_model_diagnostics_for_typed_model(tree, model_name, typed, unit_warnings);
         self.insert_body_semantic_diagnostics(
             model_name.to_string(),
             mode,
@@ -530,10 +532,11 @@ impl Session {
                 .unwrap_or_else(|| default_tree_span(&tree.source_map));
             let body = model_diagnostics_for_tree(
                 tree,
-                synthesized_inner_diagnostics(
+                successful_body_warnings(
                     &compiled.synthesized_inners,
                     &compiled.synthesized_inner_messages,
                     model_span,
+                    compiled.unit_metadata,
                 ),
             );
             if interface
@@ -590,6 +593,7 @@ fn build_model_diagnostics_for_typed_model(
     tree: &ast::ClassTree,
     model_name: &str,
     typed: TypedModelOutcome,
+    unit_warnings: &[CommonDiagnostic],
 ) -> BodySemanticDiagnosticsResult {
     let mut collected = Vec::new();
     let model_span =
@@ -634,11 +638,12 @@ fn build_model_diagnostics_for_typed_model(
         }
     };
 
-    collected.extend(synthesized_inner_diagnostics(
+    let collected = successful_body_warnings(
         &overlay.synthesized_inners,
         &overlay.synthesized_inner_messages,
         model_span,
-    ));
+        unit_warnings.iter().cloned(),
+    );
 
     BodySemanticDiagnosticsResult {
         diagnostics: model_diagnostics_for_tree(tree, collected),
@@ -856,6 +861,19 @@ impl SynthesizedInners {
             .unwrap_or_else(|| default_tree_span(&tree.source_map));
         synthesized_inner_diagnostics(&self.names, &self.messages, model_span)
     }
+}
+
+/// Keep the same phase order on fresh checks and retained Save proofs.
+/// Failed typechecks already carry their complete diagnostic stream.
+fn successful_body_warnings(
+    inners: &[String],
+    messages: &[String],
+    model_span: Span,
+    unit_warnings: impl IntoIterator<Item = CommonDiagnostic>,
+) -> Vec<CommonDiagnostic> {
+    let mut warnings = synthesized_inner_diagnostics(inners, messages, model_span);
+    warnings.extend(unit_warnings);
+    warnings
 }
 
 fn synthesized_inner_diagnostics(

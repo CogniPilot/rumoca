@@ -11,7 +11,7 @@ pub(super) use rumoca_compile::scenario::{
 };
 use std::fs::OpenOptions;
 use std::io::Write as _;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 #[derive(Debug, Clone)]
 pub(super) struct WorkspaceSymbolTimingBreakdown {
@@ -187,88 +187,55 @@ pub(super) async fn maybe_log_completion_debug(client: &Client, message: impl In
         .await;
 }
 
-pub(super) fn write_completion_timing_summary(
-    summary: &CompletionTimingSummary,
-    explicit_path: Option<&Path>,
-) {
-    let Some(path) = timing_output_path(explicit_path) else {
+// Timing files are optional. Keep each JSONL record, including its newline,
+// together for concurrent requests appending to the same path.
+fn append_timing_record(summary: &impl serde::Serialize, path: Option<&Path>) {
+    let Some(path) = path else {
         return;
     };
     let Ok(mut file) = OpenOptions::new().create(true).append(true).open(path) else {
         return;
     };
-    let Ok(payload) = serde_json::to_string(summary) else {
+    let Ok(mut record) = serde_json::to_vec(summary) else {
         return;
     };
-    let _ = writeln!(file, "{payload}");
+    record.push(b'\n');
+    let _ = file.write_all(&record);
+}
+
+pub(super) fn write_completion_timing_summary(
+    summary: &CompletionTimingSummary,
+    explicit_path: Option<&Path>,
+) {
+    append_timing_record(summary, explicit_path);
 }
 
 pub(super) fn write_completion_progress_summary(
     summary: &CompletionProgressSummary,
     explicit_path: Option<&Path>,
 ) {
-    let Some(path) = timing_output_path(explicit_path) else {
-        return;
-    };
-    let Ok(mut file) = OpenOptions::new().create(true).append(true).open(path) else {
-        return;
-    };
-    let Ok(payload) = serde_json::to_string(summary) else {
-        return;
-    };
-    let _ = writeln!(file, "{payload}");
+    append_timing_record(summary, explicit_path);
 }
 
 pub(super) fn write_diagnostics_timing_summary(
     summary: &DiagnosticsTimingSummary,
     explicit_path: Option<&Path>,
 ) {
-    let Some(path) = timing_output_path(explicit_path) else {
-        return;
-    };
-    let Ok(mut file) = OpenOptions::new().create(true).append(true).open(path) else {
-        return;
-    };
-    let Ok(payload) = serde_json::to_string(summary) else {
-        return;
-    };
-    let _ = writeln!(file, "{payload}");
+    append_timing_record(summary, explicit_path);
 }
 
 pub(super) fn write_navigation_timing_summary(
     summary: &NavigationTimingSummary,
     explicit_path: Option<&Path>,
 ) {
-    let Some(path) = timing_output_path(explicit_path) else {
-        return;
-    };
-    let Ok(mut file) = OpenOptions::new().create(true).append(true).open(path) else {
-        return;
-    };
-    let Ok(payload) = serde_json::to_string(summary) else {
-        return;
-    };
-    let _ = writeln!(file, "{payload}");
+    append_timing_record(summary, explicit_path);
 }
 
 pub(super) fn write_startup_timing_summary(
     summary: &StartupTimingSummary,
     explicit_path: Option<&Path>,
 ) {
-    let Some(path) = timing_output_path(explicit_path) else {
-        return;
-    };
-    let Ok(mut file) = OpenOptions::new().create(true).append(true).open(path) else {
-        return;
-    };
-    let Ok(payload) = serde_json::to_string(summary) else {
-        return;
-    };
-    let _ = writeln!(file, "{payload}");
-}
-
-fn timing_output_path(explicit_path: Option<&Path>) -> Option<PathBuf> {
-    explicit_path.map(Path::to_path_buf)
+    append_timing_record(summary, explicit_path);
 }
 
 pub(super) fn diagnostics_trigger_label(trigger: DiagnosticsTrigger) -> &'static str {
@@ -458,9 +425,7 @@ pub(super) fn find_open_workspace_document_for_model(
             .iter()
             .any(|candidate| candidate == model)
         {
-            return Url::from_file_path(&uri)
-                .ok()
-                .or_else(|| Url::parse(&uri).ok());
+            return crate::helpers::session_document_url(&uri);
         }
     }
     None
@@ -655,10 +620,14 @@ pub(super) fn is_scenario_config_uri(uri: &Url) -> bool {
 }
 
 pub(super) fn session_document_uri_key(uri: &Url) -> String {
-    if let Ok(path) = uri.to_file_path() {
+    if uri.scheme() == "file"
+        && let Ok(path) = uri.to_file_path()
+    {
         return path.to_string_lossy().to_string();
     }
-    uri.path().to_string()
+    // Notebook cells differ by fragment, embedded Modelica blocks by authority.
+    // Only a local file has an identity that can be reduced to a path.
+    uri.to_string()
 }
 
 #[cfg(test)]

@@ -123,6 +123,22 @@ fn source_file_start_diagnostic(uri: &Url, source: &str, code: &str) -> Value {
     })
 }
 
+/// A newer version can be reserved while its text is waiting on indexing.
+/// Only a committed version can identify the text of a versionless didSave.
+struct TrackedDocument {
+    revision: Arc<i32>,
+    applied: bool,
+}
+
+impl TrackedDocument {
+    fn pending(revision: &Arc<i32>) -> Self {
+        Self {
+            revision: revision.clone(),
+            applied: false,
+        }
+    }
+}
+
 /// Modelica Language Server.
 #[derive(Clone)]
 pub struct ModelicaLanguageServer {
@@ -145,7 +161,8 @@ pub struct ModelicaLanguageServer {
     /// Effective `rumoca.inlayHints.parameterNames` setting, read once from the
     /// client's initialization options. Defaults to `None` (hints off).
     parameter_name_hint_mode: Arc<RwLock<handlers::ParameterNameHintMode>>,
-    document_versions: Arc<RwLock<HashMap<String, i32>>>,
+    document_versions: Arc<RwLock<HashMap<String, TrackedDocument>>>,
+    diagnostic_version_support: Arc<std::sync::OnceLock<bool>>,
     completion_mutation_epoch: Arc<AtomicU64>,
     source_root_load_diagnostics: Arc<RwLock<HashMap<String, Vec<Diagnostic>>>>,
     source_root_load_diagnostic_uris: Arc<RwLock<HashMap<String, HashSet<String>>>>,
@@ -209,6 +226,7 @@ impl ModelicaLanguageServer {
                 handlers::ParameterNameHintMode::default(),
             )),
             document_versions: Arc::new(RwLock::new(HashMap::new())),
+            diagnostic_version_support: Arc::default(),
             completion_mutation_epoch: Arc::new(AtomicU64::new(0)),
             source_root_load_diagnostics: Arc::new(RwLock::new(HashMap::new())),
             source_root_load_diagnostic_uris: Arc::new(RwLock::new(HashMap::new())),
@@ -411,22 +429,50 @@ impl ModelicaLanguageServer {
         }
     }
 
-    async fn record_open_document_version(&self, uri_path: &str, version: i32) {
+    // The allocation identifies this particular version of this open document.
+    // A client can restart its version counter after closing the same URI.
+    async fn record_open_document_version(&self, uri_path: &str, version: i32) -> Arc<i32> {
+        let revision = Arc::new(version);
         self.document_versions
             .write()
             .await
-            .insert(uri_path.to_string(), version);
+            .insert(uri_path.to_string(), TrackedDocument::pending(&revision));
+        revision
     }
 
-    async fn try_accept_document_version(&self, uri_path: &str, version: i32) -> bool {
+    async fn try_accept_document_version(&self, uri_path: &str, version: i32) -> Option<Arc<i32>> {
         let mut versions = self.document_versions.write().await;
-        if versions
-            .get(uri_path)
-            .is_some_and(|current| version <= *current)
-        {
-            return false;
+        if let Some(current) = versions.get_mut(uri_path) {
+            if version <= *current.revision {
+                return None;
+            }
+            // Reuse storage only when no pending notification owns this revision.
+            *Arc::make_mut(&mut current.revision) = version;
+            current.applied = false;
+            return Some(current.revision.clone());
         }
-        versions.insert(uri_path.to_string(), version);
+        let revision = Arc::new(version);
+        versions.insert(uri_path.to_string(), TrackedDocument::pending(&revision));
+        Some(revision)
+    }
+
+    async fn apply_current_document_text(
+        &self,
+        uri_path: &str,
+        revision: &Arc<i32>,
+        text: &str,
+    ) -> bool {
+        let mut versions = self.document_versions.write().await;
+        let Some(document) = versions
+            .get_mut(uri_path)
+            .filter(|document| Arc::ptr_eq(&document.revision, revision))
+        else {
+            return false;
+        };
+        let mut change = SessionChange::default();
+        change.set_file_text(uri_path, text);
+        self.session.write().await.apply_change(change);
+        document.applied = true;
         true
     }
 
@@ -864,6 +910,15 @@ impl LanguageServer for ModelicaLanguageServer {
     async fn initialize(&self, params: InitializeParams) -> Result<InitializeResult> {
         let initialize_started = Instant::now();
         let parse_init_started = Instant::now();
+        self.diagnostic_version_support.get_or_init(|| {
+            params
+                .capabilities
+                .text_document
+                .as_ref()
+                .and_then(|caps| caps.publish_diagnostics.as_ref())
+                .and_then(|caps| caps.version_support)
+                .unwrap_or(false)
+        });
         let paths = params
             .initialization_options
             .as_ref()
@@ -962,30 +1017,40 @@ impl LanguageServer for ModelicaLanguageServer {
         let uri = params.text_document.uri;
         let uri_path = session_document_uri_key(&uri);
         self.invalidate_tool_config_for_uri(&uri).await;
-        self.record_open_document_version(&uri_path, params.text_document.version)
+        let revision = self
+            .record_open_document_version(&uri_path, params.text_document.version)
             .await;
+        // A workspace edit advances the session revision. Let the pending root
+        // snapshot merge first, while it still belongs to the current revision.
+        self.wait_for_source_root_read_prewarm_if_pending().await;
         let text = params.text_document.text;
         let stats_before = session_cache_stats();
+        if !self
+            .apply_current_document_text(&uri_path, &revision, &text)
+            .await
         {
-            let mut session = self.session.write().await;
-            let mut change = SessionChange::default();
-            change.set_file_text(&uri_path, &text);
-            session.apply_change(change);
+            return;
         }
         if self
             .should_reload_config_for_document(&uri, &uri_path)
             .await
         {
             self.reload_scenario_config().await;
+            self.wait_for_source_root_read_prewarm_if_pending().await;
         }
         self.clear_simulation_compile_cache().await;
         self.completion_mutation_epoch
             .fetch_add(1, Ordering::AcqRel);
-        self.wait_for_source_root_read_prewarm_if_pending().await;
         self.spawn_background_document_source_root_read_prewarm(&uri_path)
             .await;
-        self.publish_diagnostics(uri.clone(), &text, DiagnosticsTrigger::Open, stats_before)
-            .await;
+        self.publish_diagnostics(
+            uri.clone(),
+            &text,
+            DiagnosticsTrigger::Open,
+            stats_before,
+            Some(&revision),
+        )
+        .await;
         self.prewarm_document_semantic_queries(&uri_path).await;
         self.wait_for_document_source_root_read_prewarm(&uri_path)
             .await;
@@ -995,21 +1060,21 @@ impl LanguageServer for ModelicaLanguageServer {
         let uri = params.text_document.uri;
         let uri_path = session_document_uri_key(&uri);
         self.invalidate_tool_config_for_uri(&uri).await;
-        if !self
+        let Some(revision) = self
             .try_accept_document_version(&uri_path, params.text_document.version)
             .await
-        {
+        else {
             return;
-        }
+        };
         if let Some(change) = params.content_changes.into_iter().last() {
             self.wait_for_document_source_root_read_prewarm(&uri_path)
                 .await;
             let stats_before = session_cache_stats();
+            if !self
+                .apply_current_document_text(&uri_path, &revision, &change.text)
+                .await
             {
-                let mut session = self.session.write().await;
-                let mut session_change = SessionChange::default();
-                session_change.set_file_text(&uri_path, &change.text);
-                session.apply_change(session_change);
+                return;
             }
             if self
                 .should_reload_config_for_document(&uri, &uri_path)
@@ -1018,8 +1083,14 @@ impl LanguageServer for ModelicaLanguageServer {
                 self.reload_scenario_config().await;
             }
             self.clear_simulation_compile_cache().await;
-            self.publish_diagnostics(uri, &change.text, DiagnosticsTrigger::Live, stats_before)
-                .await;
+            self.publish_diagnostics(
+                uri,
+                &change.text,
+                DiagnosticsTrigger::Live,
+                stats_before,
+                Some(&revision),
+            )
+            .await;
             self.completion_mutation_epoch
                 .fetch_add(1, Ordering::AcqRel);
             self.spawn_background_document_source_root_read_prewarm(&uri_path)
@@ -1039,11 +1110,15 @@ impl LanguageServer for ModelicaLanguageServer {
             .remove(&uri_path);
         self.wait_for_document_source_root_read_prewarm(&uri_path)
             .await;
-        let mut session = self.session.write().await;
-        let mut change = SessionChange::default();
-        change.remove_file(&uri_path);
-        session.apply_change(change);
-        drop(session);
+        {
+            let versions = self.document_versions.read().await;
+            if versions.contains_key(&uri_path) {
+                return;
+            }
+            let mut change = SessionChange::default();
+            change.remove_file(&uri_path);
+            self.session.write().await.apply_change(change);
+        }
         if self
             .should_reload_config_for_document(&uri, &uri_path)
             .await
@@ -1067,21 +1142,25 @@ impl LanguageServer for ModelicaLanguageServer {
             self.reload_scenario_config().await;
         }
         self.invalidate_tool_config_for_uri(&uri).await;
-        if let Some(text) = params.text {
-            self.publish_diagnostics(uri, &text, DiagnosticsTrigger::Save, session_cache_stats())
-                .await;
-        } else {
-            let uri_path = session_document_uri_key(&uri);
-            if let Some(doc) = self.document_snapshot(&uri_path).await {
-                let text = doc.content.clone();
-                self.publish_diagnostics(
-                    uri,
-                    &text,
-                    DiagnosticsTrigger::Save,
-                    session_cache_stats(),
-                )
-                .await;
-            }
+        let uri_path = session_document_uri_key(&uri);
+        let (snapshot, revision) = {
+            let versions = self.document_versions.read().await;
+            let revision = versions
+                .get(&uri_path)
+                .filter(|document| document.applied)
+                .map(|document| document.revision.clone());
+            (self.document_snapshot(&uri_path).await, revision)
+        };
+        let current = snapshot.as_ref().map(|document| document.content.as_ref());
+        if let Some(text) = params.text.as_deref().or(current) {
+            self.publish_diagnostics(
+                uri,
+                text,
+                DiagnosticsTrigger::Save,
+                session_cache_stats(),
+                revision.as_ref().filter(|_| current == Some(text)),
+            )
+            .await;
         }
     }
 

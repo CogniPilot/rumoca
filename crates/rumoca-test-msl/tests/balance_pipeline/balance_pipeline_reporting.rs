@@ -1,3 +1,5 @@
+mod report_tables;
+
 use super::*;
 use rumoca_msl_quality::standalone::{self, Exclusion};
 use rumoca_sim::sim_trace_compare::{
@@ -7,7 +9,6 @@ use rumoca_sim::sim_trace_compare::{
 };
 use std::collections::{BTreeMap, HashSet};
 
-mod report_tables;
 use report_tables::{
     format_mls_contract_coverage_markdown, format_msl_package_pass_rate_compact_table,
     format_msl_package_pass_rate_markdown, format_msl_package_pass_rate_terminal_table,

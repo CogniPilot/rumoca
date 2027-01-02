@@ -808,6 +808,27 @@ fn ensure_comparable_rejects_a_run_with_no_compared_models() {
 }
 
 #[test]
+fn a_matching_digest_cannot_hide_duplicate_input_rows() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let dir = temp.path();
+    let mut run = run_a_artifacts();
+    write_run(dir, &run);
+    let mut table = derive_band_table_from_dir(dir, BandTableRunScope::Full).unwrap();
+
+    let rows = run.results["model_results"].as_array_mut().unwrap();
+    rows.push(rows[0].clone());
+    write_run(dir, &run);
+    let error = load_or_derive_band_table(dir).unwrap_err();
+    assert!(format!("{error:#}").contains("duplicate MSL result `Alpha`"));
+
+    // Reproduce the binding an old last-row-wins reader would have written.
+    table.source.results_digest = file_digest(&dir.join(MSL_RESULTS_FILE)).unwrap();
+    write_pretty_json(&band_table_path(dir), &table).unwrap();
+    let error = load_or_derive_band_table(dir).unwrap_err();
+    assert!(format!("{error:#}").contains("duplicate MSL result `Alpha`"));
+}
+
+#[test]
 fn a_persisted_table_round_trips_and_rotates_the_previous_run_aside() {
     let temp = tempfile::tempdir().expect("tempdir");
     let dir = temp.path();

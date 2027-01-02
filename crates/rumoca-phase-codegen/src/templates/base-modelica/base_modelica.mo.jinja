@@ -9,6 +9,7 @@
     - No `protected` section, and `fill` in place of `each` (MCP-0031 grammar, B22 and B25)
     - Function bodies are included where available
 -#}
+{%- from "modelica-flat-enumerations.jinja" import enum_types, enum_names, literal_symbols -%}
 {%- from "modelica-flat-functions.jinja" import qname, functions -%}
 {%- from "modelica-flat-variables.jinja" import var_prefix, var_type, dims, fixed_value, binding, var_desc -%}
 {%- set cfg = {
@@ -25,6 +26,7 @@
   "quote_dotted": true,
   "quote_function_names": true,
   "quote_names": flat.variables,
+  "literal_symbols": literal_symbols,
   "one_based_index": true,
   "modelica_builtins": true
 } %}
@@ -86,7 +88,7 @@ assert({{ render_expr(a.condition, cfg) }}, {{ render_expr(a.message, cfg) }}{% 
 {#- Base Modelica: the version header, then one package with the model as its last class
     (MCP-0031, grammar.md, B2 and B3) -#}
 //! base 0.1.0
-package '{{ model_name }}'
+package '{{ model_name }}'{{ enum_types() }}
 {#- The functions the model calls come first: the model is the last class of the package -#}
 {{ functions(flat) }}
 {{ class_kw }} '{{ model_name }}'{% if flat.model_description %} {{ flat.model_description | modelica_string }}{% endif %}

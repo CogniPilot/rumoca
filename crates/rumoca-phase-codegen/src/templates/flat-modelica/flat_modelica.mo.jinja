@@ -1,4 +1,5 @@
 {# Flat Modelica output template — renders Model for OMC comparison. #}
+{%- from "modelica-flat-enumerations.jinja" import enum_types, enum_names, literal_symbols -%}
 {%- from "modelica-flat-functions.jinja" import qname, functions -%}
 {%- from "modelica-flat-variables.jinja" import var_prefix, var_type, dims, fixed_value, binding, var_desc -%}
 {%- set cfg = {
@@ -15,6 +16,7 @@
   "quote_dotted": true,
   "quote_function_names": true,
   "quote_names": flat.variables,
+  "literal_symbols": literal_symbols,
   "one_based_index": true,
   "modelica_builtins": true
 } -%}
@@ -79,7 +81,7 @@
 {%- macro render_assert_eq(assert_eq) -%}
 assert({{ render_expr(assert_eq.condition, cfg) }}, {{ render_expr(assert_eq.message, cfg) }}{% if assert_eq.level is not none %}, {{ render_expr(assert_eq.level, cfg) }}{% endif %})
 {%- endmacro -%}
-class {{ model_name }}{% if flat.model_description %} {{ flat.model_description | modelica_string }}{% endif %}
+class {{ model_name }}{% if flat.model_description %} {{ flat.model_description | modelica_string }}{% endif %}{{ enum_types("  ") }}
 {#- The functions the equations call, nested so the class compiles on its own -#}
 {{ functions(flat, protected_section=true) | indent(2) }}
 {%- for name, var in flat.variables | items %}

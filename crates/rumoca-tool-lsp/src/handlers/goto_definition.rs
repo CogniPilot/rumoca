@@ -1,14 +1,14 @@
 //! Go-to-definition handler for Modelica files.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use lsp_types::{GotoDefinitionResponse, Location, Position, Range, Url};
 use rumoca_compile::parsing::ast;
 use rumoca_core::DefId;
 
 use crate::helpers::{
-    get_qualified_class_name_at_position, get_word_at_position, imported_def_id,
-    location_to_range_in_optional_source, resolve_at_position,
+    file_path_from_url, get_qualified_class_name_at_position, get_word_at_position,
+    imported_def_id, location_to_range_in_optional_source, resolve_at_position, url_from_file_path,
 };
 
 /// Range for a definition target, given the target file's text when known.
@@ -140,6 +140,9 @@ fn target_uri_for_location(target_file_name: Option<&str>, fallback_uri: &Url) -
     {
         return uri;
     }
+    if let Ok(uri) = Url::parse(file_name) {
+        return uri;
+    }
     if let Some(base_path) = file_path_from_url(fallback_uri)
         && let Some(parent) = base_path.parent()
     {
@@ -149,41 +152,6 @@ fn target_uri_for_location(target_file_name: Option<&str>, fallback_uri: &Url) -
         }
     }
     fallback_uri.clone()
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn file_path_from_url(uri: &Url) -> Option<PathBuf> {
-    uri.to_file_path().ok()
-}
-
-#[cfg(target_arch = "wasm32")]
-fn file_path_from_url(uri: &Url) -> Option<PathBuf> {
-    if uri.scheme() != "file" {
-        return None;
-    }
-    let path = uri.path();
-    if path.is_empty() {
-        return None;
-    }
-    Some(PathBuf::from(path))
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn url_from_file_path(path: impl AsRef<Path>) -> Option<Url> {
-    Url::from_file_path(path).ok()
-}
-
-#[cfg(target_arch = "wasm32")]
-fn url_from_file_path(path: impl AsRef<Path>) -> Option<Url> {
-    let raw = path.as_ref().to_string_lossy();
-    if raw.is_empty() {
-        return None;
-    }
-    let mut normalized = raw.replace('\\', "/");
-    if !normalized.starts_with('/') {
-        normalized.insert(0, '/');
-    }
-    Url::parse(&format!("file://{}", normalized)).ok()
 }
 
 fn ast_lookup(

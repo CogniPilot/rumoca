@@ -1,6 +1,6 @@
-use super::*;
-
 mod ranking;
+
+use super::*;
 
 fn simulated(band: BandLabel, channels: usize) -> ModelState {
     ModelState {

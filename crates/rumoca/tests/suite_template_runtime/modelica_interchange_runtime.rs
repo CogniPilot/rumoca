@@ -59,6 +59,132 @@ fn targets_round_trip_through_the_compiler() {
     }
 }
 
+/// MLS §4.9.5 makes the literal order part of the type. A short name alone
+/// cannot tell apart these two declarations, and an alias adds no third type.
+#[test]
+fn enum_owners_and_ordinals_round_trip_in_both_source_targets() {
+    let source = r#"
+package Palette
+  package Inner
+    type Hue = enumeration(blue,red);
+  end Inner;
+end Palette;
+model Evidence
+  type Hue = enumeration(red, 'dark.blue', blue);
+  type Shade = Hue;
+  function red
+    input Palette.Inner.Hue tint;
+    output Real y;
+  algorithm
+    y := if tint == Palette.Inner.Hue.red then 1 else 0;
+  end red;
+  parameter Hue a = Hue.'dark.blue';
+  parameter Shade b = Shade.blue;
+  parameter Palette.Inner.Hue c = Palette.Inner.Hue.blue;
+  Real x(start=1.0);
+equation
+  der(x) = -x + (if a == Hue.blue then red(c) else 0);
+end Evidence;
+"#;
+    let input = Compiler::new()
+        .model("Evidence")
+        .compile_str(source, "Evidence.mo")
+        .expect("valid enumeration declarations");
+    for target in ["flat-modelica", "base-modelica"] {
+        let files = render_target_files(&input, "Evidence", target, None).expect("render");
+        let [file] = files.as_slice() else {
+            panic!("one standalone file per target")
+        };
+        let output = Compiler::new()
+            .model(&rendered_class(target, "Evidence"))
+            .compile_str(&file.content, &file.path)
+            .unwrap_or_else(|e| panic!("{target}: {e:#}\n{}", file.content));
+        let flat = &output.flat;
+        let owner = |name: &str| {
+            let var = &flat.variables[&rumoca_core::VarName::new(name)];
+            flat.effective_types[&var.type_id].canonical_type()
+        };
+        assert_eq!(flat.enumeration_declarations.len(), 2);
+        assert_eq!(owner("a"), owner("b"));
+        assert_ne!(owner("a"), owner("c"));
+        assert_eq!(
+            flat.enumeration_declarations[&owner("a")].literals,
+            ["red", "'dark.blue'", "blue"]
+        );
+        assert_eq!(
+            flat.enumeration_declarations[&owner("c")].literals,
+            ["blue", "red"]
+        );
+        assert!(file.content.contains("Hue.'dark.blue'"));
+        assert!(file.content.contains("'Palette.Inner.Hue'.red"));
+        if target == "flat-modelica" {
+            assert_eq!(flat_modelica("Evidence", &file.content), file.content);
+        }
+    }
+}
+
+#[test]
+fn enum_references_survive_function_component_shadowing() {
+    let source = r#"
+package Palette
+  type Hue=enumeration(blue,red);
+end Palette;
+model FnShadow
+  function f
+    input Real 'Palette.Hue';
+    input Palette.Hue y;
+    output Real v;
+  algorithm
+    v:=if y == Palette.Hue.red then 'Palette.Hue' else 0;
+  end f;
+  parameter Palette.Hue tone=Palette.Hue.red;
+  Real x=f(time,tone);
+end FnShadow;
+"#;
+    let input = Compiler::new()
+        .model("FnShadow")
+        .compile_str(source, "FnShadow.mo")
+        .expect("a qualified type and a quoted component are distinct");
+    for target in ["flat-modelica", "base-modelica"] {
+        let files = render_target_files(&input, "FnShadow", target, None).expect("render");
+        let text = &files[0].content;
+        assert!(text.contains("input Real 'Palette.Hue';"));
+        let result = Compiler::new()
+            .model(&rendered_class(target, "FnShadow"))
+            .compile_str(text, &files[0].path)
+            .unwrap_or_else(|e| panic!("{target}: {e:#}\n{text}"));
+        let flat = &result.flat;
+        let var = &flat.variables[&rumoca_core::VarName::new("tone")];
+        let ty = flat.effective_types[&var.type_id].canonical_type();
+        assert_eq!(flat.enumeration_declarations[&ty].literals, ["blue", "red"]);
+        if target == "flat-modelica" {
+            assert_eq!(flat_modelica("FnShadow", text), *text);
+        }
+    }
+}
+
+#[test]
+fn enum_declarations_cannot_shadow_a_flattened_component() {
+    let source = r#"
+package Spectrum
+ type Hue = enumeration(red,blue);
+end Spectrum;
+model Conflict
+ parameter Spectrum.Hue a = Spectrum.Hue.blue;
+ Real 'Spectrum.Hue' = 1;
+end Conflict;
+"#;
+    let input = Compiler::new()
+        .model("Conflict")
+        .compile_str(source, "Conflict.mo")
+        .expect("a quoted identifier is distinct from the qualified type");
+    for target in ["flat-modelica", "base-modelica"] {
+        let error = render_target_files(&input, "Conflict", target, None)
+            .expect_err("the flattened spellings collide");
+        assert!(format!("{error:#}").contains("enumeration.name-conflict:Spectrum.Hue"));
+    }
+}
+
 #[test]
 fn array_attributes_are_broadcast_once_in_every_modelica_target() {
     let source = "model Scaled

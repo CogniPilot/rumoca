@@ -81,10 +81,13 @@
 mod exclusions;
 mod soundness;
 #[cfg(test)]
-use exclusions::exclusions_from;
-use exclusions::tracked_exclusions;
+mod tests;
 mod trace_exit;
 mod transitions;
+
+#[cfg(test)]
+use exclusions::exclusions_from;
+use exclusions::tracked_exclusions;
 pub use soundness::{SimulationOutcomes, triage_package};
 pub use trace_exit::{TraceExitKind, TraceExitRecord};
 pub use transitions::{
@@ -93,9 +96,11 @@ pub use transitions::{
     ensure_diffable_pair,
 };
 
-#[cfg(test)]
-mod tests;
-use super::common::{git_worktree_content_digest, unix_timestamp_seconds, write_pretty_json};
+use super::common::{
+    MSL_RESULTS_FILE, ModelResultNames, TRACE_COMPARISON_FILE, git_worktree_content_digest,
+    read_optional_json, read_required_json, resolve_path, unix_timestamp_seconds,
+    write_pretty_json,
+};
 use crate::repo_root;
 use anyhow::{Context, Result, bail};
 use indexmap::IndexMap;
@@ -127,8 +132,6 @@ pub const BAND_TABLE_SCHEMA_VERSION: u32 = 3;
 /// projection fallback reporting, so its rows read as fallback-free.
 pub const BAND_TABLE_PREVIOUS_SCHEMA_VERSION: u32 = 2;
 
-const TRACE_COMPARISON_FILE: &str = "sim_trace_comparison.json";
-const MSL_RESULTS_FILE: &str = "msl_results.json";
 const OMC_SIMULATION_REFERENCE_FILE: &str = "omc_simulation_reference.json";
 const PARITY_CONFIG_FILE_REL: &str = "target/msl/parity-config.json";
 const SIM_OK_STATUS: &str = "sim_ok";
@@ -1014,11 +1017,13 @@ fn collect_sim_attempts(results: &Value) -> Result<BTreeMap<String, SimAttempt>>
     let Some(model_results) = results.get("model_results").and_then(Value::as_array) else {
         bail!("MSL results JSON is missing the `model_results` array");
     };
+    let mut names = ModelResultNames::default();
     let mut attempts = BTreeMap::new();
     for model in model_results {
         let Some(model_name) = model.get("model_name").and_then(Value::as_str) else {
             bail!("MSL results JSON has a model_results entry without `model_name`");
         };
+        names.record(model_name)?;
         attempts.insert(
             model_name.to_string(),
             SimAttempt {
@@ -1246,7 +1251,11 @@ pub fn ensure_bound_to_dir(table: &BandTable, results_dir: &Path) -> Result<()> 
         );
     }
     let results_file = results_dir.join(MSL_RESULTS_FILE);
-    let results_digest = optional_file_digest(&results_file)?;
+    let results = results_file
+        .is_file()
+        .then(|| read_for_digest(&results_file))
+        .transpose()?;
+    let results_digest = results.as_deref().map(content_digest).unwrap_or_default();
     if table.source.results_digest != results_digest {
         bail!(
             "band table was derived from a different results file (table digest {}, '{}' digest \
@@ -1255,6 +1264,29 @@ pub fn ensure_bound_to_dir(table: &BandTable, results_dir: &Path) -> Result<()> 
             results_file.display(),
             digest_excerpt(&results_digest)
         );
+    }
+    if let Some(bytes) = results {
+        validate_bound_result_names(&bytes)
+            .with_context(|| format!("invalid model results in '{}'", results_file.display()))?;
+    }
+    Ok(())
+}
+
+// A table written by an older reader can match the digest while hiding a
+// duplicate. Read just the names from the very bytes whose digest matched.
+fn validate_bound_result_names(bytes: &[u8]) -> Result<()> {
+    #[derive(Deserialize)]
+    struct Snapshot {
+        model_results: Vec<Row>,
+    }
+    #[derive(Deserialize)]
+    struct Row {
+        model_name: String,
+    }
+    let snapshot: Snapshot = serde_json::from_slice(bytes)?;
+    let mut names = ModelResultNames::default();
+    for row in &snapshot.model_results {
+        names.record(&row.model_name)?;
     }
     Ok(())
 }
@@ -1322,10 +1354,16 @@ fn digest_excerpt(digest: &str) -> &str {
     &digest[..digest.len().min(12)]
 }
 
+fn read_for_digest(path: &Path) -> Result<Vec<u8>> {
+    fs::read(path).with_context(|| format!("failed to read '{}' to hash", path.display()))
+}
+
+fn content_digest(bytes: &[u8]) -> String {
+    blake3::hash(bytes).to_hex().to_string()
+}
+
 fn file_digest(path: &Path) -> Result<String> {
-    let bytes =
-        fs::read(path).with_context(|| format!("failed to read '{}' to hash", path.display()))?;
-    Ok(blake3::hash(&bytes).to_hex().to_string())
+    Ok(content_digest(&read_for_digest(path)?))
 }
 
 fn optional_file_digest(path: &Path) -> Result<String> {
@@ -1582,22 +1620,6 @@ fn read_omc_version(results_dir: &Path) -> Option<String> {
         .map(str::to_string)
 }
 
-fn read_required_json(path: &Path) -> Result<Value> {
-    if !path.is_file() {
-        bail!("missing input file '{}'", path.display());
-    }
-    let raw =
-        fs::read_to_string(path).with_context(|| format!("failed to read {}", path.display()))?;
-    serde_json::from_str(&raw).with_context(|| format!("invalid JSON {}", path.display()))
-}
-
-fn read_optional_json(path: &Path) -> Result<Option<Value>> {
-    if !path.is_file() {
-        return Ok(None);
-    }
-    read_required_json(path).map(Some)
-}
-
 #[derive(Debug, Clone, clap::Args)]
 pub struct Args {
     /// Results directory to read the comparator artifacts from and write the
@@ -1619,7 +1641,7 @@ pub fn run(args: Args) -> Result<()> {
     let repo_root = crate::repo_root();
     let results_dir = args
         .results_dir
-        .map(|dir| resolve_results_dir(&repo_root, dir))
+        .map(|dir| resolve_path(&repo_root, dir))
         .unwrap_or_else(|| default_results_dir(&repo_root));
     if args.check {
         let table = load_or_derive_band_table(&results_dir)?;
@@ -1648,14 +1670,6 @@ pub fn run(args: Args) -> Result<()> {
     Ok(())
 }
 
-fn resolve_results_dir(repo_root: &Path, dir: PathBuf) -> PathBuf {
-    if dir.is_absolute() {
-        dir
-    } else {
-        repo_root.join(dir)
-    }
-}
-
 /// The results directory the harness is configured to use.
 ///
 /// `cargo xtask verify msl-parity --results-dir DIR` writes that choice into
@@ -1674,7 +1688,7 @@ fn default_results_dir(repo_root: &Path) -> PathBuf {
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|dir| !dir.is_empty())
-        .map_or(fallback, |dir| resolve_results_dir(repo_root, dir.into()))
+        .map_or(fallback, |dir| resolve_path(repo_root, dir.into()))
 }
 
 fn print_band_table_summary(results_dir: &Path, table: &BandTable, previous: Option<&BandTable>) {
