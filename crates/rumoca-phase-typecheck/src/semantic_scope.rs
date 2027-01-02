@@ -96,6 +96,7 @@ impl Borrow<str> for UnresolvedMemberSegment {
     }
 }
 
+mod binding_values;
 mod constant_array;
 pub(crate) use constant_array::{ConstantArray, Element, ungroup};
 
@@ -282,12 +283,6 @@ impl InstanceSemanticScope {
             };
             let path = data.qualified_name.to_component_path();
             let terminal_subscripts = terminal_instance_subscripts(&data.qualified_name);
-            if semantics.variability == VariabilityLevel::Constant
-                && terminal_subscripts.is_empty()
-                && let Some(array) = ConstantArray::from_binding(data)
-            {
-                self.constant_arrays.insert(map_id, array);
-            }
             self.by_id.insert(map_id, semantics);
             self.path_by_id.insert(map_id, path.clone());
             self.terminal_subscripts_by_id

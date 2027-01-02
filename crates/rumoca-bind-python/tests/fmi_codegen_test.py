@@ -18,6 +18,43 @@ TRANSLATION_UNITS = {
 }
 
 
+def _check_written(root: Path, files: dict[str, str], written: list[str]) -> None:
+    # The publisher can canonicalize a temporary directory's ancestors.
+    # Keep the rendered relative names exact under that physical root.
+    base = root.resolve(strict=True)
+    expected = {base / name for name in files}
+    actual = {Path(path).resolve(strict=True) for path in written}
+    assert len(written) == len(actual) == len(files), (written, expected)
+    assert all(path.is_relative_to(base) for path in actual), (base, actual)
+    assert actual == expected, (actual, expected)
+    for name, content in files.items():
+        assert (root / name).read_bytes() == content.encode("utf-8"), name
+
+
+def test_written_destinations() -> None:
+    with tempfile.TemporaryDirectory(prefix="rumoca-python-paths-") as temporary:
+        parent = Path(temporary)
+        root = parent / "out"
+        root.mkdir()
+        alias = root / ".." / "out"
+        product = root / "model.c"
+        product.write_bytes(b"model")
+        files = {"model.c": "model"}
+        written = [str(product.resolve(strict=True))]
+        _check_written(alias, files, written)
+
+        wrong = root / "other.c"
+        outside = parent / "model.c"
+        for copy in (wrong, outside):
+            copy.write_bytes(b"model")
+        for invalid in ([], written * 2, [str(wrong)], [str(outside)]):
+            try:
+                _check_written(alias, files, invalid)
+            except AssertionError:
+                continue
+            raise AssertionError(f"accepted invalid written paths: {invalid}")
+
+
 def _render(target: str, expected: set[str], fixture: str = "UsesLib.mo") -> dict[str, str]:
     advertised = next(item for item in rm.targets() if item.id == target)
     assert advertised.ir == "fmi"
@@ -42,9 +79,7 @@ def _render(target: str, expected: set[str], fixture: str = "UsesLib.mo") -> dic
     with tempfile.TemporaryDirectory(prefix="rumoca-python-fmi-") as temporary:
         root = Path(temporary)
         written = result.save_all(root)
-        assert {Path(path) for path in written} == {root / path for path in files}
-        for path, content in pairs:
-            assert (root / path).read_bytes() == content.encode("utf-8"), path
+        _check_written(root, files, written)
     return files
 
 
@@ -148,6 +183,7 @@ def test_direct_wasm_declares_the_continuous_state_derivative() -> None:
 
 
 def main() -> None:
+    test_written_destinations()
     test_codegen_fmi2_sources_and_metadata()
     test_codegen_fmi3_sources_and_metadata()
     test_codegen_fmi_ls_wasm_component_metadata()

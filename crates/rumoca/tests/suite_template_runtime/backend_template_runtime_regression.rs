@@ -1,3 +1,4 @@
+mod checked_linear_solve;
 #[cfg(feature = "fmu-packaging")]
 mod cuda_device_projection;
 mod cuda_ode_delays;
@@ -12,7 +13,6 @@ mod event_pass_refresh_lists;
 mod in_row_selected_regions;
 mod input_ports;
 mod issue_818;
-mod jax_checked_linear_solve;
 mod jax_compact_stencils;
 mod jax_lazy_conditionals;
 mod mode_search_fixed_roots;

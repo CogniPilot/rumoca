@@ -1,8 +1,7 @@
-//! Compact facts for explicit arrays. Closed elements cannot bind a name
-//! or an enclosing end in the scope where the array is later read.
-use rumoca_core::{ArrayConstructor, OpBinary, Span};
+//! Compact array values with caller-supplied scalar binding context.
+use rumoca_core::ArrayConstructor;
 use rumoca_eval_ast::ast_scalar::{self, AstScalarContext};
-use rumoca_ir_ast::{ComponentReference, Expression, InstanceData};
+use rumoca_ir_ast::{Expression, InstanceData};
 
 #[derive(Debug)]
 pub(crate) struct ConstantArray {
@@ -29,16 +28,11 @@ pub(crate) fn ungroup(mut expr: &Expression) -> &Expression {
 }
 
 impl ConstantArray {
-    pub(super) fn from_binding(data: &InstanceData) -> Option<Self> {
+    pub(super) fn from_binding(data: &InstanceData, ctx: &impl AstScalarContext) -> Option<Self> {
         if data.dims.is_empty() {
             return None;
         }
-        let binding = if data.binding_from_modification {
-            data.binding_source.as_ref()?
-        } else {
-            data.binding.as_ref()?
-        };
-        let array = Self::from_constructor(binding)?;
+        let array = Self::from_constructor(super::binding_values::binding(data)?, ctx, "")?;
         array
             .shape
             .iter()
@@ -48,7 +42,11 @@ impl ConstantArray {
             .then_some(array)
     }
 
-    pub(crate) fn from_constructor(expr: &Expression) -> Option<Self> {
+    pub(crate) fn from_constructor(
+        expr: &Expression,
+        ctx: &impl AstScalarContext,
+        scope: &str,
+    ) -> Option<Self> {
         let Expression::Array { elements, .. } = ungroup(expr) else {
             return None;
         };
@@ -59,7 +57,7 @@ impl ConstantArray {
         }
         let elements = if let Some(values) = leaves
             .iter()
-            .map(|e| ast_scalar::eval_integer(e, &Closed, "", 0))
+            .map(|e| ast_scalar::eval_integer(e, ctx, scope, 0))
             .collect::<Option<_>>()
         {
             Elements::Integer(values)
@@ -67,7 +65,7 @@ impl ConstantArray {
             Elements::Boolean(
                 leaves
                     .iter()
-                    .map(|e| ast_scalar::eval_boolean(e, &Closed, "", 0))
+                    .map(|e| ast_scalar::eval_boolean(e, ctx, scope, 0))
                     .collect::<Option<_>>()?,
             )
         };
@@ -125,27 +123,4 @@ fn collect_elements<'a>(
         return None;
     }
     Some(shape)
-}
-
-struct Closed;
-impl AstScalarContext for Closed {
-    fn lookup_integer(&self, _: &Expression, _: &str, _: usize) -> Option<i64> {
-        None
-    }
-    fn lookup_boolean(&self, _: &Expression, _: &str, _: usize) -> Option<bool> {
-        None
-    }
-    fn integer_binary(&self, op: &OpBinary, lhs: i64, rhs: i64, _: Span) -> Option<i64> {
-        ast_scalar::index_binary_operator(op)?(lhs, rhs)
-    }
-    fn call_integer(
-        &self,
-        _: &ComponentReference,
-        _: &[Expression],
-        _: &str,
-        _: usize,
-        _: Span,
-    ) -> Option<i64> {
-        None
-    }
 }

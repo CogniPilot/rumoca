@@ -545,7 +545,8 @@ impl TypeChecker {
         let prev_instance_scope = self.current_instance_scope.take();
         let previous_class_instance_id = self.current_class_instance_id.take();
         let prev_instance_domain_shape = std::mem::take(&mut self.current_instance_domain_shape);
-        self.current_instance_semantics = InstanceSemanticScope::from_overlay(overlay);
+        self.current_instance_semantics =
+            InstanceSemanticScope::for_typecheck(overlay, self, type_table);
 
         if overlay.classes.is_empty() {
             self.check_declaration_only_overlay(tree, overlay, model_class, model_name, type_table);

@@ -88,7 +88,8 @@ impl<'a> SourceOperand<'a> {
             } => {
                 let root = ungroup(base);
                 if matches!(root, Expression::Array { .. }) {
-                    return ConstantArray::from_constructor(root)?.project(subscripts, select);
+                    return ConstantArray::from_constructor(root, self, scope)?
+                        .project(subscripts, select);
                 }
                 let Expression::ComponentReference(cr) = root else {
                     return None;

@@ -300,3 +300,130 @@ fn source_coordinates_and_domains_follow_selected_values() {
         }
     }
 }
+
+#[test]
+fn constant_array_dependencies_follow_the_writing_scope() {
+    for (source, expected) in [
+        (
+            "constant Integer n=3; constant Boolean f[1]={n>2.0}; Real y=sqrt(if f[1] then -1.0 else 4.0);",
+            Some("ET012"),
+        ),
+        (
+            "constant Integer n=2; constant Boolean f[1]={n>2.0}; Real y=sqrt(if f[1] then -1.0 else 4.0);",
+            None,
+        ),
+        (
+            "constant Integer n=3; constant Integer b[1]={n}; Real y=a[b[1]];",
+            Some("ET009"),
+        ),
+        (
+            "constant Boolean k=true; constant Boolean f[1]={k}; Real y=sqrt(if f[1] then -1.0 else 4.0);",
+            Some("ET012"),
+        ),
+        (
+            "constant Integer n=2; constant Integer b[1]={n}; Real y=a[b[1]];",
+            None,
+        ),
+        (
+            "constant Boolean k=false; constant Boolean f[1]={k}; Real y=sqrt(if f[1] then -1.0 else 4.0);",
+            None,
+        ),
+        (
+            "constant Integer b[1]={m}; constant Integer m=n+1; constant Integer n=2; Real y=a[b[1]];",
+            Some("ET009"),
+        ),
+        (
+            "constant Integer n=3; constant Integer b[1]={n}; Real y=if false then a[b[1]] else 1;",
+            None,
+        ),
+        (
+            "constant Integer n=3; constant Integer b[1]={n}; Real y=sum(a[b[1]] for i in 1:0);",
+            None,
+        ),
+        (
+            "parameter Integer i=1; constant Integer n=3; constant Integer b[1]={n}; Real y=a[b[i]];",
+            None,
+        ),
+        ("constant Integer n=2; C c(b={n}); Real y=c.y;", None),
+        (
+            "constant Integer n=3; D d(b={n}); Real y=d.y;",
+            Some("ET009"),
+        ),
+        ("C c(n=2); Real y=c.y;", None),
+        ("D d(n=3); Real y=d.y;", Some("ET009")),
+    ] {
+        let source=format!("model C constant Integer n=3; constant Integer b[1]={{n}}; constant Real a[2]={{10,20}}; Real y=a[b[1]]; end C;
+            model D constant Integer n=2; constant Integer b[1]={{n}}; constant Real a[2]={{10,20}}; Real y=a[b[1]]; end D;
+            model Test constant Real a[2]={{10,20}}; {source} end Test;");
+        let resolved = resolve(parse(&source)).expect("resolved");
+        let mut instanced =
+            rumoca_phase_instantiate::instantiate(resolved, "Test").expect("instantiated");
+        let result = typecheck_instanced(&instanced.tree, &mut instanced.overlay, "Test");
+        if let Some(code) = expected {
+            let errors = result.expect_err(&source);
+            assert!(
+                errors.iter().any(|e| e.code.as_deref() == Some(code)),
+                "{source}: {errors:?}"
+            );
+        } else {
+            result.expect(&source);
+        }
+    }
+}
+
+#[test]
+fn constant_array_cycle_and_missing_modifier_scope_yield_no_fact() {
+    let resolved = resolve(parse(
+        "model Test constant Integer n=3; constant Integer b[1]={n}; Real y=b[1]; end Test;",
+    ))
+    .expect("resolved");
+    let mut instanced =
+        rumoca_phase_instantiate::instantiate(resolved, "Test").expect("instantiated");
+    let types = TypeTable::new();
+    let checker = TypeChecker::new();
+    let overlay = &mut instanced.overlay;
+    let id = |name: &str| {
+        overlay
+            .components
+            .iter()
+            .find(|(_, d)| {
+                d.qualified_name
+                    .parts
+                    .last()
+                    .is_some_and(|(part, _)| part == name)
+            })
+            .map(|(id, _)| *id)
+            .expect("instance")
+    };
+    let (n, b, y) = (id("n"), id("b"), id("y"));
+    let owner = overlay.components[&b].owner_class_id;
+    let Some(Expression::ComponentReference(read)) = overlay.components[&y].binding.clone() else {
+        panic!("array read")
+    };
+    let Some(Expression::Array { elements, .. }) = overlay.components[&b].binding.clone() else {
+        panic!("constructor")
+    };
+    let has_value = |overlay: &InstanceOverlay| {
+        InstanceSemanticScope::for_typecheck(overlay, &checker, &types)
+            .constant_array(&read, owner, None)
+            .is_some()
+    };
+    overlay.components.get_mut(&n).expect("n").type_id = types.integer();
+    assert!(has_value(overlay));
+    let value = overlay
+        .components
+        .get_mut(&n)
+        .expect("n")
+        .binding
+        .replace(elements[0].clone());
+    assert!(
+        !has_value(overlay),
+        "self-reference cannot establish an element"
+    );
+    overlay.components.get_mut(&n).expect("n").binding = value;
+    let array = overlay.components.get_mut(&b).expect("b");
+    array.binding_from_modification = true;
+    array.binding_source = array.binding.clone();
+    array.binding_source_scope = None;
+    assert!(!has_value(overlay), "missing writer must not capture n");
+}
