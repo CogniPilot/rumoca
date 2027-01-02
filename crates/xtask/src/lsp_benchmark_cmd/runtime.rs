@@ -1587,19 +1587,12 @@ pub(crate) fn run_lsp_api_validation(
     };
     let mut client = LspStdioClient::spawn(root, lsp_binary, modelica_paths, &timing_paths)?;
     let mut operations = Vec::new();
-    let initialize_params = json!({
-        "processId": std::process::id(),
-        "rootUri": workspace.workspace_uri,
-        "capabilities": {},
-        "workspaceFolders": [{
-            "uri": workspace.workspace_uri,
-            "name": "lsp-api-validation",
-        }],
-        "initializationOptions": {
-            "sourceRootPaths": modelica_paths,
-            "inlayHintsParameterNames": "all",
-        }
-    });
+    let mut initialize_params = LspStdioClient::initialize_params(
+        &workspace.workspace_uri,
+        modelica_paths,
+        "lsp-api-validation",
+    );
+    initialize_params["initializationOptions"]["inlayHintsParameterNames"] = json!("all");
     let (initialize_ms, initialize_response) =
         client.request_timed("initialize", initialize_params, VALIDATION_TIMEOUT)?;
     let initialize_detail =

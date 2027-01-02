@@ -4,6 +4,10 @@
 //! sound when the interfaces are actually compatible; this module holds the
 //! member-wise and class-flag comparisons used by `is_type_subtype_cached`.
 
+mod declared;
+
+pub(crate) use declared::declared_component_match;
+
 use crate::inheritance::find_class_in_tree;
 use rumoca_core::{ComponentPath, DefId};
 use rumoca_ir_ast as ast;
@@ -122,10 +126,18 @@ pub(crate) fn members_plug_compatible(
     proof.classes(tree, subtype, supertype) && proof.finish(tree)
 }
 
+#[derive(Default, PartialEq)]
+enum InterfaceScope {
+    #[default]
+    Public,
+    Declared,
+}
+
 /// Traverse reachable member obligations once per ordered declaration pair.
 /// Repeated and recursive type pairs do not grow the Rust call stack.
 #[derive(Default)]
 struct InterfaceProof<'tree> {
+    scope: InterfaceScope,
     // All pending member pairs share this tree. Build its index only for a
     // fixed member whose type path differs from the required path.
     classes: std::cell::OnceCell<ast::ClassDefIndex<'tree>>,
@@ -141,6 +153,9 @@ impl<'tree> InterfaceProof<'tree> {
         a: &ast::ClassDef,
         b: &ast::ClassDef,
     ) -> bool {
+        if self.scope == InterfaceScope::Declared {
+            return self.declared_classes(tree, a, b);
+        }
         let mut public = |class: &ast::ClassDef| {
             let mut members = crate::inheritance::get_effective_components_with_cache(
                 tree,
@@ -162,14 +177,18 @@ impl<'tree> InterfaceProof<'tree> {
             if pair.0 == pair.1 || !self.seen.insert(pair) {
                 continue;
             }
-            let (Some(a), Some(b)) = (
+            let compatible = match (
                 tree.get_class_by_def_id(pair.0),
                 tree.get_class_by_def_id(pair.1),
-            ) else {
-                // Predefined types have no ClassDef and are compared as primitives.
-                continue;
+            ) {
+                (Some(a), Some(b)) => {
+                    class_flags_compatible(tree, a, Some(b)) && self.classes(tree, a, b)
+                }
+                // Public interfaces can compare primitive bases. The stronger
+                // declared proof requires identical predefined ids (above).
+                _ => self.scope == InterfaceScope::Public,
             };
-            if !class_flags_compatible(tree, a, Some(b)) || !self.classes(tree, a, b) {
+            if !compatible {
                 return false;
             }
         }
@@ -211,9 +230,20 @@ impl<'tree> InterfaceProof<'tree> {
             {
                 self.pending.push(pair);
             }
-            if !component_interfaces_compatible(tree, a_comp, b_comp)
-                || !member_replaceability_compatible(tree, &self.classes, a_comp, b_comp)
-            {
+            if !component_interfaces_compatible(tree, a_comp, b_comp) {
+                return false;
+            }
+            let compatible = match self.scope {
+                InterfaceScope::Public => {
+                    member_replaceability_compatible(tree, &self.classes, a_comp, b_comp)
+                }
+                // Declaration pairs already prove fixed paths while following
+                // aliases. They need no additional whole-tree class index.
+                InterfaceScope::Declared => {
+                    declared::members_match(tree, a_comp, b_comp, &corresponding_members)
+                }
+            };
+            if !compatible {
                 return false;
             }
             if std::mem::discriminant(&a_comp.causality)

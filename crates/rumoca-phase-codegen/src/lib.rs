@@ -52,6 +52,24 @@
 //! {% endfor %}
 //! ```
 //!
+//! # Symbol lookup
+//!
+//! `symbol_index(rows)` builds an ordered map from a sequence of
+//! `[source, spelling]` pairs. Both strings must be nonempty. Source keys
+//! must be strictly increasing in case-sensitive string order. An empty
+//! sequence gives an empty map. Invalid rows fail the render before the
+//! map becomes available. Building the map takes O(n log n) comparisons
+//! and O(n) entries. A lookup takes O(log n) comparisons.
+//!
+//! ```jinja
+//! {% set names = symbol_index([["A", "first"], ["a", "second"]]) %}
+//! {{ symbol(names, "a") }}
+//! ```
+//!
+//! `symbol(map, key)` requires a match. For `render_expr`, use `symbols`
+//! for exhaustive lookup or `literal_symbols` for optional literal names.
+//! When both maps are present, only `symbols` is consulted.
+//!
 //! # Custom Filters
 //!
 //! - `sanitize` - Replace dots with underscores: `{{ name | sanitize }}`

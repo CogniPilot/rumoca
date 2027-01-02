@@ -61,11 +61,9 @@
 //! # Rotation, once per comparator output
 //!
 //! [`persist_band_table`] keys the previous table on **run identity** — the
-//! content hash of the comparator output the table was derived from. Re-running
-//! the tool over an unchanged results directory therefore rewrites the same
-//! table in place and leaves `msl_band_table_previous.json` alone, instead of
-//! rotating a run's own table into the "previous" slot and diffing it against
-//! itself. Only a genuinely new comparator output rotates.
+//! comparator and results digests. A repeat write preserves the previous
+//! slot and the recorded run scope. The scope comes from model selection,
+//! which cannot be inferred from the number of rows in the two artifacts.
 //!
 //! The previous slot is the **predecessor certification**, whether the last run
 //! rotated it there, CI restored it there before this run, or a rotation crashed
@@ -79,6 +77,7 @@
 //! the reason every other cohort model was not classified at all.
 
 mod exclusions;
+mod outcomes;
 mod soundness;
 #[cfg(test)]
 mod tests;
@@ -88,6 +87,7 @@ mod transitions;
 #[cfg(test)]
 use exclusions::exclusions_from;
 use exclusions::tracked_exclusions;
+pub(super) use outcomes::Comparison;
 pub use soundness::{SimulationOutcomes, triage_package};
 pub use trace_exit::{TraceExitKind, TraceExitRecord};
 pub use transitions::{
@@ -807,9 +807,6 @@ struct SimAttempt {
     failure_detail: Option<String>,
     /// Why the run never simulated it (the phase it stopped at).
     unattempted_detail: String,
-    /// The run's worst projection fallback rate and its warnings, recorded only
-    /// when a block exceeded the policy rate.
-    fallback: Option<(f64, String)>,
 }
 
 /// Build a table from the comparator's trace-comparison payload plus the run's
@@ -826,36 +823,38 @@ pub fn derive_band_table(
     exclusions: &BTreeMap<String, String>,
     meta: BandTableMeta,
 ) -> Result<BandTable> {
-    let mut rows: IndexMap<String, BandRow> = collect_compared_rows(trace)?;
-    add_exit_absences(
-        &mut rows,
-        &collect_exit_map(
-            trace,
-            "missing_trace",
-            ExitReason::TraceMissingSideUnrecorded,
-            None,
-        ),
-    );
-    add_exit_absences(
-        &mut rows,
-        // Only the `skipped` map merges policy with comparator failure, and the
-        // tracked exclusion list is the authority on which entries are policy.
-        &collect_exit_map(
-            trace,
-            "skipped",
+    let comparison = Comparison::read(
+        trace,
+        "trace comparison JSON is missing the `models` object",
+    )?;
+    let model_results = results
+        .map(|run| {
+            run.get("model_results")
+                .and_then(Value::as_array)
+                .map(Vec::as_slice)
+                .context("MSL results JSON is missing the `model_results` array")
+        })
+        .transpose()?
+        .unwrap_or_default();
+    let mut rows = collect_compared_rows(&comparison, model_results)?;
+    let exits = comparison.exits;
+    for (entries, untyped, policy) in [
+        (exits.missing, ExitReason::TraceMissingSideUnrecorded, None),
+        (
+            exits.skipped,
             ExitReason::ComparatorFailed,
             Some(exclusions),
         ),
-    );
-    add_exit_absences(
-        &mut rows,
-        &collect_exit_map(
-            trace,
-            "trace_nonidentifiable",
+        (
+            exits.nonidentifiable,
             ExitReason::TraceNonidentifiable,
             None,
         ),
-    );
+    ] {
+        for (name, entry) in entries.into_iter().flatten() {
+            rows.insert(name.clone(), exit_row(name, entry, untyped, policy));
+        }
+    }
     let roster = results.map(collect_cohort_roster).transpose()?;
     // The comparator may only speak about cohort members: a band or a recorded
     // non-comparison for a model outside the roster means the two artifacts
@@ -863,10 +862,7 @@ pub fn derive_band_table(
     if let Some(roster) = roster.as_ref() {
         ensure_rows_within_cohort(&rows, roster)?;
     }
-    let attempts = results
-        .map(collect_sim_attempts)
-        .transpose()?
-        .unwrap_or_default();
+    let attempts = collect_sim_attempts(model_results)?;
 
     // Policy exclusions are cohort members or nothing. Without a roster the run's
     // population is unknown, and adding a row per tracked exclusion would invent
@@ -875,7 +871,6 @@ pub fn derive_band_table(
         add_policy_absences(&mut rows, exclusions, roster, &attempts);
     }
     add_sim_absences(&mut rows, &attempts, roster.as_ref());
-    mark_fallbacks(&mut rows, &attempts);
     if let Some(roster) = roster.as_ref() {
         add_unrecorded_targets(&mut rows, roster);
     }
@@ -886,43 +881,66 @@ pub fn derive_band_table(
     Ok(BandTable::with_rows(rows, cohort_roster_models, meta))
 }
 
-/// Band every compared model whose run reported a projection block over the
-/// fallback rate as `fallback`, never strict-high (SPEC_0044 ME-PROJ-003).
-fn mark_fallbacks(rows: &mut IndexMap<String, BandRow>, attempts: &BTreeMap<String, SimAttempt>) {
-    for (model_name, row) in rows.iter_mut() {
-        let Some((rate, detail)) = attempts
-            .get(model_name)
-            .and_then(|attempt| attempt.fallback.clone())
-        else {
-            continue;
-        };
-        if row.band.is_compared() {
-            row.fallback_of = Some(row.band);
-            row.band = BandLabel::Fallback;
-            row.fallback_rate = Some(rate);
-            row.fallback_detail = Some(detail);
-        }
-    }
-}
-
 fn in_cohort(roster: Option<&BTreeSet<String>>, model_name: &str) -> bool {
     roster.is_none_or(|roster| roster.contains(model_name))
 }
 
-fn collect_compared_rows(trace: &Value) -> Result<IndexMap<String, BandRow>> {
-    let Some(models) = trace.get("models").and_then(Value::as_object) else {
-        bail!("trace comparison JSON is missing the `models` object");
-    };
+/// Apply reported projection fallbacks (SPEC_0044 ME-PROJ-003) before either
+/// report counts strict-high transitions (SPEC_0033).
+pub(super) fn collect_compared_rows(
+    comparison: &Comparison<'_>,
+    model_results: &[Value],
+) -> Result<IndexMap<String, BandRow>> {
     let mut rows = IndexMap::new();
-    for (model_name, payload) in models {
+    for (model_name, payload) in comparison.models {
         let metric: ModelDeviationMetric = serde_json::from_value(payload.clone())
             .with_context(|| format!("invalid trace metric for {model_name}"))?;
+        ensure_metric_identity(model_name, &metric.model_name)?;
         rows.insert(model_name.clone(), BandRow::compared(model_name, &metric));
     }
+    mark_fallbacks(&mut rows, model_results)?;
     Ok(rows)
 }
 
-/// Read one of the comparator's non-comparison maps.
+fn ensure_metric_identity(key: &str, recorded: &str) -> Result<()> {
+    if key != recorded {
+        bail!("trace metric for `{key}` identifies `{recorded}`");
+    }
+    Ok(())
+}
+
+fn mark_fallbacks(rows: &mut IndexMap<String, BandRow>, attempts: &[Value]) -> Result<()> {
+    for attempt in attempts {
+        let Some(rate) = attempt
+            .get("projection_fallback_rate")
+            .filter(|v| !v.is_null())
+        else {
+            continue;
+        };
+        let name = attempt
+            .get("model_name")
+            .and_then(Value::as_str)
+            .context("projection fallback is missing model_name")?;
+        let rate = rate
+            .as_f64()
+            .with_context(|| format!("invalid projection_fallback_rate for {name}"))?;
+        if let Some(row) = rows.get_mut(name) {
+            row.fallback_of = Some(row.band);
+            row.band = BandLabel::Fallback;
+            row.fallback_rate = Some(rate);
+            row.fallback_detail = Some(
+                attempt
+                    .get("projection_fallback_detail")
+                    .and_then(Value::as_str)
+                    .unwrap_or("-")
+                    .to_string(),
+            );
+        }
+    }
+    Ok(())
+}
+
+/// Interpret an entry from a validated non-comparison map.
 ///
 /// A current comparator writes `{"kind": ..., "detail": ...}` per entry and the
 /// kind decides the reason. A certification written before the comparator
@@ -934,29 +952,6 @@ fn collect_compared_rows(trace: &Value) -> Result<IndexMap<String, BandRow>> {
 /// Membership in that list is a *fact about the run's configuration*, not a
 /// reading of the reason text, so it can attribute an untyped entry without the
 /// string-sniffing this type exists to remove.
-fn collect_exit_map(
-    trace: &Value,
-    key: &str,
-    untyped: ExitReason,
-    policy: Option<&BTreeMap<String, String>>,
-) -> BTreeMap<String, BandRow> {
-    trace
-        .get(key)
-        .and_then(Value::as_object)
-        .map(|entries| {
-            entries
-                .iter()
-                .map(|(model_name, entry)| {
-                    (
-                        model_name.clone(),
-                        exit_row(model_name, entry, untyped, policy),
-                    )
-                })
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
 fn exit_row(
     model_name: &str,
     entry: &Value,
@@ -1013,10 +1008,7 @@ pub(super) fn collect_cohort_roster(results: &Value) -> Result<BTreeSet<String>>
     Ok(names)
 }
 
-fn collect_sim_attempts(results: &Value) -> Result<BTreeMap<String, SimAttempt>> {
-    let Some(model_results) = results.get("model_results").and_then(Value::as_array) else {
-        bail!("MSL results JSON is missing the `model_results` array");
-    };
+fn collect_sim_attempts(model_results: &[Value]) -> Result<BTreeMap<String, SimAttempt>> {
     let mut names = ModelResultNames::default();
     let mut attempts = BTreeMap::new();
     for model in model_results {
@@ -1033,16 +1025,6 @@ fn collect_sim_attempts(results: &Value) -> Result<BTreeMap<String, SimAttempt>>
                     .map(str::to_string),
                 failure_detail: sim_failure_detail(model),
                 unattempted_detail: compile_failure_detail(model),
-                fallback: model
-                    .get("projection_fallback_rate")
-                    .and_then(Value::as_f64)
-                    .map(|rate| {
-                        let detail = model
-                            .get("projection_fallback_detail")
-                            .and_then(Value::as_str)
-                            .unwrap_or("-");
-                        (rate, detail.to_string())
-                    }),
             },
         );
     }
@@ -1078,15 +1060,6 @@ fn compile_failure_detail(model: &Value) -> String {
 
 fn first_line(text: &str) -> &str {
     text.lines().next().unwrap_or(text).trim()
-}
-
-fn add_exit_absences(rows: &mut IndexMap<String, BandRow>, absences: &BTreeMap<String, BandRow>) {
-    for (model_name, row) in absences {
-        if rows.contains_key(model_name) {
-            continue;
-        }
-        rows.insert(model_name.clone(), row.clone());
-    }
 }
 
 /// Record the tracked policy exclusions the comparator never mentioned.
@@ -1240,7 +1213,8 @@ pub fn load_bound_band_table(results_dir: &Path) -> Result<BandTable> {
 /// Reject a table that does not describe the comparator output in `results_dir`.
 pub fn ensure_bound_to_dir(table: &BandTable, results_dir: &Path) -> Result<()> {
     let trace_file = results_dir.join(TRACE_COMPARISON_FILE);
-    let trace_digest = file_digest(&trace_file)?;
+    let trace_bytes = read_for_digest(&trace_file)?;
+    let trace_digest = content_digest(&trace_bytes);
     if table.source.trace_comparison_digest != trace_digest {
         bail!(
             "band table was derived from a different comparator output (table digest {}, '{}' \
@@ -1265,16 +1239,18 @@ pub fn ensure_bound_to_dir(table: &BandTable, results_dir: &Path) -> Result<()> 
             digest_excerpt(&results_digest)
         );
     }
+    outcomes::validate_bound(&trace_bytes, &table.rows)
+        .with_context(|| format!("invalid comparison in '{}'", trace_file.display()))?;
     if let Some(bytes) = results {
-        validate_bound_result_names(&bytes)
+        validate_bound_result_names(&bytes, table)
             .with_context(|| format!("invalid model results in '{}'", results_file.display()))?;
     }
     Ok(())
 }
 
-// A table written by an older reader can match the digest while hiding a
-// duplicate. Read just the names from the very bytes whose digest matched.
-fn validate_bound_result_names(bytes: &[u8]) -> Result<()> {
+// A matching digest alone does not show that an older table recognized
+// a recorded fallback. Read the fields from the same bytes whose digest matched.
+fn validate_bound_result_names(bytes: &[u8], table: &BandTable) -> Result<()> {
     #[derive(Deserialize)]
     struct Snapshot {
         model_results: Vec<Row>,
@@ -1282,11 +1258,26 @@ fn validate_bound_result_names(bytes: &[u8]) -> Result<()> {
     #[derive(Deserialize)]
     struct Row {
         model_name: String,
+        projection_fallback_rate: Option<f64>,
     }
     let snapshot: Snapshot = serde_json::from_slice(bytes)?;
     let mut names = ModelResultNames::default();
+    let mut fallbacks = BTreeSet::new();
     for row in &snapshot.model_results {
         names.record(&row.model_name)?;
+        if row.projection_fallback_rate.is_some() {
+            fallbacks.insert(row.model_name.as_str());
+        }
+    }
+    for row in &table.rows {
+        if row.band.is_compared()
+            && (row.band == BandLabel::Fallback) != fallbacks.contains(row.model_name.as_str())
+        {
+            bail!(
+                "fallback band disagrees with the results for `{}`",
+                row.model_name
+            );
+        }
     }
     Ok(())
 }
@@ -1320,31 +1311,17 @@ fn read_comparator_output(trace_file: &Path) -> Result<Value> {
 /// comparisons that the map does not contain is a doctored or truncated
 /// artifact, and this is the same trust boundary as the table-binding check.
 pub fn ensure_comparison_not_vacuous(trace: &Value, trace_file: &Path) -> Result<()> {
-    let compared_models = trace
-        .get("models")
-        .and_then(Value::as_object)
-        .map_or(0, serde_json::Map::len);
-    let declared = trace
-        .get("models_compared")
-        .and_then(Value::as_u64)
-        .map(|count| usize::try_from(count).unwrap_or(usize::MAX));
-    if compared_models == 0 {
+    let header = trace.as_object();
+    let models = trace.get("models").and_then(Value::as_object);
+    let Some((header, models)) = header.zip(models.filter(|map| !map.is_empty())) else {
         bail!(
             "vacuous comparison in '{}': the comparator compared 0 models, so its agreement bands \
              are 0/0 and cannot be cited as parity evidence",
             trace_file.display()
         );
-    }
-    if let Some(declared) = declared
-        && declared != compared_models
-    {
-        bail!(
-            "'{}' declares models_compared={declared} but carries {compared_models} model \
-             entries; the artifact does not describe its own contents",
-            trace_file.display()
-        );
-    }
-    Ok(())
+    };
+    outcomes::check_count(header, "models_compared", models.len())
+        .with_context(|| format!("invalid comparator output in '{}'", trace_file.display()))
 }
 
 fn digest_excerpt(digest: &str) -> &str {
@@ -1425,7 +1402,14 @@ pub fn load_or_derive_band_table(results_dir: &Path) -> Result<BandTable> {
     if path.is_file() {
         return load_bound_band_table(results_dir);
     }
-    let table = derive_band_table_from_dir(results_dir, BandTableRunScope::Full)?;
+    let mut table = derive_band_table_from_dir(results_dir, BandTableRunScope::Full)?;
+    // Rotation may have moved this snapshot into the previous slot. Recover
+    // only its scope, keeping the fresh derivation and both source bindings.
+    if let Ok(previous) = load_band_table(&previous_band_table_path(results_dir))
+        && previous.describes_same_run(&table)
+    {
+        table.run_scope = previous.run_scope;
+    }
     ensure_comparable(&table).with_context(|| {
         format!(
             "band table derived from '{}' is not comparable",
@@ -1462,12 +1446,41 @@ pub struct PersistedBandTable {
     pub not_persisted_reason: Option<String>,
 }
 
+#[derive(PartialEq, Eq)]
+enum TableWrite {
+    PartialView { cohort_models: usize },
+    Rewrite,
+    Rotate,
+}
+
+impl TableWrite {
+    fn plan(existing: Option<&BandTable>, table: &BandTable) -> Result<Self> {
+        let Some(existing) = existing else {
+            return Ok(Self::Rotate);
+        };
+        if existing.run_scope == BandTableRunScope::Full
+            && table.run_scope == BandTableRunScope::Partial
+        {
+            return Ok(Self::PartialView {
+                cohort_models: existing.counts.cohort_models,
+            });
+        }
+        if !existing.describes_same_run(table) {
+            return Ok(Self::Rotate);
+        }
+        // A second invocation supplies no new evidence of full selection.
+        ensure_diffable_pair(existing, table)
+            .context("cannot promote the same partial results to a full certification")?;
+        Ok(Self::Rewrite)
+    }
+}
+
 /// Derive and persist the band table for `results_dir`, rotating an *earlier
 /// run's* table to [`PREVIOUS_BAND_TABLE_FILE`] first.
 ///
-/// Rotation is keyed on run identity (the comparator-output digest), so this is
-/// idempotent: calling it twice over one certification rewrites the same table
-/// and leaves the real previous table untouched.
+/// A retry with the same input digests and scope rewrites the current table
+/// and leaves the predecessor untouched. Declaring unchanged partial results
+/// full is an error.
 ///
 /// A [`BandTableRunScope::Partial`] run never rotates a `Full` table aside — a
 /// focused run must not consume the cohort baseline. That case returns the
@@ -1487,30 +1500,21 @@ pub fn persist_band_table(
     let table = derive_band_table_from_dir(results_dir, run_scope)?;
     ensure_comparable(&table)?;
     let (existing, mut previous_not_diffable) = read_existing_table(&path);
-
-    if let Some(existing) = existing.as_ref()
-        && existing.describes_same_run(&table)
-    {
-        // Same comparator output: this is a re-persist of one certification.
-        // Rewrite in place and keep whatever the previous slot already holds.
-        write_table_atomically(&path, &table)?;
-        let previous = load_band_table(&previous_path)
-            .ok()
-            .filter(|previous| !previous.describes_same_run(&table));
-        return Ok(PersistedBandTable {
-            table,
-            previous,
-            previous_not_diffable,
-            rewrote_same_run: true,
-            persisted: true,
-            not_persisted_reason: None,
-        });
-    }
-
-    if let Some(existing) = existing.as_ref()
-        && run_scope == BandTableRunScope::Partial
-        && existing.run_scope == BandTableRunScope::Full
-    {
+    let unreadable_current = previous_not_diffable.is_some();
+    let same_run = |old: &BandTable| old.describes_same_run(&table);
+    let restored = if existing.as_ref().is_none_or(same_run) {
+        let (backup, issue) = read_existing_table(&previous_path);
+        previous_not_diffable = previous_not_diffable.or(issue);
+        backup
+    } else {
+        None
+    };
+    // After an interrupted rotation the matching receipt can be one slot back.
+    let receipt = existing
+        .as_ref()
+        .or_else(|| restored.as_ref().filter(|old| same_run(old)));
+    let plan = TableWrite::plan(receipt, &table)?;
+    if let TableWrite::PartialView { cohort_models } = plan {
         return Ok(PersistedBandTable {
             table,
             previous: None,
@@ -1518,54 +1522,39 @@ pub fn persist_band_table(
             rewrote_same_run: false,
             persisted: false,
             not_persisted_reason: Some(format!(
-                "'{}' holds a full-cohort band table over {} models; a partial run must not \
+                "'{}' holds a full-cohort band table over {cohort_models} models; a partial run must not \
                  rotate the cohort baseline aside, so this run's table was not written",
-                results_dir.display(),
-                existing.counts.cohort_models
+                results_dir.display()
             )),
         });
     }
 
-    // The previous slot is the predecessor certification: either rotated there by
-    // the last run, restored there by CI before this one, or left there by a
-    // rotation that crashed before its write. Reading it back is what keeps any
-    // of those from being spelled the same way as "first certification".
-    let previous = match existing {
-        Some(existing) => Some(existing),
-        None => load_band_table(&previous_path)
-            .ok()
-            .filter(|previous| !previous.describes_same_run(&table)),
-    };
+    // A retry must apply the same comparison rule as the original write.
+    // An unreadable current file still rotates byte-for-byte for inspection.
+    let rewrite = plan == TableWrite::Rewrite && !unreadable_current;
+    let predecessor = existing.filter(|old| !same_run(old)).or(restored);
+    let mut previous = predecessor.filter(|old| !same_run(old));
+    if let Some(old) = &previous
+        && let Err(error) = ensure_diffable_pair(old, &table)
+    {
+        previous_not_diffable = Some(error.to_string());
+        previous = None;
+    }
 
-    // Scope guards run both ways. A partial run must not displace the cohort
-    // table (handled above); a full run may rotate a shard stripe aside, but it
-    // must not then diff the cohort against that stripe and publish the
-    // difference as cohort movement.
-    let previous = match previous {
-        Some(previous) if previous.run_scope != table.run_scope => {
-            previous_not_diffable = Some(format!(
-                "run_scope_mismatch: the previous table is '{}' over {} models and this run is \
-                 '{}' over {}; a cohort and a stripe are not like-for-like, so no movement was \
-                 computed",
-                previous.run_scope.as_str(),
-                previous.counts.cohort_models,
-                table.run_scope.as_str(),
-                table.counts.cohort_models
-            ));
-            None
-        }
-        previous => previous,
-    };
-
-    write_table_atomically(&results_dir.join(BAND_TABLE_TEMP_FILE), &table)?;
-    rotate_existing_table(&path, &previous_path)?;
-    fs::rename(results_dir.join(BAND_TABLE_TEMP_FILE), &path)
-        .with_context(|| format!("failed to move the new band table into {}", path.display()))?;
+    if rewrite {
+        write_table_atomically(&path, &table)?;
+    } else {
+        write_table_atomically(&results_dir.join(BAND_TABLE_TEMP_FILE), &table)?;
+        rotate_existing_table(&path, &previous_path)?;
+        fs::rename(results_dir.join(BAND_TABLE_TEMP_FILE), &path).with_context(|| {
+            format!("failed to move the new band table into {}", path.display())
+        })?;
+    }
     Ok(PersistedBandTable {
         table,
         previous,
         previous_not_diffable,
-        rewrote_same_run: false,
+        rewrote_same_run: rewrite,
         persisted: true,
         not_persisted_reason: None,
     })

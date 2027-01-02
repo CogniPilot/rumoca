@@ -829,6 +829,22 @@ fn a_matching_digest_cannot_hide_duplicate_input_rows() {
 }
 
 #[test]
+fn a_matching_digest_does_not_validate_a_metric_attributed_to_another_model() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let mut run = run_a_artifacts();
+    write_run(dir, &run);
+    let mut table = derive_band_table_from_dir(dir, BandTableRunScope::Full).unwrap();
+    run.trace["models"]["Alpha"]["model_name"] = json!("Beta");
+    write_run(dir, &run);
+    // Reproduce a table persisted before the reader checked the map key.
+    table.source.trace_comparison_digest = file_digest(&dir.join(TRACE_COMPARISON_FILE)).unwrap();
+    write_pretty_json(&band_table_path(dir), &table).unwrap();
+    let error = load_bound_band_table(dir).unwrap_err();
+    assert!(format!("{error:#}").contains("trace metric for `Alpha` identifies `Beta`"));
+}
+
+#[test]
 fn a_persisted_table_round_trips_and_rotates_the_previous_run_aside() {
     let temp = tempfile::tempdir().expect("tempdir");
     let dir = temp.path();
@@ -993,6 +1009,64 @@ fn a_comparison_that_compared_nothing_is_rejected_as_vacuous() {
     );
 }
 
+#[test]
+fn a_candidate_cannot_be_both_compared_and_an_exit_or_exit_twice() {
+    let mut trace = json!({"models": {"A": metric("A", 8, 0, 0, 0.0)}});
+    trace["trace_nonidentifiable"] = json!({"A": exit("trace_nonidentifiable", "not pointwise")});
+    let err = derive_band_table(&trace, None, &BTreeMap::new(), meta("ambiguous")).unwrap_err();
+    assert!(err.to_string().contains("multiple trace outcomes for `A`"));
+
+    let mut trace =
+        json!({"models": {}, "missing_trace": {"A": "no reference"}, "skipped": {"A": "excluded"}});
+    assert!(derive_band_table(&trace, None, &BTreeMap::new(), meta("two exits")).is_err());
+    trace["skipped"] = json!({});
+    let table = derive_band_table(&trace, None, &BTreeMap::new(), meta("legacy")).unwrap();
+    assert_eq!(
+        table.row("A").unwrap().exit_reason,
+        Some(ExitReason::TraceMissingSideUnrecorded)
+    );
+}
+
+#[test]
+fn optional_comparison_counts_must_describe_the_partition_when_present() {
+    let mut trace = json!({"models": {"A": metric("A", 8, 0, 0, 0.0)}});
+    let derive = |t: &Value| derive_band_table(t, None, &BTreeMap::new(), meta("counts"));
+    assert!(derive(&trace).is_ok());
+    trace["skipped"] = json!({"B": "untyped legacy", "C": exit("comparator_failed", "failure")});
+    trace["models_candidate"] = json!(3);
+    trace["skipped_models"] = json!(2);
+    trace["policy_excluded_models"] = json!(1);
+    assert!(derive(&trace).is_ok());
+    for (key, invalid) in [
+        ("models_compared", json!("1")),
+        ("models_candidate", json!(2)),
+        ("missing_trace_models", Value::Null),
+        ("skipped_models", json!(1)),
+        ("policy_excluded_models", json!(2)),
+        ("trace_nonidentifiable_models", json!(-1)),
+        ("missing_trace", json!(["B"])),
+    ] {
+        let mut broken = trace.clone();
+        broken[key] = invalid;
+        assert!(derive(&broken).is_err(), "{key}");
+    }
+}
+
+#[test]
+fn a_matching_digest_does_not_make_overlapping_outcomes_comparable() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let mut run = run_a_artifacts();
+    write_run(dir, &run);
+    let mut table = derive_band_table_from_dir(dir, BandTableRunScope::Full).unwrap();
+    run.trace["skipped"]["Alpha"] = json!("legacy exit");
+    write_run(dir, &run);
+    table.source.trace_comparison_digest = file_digest(&dir.join(TRACE_COMPARISON_FILE)).unwrap();
+    write_pretty_json(&band_table_path(dir), &table).unwrap();
+    let err = load_or_derive_band_table(dir).unwrap_err();
+    assert!(format!("{err:#}").contains("multiple trace outcomes for `Alpha`"));
+}
+
 /// An artifact whose header claims comparisons its `models` map does not carry
 /// does not describe its own contents.
 #[test]
@@ -1134,6 +1208,49 @@ fn a_partial_run_refuses_to_rotate_the_full_cohort_table_aside() {
     );
 }
 
+#[test]
+fn a_partial_view_of_identical_bytes_leaves_both_cohort_slots_intact() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    write_run(dir, &run_a_artifacts());
+    persist_band_table(dir, BandTableRunScope::Full).unwrap();
+    write_run(dir, &run_b_artifacts());
+    persist_band_table(dir, BandTableRunScope::Full).unwrap();
+    let slots =
+        || [band_table_path(dir), previous_band_table_path(dir)].map(|p| fs::read(p).unwrap());
+    let before = slots();
+
+    let view = persist_band_table(dir, BandTableRunScope::Partial).unwrap();
+    assert_eq!(view.table.run_scope, BandTableRunScope::Partial);
+    assert!(!view.persisted && !view.rewrote_same_run);
+    assert!(view.not_persisted_reason.is_some());
+    assert!(view.previous.is_none());
+    assert_eq!(before, slots());
+}
+
+#[test]
+fn a_partial_snapshot_cannot_be_promoted_by_replaying_its_inputs() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    write_run(dir, &run_a_artifacts());
+    persist_band_table(dir, BandTableRunScope::Partial).unwrap();
+    let current = band_table_path(dir);
+    let previous = previous_band_table_path(dir);
+    let bytes = fs::read(&current).unwrap();
+
+    for slot in [&current, &previous] {
+        if slot == &previous {
+            fs::rename(&current, &previous).unwrap();
+        }
+        let recovered = load_or_derive_band_table(dir).unwrap();
+        assert_eq!(recovered.run_scope, BandTableRunScope::Partial);
+        let error = persist_band_table(dir, BandTableRunScope::Full).unwrap_err();
+        assert!(format!("{error:#}").contains("run_scope_mismatch"));
+        assert_eq!(fs::read(slot).unwrap(), bytes);
+    }
+    assert!(!current.exists());
+}
+
 /// The scope guard runs both ways. A full run may rotate a shard's stripe table
 /// aside — it is a new run — but it must not then diff the cohort against that
 /// stripe: the difference between two model sets would be published as cohort
@@ -1166,6 +1283,11 @@ fn a_full_run_does_not_diff_the_cohort_against_a_shard_stripe() {
         previous_band_table_path(dir).is_file(),
         "the stripe is still rotated aside for inspection"
     );
+
+    let retry = persist_band_table(dir, BandTableRunScope::Full).unwrap();
+    assert!(retry.rewrote_same_run);
+    assert!(retry.previous.is_none());
+    assert_eq!(retry.previous_not_diffable, cohort.previous_not_diffable);
 }
 
 /// The same guard on the two-directory diff the campaign quotes.

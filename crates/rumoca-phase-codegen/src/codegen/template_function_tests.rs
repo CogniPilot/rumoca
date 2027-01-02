@@ -99,3 +99,47 @@ fn public_templates_keep_the_inline_root_local_to_one_render() {
         "Tensor"
     );
 }
+
+#[test]
+fn bulk_symbol_index_uses_exact_keys_and_keeps_strict_maps_authoritative() {
+    let expr = Value::from_serialize(var("h.red"));
+    let input = minijinja::context! {expr => expr};
+    let source = r#"{% set rows = symbol_index([["h.red", "last"], ["H.Red", "first"], ["h.Red", "middle"]] | sort(attribute="0", case_sensitive=true)) -%}
+{{ symbol(rows, "H.Red") }} {{ symbol(rows, "h.Red") }} {{ render_expr(expr, {"literal_symbols": rows}) }}"#;
+    assert_eq!(render(source, input.clone()).unwrap(), "first middle last");
+    for invalid in [
+        r#"{{ symbol(symbol_index([["h.red", "other"]]), "h.Red") }}"#,
+        r#"{{ render_expr(expr, {"symbols": {}, "literal_symbols": symbol_index([["h.red", "other"]])}) }}"#,
+        r#"{{ render_expr(expr, {"literal_symbols": [["h.red", "other"]]}) }}"#,
+        r#"{{ symbol([["h.red", "other"]], "h.Red") }}"#,
+        r#"{{ symbol([["h.red", ""]], "h.red") }}"#,
+        r#"{{ render_expr(expr, {"symbols": {}, "literal_symbols": [["h.red", "other"]]}) }}"#,
+    ] {
+        render(invalid, input.clone()).expect_err("a missing or empty symbol must be refused");
+    }
+}
+
+#[test]
+fn checked_symbol_index_validates_the_entire_input_before_lookup() {
+    assert_eq!(
+        render("{{ symbol_index([]) | length }}", minijinja::context! {}).unwrap(),
+        "0"
+    );
+    for rows in [
+        r#""ab""#,
+        r#"{"a":"b"}"#,
+        r#"["ab"]"#,
+        r#"[["a"]]"#,
+        r#"[["a","A","extra"]]"#,
+        r#"[["","A"]]"#,
+        r#"[["a",""]]"#,
+        r#"[[42,"A"]]"#,
+        r#"[["a",42]]"#,
+        r#"[["a","A"],["a","B"]]"#,
+        r#"[["b","B"],["a","A"]]"#,
+        r#"[["a","A"],["b","B"],["c",""]]"#,
+    ] {
+        let source = format!("{{% set unused = symbol_index({rows}) %}}");
+        render(&source, minijinja::context! {}).expect_err("malformed index accepted");
+    }
+}

@@ -260,7 +260,14 @@ pub(super) fn validate_redeclaration(
         // This handles cases like GearType1 in the same package as GearType2
         let resolved_new_type = resolve_type_in_context(tree, new_type_name, constraint_type);
 
-        if !is_type_subtype(tree, &resolved_new_type, constraint_type) {
+        if !is_type_subtype(tree, &resolved_new_type, constraint_type)
+            && !crate::plug_compat::declared_component_match(
+                tree,
+                component,
+                &resolved_new_type,
+                constraint_type,
+            )
+        {
             return Err(Box::new(InstantiateError::redeclare_constraint_violation(
                 target_name,
                 &resolved_new_type,

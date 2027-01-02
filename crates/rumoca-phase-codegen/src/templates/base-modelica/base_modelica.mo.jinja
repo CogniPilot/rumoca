@@ -10,8 +10,9 @@
     - Function bodies are included where available
 -#}
 {%- from "modelica-flat-enumerations.jinja" import enum_types, enum_names, literal_symbols -%}
-{%- from "modelica-flat-functions.jinja" import qname, functions -%}
+{%- from "modelica-flat-functions.jinja" import class_name, qname, functions -%}
 {%- from "modelica-flat-variables.jinja" import var_prefix, var_type, dims, fixed_value, binding, var_desc -%}
+{%- set root = class_name(model_name, always_quote=true) -%}
 {%- set cfg = {
   "power": "^",
   "and_op": "and",
@@ -88,10 +89,10 @@ assert({{ render_expr(a.condition, cfg) }}, {{ render_expr(a.message, cfg) }}{% 
 {#- Base Modelica: the version header, then one package with the model as its last class
     (MCP-0031, grammar.md, B2 and B3) -#}
 //! base 0.1.0
-package '{{ model_name }}'{{ enum_types() }}
+package {{ root }}{{ enum_types() }}
 {#- The functions the model calls come first: the model is the last class of the package -#}
 {{ functions(flat) }}
-{{ class_kw }} '{{ model_name }}'{% if flat.model_description %} {{ flat.model_description | modelica_string }}{% endif %}
+{{ class_kw }} {{ root }}{% if flat.model_description %} {{ flat.model_description | modelica_string }}{% endif %}
 
   // --- variable declarations ---
 {%- for name, var in flat.variables | items %}
@@ -127,5 +128,5 @@ initial algorithm
 {{ render_statements(section.statements, cfg, "  ") }}
 {%- endfor %}
 
-end '{{ model_name }}';
-end '{{ model_name }}';
+end {{ root }};
+end {{ root }};

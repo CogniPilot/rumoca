@@ -1050,6 +1050,7 @@ fn register_filters_and_symbols(env: &mut Environment<'static>) {
     );
     env.add_function("primal_closure", pure_call_families::primal_closure);
     env.add_function("symbol", symbol_function);
+    env.add_function("symbol_index", symbol_alloc::symbol_index);
     env.add_function("source_ref", source_ref_function);
 
     env.add_function("wgsl_real_power_prelude", || {

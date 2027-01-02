@@ -2,6 +2,8 @@
 //!
 //! Tests for the 36 type contracts defined in SPEC_0022.
 
+mod declared_interfaces;
+
 use rumoca_compile::compile::FailedPhase;
 use rumoca_contracts::test_support::{
     expect_balanced, expect_failure_in_phase_reporting_code, expect_failure_in_phase_with_code,

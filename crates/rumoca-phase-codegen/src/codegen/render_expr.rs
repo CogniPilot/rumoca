@@ -254,7 +254,9 @@ fn render_var_ref(var_ref: &Value, cfg: &ExprConfig) -> RenderResult {
         {
             return Ok(value.clone());
         }
-        if let Some(literal) = super::lookup_symbol_value(cfg.literal_symbols.as_ref(), &raw_name) {
+        if let Some(literal) =
+            super::symbol_alloc::lookup_indexed_symbol(cfg.literal_symbols.as_ref(), &raw_name)?
+        {
             return Ok(literal);
         }
         super::emitted_variable_symbol(&raw_name, cfg)

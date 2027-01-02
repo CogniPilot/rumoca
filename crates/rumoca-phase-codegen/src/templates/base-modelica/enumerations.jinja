@@ -1,7 +1,7 @@
 {#- MLS §4.9.5: the declaration owns both the type identity and literal order.
     Flatten only the owner. The final selector must remain a component of the type. -#}
 {%- set prefix = (model_name | default("")) ~ "." -%}
-{%- set aliases = namespace(refs={}, owners={}, by_owner={}) -%}
+{%- set aliases = namespace(refs=[], types=[]) -%}
 {#- MLS §5.3: a function component can hide a formerly qualified type
     once its owner is flattened to one identifier. Reserve component names
     before choosing the common spelling for declarations and literals. -#}
@@ -20,22 +20,27 @@
   {%- if path != decl.name -%}
     {%- set owner = path | modelica_flat_name -%}
   {%- endif -%}
-  {%- if owner in components or owner in aliases.by_owner or owner in flat.variables
+  {%- if owner in components or owner in flat.variables
        or owner in flat.functions or path in flat.variables or path in flat.functions -%}
     {{ fail("unsupported-feature:enumeration.name-conflict:" ~ decl.name) }}
   {%- endif -%}
-  {%- set aliases.by_owner = dict(aliases.by_owner, **{owner: decl.literals}) -%}
-  {%- set aliases.owners = dict(aliases.owners, **{decl.name: owner}) -%}
-  {%- for literal in decl.literals -%}
-    {%- set source = decl.name ~ "." ~ literal -%}
-    {%- set aliases.refs = dict(aliases.refs, **{source: owner ~ "." ~ literal}) -%}
-  {%- endfor -%}
+  {#- Zip once per declaration. Rebuilding a dictionary for every literal
+      copies all preceding entries and makes long enumerations quadratic. -#}
+  {%- set count = decl.literals | length -%}
+  {%- set sources = ([decl.name] * count) | zip(decl.literals) | map("join", ".") -%}
+  {%- set names = ([owner] * count) | zip(decl.literals) | map("join", ".") -%}
+  {%- set aliases.refs = aliases.refs | chain(sources | zip(names) | list) -%}
+  {%- set aliases.types = aliases.types | chain([[decl.name, owner, decl.literals]]) -%}
 {%- endfor -%}
-{%- set enum_names = aliases.owners -%}
-{%- set literal_symbols = aliases.refs or none -%}
+{%- set types = aliases.types | sort(attribute="0", case_sensitive=true) -%}
+{%- set enum_names = symbol_index(types | map(attribute="0") | zip(types | map(attribute="1")) | list) -%}
+{%- set literal_symbols = symbol_index(aliases.refs | sort(attribute="0", case_sensitive=true)) or none -%}
 {%- macro enum_types(indent="") -%}
 {#- The original path changes after flattening. Order by the stable emitted identifier. -#}
-{%- for owner, literals in aliases.by_owner | dictsort(case_sensitive=true) %}
+{%- for source, owner, literals in types | sort(attribute="1", case_sensitive=true) -%}
+{%- if not loop.first and loop.previtem[1] == owner -%}
+  {{ fail("unsupported-feature:enumeration.name-conflict:" ~ source) }}
+{%- endif %}
 {{ indent }}type {{ owner }} = enumeration({{ literals | join(", ") }});
 {%- endfor -%}
 {%- endmacro -%}

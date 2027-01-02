@@ -93,23 +93,31 @@ impl LspStdioClient {
         })
     }
 
-    pub(super) fn initialize(
-        &mut self,
+    pub(super) fn initialize_params(
         workspace_uri: &Url,
         modelica_paths: &[String],
-    ) -> Result<Value> {
-        let params = json!({
+        workspace_name: &str,
+    ) -> Value {
+        json!({
             "processId": std::process::id(),
             "rootUri": workspace_uri,
             "capabilities": {"textDocument":{"publishDiagnostics":{"versionSupport":true}}},
             "workspaceFolders": [{
                 "uri": workspace_uri,
-                "name": "full-msl-benchmark",
+                "name": workspace_name,
             }],
             "initializationOptions": {
                 "sourceRootPaths": modelica_paths,
             }
-        });
+        })
+    }
+
+    pub(super) fn initialize(
+        &mut self,
+        workspace_uri: &Url,
+        modelica_paths: &[String],
+    ) -> Result<Value> {
+        let params = Self::initialize_params(workspace_uri, modelica_paths, "full-msl-benchmark");
         let response = self.request("initialize", params, COMPLETION_TIMEOUT)?;
         self.notify("initialized", json!({}))
             .context("failed to send initialized notification")?;

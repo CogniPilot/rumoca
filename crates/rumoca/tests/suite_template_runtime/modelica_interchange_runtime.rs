@@ -59,6 +59,100 @@ fn targets_round_trip_through_the_compiler() {
     }
 }
 
+/// MLS §2.3.1. A qualified class can have quoted components even after
+/// the target has replaced the separator in its artifact stem.
+#[test]
+fn artifact_stem_round_trips_as_one_modelica_identifier() {
+    let model = Compiler::new()
+        .model("Smoke")
+        .compile_str(SMOKE_SOURCE, "Smoke.mo")
+        .expect("input model");
+    let first = render_target_files(&model, "Smoke", "base-modelica", None).expect("first Base");
+    let source = &first[0];
+    let qualified = "'Smoke'.'Smoke'";
+    let reentered = Compiler::new()
+        .model(qualified)
+        .compile_str(&source.content, &source.path)
+        .expect("re-enter first Base output");
+    let root = r"'\'Smoke\'_\'Smoke\''";
+    for target in ["flat-modelica", "base-modelica"] {
+        let files = render_target_files(&reentered, qualified, target, None).expect("re-export");
+        assert_eq!(files.len(), 1);
+        let class = if target == "base-modelica" {
+            format!("{root}.{root}")
+        } else {
+            root.to_owned()
+        };
+        if target == "flat-modelica" {
+            assert_eq!(flat_modelica(&class, &files[0].content), files[0].content);
+        }
+        Compiler::new()
+            .model(&class)
+            .compile_str(&files[0].content, &files[0].path)
+            .unwrap_or_else(|err| panic!("{target}: {err:#}\n{}", files[0].content));
+    }
+}
+
+/// MLS §11.2.2.3 and §11.2.4. Dropping an unused index can silently
+/// change the iteration count even when the exported function recompiles.
+#[test]
+fn multiple_iterators_preserve_nested_ranges_and_exit_scope() {
+    let source = r#"
+model Loops
+  function count
+    input Real x;
+    output Real y;
+  algorithm
+    y := 0;
+    for i in 1:2, j in 1:3 loop
+      y := y + x;
+    end for;
+    for i in 1:3, j in 1:i loop
+      if j == 2 then break; end if;
+      if x < 0 then return; end if;
+      y := y + j;
+    end for;
+  end count;
+  Real z = count(time);
+end Loops;
+"#;
+    let nested = source
+        .replace(", j in", " loop for j in")
+        .replace("end for;", "end for; end for;");
+    let render = |text: &str, target: &str| {
+        let input = Compiler::new()
+            .model("Loops")
+            .compile_str(text, "Loops.mo")
+            .expect("valid function with ordered loop indices");
+        let mut files = render_target_files(&input, "Loops", target, None).expect("render");
+        assert_eq!(files.len(), 1);
+        files.pop().expect("one file")
+    };
+    for target in ["flat-modelica", "base-modelica"] {
+        let file = render(source, target);
+        assert_eq!(file.content, render(&nested, target).content);
+        let output = Compiler::new()
+            .model(&rendered_class(target, "Loops"))
+            .compile_str(&file.content, &file.path)
+            .unwrap_or_else(|err| panic!("{target}: {err:#}\n{}", file.content));
+        let function = output.flat.functions.values().next().expect("count");
+        assert_eq!(function.body.len(), 3);
+        for statement in &function.body[1..] {
+            let rumoca_core::Statement::For {
+                indices, equations, ..
+            } = statement
+            else {
+                panic!("expected an outer loop")
+            };
+            assert_eq!(indices[0].ident, "i");
+            let rumoca_core::Statement::For { indices, .. } = &equations[0] else {
+                panic!("expected a nested loop")
+            };
+            assert_eq!(indices[0].ident, "j");
+        }
+    }
+}
+
 /// MLS §4.9.5 makes the literal order part of the type. A short name alone
 /// cannot tell apart these two declarations, and an alias adds no third type.
 #[test]
