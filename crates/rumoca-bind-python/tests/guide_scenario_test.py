@@ -90,9 +90,13 @@ def test_authored_codegen_scenarios():
                 assert run.model == "SympyDecay" and run.result is None
                 assert run.codegen.target == config["codegen"]["target"]
                 assert run.codegen.paths == paths, (run.codegen.paths, paths)
-                assert set(run.output_paths) == {str(directory / path) for path in paths}
+                # The publisher resolves existing ancestors of the output directory.
+                root = directory.resolve(strict=True)
+                expected = sorted(root / path for path in paths)
+                written = sorted(Path(path).resolve(strict=True) for path in run.output_paths)
+                assert written == expected, (written, expected)
                 for generated in run.codegen.files:
-                    assert (directory / generated.path).read_text(encoding="utf-8") == generated.content
+                    assert (directory / generated.path).read_bytes() == generated.content.encode("utf-8")
                 if profile == "jax_ode":
                     assert_generated_jax(directory)
                 elif profile == "c_ode":

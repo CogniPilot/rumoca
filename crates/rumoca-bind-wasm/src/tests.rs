@@ -720,12 +720,12 @@ fn test_compile_with_source_roots_uses_supplied_source_root_sources() {
 }
 
 #[test]
-fn test_compile_with_source_roots_preserves_cached_source_roots_when_given_empty_object() {
+fn test_compile_with_source_roots_distinguishes_omission_from_empty_object() {
     let _guard = session_test_guard();
     clear_source_root_cache().expect("clear source-root cache");
 
     load_source_roots(&mini_modelica_source_root_json()).expect("load_source_roots should succeed");
-    let compiled = compile_with_source_roots(USES_MODELICA_SOURCE, "UsesModelica", "{}")
+    let compiled = compile_with_source_roots(USES_MODELICA_SOURCE, "UsesModelica", "")
         .expect("compile_with_source_roots should reuse cached source roots");
     let compiled_result: serde_json::Value =
         serde_json::from_str(&compiled).expect("compile should return valid JSON");
@@ -736,11 +736,18 @@ fn test_compile_with_source_roots_preserves_cached_source_roots_when_given_empty
             .and_then(|b| b.get("is_balanced"))
             .and_then(|v| v.as_bool())
             .unwrap_or(false),
-        "expected compile_with_source_roots to preserve cached source roots for '{{}}', got: {compiled_result:?}"
+        "omitting the root update should reuse the cached library, got: {compiled_result:?}"
     );
+    let files = source_root_api::strict_target_source_files("UsesModelica")
+        .expect("read strict compile dependencies");
+    let files: Vec<String> = serde_json::from_str(&files).expect("source file list");
+    assert!(files.iter().any(|file| file == "Modelica/package.mo"));
+
+    let error = compile_with_source_roots(USES_MODELICA_SOURCE, "UsesModelica", "{}")
+        .expect_err("an explicit empty map must remove the previously loaded library");
     assert!(
-        get_source_root_document_count().expect("source-root document count") >= 1,
-        "expected cached source-root documents to remain available after compile_with_source_roots('{{}}')"
+        error.message().contains("Modelica.Blocks.Sources.Constant"),
+        "{error}"
     );
 
     clear_source_root_cache().expect("clear source-root cache");
