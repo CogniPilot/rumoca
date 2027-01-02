@@ -36,6 +36,23 @@ package L
     Real len[3] = {1, 3 + time, 2};
     Real total = nextActiveTotal(len);
   end First;
+  record Limits
+    constant Integer widths[4] = {2, 3, 1, 2};
+  end Limits;
+  function weightedTotal
+    input Real x;
+    output Real result;
+  algorithm
+    result := 0;
+    for i in 1:4 loop
+      for j in 1:Limits.widths[i] loop
+        result := result + x*i*j;
+      end for;
+    end for;
+  end weightedTotal;
+  model Indexed
+    Real total = weightedTotal(time);
+  end Indexed;
 end L;
 "#;
 
@@ -82,4 +99,10 @@ fn a_search_past_an_empty_segment_finds_the_next_active_one() {
 #[test]
 fn a_search_keeps_its_first_match() {
     assert_total("L.First", |time| 5.0 + time);
+}
+
+#[test]
+fn a_table_bound_preserves_each_inner_iteration_count() {
+    // Row contributions are 3, 12, 3 and 12 multiples of time.
+    assert_total("L.Indexed", |time| 30.0 * time);
 }
