@@ -4746,16 +4746,20 @@ jobs:
           npm ci
           npm run esbuild-base -- --minify
 
+      # Only the historical v0.10.3 source predates the Modelica library.
       - name: Prepare the Standard Pack glTF exporter
-        if: github.event_name == 'push'
+        if: steps.tag.outputs.name != 'v0.10.3'
         uses: ./.github/actions/setup-blender
 
-      - name: Build the Standard Pack generator
-        if: github.event_name == 'push'
+      - name: Package the Modelica library and Standard Pack
+        if: steps.tag.outputs.name != 'v0.10.3'
         run: |
           rustup toolchain install --profile minimal "$(awk -F'"' '/^channel/ { print $2 }' rust-toolchain.toml)"
           cargo build --locked -p rumoca-lab-codegen
-          echo "$PWD/target/debug" >> "$GITHUB_PATH"
+          export PATH="$PWD/target/debug:$PATH"
+          tag="${{ steps.tag.outputs.name }}"
+          node infra/modelica_models/package-library.mjs "${tag#v}" release-assets
+          node infra/modelica_models/package-library.mjs "${tag#v}" release-assets --standard
 
       - name: Organize artifacts
         shell: bash
@@ -4766,14 +4770,6 @@ jobs:
           # The published binaries are statically linked; the attribution their
           # dependencies require ships next to them.
           cp infra/licenses/THIRD_PARTY_NOTICES.md release-assets/THIRD_PARTY_NOTICES.md
-
-          # The Rumoca Library, for rumoca and any other tool. The
-          # v0.10.3 recovery builds a source without it.
-          if [ "${{ github.event_name }}" = push ]; then
-            tag="${{ steps.tag.outputs.name }}"
-            node infra/modelica_models/package-library.mjs "${tag#v}" release-assets
-            node infra/modelica_models/package-library.mjs "${tag#v}" release-assets --standard
-          fi
 
           echo "=== Downloaded structure ==="
           find artifacts -type f | sed -n '1,50p'
@@ -4887,6 +4883,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Upload release bundle artifact
+        id: bundle
         uses: actions/upload-artifact@v6
         with:
           name: release-assets
@@ -4907,9 +4904,7 @@ jobs:
 
           # Marketplace publishing is not idempotent: re-running a release (for
           # example after fixing a later job) hits an "already exists" error for
-          # a version a prior run already published. Treat that as success so the
-          # rest of the release, including the PyPI publish, still proceeds; any
-          # other failure still fails the step.
+          # a version a prior run already published. Only this case succeeds.
           publish_idempotent() {
             local label="$1"; shift
             local out rc
@@ -4957,7 +4952,11 @@ jobs:
           VSCE_PAT: ${{ secrets.VSCE_PAT }}
           OVSX_TOKEN: ${{ secrets.OVSX_TOKEN }}
 
+      # After a successful bundle, attempt each registry independently. A failed
+      # publish still fails Deploy. Cancellation stops all remaining uploads.
       - name: Stage Python packages for PyPI
+        id: python_dist
+        if: ${{ !cancelled() && steps.bundle.outcome == 'success' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -4972,12 +4971,15 @@ jobs:
           ls -la pypi-dist/
 
       - name: Publish Python packages to PyPI
+        if: ${{ !cancelled() && steps.python_dist.outcome == 'success' }}
         uses: pypa/gh-action-pypi-publish@release/v1
         with:
           packages-dir: pypi-dist
           skip-existing: true
 
       - name: Setup Node.js for npm publish
+        id: npm_setup
+        if: ${{ !cancelled() && steps.bundle.outcome == 'success' }}
         uses: actions/setup-node@v5
         with:
           node-version: '24'
@@ -4985,6 +4987,7 @@ jobs:
           package-manager-cache: false
 
       - name: Publish npm package to npmjs
+        if: ${{ !cancelled() && steps.npm_setup.outcome == 'success' }}
         shell: bash
         run: |
           set -euo pipefail

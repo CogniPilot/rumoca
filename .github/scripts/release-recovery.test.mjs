@@ -165,3 +165,41 @@ test('Pages stages the tested dashboard from the selected revision without chang
     }
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+const deploySteps = workflow.split('\n  deploy:\n')[1].split('      - name: ').slice(1);
+
+test('the library and Standard Pack ship on both tag pushes and v0.12.0 recovery', () => {
+  const exporter = deploySteps.find(step => step.startsWith('Prepare the Standard Pack glTF exporter\n'));
+  const pack = deploySteps.find(step => step.includes('package-library.mjs'));
+  assert.match(pack, /package-library\.mjs "\$\{tag#v\}" release-assets\n/);
+  assert.match(pack, /package-library\.mjs "\$\{tag#v\}" release-assets --standard\n/);
+  for (const step of [exporter, pack]) {
+    const allowed = new Function('steps', 'return ' + step.match(/^        if: (.+)$/m)[1]);
+    for (const [name, expected] of [['v0.10.3', false], ['v0.12.0', true], ['v0.12.1', true]]) {
+      assert.equal(allowed({ tag: { outputs: { name } } }), expected);
+    }
+  }
+});
+
+test('registry publishes depend on their own setup after the bundle and stop on cancellation', () => {
+  const stages = deploySteps.slice(deploySteps.findIndex(step => step.startsWith('Stage Python packages')));
+  function enabled(failed, cancelled = false) {
+    const steps = { bundle: { outcome: failed === 'bundle' ? 'failure' : 'success' } };
+    const ran = [];
+    for (const step of stages) {
+      const predicate = step.match(/^        if: \$\{\{ (.+) \}\}$/m)[1];
+      const ok = new Function('steps', 'cancelled', 'return ' + predicate)(steps, () => cancelled);
+      const id = step.match(/^        id: (\w+)$/m)?.[1];
+      if (id) steps[id] = { outcome: !ok ? 'skipped' : id === failed ? 'failure' : 'success' };
+      if (ok && !id) ran.push(step.split('\n')[0]);
+    }
+    return ran;
+  }
+  const python = 'Publish Python packages to PyPI';
+  const npm = 'Publish npm package to npmjs';
+  assert.deepEqual(enabled('bundle'), []);
+  assert.deepEqual(enabled(null, true), []);
+  assert.deepEqual(enabled(null), [python, npm]);
+  assert.deepEqual(enabled('python_dist'), [npm]);
+  assert.deepEqual(enabled('npm_setup'), [python]);
+});
