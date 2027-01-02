@@ -57,9 +57,7 @@ pub fn try_eval_string_expr_with_source_scope(
         effective_components,
         tree,
         *resolvers,
-        source_scope
-            .map(ast::QualifiedName::to_flat_string)
-            .as_deref(),
+        source_scope,
         0,
     )?
     .into_string_literal()
