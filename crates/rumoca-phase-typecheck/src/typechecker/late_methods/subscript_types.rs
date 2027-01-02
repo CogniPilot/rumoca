@@ -160,6 +160,38 @@ impl TypeChecker {
         domains
     }
 
+    fn constructor_index_domains(
+        &self,
+        elements: &[Expression],
+        kind: &rumoca_core::ArrayConstructor,
+        types: &TypeTable,
+    ) -> Vec<TypeId> {
+        let mut common = elements
+            .first()
+            .map(|first| self.expression_index_domains(first, types))
+            .unwrap_or_default();
+        let agree = elements
+            .iter()
+            .skip(1)
+            .all(|e| self.expression_index_domains(e, types) == common);
+        if !agree {
+            return if kind.concatenation_axis().is_some() {
+                Vec::new()
+            } else {
+                vec![types.integer()]
+            };
+        }
+        if kind.concatenation_axis().is_none() {
+            common.insert(0, types.integer());
+        } else if common.iter().any(|&ty| ty != types.integer()) {
+            return Vec::new();
+        } else {
+            // A matrix constructor promotes scalars and vectors to rank two.
+            common.resize(common.len().max(2), types.integer());
+        }
+        common
+    }
+
     pub(super) fn expression_index_domains(
         &self,
         expression: &Expression,
@@ -170,6 +202,24 @@ impl TypeChecker {
                 self.remaining_reference_index_domains(reference, types)
             }
             Expression::Parenthesized { inner, .. } => self.expression_index_domains(inner, types),
+            Expression::Array { elements, kind, .. } => {
+                self.constructor_index_domains(elements, kind, types)
+            }
+            Expression::If {
+                branches,
+                else_branch,
+                ..
+            } => {
+                let domains = self.expression_index_domains(else_branch, types);
+                if branches
+                    .iter()
+                    .all(|(_, value)| self.expression_index_domains(value, types) == domains)
+                {
+                    domains
+                } else {
+                    Vec::new()
+                }
+            }
             Expression::FunctionCall { comp, .. } => self.function_output_index_domains(comp, None),
             Expression::FieldAccess { base, field, .. } => {
                 self.field_index_domains(base, field, types)

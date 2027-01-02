@@ -412,10 +412,16 @@ pub(super) fn fixed_scalar_owner(
             )
         })
     {
-        return Ok(None);
+        return no_fixed_scalar_owner();
     }
     prepare_typed_body(body, 0)?;
     owner_entry_json(owner, false, body).map(Some)
+}
+
+/// The owner has no fixed scalar view. The caller may still inline its
+/// checked program, but cannot issue a typed call to this owner.
+fn no_fixed_scalar_owner() -> Result<Option<Json>, CodegenError> {
+    Ok(Option::None)
 }
 
 fn owner_entry_json(

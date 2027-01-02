@@ -96,10 +96,14 @@ impl Borrow<str> for UnresolvedMemberSegment {
     }
 }
 
+mod constant_array;
+pub(crate) use constant_array::{ConstantArray, Element, ungroup};
+
 /// Identity-backed semantic metadata for the currently checked instance tree.
 #[derive(Debug, Default)]
 pub(crate) struct InstanceSemanticScope {
     by_id: HashMap<InstanceId, ComponentSemantics>,
+    constant_arrays: HashMap<InstanceId, ConstantArray>,
     path_by_id: HashMap<InstanceId, ComponentPath>,
     terminal_subscripts_by_id: HashMap<InstanceId, Vec<i64>>,
     source_def_by_id: HashMap<InstanceId, DefId>,
@@ -122,6 +126,28 @@ impl InstanceSemanticScope {
         scope.index_relationships(overlay);
         scope.index_array_extents(overlay);
         scope
+    }
+
+    pub(crate) fn constant_array(
+        &self,
+        reference: &ComponentReference,
+        class_instance_id: Option<InstanceId>,
+        current_scope: Option<&ComponentPath>,
+    ) -> Option<&ConstantArray> {
+        if self.constant_arrays.is_empty() {
+            return None;
+        }
+        let SemanticLookup::Found(ids) = self.resolve_reference(
+            reference,
+            reference.parts.len(),
+            class_instance_id,
+            current_scope,
+        ) else {
+            return None;
+        };
+        // Equal types and shapes of several candidates don't prove equal values.
+        let [id] = ids.as_slice() else { return None };
+        self.constant_arrays.get(id)
     }
 
     pub(crate) fn lookup_reference(
@@ -256,6 +282,12 @@ impl InstanceSemanticScope {
             };
             let path = data.qualified_name.to_component_path();
             let terminal_subscripts = terminal_instance_subscripts(&data.qualified_name);
+            if semantics.variability == VariabilityLevel::Constant
+                && terminal_subscripts.is_empty()
+                && let Some(array) = ConstantArray::from_binding(data)
+            {
+                self.constant_arrays.insert(map_id, array);
+            }
             self.by_id.insert(map_id, semantics);
             self.path_by_id.insert(map_id, path.clone());
             self.terminal_subscripts_by_id

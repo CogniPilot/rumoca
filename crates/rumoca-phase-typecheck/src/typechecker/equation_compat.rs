@@ -367,7 +367,7 @@ impl TypeChecker {
                 continue;
             };
             self.validate_subscript_group(
-                &prefix,
+                Some(&prefix),
                 known_shape,
                 subscripts,
                 &part.ident.location,
@@ -379,7 +379,7 @@ impl TypeChecker {
 
     pub(super) fn validate_subscript_group(
         &mut self,
-        path: &ComponentPath,
+        path: Option<&ComponentPath>,
         effective_shape: &mut Vec<usize>,
         subscripts: &[rumoca_ir_ast::Subscript],
         location: &rumoca_core::Location,
@@ -394,7 +394,8 @@ impl TypeChecker {
             self.emit_typecheck_error(TypeCheckError::phase_diagnostic(
                 "ET009",
                 format!(
-                    "`{path}` has {} dimension(s) but is subscripted with {} subscript(s) (MLS §10.5.1)",
+                    "{} has {} dimension(s) but is subscripted with {} subscript(s) (MLS §10.5.1)",
+                    subscript_subject(path),
                     effective_shape.len(),
                     subscripts.len()
                 ),
@@ -411,7 +412,7 @@ impl TypeChecker {
 
     fn check_index_bounds(
         &mut self,
-        path: &ComponentPath,
+        path: Option<&ComponentPath>,
         shape: &[usize],
         subscripts: &[rumoca_ir_ast::Subscript],
         domains: &[TypeId],
@@ -431,7 +432,7 @@ impl TypeChecker {
                 self.emit_typecheck_error(TypeCheckError::phase_diagnostic(
                     "ET009",
                     format!(
-                        "subscript {index} for `{path}` is out of bounds for dimension of size {dim} (MLS §10.5)"
+                        "subscript {index} for {} is out of bounds for dimension of size {dim} (MLS §10.5)", subscript_subject(path)
                     ),
                     "subscripted reference here",
                     span,
@@ -464,6 +465,10 @@ impl TypeChecker {
                 | (BuiltinType::Clock, BuiltinType::Clock)
         )
     }
+}
+
+fn subscript_subject(path: Option<&ComponentPath>) -> String {
+    path.map_or_else(|| "array expression".to_owned(), |name| format!("`{name}`"))
 }
 
 fn out_of_bounds_index(

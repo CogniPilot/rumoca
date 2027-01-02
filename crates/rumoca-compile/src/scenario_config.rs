@@ -600,6 +600,28 @@ impl ScenarioConfig {
         Ok(effective)
     }
 
+    /// A model-only editor request cannot choose between named profiles or
+    /// borrow the preset of a same-named model in another document.
+    pub fn simulation_roots_for_document(&self, model: &str, focus: &Path) -> Result<Vec<String>> {
+        let Some(config) = self.config_for_task(model, ScenarioTask::Simulate)? else {
+            return Ok(Vec::new());
+        };
+        let base = config.path.parent().unwrap_or(&self.workspace_root);
+        let key =
+            |path: &Path| crate::source_root_discovery::canonical_path_key(&path.to_string_lossy());
+        let applies = match &config.data.model.file {
+            Some(file) => key(&base.join(file)) == key(focus),
+            None => focus
+                .parent()
+                .is_some_and(|parent| key(parent) == key(base)),
+        };
+        Ok(if applies {
+            scenario_source_root_paths_for_file(&config.path, &config.data)
+        } else {
+            Vec::new()
+        })
+    }
+
     pub fn resolve_all_source_root_paths(&self) -> Vec<String> {
         let mut seen = IndexSet::new();
         let mut paths = Vec::new();

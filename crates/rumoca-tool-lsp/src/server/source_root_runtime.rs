@@ -12,6 +12,7 @@ pub(super) struct SourceViewKey {
 }
 
 struct FocusSourceSelection {
+    preset_only: bool,
     roots: Vec<String>,
     declared: Vec<String>,
     model_path: Option<String>,
@@ -30,16 +31,23 @@ impl ModelicaLanguageServer {
         &self,
         uri: &Url,
     ) -> std::result::Result<Option<Self>, String> {
+        self.source_view_for_request(uri, None).await
+    }
+
+    pub(super) async fn source_view_for_request(
+        &self,
+        uri: &Url,
+        lens_model: Option<&str>,
+    ) -> std::result::Result<Option<Self>, String> {
         if self.is_source_view
             || (self.workspace_root.read().await.is_none() && !is_scenario_config_uri(uri))
         {
             return Ok(None);
         }
         let focus = session_document_uri_key(uri);
-        let selection = self.source_roots_for_focus(uri, &focus).await?;
+        let selection = self.source_roots_for_focus(uri, &focus, lens_model).await?;
         let roots = selection.roots;
         let base = self.source_root_paths.read().await.clone();
-        let mut views = self.scoped_source_views.lock().await;
         let mut known_roots = base.clone();
         known_roots.extend(selection.declared);
         known_roots.extend(roots.iter().cloned());
@@ -55,7 +63,6 @@ impl ModelicaLanguageServer {
             .filter(|root| !roots.contains(root))
             .collect();
         if !is_scenario_config_uri(uri)
-            && roots == base
             && excluded_roots.is_empty()
             && overlay_is_in_scope(
                 &focus,
@@ -64,7 +71,15 @@ impl ModelicaLanguageServer {
                 selection.workspace_base.as_deref(),
             )
         {
-            return Ok(None);
+            if roots == base && self.primary_lens_roots.get().is_none() {
+                return Ok(None);
+            }
+            if selection.preset_only
+                && base.is_empty()
+                && let Some(owner) = self.primary_lens_view(&focus, &roots).await
+            {
+                return Ok(Some(owner));
+            }
         }
         let mut explicit_paths: Vec<_> = std::iter::once(focus)
             .chain(selection.model_path)
@@ -85,6 +100,11 @@ impl ModelicaLanguageServer {
             explicit_paths,
             workspace_base: selection.workspace_base,
         };
+        Ok(Some(self.cached_source_view(key).await))
+    }
+
+    async fn cached_source_view(&self, key: SourceViewKey) -> Self {
+        let mut views = self.scoped_source_views.lock().await;
         let overlays = self.scope_overlays(&key).await;
         const MAX_CACHED_SOURCE_VIEWS: usize = 8;
         if views.len() >= MAX_CACHED_SOURCE_VIEWS && !views.contains_key(&key) {
@@ -125,17 +145,62 @@ impl ModelicaLanguageServer {
         };
         view.sync_overlays(overlays).await;
         view.last_access = Instant::now();
-        Ok(Some(view.server.clone()))
+        view.server.clone()
+    }
+
+    // A standalone model can use the document owner's session only when no
+    // workspace scope, excluded root or unrelated document would come along.
+    // Keep that ordered identity immutable. Other profiles use the view cache.
+    async fn primary_lens_view(&self, focus: &str, roots: &[String]) -> Option<Self> {
+        let session = self.session.read().await;
+        if session
+            .document_uris()
+            .into_iter()
+            .any(|uri| uri != focus && !session.is_source_root_backed_document(uri))
+            || self.primary_lens_roots.get_or_init(|| roots.to_vec()) != roots
+        {
+            return None;
+        }
+        let mut owner = self.clone();
+        owner.source_root_paths = Arc::new(RwLock::new(roots.to_vec()));
+        owner.is_source_view = true;
+        Some(owner)
+    }
+
+    async fn lens_source_roots(
+        &self,
+        workspace: &Path,
+        model: &str,
+        focus: &Path,
+    ) -> std::result::Result<Vec<String>, String> {
+        // Initialization normally populates the catalogue. An editor may
+        // request analysis before the first config refresh has completed.
+        if self.scenario_config.read().await.is_none() {
+            let mut catalogue = self.scenario_config.write().await;
+            if catalogue.is_none() {
+                *catalogue =
+                    Some(ScenarioConfig::load_for_editor(workspace).map_err(|e| e.to_string())?);
+            }
+        }
+        let catalogue = self.scenario_config.read().await;
+        let Some(config) = catalogue.as_ref() else {
+            return Ok(Vec::new());
+        };
+        config
+            .simulation_roots_for_document(model, focus)
+            .map_err(|e| e.to_string())
     }
 
     async fn source_roots_for_focus(
         &self,
         uri: &Url,
         focus: &str,
+        lens_model: Option<&str>,
     ) -> std::result::Result<FocusSourceSelection, String> {
         let mut roots = Vec::new();
         let mut declared = Vec::new();
         let mut model_path = None;
+        let mut preset_only = false;
         let path = Path::new(focus);
         let workspace_root = self.workspace_root.read().await.clone();
         if let Some(workspace_root) = &workspace_root {
@@ -143,6 +208,11 @@ impl ModelicaLanguageServer {
                 WorkspaceConfig::load(workspace_root, path).map_err(|error| error.to_string())?;
             roots = config.effective_source_roots_for(path);
             declared = config.declared_source_root_paths();
+            if let Some(model) = lens_model {
+                let selected = self.lens_source_roots(workspace_root, model, path).await?;
+                preset_only = !selected.is_empty() && roots.is_empty() && declared.is_empty();
+                roots = merge_source_root_paths(&roots, &selected);
+            }
         }
         if is_scenario_config_uri(uri) {
             let text = self.open_document_source_for_uri(uri).await?;
@@ -158,8 +228,10 @@ impl ModelicaLanguageServer {
                 .map(|file| path.parent().unwrap_or(Path::new(".")).join(file))
                 .map(|file| canonical_path_key(&file.to_string_lossy()));
         }
-        roots = merge_source_root_paths(&roots, &self.initial_source_root_paths.read().await);
+        let initial = self.initial_source_root_paths.read().await;
+        roots = merge_source_root_paths(&roots, &initial);
         Ok(FocusSourceSelection {
+            preset_only: preset_only && initial.is_empty(),
             roots,
             declared,
             model_path,
@@ -650,7 +722,7 @@ impl ModelicaLanguageServer {
         let should_reset = source_root_paths_changed(&previous_paths, &next_paths);
         timing.source_root_paths_changed = should_reset;
         *self.source_root_paths.write().await = next_paths;
-        if should_reset {
+        if should_reset || self.primary_lens_roots.get().is_some() {
             self.apply_source_root_reload(&previous_paths, &mut timing)
                 .await;
         }

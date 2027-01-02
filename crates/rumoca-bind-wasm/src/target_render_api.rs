@@ -247,7 +247,14 @@ fn render_solve_target_files(
         .context("Lower checked Solve artifacts")?;
     // The DAE and the facts derived from it only when the target reads it; the
     // artifacts always, whatever the target is called.
-    let renderer = if manifest.reads(TargetStage::Dae) {
+    let renderer = if manifest.fixed_scalar_calls() {
+        SolveTemplateRenderer::new_owned_with_fixed_scalar_calls(
+            package.problem,
+            artifacts,
+            package.pure_calls,
+            manifest.reads(TargetStage::Dae).then_some(dae),
+        )?
+    } else if manifest.reads(TargetStage::Dae) {
         SolveTemplateRenderer::new_owned_with_dae_and_calls(
             package.problem,
             artifacts,
@@ -262,7 +269,7 @@ fn render_solve_target_files(
             "",
         )?
     };
-    if capabilities.scalar_fallback == Some(true) {
+    if capabilities.scalar_fallback == Some(true) && !manifest.fixed_scalar_calls() {
         renderer.require_scalar_derivative_programs()?;
     }
     render_manifest_files(templates, manifest, |template| {

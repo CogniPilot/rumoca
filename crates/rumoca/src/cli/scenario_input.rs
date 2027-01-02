@@ -24,6 +24,7 @@ pub(crate) struct Resolved {
     pub(super) model_path: PathBuf,
     pub(super) model_name: String,
     pub(super) source_roots: Vec<PathBuf>,
+    retain_parameter_guards: bool,
     numerics: bool,
 }
 
@@ -84,6 +85,7 @@ impl Selection<'_> {
             source_roots,
             solver_mode,
             solver_label,
+            retain_parameter_guards: self.options.retain_parameter_guards,
             numerics: self.options.numerics,
         })
     }
@@ -100,7 +102,7 @@ impl Resolved {
                     .iter()
                     .map(|path| path.to_string_lossy().to_string())
                     .collect(),
-                retain_parameter_guards: false,
+                retain_parameter_guards: self.retain_parameter_guards,
                 numerics: self.numerics,
             },
         };

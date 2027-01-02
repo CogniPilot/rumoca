@@ -360,7 +360,7 @@ fn chained_tunable_algebraic() -> rumoca::CompilationResult {
 
 /// Writes the fixed Rust ODE module beside `main.rs` and runs `main_body`
 /// against it as `mod generated`.
-fn run_fixed_rust_ode_harness(
+pub(super) fn run_fixed_rust_ode_harness(
     result: &rumoca::CompilationResult,
     model: &str,
     main_body: &str,

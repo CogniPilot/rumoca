@@ -199,3 +199,104 @@ fn constant_index_proofs_bind_the_current_axis_and_instance() {
         }
     }
 }
+
+#[test]
+fn named_boolean_selects_the_required_builtin_operand() {
+    for (binding, expr, rejected) in [
+        (
+            "constant Boolean k=true",
+            "sqrt(if k then -1.0 else 4.0)",
+            true,
+        ),
+        (
+            "constant Boolean k=false",
+            "sqrt(if k then -1.0 else 4.0)",
+            false,
+        ),
+        (
+            "constant Boolean k=true",
+            "log(if not k then 1.0 else 0.0)",
+            true,
+        ),
+        (
+            "constant Boolean k=true",
+            "if false then sqrt(if k then -1.0 else 4.0) else 2.0",
+            false,
+        ),
+        (
+            "parameter Boolean k=true",
+            "sqrt(if k then -1.0 else 4.0)",
+            false,
+        ),
+    ] {
+        let tree = parsed_tree(&format!(
+            "model Test {binding}; Real y; equation y={expr}; end Test;"
+        ));
+        let mut overlay = overlay_for(&tree, "Test", &["k", "y"]);
+        let result = typecheck_instanced(&tree, &mut overlay, "Test");
+        if rejected {
+            let errors = result.expect_err(expr);
+            assert!(
+                errors.iter().any(|d| d.code.as_deref() == Some("ET012")),
+                "{expr}: {errors:?}"
+            );
+        } else {
+            result.expect(expr);
+        }
+    }
+}
+
+#[test]
+fn source_coordinates_and_domains_follow_selected_values() {
+    let cases = [
+        ("if f[1] then sqrt(-1.0) else 2.0", Some("ET012")),
+        ("if not f[1] then sqrt(-1.0) else 2.0", None),
+        ("if f[1] then a[b[1]] else 2.0", Some("ET009")),
+        ("if not f[1] then a[b[1]] else 2.0", None),
+        ("a[({{1,3},{1,2}})[1,end]]", Some("ET009")),
+        ("a[([1,3;1,2])[end,end]]", None),
+        ("sqrt(if b[1]>2.0 then -1.0 else 4.0)", Some("ET012")),
+        ("a[({3,1})[1]]", Some("ET009")),
+        ("a[({3,1})[end]]", None),
+        ("([10,20;30,40])[1,3]", Some("ET009")),
+        ("([10,20;30,40])[1,2]", None),
+        ("(if true then a else a)[end+1]", Some("ET009")),
+        (
+            "sqrt(if ({not false,false})[1] then -1.0 else 4.0)",
+            Some("ET012"),
+        ),
+        ("sqrt(if size(a,1)>1.0 then -1.0 else 4.0)", Some("ET012")),
+        ("a[size(if time>1 then a else a,1)+1]", Some("ET009")),
+        ("a[if time>1 then 3 else 1]", None),
+        ("a[b[1]]", Some("ET009")),
+        ("a[b[end]]", None),
+        ("a[b[end-1]]", Some("ET009")),
+        ("a[b[p]]", None),
+        ("a[size(if true then a else a,1)+1]", Some("ET009")),
+        ("({10,20})[end+1]", Some("ET009")),
+        ("sum(({10,20})[end+1:end])", None),
+        ("if false then ({10,20})[1,1] else 2", Some("ET009")),
+        ("sqrt(if f[1] then -1.0 else 4.0)", Some("ET012")),
+        ("sqrt(if f[end] then -1.0 else 4.0)", None),
+        ("sqrt(if size(a,1)>1 then -1.0 else 4.0)", Some("ET012")),
+        ("if false then a[b[1]] else 10", None),
+        ("sum(a[b[1]] for i in 1:0)", None),
+    ];
+    for (expr, expected) in cases {
+        let tree = parsed_tree(&format!(
+            "model Test Real a[2]; constant Integer b[2]={{3,1}}; constant Boolean f[2]={{true,false}};
+             parameter Integer p=1; Real y; equation y={expr}; end Test;"
+        ));
+        let mut overlay = overlay_for(&tree, "Test", &["a", "b", "f", "p", "y"]);
+        let result = typecheck_instanced(&tree, &mut overlay, "Test");
+        if let Some(code) = expected {
+            let errors = result.expect_err(expr);
+            assert!(
+                errors.iter().any(|d| d.code.as_deref() == Some(code)),
+                "{expr}: {errors:?}"
+            );
+        } else {
+            result.expect(expr);
+        }
+    }
+}

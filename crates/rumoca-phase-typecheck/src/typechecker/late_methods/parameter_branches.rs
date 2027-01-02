@@ -76,24 +76,36 @@ impl TypeChecker {
     pub(crate) fn select_parameter_if_branch(
         &self,
         cond_blocks: &[rumoca_ir_ast::EquationBlock],
+        types: &TypeTable,
     ) -> Option<usize> {
         for (index, block) in cond_blocks.iter().enumerate() {
-            if self.parameter_condition_value(&block.cond)? {
+            if self.parameter_condition_value(&block.cond, types)? {
                 return Some(index);
             }
         }
         Some(cond_blocks.len())
     }
 
-    pub(super) fn parameter_condition_value(&self, condition: &Expression) -> Option<bool> {
+    pub(super) fn parameter_condition_value(
+        &self,
+        condition: &Expression,
+        types: &TypeTable,
+    ) -> Option<bool> {
         let scope = self.current_instance_scope.as_ref()?;
         if !self.condition_is_translation_time(condition) {
             return None;
         }
-        rumoca_eval_ast::eval::eval_boolean_with_scope(
-            condition,
-            &self.eval_ctx,
-            &scope.to_flat_string(),
+        // A Boolean projection must use the same typed array and end
+        // semantics here as it does inside a coordinate or a scalar operand.
+        let facts = super::index_value::SourceOperand::new(self, types);
+        rumoca_eval_ast::ast_scalar::eval_boolean(condition, &facts, facts.scope(), 0).or_else(
+            || {
+                rumoca_eval_ast::eval::eval_boolean_with_scope(
+                    condition,
+                    &self.eval_ctx,
+                    &scope.to_flat_string(),
+                )
+            },
         )
     }
 
@@ -107,10 +119,9 @@ impl TypeChecker {
     fn condition_is_translation_time(&self, condition: &Expression) -> bool {
         let mut collector = ConditionReferences::default();
         let _ = collector.visit_expression(condition);
-        collector
-            .references
-            .iter()
-            .all(|reference| !self.is_simulation_time_reference(reference))
+        collector.references.iter().all(|reference| {
+            !self.is_iterator_reference(reference) && !self.is_simulation_time_reference(reference)
+        })
     }
 
     pub(in crate::typechecker) fn is_simulation_time_reference(

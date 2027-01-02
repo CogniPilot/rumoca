@@ -168,13 +168,28 @@ end Probe;
         .model("Probe")
         .compile_str(source, "Probe.mo")
         .expect("the compiler represents the checked conversion");
-    for target in [
-        "c-ode",
-        "rust-ode",
-        "rust-fixed-ode",
-        "jax-ode",
-        "casadi-ode",
-    ] {
+    // Fixed Rust retains a typed call. Prove its checked floor conversion
+    // and unchanged caller buffer on fault, then verify recovery.
+    super::backend_template_runtime_regression::run_fixed_rust_ode_harness(
+        &compiled,
+        "Probe",
+        r#"
+        let p = generated::DEFAULT_P;
+        for x in [-1.3, 1.0e20, -1.0e20, f64::NAN, f64::INFINITY, 2.8] {
+            let mut out = [77.0];
+            let status = generated::derivative_rhs_into(0.0, &[x], &p, &mut out);
+            if x == -1.3 || x == 2.8 {
+                assert_eq!(status, Ok(()));
+                assert_eq!(out, [x.floor()]);
+            } else {
+                assert_eq!(status, Err(generated::SolveError));
+                assert_eq!(out, [77.0]);
+            }
+        }
+        "#,
+        "fixed Rust checked integer conversion",
+    );
+    for target in ["c-ode", "rust-ode", "jax-ode", "casadi-ode"] {
         let error = rumoca::render_target_files(&compiled, "Probe", target, None)
             .expect_err("a scalar target cannot turn a checked conversion into an unbounded Real");
         assert!(

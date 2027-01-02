@@ -75,14 +75,14 @@
 {{ indent }}__r{{ op.dst }} = {{ captures }}[{{ op.index }}]
 {%- elif op.kind == "FunctionConditional" %}
 {{ indent }}def __conditional_{{ op.dst }}(__values):
-{{ indent }}	__captures = ca.MX.sym('captures', {{ op.capture_count }})
+{{ indent }}	__captures = ca.vertcat(*__values)
 {{ indent }}	def __fallback(__captures):
 {{ indent }}		__result = [None] * {{ op.result_count }}
 {%- for child in op.fallback.ops %}
 {{ scalar_op(child, y=y, out="__result", indent=indent ~ "\t\t") }}
 {%- endfor %}
 {{ indent }}		return ca.vertcat(*__result)
-{{ indent }}	__dispatch = ca.Function('fallback', [__captures], [__fallback(__captures)])
+{{ indent }}	__dispatch = __fallback(__captures)
 {%- for arm in op.arms|reverse %}
 {{ indent }}	def __branch(__captures):
 {{ indent }}		__result = [None] * {{ op.result_count }}
@@ -96,11 +96,12 @@
 {{ scalar_op(child, y=y, out="__condition", indent=indent ~ "\t\t") }}
 {%- endfor %}
 {{ indent }}		return __condition[0] != 0.0
-{{ indent }}	__branch_function = ca.Function('branch', [__captures], [__branch(__captures)])
-{{ indent }}	__switch = ca.Function.if_else('selected', __branch_function, __dispatch)
-{{ indent }}	__dispatch = ca.Function('dispatch', [__captures], [__switch(__predicate(__captures), __captures)])
+{#- Short-circuit MX switches bind the symbols in both arms and their predicate.
+    In-row regions can read time, state or parameters directly, even without
+    explicit function captures. Only the selected arm may run. #}
+{{ indent }}	__dispatch = ca.if_else(__predicate(__captures), __branch(__captures), __dispatch, True)
 {%- endfor %}
-{{ indent }}	return __dispatch(ca.vertcat(*__values))
+{{ indent }}	return __dispatch
 {{ indent }}__result_{{ op.dst }} = __conditional_{{ op.dst }}([{% for offset in range(op.capture_count) %}__r{{ op.capture_start + offset }}, {% endfor %}])
 {%- for offset in range(op.result_count) %}
 {{ indent }}__r{{ op.dst + offset }} = __result_{{ op.dst }}[{{ offset }}]

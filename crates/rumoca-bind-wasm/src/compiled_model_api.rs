@@ -286,11 +286,20 @@ impl WasmCompiledModel {
             capabilities,
         )
         .map_err(|error| WasmError::new(error.to_string()))?;
-        if capabilities.scalar_fallback == Some(true) {
-            renderer
-                .require_scalar_derivative_programs()
+        let fixed;
+        let renderer = if manifest.fixed_scalar_calls() {
+            fixed = renderer
+                .with_retained_fixed_scalar_calls()
                 .map_err(|error| WasmError::new(error.to_string()))?;
-        }
+            &fixed
+        } else {
+            if capabilities.scalar_fallback == Some(true) {
+                renderer
+                    .require_scalar_derivative_programs()
+                    .map_err(|error| WasmError::new(error.to_string()))?;
+            }
+            renderer
+        };
         manifest
             .files
             .iter()

@@ -24,7 +24,7 @@ impl TypeChecker {
         }
 
         if value_required && let [arg] = args {
-            self.check_real_domain(comp, name, arg);
+            self.check_real_domain(comp, name, arg, type_table);
         }
         self.check_builtin_arity(comp, name, args);
         self.check_array_builtin_shapes(comp, name, args, type_table);

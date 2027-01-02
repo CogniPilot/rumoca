@@ -18,6 +18,7 @@ mod editor_surface_session_tests;
 mod editor_surface_tests;
 mod hover_definition_timing_tests;
 mod hover_preview_tests;
+mod lens_scope_tests;
 mod multi_source_root_completion_tests;
 mod open_and_nested_model_tests;
 mod render_target_tests;

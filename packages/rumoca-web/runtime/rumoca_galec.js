@@ -214,7 +214,7 @@ function checkedSourceFiles(target, result, edited) {
   for (const file of files) {
     const { path, content } = file ?? {};
     if (typeof path !== "string" || path.trim() !== path || /[\\/:\0]/.test(path) ||
-        !(hasAlg && path.endsWith(".alg") || hasC && /\.[ch]$/.test(path)) ||
+        !(hasAlg && path === model + ".alg" || hasC && /^.+\.[ch]$/.test(path)) ||
         names.has(path) || typeof content !== "string" || !content.trim()) {
       throw new Error("Invalid, duplicate or empty GALEC source file");
     }
@@ -223,6 +223,20 @@ function checkedSourceFiles(target, result, edited) {
   if (files[0].path !== model + (hasAlg ? ".alg" : ".c") ||
       (hasC && (!names.has(model + ".h") || !names.has(model + ".c")))) {
     throw new Error("Incomplete or misordered GALEC model files");
+  }
+  if (hasC) {
+    // Both C targets emit a model pair and a model-independent kernel pair.
+    // Rust owns the filenames. Reject truncated lists before publication.
+    let sharedPairs = 0;
+    for (const name of names) {
+      if (name.endsWith(".alg")) continue;
+      const stem = name.slice(0, -2);
+      if (!names.has(stem + ".h") || !names.has(stem + ".c")) {
+        throw new Error("Incomplete GALEC C source pair");
+      }
+      if (stem !== model && name.endsWith(".c")) sharedPairs++;
+    }
+    if (!sharedPairs) throw new Error("Missing GALEC shared sources");
   }
   return files;
 }

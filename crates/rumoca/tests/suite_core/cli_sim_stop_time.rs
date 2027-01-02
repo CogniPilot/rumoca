@@ -214,3 +214,50 @@ fn bench_selects_caller_overrides_and_applies_scenario_parameters() {
         "{diagnostic}"
     );
 }
+
+#[test]
+fn scenario_runs_preserve_explicit_parameter_guard_retention() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    std::fs::write(
+        root.join("Branch.mo"),
+        "model Branch
+           parameter Real p=1;
+           Real a, b, x(start=0,fixed=true);
+         equation
+           a=time+1;
+           b=time+3;
+           if p > 0 then der(x)=a; else der(x)=b; end if;
+         end Branch;",
+    )
+    .unwrap();
+    let path = "rumoca-scenario.toml";
+    std::fs::write(
+        root.join(path),
+        "[rumoca]\nversion='1'\ntask='simulate'\n[model]\nfile='Branch.mo'\nname='Branch'\n[sim]\nsolver='rk-like'\ndt=0.1\nt_end=1.0\n[parameters]\np=-1\n",
+    )
+    .unwrap();
+
+    let fixed = bench_in(root, &["--config", path]);
+    assert!(!fixed.status.success(), "{fixed:?}");
+    assert!(String::from_utf8_lossy(&fixed.stderr).contains("EX003"));
+    let args = ["--config", path, "--retain-parameter-guards"];
+    let bench = bench_in(root, &args);
+    assert!(bench.status.success(), "{bench:?}");
+
+    let run = Command::new(env!("CARGO_BIN_EXE_rumoca"))
+        .current_dir(root)
+        .args(["sim", "--output", "branch.csv"])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(run.status.success(), "{run:?}");
+    let table = std::fs::read_to_string(root.join("branch.csv")).unwrap();
+    let mut rows = table.lines();
+    let header = rows.next().unwrap();
+    let last = rows.next_back().unwrap();
+    let column = header.split(',').position(|s| s == "x").unwrap();
+    let x: f64 = last.split(',').nth(column).unwrap().parse().unwrap();
+    // With p=-1 the active equation integrates time+3 from 0 to 1.
+    assert!((x - 3.5).abs() < 1e-9, "last x was {x}");
+}

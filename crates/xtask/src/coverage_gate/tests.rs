@@ -442,6 +442,42 @@ fn promotion_fixture(
 }
 
 #[test]
+fn release_profile_checks_the_measured_checkout_without_promoting_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    coverage_fixture(root, CANDIDATES, 82.5);
+    let output = root.join("target/llvm-cov");
+    let path = output.join("coverage-instrumentation.json");
+    let mut inventory: source_inventory::Inventory =
+        serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let commit = promotion_fixture(root, &output, &mut inventory);
+    let bytes = serde_json::to_vec(&inventory).unwrap();
+    fs::write(&path, &bytes).unwrap();
+    let baseline = root.join(DEFAULT_BASELINE_FILE_REL);
+    let original = fs::read(&baseline).unwrap();
+
+    verify_profile(root, &output, &commit).expect("a complete release profile needs no promotion");
+    let mismatch = verify_profile(root, &output, &"0".repeat(40)).unwrap_err();
+    assert!(
+        mismatch
+            .to_string()
+            .contains("instrumentation source mismatch")
+    );
+    assert_eq!(fs::read(&path).unwrap(), bytes);
+
+    inventory.scope.feature_args = vec!["--all-features".into()];
+    fs::write(&path, serde_json::to_vec(&inventory).unwrap()).unwrap();
+    let error = verify_profile(root, &output, &commit).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("coverage profile evidence incomplete")
+    );
+    assert_eq!(fs::read(baseline).unwrap(), original);
+    assert!(!output.join("coverage-ci-receipt.json").exists());
+}
+
+#[test]
 fn promotion_records_only_the_workspace_line_coverage() {
     let dir = tempfile::tempdir().unwrap();
     coverage_fixture(dir.path(), CANDIDATES, 82.5);

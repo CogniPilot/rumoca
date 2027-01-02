@@ -25,20 +25,41 @@ impl SolveTemplateRenderer {
             Arc::new(artifacts),
             calls.clone(),
         );
-        let mut renderer = solve_render_context_value_with_handles(handle, Some(""), dae_entry, 0)?;
+        let renderer = solve_render_context_value_with_handles(handle, Some(""), dae_entry, 0)?;
+        renderer.attach_fixed_calls(&problem, &calls)
+    }
+
+    /// Select the same typed scalar view on a retained renderer. Its model
+    /// owns both the row programs and call table, including for event rows.
+    pub fn with_retained_fixed_scalar_calls(&self) -> Result<Self, CodegenError> {
+        let host = self.host.as_ref().ok_or_else(|| {
+            CodegenError::template("fixed scalar calls require a retained Solve model")
+        })?;
+        let renderer = Self {
+            context: self.context.clone(),
+            unlowered_derivative: self.unlowered_derivative,
+            host: self.host.clone(),
+        };
+        renderer.attach_fixed_calls(&host.model.problem, &host.model.pure_calls)
+    }
+
+    fn attach_fixed_calls(
+        mut self,
+        problem: &solve::SolveProblem,
+        calls: &solve::SolvePureCallTable,
+    ) -> Result<Self, CodegenError> {
         let owners = calls
             .owners()
             .iter()
             .map(fixed_scalar_owner)
             .collect::<Result<Vec<_>, _>>()?;
-        if let Err(refusal) = renderer.require_scalar_derivative_programs()
-            && !fixed_rows(&problem.continuous.derivative_rhs, &calls, &owners)
+        if let Err(refusal) = self.require_scalar_derivative_programs()
+            && !fixed_rows(&problem.continuous.derivative_rhs, calls, &owners)
         {
             return Err(refusal);
         }
-        renderer.context =
-            minijinja::context! { fixed_scalar_owners => owners, ..renderer.context };
-        Ok(renderer)
+        self.context = minijinja::context! { fixed_scalar_owners => owners, ..self.context };
+        Ok(self)
     }
 }
 

@@ -77,6 +77,29 @@ async function assertFlatModelicaRoundtrip(wasm, flatDescriptor, flatFiles, comp
   }
 }
 
+function assertFixedRustCalls(wasm) {
+  const source = `model Relay
+    Real x(start=1, fixed=true);
+    discrete Real u(start=-1, fixed=true);
+  equation
+    der(x) = u;
+    when x <= 0 then u = 1; elsewhen x > 0 then u = -1; end when;
+  end Relay;`;
+  const target = "rust-fixed-ode";
+  const direct = wasm.render_target_for_source(source, "Relay", target, "", "{}");
+  const owned = wasm.compile_with_options(source, "Relay", JSON.stringify({ representations: ["dae", "solve"] }));
+  try {
+    const retained = JSON.parse(owned.render_target(target, "", "{}"));
+    for (const result of [direct, retained]) {
+      const files = assertFiles(result, "fixed Rust typed event calls");
+      assert.deepEqual(files.map((file) => file.path), ["Relay_fixed_ode.rs"]);
+      assert.match(files[0].content, /pub fn derivative_rhs_into\(/);
+    }
+  } finally {
+    owned.free();
+  }
+}
+
 function algorithmManifest(path, events = true) {
   return `version = 1
 name = "browser-source-preview"
@@ -132,6 +155,7 @@ async function run() {
     if (target === "jax-ode") assertDecayJax(files);
     if (target === "flat-modelica") flatFiles = files;
   }
+  assertFixedRustCalls(wasm);
   const compiled = JSON.parse(wasm.compile(decay, "SympyDecay"));
   assert.equal(compiled.balance.is_balanced, true, "the actual workshop model must compile");
   await assertFlatModelicaRoundtrip(wasm, targets.find((target) => target.id === "flat-modelica"), flatFiles, compiled);

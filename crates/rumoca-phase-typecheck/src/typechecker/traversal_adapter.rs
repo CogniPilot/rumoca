@@ -88,7 +88,7 @@ pub(crate) trait TypeCheckTraversalCallbacks {
         None
     }
 
-    fn translation_condition(&self, _condition: &Expression) -> Option<bool> {
+    fn translation_condition(&self, _condition: &Expression, _types: &TypeTable) -> Option<bool> {
         None
     }
 
@@ -162,7 +162,10 @@ impl<C: TypeCheckTraversalCallbacks> TypeCheckTraversal<'_, C> {
             self.visit_expression(condition)?;
             let decision = self
                 .value_required
-                .then(|| self.callbacks.translation_condition(condition))
+                .then(|| {
+                    self.callbacks
+                        .translation_condition(condition, self.type_table)
+                })
                 .flatten();
             self.value_required = decision == Some(true);
             visit(self, body)?;
@@ -244,8 +247,11 @@ impl<C: TypeCheckTraversalCallbacks> TypeCheckTraversal<'_, C> {
     ) -> ControlFlow<()> {
         if let Some(filter) = filter {
             self.visit_expression(filter)?;
-            self.value_required =
-                self.value_required && self.callbacks.translation_condition(filter) == Some(true);
+            self.value_required = self.value_required
+                && self
+                    .callbacks
+                    .translation_condition(filter, self.type_table)
+                    == Some(true);
         }
         self.visit_expression(expr)
     }

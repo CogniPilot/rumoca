@@ -95,14 +95,14 @@ impl TypeCheckTraversalCallbacks for TypeChecker {
         types: &TypeTable,
     ) -> Vec<TypeId> {
         let domains = self.expression_index_domains(base, types);
-        // Grouping can put the subscript outside the component reference.
-        // Only a path with a known remaining shape proves rank and extents.
-        if let Some(path) = rumoca_ir_ast::expression_component_path(base)
-            && let Some(mut shape) = self.infer_expression_shape(base, types)
+        // Grouped references and array-valued expressions share rank and
+        // bounds checks. A constructor has a source location but no path.
+        if let Some(mut shape) = index_value::SourceOperand::new(self, types).shape(base)
             && let Some(location) = base.get_location()
         {
+            let path = rumoca_ir_ast::expression_component_path(base);
             self.validate_subscript_group(
-                &path,
+                path.as_ref(),
                 &mut shape,
                 subscripts,
                 location,
@@ -171,8 +171,8 @@ impl TypeCheckTraversalCallbacks for TypeChecker {
         self.iteration_has_element(range, types)
     }
 
-    fn translation_condition(&self, condition: &Expression) -> Option<bool> {
-        self.parameter_condition_value(condition)
+    fn translation_condition(&self, condition: &Expression, types: &TypeTable) -> Option<bool> {
+        self.parameter_condition_value(condition, types)
     }
 
     /// MLS §8.3.4: a parameter if-equation contributes only its selected
@@ -180,9 +180,9 @@ impl TypeCheckTraversalCallbacks for TypeChecker {
     fn select_if_equation_branch(
         &mut self,
         cond_blocks: &[rumoca_ir_ast::EquationBlock],
-        _type_table: &TypeTable,
+        types: &TypeTable,
     ) -> Option<usize> {
-        self.select_parameter_if_branch(cond_blocks)
+        self.select_parameter_if_branch(cond_blocks, types)
     }
 
     /// MLS §8.3.5: the condition of a when-equation must be a Boolean

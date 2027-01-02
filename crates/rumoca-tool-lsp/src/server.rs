@@ -133,6 +133,9 @@ pub struct ModelicaLanguageServer {
             BTreeMap<source_root_runtime::SourceViewKey, source_root_runtime::ScopedSourceView>,
         >,
     >,
+    // An unscoped workspace with no ambient roots can host one exact profile.
+    // Once claimed, other requests always use independent compiler sessions.
+    primary_lens_roots: Arc<std::sync::OnceLock<Vec<String>>>,
     is_source_view: bool,
     /// Effective `rumoca.inlayHints.parameterNames` setting, read once from the
     /// client's initialization options. Defaults to `None` (hints off).
@@ -195,6 +198,7 @@ impl ModelicaLanguageServer {
             initial_source_root_paths: Arc::new(RwLock::new(Vec::new())),
             source_root_paths: Arc::new(RwLock::new(Vec::new())),
             scoped_source_views: Default::default(),
+            primary_lens_roots: Default::default(),
             is_source_view: false,
             parameter_name_hint_mode: Arc::new(RwLock::new(
                 handlers::ParameterNameHintMode::default(),
@@ -1737,7 +1741,7 @@ impl LanguageServer for ModelicaLanguageServer {
             return Ok(params);
         };
         if let Some(view) = self
-            .source_view_for_uri(&uri)
+            .source_view_for_request(&uri, Some(&data.model_name))
             .await
             .map_err(tower_lsp::jsonrpc::Error::invalid_params)?
         {
@@ -1747,14 +1751,7 @@ impl LanguageServer for ModelicaLanguageServer {
         let Some(doc_snapshot) = self.document_snapshot(&uri_path).await else {
             return Ok(params);
         };
-        let settings = self
-            .simulation_request_settings_for_model_prewarm(&data.model_name)
-            .await;
-        let source_root_paths = if self.is_source_view || settings.source_root_paths.is_empty() {
-            self.source_root_paths.read().await.clone()
-        } else {
-            settings.source_root_paths
-        };
+        let source_root_paths = self.source_root_paths.read().await.clone();
         let loaded_any = self
             .ensure_source_roots_loaded_with_paths(
                 &doc_snapshot.content,

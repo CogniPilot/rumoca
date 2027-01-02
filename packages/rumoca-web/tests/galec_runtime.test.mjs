@@ -81,3 +81,18 @@ test("runtime re-exports the GALEC helper", () => {
   );
   assert.match(runtimeSource, /export async function renderGalecFilesWithRuntime/);
 });
+
+test("GALEC C previews require complete model and shared source pairs", () => {
+  for (const target of ["galec-production", "embedded-c-galec"]) {
+    const alg = target === "galec-production" ? ["pkg_Model.alg"] : [];
+    const model = ["pkg_Model.c", "pkg_Model.h"];
+    const shared = ["rumoca_galec_kernels.h", "rumoca_galec_kernels.c"];
+    const complete = [...alg, ...model, ...shared];
+    assert.deepEqual(galecResultToFiles(target, preview(target, complete)).map(f => f.path), complete);
+    for (const extra of [[], [shared[0]], [shared[1]], [shared[0], "other.c"],
+      [...shared, "orphan.h"], [...shared, "orphan.c"], [...shared, "other.alg"]]) {
+      const partial = preview(target, [...alg, ...model, ...extra]);
+      assert.throws(() => galecResultToFiles(target, partial), /GALEC/);
+    }
+  }
+});
