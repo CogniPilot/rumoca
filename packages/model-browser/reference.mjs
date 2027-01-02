@@ -104,23 +104,35 @@ function showClass(entry, text) {
   }
 }
 
+const matchLimit = 30;
+
 function showMatches() {
   const query = $('class-search').value.trim().toLowerCase();
   const matches = $('class-matches');
   matches.replaceChildren();
-  matches.hidden = !query;
-  if (!query) return;
-  const result = Array.from(classes.values())
-    .filter(entry => entry.id.toLowerCase().includes(query) || entry.description.toLowerCase().includes(query))
-    .sort((a,b) => Number(b.id.split('.').at(-1).toLowerCase() === query) -
-      Number(a.id.split('.').at(-1).toLowerCase() === query));
-  for (const entry of result.slice(0,30)) {
+  matches.hidden = !query || !classes || $('doc-version').value !== selectedVersion;
+  if (matches.hidden) return;
+
+  // Keep index order within each rank, even when an exact path follows many descendants.
+  const paths = [], names = [], partial = [];
+  let total = 0;
+  for (const entry of classes.values()) {
+    const id = entry.id.toLowerCase();
+    if (!id.includes(query) && !entry.description.toLowerCase().includes(query)) continue;
+    const group = id === query ? paths : id.slice(id.lastIndexOf('.')+1) === query ? names : partial;
+    if (group.length < matchLimit) group.push(entry.id);
+    total++;
+  }
+  const ranked = [...paths,...names,...partial];
+  for (const [index,id] of ranked.slice(0,matchLimit).entries()) {
     const item = elt('li');
-    item.append(classLink(entry.id));
+    const link = classLink(id);
+    if (index < paths.length + names.length) link.className = 'exact';
+    item.append(link);
     matches.append(item);
   }
-  if (!result.length) matches.append(elt('li','No matches in this version. Try a shorter class name.'));
-  if (result.length > 30) matches.append(elt('li','Showing 30 of ' + result.length + ' matches'));
+  if (!total) matches.append(elt('li','No matches in this version. Try a shorter class name.'));
+  if (total > matchLimit) matches.append(elt('li','Showing '+matchLimit+' of '+total+' matches'));
 }
 
 $('class-search').addEventListener('input',showMatches);
@@ -149,11 +161,17 @@ function selectVersion(versions) {
   select.replaceChildren(...versions.map(({name,local}) => new Option(local?'Local preview':name,name)));
   select.disabled = false;
   select.addEventListener('change',() => {
+    showMatches();
     location.href = classUrl(query.get('class') || 'Rumoca',select.value);
   });
   const selected = versions.find(({name}) => name === selectedVersion);
   if (!selected) throw Error('Version '+selectedVersion+' has no Modelica source index.');
   select.value = selected.name;
+  window.addEventListener('pageshow',event => {
+    if (!event.persisted) return;
+    select.value = selectedVersion;
+    showMatches();
+  });
   return selected;
 }
 
@@ -170,6 +188,7 @@ async function loadClass(id) {
     const ast = await parseSource(text,source.path);
     for (const [name,entry] of describeAst(ast,source.path)) classes.set(name,entry);
   }
+  if (!directory) showMatches();
   indexChildren();
   const entry = classes.get(id);
   if (!entry?.line) throw Error('Class '+id+' is unavailable in '+selectedVersion+'.');
@@ -185,6 +204,7 @@ try {
     const index = await fetchDocumentation(directory,'index');
     classes = new Map(index.filter(entry => published.has(entry.path)).map(entry => [entry.id,entry]));
   } else classes = sourceIndex(paths);
+  showMatches();
   $('doc-packages').append(...[...classes.values()].filter(entry => !entry.parent)
     .map(entry => classLink(entry.id)));
   await loadClass(query.get('class') || 'Rumoca');

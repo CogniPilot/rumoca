@@ -173,6 +173,7 @@ dialog:has(#details){width:min(49rem,94vw);max-height:91dvh;padding:1.4rem 1.65r
 #doc-packages{display:flex;flex-wrap:wrap;gap:.5rem 1.2rem;margin-bottom:1.25rem}
 #doc-packages a[aria-current]{font-weight:650;color:var(--gui-text)}
 #class-name,#class-path li{overflow-wrap:anywhere}
+#class-matches .exact{font-weight:700}
 #class-matches{margin:0;padding:.6rem 1.8rem;max-height:20rem;overflow:auto;background:var(--gui-panel);border:1px solid var(--gui-line);border-radius:.35rem;overflow-wrap:anywhere}
 #class-path ol{display:flex;flex-wrap:wrap;gap:.45rem;list-style:none;margin:0 0 .75rem;padding:0;font-size:.9rem}
 #class-path li+li:before{content:"/";margin-right:.45rem;color:#657e88}
