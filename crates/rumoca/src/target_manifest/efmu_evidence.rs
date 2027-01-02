@@ -29,6 +29,7 @@ pub(super) fn capture(
         "choices":package.product_choices(),
         "compact_workspace":block.workspace().compact(),
         "shared_calls":block.shared_calls(),
+        "terminal_plan":block.terminal_plan(),
         "selection": if manifest.product_graph.is_some() {"product_graph"}
             else if manifest.embedded_schedule.is_some() {"embedded_schedule"} else {"policy"},
     });

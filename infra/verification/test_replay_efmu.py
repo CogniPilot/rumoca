@@ -17,6 +17,29 @@ def refused(action, reason):
     raise AssertionError(f"accepted invalid evidence: {reason}")
 
 
+def terminal_controls(original):
+    record, files = original
+    changed = copy.deepcopy(record)
+    schedule = changed["schedule"]
+    plan = schedule.get("terminal_plan")
+    if plan is None:
+        # The portable CI fixture has no placement. Inject an unissued one.
+        schedule["terminal_plan"] = {
+            "operations": [None, "skip", {"cell": {"slot": 1, "indices": [0]}}],
+            "direct": [1],
+            "normal_status": 0,
+            "elided": [],
+        }
+    else:
+        plan["normal_status"] ^= 1
+    refused(lambda: verify.check_schema(changed), "schedule hash")
+    changed["schedule_sha256"] = verify.digest(verify.canonical(schedule))
+    verify.check_schema(changed)
+    refused(lambda: verify.compare((changed, files), original), "replayed evidence")
+    schedule["terminal_plan"]["operations"] = ["unknown"]
+    refused(lambda: verify.check_schema(changed), "unknown action")
+
+
 def negative_controls(args):
     verify.require(
         verify.archive_name("GalecCliPkg.Inner") == "GalecCliPkg_Inner.efmu",
@@ -25,6 +48,7 @@ def negative_controls(args):
     for name in ("A..B", ".A", "A.", "A.B/../C"):
         refused(lambda name=name: verify.archive_name(name), "unsafe model name")
     original = verify.package(args.package, args.receipt_sha256)
+    terminal_controls(original)
     record, files = original
     changed = copy.deepcopy(record)
     changed["schedule"]["compact_workspace"] = not changed["schedule"][

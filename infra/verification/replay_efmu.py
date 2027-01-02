@@ -49,6 +49,39 @@ def canonical(data):
     ).encode()
 
 
+def check_terminal_plan(plan):
+    """Check the wire shape only. Reissue the checked placement during replay."""
+    if plan is None:
+        return
+
+    def indices(values):
+        return type(values) is list and all(type(i) is int and i >= 0 for i in values)
+
+    require(
+        type(plan) is dict
+        and plan.keys() == {"operations", "direct", "normal_status", "elided"}
+        and type(plan["operations"]) is list
+        and indices(plan["direct"])
+        and indices(plan["elided"])
+        and type(plan["normal_status"]) is int
+        and 0 <= plan["normal_status"] < 2**32,
+        "invalid terminal plan",
+    )
+    for action in plan["operations"]:
+        if action is None or action == "skip":
+            continue
+        require(type(action) is dict and action.keys() == {"cell"}, "unknown action")
+        cell = action["cell"]
+        require(
+            type(cell) is dict
+            and cell.keys() == {"slot", "indices"}
+            and type(cell["slot"]) is int
+            and cell["slot"] >= 0
+            and indices(cell["indices"]),
+            "invalid terminal cell",
+        )
+
+
 def check_schema(record):
     require(type(record) is dict, "expected an evidence object")
     require(record.get("format") == "rumoca.efmu-evidence.v1", "unknown format")
@@ -77,8 +110,11 @@ def check_schema(record):
         and schedule["selection"] in ("policy", "product_graph", "embedded_schedule"),
         "invalid schedule",
     )
+    # Earlier v1 issuers had no placement field. Replay requires the exact
+    # field set (including explicit null) produced by the pinned compiler.
+    check_terminal_plan(schedule.get("terminal_plan"))
     require(
-        digest(canonical(record["schedule"])) == record["schedule_sha256"],
+        digest(canonical(schedule)) == record["schedule_sha256"],
         "schedule hash mismatch",
     )
 

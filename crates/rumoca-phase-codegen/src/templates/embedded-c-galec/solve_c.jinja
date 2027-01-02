@@ -25,6 +25,8 @@
     {{ "int32_t" if slot.value_type.scalar.kind == "integer" else ctype(slot.value_type) }} rumoca_galec_flat{{ id }}[{{ count(slot.value_type) }}];
 {%- elif action == "load" and (transfer.load or (fault_edge and transfer.store_on_fault)) %}
     (void)memcpy(ctx->rumoca_galec_flat{{ id }}, &self->{{ name }}, sizeof self->{{ name }});
+{%- elif action == "store" and prog.terminal is defined and id in prog.terminal.direct -%}
+{#- The issued terminal cells have already written this field. -#}
 {%- elif (action == "store" and transfer.store) or (action == "fault" and transfer.store_on_fault) %}
     (void)memcpy(&self->{{ name }}, ctx->rumoca_galec_flat{{ id }}, sizeof self->{{ name }});
 {%- endif -%}

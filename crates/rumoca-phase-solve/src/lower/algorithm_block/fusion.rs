@@ -4,6 +4,9 @@
 //! In particular 0*x, x*1 and the order of both operands survive.
 mod finite;
 mod resources;
+mod terminal;
+
+pub use terminal::{Action, TerminalPlan};
 
 use super::*;
 

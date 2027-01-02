@@ -28,6 +28,7 @@ mod expressions;
 mod faults;
 mod functions;
 mod fusion;
+pub use fusion::{Action, TerminalPlan};
 mod row_contraction;
 
 #[cfg(test)]

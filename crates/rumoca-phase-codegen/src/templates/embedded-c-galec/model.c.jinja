@@ -214,7 +214,7 @@ if ({{ dst }} != 0 && (({{ dst }} < 0) != ({{ b }} < 0))) {
 {%- macro program(prog, P, mode, inputs, outputs, fault, run) -%}
 {
 {% set statements -%}
-{% for ty in prog.register_types -%}{% if count(ty)|int == 1 and prog.unread[loop.index0] != "dead" and prog.inline_of[loop.index0] is none and prog.alias_of[loop.index0] is none and prog.forward_to[loop.index0] is none and prog.same_as[loop.index0] is none and (prog.pass_of is not defined or prog.pass_of[loop.index0] is none) -%}
+{% for ty in prog.register_types -%}{% if count(ty)|int == 1 and (prog.terminal is not defined or loop.index0 not in prog.terminal.elided) and prog.unread[loop.index0] != "dead" and prog.inline_of[loop.index0] is none and prog.alias_of[loop.index0] is none and prog.forward_to[loop.index0] is none and prog.same_as[loop.index0] is none and (prog.pass_of is not defined or prog.pass_of[loop.index0] is none) -%}
 {{ ctype(ty) }} {{ P | replace("ctx->", "") }}r{{ loop.index0 }}[1] = {0};
 (void){{ P | replace("ctx->", "") }}r{{ loop.index0 }}; /*rumoca_galec_void_candidate*/
 {% endif %}{% endfor -%}
@@ -228,7 +228,15 @@ if ({{ dst }} != 0 && (({{ dst }} < 0) != ({{ b }} < 0))) {
 {%- if trace|length > 0 and trace != run.previous %}{{ trace }}
 {% endif -%}
 {%- set run.previous = trace -%}
+{%- set action = prog.terminal.operations[loop.index0] if prog.terminal is defined else none -%}
+{%- if action is none -%}
 {{ operation(issued.operation, prog, P ~ "x" ~ loop.index0 ~ "_", P, mode, inputs, outputs, fault, run) -}}
+{%- elif action == "skip" -%}
+{%- elif action.cell is defined and issued.operation.operation == "update_element" -%}
+{%- set cell = action.cell -%}
+self->{{ field_names[cell.slot] }}{% for index in cell.indices %}[{{ index }}]{% endfor %} = ({{ slot_ctype(prog, cell.slot, mode) }}){{ opnd(prog, P, issued.operation.value, mode, inputs, outputs, "[0]") }};
+{% else -%}{{ fail("unsupported-feature:embedded-c-solve:terminal-action") }}
+{% endif -%}
 {% endfor -%}
 {% endset -%}
 {% if statements | trim | length > 0 -%}
@@ -567,6 +575,9 @@ if ({{ c_symbol_policy.function_symbol(solve_block.function_names[op.owner]) }}(
 
 {%- macro method(name, prog) -%}
 {%- set backup = prog.boundary.rollback -%}
+{%- if prog.terminal is defined and prog.terminal.operations|length != prog.operations|length -%}
+{{ fail("unsupported-feature:embedded-c-solve:terminal-length") }}
+{%- endif -%}
 {#- Track the sites that emit a transfer, including nested regions. A method
     without a fault edge needs neither a dummy branch nor a backup copy. -#}
 {%- set fault = namespace(used=false, action="goto rumoca_galec_fault;") -%}
@@ -576,7 +587,11 @@ if ({{ c_symbol_policy.function_symbol(solve_block.function_names[op.owner]) }}(
 void {{ c_model }}_{{ name }}({{ c_model }}State *self) {
     {{ c_model }}Scratch *const scratch = &self->rumoca_galec_scratch;
     struct {{ c_model }}RumocaGalec{{ name | capitalize }} *const ctx = &scratch->methods.{{ name }};
+{%- if prog.terminal is defined %}
+    (void)ctx;
+{%- else %}
     uint32_t rumoca_galec_status = 0u;
+{%- endif %}
 {%- if not (solve_block.sharing and name == "dostep") %}
     for (size_t k = 0; k < 6u; ++k) {
         ctx->rumoca_galec_st[k] = false;
@@ -591,12 +606,17 @@ void {{ c_model }}_{{ name }}({{ c_model }}State *self) {
 {{- matrix_fields(prog, solve_block.slots, c_state_symbols, "load", fault.used) }}
 {{ body | indent(4, true) }}
 {{- matrix_fields(prog, solve_block.slots, c_state_symbols, "store") }}
+{%- if prog.terminal is defined %}
+{%- if fault.used %}{{ fail("unsupported-feature:embedded-c-solve:terminal-fault") }}{% endif %}
+    self->rumoca_galec_error_signal_status = {{ prog.terminal.normal_status }}u;
+{%- else %}
     for (size_t k = 0; k < 6u; ++k) {
         if (ctx->rumoca_galec_st[k]) {
             rumoca_galec_status |= (uint32_t)1u << k;
         }
     }
     self->rumoca_galec_error_signal_status = rumoca_galec_status;
+{%- endif %}
 {%- if fault.used %}
     return;
 rumoca_galec_fault:

@@ -163,7 +163,12 @@ pub(super) fn solve_block_value(
             representatives: block.shared_calls().iter().map(|entry| entry.2).collect(),
         })
     };
-    project_block(block, sources, block.workspace(), sharing)
+    let terminal = block
+        .terminal_plan()
+        .map(serde_json::to_value)
+        .transpose()
+        .map_err(|error| CodegenError::template(format!("Solve terminal plan: {error}")))?;
+    project_block(block, sources, block.workspace(), sharing, terminal)
 }
 
 #[cfg(test)]
@@ -174,7 +179,7 @@ fn fixture_block_value(
     let plan = block
         .workspace_layout(false)
         .map_err(CodegenError::template)?;
-    project_block(block, sources, &plan, None)
+    project_block(block, sources, &plan, None, None)
 }
 
 #[derive(Serialize)]
@@ -188,6 +193,7 @@ fn project_block(
     sources: &rumoca_core::SourceMap,
     workspace: &SolveBlockWorkspace,
     sharing: Option<Sharing>,
+    terminal: Option<serde_json::Value>,
 ) -> Result<Value, CodegenError> {
     let mut status_bits = 0..;
     let slots = block
@@ -256,6 +262,9 @@ fn project_block(
     mark_aliased_loads(&mut json);
     place_block_frames(&mut json, block, workspace)?;
     mark_region_links(&mut json);
+    if let Some(plan) = terminal {
+        json["do_step"]["terminal"] = plan;
+    }
     let digest = block
         .digest()
         .map_err(|error| CodegenError::template(format!("Solve block digest: {error}")))?;

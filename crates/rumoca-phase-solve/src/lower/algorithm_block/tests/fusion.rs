@@ -335,3 +335,52 @@ fn quoted_status_names_bind_the_output_and_never_the_implicit_bit() {
         }
     }
 }
+
+#[test]
+fn terminal_publication_preserves_live_signed_seeds_and_requires_permission() {
+    use rumoca_ir_solve::SolveOperation;
+    let source = projection(repeated());
+    let deployed = lower_algorithm_block(&source, binary32()).unwrap();
+    let plan = deployed.terminal_plan().unwrap();
+    assert_eq!(plan.direct, [1, 2, 3, 4]);
+    assert_eq!(plan.normal_status, 0);
+    let ops = deployed.do_step().program().operations();
+    assert_eq!(plan.operations.len(), ops.len());
+    assert!(plan.elided.windows(2).all(|w| w[0] < w[1]));
+    let mut cells = Vec::new();
+    for (op, action) in ops.iter().zip(&plan.operations) {
+        match op.operation() {
+            SolveOperation::UpdateElement {
+                destination, value, ..
+            } => {
+                assert!(plan.elided.contains(&destination.index()));
+                assert!(!plan.elided.contains(&value.index()));
+                let Some(Action::Cell { slot, indices }) = action else {
+                    panic!("missing direct cell")
+                };
+                assert_eq!(*slot, 1 + cells.len() / 2);
+                assert_eq!(indices.as_slice(), &[cells.len() % 2]);
+                cells.push(*value);
+            }
+            SolveOperation::Binary { lhs, rhs, .. } => {
+                assert!(action.is_none());
+                assert!(!plan.elided.contains(&lhs.index()));
+                assert!(!plan.elided.contains(&rhs.index()));
+            }
+            SolveOperation::Store { .. } => assert_eq!(action.as_ref(), Some(&Action::Skip)),
+            _ => {}
+        }
+    }
+    assert_eq!(cells.len(), 8);
+    assert_eq!(cells[..2], cells[4..6]);
+    assert_ne!(cells[0], cells[2]);
+    let portable = source
+        .clone()
+        .with_emission_policy(source.emission_policy());
+    assert!(
+        lower_algorithm_block(&portable, binary32())
+            .unwrap()
+            .terminal_plan()
+            .is_none()
+    );
+}
