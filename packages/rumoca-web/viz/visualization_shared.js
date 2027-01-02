@@ -144,24 +144,31 @@
         return JSON.stringify(workspaceModelicaSourceMap(entries, options));
     }
 
-    function workspaceSourceRootSourceMap(entries, sourceRootPaths = []) {
+    function selectedRootSources(entries, sourceRootPaths, { excludePath, archiveExclusions } = {}) {
         const roots = normalizeStringArray(sourceRootPaths)
             .map(normalizeWorkspaceSourceRootPath)
             .filter(Boolean);
-        if (roots.length === 0) {
-            return {};
-        }
+        const focus = normalizeWorkspaceSourceRootPath(normalizeWorkspacePath(excludePath));
         const sources = {};
         for (const entry of Array.isArray(entries) ? entries : []) {
-            const path = normalizeWorkspaceSourceRootPath(entry && entry.path);
-            if (!path || !path.endsWith('.mo') || typeof (entry && entry.content) !== 'string') {
+            const archive = archiveExclusions !== undefined && entry?.sourceKind === 'packageArchive';
+            if (!archive && roots.length === 0) continue;
+            const path = normalizeWorkspaceSourceRootPath(entry?.path);
+            if (!path?.endsWith('.mo') || path === focus || typeof entry.content !== 'string') {
                 continue;
             }
-            if (roots.some((root) => isInsideWorkspaceSourceRoot(path, root))) {
+            // Imported archives are host-local roots. A declared path belongs to
+            // the workspace plan even when this focus explicitly deselects it.
+            if (roots.some(root => isInsideWorkspaceSourceRoot(path, root))
+                || (archive && !archiveExclusions.some(root => isInsideWorkspaceSourceRoot(path, root)))) {
                 sources[path] = entry.content;
             }
         }
         return sources;
+    }
+
+    function workspaceSourceRootSourceMap(entries, sourceRootPaths = []) {
+        return selectedRootSources(entries, sourceRootPaths);
     }
 
     function workspaceSourceRootSourcesJson(entries, sourceRootPaths = []) {
@@ -176,7 +183,10 @@
                 excludePath,
                 excludeSourceRootPaths: [...declared, ...effective],
             }),
-            sourceRoots: workspaceSourceRootSourcesJson(entries.filter(entry => normalizeWorkspacePath(entry?.path) !== normalizeWorkspacePath(excludePath)), effective),
+            sourceRoots: JSON.stringify(selectedRootSources(entries, effective, {
+                excludePath,
+                archiveExclusions: declared.map(normalizeWorkspaceSourceRootPath).filter(Boolean),
+            })),
         };
     }
 

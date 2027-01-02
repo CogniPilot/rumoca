@@ -109,3 +109,43 @@ test("an explicit workspace root dot includes every local model except focus", (
   assert.deepEqual(JSON.parse(plan.workspaceSources), {});
   assert.deepEqual(JSON.parse(plan.sourceRoots), {"Other.mo":"Other"});
 });
+
+test("a loaded package archive remains an external root for a standalone editor", () => {
+  const archive = "libraries/msl-slice/Modelica";
+  const files = [
+    { path: "Main.mo", content: "model Main end Main;" },
+    { path: "Helper.mo", content: "model Helper end Helper;" },
+    { path: archive + "/package.mo", sourceKind: "packageArchive", content: "package Modelica end Modelica;" },
+    { path: archive + "/Electrical/package.mo", sourceKind: "packageArchive", content: "within Modelica; package Electrical end Electrical;" },
+    { path: archive + "/README.md", sourceKind: "packageArchive", content: "notes" },
+  ];
+  const plan = { effectiveSourceRootPaths: [], declaredSourceRootPaths: [] };
+  const active = workspaceSourcesForPlan(files, "Main.mo", plan);
+  assert.deepEqual(Object.keys(JSON.parse(active.sourceRoots)), [files[2].path, files[3].path]);
+  assert.deepEqual(JSON.parse(active.workspaceSources), { "Helper.mo": files[1].content });
+  const focused = workspaceSourcesForPlan(files, files[2].path, plan);
+  assert.deepEqual(Object.keys(JSON.parse(focused.sourceRoots)), [files[3].path]);
+  const alias = workspaceSourcesForPlan(files, archive + "/Electrical/../package.mo", plan);
+  assert.deepEqual(alias, focused);
+  const unloaded = workspaceSourcesForPlan(files.slice(0, 2), "Main.mo", plan);
+  assert.equal(unloaded.sourceRoots, "{}");
+  assert.deepEqual(workspaceSourceRootSourceMap(files, []), {});
+});
+
+test("workspace scope owns declared archive paths without hiding independent imports", () => {
+  const files = ["A", "B", "Extra"].map(name => ({
+    path: `libraries/${name}/package.mo`, sourceKind: "packageArchive", content: name,
+  }));
+  const declaredSourceRootPaths = ["libraries/A", "./libraries/B"];
+  const select = effectiveSourceRootPaths => workspaceSourcesForPlan(files, "Main.mo", {
+    declaredSourceRootPaths, effectiveSourceRootPaths,
+  });
+  assert.deepEqual(JSON.parse(select([]).sourceRoots), { [files[2].path]: "Extra" });
+  assert.deepEqual(JSON.parse(select(["libraries/B"]).sourceRoots), {
+    [files[1].path]: "B", [files[2].path]: "Extra",
+  });
+  const excluded = workspaceSourcesForPlan(files, "Main.mo", {
+    declaredSourceRootPaths: ["libraries"], effectiveSourceRootPaths: [],
+  });
+  assert.deepEqual(excluded, { sourceRoots: "{}", workspaceSources: "{}" });
+});
