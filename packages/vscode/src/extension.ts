@@ -524,6 +524,8 @@ function probeServerExecutable(serverPath: string): ServerProbeResult {
 interface SimulationExecutionSettings {
     tEnd: number;
     dt?: number;
+    atol?: number;
+    rtol?: number;
     solver: 'auto' | 'bdf' | 'rk-like';
     outputDir: string;
     sourceRootPaths: string[];
@@ -1011,6 +1013,9 @@ function resolveWorkspaceRootFallback(): string | undefined {
 }
 
 interface ScenarioSimulationConfigResponse {
+    ok?: boolean;
+    error?: string;
+    parameterOverrides?: Record<string, number>;
     preset?: ModelSimulationPreset;
     defaults?: SimulationExecutionSettings;
     effective?: SimulationExecutionSettings;
@@ -1059,14 +1064,10 @@ interface SimulationCompleteNotification {
     diagnostic?: unknown;
 }
 
-interface CodegenTargetFile {
-    path: string;
-    content: string;
-}
-
 interface CodegenTargetRenderResponse {
     ok?: boolean;
-    files?: CodegenTargetFile[];
+    paths?: string[];
+    outputRoot?: string;
     error?: string;
 }
 
@@ -1076,6 +1077,7 @@ interface ScenarioConfigResponse {
     model?: string;
     target?: string;
     outputDir?: string;
+    defaultOutputDir?: string;
     viewerMode?: 'results_panel' | 'external_web';
     viewerPreferExternal?: boolean;
     simMode?: 'as_fast_as_possible' | 'realtime' | 'lockstep';
@@ -1257,22 +1259,6 @@ async function storeSelectedSimulationModel(
     );
 }
 
-function scenarioDefaultOutputDir(document: vscode.TextDocument): string {
-    const stem = sanitizeScenarioStem(path.basename(document.uri.fsPath));
-    return `${stem}_out`;
-}
-
-function resolveScenarioOutputDir(
-    document: vscode.TextDocument,
-    configuredOutputDir: string | undefined,
-): string {
-    const raw = trimMaybeString(configuredOutputDir) || scenarioDefaultOutputDir(document);
-    if (path.isAbsolute(raw)) {
-        return raw;
-    }
-    return path.resolve(path.dirname(document.uri.fsPath), raw);
-}
-
 function scenarioResultDirectory(
     document: vscode.TextDocument,
     configuredOutputDir: string | undefined,
@@ -1301,15 +1287,7 @@ function resolveResultDocumentPath(
         : path.resolve(raw);
 }
 
-function resolveTargetOutputPath(outputRoot: string, targetPath: string): string {
-    const normalizedRoot = path.resolve(outputRoot);
-    const resolved = path.resolve(normalizedRoot, targetPath);
-    const relative = path.relative(normalizedRoot, resolved);
-    if (relative.startsWith('..') || path.isAbsolute(relative)) {
-        throw new Error(`Target attempted to write outside output directory: ${targetPath}`);
-    }
-    return resolved;
-}
+
 
 async function sendExecuteCommand<T>(
     command: string,
@@ -1359,7 +1337,8 @@ function workspaceRelativeTemplatePath(
 async function getScenarioSimulationConfig(
     model: string,
     workspaceRoot: string | undefined,
-    fallback: SimulationSettings
+    fallback: SimulationSettings,
+    document: vscode.TextDocument
 ): Promise<ScenarioSimulationConfigResponse | undefined> {
     return await sendScenarioCommand<ScenarioSimulationConfigResponse>(
         'rumoca.scenario.getSimulationConfig',
@@ -1367,6 +1346,8 @@ async function getScenarioSimulationConfig(
             workspaceRoot,
             model,
             fallback,
+            uri: document.uri.toString(),
+            source: document.getText(),
         }
     );
 }
@@ -1404,23 +1385,7 @@ async function getModelParameterMetadata(
     return [];
 }
 
-function scenarioParameterOverrides(config?: Record<string, unknown>): Record<string, number> {
-    const parameters = config?.parameters;
-    if (!parameters || typeof parameters !== 'object' || Array.isArray(parameters)) {
-        return {};
-    }
-    const result: Record<string, number> = {};
-    for (const [name, value] of Object.entries(parameters as Record<string, unknown>)) {
-        if (typeof name !== 'string' || !name.trim()) {
-            continue;
-        }
-        const numeric = typeof value === 'number' ? value : Number(value);
-        if (Number.isFinite(numeric)) {
-            result[name] = numeric;
-        }
-    }
-    return result;
-}
+
 
 async function renderScenarioConfig(config: Record<string, unknown>): Promise<string> {
     const response = await sendScenarioCommand<{ ok?: boolean; content?: unknown; error?: string }>(
@@ -1687,6 +1652,7 @@ async function runRumocaSimulation(
     modelUri: string,
     model: string,
     settings: SimulationExecutionSettings,
+    expectedContent: string,
     onProgress?: (message: string) => void,
 ): Promise<SimulationRunResult> {
     if (onProgress) {
@@ -1694,11 +1660,14 @@ async function runRumocaSimulation(
     }
     const accepted = await sendScenarioCommand<BackgroundRequestAccepted>('rumoca.scenario.startSimulation', {
         uri: modelUri,
+        expectedContent,
         model,
         settings: {
             solver: settings.solver,
             tEnd: settings.tEnd,
             dt: settings.dt ?? null,
+            atol: settings.atol ?? null,
+            rtol: settings.rtol ?? null,
             sourceRootPaths: settings.sourceRootPaths ?? [],
             parameterOverrides: settings.parameterOverrides ?? {},
         },
@@ -3281,7 +3250,7 @@ export async function activate(context: vscode.ExtensionContext) {
             throw new Error('Codegen scenario requires [model].name and [codegen].target.');
         }
         const workspaceRoot = resolveWorkspaceRootForDocument(document) ?? resolveWorkspaceRootFallback();
-        const renderedFiles = await vscode.window.withProgress(
+        const rendered = await vscode.window.withProgress(
             {
                 location: vscode.ProgressLocation.Notification,
                 title: `Rendering ${model} with ${target}...`,
@@ -3290,26 +3259,15 @@ export async function activate(context: vscode.ExtensionContext) {
             async () => {
                 const response = await sendWorkspaceCommand<CodegenTargetRenderResponse>(
                     'rumoca.workspace.renderTarget',
-                    { uri: document.uri.toString(), model, target },
+                    { uri: document.uri.toString(), model, target, materialize: true },
                 );
-                if (!response?.ok || !Array.isArray(response.files)) {
-                    throw new Error(response?.error ?? 'rumoca-lsp did not return rendered target output.');
+                if (!response?.ok || !Array.isArray(response.paths) || !response.paths.length || !response.outputRoot) {
+                    throw new Error(response?.error ?? 'rumoca-lsp did not materialize target output.');
                 }
-                return response.files;
+                return { writtenPaths: response.paths, outputRoot: response.outputRoot };
             },
         );
-        if (renderedFiles.length === 0) {
-            throw new Error('Target rendered no files.');
-        }
-        const outputRoot = resolveScenarioOutputDir(document, scenario.outputDir);
-        await fs.promises.mkdir(outputRoot, { recursive: true });
-        const writtenPaths = [];
-        for (const file of renderedFiles) {
-            const outputPath = resolveTargetOutputPath(outputRoot, file.path);
-            await fs.promises.mkdir(path.dirname(outputPath), { recursive: true });
-            await fs.promises.writeFile(outputPath, file.content, 'utf-8');
-            writtenPaths.push(outputPath);
-        }
+        const { writtenPaths, outputRoot } = rendered;
         const firstDocument = await vscode.workspace.openTextDocument(writtenPaths[0]);
         await vscode.window.showTextDocument(firstDocument, {
             preview: false,
@@ -3319,7 +3277,7 @@ export async function activate(context: vscode.ExtensionContext) {
             ? path.relative(workspaceRoot, outputRoot).split(path.sep).join('/')
             : outputRoot;
         vscode.window.showInformationMessage(
-            `Rendered ${renderedFiles.length} file${renderedFiles.length === 1 ? '' : 's'} to ${relativeOutput}.`,
+            `Rendered ${writtenPaths.length} file${writtenPaths.length === 1 ? '' : 's'} to ${relativeOutput}.`,
         );
         log(`Rendered target for ${model}: ${target} -> ${outputRoot}`);
     };
@@ -3343,6 +3301,8 @@ export async function activate(context: vscode.ExtensionContext) {
         const runConfig = vscode.workspace.getConfiguration('rumoca');
         const defaults = getSimulationSettings(runConfig);
         clearSimulationDiagnostic(document);
+        const version = document.version;
+        const expectedContent = document.getText();
         const scenario = await getScenarioConfig(documentUri);
         if (!scenario?.ok) {
             const detail = scenario?.error ?? 'Failed to load Rumoca scenario.';
@@ -3382,12 +3342,18 @@ export async function activate(context: vscode.ExtensionContext) {
         }
 
         const workspaceRoot = resolveWorkspaceRootForDocument(document) ?? resolveWorkspaceRootFallback();
-        const scenarioConfig = await getScenarioSimulationConfig(model, workspaceRoot, defaults);
-        const scenarioConfigFull = await getScenarioConfigFull(document.uri.toString(), document.getText());
-        const parameterOverrides = scenarioParameterOverrides(scenarioConfigFull?.config);
+        const scenarioConfig = await getScenarioSimulationConfig(model, workspaceRoot, defaults, document);
+        if (document.version !== version || document.isClosed) {
+            vscode.window.showWarningMessage('Scenario changed while selecting settings. Run it again.');
+            return;
+        }
+        if (!scenarioConfig?.effective || scenarioConfig.ok === false) {
+            vscode.window.showErrorMessage(scenarioConfig?.error || 'Could not validate selected scenario.');
+            return;
+        }
         const settings = {
-            ...(scenarioConfig?.effective ?? defaults),
-            parameterOverrides,
+            ...scenarioConfig.effective,
+            parameterOverrides: scenarioConfig.parameterOverrides ?? {},
         };
         for (const diagnostic of scenarioConfig?.diagnostics ?? []) {
             log(`scenario config warning: ${diagnostic}`);
@@ -3401,11 +3367,15 @@ export async function activate(context: vscode.ExtensionContext) {
                     cancellable: false,
                 },
                 async (progress) =>
-                    runRumocaSimulation(document.uri.toString(), model, settings, (message) =>
+                    runRumocaSimulation(document.uri.toString(), model, settings, expectedContent, (message) =>
                         progress.report({ message })
                     ),
             );
 
+            if (document.version !== version || document.isClosed) {
+                vscode.window.showWarningMessage('Scenario changed during simulation. Discarded stale results.');
+                return;
+            }
             if (result.exitCode !== 0) {
                 const details = (result.stderr || `rumoca exited with code ${result.exitCode}`).trim();
                 log(`Simulation failed for ${model}: ${details}`);

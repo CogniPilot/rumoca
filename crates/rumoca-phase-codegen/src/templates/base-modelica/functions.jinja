@@ -3,7 +3,7 @@
     rendered once, here, so every target that writes a standalone Modelica
     class defines exactly the functions its equations call. -#}
 {#- A flattened hierarchical name as a quoted Modelica identifier -#}
-{%- macro qname(name) -%}{{ ("'" ~ name ~ "'") if ("." in name or "$" in name) else name }}{%- endmacro -%}
+{%- macro qname(name) -%}{{ name | modelica_flat_name }}{%- endmacro -%}
 {#- Inside a function the names are those of its own components, not of model variables -#}
 {%- set function_cfg = {
   "power": "^",

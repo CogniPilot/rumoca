@@ -26,6 +26,14 @@ impl InheritedMember {
     }
 }
 
+/// How the first name in a lexical lookup was exposed (MLS §5.3.1).
+/// Two imports can denote the same declaration through different packages.
+pub enum LookupOrigin<'a> {
+    Member(ScopeId),
+    Import(&'a Import),
+    Predefined,
+}
+
 /// MLS §5.3: Scope tree for name lookup.
 ///
 /// The scope tree tracks the hierarchical structure of scopes and
@@ -218,6 +226,23 @@ impl ScopeTree {
         name: &ComponentPath,
         exclude: Option<DefId>,
     ) -> Option<(DefId, Option<ScopeId>)> {
+        self.lookup_with_origin(scope, name, exclude)
+            .map(|(id, origin)| {
+                let owner = match origin {
+                    LookupOrigin::Member(owner) => Some(owner),
+                    LookupOrigin::Import(_) | LookupOrigin::Predefined => None,
+                };
+                (id, owner)
+            })
+    }
+
+    /// Keep the selected import with the declaration without repeating lookup.
+    pub fn lookup_with_origin(
+        &self,
+        scope: ScopeId,
+        name: &ComponentPath,
+        exclude: Option<DefId>,
+    ) -> Option<(DefId, LookupOrigin<'_>)> {
         let mut current = Some(scope);
 
         while let Some(scope_id) = current {
@@ -232,21 +257,23 @@ impl ScopeTree {
                 .copied()
                 .filter(|&id| exclude.is_none_or(|ex| id != ex));
             if let Some(id) = member_result {
-                return Some((id, Some(scope_id)));
+                return Some((id, LookupOrigin::Member(scope_id)));
             }
 
             // Check imports (skip if it matches the excluded DefId)
             let import_result = s
                 .imports
                 .iter()
-                .find_map(|import| import.resolves(name))
-                .filter(|&id| exclude.is_none_or(|ex| id != ex));
-            if let Some(id) = import_result {
-                return Some((id, None));
+                .find_map(|import| import.resolves(name).map(|id| (id, import)))
+                .filter(|&(id, _)| Some(id) != exclude);
+            if let Some((id, import)) = import_result {
+                return Some((id, LookupOrigin::Import(import)));
             }
 
             if let Some(inherited) = s.inherited_members.get(name) {
-                return inherited.candidate(exclude).map(|id| (id, Some(scope_id)));
+                return inherited
+                    .candidate(exclude)
+                    .map(|id| (id, LookupOrigin::Member(scope_id)));
             }
 
             // MLS §5.3.1: an encapsulated boundary exposes predefined names,
@@ -257,7 +284,7 @@ impl ScopeTree {
                     .get(name)
                     .copied()
                     .filter(|&id| exclude.is_none_or(|ex| id != ex))
-                    .map(|id| (id, None));
+                    .map(|id| (id, LookupOrigin::Predefined));
             }
 
             current = self.next_lookup_scope(scope_id, s);

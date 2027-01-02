@@ -976,7 +976,7 @@ fn effective_partial(class: &ClassDef, def: &StoredDefinition) -> bool {
             && current.initial_equations.is_empty()
             && current.algorithms.is_empty()
             && current.initial_algorithms.is_empty()
-            && current.enum_literals.is_empty()
+            && !current.is_enumeration()
             && current.extends.len() == 1;
         if !is_alias {
             return false;

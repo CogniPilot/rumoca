@@ -26,10 +26,10 @@ impl ConnectionParams {
 }
 
 mod range_family;
-pub(crate) use range_family::declared_component_rank;
 #[cfg(test)]
 use range_family::range_connection_endpoint_template;
 use range_family::try_compact_range_subscript_connection;
+pub(crate) use range_family::{declared_component_extent, declared_component_rank};
 
 struct ConnectionEval<'a> {
     params: &'a ConnectionParams,
@@ -39,9 +39,11 @@ struct ConnectionEval<'a> {
     /// cannot be told). Used to place the implicit indices of an endpoint
     /// written without subscripts, such as `drones.rendered` for `drones[2]`.
     rank: &'a DeclaredRank<'a>,
+    extent: &'a DeclaredExtent<'a>,
 }
 
-/// The declared array rank of a component, by its name parts.
+/// Extent of one declared axis, in the owning modification environment.
+pub(crate) type DeclaredExtent<'a> = dyn Fn(&[&str], usize) -> Option<i64> + 'a;
 pub(crate) type DeclaredRank<'a> = dyn Fn(&[&str]) -> Option<usize> + 'a;
 
 impl std::ops::Deref for ConnectionEval<'_> {
@@ -63,7 +65,15 @@ pub fn extract_connections(
     params: &ConnectionParams,
     source_map: &SourceMap,
 ) -> InstantiateResult<Vec<ast::InstanceConnection>> {
-    extract_connections_with_evaluator(equations, prefix, params, source_map, &|_| None, &|_| None)
+    extract_connections_with_evaluator(
+        equations,
+        prefix,
+        params,
+        source_map,
+        &|_| None,
+        &|_| None,
+        &|_, _| None,
+    )
 }
 
 pub(crate) fn extract_connections_with_evaluator(
@@ -73,11 +83,13 @@ pub(crate) fn extract_connections_with_evaluator(
     source_map: &SourceMap,
     integer: &dyn Fn(&ast::Expression) -> Option<i64>,
     rank: &DeclaredRank<'_>,
+    extent: &DeclaredExtent<'_>,
 ) -> InstantiateResult<Vec<ast::InstanceConnection>> {
     let params = &ConnectionEval {
         params,
         integer,
         rank,
+        extent,
     };
     if connection_params_debug_enabled() {
         let mut ints: Vec<_> = params.integers.iter().collect();
@@ -169,9 +181,7 @@ fn extract_connections_from_equation(
             cond_blocks,
             else_block,
         } => {
-            // For if-equations, try to evaluate the condition using parameters.
-            // If the condition is a simple parameter reference, use it to select the branch.
-            // Otherwise, extract connections from ALL branches (conservative).
+            // Structural topology is extracted from the selected branch alone.
             extract_connections_from_if_equation(
                 connections,
                 cond_blocks,
@@ -202,9 +212,8 @@ fn extract_connections_from_equation(
 
 /// Extract connections from an if-equation.
 ///
-/// Tries to evaluate the condition using parameters. If successful, only
-/// extracts from the selected branch. Otherwise, extracts from all branches
-/// to ensure no connections are missed.
+/// A connect topology must be selected at translation time, never derived
+/// by unioning mutually exclusive branches.
 fn extract_connections_from_if_equation(
     connections: &mut Vec<ast::InstanceConnection>,
     cond_blocks: &[rumoca_ir_ast::EquationBlock],
@@ -213,42 +222,36 @@ fn extract_connections_from_if_equation(
     params: &ConnectionEval<'_>,
     source_map: &SourceMap,
 ) -> InstantiateResult<()> {
-    let selected_branch = try_select_branch(cond_blocks, else_block, prefix, params);
-
-    if let Some(branch_eqs) = selected_branch {
-        // Condition was evaluated - only extract from selected branch
-        for nested_eq in &branch_eqs {
-            extract_connections_from_equation(connections, nested_eq, prefix, params, source_map)?;
-        }
-        return Ok(());
-    }
-
-    // Condition couldn't be evaluated, so retain the existing conservative
-    // branch extraction behavior for structural if-equations.
-    extract_connections_from_all_branches(
-        connections,
-        cond_blocks,
-        else_block,
-        prefix,
-        params,
-        source_map,
-    )
-}
-
-/// Extract connections from all branches of an if-equation.
-///
-/// Used when the condition cannot be evaluated at compile time.
-fn extract_connections_from_all_branches(
-    connections: &mut Vec<ast::InstanceConnection>,
-    cond_blocks: &[rumoca_ir_ast::EquationBlock],
-    else_block: &Option<Vec<ast::Equation>>,
-    prefix: &ast::QualifiedName,
-    params: &ConnectionEval<'_>,
-    source_map: &SourceMap,
-) -> InstantiateResult<()> {
-    for block in cond_blocks {
-        for nested_eq in &block.eqs {
-            extract_connections_from_equation(connections, nested_eq, prefix, params, source_map)?;
+    for (index, block) in cond_blocks.iter().enumerate() {
+        match try_eval_bool_expr(&block.cond, &params.bools, params, prefix) {
+            Some(true) => {
+                for nested_eq in &block.eqs {
+                    extract_connections_from_equation(
+                        connections,
+                        nested_eq,
+                        prefix,
+                        params,
+                        source_map,
+                    )?;
+                }
+                return Ok(());
+            }
+            Some(false) => {}
+            None => {
+                let has_future_connections = cond_blocks[index..]
+                    .iter()
+                    .any(|block| equations_contain_connect(&block.eqs))
+                    || else_block.as_deref().is_some_and(equations_contain_connect);
+                if has_future_connections {
+                    return Err(Box::new(InstantiateError::structural_param_error(
+                        "conditional connection".to_string(),
+                        "connect topology requires a translation-time selected branch (MLS §9.1)"
+                            .to_string(),
+                        block.cond.span(),
+                    )));
+                }
+                return Ok(());
+            }
         }
     }
     if let Some(else_eqs) = else_block {
@@ -296,7 +299,7 @@ fn extract_connections_from_for_equation(
     let index_name = &first_index.ident.text;
 
     // Try to evaluate the range to get concrete index values, using integer params
-    if let Some(range_values) = expand_for_range(&first_index.range, &params.integers, prefix) {
+    if let Some(range_values) = expand_for_range(&first_index.range, params, prefix) {
         for value in range_values {
             // Substitute the index variable with this value in all equations
             let substituted: Vec<ast::Equation> = equations
@@ -341,7 +344,7 @@ fn try_extract_regular_connection_families(
     source_map: &SourceMap,
 ) -> InstantiateResult<Option<Vec<ast::InstanceConnection>>> {
     let (indices, equations) = rectangular_connection_body(indices, equations);
-    let Some(domain) = regular_connection_domain(&indices, prefix, &params.integers) else {
+    let Some(domain) = regular_connection_domain(&indices, prefix, params) else {
         return Ok(None);
     };
     if domain.scalar_count().ok() == Some(0) {
@@ -451,7 +454,7 @@ fn rectangular_connection_body<'a>(
 fn regular_connection_domain(
     indices: &[&rumoca_ir_ast::ForIndex],
     prefix: &ast::QualifiedName,
-    int_params: &rustc_hash::FxHashMap<String, i64>,
+    context: &ConnectionEval<'_>,
 ) -> Option<rumoca_core::StructuredIndexDomain> {
     let mut names = std::collections::HashSet::new();
     let mut binders = Vec::new();
@@ -460,7 +463,8 @@ fn regular_connection_domain(
         if !names.insert(name) {
             return None;
         }
-        let (lower, step, upper) = connection_range_bounds(&index.range, int_params, prefix)?;
+        let (lower, step, upper) =
+            connection_range_bounds(&index.range, context, prefix, &|| None)?;
         let binder = rumoca_core::StructuredIndexBinder {
             provenance: index.binder?,
             id,
@@ -478,8 +482,9 @@ fn regular_connection_domain(
 
 fn connection_range_bounds(
     expression: &ast::Expression,
-    int_params: &rustc_hash::FxHashMap<String, i64>,
+    context: &ConnectionEval<'_>,
     prefix: &ast::QualifiedName,
+    axis_end: &dyn Fn() -> Option<i64>,
 ) -> Option<(i64, i64, i64)> {
     let ast::Expression::Range {
         start, step, end, ..
@@ -487,10 +492,13 @@ fn connection_range_bounds(
     else {
         return None;
     };
-    let lower = expr_to_i64_with_params(start, int_params, prefix)?;
-    let upper = expr_to_i64_with_params(end, int_params, prefix)?;
+    let index = |expr: &ast::Expression| {
+        eval_index(expr, &context.integers, prefix, context.integer, axis_end)
+    };
+    let lower = index(start)?;
+    let upper = index(end)?;
     let step = match step {
-        Some(value) => expr_to_i64_with_params(value, int_params, prefix)?,
+        Some(value) => index(value)?,
         None => 1,
     };
     (step != 0).then_some((lower, step, upper))
@@ -591,9 +599,6 @@ fn connection_affine_binary(
         OpBinary::Mul | OpBinary::MulElem if rhs.is_binder_free() => {
             checked_scale_affine(lhs, rhs.constant)
         }
-        OpBinary::Div | OpBinary::DivElem if rhs.is_binder_free() && rhs.constant != 0 => {
-            checked_divide_affine(lhs, rhs.constant)
-        }
         _ => None,
     }
 }
@@ -631,28 +636,6 @@ fn checked_scale_affine(
             .coeffs
             .iter()
             .map(|coefficient| i64::try_from(i128::from(*coefficient) * i128::from(scale)).ok())
-            .collect::<Option<Vec<_>>>()?,
-    })
-}
-
-fn checked_divide_affine(
-    form: &rumoca_core::AffineForm,
-    divisor: i64,
-) -> Option<rumoca_core::AffineForm> {
-    if form.constant.checked_rem(divisor)? != 0
-        || form
-            .coeffs
-            .iter()
-            .any(|coefficient| coefficient.checked_rem(divisor) != Some(0))
-    {
-        return None;
-    }
-    Some(rumoca_core::AffineForm {
-        constant: form.constant.checked_div(divisor)?,
-        coeffs: form
-            .coeffs
-            .iter()
-            .map(|coefficient| coefficient.checked_div(divisor))
             .collect::<Option<Vec<_>>>()?,
     })
 }
@@ -709,26 +692,14 @@ fn equations_contain_connect(equations: &[ast::Equation]) -> bool {
 /// Uses integer parameters to resolve parameter references like `m` in `1:m`.
 fn expand_for_range(
     range_expr: &ast::Expression,
-    int_params: &rustc_hash::FxHashMap<String, i64>,
+    context: &ConnectionEval<'_>,
     scope: &ast::QualifiedName,
 ) -> Option<Vec<i64>> {
     let (lower, step, upper) = match range_expr {
-        ast::Expression::Range {
-            start, step, end, ..
-        } => {
-            let lower = expr_to_i64_with_params(start, int_params, scope)?;
-            let upper = expr_to_i64_with_params(end, int_params, scope)?;
-            let step = match step {
-                Some(step) => expr_to_i64_with_params(step, int_params, scope)?,
-                None => 1,
-            };
-            (lower, step, upper)
+        ast::Expression::Range { .. } => {
+            connection_range_bounds(range_expr, context, scope, &|| None)?
         }
-        // Single expression (like just `m` meaning 1:m)
-        _ => {
-            let n = expr_to_i64_with_params(range_expr, int_params, scope)?;
-            (1, 1, n)
-        }
+        _ => (1, 1, context.index(range_expr, scope)?),
     };
     let domain = rumoca_core::StructuredIndexDomain {
         binders: vec![rumoca_core::StructuredIndexBinder {
@@ -749,60 +720,36 @@ fn expand_for_range(
     Some(values)
 }
 
-/// Try to evaluate an expression to i64, using parameter lookup if needed.
-/// Handles literals, parameter references, arithmetic, and `div()`.
+impl ConnectionEval<'_> {
+    fn index(&self, expr: &ast::Expression, scope: &ast::QualifiedName) -> Option<i64> {
+        eval_index(expr, &self.integers, scope, self.integer, &|| None)
+    }
+}
+
+/// Preserve the source result type before discarding the expression. In
+/// particular, even an exact quotient or integral power is Real (MLS §6.7).
+/// 'end' is scoped to the current axis and never captured by an inner index.
+fn eval_index(
+    expr: &ast::Expression,
+    params: &rustc_hash::FxHashMap<String, i64>,
+    scope: &ast::QualifiedName,
+    semantic: &dyn Fn(&ast::Expression) -> Option<i64>,
+    end: &dyn Fn() -> Option<i64>,
+) -> Option<i64> {
+    rumoca_eval_ast::ast_scalar::eval_integer_index(expr, end, &|value| {
+        if let ast::Expression::ComponentReference(reference) = value {
+            return resolve_int_param_ref(reference, params, scope).or_else(|| semantic(value));
+        }
+        semantic(value)
+    })
+}
+
 fn expr_to_i64_with_params(
     expr: &ast::Expression,
-    int_params: &rustc_hash::FxHashMap<String, i64>,
+    params: &rustc_hash::FxHashMap<String, i64>,
     scope: &ast::QualifiedName,
 ) -> Option<i64> {
-    match expr {
-        // Literal integer
-        ast::Expression::Terminal {
-            terminal_type: ast::TerminalType::UnsignedInteger,
-            token,
-            ..
-        } => token.text.parse().ok(),
-
-        // Parameter reference (single-part or multi-part like cellData.nRC)
-        ast::Expression::ComponentReference(cr)
-            if !cr.parts.is_empty() && cr.parts.iter().all(|p| p.subs.is_none()) =>
-        {
-            resolve_int_param_ref(cr, int_params, scope)
-        }
-
-        // Binary arithmetic
-        ast::Expression::Binary { op, lhs, rhs, .. } => {
-            let l = expr_to_i64_with_params(lhs, int_params, scope)?;
-            let r = expr_to_i64_with_params(rhs, int_params, scope)?;
-            rumoca_core::eval_ast_integer_binary(op, l, r)
-        }
-
-        // Unary
-        ast::Expression::Unary { op, rhs, .. } => {
-            let val = expr_to_i64_with_params(rhs, int_params, scope)?;
-            eval_unary_i64(op, val)
-        }
-
-        // Parenthesized
-        ast::Expression::Parenthesized { inner, .. } => {
-            expr_to_i64_with_params(inner, int_params, scope)
-        }
-
-        // Built-in div() function
-        ast::Expression::FunctionCall { comp, args, .. }
-            if comp.parts.len() == 1
-                && comp.parts[0].subs.is_none()
-                && comp.parts[0].ident.text.as_ref() == "div"
-                && args.len() == 2 =>
-        {
-            let a = expr_to_i64_with_params(&args[0], int_params, scope)?;
-            let b = expr_to_i64_with_params(&args[1], int_params, scope)?;
-            a.checked_div(b)
-        }
-
-        _ => None,
-    }
+    eval_index(expr, params, scope, &|_| None, &|| None)
 }
 
 /// Resolve a component reference to an integer parameter value in lexical scope.
@@ -966,31 +913,11 @@ fn substitute_index_in_expr(expr: &ast::Expression, var_name: &str, value: i64) 
     .transform_expression(expr.clone())
 }
 
-/// Try to select a branch based on parameter values.
-///
-/// Returns Some(equations) if a branch was selected, None if the condition
-/// couldn't be evaluated at this stage.
-fn try_select_branch(
-    cond_blocks: &[rumoca_ir_ast::EquationBlock],
-    else_block: &Option<Vec<ast::Equation>>,
-    scope: &ast::QualifiedName,
-    params: &ConnectionEval<'_>,
-) -> Option<Vec<ast::Equation>> {
-    for block in cond_blocks {
-        if try_eval_bool_expr(&block.cond, &params.bools, &params.integers, scope)? {
-            return Some(block.eqs.clone());
-        }
-    }
-
-    // All conditions were false - return else branch
-    Some(else_block.clone().unwrap_or_default())
-}
-
 /// Try to evaluate a boolean expression using parameter values.
 fn try_eval_bool_expr(
     expr: &ast::Expression,
     bool_params: &rustc_hash::FxHashMap<String, bool>,
-    int_params: &rustc_hash::FxHashMap<String, i64>,
+    context: &ConnectionEval<'_>,
     scope: &ast::QualifiedName,
 ) -> Option<bool> {
     match expr {
@@ -1013,7 +940,7 @@ fn try_eval_bool_expr(
             op: rumoca_core::OpUnary::Not,
             rhs: inner,
             ..
-        } => try_eval_bool_expr(inner, bool_params, int_params, scope).map(|v| !v),
+        } => try_eval_bool_expr(inner, bool_params, context, scope).map(|v| !v),
 
         // And expression
         ast::Expression::Binary {
@@ -1022,8 +949,8 @@ fn try_eval_bool_expr(
             rhs,
             ..
         } => {
-            let l = try_eval_bool_expr(lhs, bool_params, int_params, scope)?;
-            let r = try_eval_bool_expr(rhs, bool_params, int_params, scope)?;
+            let l = try_eval_bool_expr(lhs, bool_params, context, scope)?;
+            let r = try_eval_bool_expr(rhs, bool_params, context, scope)?;
             Some(l && r)
         }
 
@@ -1034,15 +961,15 @@ fn try_eval_bool_expr(
             rhs,
             ..
         } => {
-            let l = try_eval_bool_expr(lhs, bool_params, int_params, scope)?;
-            let r = try_eval_bool_expr(rhs, bool_params, int_params, scope)?;
+            let l = try_eval_bool_expr(lhs, bool_params, context, scope)?;
+            let r = try_eval_bool_expr(rhs, bool_params, context, scope)?;
             Some(l || r)
         }
 
         // Integer comparison expressions (e.g., i > 1 after index substitution)
         ast::Expression::Binary { op, lhs, rhs, .. } => {
-            let l = expr_to_i64_with_params(lhs, int_params, scope)?;
-            let r = expr_to_i64_with_params(rhs, int_params, scope)?;
+            let l = context.index(lhs, scope)?;
+            let r = context.index(rhs, scope)?;
             match op {
                 rumoca_core::OpBinary::Gt => Some(l > r),
                 rumoca_core::OpBinary::Ge => Some(l >= r),
@@ -1056,7 +983,7 @@ fn try_eval_bool_expr(
 
         // Parenthesized boolean expression
         ast::Expression::Parenthesized { inner, .. } => {
-            try_eval_bool_expr(inner, bool_params, int_params, scope)
+            try_eval_bool_expr(inner, bool_params, context, scope)
         }
 
         _ => None,
@@ -1138,17 +1065,44 @@ fn evaluated_connection_reference(
     context: &ConnectionEval<'_>,
 ) -> InstantiateResult<ast::ComponentReference> {
     let mut evaluated = reference.clone();
-    for part in &mut evaluated.parts {
-        for subscript in part.subs.as_mut().into_iter().flatten() {
+    for (part_index, part) in evaluated.parts.iter_mut().enumerate() {
+        let Some(subs) = &mut part.subs else { continue };
+        let path = || {
+            reference.parts[..=part_index]
+                .iter()
+                .map(|part| part.ident.text.as_ref())
+                .collect::<Vec<_>>()
+        };
+        // Only trailing colons disappear in the scalar-prefix representation.
+        // Check their full source rank while every written axis is present.
+        if subs
+            .iter()
+            .any(|sub| !matches!(sub, ast::Subscript::Expression(_)))
+            && let Some(rank) = (context.rank)(&path())
+            && subs.len() > rank
+        {
+            return Err(Box::new(InstantiateError::array_dim_mismatch(
+                reference.to_string(),
+                format!("at most {rank} subscripts"),
+                format!("{} subscripts", subs.len()),
+                reference.span,
+            )));
+        }
+        for (axis, subscript) in subs.iter_mut().enumerate() {
             let ast::Subscript::Expression(expression) = subscript else {
                 continue;
             };
             if matches!(expression, ast::Expression::Range { .. }) {
                 continue;
             }
-            let value = expr_to_i64_with_params(expression, &context.integers, prefix)
-                .or_else(|| (context.integer)(expression))
-                .ok_or_else(|| connection_subscript_error(reference))?;
+            let value = eval_index(
+                expression,
+                &context.integers,
+                prefix,
+                context.integer,
+                &|| (context.extent)(&path(), axis),
+            )
+            .ok_or_else(|| connection_subscript_error(reference))?;
             *expression = ast::Expression::Terminal {
                 terminal_type: ast::TerminalType::UnsignedInteger,
                 token: rumoca_core::Token {
@@ -1173,15 +1127,6 @@ fn subscript_to_i64(
     match sub {
         ast::Subscript::Expression(expr) => expr_to_i64_with_params(expr, int_params, scope),
         ast::Subscript::Range { .. } | ast::Subscript::Empty => None,
-    }
-}
-
-/// Evaluate a unary integer operation.
-fn eval_unary_i64(op: &rumoca_core::OpUnary, val: i64) -> Option<i64> {
-    match op {
-        rumoca_core::OpUnary::Minus | rumoca_core::OpUnary::DotMinus => val.checked_neg(),
-        rumoca_core::OpUnary::Plus | rumoca_core::OpUnary::DotPlus => Some(val),
-        _ => None,
     }
 }
 
@@ -1456,7 +1401,12 @@ end RangeMismatch;
         assert_eq!(
             expand_for_range(
                 &empty_range,
-                &rustc_hash::FxHashMap::default(),
+                &ConnectionEval {
+                    params: &ConnectionParams::new(),
+                    integer: &|_| None,
+                    rank: &|_| None,
+                    extent: &|_, _| None
+                },
                 &ast::QualifiedName::new(),
             ),
             Some(Vec::new())
@@ -1618,14 +1568,29 @@ end RangeMismatch;
             rumoca_core::eval_ast_integer_binary(&rumoca_core::OpBinary::Add, i64::MAX, 1),
             None
         );
-        assert_eq!(eval_unary_i64(&rumoca_core::OpUnary::Minus, i64::MIN), None);
+        let negation = ast::Expression::Unary {
+            op: rumoca_core::OpUnary::Minus,
+            rhs: std::sync::Arc::new(make_comp_ref_expr(&["lowest"])),
+            span: rumoca_core::Span::DUMMY,
+        };
         assert_eq!(
-            checked_divide_affine(
+            eval_index(
+                &negation,
+                &Default::default(),
+                &Default::default(),
+                &|_| Some(i64::MIN),
+                &|| None
+            ),
+            None
+        );
+        assert_eq!(
+            connection_affine_binary(
+                &rumoca_core::OpBinary::Div,
                 &rumoca_core::AffineForm {
                     constant: i64::MIN,
                     coeffs: vec![0],
                 },
-                -1,
+                &rumoca_core::AffineForm::constant(-1, 1),
             ),
             None
         );
@@ -1786,6 +1751,7 @@ end RangeMismatch;
         let context = ConnectionEval {
             params: &params,
             integer: &|_| None,
+            extent: &|_, _| None,
             rank: &rank,
         };
         let refused = range_connection_endpoint_template(
@@ -1807,6 +1773,7 @@ end RangeMismatch;
         let unresolved = ConnectionEval {
             params: &params,
             integer: &|_| None,
+            extent: &|_, _| None,
             rank: &none,
         };
         let endpoint = range_connection_endpoint_template(

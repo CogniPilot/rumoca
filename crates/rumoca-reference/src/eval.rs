@@ -51,6 +51,8 @@ pub struct Environment {
 pub enum EvalError {
     /// A name the environment does not bind.
     UnboundVariable(String),
+    /// The expression is outside the exact reference Integer domain.
+    IntegerOverflow,
     /// An operator applied to a type it is not defined on.
     TypeMismatch {
         /// What was being evaluated.
@@ -61,6 +63,7 @@ pub enum EvalError {
 impl std::fmt::Display for EvalError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            EvalError::IntegerOverflow => write!(f, "Integer overflow outside reference domain"),
             EvalError::UnboundVariable(name) => write!(f, "unbound variable `{name}`"),
             EvalError::TypeMismatch { context } => write!(f, "type mismatch in {context}"),
         }
@@ -127,7 +130,10 @@ fn truth(value: Value, context: &str) -> Result<bool, EvalError> {
 fn negate(value: Value) -> Result<Value, EvalError> {
     match value {
         Value::Real(inner) => Ok(Value::Real(-inner)),
-        Value::Integer(inner) => Ok(Value::Integer(-inner)),
+        Value::Integer(inner) => inner
+            .checked_neg()
+            .map(Value::Integer)
+            .ok_or(EvalError::IntegerOverflow),
         Value::Boolean(_) => Err(EvalError::TypeMismatch {
             context: "unary minus".to_owned(),
         }),
@@ -171,17 +177,15 @@ fn arithmetic(op: BinaryOp, lhs: Value, rhs: Value) -> Result<Value, EvalError> 
     }))
 }
 
-/// `+ - *` on two `Integer` operands, saturating rather than wrapping.
-///
-/// MLS does not define `Integer` overflow. Saturating is the choice that cannot
-/// silently produce a plausible wrong answer; a model that reaches the bound is
-/// outside anything slice 1 claims to model.
+/// `+ - *` on two `Integer` operands. Refuse outside the exact domain.
 fn integer_arithmetic(op: BinaryOp, left: i64, right: i64) -> Result<Value, EvalError> {
-    Ok(Value::Integer(match op {
-        BinaryOp::Add => left.saturating_add(right),
-        BinaryOp::Sub => left.saturating_sub(right),
-        _ => left.saturating_mul(right),
-    }))
+    (match op {
+        BinaryOp::Add => left.checked_add(right),
+        BinaryOp::Sub => left.checked_sub(right),
+        _ => left.checked_mul(right),
+    })
+    .map(Value::Integer)
+    .ok_or(EvalError::IntegerOverflow)
 }
 
 /// A numeric operand as `f64`, or a type error.
@@ -201,6 +205,26 @@ fn compare(op: BinaryOp, lhs: Value, rhs: Value) -> Result<Value, EvalError> {
                 context: "relational operator on Boolean".to_owned(),
             }),
         };
+    }
+    if let (Value::Integer(left), Value::Integer(right)) = (lhs, rhs) {
+        return Ok(Value::Boolean(match op {
+            BinaryOp::Less => left < right,
+            BinaryOp::LessEqual => left <= right,
+            BinaryOp::Greater => left > right,
+            BinaryOp::GreaterEqual => left >= right,
+            BinaryOp::Equal => left == right,
+            _ => left != right,
+        }));
+    }
+    // Widen only an Integer in the contiguous exact Binary64 range. A mixed
+    // comparison outside it is outside this reference slice, not a rounded fact.
+    if [lhs, rhs]
+        .iter()
+        .any(|v| matches!(v, Value::Integer(n) if n.unsigned_abs() > (1u64 << 53)))
+    {
+        return Err(EvalError::TypeMismatch {
+            context: "mixed comparison outside exact Binary64 Integer domain".into(),
+        });
     }
     let left = real_operand(lhs, "comparison")?;
     let right = real_operand(rhs, "comparison")?;

@@ -244,6 +244,7 @@ pub(crate) fn prepare_rendered_package(
     let rendered = crate::packaging::render_web_with_session(&manifest.files, &render, artifact)?;
     let checksums = std::collections::BTreeMap::new();
     let context = crate::packaging::ArtifactRenderContext {
+        structured_reference: false,
         session: artifact,
         checksums: &checksums,
     };
@@ -495,6 +496,29 @@ fn lower_algorithm_code(
     .map_err(|diagnostics| galec_projection_error(result, diagnostics, target.unwrap_or("custom")))
 }
 
+/// A package chooses its checked projection per file. The private target
+/// planner constructs both renderers directly from the same lowering witness.
+/// Neither the template nor the public codegen API can substitute a root.
+struct AlgorithmTargetRenderer {
+    emitted: rumoca_phase_codegen::AlgorithmCodeTemplateRenderer,
+    reference: Option<rumoca_phase_codegen::AlgorithmCodeTemplateRenderer>,
+}
+
+impl AlgorithmTargetRenderer {
+    fn render_with_name_and_artifact(
+        &self,
+        template: &str,
+        model: &str,
+        artifact: &crate::packaging::ArtifactRenderContext<'_>,
+    ) -> Result<String, rumoca_phase_codegen::CodegenError> {
+        let renderer = match (&self.reference, artifact.structured_reference) {
+            (Some(reference), true) => reference,
+            _ => &self.emitted,
+        };
+        renderer.render_with_name_and_artifact(template, model, artifact)
+    }
+}
+
 /// The renderer of an Algorithm Code target. An `algorithm-block` target
 /// prints its C from the package's Solve refinement (#483: DAE → GALEC →
 /// Solve IR → C), refined under the target's binary32 profile and declared
@@ -505,48 +529,67 @@ fn algorithm_code_renderer(
     model: &str,
     manifest: &TargetManifest,
     emission_policy: EmissionPolicy,
-) -> Result<rumoca_phase_codegen::AlgorithmCodeTemplateRenderer> {
-    let package = lower_algorithm_code(result, model, manifest.name.as_deref(), emission_policy)?;
-    if manifest.ir != TargetTemplateIr::AlgorithmBlock {
-        return Ok(rumoca_phase_codegen::AlgorithmCodeTemplateRenderer::new(
-            &package,
-            result.dae.source_map(),
-        )?);
-    }
+) -> Result<AlgorithmTargetRenderer> {
     let target = manifest.name.as_deref().unwrap_or("custom");
-    let profile = manifest.algorithm_block_profile()?;
-    let refine = |package| {
-        rumoca_sim::algorithm_block::lower_algorithm_block(package, profile)
-            .map_err(|error| solve_refinement_error(result, &error, target))
+    let pair = if manifest.ir == TargetTemplateIr::AlgorithmBlock
+        && manifest.package.is_some()
+        && emission_policy != EmissionPolicy::reviewable()
+    {
+        Some(
+            rumoca_phase_galec::AlgorithmCodeProjections::lower(
+                &GalecInput::new(&result.dae, model),
+                &GalecOptions {
+                    emission_policy,
+                    ..GalecOptions::default()
+                },
+            )
+            .map_err(|errors| galec_projection_error(result, errors, target))?,
+        )
+    } else {
+        None
     };
-    let block = refine(&package)?;
-    if manifest.package.is_none() || emission_policy == EmissionPolicy::reviewable() {
-        return Ok(
-            rumoca_phase_codegen::AlgorithmCodeTemplateRenderer::with_solve_block(
-                &package,
-                &block,
+    let single;
+    let package = if let Some(pair) = &pair {
+        pair.emitted()
+    } else {
+        single = lower_algorithm_code(result, model, manifest.name.as_deref(), emission_policy)?;
+        &single
+    };
+    if manifest.ir != TargetTemplateIr::AlgorithmBlock {
+        return Ok(AlgorithmTargetRenderer {
+            emitted: rumoca_phase_codegen::AlgorithmCodeTemplateRenderer::new(
+                package,
                 result.dae.source_map(),
             )?,
-        );
+            reference: None,
+        });
     }
-    // A container's AlgorithmCode is the structured reference whatever shaped
-    // its C. The reference must refine too, so a policy admits no container
-    // the default would refuse.
-    let reference = lower_algorithm_code(
-        result,
-        model,
-        manifest.name.as_deref(),
-        EmissionPolicy::reviewable(),
-    )?;
-    refine(&reference)?;
-    Ok(
-        rumoca_phase_codegen::AlgorithmCodeTemplateRenderer::with_solve_block_and_reference(
-            &reference,
-            &package,
-            &block,
-            result.dae.source_map(),
+    let profile = manifest.algorithm_block_profile()?;
+    let refine = |package| {
+        rumoca_sim::algorithm_block::AlgorithmBlockRefinement::issue(package, profile)
+            .map_err(|error| solve_refinement_error(result, &error, target))
+    };
+    let sources = result.dae.source_map();
+    let block = refine(package)?;
+    let reference = if let Some(pair) = &pair {
+        let reference = refine(pair.reference())?;
+        if !pair.same_interface() || reference.root().arithmetic() != block.root().arithmetic() {
+            bail!("inconsistent Algorithm Code container projections");
+        }
+        Some(
+            rumoca_phase_codegen::AlgorithmCodeTemplateRenderer::from_refinement(
+                &reference, sources,
+            )?,
+        )
+    } else {
+        None
+    };
+    Ok(AlgorithmTargetRenderer {
+        emitted: rumoca_phase_codegen::AlgorithmCodeTemplateRenderer::from_refinement(
+            &block, sources,
         )?,
-    )
+        reference,
+    })
 }
 
 fn galec_projection_error(
@@ -629,7 +672,7 @@ fn fmi_component_error(
 /// typed semantic C context at top level, and manifest templates read only
 /// their validated product context below `ctx`.
 fn algorithm_code_web_render<'a>(
-    renderer: &'a rumoca_phase_codegen::AlgorithmCodeTemplateRenderer,
+    renderer: &'a AlgorithmTargetRenderer,
     bundle: &'a TargetBundle,
     model_identifier: &'a str,
 ) -> impl Fn(&str, &crate::packaging::ArtifactRenderContext<'_>) -> Result<String> + 'a {
@@ -1136,7 +1179,7 @@ enum ManifestRenderer {
     NativeFmi(Box<native::NativeTarget>),
     /// A checked Algorithm Code package plus immutable artifact facts.
     AlgorithmCode {
-        renderer: rumoca_phase_codegen::AlgorithmCodeTemplateRenderer,
+        renderer: AlgorithmTargetRenderer,
         artifact: crate::packaging::ArtifactSession,
     },
 }
@@ -1272,6 +1315,7 @@ impl ManifestRenderer {
                 .map_err(Into::into),
             Self::AlgorithmCode { renderer, artifact } => {
                 let context = crate::packaging::ArtifactRenderContext {
+                    structured_reference: false,
                     session: artifact,
                     checksums: &checksums,
                 };

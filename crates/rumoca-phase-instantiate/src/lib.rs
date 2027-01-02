@@ -923,13 +923,25 @@ fn extract_instance_connections(
     };
     let rank =
         |names: &[&str]| connections::declared_component_rank(tree, effective_components, names);
+    let integer = |expression: &ast::Expression| {
+        rumoca_eval_ast::eval_instantiate::try_eval_integer_expr(&eval, expression)
+    };
     connections::extract_connections_with_evaluator(
         equations,
         prefix,
         params,
         &tree.source_map,
-        &|expression| rumoca_eval_ast::eval_instantiate::try_eval_integer_expr(&eval, expression),
+        &integer,
         &rank,
+        &|names, axis| {
+            connections::declared_component_extent(
+                tree,
+                effective_components,
+                names,
+                axis,
+                &integer,
+            )
+        },
     )
 }
 
@@ -1075,7 +1087,7 @@ fn instantiate_class(
             resolved_imports,
             parameter_branch_selections: sections.parameter_branch_selections,
         };
-        overlay.add_class(class_data);
+        overlay.add_class_with_selections(class_data, sections.connection_selections);
 
         Ok(())
     })();
@@ -1085,6 +1097,7 @@ fn instantiate_class(
 
 /// Instance-tree sections converted from one class template.
 struct ClassSections {
+    connection_selections: Vec<ast::ComponentReference>,
     equations: Vec<ast::InstanceEquation>,
     parameter_branch_selections: Vec<ast::InstanceBranchSelection>,
     initial_equations: Vec<ast::InstanceEquation>,
@@ -1110,6 +1123,7 @@ fn class_instance_sections(
         resolvers: Resolvers::new(resolve_effective_components_for_eval, &scope_paths),
     };
     // Convert regular equations in one pass without intermediate equation vectors.
+    let mut connection_selections = Vec::new();
     let mut sections = ClassSections {
         parameter_branch_selections: parameter_branch_selections(
             &template.effective_equations,
@@ -1131,7 +1145,9 @@ fn class_instance_sections(
             qualified_name,
             source_map,
             Some(&eval_ctx),
+            &mut connection_selections,
         )?,
+        connection_selections,
         initial_equations: equations_to_instance_cloned(
             ctx,
             &template.initial_equations,

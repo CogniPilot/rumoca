@@ -447,7 +447,7 @@ fn render_builtin(builtin: &Value, cfg: &ExprConfig) -> RenderResult {
     // These must be handled before render_args() to avoid rendering the
     // wrapper arguments as a flat list.
     match func_name.as_str() {
-        "Smooth" | "NoEvent" | "Homotopy" => {
+        "Smooth" | "NoEvent" | "Homotopy" if !cfg.modelica_builtins => {
             let args_val = get_field(builtin, "args")?;
             // Smooth: arg[1] is the expression (arg[0] is smoothness order)
             // Homotopy: arg[0] is the actual expression (arg[1] is simplified)
@@ -493,7 +493,8 @@ fn render_builtin(builtin: &Value, cfg: &ExprConfig) -> RenderResult {
 
     // Handle Min/Max/Sum with single Array argument: expand to chained calls.
     // Modelica `min({a,b,c})` → C `fmin(fmin(a,b),c)` (not `fmin((double[]){a,b,c})`)
-    if matches!(func_name.as_str(), "Min" | "Max" | "Sum")
+    if !cfg.modelica_builtins
+        && matches!(func_name.as_str(), "Min" | "Max" | "Sum")
         && let args_val = get_field(builtin, "args")?
         && args_val.len() == Some(1)
         && let Ok(first_arg) = args_val.get_item(&Value::from(0))
@@ -595,6 +596,7 @@ fn render_builtin_modelica(func_name: &str, args: &str, _cfg: &ExprConfig) -> St
         // MLS §3.7.4.5 spells the operator in camel case; the lowercase fallback
         // below would emit Modelica that no longer names the builtin.
         "SemiLinear" => format!("semiLinear({})", args),
+        "NoEvent" => format!("noEvent({})", args),
         // The clock operators of MLS 3.7 §16 are spelled in camel case, and
         // the clock constructor is `Clock`.
         "Clock" => format!("Clock({})", args),
@@ -775,10 +777,11 @@ fn render_function_call(func_call: &Value, cfg: &ExprConfig) -> RenderResult {
 /// The name of a called function, as one quoted identifier when it is dotted
 /// and the target asks for that (`quote_function_names`).
 pub(crate) fn quoted_function_name(name: String, cfg: &ExprConfig) -> String {
-    if cfg.quote_function_names && name.contains('.') && !name.starts_with('\'') {
-        return format!("'{name}'");
+    if cfg.quote_function_names {
+        super::modelica_flat_name(name)
+    } else {
+        name
     }
-    name
 }
 
 /// Map Modelica.Math.* function names to their BuiltinCall equivalents.
@@ -855,6 +858,9 @@ fn render_literal(literal: &Value, cfg: &ExprConfig) -> RenderResult {
     }
     if let Ok(s) = get_field(&literal_value, "String") {
         let s = spanned_literal_value(s);
+        if cfg.modelica_builtins {
+            return Ok(super::modelica_string_filter(s.to_string()));
+        }
         return Ok(format!("\"{}\"", s));
     }
     Err(render_err(format!(

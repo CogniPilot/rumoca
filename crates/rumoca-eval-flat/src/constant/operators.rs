@@ -348,28 +348,34 @@ fn eval_div(lhs: &Value, rhs: &Value, span: Span) -> Result<Value, EvalError> {
 }
 
 fn eval_exp(lhs: &Value, rhs: &Value, span: Span) -> Result<Value, EvalError> {
-    match (lhs, rhs) {
-        (Value::Integer(a), Value::Integer(b)) => {
-            if *b >= 0 {
-                a.checked_pow(*b as u32)
-                    .map(Value::Integer)
-                    .ok_or_else(|| integer_overflow_error("integer exponentiation", span))
-            } else {
-                Ok(Value::Real(rumoca_core::real_math::pow(
-                    *a as f64, *b as f64,
-                )))
-            }
-        }
-        (Value::Real(a), Value::Real(b)) => Ok(Value::Real(rumoca_core::real_math::pow(*a, *b))),
-        (Value::Integer(a), Value::Real(b)) => {
-            Ok(Value::Real(rumoca_core::real_math::pow(*a as f64, *b)))
-        }
-        (Value::Real(a), Value::Integer(b)) => Ok(Value::Real(a.powi(*b as i32))),
-        _ => Err(EvalError::type_mismatch(
+    let mismatch = || {
+        EvalError::type_mismatch(
             "numeric",
             format!("{} ^ {}", lhs.type_name(), rhs.type_name()),
             span,
-        )),
+        )
+    };
+    let base = match lhs {
+        Value::Integer(a) => *a as f64,
+        Value::Real(a) => *a,
+        _ => return Err(mismatch()),
+    };
+    let invalid = |reason| EvalError::InvalidPower { reason, span };
+    // The exponent's type, including the distinction between 0 and 0.0,
+    // is significant. Never round an Integer through binary64 to classify it.
+    match rhs {
+        Value::Integer(n) if base == 0.0 && *n < 0 => {
+            Err(invalid("zero base with negative exponent"))
+        }
+        Value::Integer(n) => Ok(Value::Real(rumoca_core::modelica_integer_power(base, *n))),
+        Value::Real(x) if base == 0.0 && *x <= 0.0 => {
+            Err(invalid("zero base with non-positive Real exponent"))
+        }
+        Value::Real(x) if base < 0.0 && x.fract() != 0.0 => {
+            Err(invalid("negative base with non-integral exponent"))
+        }
+        Value::Real(x) => Ok(Value::Real(rumoca_core::real_math::pow(base, *x))),
+        _ => Err(mismatch()),
     }
 }
 

@@ -16,8 +16,11 @@ type ConfigError = rumoca_core::tool_config::ToolConfigError<toml::de::Error>;
 /// Find a configuration file by searching the given directory and its parents.
 ///
 /// Returns the path to the first config file found, or None if no config file exists.
-pub fn find_config(start_dir: &Path) -> Option<PathBuf> {
-    rumoca_core::tool_config::find_nearest_named_config(start_dir, CONFIG_FILE_NAMES)
+pub fn find_config(start_dir: &Path) -> Result<Option<PathBuf>, ConfigError> {
+    Ok(rumoca_core::tool_config::find_nearest_named_config(
+        start_dir,
+        CONFIG_FILE_NAMES,
+    )?)
 }
 
 /// Load configuration from a specific file path.
@@ -31,7 +34,7 @@ pub fn load_config(path: &Path) -> Result<LintOptions, ConfigError> {
 ///
 /// Returns the loaded config, or None if no config file was found.
 pub fn load_config_from_dir(dir: &Path) -> Result<Option<LintOptions>, ConfigError> {
-    match find_config(dir) {
+    match find_config(dir)? {
         Some(path) => Ok(Some(load_config(&path)?)),
         None => Ok(None),
     }
@@ -196,7 +199,7 @@ mod tests {
         let config_path = dir.path().join(".rumoca_lint.toml");
         std::fs::File::create(&config_path).unwrap();
 
-        let found = find_config(dir.path());
+        let found = find_config(dir.path()).expect("configuration lookup");
         assert!(found.is_some());
         assert_eq!(found.unwrap(), config_path);
     }
@@ -204,7 +207,7 @@ mod tests {
     #[test]
     fn test_find_config_not_found() {
         let dir = tempfile::tempdir().unwrap();
-        let found = find_config(dir.path());
+        let found = find_config(dir.path()).expect("configuration lookup");
         assert!(found.is_none());
     }
 

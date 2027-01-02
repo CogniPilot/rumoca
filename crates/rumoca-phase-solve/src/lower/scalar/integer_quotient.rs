@@ -1,4 +1,4 @@
-//! Model-level Integer quotients and relations consume one typed expression owner.
+//! Model-level Integer computations and relations consume one typed expression owner.
 
 use super::*;
 
@@ -9,8 +9,17 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
         scalar: usize,
     ) -> Result<Option<solve::Reg>, LowerError> {
         let span = self.node(expression).provenance().span();
-        let Some((start, _)) = self.emit_exact_integer_expression(expression)? else {
-            return Ok(None);
+        let key = (self.context_id, expression);
+        let start = if let Some(&start) = self.packed_expression_cache.get(&key) {
+            // This exact context already issued the whole packed result.
+            // Reuse it instead of rebuilding an owner for each tensor scalar.
+            start
+        } else {
+            let Some((start, _)) = self.emit_exact_integer_expression(expression)? else {
+                return Ok(None);
+            };
+            self.packed_expression_cache.insert(key, start);
+            start
         };
         let offset = u32::try_from(scalar)
             .map_err(|_| LowerError::contract("typed expression scalar offset overflows", span))?;

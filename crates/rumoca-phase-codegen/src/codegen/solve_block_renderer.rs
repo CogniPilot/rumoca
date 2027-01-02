@@ -73,12 +73,13 @@ impl SolveBlockTemplateRenderer {
         block: &SolveAlgorithmBlock,
         sources: &rumoca_core::SourceMap,
     ) -> Result<Self, CodegenError> {
+        let issued = super::verify_refinement(package.checked_block(), block)?;
         let algorithm_code = crate::views::algorithm_code::AlgorithmCodeView::new(package, sources)
             .map_err(CodegenError::template)?;
         Ok(Self {
             context: minijinja::context! {
                 algorithm_code => Value::from_serialize(algorithm_code),
-                solve_block => solve_block_value(block, sources)?,
+                solve_block => solve_block_value(&issued, sources)?,
                 ir_kind => "solve_algorithm_block",
             },
         })
@@ -198,9 +199,9 @@ struct TracedView {
     #[serde(flatten)]
     view: serde_json::Value,
     traces: BTreeMap<String, crate::views::source_trace::SourceTrace>,
-    /// C literal of every finite or infinite Real constant, keyed
-    /// `<kind>:<bits>`: the shortest decimal that reads back to the same bits.
-    literals: BTreeMap<String, String>,
+    /// The checked Real constant presentation facts, keyed by original bits.
+    /// Templates own every C literal token, including suffixes and NaN helpers.
+    literals: BTreeMap<String, rumoca_ir_solve::SolveRealLiteralFacts>,
     /// [`SolveAlgorithmBlock::digest`] of the block this view prints, in hex:
     /// every C model unit records it, so a reader can recompute it from the
     /// checked package and prove which Solve program the C came from (#483).
@@ -557,16 +558,21 @@ fn place_frame(owner: &mut serde_json::Value, program: &TypedProgram) -> Result<
     Ok(())
 }
 
-/// Every `real32`/`real64` constant kind in the serialized programs.
-fn collect_literals(json: &serde_json::Value, literals: &mut BTreeMap<String, String>) {
+/// Borrow checked typed Real bit patterns from the serialized value view.
+fn collect_literals(
+    json: &serde_json::Value,
+    literals: &mut BTreeMap<String, rumoca_ir_solve::SolveRealLiteralFacts>,
+) {
     match json {
         serde_json::Value::Object(fields) => {
             if let (Some(kind), Some(bits)) = (
                 fields.get("kind").and_then(serde_json::Value::as_str),
                 fields.get("bits").and_then(serde_json::Value::as_u64),
-            ) && let Some(literal) = real_literal(kind, bits)
+            ) && let Ok(value) =
+                serde_json::from_value::<rumoca_ir_solve::SolveValueKind>(json.clone())
+                && let Some(facts) = value.real_literal_facts()
             {
-                literals.insert(format!("{kind}:{bits}"), literal);
+                literals.insert(format!("{kind}:{bits}"), facts);
             }
             for value in fields.values() {
                 collect_literals(value, literals);
@@ -579,29 +585,6 @@ fn collect_literals(json: &serde_json::Value, literals: &mut BTreeMap<String, St
         }
         _ => {}
     }
-}
-
-/// A C literal with exactly the constant's bits; NaN keeps its exact-bits
-/// form (no literal carries a payload).
-fn real_literal(kind: &str, bits: u64) -> Option<String> {
-    let (value, suffix) = match kind {
-        "real32" => (f64::from(f32::from_bits(u32::try_from(bits).ok()?)), "f"),
-        "real64" => (f64::from_bits(bits), ""),
-        _ => return None,
-    };
-    if value.is_nan() {
-        return None;
-    }
-    if value.is_infinite() {
-        let sign = if value < 0.0 { "-" } else { "" };
-        return Some(format!("({sign}HUGE_VAL{})", suffix.to_uppercase()));
-    }
-    let text = if kind == "real32" {
-        format!("{:?}", f32::from_bits(u32::try_from(bits).ok()?))
-    } else {
-        format!("{value:?}")
-    };
-    Some(format!("{text}{suffix}"))
 }
 
 /// Every `provenance` span in the serialized programs, resolved once.

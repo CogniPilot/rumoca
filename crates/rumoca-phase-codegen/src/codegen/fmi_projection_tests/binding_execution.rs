@@ -130,18 +130,6 @@ fn component_from_binding(
     }
     model.problem.solve_layout.parameter_count = 3;
     model.problem.solve_layout.compiled_parameter_len = 3;
-    let rhs = ScalarProgramBlock::with_source_span(
-        vec![vec![
-            LinearOp::Const { dst: 0, value: 0.0 },
-            LinearOp::StoreOutput { src: 0 },
-            LinearOp::StoreOutput { src: 0 },
-        ]],
-        fixture_span()
-            .require_provenance("synthetic binding derivative fixture")
-            .unwrap(),
-    )
-    .unwrap();
-    model.problem.continuous.derivative_rhs = solve::ComputeBlock::from_scalar_program_block(rhs);
     let mut initialization = model.problem.initialization.clone().into_input();
     initialization.update_rhs = block;
     initialization.update_targets = if permuted {

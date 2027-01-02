@@ -36,10 +36,6 @@ const COVERAGE_OUTPUT_DIR: &str = "target/llvm-cov";
 /// judges, written before the steps run since a snapshot has no history.
 const CHANGED_CODE_DIFF: &str = "target/llvm-cov/changed-code.diff";
 
-/// Template targets whose Python packages a local shell need not provide;
-/// their failures are reported but do not fail the gate.
-const OPTIONAL_TEMPLATE_TARGETS: [&str; 2] = ["casadi", "jax"];
-
 #[derive(Debug, Args, Clone, PartialEq, Eq, Default)]
 pub(crate) struct VerifyGateArgs {
     /// Revision to snapshot (default: `HEAD` of this repository)
@@ -68,8 +64,6 @@ pub(crate) struct GateStep {
     pub(crate) program: &'static str,
     pub(crate) args: Vec<String>,
     pub(crate) env: Vec<(&'static str, &'static str)>,
-    /// Template runtime tests: judged by their failing test names.
-    pub(crate) template_runtime: bool,
     /// Runs under the host-wide coverage lock, held from the first such step to
     /// the end of the gate.
     pub(crate) host_lock: bool,
@@ -82,7 +76,6 @@ impl GateStep {
             program: "cargo",
             args: args.iter().map(|arg| (*arg).to_string()).collect(),
             env: Vec::new(),
-            template_runtime: false,
             host_lock: false,
         }
     }
@@ -137,7 +130,7 @@ pub(crate) fn gate_steps(packages: &[String], coverage: bool) -> Vec<GateStep> {
         doc.env.push(("RUSTDOCFLAGS", "-D warnings"));
         steps.push(doc);
     }
-    let mut template = GateStep::cargo(
+    steps.push(GateStep::cargo(
         "template-runtime",
         &[
             "test",
@@ -148,9 +141,7 @@ pub(crate) fn gate_steps(packages: &[String], coverage: bool) -> Vec<GateStep> {
             "--test",
             "suite_template_runtime",
         ],
-    );
-    template.template_runtime = true;
-    steps.push(template);
+    ));
     if coverage {
         steps.extend(coverage_steps());
     }
@@ -232,17 +223,13 @@ pub(crate) fn lock_host(path: &Path) -> Result<fs::File> {
     Ok(file)
 }
 
-/// Failing template tests other than the optional Python targets.
-pub(crate) fn blocking_template_failures(output: &str) -> Vec<&str> {
-    output
-        .lines()
-        .filter(|line| line.starts_with("test ") && line.ends_with("... FAILED"))
-        .filter(|line| {
-            !OPTIONAL_TEMPLATE_TARGETS
-                .iter()
-                .any(|target| line.contains(target))
-        })
-        .collect()
+/// Atomically reserve all paths for one invocation. Identical commits and
+/// different feature selections must never share live snapshots or histories.
+pub(super) fn reserve_run(parent: &Path, rev: &str) -> Result<tempfile::TempDir> {
+    fs::create_dir_all(parent)?;
+    Ok(tempfile::Builder::new()
+        .prefix(&format!("{rev}-"))
+        .tempdir_in(parent)?)
 }
 
 pub(crate) fn run(root: &Path, args: &VerifyGateArgs) -> Result<()> {
@@ -251,8 +238,8 @@ pub(crate) fn run(root: &Path, args: &VerifyGateArgs) -> Result<()> {
         None => root.to_path_buf(),
     };
     let rev = resolve_rev(&repo, args.rev.as_deref().unwrap_or("HEAD"))?;
-    let short = &rev[..rev.len().min(12)];
-    let base = std::env::temp_dir().join("rumoca-gate").join(short);
+    let run = reserve_run(&std::env::temp_dir().join("rumoca-gate"), &rev)?;
+    let base = run.path();
     let snapshot = base.join("snap");
     let target = base.join("target");
     let log_path = base.join("gate.log");
@@ -268,19 +255,32 @@ pub(crate) fn run(root: &Path, args: &VerifyGateArgs) -> Result<()> {
     } else {
         args.crates.clone()
     };
-    let mut log = fs::File::create(&log_path).context(format!("create {}", log_path.display()))?;
+    let mut log = fs::File::create_new(&log_path)
+        .with_context(|| format!("create {}", log_path.display()))?;
+    // Retain diagnostics on every outcome once a job has opened its log.
+    let _retained = run.keep();
     writeln!(
         log,
         "gate: {rev} crates={} coverage={}",
         packages.join(" "),
         args.coverage
     )?;
-    let failed = run_steps(
-        &gate_steps(&packages, args.coverage),
-        &snapshot,
-        &target,
-        &mut log,
-    )?;
+    let steps = gate_steps(&packages, args.coverage);
+    if args.coverage {
+        let runbook = steps
+            .iter()
+            .filter(|step| step.host_lock)
+            .map(|step| format!("{} {}", step.program, step.args.join(" ")))
+            .collect::<Vec<_>>()
+            .join("\n");
+        fs::write(
+            snapshot
+                .join(COVERAGE_OUTPUT_DIR)
+                .join("coverage-commands.txt"),
+            runbook,
+        )?;
+    }
+    let failed = run_steps(&steps, &snapshot, &target, &mut log)?;
     if let Some(step) = failed {
         println!("GATE_FAILED {rev} ({})", log_path.display());
         println!("failed step: {step}");
@@ -474,22 +474,18 @@ pub(crate) fn run_steps(
         for (key, value) in &step.env {
             command.env(key, value);
         }
+        // SPEC_0033 §6a fixed verification budget (including Rayon).
+        command.env("CARGO_BUILD_JOBS", "4");
+        command.env("RUST_TEST_THREADS", "4");
+        command.env("RAYON_NUM_THREADS", "4");
         let output = command
             .output()
             .context(format!("run gate step `{}`", step.name))?;
         log.write_all(&output.stdout)?;
         log.write_all(&output.stderr)?;
-        let passed = if step.template_runtime {
-            let text = String::from_utf8_lossy(&output.stdout);
-            let blocking = blocking_template_failures(&text);
-            for failure in &blocking {
-                writeln!(log, "blocking: {failure}")?;
-            }
-            // A failed build reports no test result at all.
-            blocking.is_empty() && (output.status.success() || text.contains("test result:"))
-        } else {
-            output.status.success()
-        };
+        // A nonzero child status always fails, including optional Python
+        // dependency failures: a skipped runtime is not evidence of success.
+        let passed = output.status.success();
         let verdict = if passed { "ok" } else { "FAILED" };
         writeln!(log, "### {} {verdict}", step.name)?;
         if !passed {

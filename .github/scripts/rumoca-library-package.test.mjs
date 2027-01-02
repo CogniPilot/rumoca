@@ -147,7 +147,7 @@ test('the core assembles without optional content and the checkout has no aliase
 });
 
 test('the release attaches the zip, and the library checks run on its contents', () => {
-  const deploy = ci.slice(ci.indexOf('\n  deploy:\n'));
+  const deploy = ci.slice(ci.indexOf('\n  qualify-release:\n'), ci.indexOf('\n  deploy-pages:\n'));
   assert.match(deploy, /infra\/modelica_models\/package-library\.mjs "\$\{tag#v\}" release-assets/);
   const checks = ci.slice(ci.indexOf('\n  modelica-library:\n'), ci.indexOf('\n  kani:\n'));
   assert.match(checks, /package-library\.mjs 0\.0\.0 target\/rumoca-library --standard\n/);
@@ -180,7 +180,7 @@ test('the model browser links the release zip of the workspace version and holds
       standardArchive: `https://github.com/CogniPilot/rumoca/releases/download/v${version}/rumoca-standard-${version}.zip`,
     });
     // The release job attaches a file of exactly that name to the release of that tag.
-    const deploy = ci.slice(ci.indexOf('\n  deploy:\n'));
+    const deploy = ci.slice(ci.indexOf('\n  qualify-release:\n'), ci.indexOf('\n  deploy-pages:\n'));
     assert.match(deploy, /package-library\.mjs "\$\{tag#v\}" release-assets/);
     assert.match(readFileSync(join(out, 'index.html'), 'utf8'), /src="library-shell\.mjs"/);
     const shell = readFileSync(join(out, 'library-shell.mjs'), 'utf8');

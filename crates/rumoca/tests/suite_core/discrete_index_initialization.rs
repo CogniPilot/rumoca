@@ -448,3 +448,89 @@ fn a_seeded_call_reads_the_run_parameter() {
         assert_eq!(initial_value(&result, "r"), r, "r at t = 0 for a = {a:?}");
     }
 }
+
+#[test]
+fn integer_addition_never_rounds_at_a_binary64_boundary() {
+    let source = r#"
+model M
+  discrete Integer k(start=9007199254740992,fixed=true);
+  discrete Integer k2(start=0,fixed=true);
+  discrete Integer k3(start=0,fixed=true);
+  output Boolean equal;
+equation
+  when sample(0,1) then
+    k=pre(k);
+    k2=k;
+    k3=k2+1;
+  end when;
+  equal=k3==k2;
+end M;
+"#;
+    let compiled = Compiler::new()
+        .model("M")
+        .compile_str(source, "integer_boundary.mo")
+        .unwrap();
+    let opts = SimOptions {
+        t_end: 1.0,
+        dt: Some(0.1),
+        ..Default::default()
+    };
+    match simulate_dae_with_diagnostics(&compiled.dae, &opts) {
+        Ok(trace) => {
+            let equal = trace.names.iter().position(|name| name == "equal").unwrap();
+            assert!(
+                trace.data[equal].iter().all(|x| *x == 0.0),
+                "{:?}",
+                trace.data[equal]
+            );
+        }
+        Err(error) => {
+            let message = error.to_string();
+            assert!(
+                message.contains("Integer") || message.contains("integer"),
+                "{message}"
+            );
+        }
+    }
+}
+
+#[test]
+fn scalar_integer_defaults_admit_exact_wide_values_and_refuse_rounded_values() {
+    let opts = SimOptions {
+        t_end: 0.1,
+        dt: Some(0.1),
+        ..Default::default()
+    };
+    for (integer, expected) in [
+        (18_014_398_509_481_984i64, true),
+        (9_007_199_254_740_993i64, false),
+    ] {
+        let source = format!(
+            "model M parameter Integer k={integer} annotation(Evaluate=false); Real x(start=0,fixed=true); output Boolean b; equation der(x)=1; b=k>0; end M;"
+        );
+        let compiled = Compiler::new()
+            .model("M")
+            .compile_str(&source, "integer_default.mo")
+            .unwrap();
+        let result = rumoca_sim::lower_dae_for_simulation(&compiled.dae, &opts);
+        if expected {
+            let solve =
+                result.expect("wide representable Integer needs no artificial 53-bit ceiling");
+            if let Some(ScalarSlot::P { index, .. }) = solve.problem.layout.binding("k") {
+                assert_eq!(
+                    solve.parameters.to_vec()[index] as i128,
+                    i128::from(integer)
+                );
+            }
+        } else if let Ok(solve) = result {
+            // An eliminated constant has no runtime Integer representation to
+            // round. The only other admissible outcome is an exact payload.
+            if let Some(ScalarSlot::P { index, .. }) = solve.problem.layout.binding("k") {
+                assert_eq!(
+                    solve.parameters.to_vec()[index] as i128,
+                    i128::from(integer)
+                );
+            }
+        }
+    }
+}

@@ -2,6 +2,7 @@
 //! hand-written model: `x' = −x` from `x(0) = 1`, a static time event at
 //! t = 0.5, and one searched root `x − 0.5`, which crosses at t = ln 2.
 
+// SPEC_0021: Exception - this independent mock includes the emitted event template unchanged for its regression.
 #[allow(
     dead_code,
     unreachable_pub,

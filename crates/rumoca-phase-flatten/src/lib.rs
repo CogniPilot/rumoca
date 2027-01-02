@@ -741,11 +741,11 @@ fn collect_enum_literal_ordinals(
         let Some(class_def) = tree.get_class_by_def_id(*def_id) else {
             continue;
         };
-        if class_def.enum_literals.is_empty() {
+        if class_def.enum_literals().is_empty() {
             continue;
         }
         let short_name = crate::path_utils::leaf_segment(qualified_name);
-        for (idx, literal) in class_def.enum_literals.iter().enumerate() {
+        for (idx, literal) in class_def.enum_literals().iter().enumerate() {
             let ordinal = (idx + 1) as i64;
             let ident = literal.ident.text.clone();
             insert_enum_literal_ordinal_aliases(

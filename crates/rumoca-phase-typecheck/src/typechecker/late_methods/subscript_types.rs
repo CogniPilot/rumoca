@@ -134,7 +134,7 @@ impl TypeChecker {
         None
     }
 
-    pub(super) fn check_component_subscript_types(
+    pub(crate) fn check_component_subscript_types(
         &mut self,
         reference: &ast::ComponentReference,
         types: &TypeTable,

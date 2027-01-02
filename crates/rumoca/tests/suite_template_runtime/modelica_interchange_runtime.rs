@@ -82,6 +82,46 @@ end Scaled;";
     }
 }
 
+/// Event suppression, smoothness and source string values survive a
+/// full compiler-renderer-parser round-trip instead of being reinterpreted.
+#[test]
+fn source_targets_preserve_semantic_wrappers_and_escaped_strings() {
+    let source = r#"
+model Preserved
+  parameter String quoted = "a\"b";
+  parameter String slash = "a\\b";
+  parameter String wrapped = "\"foo\"";
+  Real y = if noEvent(time > 0.5) then 1 else 0;
+  Real z = smooth(0, if time > 0.5 then 1 else 0) "a \"description\"";
+end Preserved;
+"#;
+    let compiled = Compiler::new()
+        .model("Preserved")
+        .compile_str(source, "Preserved.mo")
+        .expect("compile source interchange fixture");
+    for target in ["flat-modelica", "base-modelica", "dae-modelica"] {
+        let files = render_target_files(&compiled, "Preserved", target, None).expect("render");
+        let text = &files[0].content;
+        for preserved in [
+            "noEvent(",
+            "smooth(",
+            r#""a\"b""#,
+            r#""a\\b""#,
+            r#""\"foo\"""#,
+            r#""a \"description\"""#,
+        ] {
+            assert!(
+                text.contains(preserved),
+                "{target}: lost {preserved}:\n{text}"
+            );
+        }
+        Compiler::new()
+            .model(&rendered_class(target, "Preserved"))
+            .compile_str(text, &files[0].path)
+            .unwrap_or_else(|error| panic!("{target} recompile: {error:#}\n{text}"));
+    }
+}
+
 #[test]
 fn targets_are_accepted_by_required_omc() {
     let omc_available = Command::new("omc").arg("--version").output().is_ok();
@@ -214,4 +254,25 @@ fn a_template_cannot_read_a_stage_its_target_does_not_declare() {
             .is_ok(),
         "with the DAE it declares, base-modelica renders"
     );
+}
+
+#[test]
+fn quoted_top_level_dots_are_not_component_boundaries() {
+    let source =
+        "model Dotted input Real 'a.b'; output Real 'x.y'; equation 'x.y' = 'a.b'; end Dotted;";
+    let compiled = Compiler::new()
+        .model("Dotted")
+        .compile_str(source, "Dotted.mo")
+        .unwrap();
+    for target in ["flat-modelica", "base-modelica", "dae-modelica"] {
+        let files = render_target_files(&compiled, "Dotted", target, None).unwrap();
+        let text = &files[0].content;
+        for decl in ["input Real 'a.b'", "output Real 'x.y'"] {
+            assert!(text.contains(decl), "{target} {text}");
+        }
+        Compiler::new()
+            .model(&rendered_class(target, "Dotted"))
+            .compile_str(text, &files[0].path)
+            .unwrap();
+    }
 }

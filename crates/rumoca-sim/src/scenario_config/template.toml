@@ -1,5 +1,6 @@
 [rumoca]
 version = "1"
+task = "simulate"
 
 # =============================================================================
 # rumoca task file (rumoca-scenario.toml) — starter template

@@ -613,3 +613,63 @@ fn prepared_compute_block_keeps_tensor_cursor_after_absolute_scalar_node() {
 
     assert_eq!(out, vec![6.0, 8.0, 9.0, 30.0]);
 }
+
+#[test]
+fn matrix_wire_derived_sparsity_preserves_dense_result_and_nonfinite_products() {
+    let span = test_span("wire_matrix_authority.mo");
+    let lhs_ops = [2.0, 0.0, 0.0, 2.0]
+        .into_iter()
+        .enumerate()
+        .map(|(dst, value)| LinearOp::Const {
+            dst: dst as u32,
+            value,
+        })
+        .collect::<Vec<_>>();
+    let rhs_ops = vec![
+        LinearOp::LoadY { dst: 4, index: 0 },
+        LinearOp::LoadY { dst: 5, index: 1 },
+    ];
+    let p = PatternProvenance::derived(PatternDerivation::ConservativeFull, span).unwrap();
+    let dense = ComputeBlock {
+        nodes: vec![ComputeNode::MatMul {
+            lhs_ops,
+            lhs_start: 0,
+            rhs_ops,
+            rhs_start: 4,
+            m: 2,
+            k: 2,
+            n: 1,
+            lhs_pattern: StructuralPattern::full(2, 2, p).unwrap(),
+            rhs_pattern: StructuralPattern::full(2, 1, p).unwrap(),
+            metadata: TensorNodeMetadata::default(),
+            span,
+        }],
+    };
+    let decoded: ComputeBlock =
+        serde_json::from_value(serde_json::to_value(&dense).unwrap()).unwrap();
+    let [ComputeNode::MatMul { lhs_pattern, .. }] = decoded.nodes.as_slice() else {
+        panic!("expected MatMul")
+    };
+    assert!(matches!(
+        lhs_pattern.view(),
+        rumoca_ir_solve::StructuralPatternView::Diagonal
+    ));
+    let dense = PreparedComputeBlock::new(&dense).unwrap();
+    let sparse = PreparedComputeBlock::new(&decoded).unwrap();
+    for y in [[3., 4.], [-0.0, 0.0], [3., f64::NAN], [f64::INFINITY, 4.]] {
+        let mut a = [0.; 2];
+        let mut b = [0.; 2];
+        dense
+            .eval_with_context(&y, &[], 0.0, RowEvalContext::default(), &mut a)
+            .unwrap();
+        sparse
+            .eval_with_context(&y, &[], 0.0, RowEvalContext::default(), &mut b)
+            .unwrap();
+        for (a, b) in a.into_iter().zip(b) {
+            assert!(
+                (a.is_nan() && b.is_nan()) || a.to_bits() == b.to_bits(),
+                "dense {a:?}, sparse {b:?}"
+            );
+        }
+    }
+}

@@ -53,15 +53,15 @@ where
         &mut dae::DaeConstruction<'target>,
     ) -> Result<(), dae::DaeConstructionError>,
 {
-    dae::Dae::construct(model.source_map().clone(), |target| {
-        target.reserve_replay_capacity(model);
-        build(target)
-    })
-    .map(|rebuilt| {
-        rebuilt
-            .with_external_tables(model.external_tables().to_vec())
-            .with_partial_root(model.partial_root())
-    })
+    dae::Dae::construct_with_metadata(
+        model.source_map().clone(),
+        model.root_kind(),
+        model.external_tables().to_vec(),
+        |target| {
+            target.reserve_replay_capacity(model);
+            build(target)
+        },
+    )
 }
 
 pub(super) fn rebuild_derivative_aliases(

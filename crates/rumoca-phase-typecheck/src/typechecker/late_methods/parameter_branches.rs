@@ -28,21 +28,24 @@ impl TypeChecker {
         &self,
         cond_blocks: &[rumoca_ir_ast::EquationBlock],
     ) -> Option<usize> {
-        let scope = self.current_instance_scope.as_ref()?.to_flat_string();
         for (index, block) in cond_blocks.iter().enumerate() {
-            if !self.condition_is_translation_time(&block.cond) {
-                return None;
-            }
-            let selected = rumoca_eval_ast::eval::eval_boolean_with_scope(
-                &block.cond,
-                &self.eval_ctx,
-                &scope,
-            )?;
-            if selected {
+            if self.parameter_condition_value(&block.cond)? {
                 return Some(index);
             }
         }
         Some(cond_blocks.len())
+    }
+
+    pub(super) fn parameter_condition_value(&self, condition: &Expression) -> Option<bool> {
+        let scope = self.current_instance_scope.as_ref()?;
+        if !self.condition_is_translation_time(condition) {
+            return None;
+        }
+        rumoca_eval_ast::eval::eval_boolean_with_scope(
+            condition,
+            &self.eval_ctx,
+            &scope.to_flat_string(),
+        )
     }
 
     /// MLS §3.8: an if-equation is resolved at translation time only when its

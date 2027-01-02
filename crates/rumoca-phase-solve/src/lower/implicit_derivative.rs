@@ -12,6 +12,18 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use super::*;
 
+/// Both implicit-derivative LinSolve producers derive one canonical pattern
+/// from ordered coefficient definitions, never a caller-supplied hint.
+pub(super) fn square_matrix_pattern(
+    n: usize,
+    matrix_start: solve::Reg,
+    setup_ops: &[solve::LinearOp],
+    span: Span,
+) -> Result<solve::StructuralPattern, LowerError> {
+    solve::StructuralPattern::derive_matrix_operand(n, n, matrix_start, setup_ops.iter(), span)
+        .map_err(|error| LowerError::non_computable(error.to_string(), span))
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Affinity {
     Constant,
@@ -160,11 +172,7 @@ fn lower_affine_block<'dae>(
                 )
             })?;
     let n = system.unknowns.len();
-    let provenance =
-        solve::PatternProvenance::derived(solve::PatternDerivation::ConservativeFull, span)
-            .map_err(|error| LowerError::non_computable(error.to_string(), span))?;
-    let matrix_pattern = solve::StructuralPattern::full(n, n, provenance)
-        .map_err(|error| LowerError::non_computable(error.to_string(), span))?;
+    let matrix_pattern = square_matrix_pattern(n, matrix_start, &setup_ops, span)?;
     Ok((
         ImplicitTensorDerivative {
             node: solve::ComputeNode::LinSolve {

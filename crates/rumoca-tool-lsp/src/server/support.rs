@@ -4,9 +4,8 @@ use rumoca_compile::compile::{SessionCacheStatsSnapshot, SourceRootStatusSnapsho
 // Scenario (`rumoca-scenario.toml`) config command JSON shaping is owned by `rumoca-compile`
 // so the LSP server and the browser editor bindings share one implementation.
 pub(super) use rumoca_compile::scenario::{
-    codegen_config_from_json, codegen_config_to_json, normalize_solver_opt,
-    parse_fallback_simulation, parse_views_payload, scenario_config_full_to_json,
-    scenario_config_response, scenario_config_text_from_json, simulation_override_from_json,
+    codegen_config_from_json, codegen_config_to_json, parse_fallback_simulation,
+    parse_views_payload, scenario_config_text_from_json, simulation_override_from_json,
     simulation_preset_to_json, simulation_settings_to_json, source_roots_from_json,
     source_roots_to_json, visualization_views_to_json,
 };
@@ -373,6 +372,8 @@ pub(super) struct SimulationRequestSettings {
     pub(super) solver: String,
     pub(super) t_end: f64,
     pub(super) dt: Option<f64>,
+    pub(super) atol: Option<f64>,
+    pub(super) rtol: Option<f64>,
     pub(super) source_root_paths: Vec<String>,
     pub(super) parameter_overrides: Vec<(String, f64)>,
 }
@@ -384,6 +385,8 @@ pub(super) fn simulation_request_settings_from_effective(
         solver: settings.solver.clone(),
         t_end: settings.t_end,
         dt: settings.dt,
+        atol: settings.atol,
+        rtol: settings.rtol,
         source_root_paths: settings.source_root_paths.clone(),
         parameter_overrides: Vec::new(),
     }
@@ -393,41 +396,38 @@ pub(super) fn parse_simulation_request_settings(
     value: Option<&Value>,
 ) -> Option<SimulationRequestSettings> {
     let obj = value?.as_object()?;
-    let solver = normalize_solver_opt(
-        obj.get("solver")
-            .and_then(Value::as_str)
-            .map(str::to_string),
-    )
-    .unwrap_or_else(|| "auto".to_string());
-    let t_end = obj
-        .get("tEnd")
-        .and_then(Value::as_f64)
-        .filter(|v| v.is_finite() && *v > 0.0)
-        .unwrap_or(10.0);
-    let dt = normalize_dt_opt(obj.get("dt").and_then(Value::as_f64));
-    let source_root_paths = obj
-        .get("sourceRootPaths")
-        .and_then(Value::as_array)
-        .map(|items| {
-            items
-                .iter()
-                .filter_map(Value::as_str)
-                .map(str::trim)
-                .filter(|v| !v.is_empty())
-                .map(str::to_string)
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
+    let solver = match obj.get("solver") {
+        None => "auto",
+        Some(raw) => rumoca_core::canonical_solver_name(raw.as_str()?).ok()?,
+    }
+    .to_string();
+    let optional_number = |name: &str| -> Option<Option<f64>> {
+        match obj.get(name) {
+            None | Some(Value::Null) => Some(None),
+            Some(value) => value.as_f64().map(Some),
+        }
+    };
+    let t_end = optional_number("tEnd")?.unwrap_or(10.0);
+    let dt = optional_number("dt")?;
+    let atol = optional_number("atol")?;
+    let rtol = optional_number("rtol")?;
+    rumoca_core::scenario_config::validate_scenario_sim_numbers(Some(t_end), dt, atol, rtol)
+        .ok()?;
+    let source_root_paths = if obj.contains_key("sourceRootPaths") {
+        source_roots_from_json(value?)?
+    } else {
+        Vec::new()
+    };
     let parameter_overrides = match obj.get("parameterOverrides") {
         Some(Value::Object(values)) => values
             .iter()
-            .filter_map(|(name, value)| {
+            .map(|(name, value)| {
                 value
                     .as_f64()
                     .filter(|v| v.is_finite())
                     .map(|v| (name.clone(), v))
             })
-            .collect(),
+            .collect::<Option<Vec<_>>>()?,
         Some(_) => return None,
         None => Vec::new(),
     };
@@ -435,6 +435,8 @@ pub(super) fn parse_simulation_request_settings(
         solver,
         t_end,
         dt,
+        atol,
+        rtol,
         source_root_paths,
         parameter_overrides,
     })
@@ -462,10 +464,6 @@ pub(super) fn find_open_workspace_document_for_model(
         }
     }
     None
-}
-
-pub(super) fn normalize_dt_opt(value: Option<f64>) -> Option<f64> {
-    value.filter(|v| v.is_finite() && *v > 0.0)
 }
 
 #[cfg(test)]

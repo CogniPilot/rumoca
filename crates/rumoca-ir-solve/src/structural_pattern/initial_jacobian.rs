@@ -36,7 +36,12 @@ impl StructuralPattern {
         let definitions = Definitions::derive(problem, artifacts, layout)?;
         blocks
             .iter()
-            .map(|block| self.initial_projection(block, layout, definitions.as_ref()))
+            .map(|block| {
+                self.initial_projection(block, layout, definitions.as_ref())
+                    .map(|pattern| {
+                        pattern.with_initialization_authority(self, problem, artifacts, block)
+                    })
+            })
             .collect()
     }
 

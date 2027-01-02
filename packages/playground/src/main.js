@@ -1,3 +1,4 @@
+import { publishScenarioProducts, scenarioOutputRoot } from './modules/codegen_products.js';
 import { setupCommandPalette } from './modules/command_palette.js';
 import { compiledDaeJson } from './modules/compiled_dae_output.js';
 import * as shared from '../vendor/visualization_shared.js';
@@ -381,10 +382,12 @@ function codegenSettingsFromScenarioContext(context) {
     const codegen = context?.config?.codegen;
     const target = trimMaybeString(codegen?.target);
     if (!target) return null;
-    const outputDir = trimMaybeString(codegen.output_dir ?? codegen.outputDir);
+    const outputDir = trimMaybeString(codegen.output_dir ?? codegen.outputDir)
+        || trimMaybeString(context.descriptor?.defaultOutputDir);
+    if (!outputDir) throw new Error('Scenario output directory was not resolved by the compiler.');
     const settings = codegenSettingsFromScenarioConfig({
         target,
-        outputDir: outputDir ? resolveWorkspaceRelativePath(context.path, outputDir) : '',
+        outputDir: scenarioOutputRoot(context.path, outputDir),
     });
     if (settings.mode === 'custom-target') {
         const relative = resolveWorkspaceRelativePath(context.path, target);
@@ -407,9 +410,9 @@ function codegenSettingsFromScenarioContext(context) {
     return settings;
 }
 
-async function resolveCodegenTemplateSelection(modelName = currentCodegenModel(), scenarioContext = null) {
-    const settings = codegenSettingsFromScenarioContext(scenarioContext)
-        || await codegenSettingsForModel(modelName);
+function resolveCodegenTemplateSelection(scenarioContext) {
+    const settings = codegenSettingsFromScenarioContext(scenarioContext);
+    if (!settings) throw new Error('Missing scenario codegen target');
     if (settings.mode === 'custom-target') {
         const targetPath = trimMaybeString(settings.customTargetPath);
         if (!targetPath) {
@@ -474,7 +477,7 @@ async function renderGalecCodegenSelection(modelName, workspaceSources, target) 
     return rendered.files;
 }
 
-async function renderCodegenSelection(modelName, source, workspaceSources, templateSelection) {
+async function renderCodegenSelection(modelName, source, assembledSources, templateSelection) {
     let manifest = '';
     let templates = {};
     if (templateSelection.kind === 'custom-target') {
@@ -483,7 +486,7 @@ async function renderCodegenSelection(modelName, source, workspaceSources, templ
     const rendered = await sendWorkspaceCommand('rumoca.workspace.renderTargetWithWorkspaceSources', {
         source,
         modelName,
-        workspaceSources,
+        ...assembledSources,
         target: templateSelection.target,
         manifest,
         templates: JSON.stringify(templates),
@@ -501,35 +504,44 @@ function sanitizeGeneratedPathSegment(value) {
         || 'output';
 }
 
-function defaultCodegenOutputRoot(modelName, templateSelection) {
-    const modelLeaf = trimMaybeString(modelName).split('.').filter(Boolean).pop() || 'model';
-    const targetLeaf = sanitizeGeneratedPathSegment(templateSelection.target || templateSelection.label || 'target');
-    return `${sanitizeGeneratedPathSegment(modelLeaf)}_${targetLeaf}_out`;
-}
-
-function resolveGeneratedTargetPath(outputRoot, targetPath) {
-    const root = trimMaybeString(outputRoot).replace(/^\/+|\/+$/g, '');
-    const relative = trimMaybeString(targetPath).replace(/\\/g, '/').replace(/^\/+/, '');
-    const parts = relative.split('/').filter(Boolean);
-    if (!root || parts.length === 0 || parts.some((part) => part === '..')) {
-        throw new Error(`Invalid target output path: ${targetPath}`);
-    }
-    return `${root}/${parts.join('/')}`;
-}
-
-function writeRenderedTargetFiles(files, outputRoot) {
-    if (!Array.isArray(files) || files.length === 0) {
-        throw new Error('Target renderer returned no files.');
-    }
-    const paths = [];
-    for (const file of files) {
-        const path = resolveGeneratedTargetPath(outputRoot, file?.path);
-        workspaceFs.setFile(path, typeof file?.content === 'string' ? file.content : '');
-        paths.push(path);
-    }
-    renderExplorerPane();
-    scheduleWorkspacePersistence();
-    return paths;
+function productHooks(context) {
+    return {
+        capture() {
+            for (const pane of Object.values(editorPanes)) {
+                const path = pane.activePath;
+                if (!path || !pane.editor || workspaceFs.getFileEntry(path)?.sourceKind !== 'workspace'
+                    || scenarioConfigEditorController.shouldUseScenarioEditor(pane)
+                    || resultFileEditorController?.shouldUseCustomFileEditor(pane)) continue;
+                const content = pane.editor.getValue();
+                if (workspaceFs.getFileContent(path) !== content) workspaceFs.setFile(path, content);
+            }
+        },
+        assertCurrent() {
+            if (workspaceFs.getFileContent(context.path) !== context.scenarioText
+                || workspaceFs.getFileContent(context.modelPath) !== context.source) {
+                throw new Error('Scenario or model changed during code generation');
+            }
+        },
+        removed(entries) {
+            for (const pane of Object.values(editorPanes)) {
+                pane.paths = pane.paths.filter(path => !entries.has(path));
+                if (entries.has(pane.activePath)) pane.activePath = '';
+                refreshEditorPaneEmptyState(pane.id);
+            }
+            for (const path of entries.keys()) editorViewStates.delete(path);
+            rebuildOpenDocumentPaths();
+            renderEditorTabs();
+            renderExplorerPane();
+        },
+        async persist() {
+            if (!isWorkspacePersistenceEnabled()) return;
+            if (!workspacePersistenceReady) throw new Error('Workspace storage is not ready');
+            const save = workspacePersistenceInFlight.catch(() => {}).then(() =>
+                savePersistedWorkspaceEntries(collectPersistedWorkspaceEntries()));
+            workspacePersistenceInFlight = save;
+            await save;
+        },
+    };
 }
 
 function parseBadgeNumber(text) {
@@ -3268,45 +3280,8 @@ function currentSimulationModel() {
     );
 }
 
-function collectWorkspaceModelicaSources(
-    excludePath = workspaceFs.getActiveDocumentPath(),
-    excludeSourceRootPaths = [],
-) {
-    return shared.workspaceModelicaSourceMap(workspaceFs.listFiles(), {
-        excludePath,
-        excludeSourceRootPaths,
-    });
-}
-
-function collectWorkspaceModelicaSourcesJson(
-    excludePath = workspaceFs.getActiveDocumentPath(),
-    excludeSourceRootPaths = [],
-) {
-    return shared.workspaceModelicaSourcesJson(workspaceFs.listFiles(), {
-        excludePath,
-        excludeSourceRootPaths,
-    });
-}
-
-function normalizeSourceRootPath(path) {
-    const parts = [];
-    for (const part of pathParts(normalizePath(path))) {
-        if (part === '..') {
-            parts.pop();
-        } else {
-            parts.push(part);
-        }
-    }
-    return parts.join('/');
-}
-
-function collectWorkspaceSourceRootsJson(sourceRootPaths = []) {
-    return shared.workspaceSourceRootSourcesJson(workspaceFs.listFiles(), sourceRootPaths);
-}
-
-function scenarioUsesInputRuntime(config) {
-    const input = config?.input;
-    return Boolean(input && input.enabled !== false);
+function scenarioUsesInputRuntime(context) {
+    return context?.descriptor?.viewerMode === 'external_web';
 }
 
 function workspaceRelativeUrl(path) {
@@ -3345,33 +3320,26 @@ function scenarioAssetBaseUrl(config, scenarioPath) {
     return workspaceDirectoryUrl(resolveWorkspaceRelativePath(scenarioPath, assetDir));
 }
 
-function scenarioLocalSourceRootPaths(config, scenarioPath) {
-    return Array.isArray(config?.source_roots)
-        ? config.source_roots
-            .map((path) => resolveWorkspaceRelativePath(scenarioPath, path))
-            .filter(Boolean)
-        : [];
-}
-
 async function interactiveSourceRootPaths(context) {
     const fallback = await scenarioSimulationFallbackForFocus(context.modelPath || context.path);
     const simulationConfig = await scenarioInterface.execute('rumoca.scenario.getSimulationConfig', {
         model: context.modelName,
+        path: context.path,
         fallback,
     });
-    const effective = Array.isArray(simulationConfig?.effective?.sourceRootPaths)
-        ? simulationConfig.effective.sourceRootPaths
-        : fallback.sourceRootPaths;
-    return Array.from(new Set([
-        ...effective.map(normalizeSourceRootPath).filter(Boolean),
-        ...scenarioLocalSourceRootPaths(context.config, context.path).map(normalizeSourceRootPath),
-    ].filter(Boolean)));
+    if (!simulationConfig?.effective || workspaceFs.getFileContent(context.path) !== context.scenarioText) {
+        throw new Error('Scenario changed or failed validation before interactive run.');
+    }
+    return {
+        effectiveSourceRootPaths: simulationConfig.effective.sourceRootPaths,
+        declaredSourceRootPaths: simulationConfig.declaredSourceRootPaths,
+    };
 }
 
 async function storeInteractiveRunContext(context) {
     const runPath = interactiveRunPathForScenario(context.path, context.modelName);
-    const sourceRootPaths = await interactiveSourceRootPaths(context);
-    const sourceRoots = collectWorkspaceSourceRootsJson(sourceRootPaths);
+    const plan = await interactiveSourceRootPaths(context);
+    const assembled = shared.workspaceSourcesForPlan(workspaceFs.listFiles(), context.modelPath || context.path, plan);
     interactiveRunContexts.set(runPath, {
         path: runPath,
         scenarioPath: context.path,
@@ -3381,11 +3349,7 @@ async function storeInteractiveRunContext(context) {
         scriptText: scenarioInteractiveScriptText(context.config, context.path),
         assetBaseUrl: scenarioAssetBaseUrl(context.config, context.path),
         sourceRootCacheUrl: '',
-        sourceRoots,
-        workspaceSources: collectWorkspaceModelicaSourcesJson(
-            context.modelPath || context.path,
-            sourceRootPaths,
-        ),
+        ...assembled,
     });
     resultFileEditorController?.invalidatePath(runPath);
     return runPath;
@@ -3423,7 +3387,7 @@ function collectWorkspaceConfigSources() {
     const sources = {};
     for (const entry of workspaceFs.listFiles()) {
         const path = normalizePath(entry?.path);
-        if (!path || !isWorkspaceConfigPath(path) || typeof entry?.content !== 'string') {
+        if (!path || (!isWorkspaceConfigPath(path) && !shared.isRumocaScenarioPath(path)) || typeof entry?.content !== 'string') {
             continue;
         }
         sources[path] = entry.content;
@@ -3435,15 +3399,28 @@ function collectWorkspaceConfigSourcesJson() {
     return JSON.stringify(collectWorkspaceConfigSources());
 }
 
-async function effectiveWorkspaceSourceRootPaths(focusPath = workspaceFs.getActiveDocumentPath()) {
-    const raw = await sendWorkspaceCommand('rumoca.workspace.effectiveSourceRoots', {
-        workspaceSources: collectWorkspaceConfigSourcesJson(),
-        focusPath: normalizePath(focusPath),
-    });
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed)
-        ? parsed.map((entry) => trimMaybeString(entry)).filter(Boolean)
-        : [];
+let cachedSourcePlanConfigs = '';
+const cachedSourcePlans = new Map();
+async function workspaceSourcePlanForFocus(focusPath) {
+    const configs = collectWorkspaceConfigSourcesJson();
+    const path = normalizePath(focusPath);
+    if (configs !== cachedSourcePlanConfigs) {
+        cachedSourcePlanConfigs = configs;
+        cachedSourcePlans.clear();
+    }
+    if (!cachedSourcePlans.has(path)) {
+        const request = sendWorkspaceCommand('rumoca.workspace.sourcePlan', {
+            workspaceSources: configs, focusPath: path,
+        }).then(raw => JSON.parse(raw));
+        cachedSourcePlans.set(path, request);
+        if (cachedSourcePlans.size > 64) cachedSourcePlans.delete(cachedSourcePlans.keys().next().value);
+        request.catch(() => { if (cachedSourcePlans.get(path) === request) cachedSourcePlans.delete(path); });
+    }
+    return await cachedSourcePlans.get(path);
+}
+
+async function effectiveWorkspaceSourceRootPaths(focusPath) {
+    return (await workspaceSourcePlanForFocus(focusPath)).effectiveSourceRootPaths;
 }
 
 function simulationModelPreference(preferredModel = '') {
@@ -3546,9 +3523,11 @@ async function scenarioContextForPath(scenarioPath) {
         return null;
     }
     persistActivePaneDocument();
+    const scenarioText = workspaceFs.getFileContent(path);
     const full = await scenarioInterface.execute('rumoca.scenario.getScenarioConfigFull', { path });
-    if (!full || full.ok === false) {
-        throw new Error(full?.error || 'Unable to load scenario config.');
+    if (workspaceFs.getFileContent(path) !== scenarioText) throw new Error('Scenario changed while loading.');
+    if (!full?.ok || !full.descriptor?.ok) {
+        throw new Error(full?.error || full?.descriptor?.error || 'Unable to load scenario config.');
     }
     const config = full.config || {};
     const modelName = trimMaybeString(config.model?.name);
@@ -3561,14 +3540,16 @@ async function scenarioContextForPath(scenarioPath) {
     return {
         path,
         config,
-        task: trimMaybeString(config.rumoca?.task) === 'codegen' ? 'codegen' : 'simulate',
+        scenarioText,
+        descriptor: full.descriptor,
+        task: full.descriptor.task,
         modelName,
         modelPath,
         source: typeof modelSource === 'string' ? modelSource : (window.editor ? window.editor.getValue() : ''),
     };
 }
 
-async function runSimulationWithContext({ modelName, source, focusPath, excludePath } = {}) {
+async function runSimulationWithContext({ modelName, source, focusPath, excludePath, scenarioText } = {}) {
     const selectedModel = trimMaybeString(modelName) || document.getElementById('modelSelect').value;
     if (selectedModel) {
         const modelSelect = document.getElementById('modelSelect');
@@ -3590,6 +3571,7 @@ async function runSimulationWithContext({ modelName, source, focusPath, excludeP
     const simulationConfig = await scenarioInterface.execute('rumoca.scenario.getSimulationConfig', {
         model,
         fallback: simulationFallback,
+        ...(shared.isRumocaScenarioPath(rootFocusPath) ? { path: rootFocusPath } : {}),
     });
     const tEnd = Number(simulationConfig.effective?.tEnd) || 1.0;
     const dt = Number(simulationConfig.effective?.dt) || 0;
@@ -3605,15 +3587,16 @@ async function runSimulationWithContext({ modelName, source, focusPath, excludeP
             model,
             fallback: simulationFallback,
             timeoutMs: 60000,
+            preparedConfig: simulationConfig,
+            expectedScenarioContent: scenarioText,
         };
         if (shared.isRumocaScenarioPath(rootFocusPath)) {
             simulationPayload.scenarioPath = rootFocusPath;
         }
-        simulationPayload.workspaceSources = collectWorkspaceModelicaSourcesJson(
-            workspaceExcludePath,
-            simulationConfig.effective?.sourceRootPaths,
-        );
-        workspaceSourcesSynced = true;
+        const plan = { effectiveSourceRootPaths: simulationConfig.effective?.sourceRootPaths,
+            declaredSourceRootPaths: simulationConfig.declaredSourceRootPaths };
+        simulationPayload.sourcePath = workspaceExcludePath;
+        simulationPayload.workspaceSources = shared.workspaceSourcesForPlan(workspaceFs.listFiles(), workspaceExcludePath, plan).workspaceSources;
         const result = await scenarioInterface.execute('rumoca.scenario.startSimulation', simulationPayload);
         const simulateMs = Math.round((Number(result.metrics?.simulateSeconds) || 0) * 1000);
         status.textContent =
@@ -3679,7 +3662,7 @@ window.runScenarioForPane = async function(paneId) {
         if (context.task === 'codegen') {
             return await createCodegenRunForModel(context.modelName, context);
         }
-        if (scenarioUsesInputRuntime(context.config)) {
+        if (scenarioUsesInputRuntime(context)) {
             return await openInteractiveRunForContext(context, pane.id);
         }
         return await runSimulationWithContext({
@@ -3687,6 +3670,7 @@ window.runScenarioForPane = async function(paneId) {
             source: context.source,
             focusPath: context.path,
             excludePath: context.modelPath || context.path,
+            scenarioText: context.scenarioText,
         });
     } catch (error) {
         const status = document.getElementById('simStatus');
@@ -3711,45 +3695,31 @@ function displayDaeOutput(modelName) {
     setDaeOutput(output, window.daeFormat === 'pretty' ? undefined : 'json');
 }
 
-async function createCodegenRunForModel(modelName, context = null) {
-    const nextModel = trimMaybeString(modelName);
-    if (!nextModel) {
-        showTemplateError('No model selected for code generation output.');
-        throw new Error('No model selected for code generation output.');
+async function createCodegenRunForModel(modelName, context) {
+    const model = trimMaybeString(modelName);
+    if (!model || !context?.modelPath || context.task !== 'codegen') {
+        throw new Error('Code generation requires a selected scenario and model file');
     }
-    // The renderer compiles the model itself, so codegen does not depend on
-    // the live-check compile cache (cleared while a scenario file is open).
-    const modelPath = context?.modelPath || workspaceFs.getActiveDocumentPath();
-    const source = typeof context?.source === 'string'
-        ? context.source
-        : (window.editor ? window.editor.getValue() : '');
     try {
-        await ensureBuiltInCodegenTemplatesLoaded();
-        const templateSelection = await resolveCodegenTemplateSelection(nextModel, context);
-        let renderedFiles;
-        if (GALEC_CODEGEN_TARGETS.has(templateSelection.target)) {
-            // Project GALEC from the FULL workspace sources (the addon owns its
-            // own compile), so a model spanning several files renders just as it
-            // compiles for every other target — not only the active document.
-            const workspaceSources = collectWorkspaceModelicaSourcesJson(
-                workspaceFs.getActiveDocumentPath(),
-            );
-            renderedFiles = await renderGalecCodegenSelection(
-                nextModel,
-                workspaceSources,
-                templateSelection.target,
-            );
-        } else {
-            renderedFiles = await renderCodegenSelection(
-                nextModel,
-                source,
-                collectWorkspaceModelicaSourcesJson(modelPath),
-                templateSelection,
-            );
-        }
-        const configuredOutputRoot = normalizePath(templateSelection.outputRoot || '');
-        const outputRoot = configuredOutputRoot || defaultCodegenOutputRoot(nextModel, templateSelection);
-        const paths = writeRenderedTargetFiles(renderedFiles, outputRoot);
+        const target = trimMaybeString(context.config.codegen?.target);
+        const authored = context.config.codegen?.output_dir ?? context.config.codegen?.outputDir;
+        const outputRoot = scenarioOutputRoot(context.path, authored ?? context.descriptor.defaultOutputDir);
+        const paths = await publishScenarioProducts(workspaceFs, {
+            scenario: context.path, model, target, root: outputRoot,
+        }, async () => {
+            await ensureBuiltInCodegenTemplatesLoaded();
+            const selection = resolveCodegenTemplateSelection(context);
+            const plan = await workspaceSourcePlanForFocus(context.path);
+            if (GALEC_CODEGEN_TARGETS.has(selection.target)) {
+                const sources = shared.workspaceSourcesForPlan(workspaceFs.listFiles(), context.path, plan);
+                return renderGalecCodegenSelection(model, JSON.stringify({
+                    ...JSON.parse(sources.sourceRoots), ...JSON.parse(sources.workspaceSources),
+                }), selection.target);
+            }
+            const sources = shared.workspaceSourcesForPlan(workspaceFs.listFiles(), context.modelPath, plan);
+            return renderCodegenSelection(model, context.source, sources, selection);
+        }, productHooks(context));
+        renderExplorerPane();
         await openWorkspaceDocument(paths[0], { forceReload: true });
         revealExplorerPath(paths[0]);
         setTerminalOutput(`Generated ${paths.length} file(s) in ${outputRoot}.`);
@@ -3884,13 +3854,11 @@ packageArchiveController.bindWindowApi();
 // Store compiled results for all models: { modelName: { dae, balance } }
 window.compiledModels = {};
 window.selectedModel = null;
-let workspaceSourcesSynced = false;
 let lastLiveCheckCompileKey = null;
 
 function resetCompiledWorkspaceState() {
     window.compiledModels = {};
     window.selectedModel = null;
-    workspaceSourcesSynced = false;
     lastLiveCheckCompileKey = null;
     window.currentDaeForCompletions = null;
     const modelSelect = document.getElementById('modelSelect');
@@ -4151,30 +4119,31 @@ function sendRequest(action, params = {}, timeout = 30000) {
 }
 
 function languageCommandNeedsWorkspaceSources(command) {
-    return command === 'rumoca.language.diagnostics';
+    return [
+        'rumoca.language.diagnostics', 'rumoca.language.hover', 'rumoca.language.definition',
+        'rumoca.language.completion', 'rumoca.language.completionWithTiming',
+        'rumoca.language.documentSymbols', 'rumoca.language.listClasses', 'rumoca.language.getClassInfo',
+    ].includes(command);
 }
 
-function augmentLanguagePayload(command, payload = {}) {
+async function augmentLanguagePayload(command, payload = {}) {
     if (!languageCommandNeedsWorkspaceSources(command)) {
         return payload;
     }
     const { focusPath, ...rest } = payload;
     const activePath = focusPath ?? (workspaceFs?.getActiveDocumentPath?.() || '');
+    const plan = await workspaceSourcePlanForFocus(activePath);
     return {
         ...rest,
-        workspaceSources: collectWorkspaceModelicaSourcesJson(activePath),
+        ...shared.workspaceSourcesForPlan(workspaceFs.listFiles(), activePath, plan),
     };
 }
 
-function sendLanguageCommand(command, payload = {}, timeout = 30000) {
-    return sendRequest(
-        'languageCommand',
-        {
-            command,
-            payload: augmentLanguagePayload(command, payload),
-        },
-        timeout,
-    );
+async function sendLanguageCommand(command, payload = {}, timeout = 30000) {
+    return sendRequest('languageCommand', {
+        command,
+        payload: await augmentLanguagePayload(command, payload),
+    }, timeout);
 }
 
 function sendWorkspaceCommand(command, payload = {}, timeout = 30000) {
@@ -4620,13 +4589,15 @@ async function runRumocaBrowserSmoke(config) {
         }
 
         const compileStart = performance.now();
-        const workspaceSources = collectWorkspaceModelicaSourcesJson(workspaceFs.getActiveDocumentPath());
+        const focusPath = workspaceFs.getActiveDocumentPath();
+        const plan = await workspaceSourcePlanForFocus(focusPath);
+        const assembled = shared.workspaceSourcesForPlan(workspaceFs.listFiles(), focusPath, plan);
         const compileJson = await sendWorkspaceCommand(
             'rumoca.workspace.compileWithWorkspaceSources',
             {
                 source: window.editor.getValue(),
                 modelName: smokeModelName,
-                workspaceSources,
+                ...assembled,
             },
             config.compileTimeoutMs,
         );
@@ -4925,7 +4896,7 @@ async function assistantRunScenario(path) {
     const context = await scenarioContextForPath(path);
     if (!context) throw new Error(`${path} is not a scenario file`);
     if (context.task === 'codegen') throw new Error('Codegen scenarios do not simulate.');
-    if (scenarioUsesInputRuntime(context.config)) {
+    if (scenarioUsesInputRuntime(context)) {
         throw new Error('Interactive scenarios run in the interactive viewer, not through the assistant.');
     }
     return await runSimulationWithContext({
@@ -4933,6 +4904,7 @@ async function assistantRunScenario(path) {
         source: context.source,
         focusPath: context.path,
         excludePath: context.modelPath || context.path,
+        scenarioText: context.scenarioText,
     });
 }
 
@@ -4945,6 +4917,9 @@ const assistant = createAssistant({
         sendLanguageCommand,
         sendScenarioCommand: async (command, payload) => JSON.parse(
             await sendRequest('scenarioCommand', { command, payload }),
+        ),
+        sendWorkspaceCommand: async (command, payload) => JSON.parse(
+            await sendRequest('workspaceCommand', { command, payload }),
         ),
         normalizeDiagnostics: normalizeDiagnosticsPayload,
         diagnosticCode: diagnosticCodeString,
@@ -4964,7 +4939,9 @@ void assistant.start();
 // Monaco Editor
 require.config({ paths: { 'vs': './vendor/monaco/vs' }});
 require(['vs/editor/editor.main'], function() {
-    const monacoState = setupMonacoWorkspace({ monaco, sendLanguageCommand, layoutAllEditors });
+    const monacoState = setupMonacoWorkspace({ monaco, sendLanguageCommand, layoutAllEditors,
+        focusPathForModel: model => Object.values(editorPanes).find(pane => pane.editor?.getModel() === model)?.activePath,
+    });
     monacoApi = monaco;
     createSourceEditorFactory = monacoState.createSourceEditor;
     applyMonacoTheme = monacoState.setEditorTheme;
@@ -5126,16 +5103,13 @@ require(['vs/editor/editor.main'], function() {
 
         setCompileStatus('Compiling...', '#9a6700');
         updateCompileErrors([]);
-        let workspaceSyncedByDiagnostics = false;
 
         try {
         let diagnostics = [];
         try {
             setCompileStatus('Checking diagnostics...', '#9a6700');
-            const diagJson = await sendLanguageCommand('rumoca.language.diagnostics', { source });
-            workspaceSyncedByDiagnostics = true;
-            workspaceSourcesSynced = true;
-            if (isStaleRun()) return;
+            const diagJson = await sendLanguageCommand('rumoca.language.diagnostics', { source, focusPath: sourcePath });
+                if (isStaleRun()) return;
             diagnostics = normalizeDiagnosticsPayload(JSON.parse(diagJson), source);
             if (isStaleRun()) return;
             updateDiagnostics(diagnostics);
@@ -5189,18 +5163,12 @@ require(['vs/editor/editor.main'], function() {
             return;
         }
 
-        // Compile all models
-        let workspaceSourceCount = 0;
-        let workspaceSources = '{}';
-        if (workspaceSyncedByDiagnostics) {
-            setCompileStatus('Using synced workspace files...', '#9a6700');
-        } else {
-            setCompileStatus('Collecting workspace files...', '#9a6700');
-            await yieldToBrowserPaint();
-            const workspaceSourcesMap = collectWorkspaceModelicaSources(workspaceFs.getActiveDocumentPath());
-            workspaceSourceCount = Object.keys(workspaceSourcesMap).length;
-            workspaceSources = JSON.stringify(workspaceSourcesMap);
-        }
+        // Send the exact focused sets with the compile too; another pane may
+        // have issued a semantic query since diagnostics. The worker skips
+        // parsing unchanged sets, so this does not invalidate a warm session.
+        const plan = await workspaceSourcePlanForFocus(sourcePath);
+        const assembled = shared.workspaceSourcesForPlan(workspaceFs.listFiles(), sourcePath, plan);
+        const workspaceSourceCount = Object.keys(JSON.parse(assembled.workspaceSources)).length;
         let successCount = 0;
         const compileErrors = [];
 
@@ -5215,18 +5183,9 @@ require(['vs/editor/editor.main'], function() {
                     `Compiling ${modelName} ${modelIndex + 1}/${models.length}${sourceCountLabel}`,
                     '#9a6700',
                 );
-                if (workspaceSyncedByDiagnostics) {
-                    json = await sendWorkspaceCommand('rumoca.workspace.compile', {
-                        source,
-                        modelName,
-                    });
-                } else {
-                    json = await sendWorkspaceCommand('rumoca.workspace.compileWithWorkspaceSources', {
-                        source,
-                        modelName,
-                        workspaceSources,
-                    });
-                }
+                json = await sendWorkspaceCommand('rumoca.workspace.compile', {
+                    source, modelName, ...assembled,
+                });
                 if (isStaleRun()) return;
                 const result = JSON.parse(json);
                 window.compiledModels[modelName] = {

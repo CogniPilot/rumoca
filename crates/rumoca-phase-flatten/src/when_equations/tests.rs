@@ -918,12 +918,12 @@ fn when_for_equation_expands_all_index_ranges() {
     assert!(targets.contains("2,2"));
 }
 
-fn guarded_print(conversion: &str) -> ast::Equation {
+fn guarded_print(conversion: ast::ComponentReference) -> ast::Equation {
     let span = test_span();
     let half = ast::Expression::Binary {
         op: rumoca_core::OpBinary::Div,
         lhs: Arc::new(ast::Expression::FunctionCall {
-            comp: comp_ref(conversion),
+            comp: conversion,
             args: vec![var_expr("p")],
             is_partial_application: false,
             span,
@@ -953,6 +953,14 @@ fn guarded_print(conversion: &str) -> ast::Equation {
 fn only_an_inactive_structural_integer_guard_can_remove_a_when_call() {
     let run = |conversion: &str, value: f64, structural: bool| {
         let mut ctx = crate::Context::default();
+        let id = rumoca_core::DefId::new(23_002);
+        ctx.predefined_intrinsics = crate::test_support::predefined_intrinsic("integer", id);
+        let mut call = comp_ref(conversion);
+        call.set_target_def_id(Some(if conversion == "integer" {
+            id
+        } else {
+            rumoca_core::DefId::new(23_003)
+        }));
         ctx.values.reals_mut().insert("part.p".into(), value);
         if structural {
             ctx.structural_params.insert("part.p".into());
@@ -962,7 +970,7 @@ fn only_an_inactive_structural_integer_guard_can_remove_a_when_call() {
         let mut selections = Vec::new();
         let body = flatten_when_body_equation(
             &ctx,
-            &guarded_print(conversion),
+            &guarded_print(call),
             &ast::QualifiedName::from_dotted("part"),
             test_span(),
             None,

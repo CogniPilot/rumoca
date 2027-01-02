@@ -1,8 +1,5 @@
 //! Storage facts derived from the checked product's operand programs.
-use crate::{
-    ComputeNode, LinearOp, PatternDerivation, PatternProvenance, Reg, ScalarProgramBlock,
-    StructuralPattern, TensorInputKind,
-};
+use crate::{ComputeNode, LinearOp, Reg, ScalarProgramBlock, StructuralPattern, TensorInputKind};
 
 /// A checked matrix operand borrowed directly from the input buffer.
 #[derive(Debug, Clone, Copy)]
@@ -53,8 +50,16 @@ impl ScalarProgramBlock {
         let (lhs, rhs) = setup.split_at(left_len);
         let placement = self.program_contiguous_output_range(0)?;
         let span = self.program_span(0)?;
-        let provenance =
-            PatternProvenance::derived(PatternDerivation::ConservativeFull, span).ok()?;
+        let pattern = |rows, columns, start| {
+            StructuralPattern::derive_matrix_operand(
+                rows,
+                columns,
+                start,
+                lhs.iter().chain(rhs.iter()),
+                span,
+            )
+            .ok()
+        };
         let node = ComputeNode::MatMul {
             lhs_start: *lhs_start,
             rhs_start: *rhs_start,
@@ -63,8 +68,8 @@ impl ScalarProgramBlock {
             m: *rows,
             k: *inner,
             n: *columns,
-            lhs_pattern: StructuralPattern::full(*rows, *inner, provenance).ok()?,
-            rhs_pattern: StructuralPattern::full(*inner, *columns, provenance).ok()?,
+            lhs_pattern: pattern(*rows, *inner, *lhs_start)?,
+            rhs_pattern: pattern(*inner, *columns, *rhs_start)?,
             metadata: Default::default(),
             span,
         };

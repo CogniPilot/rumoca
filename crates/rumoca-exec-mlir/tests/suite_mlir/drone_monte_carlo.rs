@@ -213,9 +213,9 @@ fn drone_prepared_model(m: f64, j: f64, f: f64, g: f64) -> rumoca_ir_solve::Solv
                 continuous: rumoca_ir_solve::ContinuousSolveArtifacts {
                     structural: rumoca_ir_solve::ContinuousStructuralArtifacts::default(),
                     mass_matrix: rumoca_ir_solve::MassMatrix::Identity,
-                    implicit_jacobian_v: zero_block,
+                    implicit_jacobian_v: zero_block.into(),
                     implicit_jacobian_v_scalar: zero_rb.clone(),
-                    manifold_jacobian_v: ComputeBlock::default(),
+                    manifold_jacobian_v: ComputeBlock::default().into(),
                     compact_full_jacobian_v: None,
                     full_jacobian_v: zero_rb.clone(),
                 },

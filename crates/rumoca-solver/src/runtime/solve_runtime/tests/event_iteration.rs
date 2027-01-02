@@ -1440,3 +1440,36 @@ fn post_commit_cycle_requires_an_exhaustive_search_to_retain_a_side() {
         .expect_err("a disabled search cannot certify a cycle");
     assert!(error.to_string().contains("mode search"), "{error}");
 }
+
+#[test]
+fn relation_surface_search_does_not_mistake_failed_projections_for_proof() {
+    use crate::runtime::fallbacks::{projection_fallbacks, reset_projection_fallbacks};
+    let model = algebraic_relation_partition_model();
+    let runtime = SolveRuntime::new_fixture(&model).unwrap();
+    let mut calls = 0;
+    reset_projection_fallbacks();
+    let err = runtime
+        .settle_committed_event_view(
+            &mut model.initial_y.to_vec(),
+            &mut model.parameters.to_vec(),
+            0.0,
+            AlgebraicSettle {
+                tol: 1e-10,
+                max_iters: 16,
+            },
+            &mut Vec::new(),
+            &mut |y, p| {
+                calls += 1;
+                if calls > 4 {
+                    return Err(RuntimeSolveError::solve_ir("mode trial failed"));
+                }
+                y[1] = (p[1] - 0.5) * f64::EPSILON;
+                Ok(true)
+            },
+        )
+        .expect_err("an unproved trial cannot certify a relation surface");
+    assert!(calls > 4);
+    assert!(err.to_string().contains("mode trial failed"), "{err}");
+    assert!(projection_fallbacks().relation_surfaces.is_empty());
+    reset_projection_fallbacks();
+}

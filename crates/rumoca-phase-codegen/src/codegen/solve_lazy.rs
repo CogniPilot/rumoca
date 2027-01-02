@@ -1489,7 +1489,7 @@ fn artifacts_value(handle: SolveRenderHandle) -> Result<Value, CodegenError> {
         (
             "residual_jacobian_v",
             Some(compute_block_value(
-                Arc::new(initial.residual_jacobian_v.clone()),
+                initial.residual_jacobian_v.clone(),
                 numbering,
             )?),
         ),
@@ -1555,11 +1555,11 @@ fn optional_scalar_plan(
 fn continuous_artifacts_value(handle: SolveRenderHandle) -> Result<Value, CodegenError> {
     let numbering = handle.register_numbering();
     let implicit_jacobian_v = compute_block_value(
-        Arc::new(handle.artifacts().continuous.implicit_jacobian_v.clone()),
+        handle.artifacts().continuous.implicit_jacobian_v.clone(),
         numbering,
     )?;
     let manifold_jacobian_v = compute_block_value(
-        Arc::new(handle.artifacts().continuous.manifold_jacobian_v.clone()),
+        handle.artifacts().continuous.manifold_jacobian_v.clone(),
         numbering,
     )?;
     let c = &handle.artifacts().continuous;

@@ -159,8 +159,9 @@ macro_rules! enum_source {
     };
 }
 
-struct_source!(Name { name; omit def_id });
+struct_source!(Name { name, absolute; omit def_id, resolved_path });
 struct_source!(EnumLiteral { ident, description });
+enum_source!(EnumDefinition, unit [Wildcard], tuple [Explicit], fields []);
 struct_source!(ExternalFunction {
     language,
     function_name,
@@ -210,7 +211,7 @@ struct_source!(ClassDef {
     pure, purity_declared, causality, description, extends, imports, classes, components,
     equations, initial_equations, algorithms, initial_algorithms, equation_keyword,
     initial_equation_keyword, algorithm_keyword, initial_algorithm_keyword,
-    end_name_token, enum_literals, annotation, is_protected, is_final, is_inner,
+    end_name_token, enumeration, annotation, is_protected, is_final, is_inner,
     is_outer, is_replaceable, is_redeclare, redeclare_target_def_id, constrainedby,
     constraining_modifications, array_subscripts, external, partial_derivative;
     omit def_id, scope_id, location

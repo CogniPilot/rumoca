@@ -36,13 +36,13 @@
 {%- macro var_attrs(var) -%}
 {%- set ns = namespace(parts="") -%}
 {%- if var.quantity -%}
-{%- set ns.parts = ns.parts ~ (", " if ns.parts else "") ~ 'quantity = "' ~ var.quantity ~ '"' -%}
+{%- set ns.parts = ns.parts ~ (", " if ns.parts else "") ~ 'quantity = ' ~ (var.quantity | modelica_string) -%}
 {%- endif -%}
 {%- if var.unit -%}
-{%- set ns.parts = ns.parts ~ (", " if ns.parts else "") ~ 'unit = "' ~ var.unit ~ '"' -%}
+{%- set ns.parts = ns.parts ~ (", " if ns.parts else "") ~ 'unit = ' ~ (var.unit | modelica_string) -%}
 {%- endif -%}
 {%- if var.display_unit -%}
-{%- set ns.parts = ns.parts ~ (", " if ns.parts else "") ~ 'displayUnit = "' ~ var.display_unit ~ '"' -%}
+{%- set ns.parts = ns.parts ~ (", " if ns.parts else "") ~ 'displayUnit = ' ~ (var.display_unit | modelica_string) -%}
 {%- endif -%}
 {%- if var.min is not none -%}
 {%- set ns.parts = ns.parts ~ (", " if ns.parts else "") ~ scalar_mod(var, "min", render_expr(var.min, cfg), var.min) -%}
@@ -66,7 +66,7 @@
 {%- endmacro -%}
 {#- Macro: optional declaration description string -#}
 {%- macro var_desc(var) -%}
-{%- if var.description %} "{{ var.description }}"{% endif -%}
+{%- if var.description %} {{ var.description | modelica_string }}{% endif -%}
 {%- endmacro -%}
 {#- Macro: array dimensions -#}
 {%- macro dims(var) -%}
@@ -80,8 +80,8 @@
 {%- if var.variability is mapping and var.variability.Discrete is defined %}discrete {% endif -%}
 {#- Causality survives flattening only at the top level: a sub-component's
     input (`rover.throttle`) is bound by its parent, not by the host. -#}
-{%- if var.causality is mapping and var.causality.Input is defined and "." not in name %}input {% endif -%}
-{%- if var.causality is mapping and var.causality.Output is defined and "." not in name %}output {% endif -%}
+{%- if var.causality is mapping and var.causality.Input is defined and name is modelica_top_level %}input {% endif -%}
+{%- if var.causality is mapping and var.causality.Output is defined and name is modelica_top_level %}output {% endif -%}
 {%- endmacro -%}
 {#- Macro: binding expression -#}
 {%- macro binding(var) -%}
@@ -115,7 +115,7 @@
 {%- macro render_assert_eq(assert_eq) -%}
 assert({{ render_expr(assert_eq.condition, cfg) }}, {{ render_expr(assert_eq.message, cfg) }}{% if assert_eq.level is not none %}, {{ render_expr(assert_eq.level, cfg) }}{% endif %})
 {%- endmacro -%}
-class {{ model_name }}{% if flat.model_description %} "{{ flat.model_description }}"{% endif %}
+class {{ model_name }}{% if flat.model_description %} {{ flat.model_description | modelica_string }}{% endif %}
 {#- The functions the equations call, nested so the class compiles on its own -#}
 {{ functions(flat, protected_section=true) | indent(2) }}
 {%- for name, var in flat.variables | items %}

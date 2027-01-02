@@ -115,6 +115,19 @@ impl ModelicaLanguageServer {
         trigger: DiagnosticsTrigger,
         stats_before: rumoca_compile::compile::SessionCacheStatsSnapshot,
     ) {
+        match self.source_view_for_uri(&uri).await {
+            Ok(Some(view)) => {
+                let token = view.begin_analysis_request().await;
+                view.publish_diagnostics_with_token(uri, text, trigger, stats_before, token)
+                    .await;
+                return;
+            }
+            Ok(None) => {}
+            Err(error) => {
+                self.client.log_message(MessageType::ERROR, error).await;
+                return;
+            }
+        }
         let request_token = self.begin_analysis_request().await;
         self.publish_diagnostics_with_token(uri, text, trigger, stats_before, request_token)
             .await;

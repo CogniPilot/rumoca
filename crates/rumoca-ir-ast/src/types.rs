@@ -37,20 +37,12 @@ impl TypeTable {
         self.add_type(Type::Builtin(BuiltinType::String));
         self.add_type(Type::Builtin(BuiltinType::Clock));
 
-        self.add_type(Type::Enumeration(EnumerationType {
-            name: "StateSelect".to_string(),
-            literals: vec![
-                "never".to_string(),
-                "avoid".to_string(),
-                "default".to_string(),
-                "prefer".to_string(),
-                "always".to_string(),
-            ],
-        }));
-        self.add_type(Type::Enumeration(EnumerationType {
-            name: "AssertionLevel".to_string(),
-            literals: vec!["warning".to_string(), "error".to_string()],
-        }));
+        for &(name, literals) in rumoca_core::PREDEFINED_ENUM_LITERALS {
+            self.add_type(Type::Enumeration(EnumerationType {
+                name: name.to_owned(),
+                literals: Some(literals.iter().map(|s| (*s).to_owned()).collect()),
+            }));
+        }
     }
 
     /// Add a type to the table and return its TypeId.
@@ -260,8 +252,15 @@ impl ArrayType {
 pub struct EnumerationType {
     /// The enumeration name.
     pub name: String,
-    /// The literal values.
-    pub literals: Vec<String>,
+    /// Concrete ordered literals, or None for enumeration(:).
+    pub literals: Option<Vec<String>>,
+}
+
+impl EnumerationType {
+    /// MLS §6.7 compares ordered literal lists, excluding unconstrained (:).
+    pub fn compatible_with(&self, other: &Self) -> bool {
+        self.literals.is_some() && self.literals == other.literals
+    }
 }
 
 /// A type alias (type X = Y).

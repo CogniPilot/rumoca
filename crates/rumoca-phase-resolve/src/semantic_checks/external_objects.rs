@@ -516,7 +516,7 @@ fn check_other_owner_sections(owner: &ClassDef, diagnostics: &mut Vec<Diagnostic
         });
         push_other_element(owner, "an algorithm".to_string(), primary, diagnostics);
     }
-    for literal in &owner.enum_literals {
+    for literal in owner.enum_literals() {
         push_other_element(
             owner,
             format!("enumeration literal '{}'", literal.ident.text),

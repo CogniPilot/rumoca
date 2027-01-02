@@ -18,6 +18,8 @@ mod defined_registers;
 mod fault_class;
 mod fold_program;
 mod fold_tensor_output;
+mod function_conditional_owner;
+pub use function_conditional_owner::FunctionConditionalOwnerId;
 mod integer_power;
 mod load_index_classes;
 mod output_slice;
@@ -518,21 +520,6 @@ pub struct FunctionConditionalProgram {
     pub fallback_register_count: usize,
     #[serde(deserialize_with = "deserialize_trimmed")]
     pub fallback: Vec<LinearOp>,
-}
-
-/// Block-local identity issued only for an exact reusable function call frame.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct FunctionConditionalOwnerId(u64);
-
-impl FunctionConditionalOwnerId {
-    pub const fn checked(raw: u64) -> Option<Self> {
-        if raw == 0 { None } else { Some(Self(raw)) }
-    }
-
-    pub const fn get(self) -> u64 {
-        self.0
-    }
 }
 
 impl FunctionConditionalProgram {

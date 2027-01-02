@@ -507,6 +507,35 @@ export function createWorkspaceFilesystem() {
         return normalizedPath;
     }
 
+    // Compare and preflight the whole set before any mutation. No asynchronous
+    // callback or observer runs between validation and the final file change.
+    function commitProducts(removals, writes) {
+        for (const [path, expected] of removals) {
+            const entry = files.get(path);
+            if (!path || path !== normalizePath(path) || isManagedWorkspacePath(path)
+                || isCachePath(path) || entry?.sourceKind !== 'workspace' || entry.content !== expected) {
+                throw new Error(`Product changed: ${path}`);
+            }
+        }
+        for (const [path, text] of writes) {
+            if (!path || path !== normalizePath(path) || typeof text !== 'string'
+                || files.has(path) || folders.has(path) || cacheFiles.has(path)) {
+                throw new Error(`Output collision: ${path}`);
+            }
+            const parts = path.split('/');
+            let prefix = '';
+            for (const part of parts) {
+                prefix = prefix ? prefix + '/' + part : part;
+                if (part === '..' || isManagedWorkspacePath(prefix) || isCachePath(prefix)
+                    || files.has(prefix) || (prefix !== path && writes.has(prefix))) {
+                    throw new Error(`Invalid output prefix: ${prefix}`);
+                }
+            }
+        }
+        for (const path of removals.keys()) removeFile(path);
+        for (const [path, text] of writes) setFile(path, text);
+    }
+
     function setFolder(path) {
         const normalizedPath = normalizePath(path);
         if (!normalizedPath) {
@@ -772,6 +801,7 @@ export function createWorkspaceFilesystem() {
 
     return {
         clearWorkspace,
+        commitProducts,
         clearPackageArchives,
         ensureActiveDocumentFromSource,
         getActiveDocumentContent,

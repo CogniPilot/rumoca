@@ -1547,13 +1547,13 @@ mod tests {
             artifacts: solve::SolveArtifacts {
                 discrete: Default::default(),
                 continuous: solve::ContinuousSolveArtifacts {
-                    implicit_jacobian_v: jacobian.clone(),
+                    implicit_jacobian_v: jacobian.clone().into(),
                     implicit_jacobian_v_scalar: to_scalar_program_block(&jacobian)
                         .expect("test Jacobian should scalarize"),
                     ..Default::default()
                 },
                 initialization: solve::InitializationSolveArtifacts {
-                    residual_jacobian_v: jacobian,
+                    residual_jacobian_v: jacobian.into(),
                     ..Default::default()
                 },
             },
@@ -1639,7 +1639,7 @@ mod tests {
             artifacts: solve::SolveArtifacts {
                 discrete: Default::default(),
                 initialization: solve::InitializationSolveArtifacts {
-                    residual_jacobian_v: jacobian,
+                    residual_jacobian_v: jacobian.into(),
                     ..Default::default()
                 },
                 ..Default::default()
@@ -1785,12 +1785,12 @@ mod tests {
             artifacts: solve::SolveArtifacts {
                 discrete: Default::default(),
                 continuous: solve::ContinuousSolveArtifacts {
-                    implicit_jacobian_v: implicit_jacobian.clone(),
+                    implicit_jacobian_v: implicit_jacobian.clone().into(),
                     implicit_jacobian_v_scalar: implicit_full_jacobian,
                     ..Default::default()
                 },
                 initialization: solve::InitializationSolveArtifacts {
-                    residual_jacobian_v: partial_initial_jacobian,
+                    residual_jacobian_v: partial_initial_jacobian.into(),
                     update_jacobian_v: Some(update_jacobian),
                     ..Default::default()
                 },

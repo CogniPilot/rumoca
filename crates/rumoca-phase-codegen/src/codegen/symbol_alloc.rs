@@ -561,11 +561,8 @@ pub(super) fn emitted_variable_symbol(reference: &str, cfg: &ExprConfig) -> Rend
     // legal bare identifier; a dotted one is quoted only when it names a
     // declared variable (not an enumeration literal or type path).
     let generated = symbol.contains('$');
-    if cfg.quote_dotted
-        && !symbol.starts_with('\'')
-        && (generated || (declared && symbol.contains('.')))
-    {
-        return Ok(format!("'{symbol}'"));
+    if cfg.quote_dotted && (generated || (declared && symbol.contains('.'))) {
+        return Ok(super::modelica_flat_name(symbol));
     }
     Ok(symbol)
 }

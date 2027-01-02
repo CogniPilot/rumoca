@@ -1,0 +1,99 @@
+{
+  "schema_version": 1,
+  "catalog": "spec/SPEC_0040_IR_STAGE_CONTRACT_CATALOG.md",
+  "default_status": "unmapped",
+  "complete": false,
+  "claim_level": "source_evidence_mapping_only",
+  "claimed_scope": [
+    "partial-root-lowering-refusal",
+    "exact-ordinal-cover-kernel"
+  ],
+  "facts": [
+    {
+      "id": "partial-root-lowering-refusal",
+      "contract": "SOLVE-C114",
+      "claim": "Partial source roots refuse Solve admission while DAE construction remains available.",
+      "status": "mapped",
+      "owner": {
+        "file": "crates/rumoca-phase-solve/src/state_selection.rs",
+        "symbol": "prepare_with_input_policy"
+      },
+      "positive": {
+        "file": "crates/rumoca/tests/suite_core/cli_sim_partial_root.rs",
+        "test": "a_partial_root_still_compiles_to_a_dae"
+      },
+      "negative": {
+        "file": "crates/rumoca/tests/suite_core/cli_sim_partial_root.rs",
+        "test": "a_partial_root_is_refused_as_the_simulation_model"
+      },
+      "bounded_rust_proof": {
+        "status": "pending",
+        "reason": "Owner checks typed DAE metadata; prove the metadata-preservation/admission kernel separately after source/replay correspondence."
+      },
+      "mathematical_theorem": {
+        "status": "not_applicable",
+        "reason": "The named admission fact is a source-ownership check, not a mathematical arithmetic lemma."
+      },
+      "remaining": "Compile-fail ownership boundary, DAE wire and all public lowering entrypoint correspondence still require independent evidence."
+    },
+    {
+      "id": "exact-ordinal-cover-kernel",
+      "contract": "SOLVE-C13",
+      "claim": "The checked ComputeBlock output-coverage count predicate rejects gaps, overlaps, duplicate or out-of-range admitted ordinal runs (a subclaim of valid ComputeBlock construction, not full scalarization correctness).",
+      "status": "mapped",
+      "owner": {
+        "file": "crates/rumoca-ir-solve/src/tensor/source_view.rs",
+        "symbol": "validate_exact_output_cover"
+      },
+      "positive": {
+        "file": "crates/rumoca-ir-solve/src/tensor/source_view/tests.rs",
+        "test": "exact_cover_kernel_matches_the_seven_lean_controls"
+      },
+      "negative": {
+        "file": "crates/rumoca-ir-solve/src/tensor/source_view/tests.rs",
+        "test": "exact_cover_kernel_agrees_with_independent_small_ordinal_counts"
+      },
+      "bounded_rust_proof": {
+        "status": "pending",
+        "reason": "Three-run actual-code Kani harness authored; it has not been executed here. No proof of normalization.",
+        "harness": "exact_cover_three_runs_admission_is_sound",
+        "manifest": "infra/verification/kani-proofs.json",
+        "receipt": "target/verification/kani-summary.json"
+      },
+      "mathematical_theorem": {
+        "status": "mapped",
+        "file": "infra/verification/lean/ExactCover.lean",
+        "symbol": "exact_cover",
+        "scope": "Endpoint-adjacent positive half-open ordinal runs, unbounded natural cardinality; not Rust source-range correspondence."
+      },
+      "remaining": "Prove or independently qualify machine-width placement derivation and normalization; do not equate theorem with Rust or generated code proof."
+    },
+    {
+      "id": "matrix-wire-derived-pattern",
+      "contract": "SOLVE-C17",
+      "claim": "Wire replay derives matrix operand sparsity from its own checked value program.",
+      "status": "unqualified",
+      "owner": {
+        "file": "crates/rumoca-ir-solve/src/tensor.rs",
+        "symbol": "validate_matrix_pattern"
+      },
+      "positive": {
+        "file": "crates/rumoca-ir-solve/src/compute_block_tests.rs",
+        "test": "matrix_wire_derives_exact_zero_evidence_from_its_own_program"
+      },
+      "negative": {
+        "file": "crates/rumoca-ir-solve/src/compute_block_tests.rs",
+        "test": "checked_tensor_wire_rejects_forged_matrix_pattern"
+      },
+      "bounded_rust_proof": {
+        "status": "pending",
+        "reason": "Prove structural dependency conservativeness including version changes and in-process source ownership."
+      },
+      "mathematical_theorem": {
+        "status": "pending",
+        "reason": "No theorem claimed."
+      },
+      "remaining": "General in-process SolveModel artifact substitution remains outside this wire-specific remedy; full contract cannot be claimed."
+    }
+  ]
+}

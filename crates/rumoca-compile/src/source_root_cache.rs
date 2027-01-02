@@ -17,7 +17,7 @@ use crate::parsed_artifact_cache::{
 };
 use crate::session::ParsedSourceDocument;
 
-const SOURCE_ROOT_CACHE_SCHEMA_VERSION: u32 = 2;
+const SOURCE_ROOT_CACHE_SCHEMA_VERSION: u32 = 3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SourceRootCacheStatus {

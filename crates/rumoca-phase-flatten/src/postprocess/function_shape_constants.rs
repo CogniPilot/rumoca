@@ -119,19 +119,13 @@ impl FunctionShapeConstantMaterializer<'_> {
         // packages give different values has no single value here: its shape
         // stays symbolic rather than taking one package's value.
         match self.ctx.constant_values_by_declaration.get(&target) {
-            Some(Some(value)) => return Ok(Some(value.clone())),
-            Some(None) => return Ok(None),
-            None => {}
-        }
-        self.ctx
-            .constant_values_by_def_id
-            .get(&target)
-            .cloned()
-            .map(Some)
-            .ok_or_else(|| FlattenError::UnresolvedFlatReference {
+            Some(Some(value)) => Ok(Some(value.clone())),
+            Some(None) => Ok(None),
+            None => Err(FlattenError::UnresolvedFlatReference {
                 name: rendered_name.to_owned(),
                 span,
-            })
+            }),
+        }
     }
 
     fn cycle_error(&self, target: DefId, rendered_name: &str, span: Span) -> FlattenError {
@@ -260,19 +254,19 @@ mod tests {
             BytePos(2),
         );
         let mut ctx = Context::new();
-        ctx.constant_values_by_def_id.insert(
+        ctx.constant_values_by_declaration.insert(
             left_id,
-            Expression::Literal {
+            Some(Expression::Literal {
                 value: Literal::Integer(4),
                 span: declaration_span,
-            },
+            }),
         );
-        ctx.constant_values_by_def_id.insert(
+        ctx.constant_values_by_declaration.insert(
             right_id,
-            Expression::Literal {
+            Some(Expression::Literal {
                 value: Literal::Integer(9),
                 span: declaration_span,
-            },
+            }),
         );
 
         let mut left = function_with_shape("Left.makeState", left_id, left_span);

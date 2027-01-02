@@ -304,16 +304,18 @@ impl SolveTemplateRenderer {
         let requests_serialized_state =
             component.requests_serialized_state() && !refresh.admission.switching;
         let tangents = super::fmi_tangents::value(&component)?;
-        let emit_directional = refresh.emits_directional || tangents.available;
+        let fmi_dae = super::fmi_dae::value(&component)?;
+        let emit_directional =
+            refresh.emits_directional || tangents.available || fmi_dae.directional;
         let (pure_calls, specialized_frames) =
             super::pure_call_families::PureCallFamilies::for_fmi_model(
                 &component,
                 &fixed_booleans,
                 emit_directional,
+                &fmi_dae.blocks,
             )?;
         let me_refresh = refresh.value;
         let fmi_tangents = tangents.value;
-        let fmi_dae = super::fmi_dae::value(&component)?;
         let assertion_observations =
             super::fmi_c_assertions::observations(component.problem(), component.pure_calls())?;
         let assertion_messages = super::fmi_c_assertions::messages(component.problem())?;
@@ -366,7 +368,7 @@ impl SolveTemplateRenderer {
             fmi_portable_state => portable_state,
             me_refresh => me_refresh,
             fmi_tangents => fmi_tangents,
-            dae_mode => fmi_dae,
+            dae_mode => fmi_dae.value,
             ..renderer.context
         };
         Ok(renderer)

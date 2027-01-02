@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 use serde::Deserialize;
 
@@ -10,7 +10,7 @@ pub struct SchemaConfig {
 #[derive(Debug, Clone, Deserialize)]
 pub struct MessageConfig {
     pub root_type: String,
-    pub route: HashMap<String, RouteEntry>,
+    pub route: BTreeMap<String, RouteEntry>,
 }
 
 /// A route entry can be either a simple string `"logical_key"` or a table.

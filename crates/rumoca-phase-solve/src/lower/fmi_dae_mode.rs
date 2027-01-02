@@ -70,8 +70,15 @@ pub(crate) fn prepare_fmi_dae_mode(
         rumoca_eval_solve::to_scalar_program_block(&problem.continuous.derivative_rhs)
             .ok()
             .and_then(|block| solve::fmi::FmiDaeReads::of_block(&block));
-    lower_fmi_dae_mode(view, &lowered, &structural.rows, &derivatives, manifold)
-        .map(|mode| mode.with_derivative_reads(derivative_reads))
+    let mode = lower_fmi_dae_mode(view, &lowered, &structural.rows, &derivatives, manifold)?;
+    // A detached scalar host predates this request. A newly allocated
+    // owner index cannot identify a member of the host's frozen table.
+    if !lowered.pure_calls.borrow_mut().finish().owners().is_empty() {
+        return Err(FmiDaeModeError::new(
+            "this DAE mode needs joint call ownership; use lower_fmi_dae_solve_model",
+        ));
+    }
+    Ok(mode.with_derivative_reads(derivative_reads))
 }
 
 /// The scalar rows of one owner, its tensor shape and its span.
@@ -81,7 +88,31 @@ struct OwnerRows<'dae> {
     span: rumoca_core::Span,
 }
 
-pub(super) fn lower_fmi_dae_mode<'dae>(
+impl<'dae> LoweredLayout<'dae> {
+    /// DAE residuals and parameter attributes can introduce owners not required
+    /// by the ordinary executable. Issue them on the primary layout and matching
+    /// before closing its call table. No DAE lowering runs for an ordinary host.
+    pub(super) fn finish_calls(
+        &self,
+        mode: Option<&mut Option<solve::fmi::FmiDaeModeOutcome>>,
+        view: dae::DaeView<'dae>,
+        structural: &super::StructuralMatching<'dae>,
+        derivatives: &ContinuousRowIndex<'dae>,
+        manifold: &[dae::ExprId<'dae>],
+    ) -> solve::SolvePureCallTable {
+        if let Some(outcome) = mode {
+            *outcome = Some(lower_fmi_dae_mode(
+                view,
+                self,
+                &structural.rows,
+                derivatives,
+                manifold,
+            ));
+        }
+        self.pure_calls.borrow_mut().finish()
+    }
+}
+fn lower_fmi_dae_mode<'dae>(
     view: dae::DaeView<'dae>,
     layout: &LoweredLayout<'dae>,
     matching: &MatchingRows<'dae>,

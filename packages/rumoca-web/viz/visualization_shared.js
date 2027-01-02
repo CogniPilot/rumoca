@@ -93,22 +93,25 @@
     }
 
     function normalizeWorkspaceSourceRootPath(raw) {
+        const input = trimMaybeString(raw).replace(/\\/g, '/');
+        // Browser files are workspace-relative; external host paths and paths
+        // that escape this virtual workspace never become local exclusions.
+        if (!input || input.startsWith('/') || /^[A-Za-z]:\//.test(input)) return null;
         const parts = [];
-        for (const part of normalizeWorkspacePath(raw).split('/')) {
-            if (!part) {
-                continue;
-            }
+        for (const part of input.split('/')) {
+            if (!part || part === '.') continue;
             if (part === '..') {
+                if (!parts.length) return null;
                 parts.pop();
             } else {
                 parts.push(part);
             }
         }
-        return parts.join('/');
+        return parts.join('/') || '.';
     }
 
     function isInsideWorkspaceSourceRoot(filePath, sourceRootPath) {
-        return filePath === sourceRootPath || filePath.startsWith(`${sourceRootPath}/`);
+        return sourceRootPath === '.' || filePath === sourceRootPath || filePath.startsWith(`${sourceRootPath}/`);
     }
 
     function workspaceModelicaSourceMap(entries, options = {}) {
@@ -163,6 +166,18 @@
 
     function workspaceSourceRootSourcesJson(entries, sourceRootPaths = []) {
         return JSON.stringify(workspaceSourceRootSourceMap(entries, sourceRootPaths));
+    }
+
+    function workspaceSourcesForPlan(entries, excludePath, plan) {
+        const effective = normalizeStringArray(plan?.effectiveSourceRootPaths);
+        const declared = normalizeStringArray(plan?.declaredSourceRootPaths);
+        return {
+            workspaceSources: workspaceModelicaSourcesJson(entries, {
+                excludePath,
+                excludeSourceRootPaths: [...declared, ...effective],
+            }),
+            sourceRoots: workspaceSourceRootSourcesJson(entries.filter(entry => normalizeWorkspacePath(entry?.path) !== normalizeWorkspacePath(excludePath)), effective),
+        };
     }
 
     function nextSimulationRunLocation(model, pathExists, resultDirectory = DEFAULT_RESULTS_OUTPUT_DIR) {
@@ -3576,6 +3591,7 @@ const VisualizationShared = {
         workspaceModelicaSourcesJson,
         workspaceSourceRootSourceMap,
         workspaceSourceRootSourcesJson,
+        workspaceSourcesForPlan,
         writePersistedSimulationRunDocument,
     };
 
@@ -3625,6 +3641,7 @@ export {
         workspaceModelicaSourcesJson,
         workspaceSourceRootSourceMap,
         workspaceSourceRootSourcesJson,
+        workspaceSourcesForPlan,
         writePersistedSimulationRunDocument,
 };
 

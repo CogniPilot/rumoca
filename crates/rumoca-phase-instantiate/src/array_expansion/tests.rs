@@ -598,6 +598,8 @@ fn test_index_binding_for_element_indexes_nested_array_part_via_type_walk() {
         ast::Component {
             name: "stackData".to_string(),
             type_name: ast::Name {
+                resolved_path: Vec::new(),
+                absolute: false,
                 name: vec![make_token("StackData")],
                 def_id: Some(stack_data_id),
             },

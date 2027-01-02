@@ -579,7 +579,7 @@ fn chart_records(
             };
             chart::chart_record(
                 &sources,
-                |index| component.solver_variable_scale(index),
+                |index| component.solver_variable_nominal(index),
                 seed_len,
                 table,
             )

@@ -548,10 +548,6 @@ impl Session {
                 structural_selection_warnings(&compiled.structural_selections)
                     .into_iter()
                     .chain(unevaluated_call_warnings(&compiled.unevaluated_calls))
-                    .chain(package_constant_ambiguity_warnings(
-                        &compiled.package_constant_ambiguities,
-                        model_span,
-                    ))
                     .chain(ignored_call_equation_warnings(
                         &compiled.ignored_call_equations,
                     ))
@@ -739,34 +735,6 @@ fn unevaluated_call_warnings(
         .collect()
 }
 
-/// One WF001 warning per package constant read by its declaration alone while
-/// packages expose it with different values (MLS 3.7 §7.3): the value used is
-/// the last exposure recorded, which may not be the package the read meant.
-fn package_constant_ambiguity_warnings(
-    ambiguities: &[rumoca_ir_flat::PackageConstantAmbiguity],
-    model_span: Span,
-) -> Vec<CommonDiagnostic> {
-    ambiguities
-        .iter()
-        .map(|ambiguity| {
-            CommonDiagnostic::warning(
-                "WF001",
-                format!(
-                    "the value of `{}` depends on which package it is read through: {} expose \
-                     different values, and no package could be determined for this read, so the \
-                     value of {} is used (MLS 3.7 §7.3)",
-                    ambiguity.constant,
-                    ambiguity.packages.join(", "),
-                    ambiguity.used,
-                ),
-                // A read without a source location is reported at the model.
-                PrimaryLabel::new(ambiguity.span.unwrap_or(model_span))
-                    .with_message("package constant read without its package"),
-            )
-        })
-        .collect()
-}
-
 fn ignored_call_equation_warnings(
     calls: &[rumoca_ir_flat::IgnoredCallEquation],
 ) -> impl Iterator<Item = CommonDiagnostic> + '_ {
@@ -829,10 +797,6 @@ fn build_model_diagnostics_for_dae_model(
                 &artifact.structural_selections,
             ));
             collected.extend(unevaluated_call_warnings(&artifact.unevaluated_calls));
-            collected.extend(package_constant_ambiguity_warnings(
-                &artifact.flat.package_constant_ambiguities,
-                model_span,
-            ));
             collected.extend(ignored_call_equation_warnings(
                 &artifact.flat.ignored_call_equations,
             ));

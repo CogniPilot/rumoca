@@ -413,7 +413,6 @@ struct FbTransport {
     zenoh: Option<ZenohTransport>,
     pack: Box<dyn PackCodec>,
     unpack: Box<dyn UnpackCodec>,
-    recv_expected: usize,
     send_publish: Option<String>,
     receive_publish: Option<String>,
     receive_subscribe: Option<String>,
@@ -695,7 +694,7 @@ fn setup_fb_transport(cfg: &SimulationConfig) -> Result<Option<FbTransport>> {
     let pack = rumoca_codec::build_pack(schema_cfg, send_cfg).context("Build pack codec")?;
     let unpack = rumoca_codec::build_unpack(schema_cfg, recv_cfg).context("Build unpack codec")?;
     let recv_expected = unpack.expected_size();
-    eprintln!("  Expecting {recv_expected}-byte receive packets");
+    eprintln!("  Canonical receive encoding: {recv_expected} bytes");
     let udp = match resolve_udp(cfg) {
         Some(udp_cfg) => {
             eprintln!("  UDP listen: {}", udp_cfg.listen);
@@ -746,7 +745,6 @@ fn setup_fb_transport(cfg: &SimulationConfig) -> Result<Option<FbTransport>> {
         zenoh,
         pack,
         unpack,
-        recv_expected,
         send_publish,
         receive_publish,
         receive_subscribe,
@@ -972,7 +970,7 @@ impl FrameCtx<'_> {
             (send_frame, json)
         };
         if let (Some(fb), Some(frame)) = (self.fb, send_frame) {
-            let bytes = fb.pack.pack(&frame);
+            let bytes = fb.pack.pack(&frame)?;
             if let Some(udp) = &fb.udp {
                 udp.send(&bytes);
             }
@@ -1053,8 +1051,7 @@ impl FrameCtx<'_> {
                 return Ok(false);
             };
             state.pkt_count += 1;
-            apply_fb_datagram(fb, &datagram, session, engine)?;
-            return Ok(true);
+            return apply_fb_datagram(fb, &datagram, session, engine);
         }
         let Some(udp) = &fb.udp else {
             return Ok(false);
@@ -1064,11 +1061,11 @@ impl FrameCtx<'_> {
         };
         state.pkt_count += 1;
         let datagram = &state.recv_buf[..n];
-        if let (Some(zenoh), Some(message)) = (&fb.zenoh, &fb.receive_publish) {
+        let accepted = apply_fb_datagram(fb, datagram, session, engine)?;
+        if accepted && let (Some(zenoh), Some(message)) = (&fb.zenoh, &fb.receive_publish) {
             zenoh.publish(message, datagram)?;
         }
-        apply_fb_datagram(fb, datagram, session, engine)?;
-        Ok(true)
+        Ok(accepted)
     }
 
     fn handle_signals(
@@ -1115,9 +1112,8 @@ impl FrameCtx<'_> {
         let Some(fb) = self.fb else {
             return Ok(());
         };
-        let expected = fb.recv_expected;
         if let (Some(zenoh), Some(message)) = (&fb.zenoh, &fb.receive_subscribe) {
-            return drain_zenoh_subscribe(fb, zenoh, message, expected, state, session, engine);
+            return drain_zenoh_subscribe(fb, zenoh, message, state, session, engine);
         }
         let Some(udp) = &fb.udp else {
             return Ok(());
@@ -1125,16 +1121,18 @@ impl FrameCtx<'_> {
         let mut error = None;
         udp.drain(&mut state.recv_buf, |datagram| {
             state.pkt_count += 1;
-            if datagram.len() != expected || error.is_some() {
+            if error.is_some() {
                 return;
             }
-            if let (Some(zenoh), Some(message)) = (&fb.zenoh, &fb.receive_publish)
-                && let Err(err) = zenoh.publish(message, datagram)
-            {
-                error = Some(err);
-                return;
+            match apply_fb_datagram(fb, datagram, session, engine) {
+                Ok(true) => {
+                    if let (Some(zenoh), Some(message)) = (&fb.zenoh, &fb.receive_publish) {
+                        error = zenoh.publish(message, datagram).err();
+                    }
+                }
+                Ok(false) => {}
+                Err(err) => error = Some(err),
             }
-            error = apply_fb_datagram(fb, datagram, session, engine).err();
         });
         if let Some(error) = error {
             return Err(error);
@@ -1150,7 +1148,6 @@ fn drain_zenoh_subscribe(
     fb: &FbTransport,
     zenoh: &ZenohTransport,
     message: &str,
-    expected: usize,
     state: &mut FrameState,
     session: &mut impl SimulationSessionApi,
     engine: &mut InputEngine,
@@ -1158,7 +1155,7 @@ fn drain_zenoh_subscribe(
     let mut error = None;
     zenoh.drain(message, |datagram| {
         state.pkt_count += 1;
-        if datagram.len() != expected || error.is_some() {
+        if error.is_some() {
             return;
         }
         error = apply_fb_datagram(fb, datagram, session, engine).err();
@@ -1253,12 +1250,16 @@ fn apply_fb_datagram(
     datagram: &[u8],
     session: &mut impl SimulationSessionApi,
     engine: &mut InputEngine,
-) -> Result<()> {
-    if datagram.len() != fb.recv_expected {
-        return Ok(());
-    }
-    let values = fb.unpack.unpack(datagram);
-    apply_received(&values, session, engine)
+) -> Result<bool> {
+    let values = match fb.unpack.unpack(datagram) {
+        Ok(values) => values,
+        Err(error) => {
+            eprintln!("Rejected malformed packet: {error:#}");
+            return Ok(false);
+        }
+    };
+    apply_received(&values, session, engine)?;
+    Ok(true)
 }
 
 /// Apply a received SignalFrame to the session or locals based on the key

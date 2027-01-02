@@ -164,7 +164,8 @@ fn model() -> solve::SolveModel {
         solve::ComputeBlock::from_scalar_program_block(spanned_block(
             vec![state_tangent.clone(), tangent.clone()],
             "seed_linearization_y.mo",
-        ));
+        ))
+        .into();
     tangent.pop();
     tangent.extend([
         L::LoadSeed { dst: 11, index: 2 },

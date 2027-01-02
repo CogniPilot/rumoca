@@ -43,6 +43,8 @@ impl TypeChecker {
         // depend on each other through bindings and size(..) expressions.
         self.evaluate_all_dimensions_multi_pass(tree, overlay, &record_aliases);
         self.validate_dimensions(overlay);
+        self.validate_expanded_connection_indices(overlay);
+        self.validate_effective_unit_metadata(overlay);
         let previous_function_bindings = self.reachable_function_bindings.replace(Vec::new());
         let previous_constant_bindings = self.reachable_constant_bindings.replace(Vec::new());
         self.check_instanced_equations(tree, overlay, model_name, &type_table);
@@ -68,6 +70,71 @@ impl TypeChecker {
             self.finalize_effective_types(overlay, &type_table);
         }
         self.flush_eval_warnings();
+    }
+
+    /// MLS §19 applies to the evaluated effective unit string, not merely a
+    /// string-literal token in the source. Inherited and outer modifications
+    /// reach this boundary in their actual String value.
+    fn validate_effective_unit_metadata(&mut self, overlay: &InstanceOverlay) {
+        for component in overlay.components.values() {
+            self.check_unit_attribute(component, "unit", component.unit.as_deref());
+            self.check_unit_attribute(component, "displayUnit", component.display_unit.as_deref());
+        }
+    }
+
+    fn check_unit_attribute(
+        &mut self,
+        component: &rumoca_ir_ast::InstanceData,
+        name: &str,
+        value: Option<&str>,
+    ) {
+        let Some(unit) = value else { return };
+        if let Err(error) = crate::unit_syntax::validate_unit_expression(unit) {
+            let Some(span) = self
+                .diagnostic_location_span(&component.source_location, "effective unit metadata")
+            else {
+                return;
+            };
+            let mut diagnostic = TypeCheckError::phase_diagnostic(
+                "ET010",
+                format!("invalid {name} for `{}`: {error}", component.qualified_name),
+                "component with invalid effective unit",
+                span,
+            )
+            .to_diagnostic();
+            if self.unit_metadata_policy == crate::UnitMetadataPolicy::Warn {
+                diagnostic.severity = rumoca_core::DiagnosticSeverity::Warning;
+            }
+            self.diagnostics.emit(diagnostic);
+        }
+    }
+
+    /// Instantiation replaces connect equations by endpoint paths. Check the
+    /// original expanded array extents before Flatten can drop an invalid
+    /// endpoint (MLS §10.5.1), even if the indexed element does not exist.
+    fn validate_expanded_connection_indices(&mut self, overlay: &InstanceOverlay) {
+        let extents = rumoca_ir_ast::instance::ConnectionIndexExtents::from_overlay(overlay);
+        let direct = overlay
+            .classes
+            .values()
+            .flat_map(|class| &class.connections)
+            .filter(|connection| connection.family.is_none());
+        // Compact families are admitted against the same extents at Flatten.
+        for (endpoint, span) in direct.flat_map(|connection| {
+            [
+                (&connection.a, connection.span),
+                (&connection.b, connection.span),
+            ]
+        }) {
+            if let Err(error) = extents.validate(endpoint) {
+                self.emit_typecheck_error(TypeCheckError::phase_diagnostic(
+                    "ET009",
+                    format!("connect endpoint `{endpoint}`: {error}"),
+                    "invalid connection endpoint",
+                    span,
+                ));
+            }
+        }
     }
 
     /// Mint one deterministic identity for each resolved nominal-type/shape pair.
@@ -106,10 +173,14 @@ impl TypeChecker {
                 );
                 return;
             };
-            if matches!(type_table.get(canonical_type), Some(Type::Enumeration(_))) {
-                overlay.enumeration_types.insert(effective_id);
-            }
             assignments.push((*instance_id, effective_id));
+            let Some(Type::Enumeration(enumeration)) = type_table.get(canonical_type) else {
+                continue;
+            };
+            if !self.valid_enumeration_domain(data, enumeration) {
+                return;
+            }
+            overlay.enumeration_types.insert(effective_id);
         }
 
         for (instance_id, effective_id) in assignments {
@@ -122,6 +193,28 @@ impl TypeChecker {
             overlay.type_roots.insert(effective_id, canonical_type);
         }
         overlay.effective_types = catalog;
+    }
+
+    fn valid_enumeration_domain(
+        &mut self,
+        data: &rumoca_ir_ast::InstanceData,
+        enumeration: &EnumerationType,
+    ) -> bool {
+        let Some(literals) = &enumeration.literals else {
+            self.emit_effective_type_error(
+                data,
+                "enumeration(:) requires a concrete redeclaration",
+            );
+            return false;
+        };
+        if literals.is_empty() && !data.dims.contains(&0) {
+            self.emit_effective_type_error(
+                data,
+                "non-empty component has no value in enumeration()",
+            );
+            return false;
+        }
+        true
     }
 
     fn emit_effective_type_error(
@@ -518,6 +611,11 @@ impl TypeChecker {
                 type_table,
                 checked_declarations,
             );
+        }
+        if let Some(endpoints) = overlay.connection_selections.get(&class_data.instance_id) {
+            for endpoint in endpoints {
+                self.check_component_subscript_types(endpoint, type_table);
+            }
         }
         self.check_instanced_class_body(class_data, type_table);
 

@@ -162,7 +162,8 @@ fn lowered(
     let mut artifacts = solve::SolveArtifacts {
         discrete: Default::default(),
         continuous: solve::ContinuousSolveArtifacts {
-            implicit_jacobian_v: solve::ComputeBlock::from_scalar_program_block(tangents.clone()),
+            implicit_jacobian_v: solve::ComputeBlock::from_scalar_program_block(tangents.clone())
+                .into(),
             implicit_jacobian_v_scalar: tangents,
             full_jacobian_v: block(
                 vec![vec![Const { dst: 0, value: 0.0 }, StoreOutput { src: 0 }]],

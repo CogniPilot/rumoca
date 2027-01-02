@@ -32,6 +32,8 @@ fn make_token_at(text: &str, file_name: &str, start: u32, end: u32) -> rumoca_co
 /// Helper to create a Name for testing.
 fn make_name(text: &str) -> rumoca_ir_ast::Name {
     rumoca_ir_ast::Name {
+        resolved_path: Vec::new(),
+        absolute: false,
         name: vec![make_token(text)],
         def_id: None,
     }
@@ -83,7 +85,7 @@ fn test_span() -> rumoca_core::Span {
 fn make_string_expr_with_span(value: &str, span: rumoca_core::Span) -> ast::Expression {
     ast::Expression::Terminal {
         terminal_type: ast::TerminalType::String,
-        token: make_token(&format!("\"{value}\"")),
+        token: make_token(value),
         span,
     }
 }
@@ -93,7 +95,7 @@ fn make_string_expr(value: &str) -> ast::Expression {
 }
 
 fn make_comp_ref_expr(names: &[&str]) -> ast::Expression {
-    ast::Expression::ComponentReference(ast::ComponentReference {
+    let mut reference = ast::ComponentReference {
         local: false,
         parts: names
             .iter()
@@ -105,7 +107,31 @@ fn make_comp_ref_expr(names: &[&str]) -> ast::Expression {
             .collect(),
         span: rumoca_core::Span::DUMMY,
         qualified_display_name: None,
-    })
+    };
+    if let ["StateSelect", literal] = names
+        && let Some(id) = state_select_test_id(literal)
+    {
+        reference.set_target_def_id(Some(id));
+    }
+    ast::Expression::ComponentReference(reference)
+}
+
+fn state_select_test_id(literal: &str) -> Option<rumoca_core::DefId> {
+    ["never", "avoid", "default", "prefer", "always"]
+        .iter()
+        .position(|name| *name == literal)
+        .map(|index| rumoca_core::DefId::new(60_010 + index as u64))
+}
+
+fn state_select_test_tree() -> ast::ClassTree {
+    let mut tree = ast::ClassTree::default();
+    for literal in ["never", "avoid", "default", "prefer", "always"] {
+        tree.scope_tree.add_predefined_member(
+            rumoca_core::ComponentPath::from_parts(["StateSelect", literal]),
+            state_select_test_id(literal).unwrap(),
+        );
+    }
+    tree
 }
 
 fn make_eval_ctx<'a>(
@@ -328,7 +354,7 @@ fn test_extract_attributes_outer_state_select_overrides_local() {
         ast::ModificationValue::simple(make_comp_ref_expr(&["StateSelect", "never"]), 1),
     );
 
-    let tree = ast::ClassTree::default();
+    let tree = state_select_test_tree();
     let effective_components = IndexMap::default();
     let eval_ctx = make_eval_ctx(&tree, &mod_env, &effective_components);
     let attrs = extract_attributes(&comp, &mod_env, "x", &eval_ctx, &[])
@@ -368,7 +394,7 @@ fn test_extract_attributes_evaluates_outer_state_select_in_modifier_source_scope
     let mut effective_components = IndexMap::default();
     effective_components.insert("Medium.pT_explicit".to_string(), p_t_explicit);
 
-    let tree = ast::ClassTree::default();
+    let tree = state_select_test_tree();
     let eval_ctx = make_eval_ctx_with(&tree, &mod_env, &effective_components, &bodies);
     let attrs = extract_attributes(&comp, &mod_env, "x", &eval_ctx, &[])
         .expect("source-scoped stateSelect should evaluate");
@@ -389,7 +415,7 @@ fn test_extract_attributes_evaluates_state_select_parameter() {
     let mut effective_components = IndexMap::default();
     effective_components.insert("stateSelect".to_string(), state_select);
 
-    let tree = ast::ClassTree::default();
+    let tree = state_select_test_tree();
     let mod_env = ast::ModificationEnvironment::new();
     let eval_ctx = make_eval_ctx(&tree, &mod_env, &effective_components);
     let attrs = extract_attributes(&comp, &mod_env, "x", &eval_ctx, &[])
@@ -939,8 +965,14 @@ fn test_equations_to_instance_without_connections_filters_connect_equations()
     source_map.add("test.mo", "x = 1;");
     let origin = ast::QualifiedName::from_ident("M");
     let ctx = InstantiateContext::new();
-    let converted =
-        equations_to_instance_without_connections(&ctx, &equations, &origin, &source_map, None)?;
+    let converted = equations_to_instance_without_connections(
+        &ctx,
+        &equations,
+        &origin,
+        &source_map,
+        None,
+        &mut Vec::new(),
+    )?;
 
     assert_eq!(converted.len(), 1);
     assert!(matches!(
@@ -991,6 +1023,7 @@ fn structural_if_equations_keep_only_the_active_branch() -> InstantiateResult<()
         &ast::QualifiedName::from_ident("M"),
         &source_map,
         Some(&eval_ctx),
+        &mut Vec::new(),
     )?;
 
     assert_eq!(converted.len(), 1);
@@ -1374,6 +1407,8 @@ fn test_type_compatible_class_inheritance() {
         def_id: Some(derived_def_id),
         extends: vec![ast::Extend {
             base_name: ast::Name {
+                resolved_path: Vec::new(),
+                absolute: false,
                 name: vec![make_token("BaseConnector")],
                 def_id: Some(base_def_id),
             },

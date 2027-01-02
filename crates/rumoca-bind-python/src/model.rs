@@ -170,6 +170,11 @@ impl Model {
     }
 
     /// A new handle sharing the same compiled artifact, with overrides merged in.
+    pub(crate) fn with_checked_params(&self, pairs: &[(String, f64)]) -> ApiResult<Self> {
+        self.validate_param_overrides(pairs)?;
+        Ok(self.with_overrides(pairs, &[]))
+    }
+
     fn with_overrides(
         &self,
         extra_params: &[(String, f64)],
@@ -190,12 +195,31 @@ impl Model {
         t_end: f64,
         dt: Option<f64>,
         config: SimConfig,
-    ) -> SimOptions {
-        let (solver_mode, _label) = SimSolverMode::parse_request(config.solver.as_deref());
+    ) -> ApiResult<SimOptions> {
+        if !t_start.is_finite() || !t_end.is_finite() || t_end <= t_start {
+            return Err(ApiError::Sim(
+                "t must define a finite, increasing interval".into(),
+            ));
+        }
+        let dt = dt.or(config.dt);
+        rumoca_core::scenario_config::validate_scenario_sim_numbers(
+            None,
+            dt,
+            config.atol,
+            config.rtol,
+        )
+        .map_err(ApiError::Sim)?;
+        let solver = config
+            .solver
+            .as_deref()
+            .map(rumoca_core::canonical_solver_name)
+            .transpose()
+            .map_err(|error| ApiError::Sim(error.to_string()))?;
+        let (solver_mode, _label) = SimSolverMode::parse_request(solver);
         let mut opts = SimOptions {
             t_start,
             t_end,
-            dt: dt.or(config.dt),
+            dt,
             solver_mode,
             ..SimOptions::default()
         };
@@ -206,7 +230,7 @@ impl Model {
             opts.atol = atol;
         }
         opts.max_wall_seconds = config.max_wall_seconds;
-        opts
+        Ok(opts)
     }
 }
 
@@ -453,12 +477,23 @@ impl Model {
     /// Use [`Model::codegen`] for the per-file result.
     fn render(&self, target: &str) -> std::result::Result<String, PyRuntimeStringError> {
         let files = render_target_files(&self.result, &self.name, target)?;
-        Ok(CodegenResult::new(target.to_string(), files).joined_content())
+        Ok(CodegenResult::new(
+            target.to_string(),
+            files,
+            &self.recompile.filename,
+            &self.name,
+        )
+        .joined_content())
     }
 
     fn codegen(&self, target: &str) -> std::result::Result<CodegenResult, PyRuntimeStringError> {
         let files = render_target_files(&self.result, &self.name, target)?;
-        Ok(CodegenResult::new(target.to_string(), files))
+        Ok(CodegenResult::new(
+            target.to_string(),
+            files,
+            &self.recompile.filename,
+            &self.name,
+        ))
     }
 
     #[pyo3(signature = (
@@ -477,7 +512,7 @@ impl Model {
             Some(t) => parse_time_span(t)?,
             None => (0.0, 1.0),
         };
-        let base = self.build_sim_options(t_start, t_end, dt, config.unwrap_or_default());
+        let base = self.build_sim_options(t_start, t_end, dt, config.unwrap_or_default())?;
         let request = self.run_request(&base, params, start, inputs)?;
 
         // Release the GIL for the solve; `attach` is cheap when already held.
@@ -532,7 +567,7 @@ impl Model {
             Some(t) => parse_time_span(t)?,
             None => (0.0, 1.0),
         };
-        let base = self.build_sim_options(t_start, t_end, dt, config.unwrap_or_default());
+        let base = self.build_sim_options(t_start, t_end, dt, config.unwrap_or_default())?;
         let runs = params.len();
         let starts = per_run(start, runs, "start")?;
         let inputs = per_run(inputs, runs, "inputs")?;
@@ -724,8 +759,7 @@ impl Model {
         }
         let pairs = dict_to_pairs(overrides.as_ref())?;
         // Fail fast: a tunable handle must only carry validly-tunable overrides.
-        self.validate_param_overrides(&pairs)?;
-        Ok(self.with_overrides(&pairs, &[]))
+        self.with_checked_params(&pairs)
     }
 
     /// A new `Model` handle with state start-value overrides (initial-guess
@@ -911,10 +945,39 @@ impl Model {
     /// `rumoca._export` builder, which exec+wraps it into a live typed object.
     fn live_export(&self, builder: &str, target: &str, form: &str) -> ApiResult<Py<PyAny>> {
         let files = render_target_files(&self.result, &self.name, target)?;
-        let content = CodegenResult::new(target.to_string(), files).joined_content();
+        let content = files
+            .iter()
+            .find(|file| file.path.ends_with(".py"))
+            .ok_or_else(|| {
+                ApiError::Compile("symbolic target emitted no Python module".to_string())
+            })?;
+        let receipt = if target == "jax-ode" {
+            Some(
+                files
+                    .iter()
+                    .find(|file| file.path.ends_with("_jax_abi.json"))
+                    .ok_or_else(|| {
+                        ApiError::Compile("JAX target emitted no ABI receipt".to_string())
+                    })?,
+            )
+        } else {
+            None
+        };
         Python::attach(|py| {
             let module = py.import("rumoca._export")?;
-            let obj = module.call_method1(builder, (content, self.name.clone(), form))?;
+            let obj = if let Some(receipt) = receipt {
+                module.call_method1(
+                    builder,
+                    (
+                        content.content.as_str(),
+                        self.name.clone(),
+                        form,
+                        &receipt.content,
+                    ),
+                )?
+            } else {
+                module.call_method1(builder, (content.content.as_str(), self.name.clone(), form))?
+            };
             Ok(obj.into_any().unbind())
         })
     }

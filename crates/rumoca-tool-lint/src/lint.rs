@@ -120,11 +120,11 @@ enum Directive {
 impl LintDirectives {
     fn parse(source: &str) -> Self {
         let mut directives = Self::default();
-        for (index, line) in source.lines().enumerate() {
-            match parse_directive_line(line) {
+        for (line, comment) in line_comments(source) {
+            match parse_directive_line(comment) {
                 Some(Directive::IgnoreFile) => directives.ignore_file = true,
                 Some(Directive::Allow(allow)) => {
-                    directives.line_allows.insert((index + 1) as u32, allow);
+                    directives.line_allows.insert(line, allow);
                 }
                 None => {}
             }
@@ -139,6 +139,61 @@ impl LintDirectives {
             None => false,
         }
     }
+}
+
+/// Tolerant lexical comment scan: directives also work in deliberately malformed
+/// parser fixtures, but quoted identifiers, strings and block comments cannot
+/// impersonate a line comment.
+fn line_comments(source: &str) -> impl Iterator<Item = (u32, &str)> {
+    let bytes = source.as_bytes();
+    let mut index = 0;
+    let mut line = 1;
+    let mut quoted = None;
+    let mut block = false;
+    std::iter::from_fn(move || {
+        while index < bytes.len() {
+            let start = index;
+            let byte = bytes[index];
+            let next = bytes.get(index + 1).copied();
+            index += 1;
+            if byte == b'\n' {
+                line += 1;
+            }
+            if block {
+                if byte == b'*' && next == Some(b'/') {
+                    block = false;
+                    index += 1;
+                }
+                continue;
+            }
+            if let Some(quote) = quoted {
+                if byte == b'\\' {
+                    if next == Some(b'\n') {
+                        line += 1;
+                    }
+                    index = (index + 1).min(bytes.len());
+                } else if byte == quote {
+                    quoted = None;
+                }
+                continue;
+            }
+            match (byte, next) {
+                (b'"' | b'\'', _) => quoted = Some(byte),
+                (b'/', Some(b'*')) => {
+                    block = true;
+                    index += 1;
+                }
+                (b'/', Some(b'/')) => {
+                    index = source[start..]
+                        .find('\n')
+                        .map_or(bytes.len(), |end| start + end);
+                    return Some((line, &source[start..index]));
+                }
+                _ => {}
+            }
+        }
+        None
+    })
 }
 
 /// Parse a `// rumoca-lint: <directive>` from one source line, if present (only
@@ -253,10 +308,14 @@ mod tests {
     #[test]
     fn directive_only_honored_inside_a_line_comment() {
         // The marker in a string literal must NOT trigger suppression.
-        let source = "model M Real x = \"rumoca-lint: ignore-file\"; end M;";
-        // (well-formed; just ensure it isn't treated as ignore-file by parsing it)
-        let directives = LintDirectives::parse(source);
-        assert!(!directives.ignore_file);
+        for source in [
+            r#"model lower "description // rumoca-lint: ignore-file text" end lower;"#,
+            "/* // rumoca-lint: ignore-file */ model lower end lower;",
+            "model 'lower // rumoca-lint: ignore-file' end 'lower // rumoca-lint: ignore-file';",
+        ] {
+            let directives = LintDirectives::parse(source);
+            assert!(!directives.ignore_file);
+        }
     }
 
     #[test]

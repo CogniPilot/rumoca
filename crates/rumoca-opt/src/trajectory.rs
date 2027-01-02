@@ -7,7 +7,8 @@ use rumoca_sim::{DataSeries, RunningKind, RunningTerm, SimOptions, TrajectoryObj
 /// The loss is `∫ Σ_k w_k (v_k(t) - d_k(t))² dt` over the simulation window of
 /// `sim_options`, with each measured series interpolated linearly. Its gradient
 /// with respect to the trainable parameters is the adjoint sensitivity gradient,
-/// whose cost does not grow with the number of trainables.
+/// which uses one reverse trajectory integration; parameter quadrature and output
+/// work still scale with the number of trainables.
 #[derive(Debug, Clone)]
 pub struct TrajectoryFit {
     /// Window, tolerances, and any fixed overrides of the simulated run.
@@ -95,6 +96,8 @@ impl GradientDescent {
         trainables: &TrainableSet,
     ) -> Result<TrajectoryFitReport, OptError> {
         crate::optimizer::validate_learning_rate(self.learning_rate)?;
+        trainables.require_model(model)?;
+        model.require_fit_source(dae, &fit.sim_options)?;
         let names: Vec<String> = trainables
             .entries()
             .iter()
@@ -108,12 +111,14 @@ impl GradientDescent {
         let session = rumoca_sim::TrajectorySession::new(dae, &fit.sim_options, &names)
             .map_err(trajectory_error)?;
         let mut steps = Vec::with_capacity(self.steps.saturating_add(1));
+        let mut values: Vec<f64> = trainables
+            .entries()
+            .iter()
+            .map(|entry| model.parameters()[entry.slot])
+            .collect();
         for index in 0..=self.steps {
-            let values: Vec<f64> = trainables
-                .entries()
-                .iter()
-                .map(|entry| model.parameters()[entry.slot])
-                .collect();
+            // Evaluate before publication: only a successful finite objective
+            // and gradient commit this candidate to the caller's model.
             let gradient = session
                 .with_parameter_values(&values)
                 .and_then(|session| session.gradient(&objective, true))
@@ -125,15 +130,34 @@ impl GradientDescent {
                 });
             }
             let gradients = gradient.gradient;
-            if index < self.steps {
-                descend(model, trainables, &gradients, self.learning_rate);
+            if gradients.len() != trainables.len() {
+                return Err(OptError::LengthMismatch {
+                    what: "gradient",
+                    got: gradients.len(),
+                    expected: trainables.len(),
+                });
             }
+            if let Some(value) = gradients.iter().find(|gradient| !gradient.is_finite()) {
+                return Err(OptError::NonFinite {
+                    what: "gradient",
+                    value: *value,
+                });
+            }
+            for (entry, value) in trainables.entries().iter().zip(&values) {
+                model.params_mut()[entry.slot] = *value;
+            }
+            let next = if index < self.steps {
+                Some(descend(&values, &gradients, self.learning_rate)?)
+            } else {
+                None
+            };
             steps.push(TrajectoryFitStep {
                 index,
                 loss: gradient.value,
                 parameters: values,
                 gradients,
             });
+            values = next.unwrap_or_default();
         }
         Ok(TrajectoryFitReport {
             trainable_names: names,
@@ -142,14 +166,21 @@ impl GradientDescent {
     }
 }
 
-/// One gradient-descent update of the trainable slots.
-fn descend(
-    model: &mut DifferentiableModel,
-    trainables: &TrainableSet,
-    gradients: &[f64],
-    learning_rate: f64,
-) {
-    for (entry, gradient) in trainables.entries().iter().zip(gradients) {
-        model.params_mut()[entry.slot] -= learning_rate * gradient;
-    }
+/// Compute a candidate update without mutating the accepted model point.
+fn descend(values: &[f64], gradients: &[f64], learning_rate: f64) -> Result<Vec<f64>, OptError> {
+    values
+        .iter()
+        .zip(gradients)
+        .map(|(value, gradient)| {
+            let value = value - learning_rate * gradient;
+            if value.is_finite() {
+                Ok(value)
+            } else {
+                Err(OptError::NonFinite {
+                    what: "parameter update",
+                    value,
+                })
+            }
+        })
+        .collect()
 }

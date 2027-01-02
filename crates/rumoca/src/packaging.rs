@@ -127,6 +127,9 @@ impl ArtifactSession {
 /// made available by the declared incoming DAG edges.
 #[derive(Debug, Clone, Copy, Serialize)]
 pub struct ArtifactRenderContext<'a> {
+    /// Routing is fixed by the target manifest, never by serialized artifact data.
+    #[serde(skip)]
+    pub(crate) structured_reference: bool,
     #[serde(flatten)]
     pub session: &'a ArtifactSession,
     pub checksums: &'a BTreeMap<String, String>,
@@ -325,6 +328,7 @@ pub(crate) fn render_web_with_session(
             checksums.insert(need.as_key.clone(), digest.clone());
         }
         let context = ArtifactRenderContext {
+            structured_reference: file.structured_reference,
             session,
             checksums: &checksums,
         };

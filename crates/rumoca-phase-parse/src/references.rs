@@ -73,6 +73,20 @@ impl TryFrom<&modelica_grammar_trait::Name> for rumoca_ir_ast::Name {
         for ident in &ast.name_list {
             name.push(ident.ident.clone());
         }
-        Ok(rumoca_ir_ast::Name { name, def_id: None })
+        Ok(rumoca_ir_ast::Name {
+            name,
+            absolute: false,
+            def_id: None,
+            resolved_path: Vec::new(),
+        })
     }
+}
+
+/// Preserve the optional leading-dot marker in the parsed type reference.
+pub(crate) fn type_specifier_name(
+    spec: &modelica_grammar_trait::TypeSpecifier,
+) -> rumoca_ir_ast::Name {
+    let mut name = spec.name.clone();
+    name.absolute = spec.type_specifier_opt.is_some();
+    name
 }

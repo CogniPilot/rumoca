@@ -10,10 +10,7 @@
 
 use rumoca_ir_solve as solve;
 use rumoca_solver::SolveRuntime;
-use rumoca_solver::commit_pre_params_after_event;
-
-const SETTLE_TOL: f64 = 1e-9;
-const SETTLE_MAX_ITERS: usize = 64;
+use rumoca_solver::settle_prepared_runtime_vectors;
 
 #[derive(Debug, thiserror::Error)]
 pub enum PreparedVectorError {
@@ -103,37 +100,13 @@ pub fn refresh_prepared_vectors(
 pub(crate) fn settle_prepared_vectors(
     runtime: &SolveRuntime,
     t_start: f64,
-    mut params: Vec<f64>,
+    params: Vec<f64>,
 ) -> Result<(Vec<f64>, Vec<f64>), PreparedVectorError> {
-    let model = runtime.model();
-    let mut y = model.initial_y.to_vec();
-    let settle = |message: String| PreparedVectorError::Settle { message };
-    // The starts the seeded discrete rows overwrite, saved before the seed.
-    let seed_starts = runtime
-        .initial_seed_pre_starts(&params)
-        .map_err(|e| settle(e.to_string()))?;
-    runtime
-        .settle_initialization_system(&mut y, &mut params, t_start, SETTLE_TOL, SETTLE_MAX_ITERS)
-        .map_err(|e| settle(e.to_string()))?;
-    let state_count = model.state_scalar_count();
-    let state = y[..state_count.min(y.len())].to_vec();
-    runtime
-        .update_relation_memory_from_state(
-            t_start,
-            &state,
-            &mut params,
-            SETTLE_TOL,
-            SETTLE_MAX_ITERS,
-        )
-        .map_err(|e| settle(e.to_string()))?;
-    runtime
-        .refresh_algebraic_and_output_slots(t_start, &mut y, &params, SETTLE_TOL, SETTLE_MAX_ITERS)
-        .map_err(|e| settle(e.to_string()))?;
-    commit_pre_params_after_event(model, &y, &mut params, SETTLE_TOL);
-    runtime
-        .keep_initial_seed_pre_params(&mut params, &seed_starts)
-        .map_err(|e| settle(e.to_string()))?;
-    Ok((y, params))
+    settle_prepared_runtime_vectors(runtime, t_start, params).map_err(|error| {
+        PreparedVectorError::Settle {
+            message: error.to_string(),
+        }
+    })
 }
 
 #[cfg(test)]

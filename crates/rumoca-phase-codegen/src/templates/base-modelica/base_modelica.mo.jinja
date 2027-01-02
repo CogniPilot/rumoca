@@ -69,9 +69,9 @@
 {{ fail("unsupported-feature:attribute.of-array-without-dae-type:" ~ name) }}
 {%- endif -%}
 {%- set each = each or [] -%}
-{%- if var.quantity -%}{%- set ns.parts = ns.parts ~ (", " if ns.parts else "") ~ 'quantity = "' ~ var.quantity ~ '"' -%}{%- endif -%}
-{%- if var.unit -%}{%- set ns.parts = ns.parts ~ (", " if ns.parts else "") ~ 'unit = "' ~ var.unit ~ '"' -%}{%- endif -%}
-{%- if var.display_unit -%}{%- set ns.parts = ns.parts ~ (", " if ns.parts else "") ~ 'displayUnit = "' ~ var.display_unit ~ '"' -%}{%- endif -%}
+{%- if var.quantity -%}{%- set ns.parts = ns.parts ~ (", " if ns.parts else "") ~ 'quantity = ' ~ (var.quantity | modelica_string) -%}{%- endif -%}
+{%- if var.unit -%}{%- set ns.parts = ns.parts ~ (", " if ns.parts else "") ~ 'unit = ' ~ (var.unit | modelica_string) -%}{%- endif -%}
+{%- if var.display_unit -%}{%- set ns.parts = ns.parts ~ (", " if ns.parts else "") ~ 'displayUnit = ' ~ (var.display_unit | modelica_string) -%}{%- endif -%}
 {%- if var.min is not none -%}{%- set ns.parts = ns.parts ~ (", " if ns.parts else "") ~ attribute_mod(var, "min", render_expr(var.min, cfg), "min" in each) -%}{%- endif -%}
 {%- if var.max is not none -%}{%- set ns.parts = ns.parts ~ (", " if ns.parts else "") ~ attribute_mod(var, "max", render_expr(var.max, cfg), "max" in each) -%}{%- endif -%}
 {%- if var.start is not none -%}{%- set ns.parts = ns.parts ~ (", " if ns.parts else "") ~ attribute_mod(var, "start", render_expr(var.start, cfg), "start" in each) -%}{%- endif -%}
@@ -81,7 +81,7 @@
 {%- endmacro %}
 
 {%- macro var_desc(var) -%}
-{%- if var.description %} "{{ var.description }}"{% endif -%}
+{%- if var.description %} {{ var.description | modelica_string }}{% endif -%}
 {%- endmacro %}
 
 {%- macro dims(var) -%}
@@ -95,8 +95,8 @@
 {%- if var.variability is mapping and var.variability.Discrete is defined %}discrete {% endif -%}
 {#- Causality survives flattening only at the top level: a sub-component's
     input (`rover.throttle`) is bound by its parent, not by the host. -#}
-{%- if var.causality is mapping and var.causality.Input is defined and "." not in name %}input {% endif -%}
-{%- if var.causality is mapping and var.causality.Output is defined and "." not in name %}output {% endif -%}
+{%- if var.causality is mapping and var.causality.Input is defined and name is modelica_top_level %}input {% endif -%}
+{%- if var.causality is mapping and var.causality.Output is defined and name is modelica_top_level %}output {% endif -%}
 {%- endmacro %}
 
 {%- macro binding(var) -%}
@@ -126,7 +126,7 @@ assert({{ render_expr(a.condition, cfg) }}, {{ render_expr(a.message, cfg) }}{% 
 package '{{ model_name }}'
 {#- The functions the model calls come first: the model is the last class of the package -#}
 {{ functions(flat) }}
-{{ class_kw }} '{{ model_name }}'{% if flat.model_description %} "{{ flat.model_description }}"{% endif %}
+{{ class_kw }} '{{ model_name }}'{% if flat.model_description %} {{ flat.model_description | modelica_string }}{% endif %}
 
   // --- variable declarations ---
 {%- for name, var in flat.variables | items %}

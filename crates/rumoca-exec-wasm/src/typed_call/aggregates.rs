@@ -166,8 +166,7 @@ impl Emitter<'_> {
                 e.push(I::I64Load(CELL));
             });
             e.push(I::I64Store(CELL));
-        });
-        Ok(())
+        })
     }
 
     /// Row-major concatenation along `axis`: for each index of the leading

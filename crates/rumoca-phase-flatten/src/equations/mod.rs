@@ -523,7 +523,7 @@ fn flatten_function_call_equation(
     def_map: Option<&crate::ResolveDefMap>,
     origin: &flat::EquationOrigin,
 ) -> Result<FlattenedEquations, FlattenError> {
-    if is_assert_function_call(comp) {
+    if is_assert_function_call(ctx, comp) {
         return flatten_assert_function_call(
             AssertEquationLowering::new(ctx, prefix, span, def_map, origin.clone()),
             args,
@@ -537,7 +537,7 @@ fn flatten_function_call_equation(
         );
     }
     connections_graph::record_ignored_call_equation(ctx, comp);
-    extract_vcg_data_from_function_call(comp, args, prefix)
+    extract_vcg_data_from_function_call(ctx.predefined_intrinsics, comp, args, prefix)
 }
 
 /// Create a residual expression: lhs - rhs

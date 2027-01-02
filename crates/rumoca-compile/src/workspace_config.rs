@@ -113,6 +113,17 @@ impl WorkspaceConfig {
         roots
     }
 
+    /// All valid declarations in the focused file's ancestor configs,
+    /// independent of whether the scope matches this focus.
+    pub fn declared_source_root_paths(&self) -> Vec<String> {
+        let mut seen = IndexSet::new();
+        let mut roots = Vec::new();
+        for file in &self.files {
+            push_declared_roots(&file.base_dir, &file.data, &mut seen, &mut roots);
+        }
+        roots
+    }
+
     fn push_matching_scope_roots(
         &self,
         file: &ResolvedWorkspaceConfigFile,
@@ -131,6 +142,67 @@ impl WorkspaceConfig {
             push_roots(&file.base_dir, &scope.source_roots, seen, roots);
         }
     }
+}
+
+/// A source-selection plan separates effective roots to load from the valid
+/// declared root catalogue used to exclude library files from the ordinary
+/// workspace overlay. Replacing inherited roots cannot turn a removed library
+/// into an unscoped local model.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceSourcePlan {
+    pub workspace_source_root_paths: Vec<String>,
+    pub effective_source_root_paths: Vec<String>,
+    pub declared_source_root_paths: Vec<String>,
+}
+
+pub fn workspace_source_plan_from_files(
+    workspace_root: &Path,
+    focus_path: &Path,
+    files: &[(PathBuf, String)],
+) -> Result<WorkspaceSourcePlan> {
+    let workspace =
+        WorkspaceConfig::load_from_files(workspace_root, focus_path, files.iter().cloned())?;
+    let workspace_source_root_paths = workspace.effective_source_roots_for(focus_path);
+    let mut effective: IndexSet<String> = workspace_source_root_paths.iter().cloned().collect();
+    let mut declared_seen = IndexSet::new();
+    let mut declared = Vec::new();
+    for (path, text) in files {
+        let path = resolve_input_path(workspace_root, path);
+        let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        let base = path.parent().unwrap_or(workspace_root);
+        if is_workspace_config_filename(name) {
+            // A malformed unrelated file is not an authoritative exclusion.
+            // Focused malformed files are refused by WorkspaceConfig above.
+            if let Ok(config) = toml::from_str::<WorkspaceConfigFile>(text) {
+                push_declared_roots(base, &config, &mut declared_seen, &mut declared);
+            }
+        } else if crate::scenario_config::is_rumoca_task_filename(name) {
+            let selected = normalized_path_key(&path)
+                == normalized_path_key(&resolve_input_path(workspace_root, focus_path));
+            let config = match crate::scenario_config::parse_scenario_config_file(text) {
+                Ok(config) => config,
+                Err(error) if selected => return Err(error),
+                Err(_) => continue,
+            };
+            for root in crate::scenario_config::scenario_source_root_paths_for_file(&path, &config)
+            {
+                if declared_seen.insert(root.clone()) {
+                    declared.push(root.clone());
+                }
+                if selected {
+                    effective.insert(root);
+                }
+            }
+        }
+    }
+    Ok(WorkspaceSourcePlan {
+        workspace_source_root_paths,
+        effective_source_root_paths: effective.into_iter().collect(),
+        declared_source_root_paths: declared,
+    })
 }
 
 pub fn is_workspace_config_filename(name: &str) -> bool {
@@ -187,6 +259,18 @@ where
     }
 }
 
+pub(crate) fn push_declared_roots(
+    base: &Path,
+    config: &WorkspaceConfigFile,
+    seen: &mut IndexSet<String>,
+    roots: &mut Vec<String>,
+) {
+    push_roots(base, &config.source_roots, seen, roots);
+    for scope in config.source_root_scopes.values() {
+        push_roots(base, &scope.source_roots, seen, roots);
+    }
+}
+
 fn push_roots(
     base_dir: &Path,
     raw_roots: &[String],
@@ -207,13 +291,13 @@ fn push_roots(
 }
 
 fn focus_is_inside_scope(base_dir: &Path, raw_scope_path: &str, focus_path: &Path) -> bool {
-    let scope_path = resolve_config_path(base_dir, raw_scope_path);
+    let scope_path = normalize_path_lexically(&resolve_config_path(base_dir, raw_scope_path));
     let focus_dir = if focus_path.is_dir() {
         focus_path
     } else {
         focus_path.parent().unwrap_or(focus_path)
     };
-    focus_dir == scope_path || focus_dir.starts_with(&scope_path)
+    normalize_path_lexically(focus_dir).starts_with(&scope_path)
 }
 
 fn resolve_config_path(base_dir: &Path, raw: &str) -> PathBuf {
@@ -233,11 +317,15 @@ fn resolve_input_path(workspace_root: &Path, path: &Path) -> PathBuf {
     }
 }
 
-fn canonical_display_path(path: &Path) -> String {
-    path.canonicalize()
-        .unwrap_or_else(|_| normalize_path_lexically(path))
-        .to_string_lossy()
-        .to_string()
+pub(crate) fn canonical_display_path(path: &Path) -> String {
+    let normalized = path
+        .canonicalize()
+        .unwrap_or_else(|_| normalize_path_lexically(path));
+    if normalized.as_os_str().is_empty() {
+        ".".to_string()
+    } else {
+        normalized.to_string_lossy().into_owned()
+    }
 }
 
 fn normalized_path_key(path: &Path) -> String {
@@ -249,9 +337,13 @@ fn normalize_path_lexically(path: &Path) -> PathBuf {
     for component in path.components() {
         match component {
             Component::CurDir => {}
-            Component::ParentDir => {
-                normalized.pop();
-            }
+            Component::ParentDir => match normalized.components().next_back() {
+                Some(Component::Normal(_)) => {
+                    normalized.pop();
+                }
+                Some(Component::RootDir | Component::Prefix(_)) => {}
+                _ => normalized.push(".."),
+            },
             Component::Prefix(prefix) => normalized.push(prefix.as_os_str()),
             Component::RootDir => normalized.push(component.as_os_str()),
             Component::Normal(value) => normalized.push(value),

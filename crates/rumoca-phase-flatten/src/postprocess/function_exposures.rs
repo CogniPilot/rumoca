@@ -178,7 +178,10 @@ pub(super) fn exposed_constant_value<'a>(
     if scoped.iter().all(Option::is_none) {
         return Ok(None);
     }
-    let declared = ctx.constant_values_by_def_id.get(&target);
+    let declared = ctx
+        .constant_values_by_declaration
+        .get(&target)
+        .and_then(Option::as_ref);
     let values = scoped
         .iter()
         .map(|value| value.or(declared))
@@ -292,7 +295,8 @@ mod tests {
     fn context() -> (Context, DefId) {
         let target = DefId::new(7);
         let mut ctx = Context::new();
-        ctx.constant_values_by_def_id.insert(target, real(1.0));
+        ctx.constant_values_by_declaration
+            .insert(target, Some(real(1.0)));
         for (package, value) in [("A", 2.0), ("B", 2.0), ("C", 3.0)] {
             ctx.constant_values_by_scope
                 .insert((package.to_string(), target), real(value));

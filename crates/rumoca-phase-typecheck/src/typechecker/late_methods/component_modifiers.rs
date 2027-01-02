@@ -459,7 +459,7 @@ impl TypeChecker {
         else {
             return;
         };
-        let unit = token.text.trim_matches('"');
+        let unit = token.text.as_ref();
         if let Err(error) = crate::unit_syntax::validate_unit_expression(unit) {
             let Some(span) = self.diagnostic_location_span(&token.location, "unit modifier syntax")
             else {

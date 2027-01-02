@@ -521,7 +521,8 @@ pub fn is_type_subtype_cached(
             // replaces an empty `replaceable record ThermodynamicState` without
             // extending it, as Modelica.Media packages do.
             (types_share_common_base(tree, subtype_class, supertype_class, cache)
-                || both_records(subtype_class, supertype_class))
+                || both_records(subtype_class, supertype_class)
+                || crate::plug_compat::both_enumeration_types(tree, subtype_class, supertype_class))
                 && crate::plug_compat::members_plug_compatible(tree, subtype_class, supertype_class)
         } else if is_builtin_type(supertype) {
             // Supertype is a built-in type (Real, Integer, Boolean, String) not
@@ -707,7 +708,7 @@ pub(crate) fn is_effectively_primitive_transitive(
         return false;
     }
 
-    if !class.enum_literals.is_empty() {
+    if class.is_enumeration() {
         return true;
     }
 
@@ -748,7 +749,7 @@ pub(crate) fn is_effectively_primitive_transitive(
             return false;
         }
         // If this is an enumeration type, it's primitive
-        if !bc.enum_literals.is_empty() {
+        if bc.is_enumeration() {
             return true;
         }
         // If it extends exactly one thing, follow the chain
@@ -803,7 +804,7 @@ pub(crate) fn is_discrete_by_type(
     };
 
     // Enumerations are discrete values
-    if !class.enum_literals.is_empty() {
+    if class.is_enumeration() {
         return true;
     }
 
@@ -832,7 +833,7 @@ pub(crate) fn is_discrete_by_type(
             };
 
             // Enumerations are discrete
-            if !bc.enum_literals.is_empty() {
+            if bc.is_enumeration() {
                 return true;
             }
 

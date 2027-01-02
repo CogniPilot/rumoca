@@ -9,7 +9,7 @@ use std::ops::RangeInclusive;
 
 use rumoca_core::Span;
 
-use super::{StructuralPattern, StructuralPatternError, dependency_error};
+use super::{PatternAuthority, StructuralPattern, StructuralPatternError, dependency_error};
 use crate::{AlgebraicProjectionPlan, IndexIntervals};
 
 impl StructuralPattern {
@@ -58,6 +58,15 @@ impl StructuralPattern {
             &rows,
             derivative.owner.provenance,
         )
+        .map(|pattern| {
+            pattern.with_authority(PatternAuthority::State {
+                derivative: derivative.clone(),
+                implicit: implicit.cloned(),
+                stages: plan.blocks.clone(),
+                state_count,
+                solver_count,
+            })
+        })
     }
 
     /// The union of two certified relations over one shape: a superset of

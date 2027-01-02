@@ -215,7 +215,16 @@ fn holds_partial_derivative_builtin<'dae>(
 
 /// Whether the body reads an Integer literal binary64 cannot hold exactly.
 fn holds_inexact_integer<'dae>(view: dae::DaeView<'dae>, body: dae::FunctionView<'dae>) -> bool {
-    expressions_hold_inexact_integer(view, body_roots(body))
+    let roots = body_roots(body);
+    if expressions_hold_inexact_integer(view, roots.iter().copied()) {
+        return true;
+    }
+    let mut typed = false;
+    dae::ExpressionTraversal::new().visit_pruned(view, roots, |_, node| {
+        typed |= super::expression_owner::needs_integer_owner(view, node);
+        !typed
+    });
+    typed
 }
 
 /// Every expression a body result or statement reads.

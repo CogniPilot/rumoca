@@ -10,11 +10,10 @@ has two parts: the Rust crates statically linked into the published binaries
 repository (indexed under "Other third-party content"). The authoritative text
 for each entry is the license named in that entry.
 
-The published `rumoca` and `rumoca-lsp` binaries embed the code of the crates
-listed here, and every license listed here conditions redistribution on its
-notice being reproduced. Reproducing them, alongside the binary, is what
-discharges that condition. This file is attached to every GitHub Release next
-to the binaries.
+The published `rumoca` and `rumoca-lsp` binaries embed code of third-party
+crates; where their licenses require attribution on redistribution, this file
+reproduces the notices alongside the binary. It is attached to every GitHub
+Release next to the binaries.
 
 The crate set is the workspace's default-feature runtime dependency graph
 resolved over every published target. That is a superset of what any single
@@ -49,24 +48,22 @@ differ from crate to crate in the copyright line they carry, and it is the
 copyright line that has to survive, so each distinct copy is reproduced rather
 than deduplicated to one.
 
-## Weak-copyleft dependency: source availability
+## Weak-copyleft dependencies: source availability
 
-`option-ext` is licensed under the Mozilla Public License 2.0 and is reached
-transitively through `dirs` -> `dirs-sys` -> `option-ext`. MPL-2.0 is
-file-level copyleft: section 3.2 requires that recipients of a binary that
-includes MPL-covered code be told how to obtain the source form of that code.
-No other dependency of these binaries is under a copyleft license.
+This notice deliberately includes the workspace's default-feature dependency
+superset, not a claim that every listed crate is present in every binary.
+The Mozilla Public License 2.0 is file-level copyleft: section 3.2 requires
+that recipients of binary MPL-covered code be told how to obtain its source.
+For each MPL-2.0 crate/version named in the generated license list below,
+the corresponding unmodified registry source archive can be obtained from
+`https://crates.io/api/v1/crates/<crate>/<version>/download`, using the exact
+crate name and version in that list. For example:
 
-The source form of `option-ext`, in the exact version linked into these
-binaries, is available from:
+- [option-ext 0.2.0 source](https://crates.io/api/v1/crates/option-ext/0.2.0/download)
+- [minidom-14 0.17.0 source](https://crates.io/api/v1/crates/minidom-14/0.17.0/download)
 
-- crates.io: <https://crates.io/crates/option-ext>, and for the precise
-  version `https://crates.io/api/v1/crates/option-ext/<version>/download`,
-  with `<version>` as pinned in `Cargo.lock`
-- upstream repository: <https://github.com/soc/option-ext>
-
-Rumoca makes no modifications to `option-ext`. Combining it with Apache-2.0
-code is expressly permitted by MPL-2.0 section 3.3.
+Rumoca makes no modifications to those registry crates. Combining MPL-covered
+files with Apache-2.0 code is expressly permitted by MPL-2.0 section 3.3.
 
 ## Other third-party content
 

@@ -316,7 +316,7 @@ impl ComprehensionScalarView {
                 let count = suffix.iter().try_fold(1usize, |count, extent| {
                     count.checked_mul(usize::try_from(*extent).ok()?)
                 })?;
-                (count > 0).then_some(point % count)
+                (count > 0).then(|| point % count)
             }
         }
     }
@@ -364,8 +364,7 @@ impl StructuredIndexDomain {
         &self,
         index_tuple: &[i64],
     ) -> Result<Option<usize>, StructuredIndexDomainError> {
-        self.validate()?;
-        if index_tuple.len() != self.binders.len() {
+        if self.validate()? == 0 || index_tuple.len() != self.binders.len() {
             return Ok(None);
         }
         let strides = self.ordinal_strides()?;
@@ -411,7 +410,11 @@ impl StructuredIndexDomain {
     ) -> Result<impl ExactSizeIterator<Item = Vec<i64>> + '_, StructuredIndexDomainError> {
         let scalar_count = self.validate()?;
         let extents = self.extents()?;
-        let strides = ordinal_strides_for_extents(&extents)?;
+        let strides = if scalar_count == 0 {
+            Vec::new()
+        } else {
+            ordinal_strides_for_extents(&extents)?
+        };
         Ok((0..scalar_count).map(move |ordinal| {
             self.index_tuple_at_validated(ordinal, &extents, &strides)
                 .expect("validated structured domain ordinal must produce coordinates")
@@ -427,13 +430,16 @@ impl StructuredIndexDomain {
     }
 
     pub fn validate(&self) -> Result<usize, StructuredIndexDomainError> {
-        let mut count = 1usize;
+        let mut count = Some(1usize);
         for binder in &self.binders {
-            count = count
-                .checked_mul(binder.value_count()?)
-                .ok_or(StructuredIndexDomainError::ScalarCountOverflow)?;
+            let extent = binder.value_count()?;
+            count = if extent == 0 || count == Some(0) {
+                Some(0)
+            } else {
+                count.and_then(|count| count.checked_mul(extent))
+            };
         }
-        Ok(count)
+        count.ok_or(StructuredIndexDomainError::ScalarCountOverflow)
     }
 
     fn index_tuple_at_validated(
@@ -1043,5 +1049,44 @@ mod tests {
             }],
         );
         assert_eq!(overflowing.binder_index_strides(&[usize::MAX], 1), None);
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn binder_prefix_projection_empty_suffix_has_no_body_scalar() {
+    assert_eq!(
+        ComprehensionScalarView::BinderPrefixProjection { binder_count: 1 }.body_scalar(0, &[2, 0]),
+        None
+    );
+}
+
+#[cfg(test)]
+#[test]
+fn empty_domain_with_huge_extents_enumerates_no_points_in_any_order() {
+    let binder = |id, lower, upper| StructuredIndexBinder {
+        provenance: IndexBinderProvenance::Generated,
+        id,
+        display_name: format!("i{id}"),
+        lower,
+        upper,
+        step: 1,
+    };
+    for binders in [
+        vec![
+            binder(0, 2, 1),
+            binder(1, 1, i64::MAX),
+            binder(2, 1, i64::MAX),
+        ],
+        vec![
+            binder(0, 1, i64::MAX),
+            binder(1, 1, i64::MAX),
+            binder(2, 2, 1),
+        ],
+    ] {
+        let domain = StructuredIndexDomain { binders };
+        assert_eq!(domain.validate(), Ok(0));
+        assert_eq!(domain.index_tuple_iter().unwrap().len(), 0);
+        assert_eq!(domain.ordinal_of(&[1, 1, 1]).unwrap(), None);
     }
 }

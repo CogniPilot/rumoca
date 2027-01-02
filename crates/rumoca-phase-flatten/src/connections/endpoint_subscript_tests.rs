@@ -3,7 +3,7 @@
 //! These tests pin every arm of the acceptance contract stated in the module
 //! docs — a subscripted endpoint that names a declared occurrence, one whose
 //! base has no declaration in view, one whose declaration has any dimension
-//! (including the over-subscripted case this check does not judge), one whose
+//! (including the over-subscripted rejection), one whose
 //! declaration still carries dimension expressions, and one whose visible rank
 //! is not authoritative because a redeclaration was consumed for it or for an
 //! enclosing declaration — plus the single provable violation, which is
@@ -53,6 +53,19 @@ fn two_scalar_connectors() -> flat::Model {
                 ..flat::Variable::empty_with_span(test_span())
             },
         );
+    }
+    flat
+}
+
+/// The members of a collapsed connector array carry the connector axes.
+/// The endpoint-rank check and the equation builder need distinct evidence.
+fn array_and_scalar_connectors() -> flat::Model {
+    let mut flat = two_scalar_connectors();
+    for member in ["a.e", "a.f"] {
+        flat.variables
+            .get_mut(&rumoca_core::VarName::new(member))
+            .unwrap()
+            .dims = vec![2];
     }
     flat
 }
@@ -227,7 +240,7 @@ fn dimensionless_endpoint_subscript_is_never_dropped_onto_the_whole_component() 
 
 #[test]
 fn connect_subscript_within_the_declared_rank_is_accepted() {
-    let mut flat = two_scalar_connectors();
+    let mut flat = array_and_scalar_connectors();
     let overlay = overlay_connecting_element_of(vec![2], Vec::new());
     let mut forest = crate::vcg::OverconstrainedEquationForest::empty();
 
@@ -240,7 +253,7 @@ fn connect_subscript_within_the_declared_rank_is_accepted() {
 /// admissible.
 #[test]
 fn connect_subscript_on_a_symbolically_dimensioned_declaration_is_accepted() {
-    let mut flat = two_scalar_connectors();
+    let mut flat = array_and_scalar_connectors();
     let overlay = overlay_connecting_element_of(
         Vec::new(),
         vec![ast::Subscript::Expression(ast::Expression::Empty {
@@ -257,7 +270,7 @@ fn connect_subscript_on_a_symbolically_dimensioned_declaration_is_accepted() {
 /// representation of a connector array) carries its subscript legitimately.
 #[test]
 fn connect_subscript_naming_a_declared_element_occurrence_is_accepted() {
-    let mut flat = two_scalar_connectors();
+    let mut flat = array_and_scalar_connectors();
     let mut overlay = overlay_connecting_element_of(Vec::new(), Vec::new());
     overlay.add_component(ast::InstanceData {
         instance_id: rumoca_core::InstanceId(3),
@@ -449,7 +462,7 @@ fn inherited_but_never_redeclared_rank_is_authoritative_evidence() {
 /// arrive this way.
 #[test]
 fn connect_subscript_on_a_base_with_no_declaration_in_view_is_accepted() {
-    let mut flat = two_scalar_connectors();
+    let mut flat = array_and_scalar_connectors();
     let mut overlay = ast::InstanceOverlay::new();
     overlay.add_component(declared_connector(
         2,
@@ -465,19 +478,19 @@ fn connect_subscript_on_a_base_with_no_declaration_in_view_is_accepted() {
         .expect("an endpoint whose base has no declaration in view is not this check's business");
 }
 
-/// Acceptance arm the shipped predicate really has: any non-zero declared rank
-/// is accepted, including an over-subscripted endpoint. This check deliberately
-/// does not judge that shape — the flat representation of a collapsed
-/// connector-array member is indistinguishable from it — so the endpoint simply
-/// matches nothing here and the model is caught downstream as an `E011`
-/// structural singularity (task #82). Typecheck's `ET009` (MLS §10.5.1) is the
-/// natural owner once it walks connect arguments.
+/// Flatten protects callers that build an overlay without typechecking.
 #[test]
-fn over_subscripted_endpoint_on_a_declared_array_is_not_judged_here() {
-    let mut flat = two_scalar_connectors();
+fn over_subscripted_endpoint_is_rejected_before_equation_generation() {
+    let mut flat = array_and_scalar_connectors();
     let overlay = overlay_connecting(vec![2], Vec::new(), OWNING_SCOPE, vec![1, 2]);
     let mut forest = crate::vcg::OverconstrainedEquationForest::empty();
-
-    process_connections(&mut flat, &overlay, false, &mut forest)
-        .expect("over-subscripting a declared array is not rejected by this check");
+    let error = process_connections(&mut flat, &overlay, false, &mut forest)
+        .expect_err("two indices cannot address a rank-one connector");
+    assert!(
+        matches!(&error, FlattenError::UnsupportedEquation { description, span }
+        if description.contains("a[1,2]") && description.contains("invalid subscripts") && *span == test_span()),
+        "{error:?}"
+    );
+    assert!(flat.equations.is_empty());
+    assert!(flat.variables.values().all(|variable| !variable.connected));
 }

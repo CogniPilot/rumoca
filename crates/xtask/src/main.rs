@@ -310,11 +310,10 @@ struct ReleaseArgs {
     /// Create commit after version bump
     #[arg(long)]
     commit: bool,
-    /// Create git tag vX.Y.Z
+    /// Removed unsafe tagging mode (submit a reviewed bump PR instead)
     #[arg(long)]
     tag: bool,
-    /// Push main and tag in one git push (implies --commit --tag). Heavy build
-    /// jobs and deploy are gated to the tag ref, so the release builds once.
+    /// Removed unsafe direct-main push mode (submit a reviewed bump PR instead)
     #[arg(long)]
     push: bool,
 }
@@ -997,6 +996,7 @@ fn cmd_coverage_report(args: CoverageReportArgs) -> Result<()> {
     );
     let summary_json = read_json_file(&summary_path)?;
     let full_json = read_json_file(&full_path)?;
+    coverage_gate::source_inventory::write_inventory(&root, &output_dir, &full_json)?;
 
     let (inventories, all_candidates) = collect_coverage_inventories(
         &root,

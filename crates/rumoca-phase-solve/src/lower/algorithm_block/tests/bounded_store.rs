@@ -222,7 +222,7 @@ fn a_bounded_store_over_part_of_an_axis_keeps_the_checked_chain() {
 
 /// The checked chain's selected branch evaluates its stored value before the
 /// untouched subscripts of its target, so Solve must too. In
-/// `grid[2 * 2147483647, k] := divisionTowardsZero(1, j)` at `k = 1, j = 0`
+/// `grid[2 * 2147483647 - 2147483647 - 2147483646, k] := divisionTowardsZero(1, j)` at `k = 1, j = 0`
 /// the value divides by zero and the untouched subscript overflows; the
 /// checked chain raises the division. Solve reports both as the same
 /// Integer-arithmetic fault, so the order is checked in the program: the
@@ -234,24 +234,38 @@ fn a_bounded_store_evaluates_its_value_before_its_untouched_subscripts() {
     use rumoca_eval_galec::{EvaluationError, Evaluator, IntegerDomain, Value};
     use rumoca_ir_solve::SolveBlockMethodKind;
 
-    let block = grid_store_of(
-        ScalarType::Integer,
-        &[2, 2],
-        vec![None, Some(2)],
-        vec![
-            bin(
-                BinaryOp::Mul,
-                Expression::Integer(2),
-                Expression::Integer(2147483647),
+    let fixture = |subscript| {
+        grid_store_of(
+            ScalarType::Integer,
+            &[2, 2],
+            vec![None, Some(2)],
+            vec![subscript, sref("k")],
+            builtin_call(
+                "divisionTowardsZero",
+                vec![Expression::Integer(1), sref("j")],
             ),
-            sref("k"),
-        ],
-        builtin_call(
-            "divisionTowardsZero",
-            vec![Expression::Integer(1), sref("j")],
-        ),
-        None,
+            None,
+        )
+    };
+    let product = bin(
+        BinaryOp::Mul,
+        Expression::Integer(2),
+        Expression::Integer(2147483647),
     );
+    let invalid = fixture(product.clone());
+    assert!(
+        AlgorithmCodePackage::construct(invalid, vec![None; 4], "period")
+            .unwrap_err()
+            .to_string()
+            .contains("EG040")
+    );
+    // The exact constant expression denotes index 1, but computing the
+    // intermediate product in the declared i32 domain still overflows.
+    let block = fixture(bin(
+        BinaryOp::Sub,
+        bin(BinaryOp::Sub, product, Expression::Integer(2147483647)),
+        Expression::Integer(2147483646),
+    ));
     let package = AlgorithmCodePackage::construct(block, vec![None; 4], "period")
         .expect("the store validates");
     let solve = lower_algorithm_block(&package, binary64()).expect("refined");

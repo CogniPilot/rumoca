@@ -1,7 +1,7 @@
 //! Browser code generation: renders built-in and workspace targets.
 //!
-//! `render_target` renders from a checked DAE handed back as JSON (Dae,
-//! Algorithm Code and Solve targets). The `*_for_source` /
+//! `render_target` accepts structural DAE JSON only for experimental targets;
+//! source-linked targets require the checked in-session result. The `*_for_source` /
 //! `*_with_workspace_sources` entry points compile in the session and render
 //! from the in-memory result, which also carries the Flat model and avoids
 //! re-encoding the DAE through JavaScript numbers.
@@ -131,6 +131,7 @@ fn target_label<'a>(target: &'a str, manifest: &'a TargetManifest) -> &'a str {
     manifest.name.as_deref().unwrap_or(target)
 }
 
+#[cfg(test)]
 pub(crate) fn render_target_files(
     target: &str,
     manifest_source: &str,
@@ -341,10 +342,12 @@ fn render_algorithm_code_source_files(
     // An `algorithm-block` target prints its C from the Solve refinement
     // (#483); refining first means a refusal precedes every file.
     let renderer = if manifest.ir == TargetTemplateIr::AlgorithmBlock {
-        let block =
-            rumoca_tool_lsp::refine_algorithm_block(&package, manifest.algorithm_block_profile()?)
-                .map_err(|error| anyhow::anyhow!("Solve refinement refused the target: {error}"))?;
-        AlgorithmCodeTemplateRenderer::with_solve_block(&package, &block, dae.source_map())?
+        let block = rumoca_tool_lsp::refine_algorithm_package(
+            &package,
+            manifest.algorithm_block_profile()?,
+        )
+        .map_err(|error| anyhow::anyhow!("Solve refinement refused the target: {error}"))?;
+        AlgorithmCodeTemplateRenderer::from_refinement(&block, dae.source_map())?
     } else {
         AlgorithmCodeTemplateRenderer::new(&package, dae.source_map())?
     };
@@ -381,8 +384,9 @@ fn rendered_target_js_value(
         .map_err(|e| WasmError::new(format!("Serialize target output: {e}")))
 }
 
-/// Render a target from a checked DAE serialized by `compile`. Flat targets
-/// need the model source; use [`render_target_for_source`] for those.
+/// Render an experimental target from structurally checked DAE JSON. Wire data
+/// does not attest that the DAE was produced from the selected source. Stable
+/// targets require `render_target_for_source` or an owned compiled model.
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen]
 pub fn render_target(
@@ -392,13 +396,27 @@ pub fn render_target(
     manifest_source: &str,
     templates_json: &str,
 ) -> Result<JsValue, WasmError> {
+    let resolved = resolve_target(target, manifest_source, templates_json)
+        .map_err(|error| WasmError::new(error.to_string()))?;
+    let manifest = &resolved.1;
+    if manifest.readiness_level.unwrap_or(0) > 0
+        || matches!(
+            manifest.ir,
+            TargetTemplateIr::AlgorithmCode
+                | TargetTemplateIr::AlgorithmBlock
+                | TargetTemplateIr::Fmi
+        )
+    {
+        return Err(WasmError::new(
+            "SOURCE_EVIDENCE_REQUIRED: target requires source-linked compile output; use render_target_for_source or WasmCompiledModel",
+        ));
+    }
     let dae = serde_json::from_str::<Dae>(dae_json)
         .map_err(|e| WasmError::new(format!("Invalid DAE JSON: {e}")))?;
-    rendered_target_js_value(render_target_files(
+    rendered_target_js_value(render_resolved_target_files(
         target,
-        manifest_source,
-        templates_json,
-        &dae,
+        &resolved,
+        Some(&dae),
         None,
         model_name,
     ))

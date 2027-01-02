@@ -61,6 +61,7 @@ impl TypeCheckTraversalCallbacks for TypeChecker {
         &mut self,
         comp: &rumoca_ir_ast::ComponentReference,
         context: rumoca_ir_ast::ComponentReferenceContext,
+        value_required: bool,
         type_table: &TypeTable,
     ) {
         if !matches!(
@@ -73,7 +74,7 @@ impl TypeCheckTraversalCallbacks for TypeChecker {
         ) {
             return;
         }
-        self.validate_component_reference(comp, type_table);
+        self.validate_component_reference(comp, type_table, value_required);
         self.check_component_subscript_types(comp, type_table);
         if matches!(
             context,
@@ -127,6 +128,10 @@ impl TypeCheckTraversalCallbacks for TypeChecker {
         self.queue_function_bindings(comp);
         self.check_builtin_function_call(comp, args, type_table);
         self.check_user_function_call_argument_types(comp, args, type_table);
+    }
+
+    fn translation_condition(&self, condition: &Expression) -> Option<bool> {
+        self.parameter_condition_value(condition)
     }
 
     /// MLS §8.3.4: a parameter if-equation contributes only its selected

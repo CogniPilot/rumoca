@@ -350,7 +350,7 @@ mod tests {
     fn unsupported_model_jacobian_is_visible_in_the_component_decline_log() {
         let log = DeclineLog::default();
         let backend = RecordingBackend::new(Rc::new(NoModelJacobian), log.clone());
-        let source = solve::SolveExecutionSource::new(solve::SolveModel::default());
+        let source = solve::SolveExecutionSource::new(solve::SolveModel::default()).unwrap();
         assert!(matches!(
             backend.compile_model_state_jacobian(source).unwrap(),
             crate::ModelStateJacobianPreparation::Unsupported { .. }

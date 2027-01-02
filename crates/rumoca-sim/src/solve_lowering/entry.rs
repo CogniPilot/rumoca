@@ -90,6 +90,30 @@ pub(super) fn lower_correlated_for_fmi_export<'source>(
     )
 }
 
+/// Only this export asks the primary lowering to admit DAE-only call owners.
+#[cfg(feature = "fmi")]
+pub(super) fn lower_correlated_for_fmi_dae_export<'source>(
+    model: &'source dae::Dae,
+    opts: &SimOptions,
+    call_arithmetic: solve::SolveArithmeticProfile,
+) -> Result<rumoca_phase_solve::LoweredSolveModel<'source>, SimulationDiagnosticError> {
+    let mut overrides = super::overrides::tunable_param_overrides(model, opts)?;
+    overrides.extend(super::overrides::initial_input_values(model, opts)?);
+    let mut lowered = rumoca_phase_solve::lower_fmi_dae_solve_model(
+        model,
+        &overrides,
+        rumoca_phase_solve::SolveModelArithmetic {
+            rows: solve::SolveArithmeticProfile::BINARY64,
+            calls: call_arithmetic,
+        },
+        |_| {},
+    )
+    .map_err(model_lowering_error)?;
+    report_lowering(model, &lowered);
+    super::overrides::apply_correlated_simulation_overrides(&mut lowered, model, opts)?;
+    Ok(lowered)
+}
+
 fn lower_correlated_for_inputs<'source>(
     model: &'source dae::Dae,
     opts: &SimOptions,
@@ -210,9 +234,7 @@ fn lower_correlated_with_input_policy<'source>(
         },
     )
     .map_err(model_lowering_error)?;
-    report_unlocalizable_guards(&lowered.model().problem.continuous.unlocalizable_guards);
-    report_withheld_state_preferences(model, lowered.withheld_state_preferences());
-    report_solve_lowering_warnings(lowered.warnings());
+    report_lowering(model, &lowered);
     let timings = crate::BuildSimulationTimings {
         ir_solve_seconds: lowered.program_seconds() + lowered.runtime_value_seconds(),
         ir_solve_structural_dae_seconds: lowered.runtime_value_seconds(),
@@ -220,6 +242,12 @@ fn lower_correlated_with_input_policy<'source>(
         ..crate::BuildSimulationTimings::default()
     };
     Ok((lowered, timings))
+}
+
+fn report_lowering(model: &dae::Dae, lowered: &rumoca_phase_solve::LoweredSolveModel<'_>) {
+    report_unlocalizable_guards(&lowered.model().problem.continuous.unlocalizable_guards);
+    report_withheld_state_preferences(model, lowered.withheld_state_preferences());
+    report_solve_lowering_warnings(lowered.warnings());
 }
 
 /// Warn, before any integration, about every ES016 fact of the Solve model

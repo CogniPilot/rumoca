@@ -32,7 +32,9 @@ mod compact_pattern;
 #[cfg(test)]
 mod compute_block_tests;
 mod conditional_regions;
+mod continuous_contract;
 mod continuous_wire;
+use continuous_contract::validate_continuous_system_shape;
 mod deferred_stores;
 mod event_iteration;
 mod event_writes;
@@ -1163,6 +1165,17 @@ impl SolveModel {
     /// reference against this model's sole checked owner table.
     pub fn validate(&self) -> Result<(), SolveProblemShapeContractError> {
         self.problem.validate()?;
+        validate_runtime_value_correlations(
+            &self.problem.layout,
+            &self.initial_y,
+            &self.solver_nominals,
+            &self.parameters,
+        )?;
+        rumoca_core::table_runtime::validate_table_catalog(self.external_tables.as_slice())
+            .map_err(|table_id| SolveProblemShapeContractError::SolverStorage {
+                detail: format!("invalid or duplicate external table descriptor {table_id}"),
+            })?;
+        self.validate_existing_artifact_owners()?;
         self.visible_projection
             .validate_against(&self.problem)
             .map_err(|error| SolveProblemShapeContractError::SolverStorage {
@@ -2122,74 +2135,6 @@ fn event_iteration_contract(row: usize, detail: &'static str) -> SolveProblemSha
     }
 }
 
-fn validate_continuous_system_shape(
-    problem: &SolveProblem,
-) -> Result<(), SolveProblemShapeContractError> {
-    let system = &problem.continuous;
-    system
-        .reduced_chart_set
-        .validate_transfers(&problem.solve_layout)?;
-    system
-        .refresh_owners
-        .validate_compact_root(problem)
-        .map_err(
-            |error| SolveProblemShapeContractError::ContinuousRefreshOwner {
-                detail: error.to_string(),
-            },
-        )?;
-    let blocks = [
-        ("continuous.implicit_rhs", &system.implicit_rhs),
-        ("continuous.residual", &system.residual),
-        ("continuous.manifold_residual", &system.manifold_residual),
-        ("continuous.derivative_rhs", &system.derivative_rhs),
-    ];
-    for (context, block) in blocks {
-        block.validate_shape_contract(context)?;
-    }
-    system
-        .refresh_owners
-        .validate_against(&system.implicit_rhs)
-        .and_then(|()| {
-            system
-                .refresh_owners
-                .validate_projection_ownership(&system.algebraic_projection_plan)
-        })
-        .map_err(
-            |error| SolveProblemShapeContractError::ContinuousRefreshOwner {
-                detail: error.to_string(),
-            },
-        )?;
-    for (context, block) in blocks {
-        variable_bounds::validate_compute_block_variable_bounds(block, context, &problem.layout)?;
-    }
-    let implicit_count = system
-        .implicit_rhs
-        .output_count("continuous.implicit_rhs")?;
-    validate_count(
-        "continuous.implicit_row_targets",
-        implicit_count,
-        system.implicit_row_targets.len(),
-    )?;
-    projection_stages::validate_projection_plan(
-        "continuous.algebraic_projection_plan",
-        &system.algebraic_projection_plan,
-        implicit_count,
-        problem.solve_layout.solver_scalar_count(),
-    )?;
-    // The plan shape check covers row and coordinate bounds. The root
-    // inventory binds those pairs to their continuous sources and target owner.
-    projection_stages::validate_root_inventory(problem)?;
-    let manifold_count = system
-        .manifold_residual
-        .output_count("continuous.manifold_residual")?;
-    validate_manifold_projection_plan(
-        "continuous.manifold_projection_plan",
-        &system.manifold_projection_plan,
-        manifold_count,
-        problem.solve_layout.state_scalar_count(),
-    )
-}
-
 fn validate_initialization_system_shape(
     problem: &SolveProblem,
 ) -> Result<(), SolveProblemShapeContractError> {
@@ -2740,8 +2685,21 @@ fn validate_delay_partition_shape(
 }
 
 fn linear_ops_use_linear_solve_component(ops: &[LinearOp]) -> bool {
-    ops.iter()
-        .any(|op| matches!(op, LinearOp::LinearSolveComponent { .. }))
+    ops.iter().any(|op| match op {
+        LinearOp::LinearSolveComponent { .. } => true,
+        LinearOp::FunctionConditional { program, .. } => {
+            program.arms.iter().any(|arm| {
+                linear_ops_use_linear_solve_component(&arm.condition)
+                    || linear_ops_use_linear_solve_component(&arm.result)
+            }) || linear_ops_use_linear_solve_component(&program.fallback)
+        }
+        LinearOp::FunctionFold { program, .. }
+        | LinearOp::GuardedFunctionFold { program, .. }
+        | LinearOp::StoreOutputFunctionFold { program, .. } => {
+            program.regions().any(linear_ops_use_linear_solve_component)
+        }
+        _ => false,
+    })
 }
 
 fn validate_count(

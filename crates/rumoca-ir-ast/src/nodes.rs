@@ -3,7 +3,13 @@ use super::*;
 #[derive(Default, Clone, PartialEq, Serialize, Deserialize)]
 
 pub struct Name {
+    /// MLS §5.3.3: resolve the head in the global scope alone.
+    pub absolute: bool,
     pub name: Vec<Token>,
+    /// Resolved declaration identities of the traversed name segments.
+    /// Preserve the exposing package as well as the terminal declaration.
+    #[serde(skip)]
+    pub resolved_path: Vec<DefId>,
     /// Resolved definition ID (populated by resolve phase).
     /// For simple type names, this is the DefId of the class being referenced.
     /// For qualified type names (e.g., `Medium.AbsolutePressure`), this may be
@@ -20,23 +26,21 @@ impl Display for Name {
         for n in &self.name {
             s.push(n.text.clone());
         }
-        write!(f, "{}", s.join("."))
+        write!(f, "{}{}", if self.absolute { "." } else { "" }, s.join("."))
     }
 }
 
 impl Debug for Name {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let mut s = Vec::new();
-        for n in &self.name {
-            s.push(n.text.clone());
-        }
-        write!(f, "{:?}", s.join("."))
+        write!(f, "{:?}", self.to_string())
     }
 }
 
 impl Name {
     /// Create a Name from a dotted string (e.g., "Modelica.Blocks.Continuous.FirstOrder")
     pub fn from_string(s: &str) -> Self {
+        let absolute = s.starts_with('.');
+        let s = s.strip_prefix('.').unwrap_or(s);
         let name: Vec<Token> = rumoca_core::ComponentPath::from_flat_path(s)
             .into_parts()
             .into_iter()
@@ -48,7 +52,12 @@ impl Name {
             })
             .collect();
 
-        Name { name, def_id: None }
+        Name {
+            name,
+            absolute,
+            def_id: None,
+            resolved_path: Vec::new(),
+        }
     }
 }
 
@@ -414,6 +423,14 @@ pub struct EnumLiteral {
     pub description: Vec<Token>,
 }
 
+/// The two distinct enumeration declaration forms (MLS §4.8.5).
+/// A wildcard is a constraining type, not an enumeration with zero literals.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum EnumDefinition {
+    Explicit(Vec<EnumLiteral>),
+    Wildcard,
+}
+
 /// External function declaration (MLS §12.9).
 ///
 /// Functions can be declared as external to call C code:
@@ -501,8 +518,8 @@ pub struct ClassDef {
     pub initial_algorithm_keyword: Option<Token>,
     /// Token for the class name in "end ClassName;" (for rename support)
     pub end_name_token: Option<Token>,
-    /// Enumeration literals for enum types (e.g., `type MyEnum = enumeration(A "desc", B, C)`)
-    pub enum_literals: Vec<EnumLiteral>,
+    /// The authored enumeration form, absent for all non-enumeration classes.
+    pub enumeration: Option<EnumDefinition>,
     /// Annotation clause for this class (e.g., Documentation, Icon, Diagram)
     pub annotation: Vec<Expression>,
     /// True if this class is declared in a protected section
@@ -592,7 +609,7 @@ impl Default for ClassDef {
             algorithm_keyword: None,
             initial_algorithm_keyword: None,
             end_name_token: None,
-            enum_literals: Vec::new(),
+            enumeration: None,
             annotation: Vec::new(),
             is_protected: false,
             is_final: false,
@@ -611,6 +628,26 @@ impl Default for ClassDef {
 }
 
 impl ClassDef {
+    /// Whether this declaration is an enumeration, including an empty
+    /// explicit list and an unconstrained wildcard.
+    pub fn is_enumeration(&self) -> bool {
+        self.enumeration.is_some()
+    }
+
+    /// The concrete literal list, absent for non-enumeration or wildcard.
+    pub fn concrete_enum_literals(&self) -> Option<&[EnumLiteral]> {
+        match &self.enumeration {
+            Some(EnumDefinition::Explicit(literals)) => Some(literals),
+            _ => None,
+        }
+    }
+
+    /// Iterate only concrete literals; use concrete_enum_literals when the
+    /// distinction between unknown and empty cardinality matters.
+    pub fn enum_literals(&self) -> &[EnumLiteral] {
+        self.concrete_enum_literals().unwrap_or_default()
+    }
+
     /// MLS §4.6: a short class definition `class A = B(m)` introduces no
     /// lexical scope for its modifiers, so a name in `m` is looked up in the
     /// class that encloses `A`. The parser keeps no end-name on a short

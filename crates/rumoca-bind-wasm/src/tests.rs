@@ -1622,8 +1622,11 @@ fn test_render_target_wrapper_serializes_target_files() {
         .get("dae_native")
         .expect("compile response should contain dae_native");
 
-    let rendered = render_target(&native.to_string(), "SimpleDecay", "dae-modelica", "", "{}")
-        .expect("render target should succeed");
+    let error = render_target(&native.to_string(), "SimpleDecay", "dae-modelica", "", "{}")
+        .expect_err("stable target must require source-linked output");
+    assert!(error.to_string().contains("SOURCE_EVIDENCE_REQUIRED"));
+    let rendered = render_target_for_source(source, "SimpleDecay", "dae-modelica", "", "{}")
+        .expect("source-bound render target should succeed");
     let decoded: serde_json::Value = decode_wasm_value(rendered);
     assert!(
         decoded

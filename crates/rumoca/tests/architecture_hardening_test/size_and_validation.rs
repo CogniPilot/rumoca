@@ -12,4 +12,6 @@ mod clippy_exceptions;
 
 mod architecture_boundaries;
 
+mod constructor;
+
 mod source_named_spans;

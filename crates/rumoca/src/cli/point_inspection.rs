@@ -10,7 +10,8 @@ use super::{
     GradMode, InspectFormat, InspectKind, SimCommandArgs, SimulateSolverMode, inspect_at_spec,
     sim_window, simulate_solver_or_auto,
 };
-use crate::{DaeCompilationResult, sim_inspect, sim_trajectory};
+use crate::{sim_inspect, sim_trajectory};
+use rumoca_compile::compile::DaeCompilationResult;
 
 /// One inspection of the lowered model at a point (or of its structure).
 pub(super) struct PointInspection<'a> {

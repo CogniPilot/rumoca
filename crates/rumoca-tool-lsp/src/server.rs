@@ -1,6 +1,6 @@
 //! LSP server implementation (native only, behind "server" feature).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -15,11 +15,10 @@ use rumoca_compile::parsing::{
     ast, collect_compile_unit_source_files, collect_model_names, parse_source_to_ast,
 };
 use rumoca_compile::scenario::{
-    EffectiveSimulationConfig, ScenarioConfig, ScenarioConfigFile, ScenarioTask,
-    clear_model_simulation_preset, load_codegen_config_for_model, load_plot_views_for_model,
-    load_simulation_snapshot_for_model, load_source_roots_for_model_task,
-    write_codegen_config_for_model, write_model_simulation_preset, write_plot_views_for_model,
-    write_source_roots_for_model_task,
+    EffectiveSimulationConfig, ScenarioConfig, ScenarioTask, clear_model_simulation_preset,
+    load_codegen_config_for_model, load_plot_views_for_model, load_simulation_snapshot_for_model,
+    load_source_roots_for_model_task, write_codegen_config_for_model,
+    write_model_simulation_preset, write_plot_views_for_model, write_source_roots_for_model_task,
 };
 use rumoca_compile::source_roots::{
     PackageLayoutError, SourceRootCacheStatus, SourceRootCacheTiming, canonical_path_key,
@@ -127,6 +126,14 @@ pub struct ModelicaLanguageServer {
     work_lanes: Arc<ServerWorkLanes>,
     initial_source_root_paths: Arc<RwLock<Vec<String>>>,
     source_root_paths: Arc<RwLock<Vec<String>>>,
+    // A semantic session belongs to one exact effective source-root identity.
+    // The root instance owns live overlays; scoped views own independent caches.
+    scoped_source_views: Arc<
+        tokio::sync::Mutex<
+            BTreeMap<source_root_runtime::SourceViewKey, source_root_runtime::ScopedSourceView>,
+        >,
+    >,
+    is_source_view: bool,
     /// Effective `rumoca.inlayHints.parameterNames` setting, read once from the
     /// client's initialization options. Defaults to `None` (hints off).
     parameter_name_hint_mode: Arc<RwLock<handlers::ParameterNameHintMode>>,
@@ -187,6 +194,8 @@ impl ModelicaLanguageServer {
             work_lanes: Arc::new(ServerWorkLanes::default()),
             initial_source_root_paths: Arc::new(RwLock::new(Vec::new())),
             source_root_paths: Arc::new(RwLock::new(Vec::new())),
+            scoped_source_views: Default::default(),
+            is_source_view: false,
             parameter_name_hint_mode: Arc::new(RwLock::new(
                 handlers::ParameterNameHintMode::default(),
             )),
@@ -483,22 +492,30 @@ impl ModelicaLanguageServer {
     fn simulation_options_from_settings(
         settings: &SimulationRequestSettings,
         compiled: &rumoca_compile::compile::DaeCompilationResult,
-    ) -> SimOptions {
+    ) -> std::result::Result<SimOptions, Value> {
         let mut opts = SimOptions {
             t_end: settings.t_end,
             dt: settings.dt,
             solver_mode: SimSolverMode::from_external_name(&settings.solver),
             ..SimOptions::default()
         };
+        if let Some(atol) = settings.atol {
+            opts.atol = atol;
+        }
+        if let Some(rtol) = settings.rtol {
+            opts.rtol = rtol;
+        }
         if let Some(start_time) = compiled.experiment_start_time
             && start_time.is_finite()
         {
             opts.t_start = start_time;
         }
         if opts.t_end <= opts.t_start {
-            opts.t_end = opts.t_start + 1.0;
+            return Err(Self::simulation_error_value(
+                "simulation tEnd must be later than StartTime",
+            ));
         }
-        opts
+        Ok(opts)
     }
 
     fn simulation_success_value(payload: Value, metrics: Value) -> Value {
@@ -606,7 +623,7 @@ impl ModelicaLanguageServer {
         settings: &SimulationRequestSettings,
         request_token: AnalysisRequestToken,
     ) -> AnalysisRequestToken {
-        let loaded_source_roots = if settings.source_root_paths.is_empty() {
+        let loaded_source_roots = if self.is_source_view || settings.source_root_paths.is_empty() {
             let source_root_paths = self.source_root_paths.read().await.clone();
             self.ensure_source_roots_loaded_with_paths(source, uri_path, &source_root_paths)
                 .await
@@ -636,8 +653,16 @@ impl ModelicaLanguageServer {
         }
 
         let config_source = self.open_document_source_for_uri(uri).await?;
-        let config = toml::from_str::<ScenarioConfigFile>(&config_source)
+        let config = rumoca_compile::scenario::parse_scenario_config_file(&config_source)
             .map_err(|error| format!("failed to parse scenario config: {error}"))?;
+        self.simulation_focus_for_config(uri, &config).await
+    }
+
+    async fn simulation_focus_for_config(
+        &self,
+        uri: &Url,
+        config: &rumoca_compile::scenario::ScenarioConfigFile,
+    ) -> std::result::Result<(Url, String, String), String> {
         let model_file = config
             .model
             .file
@@ -732,91 +757,6 @@ impl ModelicaLanguageServer {
         Ok((sim, sim_start.elapsed().as_secs_f64()))
     }
 
-    async fn execute_simulate_model(
-        &self,
-        params: Option<Value>,
-        request_token: Option<AnalysisRequestToken>,
-    ) -> Option<Value> {
-        let mut request_token = request_token.unwrap_or(self.begin_analysis_request().await);
-        let params_value = params?;
-        let obj = params_value.as_object()?;
-        let uri = obj.get("uri").and_then(Value::as_str)?;
-        let uri = Url::parse(uri).ok()?;
-        let model = obj.get("model").and_then(Value::as_str)?.trim().to_string();
-        if model.is_empty() {
-            return Some(Self::simulation_error_value("model is required"));
-        }
-        let Some(settings) = parse_simulation_request_settings(obj.get("settings")) else {
-            return Some(Self::simulation_error_value(
-                "invalid simulation settings payload",
-            ));
-        };
-        let (focus_uri, uri_path, source) = match self.simulation_focus_for_uri(&uri).await {
-            Ok(focus) => focus,
-            Err(error) => return Some(Self::simulation_error_value(error)),
-        };
-
-        if self
-            .wait_for_simulation_prewarm_if_current(&model, &uri_path)
-            .await
-        {
-            request_token = self.refresh_analysis_request_revision(request_token).await;
-        }
-
-        request_token = self
-            .ensure_simulation_source_roots_loaded(&source, &uri_path, &settings, request_token)
-            .await;
-        if let Some(response) = self.stale_simulation_response(request_token).await {
-            return Some(response);
-        }
-
-        let _strict_lane = self.work_lanes.strict.lock().await;
-        let compile_start = std::time::Instant::now();
-        let compile_before = compile_phase_timing_stats();
-        let stats_before = session_cache_stats();
-        let compiled = match self.compile_model_for_simulation(&model, &uri_path).await {
-            Ok(result) => result,
-            Err(error) => {
-                return Some(
-                    self.simulation_compile_failure_response(&focus_uri, &source, &uri_path, error)
-                        .await,
-                );
-            }
-        };
-        if let Some(response) = self.stale_simulation_response(request_token).await {
-            return Some(response);
-        }
-        let compile_after = compile_phase_timing_stats();
-        let stats_after = session_cache_stats();
-        let stats_delta = stats_after.delta_since(stats_before);
-        let compile_elapsed = compile_start.elapsed().as_secs_f64();
-
-        let opts = Self::simulation_options_from_settings(&settings, &compiled.compiled);
-        let (sim, sim_elapsed) =
-            match Self::simulate_compiled_result(&compiled, &opts, &settings.parameter_overrides)
-                .await
-            {
-                Ok(result) => result,
-                Err(response) => return Some(response),
-            };
-        if let Some(response) = self.stale_simulation_response(request_token).await {
-            return Some(response);
-        }
-        let mut metrics = Self::simulation_metrics(
-            &compiled,
-            compile_elapsed,
-            compile_before,
-            compile_after,
-            stats_delta,
-        );
-        metrics.sim_elapsed = sim_elapsed;
-        let report_request = Self::simulation_request_summary(&settings, &opts);
-        let report_metrics = Self::simulation_report_metrics(metrics);
-        let payload = build_simulation_payload(&sim, &report_request, &report_metrics);
-        let metrics_value = build_simulation_metrics_value(&sim, &report_metrics);
-        Some(Self::simulation_success_value(payload, metrics_value))
-    }
-
     async fn execute_model_parameter_metadata(&self, params: Option<Value>) -> Option<Value> {
         let request_token = self.begin_analysis_request().await;
         let params_value = params?;
@@ -849,16 +789,13 @@ impl ModelicaLanguageServer {
             )
         };
 
-        let settings =
-            parse_simulation_request_settings(obj.get("fallback")).unwrap_or_else(|| {
-                SimulationRequestSettings {
-                    solver: "auto".to_string(),
-                    t_end: 10.0,
-                    dt: None,
-                    source_root_paths: Vec::new(),
-                    parameter_overrides: Vec::new(),
-                }
-            });
+        let Some(settings) =
+            parse_simulation_request_settings(obj.get("fallback").or(Some(&json!({}))))
+        else {
+            return Some(Self::simulation_error_value(
+                "invalid simulation settings payload",
+            ));
+        };
         let request_token = self
             .ensure_simulation_source_roots_loaded(&source, &uri_path, &settings, request_token)
             .await;
@@ -876,7 +813,10 @@ impl ModelicaLanguageServer {
                 );
             }
         };
-        let opts = Self::simulation_options_from_settings(&settings, &compiled.compiled);
+        let opts = match Self::simulation_options_from_settings(&settings, &compiled.compiled) {
+            Ok(opts) => opts,
+            Err(response) => return Some(response),
+        };
         match rumoca_sim::lower_dae_for_simulation(&compiled.compiled.dae, &opts) {
             Ok(solve_model) => {
                 match build_tunable_parameter_meta(&compiled.compiled.dae, &solve_model) {
@@ -1029,14 +969,17 @@ impl ModelicaLanguageServer {
     }
 
     async fn should_reload_config_for_document(&self, uri: &Url, uri_path: &str) -> bool {
-        if is_scenario_config_uri(uri) {
+        let workspace_config = Path::new(uri_path)
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(rumoca_compile::workspace::is_workspace_config_filename);
+        if is_scenario_config_uri(uri) || workspace_config {
+            self.scoped_source_views.lock().await.clear();
             return true;
         }
-        self.workspace_root
-            .read()
-            .await
-            .as_ref()
-            .is_some_and(|workspace_root| Path::new(uri_path).starts_with(workspace_root))
+        // Workspace initialization and config events refresh the catalogue.
+        // A regular edit only changes overlays. Retry failed initial discovery.
+        self.scenario_config.read().await.is_none() && self.workspace_root.read().await.is_some()
     }
 }
 
@@ -1264,7 +1207,13 @@ impl LanguageServer for ModelicaLanguageServer {
 
     async fn did_save(&self, params: DidSaveTextDocumentParams) {
         let uri = params.text_document.uri;
-        if is_scenario_config_uri(&uri) {
+        if is_scenario_config_uri(&uri)
+            || Path::new(&session_document_uri_key(&uri))
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(rumoca_compile::workspace::is_workspace_config_filename)
+        {
+            self.scoped_source_views.lock().await.clear();
             self.reload_scenario_config().await;
         }
         self.invalidate_tool_config_for_uri(&uri).await;
@@ -1287,6 +1236,13 @@ impl LanguageServer for ModelicaLanguageServer {
     }
 
     async fn hover(&self, params: HoverParams) -> Result<Option<Hover>> {
+        if let Some(view) = self
+            .source_view_for_uri(&params.text_document_position_params.text_document.uri)
+            .await
+            .map_err(tower_lsp::jsonrpc::Error::invalid_params)?
+        {
+            return Box::pin(view.hover(params)).await;
+        }
         let request_started = Instant::now();
         let stats_before = session_cache_stats();
         let request_token = self.begin_analysis_request().await;
@@ -1366,6 +1322,13 @@ impl LanguageServer for ModelicaLanguageServer {
     }
 
     async fn completion(&self, params: CompletionParams) -> Result<Option<CompletionResponse>> {
+        if let Some(view) = self
+            .source_view_for_uri(&params.text_document_position.text_document.uri)
+            .await
+            .map_err(tower_lsp::jsonrpc::Error::invalid_params)?
+        {
+            return Box::pin(view.completion(params)).await;
+        }
         let completion_started = Instant::now();
         let mut request_token = self.begin_analysis_request().await;
         let uri = &params.text_document_position.text_document.uri;
@@ -1464,6 +1427,13 @@ impl LanguageServer for ModelicaLanguageServer {
         &self,
         params: DocumentSymbolParams,
     ) -> Result<Option<DocumentSymbolResponse>> {
+        if let Some(view) = self
+            .source_view_for_uri(&params.text_document.uri)
+            .await
+            .map_err(tower_lsp::jsonrpc::Error::invalid_params)?
+        {
+            return Box::pin(view.document_symbol(params)).await;
+        }
         let request_token = self.begin_analysis_request().await;
         let uri = &params.text_document.uri;
         let uri_path = session_document_uri_key(uri);
@@ -1503,6 +1473,13 @@ impl LanguageServer for ModelicaLanguageServer {
         &self,
         params: GotoDefinitionParams,
     ) -> Result<Option<GotoDefinitionResponse>> {
+        if let Some(view) = self
+            .source_view_for_uri(&params.text_document_position_params.text_document.uri)
+            .await
+            .map_err(tower_lsp::jsonrpc::Error::invalid_params)?
+        {
+            return Box::pin(view.goto_definition(params)).await;
+        }
         let request_started = Instant::now();
         let stats_before = session_cache_stats();
         let request_token = self.begin_analysis_request().await;
@@ -1573,6 +1550,13 @@ impl LanguageServer for ModelicaLanguageServer {
     }
 
     async fn references(&self, params: ReferenceParams) -> Result<Option<Vec<Location>>> {
+        if let Some(view) = self
+            .source_view_for_uri(&params.text_document_position.text_document.uri)
+            .await
+            .map_err(tower_lsp::jsonrpc::Error::invalid_params)?
+        {
+            return Box::pin(view.references(params)).await;
+        }
         navigation::references(self, params).await
     }
 
@@ -1580,10 +1564,24 @@ impl LanguageServer for ModelicaLanguageServer {
         &self,
         params: TextDocumentPositionParams,
     ) -> Result<Option<PrepareRenameResponse>> {
+        if let Some(view) = self
+            .source_view_for_uri(&params.text_document.uri)
+            .await
+            .map_err(tower_lsp::jsonrpc::Error::invalid_params)?
+        {
+            return Box::pin(view.prepare_rename(params)).await;
+        }
         navigation::prepare_rename(self, params).await
     }
 
     async fn rename(&self, params: RenameParams) -> Result<Option<WorkspaceEdit>> {
+        if let Some(view) = self
+            .source_view_for_uri(&params.text_document_position.text_document.uri)
+            .await
+            .map_err(tower_lsp::jsonrpc::Error::invalid_params)?
+        {
+            return Box::pin(view.rename(params)).await;
+        }
         navigation::rename(self, params).await
     }
 
@@ -1649,6 +1647,13 @@ impl LanguageServer for ModelicaLanguageServer {
     }
 
     async fn signature_help(&self, params: SignatureHelpParams) -> Result<Option<SignatureHelp>> {
+        if let Some(view) = self
+            .source_view_for_uri(&params.text_document_position_params.text_document.uri)
+            .await
+            .map_err(tower_lsp::jsonrpc::Error::invalid_params)?
+        {
+            return Box::pin(view.signature_help(params)).await;
+        }
         let uri = &params.text_document_position_params.text_document.uri;
         let uri_path = session_document_uri_key(uri);
         let pos = params.text_document_position_params.position;
@@ -1690,6 +1695,13 @@ impl LanguageServer for ModelicaLanguageServer {
     }
 
     async fn code_lens(&self, params: CodeLensParams) -> Result<Option<Vec<CodeLens>>> {
+        if let Some(view) = self
+            .source_view_for_uri(&params.text_document.uri)
+            .await
+            .map_err(tower_lsp::jsonrpc::Error::invalid_params)?
+        {
+            return Box::pin(view.code_lens(params)).await;
+        }
         let uri = &params.text_document.uri;
         let uri_path = session_document_uri_key(uri);
         let Some(doc_snapshot) = self.document_snapshot(&uri_path).await else {
@@ -1724,6 +1736,13 @@ impl LanguageServer for ModelicaLanguageServer {
         let Ok(uri) = Url::parse(&data.uri) else {
             return Ok(params);
         };
+        if let Some(view) = self
+            .source_view_for_uri(&uri)
+            .await
+            .map_err(tower_lsp::jsonrpc::Error::invalid_params)?
+        {
+            return Box::pin(view.code_lens_resolve(params)).await;
+        }
         let uri_path = session_document_uri_key(&uri);
         let Some(doc_snapshot) = self.document_snapshot(&uri_path).await else {
             return Ok(params);
@@ -1731,7 +1750,7 @@ impl LanguageServer for ModelicaLanguageServer {
         let settings = self
             .simulation_request_settings_for_model_prewarm(&data.model_name)
             .await;
-        let source_root_paths = if settings.source_root_paths.is_empty() {
+        let source_root_paths = if self.is_source_view || settings.source_root_paths.is_empty() {
             self.source_root_paths.read().await.clone()
         } else {
             settings.source_root_paths
@@ -1815,6 +1834,37 @@ impl LanguageServer for ModelicaLanguageServer {
             Some(args.remove(0))
         };
 
+        if !self.is_source_view
+            && matches!(
+                params.command.as_str(),
+                "rumoca.scenario.simulate"
+                    | "rumoca.scenario.startSimulation"
+                    | "rumoca.scenario.prepareSimulationModels"
+                    | "rumoca.model.parameterMetadata"
+                    | "rumoca.workspace.renderTarget"
+                    | "rumoca.scenario.getSimulationModels"
+                    | "rumoca.scenario.setSelectedSimulationModel"
+            )
+            && let Some(uri) = arg0
+                .as_ref()
+                .and_then(|arg| arg.get("uri"))
+                .and_then(Value::as_str)
+            && let Ok(uri) = Url::parse(uri)
+        {
+            match self.source_view_for_uri(&uri).await {
+                Ok(Some(view)) => {
+                    let arguments = arg0.into_iter().chain(args).collect();
+                    return Box::pin(view.execute_command(ExecuteCommandParams {
+                        command: params.command,
+                        arguments,
+                        work_done_progress_params: params.work_done_progress_params,
+                    }))
+                    .await;
+                }
+                Ok(None) => {}
+                Err(error) => return Ok(Some(Self::simulation_error_value(error))),
+            }
+        }
         let response = match params.command.as_str() {
             "rumoca.scenario.getSimulationConfig" => self.execute_get_simulation_config(arg0).await,
             "rumoca.scenario.setSimulationPreset" => self.execute_set_simulation_preset(arg0).await,

@@ -53,9 +53,9 @@ pub(crate) fn predict(
     let elapsed = start.elapsed();
     println!(
         "Predicted replay {:.6} ms over {updates} update(s), {} submissions, {} critical groups, CPU planning {:.3} us",
-        estimate.makespan_ns as f64 / 1e6,
+        estimate.makespan_ns() as f64 / 1e6,
         samples.len(),
-        estimate.critical_path.len(),
+        estimate.critical_path().len(),
         elapsed.as_secs_f64() * 1e6
     );
     if let Some((index, item)) = response
@@ -69,7 +69,7 @@ pub(crate) fn predict(
         println!(
             "Largest single-group opportunity at {resource} submission {}. Halving it saves {:.3} ms in the replay model. Maximum {:.3} ms",
             index / 2 + 1,
-            (estimate.makespan_ns - shorter) as f64 / 1e6,
+            (estimate.makespan_ns() - shorter) as f64 / 1e6,
             item.saving_ns() as f64 / 1e6
         );
     }
@@ -87,8 +87,8 @@ fn next_host_submission_overlaps_device_execution() -> Result<()> {
     let (estimate, response) = sensitivity::analyze(&plan(&[cost; 3])?)?;
     assert_eq!(response[1].saving_ns(), 5);
     assert_eq!(response[2].saving_ns(), 0);
-    assert_eq!(estimate.makespan_ns, 35);
-    assert_eq!(estimate.groups[2].start_ns, 5);
-    assert_eq!(estimate.groups[3].start_ns, 15);
+    assert_eq!(estimate.makespan_ns(), 35);
+    assert_eq!(estimate.groups()[2].start_ns, 5);
+    assert_eq!(estimate.groups()[3].start_ns, 15);
     Ok(())
 }

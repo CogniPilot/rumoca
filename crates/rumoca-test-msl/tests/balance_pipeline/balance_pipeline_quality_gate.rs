@@ -1075,7 +1075,7 @@ fn current_msl_quality_snapshot_json(
     phase_budgets: PhaseBudgets,
 ) -> io::Result<serde_json::Value> {
     let baseline = current_msl_quality_baseline(summary, parity_input, phase_budgets);
-    let certified_simulations = parity_input
+    let strict_high_simulations = parity_input
         .and_then(|parity| parity.trace_accuracy_stats.as_ref())
         .map_or(0, |trace| trace.agreement_high);
     let reviewed_trace_exceptions = parity_input
@@ -1083,7 +1083,7 @@ fn current_msl_quality_snapshot_json(
         .map_or(0, |trace| {
             trace.policy_excluded_models + trace.trace_nonidentifiable_models
         });
-    let classified_simulations = certified_simulations + reviewed_trace_exceptions;
+    let classified_simulations = strict_high_simulations + reviewed_trace_exceptions;
     let unclassified_simulations = summary.sim_ok.saturating_sub(classified_simulations);
     let classified_simulations_percent = if summary.sim_ok == 0 {
         100.0
@@ -1134,7 +1134,7 @@ fn current_msl_quality_snapshot_json(
             "ic_ok": summary.ic_ok,
             "ic_solver_fail": summary.ic_solver_fail,
             "sim_ok": summary.sim_ok,
-            "certified_simulations_strict_high": certified_simulations,
+            "verified_simulations_strict_high": strict_high_simulations,
             "reviewed_trace_exceptions": reviewed_trace_exceptions,
             "unclassified_simulations": unclassified_simulations,
             "classified_simulations_percent": classified_simulations_percent,

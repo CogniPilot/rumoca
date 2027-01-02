@@ -31,7 +31,7 @@ fn is_check(ctx: &Context, equation: &ast::Equation) -> bool {
     match equation {
         ast::Equation::Assert { .. } => true,
         ast::Equation::FunctionCall { comp, .. } => {
-            is_assert_function_call(comp) || is_evaluated_call_equation(ctx, comp)
+            is_assert_function_call(ctx, comp) || is_evaluated_call_equation(ctx, comp)
         }
         _ => false,
     }

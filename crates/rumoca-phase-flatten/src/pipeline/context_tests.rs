@@ -1219,7 +1219,13 @@ mod tests {
             ..Default::default()
         };
         for literal in ["U", "X", "0", "1", "Z", "W", "L", "H", "-"] {
-            logic.enum_literals.push(ast::EnumLiteral {
+            logic
+                .enumeration
+                .get_or_insert_with(|| ast::EnumDefinition::Explicit(Vec::new()));
+            let Some(ast::EnumDefinition::Explicit(literals)) = &mut logic.enumeration else {
+                unreachable!()
+            };
+            literals.push(ast::EnumLiteral {
                 ident: token(literal),
                 description: Vec::new(),
             });
@@ -1308,7 +1314,13 @@ mod tests {
             ..Default::default()
         };
         for literal in ["U", "X", "0", "1", "Z", "W", "L", "H", "-"] {
-            logic.enum_literals.push(ast::EnumLiteral {
+            logic
+                .enumeration
+                .get_or_insert_with(|| ast::EnumDefinition::Explicit(Vec::new()));
+            let Some(ast::EnumDefinition::Explicit(literals)) = &mut logic.enumeration else {
+                unreachable!()
+            };
+            literals.push(ast::EnumLiteral {
                 ident: token(literal),
                 description: Vec::new(),
             });

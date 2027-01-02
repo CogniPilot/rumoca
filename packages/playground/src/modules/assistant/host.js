@@ -13,6 +13,7 @@ export function createAssistantHost({
     flushEditors,
     sendLanguageCommand,
     sendScenarioCommand,
+    sendWorkspaceCommand,
     normalizeDiagnostics,
     diagnosticCode,
     runScenario,
@@ -78,14 +79,17 @@ export function createAssistantHost({
             const sources = JSON.stringify({ [path]: content });
             if (isScenarioPath(path)) {
                 const full = await sendScenarioCommand('rumoca.scenario.getScenarioConfigFull', { workspaceSources: sources, path });
-                return full.ok === false ? { ok: false, error: full.error } : { ok: true };
+                return !full?.ok || !full.descriptor?.ok ? { ok: false, error: full?.error || full?.descriptor?.error } : { ok: true };
             }
             if (baseName(path) === WORKSPACE_CONFIG) {
-                const snapshot = await sendScenarioCommand('rumoca.scenario.getSimulationConfig', {
-                    workspaceSources: sources, model: '', fallback: null,
-                });
-                const problems = snapshot.diagnostics ?? [];
-                return problems.length ? { ok: false, error: problems.map((entry) => entry.message ?? String(entry)).join('; ') } : { ok: true };
+                try {
+                    await sendWorkspaceCommand('rumoca.workspace.effectiveSourceRoots', {
+                        workspaceSources: sources, focusPath: path,
+                    });
+                    return { ok: true };
+                } catch (error) {
+                    return { ok: false, error: String(error?.message || error) };
+                }
             }
             return { ok: false, error: `${path} is not a Rumoca configuration file` };
         },

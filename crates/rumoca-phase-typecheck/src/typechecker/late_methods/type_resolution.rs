@@ -64,7 +64,7 @@ impl TypeChecker {
                 declared
             } else {
                 self.current_call_type_overrides
-                    .specialized_declared_type(None, declared)
+                    .specialized_declared_type(declared)
                     .unwrap_or(declared)
             }
         });

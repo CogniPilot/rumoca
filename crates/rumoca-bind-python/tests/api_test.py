@@ -498,6 +498,95 @@ def test_run_scenario_batch_with_output_override() -> None:
         assert run.codegen is None
 
 
+def test_selected_scenario_owns_external_roots_and_parameters() -> None:
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        model = root / "M.mo"
+        model.write_text("model M Real x(start=0,fixed=true); equation der(x)=Lib.c; end M;")
+        text = """
+[rumoca]
+version="1"
+task="simulate"
+[model]
+name="M"
+file="M.mo"
+[sim]
+solver="rk-like"
+dt=0.1
+t_end=1.0
+atol=1e-10
+rtol=1e-9
+"""
+        paths = {}
+        for key, c in (("A", 2), ("B", 8), ("C", None)):
+            path = root / f"rumoca-scenario.{key}.toml"
+            paths[key] = path
+            if c is not None:
+                lib = root / key / "Lib"
+                lib.mkdir(parents=True)
+                (lib / "package.mo").write_text(f"within ; package Lib constant Real c={c}; end Lib;")
+                path.write_text(f'source_roots=["{key}/Lib"]\n' + text)
+            else:
+                path.write_text(text)
+
+        for order in ("C", "AC", "BC", "ABC", "BAC", "CAB"):
+            session = rm.Session()
+            for key in order:
+                try:
+                    run = session.run_scenario(paths[key], overrides={"output": root / "out.csv"})
+                except rm.CompileError as err:
+                    assert key == "C" and "Lib" in str(err), err
+                else:
+                    assert key != "C", order
+                    assert abs(run.result["x"][-1] - {"A": 2, "B": 8}[key]) < 1e-8
+
+        paths["C"].write_text(text + 'source_root_overrides=["B/Lib"]\n')
+        run = rm.Session().run_scenario(paths["C"], overrides={"output": root / "preset.csv"})
+        assert abs(run.result["x"][-1] - 8) < 1e-8
+        _, loaded, cfg = rm.Session.from_scenario(paths["C"])
+        assert abs(loaded.simulate(t=1.0, config=cfg)["x"][-1] - 8) < 1e-8
+
+        model.write_text("model M parameter Real p=1; Real x(start=0,fixed=true); equation der(x)=p; end M;")
+        paths["C"].write_text(text + "[parameters]\np=3.0\n")
+        _, loaded, cfg = rm.Session.from_scenario(paths["C"])
+        assert (cfg.atol, cfg.rtol) == (1e-10, 1e-9)
+        assert abs(loaded.simulate(t=1.0, config=cfg)["x"][-1] - 3) < 1e-8
+        for bad in (rm.SimConfig(solver="rk-typo"), rm.SimConfig(dt=-1), rm.SimConfig(atol=float("nan"))):
+            try:
+                loaded.simulate(t=1.0, config=bad)
+            except rm.SimulationError:
+                pass
+            else:
+                raise AssertionError(f"invalid simulation request accepted: {bad}")
+
+
+def test_selected_files_do_not_inherit_other_local_models() -> None:
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        session = rm.Session()
+        for sub, rate in (("A", 2), ("B", 8)):
+            directory = root / sub
+            directory.mkdir()
+            (directory / "M.mo").write_text(
+                f"model M Real x(start=0,fixed=true); equation der(x)={rate}; end M;"
+            )
+            (directory / "rumoca-scenario.toml").write_text(
+                '[rumoca]\nversion="1"\ntask="simulate"\n[model]\nname="M"\nfile="M.mo"\n'
+                '[sim]\nsolver="rk-like"\nt_end=1.0\ndt=0.1\n'
+            )
+        for sub, rate in (("A", 2), ("B", 8), ("A", 2)):
+            directory = root / sub
+            run = session.run_scenario(
+                directory / "rumoca-scenario.toml", overrides={"output": root / "result.csv"}
+            )
+            assert abs(run.result["x"][-1] - rate) < 1e-8
+            assert session.codegen_file(directory / "M.mo", "M", "c-ode", directory / "output")
+
+
 def test_session_run_scenario_reuses_session_surface() -> None:
     import tempfile
 
@@ -525,6 +614,31 @@ def test_codegen_file_helper() -> None:
         assert any(path.endswith(".c") for path in written)
         for path in written:
             assert Path(path).exists()
+
+
+def test_codegen_file_failure_invalidates_previous_products() -> None:
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        model = root / "M.mo"
+        model.write_text("model M Real x(start=1); equation der(x)=-x; end M;")
+        out = root / "products"
+        out.mkdir()
+        sentinel = out / "foreign.txt"
+        sentinel.write_text("untouched")
+        session = rm.Session()
+        files = session.codegen_file(model, "M", "c-ode", out)
+        assert files and all(Path(path).exists() for path in files)
+        model.write_text("model M Real x equation x=1; end M;")
+        try:
+            session.codegen_file(model, "M", "c-ode", out)
+        except Exception:
+            pass
+        else:
+            raise AssertionError("malformed model codegen survived")
+        assert all(not Path(path).exists() for path in files)
+        assert sentinel.read_text() == "untouched"
 
 
 def test_run_codegen_scenario() -> None:
@@ -824,8 +938,11 @@ def main() -> None:
     test_structural_recompile_boolean()
     test_session_from_scenario()
     test_run_scenario_batch_with_output_override()
+    test_selected_scenario_owns_external_roots_and_parameters()
+    test_selected_files_do_not_inherit_other_local_models()
     test_session_run_scenario_reuses_session_surface()
     test_codegen_file_helper()
+    test_codegen_file_failure_invalidates_previous_products()
     test_run_codegen_scenario()
     test_linearize_uses_named_operating_point()
     test_modelica_library_exports_functions_and_constructors()

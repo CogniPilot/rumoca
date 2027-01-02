@@ -135,7 +135,7 @@ fn class_has_scalar_rank(class: &ClassDef, scalar_types: &HashSet<DefId>) -> boo
         return false;
     }
     let value_class = match class.class_type {
-        ClassType::Type => !class.enum_literals.is_empty() || !class.extends.is_empty(),
+        ClassType::Type => class.is_enumeration() || !class.extends.is_empty(),
         ClassType::Model
         | ClassType::Class
         | ClassType::Block

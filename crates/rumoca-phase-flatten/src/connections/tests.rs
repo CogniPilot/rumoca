@@ -794,7 +794,7 @@ fn test_generate_flow_equation_marks_base_connected_for_subscripted_var() {
 }
 
 #[test]
-fn test_generate_flow_equation_subscripted_unknown_dims_is_scalar() {
+fn test_generate_flow_equation_requires_evidence_of_the_selected_axis() {
     let mut flat = flat::Model::new();
     flat.add_variable(
         rumoca_core::VarName::new("a.n.i"),
@@ -816,6 +816,25 @@ fn test_generate_flow_equation_subscripted_unknown_dims_is_scalar() {
         rumoca_core::VarName::new("a.n.i[2]"),
         rumoca_core::VarName::new("b.n.i"),
     ];
+    let error = generate_flow_equation(
+        &mut flat,
+        &vars,
+        "",
+        &IndexMap::<String, indexmap::IndexSet<rumoca_core::VarName>>::default(),
+        test_span(),
+    )
+    .expect_err("an undeclared axis cannot supply one scalar equation");
+    assert!(
+        error
+            .to_string()
+            .contains("no proven finite scalar cardinality"),
+        "{error}"
+    );
+    assert!(flat.equations.is_empty());
+    flat.variables
+        .get_mut(&rumoca_core::VarName::new("a.n.i"))
+        .unwrap()
+        .dims = vec![2];
     generate_flow_equation(
         &mut flat,
         &vars,

@@ -201,8 +201,23 @@ by compiled backends. A `SolveExport` exposes
 
 ```python
 casadi_model = m.to_casadi()       # rhs is a differentiable ca.Function
-jax_model = m.to_jax()             # rhs supports JIT and differentiation
+jax_model = m.to_jax()
 ```
+
+Inspect `jax_model.rhs_abi` (`array-v1` or `checked-status-v1`) before using
+the default JAX call. To write one caller for both variants, use the
+transformable checked entry point:
+
+```python
+import jax
+error, xdot = jax.jit(jax_model.rhs_checked)(t, x, u, p)
+error.throw()                     # consume status on the host before using xdot
+```
+
+For checked AD, transform `rhs_unchecked_math` with `jax.jacfwd` or
+`jax.jacrev`, then wrap that transform in `jax.experimental.checkify.checkify`.
+A plain `rhs_unchecked_math` call is only for a separately proven regular
+domain. The eager `rhs_eager` boundary consumes the error on the host.
 
 These render the same tested codegen targets used by `m.codegen(target)`, so the
 live object and the generated files never drift. For writing files instead, use

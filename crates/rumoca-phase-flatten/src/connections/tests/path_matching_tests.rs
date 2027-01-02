@@ -159,16 +159,18 @@ fn test_is_flow_variable_subscripted_with_unknown_dims() {
         rumoca_core::VarName::new("arr.n.i"),
         flat::Variable {
             flow: true,
-            // Unknown dims in flat::Variable must still allow element flow handling.
+            // No axis certifies the requested element.
             dims: vec![],
             ..flat::Variable::empty_with_span(test_span())
         },
     );
 
-    assert!(is_flow_variable(
-        &flat,
-        &rumoca_core::VarName::new("arr.n.i[2]")
-    ));
+    let base = rumoca_core::VarName::new("arr.n.i");
+    let element = rumoca_core::VarName::new("arr.n.i[2]");
+    assert!(is_flow_variable(&flat, &base));
+    assert!(!is_flow_variable(&flat, &element));
+    flat.variables.get_mut(&base).unwrap().dims = vec![2];
+    assert!(is_flow_variable(&flat, &element));
 }
 
 #[test]

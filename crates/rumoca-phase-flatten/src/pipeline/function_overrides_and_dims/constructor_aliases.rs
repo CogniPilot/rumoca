@@ -184,7 +184,7 @@ fn has_only_package_base(class_def: &rumoca_ir_ast::ClassDef) -> bool {
         && class_def.initial_equations.is_empty()
         && class_def.algorithms.is_empty()
         && class_def.initial_algorithms.is_empty()
-        && class_def.enum_literals.is_empty()
+        && !class_def.is_enumeration()
         && class_def.external.is_none()
 }
 

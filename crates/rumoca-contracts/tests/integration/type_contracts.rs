@@ -55,6 +55,12 @@ fn type_011_dimension_match() {
 
 #[test]
 fn type_013_enumeration_basic() {
+    // MLS §6.7 permits distinct declarations with the same ordered literals.
+    expect_success(
+        "type StateA=enumeration(Off, On); type StateB=enumeration(Off, On);
+         model Test StateA a; StateB b; equation a=b; b=StateB.On; end Test;",
+        "Test",
+    );
     expect_success(
         r#"
         type Color = enumeration(Red, Green, Blue);
@@ -73,7 +79,7 @@ fn type_013_enumeration_mismatch_fails() {
     expect_failure_in_phase_with_code(
         r#"
         type StateA = enumeration(Off, On);
-        type StateB = enumeration(Off, On);
+        type StateB = enumeration(On, Off);
         model Test
             StateA a;
             StateB b;

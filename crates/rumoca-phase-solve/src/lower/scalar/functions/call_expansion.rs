@@ -57,12 +57,12 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
         if self.layout.pure_calls.borrow().arithmetic() != self.layout.row_arithmetic {
             return Ok(false);
         }
+        let expandable = crate::lower::typed_functions::is_scalar_expandable(self.view, function)
+            .map_err(|error| LowerError::contract(error.to_string(), span))?;
         if registered.site.directional().is_none() {
-            return Ok(true);
+            return Ok(expandable);
         }
-        Ok(site_has_scalar_abi(&registered.site)
-            && crate::lower::typed_functions::is_scalar_expandable(self.view, function)
-                .map_err(|error| LowerError::contract(error.to_string(), span))?)
+        Ok(site_has_scalar_abi(&registered.site) && expandable)
     }
 
     /// Whether every Integer-typed argument holds only Integer values scalar

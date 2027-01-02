@@ -17,6 +17,15 @@ pub type FlattenResult<T> = BoxedResult<T, FlattenError>;
 /// Errors that can occur during flattening.
 #[derive(Debug, Clone, Error, Diagnostic)]
 pub enum FlattenError {
+    /// An active exponentiation of known operands has no Modelica value.
+    #[error("invalid exponentiation (MLS §10.6.7): {reason}")]
+    #[diagnostic(code(rumoca::flatten::EF041))]
+    InvalidPower {
+        reason: &'static str,
+        #[label("invalid power here")]
+        span: Span,
+    },
+
     /// A variable was referenced but not found.
     #[error("undefined variable: {name}")]
     #[diagnostic(
@@ -487,13 +496,11 @@ pub enum FlattenError {
     /// One function instance is shared by every exposure, so a constant its
     /// declarations or body read has one value; packages that disagree leave
     /// the read without one, and no package is preferred over another.
-    #[error(
-        "constant `{name}` read by a function exposed through {packages} has a different value in each package"
-    )]
+    #[error("constant `{name}` exposed through {packages} has a different value in each package")]
     #[diagnostic(
         code(rumoca::flatten::EF034),
         help(
-            "MLS §7.3: a function shared by several packages reads one value of each constant; give the packages the same value, or call the function through one package"
+            "MLS §7.3: a shared declaration must read a uniquely exposed value; give the packages the same value, or select its exposing package."
         )
     )]
     ConflictingExposedConstant {
@@ -924,6 +931,7 @@ impl PhaseError for FlattenError {
                 &member_pair
             }
             Self::StructuralAssertionFailed { span, .. }
+            | Self::InvalidPower { span, .. }
             | Self::UndefinedVariable { span, .. }
             | Self::IncompatibleConnectors { span, .. }
             | Self::UnsupportedEquation { span, .. }

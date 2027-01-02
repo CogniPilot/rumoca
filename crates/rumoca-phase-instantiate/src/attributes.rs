@@ -1,7 +1,7 @@
 use super::*;
 use rumoca_eval_ast::eval_instantiate::{
     InstantiateEvalCtx, eval_boolean_attribute_values, eval_state_select_expr_with_source_scope,
-    expr_to_string, parse_state_select,
+    parse_state_select, try_eval_string_expr_with_source_scope,
 };
 
 pub(super) fn resolve_component_causality(
@@ -170,17 +170,21 @@ fn insert_attribute_source_scope(
 fn type_chain<'a>(
     tree: &'a ast::ClassTree,
     class_def: Option<&'a ast::ClassDef>,
-) -> Vec<&'a ast::ClassDef> {
+    package: Option<DefId>,
+) -> Vec<(&'a ast::ClassDef, Option<DefId>)> {
     let mut chain = Vec::new();
-    let mut stack: Vec<&ast::ClassDef> = class_def.into_iter().collect();
+    let mut stack: Vec<_> = class_def
+        .into_iter()
+        .map(|class| (class, package))
+        .collect();
     let mut visited = std::collections::HashSet::<DefId>::new();
-    while let Some(class) = stack.pop() {
+    while let Some((class, package)) = stack.pop() {
         if let Some(def_id) = class.def_id
             && !visited.insert(def_id)
         {
             continue;
         }
-        chain.push(class);
+        chain.push((class, package));
         for ext in class.extends.iter().rev() {
             let base_name = ext.base_name.to_string();
             if let Some(base_class) = ext
@@ -188,7 +192,8 @@ fn type_chain<'a>(
                 .and_then(|def_id| tree.get_class_by_def_id(def_id))
                 .or_else(|| find_class_in_tree(tree, &base_name))
             {
-                stack.push(base_class);
+                let owner = selected_type_package(&ext.base_name, Some(base_class)).or(package);
+                stack.push((base_class, owner));
             }
         }
     }
@@ -241,20 +246,27 @@ pub(super) fn merge_type_hierarchy_attributes(
     let mut state_select_set = merge.comp.modifications.contains_key("stateSelect")
         || merge.eval_ctx.mod_env.get(&state_select_path).is_some();
     let declaration_scope = component_declaration_source_scope(merge.ctx, merge.comp);
-    let chain = type_chain(merge.eval_ctx.tree, merge.class_def);
+    let package = selected_type_package(&merge.comp.type_name, merge.class_def);
+    let chain = type_chain(merge.eval_ctx.tree, merge.class_def, package);
     // A value's rank is the dimension count of the class that wrote it: its
     // own subscripts plus those of its bases.
-    let modifications = chain.iter().enumerate().flat_map(|(index, class)| {
-        let value_rank = chain[index..]
-            .iter()
-            .map(|class| class.array_subscripts.len())
-            .sum::<usize>();
-        type_attribute_layers(class, merge.type_overrides)
-            .flatten()
-            .filter(|modification| !modification.redeclare)
-            .map(move |modification| (value_rank, modification))
-    });
-    for (value_rank, modification) in modifications {
+    let modifications = chain
+        .iter()
+        .enumerate()
+        .flat_map(|(index, (class, owner))| {
+            let value_rank = chain[index..]
+                .iter()
+                .map(|(class, _)| class.array_subscripts.len())
+                .sum::<usize>();
+            type_attribute_layers(class, merge.type_overrides)
+                .flatten()
+                .filter(|modification| !modification.redeclare)
+                .map(move |modification| (value_rank, *owner, modification))
+        });
+    // A type inherited through A.L keeps the modifications of A, even
+    // when a sibling B.L resolves to the very same L declaration.
+    let empty = ast::ModificationEnvironment::new();
+    for (value_rank, package, modification) in modifications {
         let Some((name, value)) = type_attribute_modification(&modification.expr) else {
             continue;
         };
@@ -273,12 +285,43 @@ pub(super) fn merge_type_hierarchy_attributes(
             written_scope,
             declaration_scope,
         };
-        if merge_type_attribute(merge.eval_ctx, attrs, &value)? {
+        let owner = if matches!(name, "unit" | "displayUnit" | "quantity")
+            && !matches!(value.value, ast::Expression::Terminal { .. })
+        {
+            package.and_then(|id| type_package_members(merge, id))
+        } else {
+            None
+        };
+        let scoped = owner.as_ref().map(|members| InstantiateEvalCtx {
+            effective_components: members,
+            mod_env: &empty,
+            ..*merge.eval_ctx
+        });
+        if merge_type_attribute(scoped.as_ref().unwrap_or(merge.eval_ctx), attrs, &value)? {
             let rank = if modification.each { 0 } else { value_rank };
             attrs.ranks.insert(name.to_string(), rank);
         }
     }
     Ok(())
+}
+
+fn selected_type_package(name: &ast::Name, class: Option<&ast::ClassDef>) -> Option<DefId> {
+    let [.., owner, member] = name.resolved_path.as_slice() else {
+        return None;
+    };
+    (Some(*member) == class?.def_id).then_some(*owner)
+}
+
+fn type_package_members(
+    merge: &TypeAttributeMerge<'_, '_>,
+    owner: DefId,
+) -> Option<rumoca_eval_ast::eval_instantiate::ClassComponents> {
+    let tree = merge.eval_ctx.tree;
+    let package = tree.get_class_by_def_id(owner)?;
+    if package.class_type != rumoca_core::ClassType::Package {
+        return None;
+    }
+    Some(merge.eval_ctx.resolvers.class_components(tree, package))
 }
 
 struct TypeAttributeValue<'a> {
@@ -301,15 +344,33 @@ fn merge_type_attribute(
         "max" => &mut attrs.max,
         "nominal" => &mut attrs.nominal,
         "quantity" if attrs.quantity.is_none() => {
-            attrs.quantity = expr_to_string(attr.value);
+            attrs.quantity = Some(parse_required_text(
+                attr.value,
+                attr.name,
+                eval_ctx,
+                &[],
+                attr.written_scope,
+            )?);
             return Ok(false);
         }
         "unit" if attrs.unit.is_none() => {
-            attrs.unit = expr_to_string(attr.value);
+            attrs.unit = Some(parse_required_text(
+                attr.value,
+                attr.name,
+                eval_ctx,
+                &[],
+                attr.written_scope,
+            )?);
             return Ok(false);
         }
         "displayUnit" if attrs.display_unit.is_none() => {
-            attrs.display_unit = expr_to_string(attr.value);
+            attrs.display_unit = Some(parse_required_text(
+                attr.value,
+                attr.name,
+                eval_ctx,
+                &[],
+                attr.written_scope,
+            )?);
             return Ok(false);
         }
         "fixed" if attrs.fixed.is_none() => {
@@ -445,7 +506,7 @@ fn final_type_attribute_names(
     // past a class with several bases the walk order no longer implies that.
     let mut derived_modifications = IndexMap::<String, &ast::Expression>::default();
     let mut single_base_chain = true;
-    for class in type_chain(tree, class_def) {
+    for (class, _) in type_chain(tree, class_def, None) {
         for modification in type_attribute_layers(class, type_overrides).flatten() {
             let Some(name) = type_attribute_modification_name(&modification.expr) else {
                 continue;
@@ -563,22 +624,30 @@ pub(super) fn extract_attributes(
         nominal: attribute("nominal"),
         ranks,
         source_scopes,
-        quantity: mod_env
-            .get_attr(comp_name, "quantity")
-            .and_then(expr_to_string),
-        unit: mod_env.get_attr(comp_name, "unit").and_then(expr_to_string),
-        display_unit: mod_env
-            .get_attr(comp_name, "displayUnit")
-            .and_then(expr_to_string),
+        quantity: outer_text_attribute(mod_env, comp_name, "quantity", eval_ctx, imports)?,
+        unit: outer_text_attribute(mod_env, comp_name, "unit", eval_ctx, imports)?,
+        display_unit: outer_text_attribute(mod_env, comp_name, "displayUnit", eval_ctx, imports)?,
         state_select: outer_state_select.unwrap_or_default(),
     };
 
     for (name, value) in &comp.modifications {
         match name.as_str() {
-            "quantity" if attrs.quantity.is_none() => attrs.quantity = expr_to_string(value),
-            "unit" if attrs.unit.is_none() => attrs.unit = expr_to_string(value),
+            "quantity" if attrs.quantity.is_none() => {
+                attrs.quantity = Some(parse_required_text(
+                    value, "quantity", eval_ctx, imports, None,
+                )?)
+            }
+            "unit" if attrs.unit.is_none() => {
+                attrs.unit = Some(parse_required_text(value, "unit", eval_ctx, imports, None)?)
+            }
             "displayUnit" if attrs.display_unit.is_none() => {
-                attrs.display_unit = expr_to_string(value)
+                attrs.display_unit = Some(parse_required_text(
+                    value,
+                    "displayUnit",
+                    eval_ctx,
+                    imports,
+                    None,
+                )?)
             }
             "stateSelect" if !has_outer_state_select => {
                 attrs.state_select = parse_required_state_select(value, eval_ctx, imports, None)?
@@ -620,6 +689,44 @@ fn extract_fixed_attribute(
     }
 }
 
+fn outer_text_attribute(
+    mod_env: &ast::ModificationEnvironment,
+    comp_name: &str,
+    name: &str,
+    eval_ctx: &InstantiateEvalCtx<'_>,
+    imports: &[(String, String)],
+) -> InstantiateResult<Option<String>> {
+    let path = ast::QualifiedName::from_ident(comp_name).child(name);
+    mod_env
+        .get(&path)
+        .map(|value| {
+            parse_required_text(&value.value, name, eval_ctx, imports, value.written_scope())
+        })
+        .transpose()
+}
+
+fn parse_required_text(
+    value: &ast::Expression,
+    name: &str,
+    eval_ctx: &InstantiateEvalCtx<'_>,
+    imports: &[(String, String)],
+    source_scope: Option<ast::SourceScope>,
+) -> InstantiateResult<String> {
+    let source_scope = crate::scope_paths::written_path(&eval_ctx.resolvers, source_scope)?;
+    try_eval_string_expr_with_source_scope(eval_ctx, value, source_scope.as_ref())
+        .or_else(|| {
+            let qualified = crate::dims::qualify_shape_expr_imports(eval_ctx.tree, value, imports);
+            try_eval_string_expr_with_source_scope(eval_ctx, &qualified, source_scope.as_ref())
+        })
+        .ok_or_else(|| {
+            Box::new(InstantiateError::InvalidTypeAttribute {
+                attribute: name.to_string(),
+                value: value.to_string(),
+                span: value.span(),
+            })
+        })
+}
+
 fn parse_required_fixed(
     value: &ast::Expression,
     eval_ctx: &InstantiateEvalCtx<'_>,
@@ -649,7 +756,7 @@ fn parse_required_state_select(
 ) -> InstantiateResult<rumoca_core::StateSelect> {
     let source_scope = crate::scope_paths::written_path(&eval_ctx.resolvers, source_scope)?;
     let source_scope = source_scope.as_ref();
-    parse_state_select(value)
+    parse_state_select(eval_ctx.tree, value)
         .or_else(|| eval_state_select_expr_with_source_scope(eval_ctx, value, source_scope))
         .or_else(|| {
             // Enclosing-scope constants (MLS §5.3.2) appear unqualified in

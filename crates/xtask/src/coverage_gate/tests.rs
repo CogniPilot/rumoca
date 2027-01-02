@@ -188,13 +188,91 @@ fn the_cli_requires_a_change_source_and_rejects_the_retired_ratchets() {
 /// A coverage output directory holding trim candidates, a line summary at
 /// `percent`, and a baseline at 80%.
 fn coverage_fixture(dir: &Path, candidates: &str, percent: f64) {
+    fs::write(
+        dir.join("Cargo.toml"),
+        "[workspace]\nmembers=[\"crates/alpha\",\"crates/beta\"]\n",
+    )
+    .unwrap();
+    for name in ["alpha", "beta"] {
+        let folder = dir.join("crates").join(name);
+        fs::create_dir_all(folder.join("src")).unwrap();
+        fs::write(
+            folder.join("Cargo.toml"),
+            format!("[package]\nname='{name}'\nversion='1.0.0'\nedition='2024'\n"),
+        )
+        .unwrap();
+        if name == "beta" {
+            fs::write(folder.join("src/lib.rs"), "").unwrap();
+        }
+    }
     let output = dir.join("target/llvm-cov");
     fs::create_dir_all(&output).unwrap();
     fs::write(output.join("trim-candidates.json"), candidates).unwrap();
     let summary = serde_json::json!({
-        "data": [{"totals": {"lines": {"covered": 8, "count": 10, "percent": percent}}}]
+        "data": [{"totals": {"lines": {"covered": (percent * 100.0).round() as u64, "count": 10_000, "percent": percent}}}]
     });
     fs::write(output.join(DEFAULT_SUMMARY_FILE_NAME), summary.to_string()).unwrap();
+    // Source-side inventory is independent of zero-count trim candidates.
+    // A fixture without an instrumented record cannot claim a new function ran.
+    let source = dir.join("crates/alpha/src/lib.rs");
+    if !source.exists() {
+        fs::create_dir_all(source.parent().unwrap()).unwrap();
+        fs::write(source, "\n\n\nfn added() {}\n// closure fixture\n").unwrap();
+    }
+    let beta = dir.join("crates/beta/src/new.rs");
+    fs::create_dir_all(beta.parent().unwrap()).unwrap();
+    fs::write(beta, "fn fresh() {}\n#[cfg_attr(coverage_nightly, coverage(off))]\n/// Coverage exemption: host effect, fixture test job.\nfn exempt() {}\n").unwrap();
+    use sha2::{Digest, Sha256};
+    let scope = source_inventory::Scope {
+        feature_args: vec![],
+        host: "x86_64-unknown-linux-gnu".into(),
+        source_commit: None,
+        full_workspace: true,
+        runbook_sha256: String::new(),
+        cfg: vec![],
+        packages: BTreeMap::from([
+            ("crates/alpha".into(), vec![]),
+            ("crates/beta".into(), vec![]),
+        ]),
+        full_sha256: String::new(),
+        summary_sha256: format!("{:x}", Sha256::digest(summary.to_string().as_bytes())),
+    };
+    let mut measurements = vec![source_inventory::Measurement {
+        file: "crates/beta/src/new.rs".into(),
+        line: 1,
+        column: 1,
+        symbol: "beta::fresh".into(),
+        executions: 1,
+    }];
+    if let Ok(payload) = serde_json::from_str::<Value>(candidates)
+        && let Some(rows) = payload["candidates"].as_array()
+    {
+        for row in rows {
+            if let (Some(file), Some(line), Some(symbol)) = (
+                row["file"].as_str(),
+                row["line"].as_u64(),
+                row["demangled_function"].as_str(),
+            ) {
+                measurements.push(source_inventory::Measurement {
+                    file: file.into(),
+                    line: line as usize,
+                    column: 1,
+                    symbol: symbol.into(),
+                    executions: 0,
+                });
+            }
+        }
+    }
+    let evidence = source_inventory::Inventory {
+        scope,
+        measurements,
+    };
+    fs::write(
+        output.join("coverage-instrumentation.json"),
+        serde_json::to_vec(&evidence).unwrap(),
+    )
+    .unwrap();
+
     let baseline = serde_json::json!({
         "generated_by": GENERATED_BY,
         "generated_at_unix_secs": 0,
@@ -297,11 +375,93 @@ fn the_gate_fails_on_a_line_coverage_drop_and_on_bad_inputs() {
     assert!(error.to_string().contains("coverage report"), "{error}");
 }
 
+fn promotion_fixture(
+    root: &Path,
+    output: &Path,
+    inventory: &mut source_inventory::Inventory,
+) -> String {
+    fs::write(root.join("Cargo.toml"),"[workspace]\nresolver='2'\nmembers=['crates/alpha','crates/beta','crates/rumoca-bind-wasm']\n").unwrap();
+    for name in ["alpha", "beta", "rumoca-bind-wasm"] {
+        let folder = root.join("crates").join(name);
+        fs::create_dir_all(folder.join("src")).unwrap();
+        fs::write(folder.join("Cargo.toml"),format!("[package]\nname='{name}'\nversion='1.0.0'\nedition='2024'\n[features]\nnative-assignments=[]\nsim-rk45=[]\n")).unwrap();
+        if name != "alpha" {
+            fs::write(folder.join("src/lib.rs"), "").unwrap();
+        }
+    }
+    assert!(
+        Command::new("cargo")
+            .args(["generate-lockfile", "--offline"])
+            .current_dir(root)
+            .status()
+            .unwrap()
+            .success()
+    );
+    git(root, &["init", "-q", "-b", "main"]);
+    git(root, &["add", "Cargo.toml", "Cargo.lock", "crates"]);
+    git(root, &["commit", "-qm", "coverage fixture"]);
+    let mut revision = xtask::git_at(root);
+    revision.args(["rev-parse", "HEAD"]);
+    let commit = crate::run_capture(revision).unwrap().trim().to_owned();
+    let invocation = crate::coverage_run_cmd::cargo_args(&crate::CoverageRunArgs {
+        packages: vec![],
+        no_clean: false,
+        timings: true,
+    });
+    let commands = invocation
+        .clean
+        .iter()
+        .chain([
+            &invocation.test,
+            &invocation.full_report,
+            &invocation.summary_report,
+        ])
+        .map(|args| format!("cargo {}", args.join(" ")))
+        .collect::<Vec<_>>()
+        .join("\n");
+    fs::write(output.join("coverage-commands.txt"), commands).unwrap();
+    inventory.scope.runbook_sha256 =
+        source_inventory::digest(&output.join("coverage-commands.txt")).unwrap();
+    inventory.scope.cfg = vec!["unix".into()];
+    inventory.scope.feature_args = crate::test_cmd::COVERAGE_TEST_FEATURES
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    inventory.scope.full_sha256 = "1".repeat(64);
+    inventory.scope.packages.insert(
+        "crates/rumoca-bind-wasm".into(),
+        vec!["native-assignments".into(), "sim-rk45".into()],
+    );
+    inventory.scope.source_commit = Some(commit.clone());
+    let file = output.join("trim-candidates.json");
+    let mut candidates = read_json(&file).unwrap();
+    candidates["packages"] =
+        serde_json::json!([{"package":"alpha"},{"package":"beta"},{"package":"rumoca-bind-wasm"}]);
+    fs::write(file, candidates.to_string()).unwrap();
+    commit
+}
+
 #[test]
 fn promotion_records_only_the_workspace_line_coverage() {
     let dir = tempfile::tempdir().unwrap();
     coverage_fixture(dir.path(), CANDIDATES, 82.5);
-    run(dir.path(), &parse(&["--promote-baseline"]).unwrap()).expect("promotes");
+    assert!(run(dir.path(), &parse(&["--promote-baseline"]).unwrap()).is_err());
+    let output = dir.path().join("target/llvm-cov");
+    let path = output.join("coverage-instrumentation.json");
+    let mut inventory: source_inventory::Inventory =
+        serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let commit = promotion_fixture(dir.path(), &output, &mut inventory);
+    fs::write(&path, serde_json::to_vec(&inventory).unwrap()).unwrap();
+    let receipt = serde_json::json!({
+        "schema": 1, "source_commit": commit, "run_id": "123", "run_attempt": "1",
+        "event": "push", "ref": "refs/heads/main", "success": true, "full_workspace": true,
+        "candidate_sha256": source_inventory::digest(&output.join("trim-candidates.json")).unwrap(),
+        "summary_sha256": source_inventory::digest(&output.join(DEFAULT_SUMMARY_FILE_NAME)).unwrap(),
+        "instrumentation_sha256": source_inventory::digest(&path).unwrap(),
+    });
+    fs::write(output.join("coverage-ci-receipt.json"), receipt.to_string()).unwrap();
+    run(dir.path(), &parse(&["--promote-baseline"]).unwrap())
+        .expect("promotes verified CI fixture");
     let baseline = load_baseline(&dir.path().join(DEFAULT_BASELINE_FILE_REL)).unwrap();
     assert_eq!(baseline.workspace_line_coverage_percent, 82.5);
     assert_eq!(
@@ -309,7 +469,7 @@ fn promotion_records_only_the_workspace_line_coverage() {
             baseline.workspace_lines_covered,
             baseline.workspace_lines_total
         ),
-        (8, 10)
+        (8250, 10000)
     );
     let raw = fs::read_to_string(dir.path().join(DEFAULT_BASELINE_FILE_REL)).unwrap();
     assert!(!raw.contains("packages"), "{raw}");
@@ -412,4 +572,35 @@ fn metadata_paths_are_relative_to_the_working_directory_when_inside_it() {
         "/elsewhere/b.json"
     );
     assert!(unix_timestamp_seconds() > 0);
+}
+
+#[test]
+fn the_gate_refuses_added_function_absent_from_both_candidate_and_llvm_inventories() {
+    let dir = tempfile::tempdir().unwrap();
+    coverage_fixture(dir.path(), r#"{"candidates":[]}"#, 80.0);
+    let diff = "diff --git a/x b/x\n+++ b/crates/alpha/src/lib.rs\n@@ -3,0 +4 @@\n+fn added() {}\n";
+    let error = run_with_diff(dir.path(), diff).expect_err("absence is not executed evidence");
+    assert!(
+        error.to_string().contains("lack execution evidence"),
+        "{error}"
+    );
+    let report = fs::read_to_string(dir.path().join(DEFAULT_REPORT_FILE_REL)).unwrap();
+    assert!(report.contains("added`: Uninstrumented"), "{report}");
+}
+
+#[test]
+fn missing_coverage_package_cannot_erase_the_changed_source() {
+    let dir = tempfile::tempdir().unwrap();
+    coverage_fixture(dir.path(), CANDIDATES, 80.0);
+    let path = dir
+        .path()
+        .join("target/llvm-cov/coverage-instrumentation.json");
+    let mut value = read_json(&path).unwrap();
+    value["scope"]["packages"]
+        .as_object_mut()
+        .unwrap()
+        .remove("crates/alpha");
+    fs::write(path, value.to_string()).unwrap();
+    let err = run_with_diff(dir.path(), TWO_FILE_DIFF).unwrap_err();
+    assert!(err.to_string().contains("package inventory"), "{err}");
 }

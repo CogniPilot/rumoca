@@ -50,7 +50,7 @@ fn predefined_enumeration_declares(type_parts: &[&str], literal: &str) -> bool {
 
 fn class_declares_literal(class: &ast::ClassDef, literal: &str) -> bool {
     class
-        .enum_literals
+        .enum_literals()
         .iter()
         .any(|declared| declared.ident.text.as_ref() == literal)
 }
@@ -127,16 +127,18 @@ mod tests {
                 ..Default::default()
             },
             class_type: rumoca_core::ClassType::Type,
-            enum_literals: literals
-                .iter()
-                .map(|literal| ast::EnumLiteral {
-                    ident: rumoca_core::Token {
-                        text: Arc::from(*literal),
-                        ..Default::default()
-                    },
-                    description: Vec::new(),
-                })
-                .collect(),
+            enumeration: Some(ast::EnumDefinition::Explicit(
+                literals
+                    .iter()
+                    .map(|literal| ast::EnumLiteral {
+                        ident: rumoca_core::Token {
+                            text: Arc::from(*literal),
+                            ..Default::default()
+                        },
+                        description: Vec::new(),
+                    })
+                    .collect(),
+            )),
             ..Default::default()
         }
     }

@@ -116,6 +116,9 @@ impl Resolver {
             && let Some(def_id) = self.resolve_qualified_name(constrainedby, class_scope)
         {
             constrainedby.def_id = Some(def_id);
+            constrainedby.resolved_path = self
+                .resolve_qualified_name_path(constrainedby, class_scope, None)
+                .unwrap_or_default();
         }
 
         let short_class_modifier_scope = class
@@ -191,6 +194,9 @@ impl Resolver {
                 && let Some(def_id) = self.resolve_qualified_name(constrainedby, class_scope)
             {
                 constrainedby.def_id = Some(def_id);
+                constrainedby.resolved_path = self
+                    .resolve_qualified_name_path(constrainedby, class_scope, None)
+                    .unwrap_or_default();
             }
         }
 
@@ -210,6 +216,7 @@ impl Resolver {
             && let Some(root_def_id) = self.dynamic_type_root(&comp.type_name, class_scope)
         {
             comp.type_name.def_id = Some(root_def_id);
+            comp.type_name.resolved_path = vec![root_def_id];
             comp.type_def_id = None;
             comp.type_package_def_id = None;
             // The declared class is only known once instantiation applies the
@@ -230,6 +237,9 @@ impl Resolver {
             .and_then(|type_def_id| self.resolve_type_package(comp, type_def_id, class_scope));
         if let Some(type_def_id) = resolved {
             comp.type_name.def_id = Some(type_def_id);
+            comp.type_name.resolved_path = self
+                .resolve_qualified_name_path(&comp.type_name, class_scope, None)
+                .unwrap_or_default();
             comp.type_def_id = Some(type_def_id);
             self.stats.types_fully_resolved += 1;
         } else if !comp.type_name.name.is_empty() {
@@ -249,6 +259,12 @@ impl Resolver {
 
     fn dynamic_type_root(&self, name: &ast::Name, scope: ScopeId) -> Option<DefId> {
         let first = name.name.first()?.text.as_ref();
+        if name.absolute {
+            return self
+                .scope_tree
+                .lookup_local(ScopeId::GLOBAL, &ComponentPath::from_flat_path(first))
+                .filter(|def_id| self.dynamic_member_root_ids.contains(def_id));
+        }
         self.scope_tree
             .lookup(scope, &ComponentPath::from_flat_path(first))
             .or_else(|| self.find_inherited_type(scope, first))
@@ -427,6 +443,11 @@ impl Resolver {
         owner: DefId,
     ) {
         let first_part = &comp.type_name.name[0].text;
+        let class_scope = if comp.type_name.absolute {
+            ScopeId::GLOBAL
+        } else {
+            class_scope
+        };
 
         // First check direct scope lookup
         if let Some(first_def_id) = self
@@ -435,6 +456,7 @@ impl Resolver {
             && self.partial_type_root_ids.contains(&first_def_id)
         {
             comp.type_name.def_id = Some(first_def_id);
+            comp.type_name.resolved_path = vec![first_def_id];
             self.stats.types_partial_direct += 1;
             return;
         }
@@ -445,6 +467,7 @@ impl Resolver {
             && self.partial_type_root_ids.contains(&def_id)
         {
             comp.type_name.def_id = Some(def_id);
+            comp.type_name.resolved_path = vec![def_id];
             self.stats.types_partial_inherited += 1;
             return;
         }
@@ -763,6 +786,9 @@ impl Resolver {
         name: &rumoca_ir_ast::Name,
         scope: ScopeId,
     ) -> Option<rumoca_core::DefId> {
+        if name.absolute {
+            return self.resolve_qualified_name(name, ScopeId::GLOBAL);
+        }
         let first_part = name.name.first()?.text.as_ref();
         let mut current_def_id = self
             .scope_tree
@@ -801,6 +827,8 @@ impl Resolver {
             return None;
         }
         let package = ast::Name {
+            resolved_path: Vec::new(),
+            absolute: comp.type_name.absolute,
             name: package_parts.to_vec(),
             def_id: None,
         };

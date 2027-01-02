@@ -58,46 +58,11 @@ pub fn derive_jacobian_pattern_from_jvp(
     columns: usize,
     owner_span: Span,
 ) -> Result<StructuralPattern, EvalSolveError> {
-    if let [node] = block.nodes.as_slice()
-        && let ComputeNode::Map {
-            domain,
-            output_map,
-            base_ops,
-            load_strides,
-            ..
-        }
-        | ComputeNode::AffineStencil {
-            domain,
-            output_map,
-            base_ops,
-            load_strides,
-            ..
-        } = node
-    {
-        return StructuralPattern::derive_from_affine_jvp(
-            domain,
-            output_map,
-            base_ops,
-            load_strides,
-            rows,
-            columns,
-            owner_span,
-        )
-        .map_err(|error| from_pattern_error(error, Some(owner_span)));
+    if let [ComputeNode::ScalarPrograms(source)] = block.nodes.as_slice() {
+        return derive_jacobian_pattern_from_scalar_jvp(source, rows, columns, owner_span);
     }
-    if block.nodes.iter().any(|node| {
-        matches!(
-            node,
-            ComputeNode::Map { .. } | ComputeNode::AffineStencil { .. }
-        )
-    }) {
-        // A mixed compact block stacks its nodes' row relations, each affine
-        // node kept compact over its own domain (SPEC_0039 `Stacked`).
-        return StructuralPattern::derive_from_compute_jvp(block, rows, columns, owner_span)
-            .map_err(|error| from_pattern_error(error, Some(owner_span)));
-    }
-    let scalar = to_scalar_program_block(block)?;
-    derive_jacobian_pattern_from_scalar_jvp(&scalar, rows, columns, owner_span)
+    StructuralPattern::derive_from_compute_jvp(block, rows, columns, owner_span)
+        .map_err(|error| from_pattern_error(error, Some(owner_span)))
 }
 
 /// Derive structural Jacobian dependencies from a checked scalar JVP block.
@@ -373,7 +338,7 @@ fn derive_derivative_pattern(
 }
 
 fn derive_optional_compute_pattern(
-    block: &ComputeBlock,
+    block: &std::sync::Arc<ComputeBlock>,
     rows: usize,
     columns: usize,
 ) -> Result<Option<StructuralPattern>, EvalSolveError> {
@@ -386,7 +351,9 @@ fn derive_optional_compute_pattern(
             None,
         )
     })?;
-    derive_jacobian_pattern_from_jvp(block, rows, columns, span).map(Some)
+    StructuralPattern::derive_from_owned_compute_jvp(block, rows, columns, span)
+        .map(Some)
+        .map_err(|error| from_pattern_error(error, Some(span)))
 }
 
 fn derive_optional_scalar_pattern(
@@ -745,6 +712,11 @@ mod tests {
         let first = segments[0].clone();
         segments.push(first);
         let error = serde_json::from_value::<StructuralPattern>(wire).unwrap_err();
-        assert!(error.to_string().contains("owned twice"), "{error}");
+        assert!(
+            error
+                .to_string()
+                .contains("requires its checked semantic owner"),
+            "{error}"
+        );
     }
 }

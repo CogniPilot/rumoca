@@ -14,6 +14,7 @@ mod msl_remeasure;
 mod msl_results_cleanup;
 mod parity_budgets;
 mod parity_comparator;
+mod parity_lease;
 mod parity_sweep;
 #[cfg(test)]
 mod parity_sweep_tests;
@@ -32,6 +33,8 @@ use crate::{
 use anyhow::{Context, Result, ensure};
 use clap::{Args, Subcommand, ValueEnum};
 pub(crate) use gate::extract_snapshot;
+#[cfg(test)]
+use parity_lease::ParityConfigLock;
 use serde::Serialize;
 use std::ffi::OsStr;
 use std::fs;
@@ -504,36 +507,6 @@ impl VerifyMslParityArgs {
 /// `balance_pipeline_config::parity_config_path` on the harness side.
 fn parity_config_path(root: &Path) -> PathBuf {
     root.join("target/msl/parity-config.json")
-}
-
-/// Exclusive ownership of the fixed xtask->libtest parity-config channel.
-///
-/// Libtest cannot receive these knobs through argv, so SPEC_0018 permits one
-/// inspectable fixed-path file. The lock must outlive both writing and every
-/// consumer: otherwise a concurrent focused run can replace the selected model
-/// set while the first harness is starting and silently certify the wrong run.
-struct ParityConfigLock {
-    _file: fs::File,
-}
-
-impl ParityConfigLock {
-    fn acquire(root: &Path) -> Result<Self> {
-        let path = root.join("target/msl/parity-config.lock");
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)
-                .with_context(|| format!("failed to create {}", parent.display()))?;
-        }
-        let file = fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(&path)
-            .with_context(|| format!("failed to open {}", path.display()))?;
-        file.lock()
-            .with_context(|| format!("failed to lock {}", path.display()))?;
-        Ok(Self { _file: file })
-    }
 }
 
 /// A shard writes the quality snapshot whose rule-B frame reads the promoted
@@ -1491,11 +1464,10 @@ fn run_msl_quality_gate(root: &Path, args: &VerifyMslParityArgs) -> Result<()> {
     args.parse_shard()?;
     let ci_env = MslCiEnvironment::from_args(root, args);
     ci_env.print_notice();
-    ci_env.clean_stale_results()?;
     // Held through the libtest run and comparator-evidence check: the config is
     // an argv-equivalent channel, so changing it while any consumer is alive
     // would change the meaning of that invocation.
-    let _parity_config_lock = ParityConfigLock::acquire(root)?;
+    let _parity_config_lock = ci_env.acquire_and_clean()?;
     write_parity_config(root, args)?;
     let _cleanup = MslResultsCleanupGuard::new(ci_env.results_dir.clone(), ci_env.clean_results);
     let _monitor = MslResourceMonitor::start(ci_env.clone());

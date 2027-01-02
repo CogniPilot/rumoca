@@ -6,6 +6,82 @@ thread_local! {
     pub(super) static INVARIANCE_PROOF_OPERATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+/// The actual directional source's seed support, shared by every block that
+/// uses it. A source-bound projection needs no rewalk. Otherwise this proof
+/// is constructed lazily once, with compact interval inventories per output.
+pub(super) struct ProjectionSeedCoverage<'a> {
+    source: &'a ScalarProgramBlock,
+    rows:
+        std::sync::OnceLock<Option<std::collections::BTreeMap<usize, Arc<crate::IndexIntervals>>>>,
+}
+impl<'a> ProjectionSeedCoverage<'a> {
+    pub(super) fn new(source: &'a ScalarProgramBlock) -> Self {
+        Self {
+            source,
+            rows: Default::default(),
+        }
+    }
+    pub(super) fn covers(
+        &self,
+        pattern: &crate::StructuralPattern,
+        block: &AlgebraicProjectionBlock,
+    ) -> bool {
+        if pattern.rows() as usize != block.rows.len()
+            || pattern.columns() as usize != block.y_indices.len()
+        {
+            return false;
+        }
+        if pattern.owns_projected_scalar(self.source, &block.rows, &block.y_indices) {
+            return true;
+        }
+        let dependencies = self.rows.get_or_init(|| {
+            let mut rows = std::collections::BTreeMap::new();
+            let mut ordinal = 0;
+            for (index, program) in self.source.programs().iter().enumerate() {
+                let deps = crate::StructuralPattern::derive_output_seed_dependency_ranges(
+                    program,
+                    self.source.program_span(index),
+                )
+                .ok()?;
+                for dependency in deps {
+                    let row = self.source.output_index_at(ordinal)?;
+                    if rows.insert(row, dependency).is_some() {
+                        return None;
+                    }
+                    ordinal += 1;
+                }
+            }
+            (ordinal == self.source.stored_output_count()).then_some(rows)
+        });
+        let Some(dependencies) = dependencies else {
+            return false;
+        };
+        let columns = block
+            .y_indices
+            .iter()
+            .copied()
+            .enumerate()
+            .map(|(local, global)| (global, local))
+            .collect::<std::collections::BTreeMap<_, _>>();
+        if columns.len() != block.y_indices.len() {
+            return false;
+        }
+        block
+            .rows
+            .iter()
+            .enumerate()
+            .all(|(local_row, global_row)| {
+                dependencies.get(global_row).is_some_and(|row| {
+                    row.intervals().all(|interval| {
+                        columns.range(interval).all(|(_, local_column)| {
+                            pattern.contains(local_row as u32, *local_column as u32)
+                        })
+                    })
+                })
+            })
+    }
+}
+
 pub(super) struct ProjectionJacobianSource<'source> {
     source: &'source ScalarProgramBlock,
     invariant_operations: Arc<[Box<[bool]>]>,

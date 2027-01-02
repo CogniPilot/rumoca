@@ -103,9 +103,27 @@ fn connector_fixture(
     equations: &'static [&'static str],
     build: FixtureBody,
 ) -> dae::Dae {
+    connector_fixture_with_metadata(
+        text,
+        names,
+        equations,
+        dae::DaeRootKind::Complete { span: None },
+        vec![],
+        build,
+    )
+}
+
+fn connector_fixture_with_metadata(
+    text: &'static str,
+    names: &'static [&'static str],
+    equations: &'static [&'static str],
+    root_kind: dae::DaeRootKind,
+    external_tables: Vec<rumoca_core::ExternalTableData>,
+    build: FixtureBody,
+) -> dae::Dae {
     let mut sources = SourceMap::new();
     let source = sources.add("checked_connector_closure.mo", text);
-    dae::Dae::construct(sources, |model| {
+    dae::Dae::construct_with_metadata(sources, root_kind, external_tables, |model| {
         let declaration = source_provenance(source, text, "equation");
         let real = model.types(|types| {
             types.intern(
@@ -178,10 +196,18 @@ const ALIAS_CHAIN_EQUATIONS: &[&str] = &[
 ];
 
 fn alias_chain_model() -> dae::Dae {
-    connector_fixture(
+    alias_chain_model_with_metadata(dae::DaeRootKind::Complete { span: None }, vec![])
+}
+fn alias_chain_model_with_metadata(
+    root_kind: dae::DaeRootKind,
+    external_tables: Vec<rumoca_core::ExternalTableData>,
+) -> dae::Dae {
+    connector_fixture_with_metadata(
         ALIAS_CHAIN_TEXT,
         ALIAS_CHAIN_NAMES,
         ALIAS_CHAIN_EQUATIONS,
+        root_kind,
+        external_tables,
         |model, declared, spans| {
             let [phi1, phi2, flange, a, b] = *declared else {
                 unreachable!("fixture declares five variables")
@@ -1373,14 +1399,17 @@ fn is_signed_definition<'dae>(
 
 #[test]
 fn structural_reconstruction_preserves_retained_table_resources() {
-    let model = alias_chain_model().with_external_tables(vec![rumoca_core::ExternalTableData {
-        id: 1,
-        data: vec![vec![0.0, 2.0], vec![1.0, 4.0]].into(),
-        columns: vec![2],
-        smoothness: 1,
-        extrapolation: 2,
-        axis: rumoca_core::TableAxis::Abscissa,
-    }]);
+    let model = alias_chain_model_with_metadata(
+        dae::DaeRootKind::Complete { span: None },
+        vec![rumoca_core::ExternalTableData {
+            id: 1,
+            data: vec![vec![0.0, 2.0], vec![1.0, 4.0]].into(),
+            columns: vec![2],
+            smoothness: 1,
+            extrapolation: 2,
+            axis: rumoca_core::TableAxis::Abscissa,
+        }],
+    );
     let prepared = prepare_for_solve(&model).expect("alias chain rebuilds");
     let transformed = match prepared {
         PreparedDae::Transformed { dae, .. } => dae,
@@ -1396,9 +1425,13 @@ fn structural_reconstruction_preserves_retained_table_resources() {
 /// keeps it, so Solve lowering still refuses a partial root after reduction.
 #[test]
 fn structural_reconstruction_preserves_the_partial_root_fact() {
-    let span = rumoca_core::Span::from_offsets(rumoca_core::SourceId::DUMMY, 0, 7);
+    let span = rumoca_core::Span::from_offsets(
+        rumoca_core::SourceId::from_source_name("checked_connector_closure.mo"),
+        0,
+        7,
+    );
     let root = dae::PartialRoot { span: Some(span) };
-    let model = alias_chain_model().with_partial_root(Some(root));
+    let model = alias_chain_model_with_metadata(dae::DaeRootKind::Partial(root), vec![]);
     let prepared = prepare_for_solve(&model).expect("alias chain rebuilds");
     let transformed = match prepared {
         PreparedDae::Transformed { dae, .. } => dae,

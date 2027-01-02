@@ -714,10 +714,10 @@ impl ast::Visitor for EnumConversionCollector<'_> {
         ctx: ast::FunctionCallContext,
     ) -> std::ops::ControlFlow<()> {
         if let Some(target) = resolve_local_class_path(comp, self.class, self.def)
-            && !target.enum_literals.is_empty()
+            && target.is_enumeration()
             && let [arg] = args
             && let Some(value) = integer_literal_value_restrictions(arg)
-            && (value < 1 || value as usize > target.enum_literals.len())
+            && (value < 1 || value as usize > target.enum_literals().len())
             && let Some(token) = comp.parts.first().map(|part| &part.ident)
         {
             self.diags.push(semantic_error(
@@ -725,7 +725,7 @@ impl ast::Visitor for EnumConversionCollector<'_> {
                 format!(
                     "{} has {} literal(s); conversion from {value} is out of range (MLS §4.9.5.2)",
                     reference_text(comp),
-                    target.enum_literals.len()
+                    target.enum_literals().len()
                 ),
                 label_from_token(
                     token,

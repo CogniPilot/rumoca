@@ -186,26 +186,6 @@ impl JobBound {
     }
 }
 
-/// Whether the build shares its host with interactive work. A workstation
-/// keeps cores free for its user; a CI runner exists only for this job, so
-/// its build may use every core, bounded by its memory. A runner whose memory
-/// cannot be read keeps the workstation's reserve.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum HostRole {
-    Shared,
-    Dedicated,
-}
-
-impl HostRole {
-    fn detect() -> Self {
-        if std::env::var_os("GITHUB_ACTIONS").is_some() {
-            Self::Dedicated
-        } else {
-            Self::Shared
-        }
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct RustJobBudget {
     logical_cpus: usize,
@@ -228,29 +208,18 @@ impl RustJobBudget {
             .map(usize::from)
             .unwrap_or(1);
         let physical_cores = num_cpus::get_physical().clamp(1, logical_cpus);
-        Self::for_host(
-            logical_cpus,
-            physical_cores,
-            HostMemory::detect(),
-            HostRole::detect(),
-        )
+        Self::for_host(logical_cpus, physical_cores, HostMemory::detect())
     }
 
-    fn for_host(
-        logical_cpus: usize,
-        physical_cores: usize,
-        memory: Option<HostMemory>,
-        role: HostRole,
-    ) -> Self {
+    fn for_host(logical_cpus: usize, physical_cores: usize, memory: Option<HostMemory>) -> Self {
         let logical_cpus = logical_cpus.max(1);
         let physical_cores = physical_cores.clamp(1, logical_cpus);
-        // A dedicated host gives up the core reserve only when its memory is
-        // known, so a failed memory read falls back to the workstation budget.
-        let reserve_cores = !(role == HostRole::Dedicated && memory.is_some());
-        let requested_reserve = match (reserve_cores, logical_cpus) {
-            (false, _) | (true, 1..=3) => 0,
-            (true, 4..=7) => 1,
-            (true, _) => MAX_RESERVED_PHYSICAL_CORES,
+        // SPEC_0033 reserves host capacity for every automatically budgeted
+        // child. Dedicated qualification jobs can explicitly set fixed jobs.
+        let requested_reserve = match logical_cpus {
+            1..=3 => 0,
+            4..=7 => 1,
+            _ => MAX_RESERVED_PHYSICAL_CORES,
         };
         let reserved_physical_cores = requested_reserve.min(physical_cores.saturating_sub(1));
         let reserved_logical_cpus = logical_cpus
@@ -452,12 +421,7 @@ mod tests {
     }
 
     fn for_topology(logical_cpus: usize, physical_cores: usize) -> RustJobBudget {
-        RustJobBudget::for_host(
-            logical_cpus,
-            physical_cores,
-            unconstrained_memory(),
-            HostRole::Shared,
-        )
+        RustJobBudget::for_host(logical_cpus, physical_cores, unconstrained_memory())
     }
 
     #[test]
@@ -513,42 +477,34 @@ mod tests {
     }
 
     #[test]
-    fn a_windows_ci_runner_is_bound_by_its_free_memory() {
-        // windows-2025: 4 logical CPUs on 2 cores, 16 GiB with about 12 free.
+    fn windows_ci_automatic_budget_reserves_a_core() {
         let memory = HostMemory::parse_windows_memory("16776696 12582912").unwrap();
-        let budget = RustJobBudget::for_host(4, 2, Some(memory), HostRole::Dedicated);
-        assert_eq!(budget.cpu_jobs, 4);
-        assert_eq!(budget.jobs, budget.memory_jobs.unwrap().min(4));
-        assert!(budget.jobs >= 3, "{budget:?}");
+        let budget = RustJobBudget::for_host(4, 2, Some(memory));
+        assert_eq!(budget.reserved_physical_cores, 1);
+        assert_eq!(budget.cpu_jobs, 2);
+        assert_eq!(budget.jobs, budget.memory_jobs.unwrap().min(2));
     }
 
     #[test]
-    fn dedicated_runners_reserve_no_cores() {
-        let budget = RustJobBudget::for_host(4, 2, unconstrained_memory(), HostRole::Dedicated);
-        assert_eq!(budget.reserved_physical_cores, 0);
-        assert_eq!(budget.jobs, 4);
-        let budget = RustJobBudget::for_host(32, 16, unconstrained_memory(), HostRole::Dedicated);
-        assert_eq!(budget.jobs, 32);
+    fn automatic_budget_reserves_cores_even_when_host_memory_is_known() {
+        let budget = RustJobBudget::for_host(4, 2, unconstrained_memory());
+        assert_eq!(budget.reserved_physical_cores, 1);
+        assert_eq!(budget.jobs, 2);
+        let budget = RustJobBudget::for_host(32, 16, unconstrained_memory());
+        assert_eq!(budget.reserved_physical_cores, 2);
+        assert_eq!(budget.jobs, 28);
+        assert_eq!(RustJobBudget::for_host(4, 2, None).jobs, 2);
     }
 
     #[test]
-    fn a_dedicated_runner_without_a_memory_reading_keeps_the_core_reserve() {
-        let dedicated = RustJobBudget::for_host(4, 2, None, HostRole::Dedicated);
-        let shared = RustJobBudget::for_host(4, 2, None, HostRole::Shared);
-        assert_eq!(dedicated, shared);
-        assert_eq!(dedicated.jobs, 2);
-    }
-
-    #[test]
-    fn dedicated_runners_keep_the_memory_bound() {
+    fn automatic_budget_keeps_the_memory_bound() {
         let memory = HostMemory {
             total_mib: 16 * 1_024,
             available_mib: 8 * 1_024,
         };
-        let shared = RustJobBudget::for_host(32, 16, Some(memory), HostRole::Shared);
-        let dedicated = RustJobBudget::for_host(32, 16, Some(memory), HostRole::Dedicated);
-        assert_eq!(dedicated.memory_jobs, shared.memory_jobs);
-        assert!(dedicated.jobs <= dedicated.memory_jobs.unwrap());
+        let budget = RustJobBudget::for_host(32, 16, Some(memory));
+        assert!(budget.jobs <= budget.memory_jobs.unwrap());
+        assert_eq!(budget.cpu_jobs, 28);
     }
 
     #[test]
@@ -577,7 +533,6 @@ mod tests {
                 total_mib: 32_768,
                 available_mib: 10_000,
             }),
-            HostRole::Shared,
         );
         assert_eq!(budget.jobs, 2);
         assert_eq!(configured_worker_jobs(None, None, budget, 6).unwrap(), 2);
@@ -727,7 +682,7 @@ mod tests {
             total_mib: 64_203,
             available_mib: 30_000,
         };
-        let budget = RustJobBudget::for_host(32, 16, Some(memory), HostRole::Shared);
+        let budget = RustJobBudget::for_host(32, 16, Some(memory));
         assert_eq!(budget.cpu_jobs, 28);
         // (30_000 - 9_631) / 2_500 = 8
         assert_eq!(budget.memory_jobs, Some(8));
@@ -741,7 +696,7 @@ mod tests {
             total_mib: 64_203,
             available_mib: 58_423,
         };
-        let budget = RustJobBudget::for_host(8, 4, Some(memory), HostRole::Shared);
+        let budget = RustJobBudget::for_host(8, 4, Some(memory));
         assert_eq!(budget.memory_jobs, Some(19));
         assert_eq!(budget.jobs, 4);
         assert_eq!(budget.bound, JobBound::CpuTopology);
@@ -753,14 +708,14 @@ mod tests {
             total_mib: 64_203,
             available_mib: 1_000,
         };
-        let budget = RustJobBudget::for_host(32, 16, Some(memory), HostRole::Shared);
+        let budget = RustJobBudget::for_host(32, 16, Some(memory));
         assert_eq!(budget.jobs, 1);
         assert_eq!(budget.bound, JobBound::HostMemory);
     }
 
     #[test]
     fn missing_meminfo_falls_back_to_the_cpu_bound() {
-        let budget = RustJobBudget::for_host(32, 16, None, HostRole::Shared);
+        let budget = RustJobBudget::for_host(32, 16, None);
         assert_eq!(budget.memory_jobs, None);
         assert_eq!(budget.jobs, 28);
         assert_eq!(budget.bound, JobBound::CpuTopology);
@@ -774,7 +729,7 @@ mod tests {
             available_mib: 58_423,
         };
         assert_eq!(
-            RustJobBudget::for_host(32, 16, Some(healthy), HostRole::Shared).test_threads(),
+            RustJobBudget::for_host(32, 16, Some(healthy)).test_threads(),
             None
         );
 
@@ -784,7 +739,7 @@ mod tests {
         };
         // (12_000 - 9_631) / 256 = 9
         assert_eq!(
-            RustJobBudget::for_host(32, 16, Some(tight), HostRole::Shared).test_threads(),
+            RustJobBudget::for_host(32, 16, Some(tight)).test_threads(),
             Some(9)
         );
     }
@@ -795,7 +750,7 @@ mod tests {
             total_mib: 64_203,
             available_mib: 9_700,
         };
-        let budget = RustJobBudget::for_host(4, 2, Some(tight), HostRole::Shared);
+        let budget = RustJobBudget::for_host(4, 2, Some(tight));
         assert_eq!(budget.test_threads(), Some(1));
     }
 
@@ -805,8 +760,7 @@ mod tests {
             total_mib: 64_203,
             available_mib: 30_000,
         };
-        let notice =
-            RustJobBudget::for_host(32, 16, Some(memory), HostRole::Shared).describe_jobs();
+        let notice = RustJobBudget::for_host(32, 16, Some(memory)).describe_jobs();
         assert!(
             notice.starts_with("Rust build budget: 8 jobs (memory-bound;"),
             "{notice}"

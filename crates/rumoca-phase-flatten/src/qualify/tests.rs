@@ -51,6 +51,8 @@ fn make_comp_ref(names: &[&str]) -> ComponentReference {
 
 fn make_name(parts: &[&str]) -> ast::Name {
     ast::Name {
+        resolved_path: Vec::new(),
+        absolute: false,
         name: parts
             .iter()
             .map(|part| Token {

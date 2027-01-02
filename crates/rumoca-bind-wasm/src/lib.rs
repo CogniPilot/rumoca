@@ -79,7 +79,7 @@ use crate::class_browser_helpers::{
 #[cfg(any(feature = "sim-wasm", feature = "sim-bdf", feature = "sim-rk45"))]
 pub use crate::gpu_api::{prepare_gpu_simulation, update_gpu_parameters};
 #[cfg(any(feature = "sim-wasm", feature = "sim-bdf", feature = "sim-rk45"))]
-pub use crate::simulation_api::simulate_model_with_options;
+pub use crate::simulation_api::{canonical_simulation_solver, simulate_model_with_options};
 #[cfg(any(feature = "sim-wasm", feature = "sim-bdf", feature = "sim-rk45"))]
 use crate::simulation_api::{
     lower_model_to_solve_json_impl, model_parameter_metadata_impl,
@@ -106,7 +106,7 @@ pub use crate::source_root_api::{
     load_bundled_source_root_cache, load_source_roots, merge_parsed_source_roots,
     merge_parsed_source_roots_binary, parse_source_root_file, sync_workspace_sources,
 };
-pub use crate::workspace_config_api::workspace_effective_source_roots;
+pub use crate::workspace_config_api::{workspace_effective_source_roots, workspace_source_plan};
 
 /// The error every fallible path in this crate carries: the exact text the
 /// JavaScript caller is thrown.
@@ -838,16 +838,9 @@ pub fn get_simulation_models(source: &str, default_model: &str) -> Result<String
 // content` JSON) and mirror the LSP server's `rumoca.scenario.*` config
 // commands, sharing the implementation in `rumoca_compile::scenario`.
 
-/// Effective + preset + default simulation settings for a model, given the
-/// workspace's `rumoca-scenario.toml` files and an optional editor `fallback` settings JSON.
-#[wasm_bindgen]
-pub fn scenario_get_simulation_config(
-    workspace_sources_json: &str,
-    model: &str,
-    fallback_json: &str,
-) -> Result<String, WasmError> {
-    scenario_config_api::get_simulation_config_impl(workspace_sources_json, model, fallback_json)
-}
+pub use scenario_config_api::{
+    scenario_get_simulation_config, scenario_get_simulation_config_for_path,
+};
 
 /// Write a model's simulation preset into its colocated `rum.<model>.toml`.
 /// Returns `{ writes, result }` for the editor to apply to its workspace store.

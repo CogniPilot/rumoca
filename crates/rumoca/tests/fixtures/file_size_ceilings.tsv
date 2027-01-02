@@ -7,13 +7,13 @@
 # lines	path
 3997	crates/rumoca-eval-solve/src/lib.rs
 8688	crates/rumoca-exec-cranelift/src/emit.rs
-3009	crates/rumoca-ir-solve/src/lib.rs
-3121	crates/rumoca-ir-solve/src/linear_op.rs
-4337	crates/rumoca-ir-solve/src/structural_pattern.rs
-2507	crates/rumoca-ir-solve/src/tests.rs
+2967	crates/rumoca-ir-solve/src/lib.rs
+3108	crates/rumoca-ir-solve/src/linear_op.rs
+4241	crates/rumoca-ir-solve/src/structural_pattern.rs
+2497	crates/rumoca-ir-solve/src/tests.rs
 2225	crates/rumoca-phase-codegen/src/codegen/render_solve.rs
 2185	crates/rumoca-phase-dae/src/construction/tests/discrete.rs
 2362	crates/rumoca-phase-galec/src/lower/user_functions.rs
-2582	crates/rumoca-phase-solve/src/lower.rs
+2579	crates/rumoca-phase-solve/src/lower.rs
 4581	crates/rumoca-phase-solve/src/lower/scalar/functions.rs
 4598	crates/rumoca/tests/suite_galec_fmu/galec_equivalence.rs

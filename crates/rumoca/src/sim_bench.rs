@@ -135,7 +135,10 @@ enum BenchSolver {
 }
 
 impl BenchSolver {
-    fn resolve(&self, result: &crate::DaeCompilationResult) -> Result<(SimSolverMode, String)> {
+    fn resolve(
+        &self,
+        result: &rumoca_compile::compile::DaeCompilationResult,
+    ) -> Result<(SimSolverMode, String)> {
         match self {
             Self::Experiment(solver) => {
                 let solver = crate::cli::simulate_solver_or_auto(
@@ -150,7 +153,7 @@ impl BenchSolver {
 }
 
 impl BenchWindow {
-    fn resolve(&self, result: &crate::DaeCompilationResult) -> (f64, f64) {
+    fn resolve(&self, result: &rumoca_compile::compile::DaeCompilationResult) -> (f64, f64) {
         match *self {
             Self::Experiment { t_end } => crate::cli::sim_defaults::direct_sim_window(
                 t_end,

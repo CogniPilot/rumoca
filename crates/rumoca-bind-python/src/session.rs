@@ -12,8 +12,7 @@ use crate::error::{ApiError, ApiResult};
 use crate::model::{Model, RecompileContext, SimConfig};
 use crate::{
     CompileSession, PyRuntimeStringError, Source, compile_source_in_session,
-    project_configured_source_roots, refresh_effective_source_root_paths,
-    resolve_source_root_paths,
+    project_configured_source_roots, resolve_source_root_paths,
 };
 
 /// A reusable compiler session that retains loaded source roots and caches
@@ -21,6 +20,7 @@ use crate::{
 #[pyclass(module = "rumoca", unsendable)]
 pub struct Session {
     session: CompileSession,
+    tasks: crate::inputs::FileOperations,
     source_root_paths: Vec<String>,
     effective_source_root_paths: Vec<String>,
     /// Put rumoca's embedded numerics packages on the path (`numerics=True`).
@@ -31,6 +31,7 @@ impl Session {
     fn build(source_root_paths: Vec<String>, numerics: bool) -> Self {
         let effective_source_root_paths = resolve_source_root_paths(&source_root_paths);
         Self {
+            tasks: crate::inputs::FileOperations::new(numerics),
             session: CompileSession::new(SessionConfig {
                 user_numerics: numerics,
                 ..SessionConfig::default()
@@ -42,11 +43,7 @@ impl Session {
     }
 
     fn sync(&mut self) {
-        refresh_effective_source_root_paths(
-            &mut self.session.compiler,
-            &self.source_root_paths,
-            &mut self.effective_source_root_paths,
-        );
+        self.effective_source_root_paths = resolve_source_root_paths(&self.source_root_paths);
     }
 
     fn load_file(&mut self, path: &str, model: Option<&str>) -> ApiResult<Model> {
@@ -133,7 +130,7 @@ impl Session {
     /// Build a session, compile the model, and read the solver config from a
     /// `rumoca-scenario*.toml` file in one call, returning `(session, model,
     /// config)`. The model's `.mo` and source roots are resolved relative to the
-    /// scenario file; `config` carries its solver/dt — pass it to
+    /// scenario file; `config` carries its solver, dt and tolerances, and the model carries its parameters — pass it to
     /// `model.simulate(..., config=config)`. (The scenario's `t_end` is the sim
     /// span, supplied to `simulate(t=...)`, so it is not part of `config`.)
     #[classmethod]
@@ -149,6 +146,8 @@ impl Session {
             .map_err(|e| ApiError::Compile(format!("Failed to read {path}: {e}")))?;
         let config = rumoca_compile::scenario::parse_scenario_config_file(&text)
             .map_err(|e| ApiError::Compile(e.to_string()))?;
+        let roots =
+            rumoca_compile::scenario::scenario_source_root_paths_for_file(scenario_path, &config);
         let model_name = config
             .model
             .name
@@ -161,18 +160,14 @@ impl Session {
         // Resolve the .mo and source roots relative to the scenario file's dir.
         let base = scenario_path.parent().unwrap_or_else(|| Path::new("."));
         let model_path = base.join(&model_file).to_string_lossy().into_owned();
-        let roots: Vec<String> = config
-            .source_roots
-            .iter()
-            .map(|root| base.join(root).to_string_lossy().into_owned())
-            .collect();
-
         let mut session = Self::build(roots, numerics);
         let model = session.load_file(&model_path, Some(model_name.as_str()))?;
+        let model =
+            model.with_checked_params(&config.parameters.into_iter().collect::<Vec<_>>())?;
         let config = SimConfig {
             solver: config.sim.solver,
-            rtol: None,
-            atol: None,
+            rtol: config.sim.rtol,
+            atol: config.sim.atol,
             dt: config.sim.dt,
             max_wall_seconds: None,
         };
@@ -192,7 +187,7 @@ impl Session {
         self.sync();
         let path = crate::path_string(path)?;
         crate::scenario::run_scenario_in_session(
-            &mut self.session,
+            &mut self.tasks,
             &self.effective_source_root_paths,
             &path,
             overrides,
@@ -215,7 +210,7 @@ impl Session {
         let path = crate::path_string(path)?;
         let output = crate::path_string(output)?;
         crate::scenario::codegen_file_in_session(
-            &mut self.session,
+            &mut self.tasks,
             &self.effective_source_root_paths,
             &path,
             model,

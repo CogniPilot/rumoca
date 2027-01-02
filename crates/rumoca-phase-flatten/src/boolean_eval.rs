@@ -52,8 +52,13 @@ impl FlattenScalarAdapter<'_> {
     }
 }
 
-fn is_integer_conversion(function: &ast::ComponentReference) -> bool {
-    matches!(function.parts.as_slice(), [part] if part.subs.is_none() && part.ident.text.as_ref() == "integer")
+fn is_integer_conversion(ctx: Option<&Context>, function: &ast::ComponentReference) -> bool {
+    ctx.is_some_and(|ctx| {
+        ctx.predefined_intrinsics.is_predefined(
+            rumoca_core::BuiltinFunction::Integer,
+            function.target_def_id(),
+        )
+    })
 }
 
 impl rumoca_eval_ast::ast_scalar::AstScalarContext for FlattenScalarAdapter<'_> {
@@ -98,13 +103,16 @@ impl rumoca_eval_ast::ast_scalar::AstScalarContext for FlattenScalarAdapter<'_> 
     ) -> Option<i64> {
         // MLS §3.7.2. Keep the caller's lookup policy while evaluating the
         // operand, including a structural guard inside a when-equation.
-        if is_integer_conversion(function) {
+        if is_integer_conversion(self.ctx, function) {
             let [arg] = args else { return None };
             let real = rumoca_eval_ast::ast_scalar::eval_real(arg, self, scope, depth)?;
             return self.coerce_integral_real(rumoca_core::modelica_integer_value(real), span);
         }
         let ctx = self.ctx?;
-        if function.to_string() == "cardinality" {
+        if ctx
+            .predefined_intrinsics
+            .is_cardinality(function.target_def_id())
+        {
             return lookup_cardinality(Some(ctx), args, &ast::QualifiedName::from_dotted(scope));
         }
         if self.structural_only {
@@ -122,9 +130,13 @@ impl rumoca_eval_ast::ast_scalar::AstScalarContext for FlattenScalarAdapter<'_> 
         _span: rumoca_core::Span,
     ) -> Option<bool> {
         let prefix = ast::QualifiedName::from_dotted(scope);
-        match function.to_string().as_str() {
-            "Connections.isRoot" => lookup_vcg_is_root(self.ctx, args, &prefix),
-            "Connections.rooted" => lookup_vcg_rooted(self.ctx, args, &prefix),
+        match self
+            .ctx?
+            .predefined_intrinsics
+            .graph_operator(function.target_def_id())
+        {
+            Some("isRoot") => lookup_vcg_is_root(self.ctx, args, &prefix),
+            Some("rooted") => lookup_vcg_rooted(self.ctx, args, &prefix),
             _ => None,
         }
     }
@@ -137,7 +149,7 @@ impl rumoca_eval_ast::ast_scalar::AstScalarContext for FlattenScalarAdapter<'_> 
         depth: usize,
         span: rumoca_core::Span,
     ) -> Option<f64> {
-        if is_integer_conversion(function) {
+        if is_integer_conversion(self.ctx, function) {
             return self
                 .call_integer(function, args, scope, depth, span)
                 .map(|n| n as f64);
@@ -357,11 +369,12 @@ pub(crate) fn is_structural_expression(
         // Connection graph functions and cardinality are structural (MLS §9.4, §3.7.2.3)
         // They determine connectivity which is known at compile time
         ast::Expression::FunctionCall { comp, .. } => {
-            let func_name = comp.to_string();
-            matches!(
-                func_name.as_str(),
-                "Connections.branch" | "Connections.isRoot" | "Connections.rooted" | "cardinality"
-            )
+            ctx.predefined_intrinsics
+                .graph_operator(comp.target_def_id())
+                .is_some()
+                || ctx
+                    .predefined_intrinsics
+                    .is_cardinality(comp.target_def_id())
         }
 
         // Other expressions are not safe (other function calls, arrays, etc.)

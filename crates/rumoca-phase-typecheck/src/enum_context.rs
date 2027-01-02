@@ -37,10 +37,10 @@ impl TypeChecker {
                     "qualified class entry {name} with DefId {def_id:?} did not resolve to a class definition"
                 ))));
             };
-            let size = class_def.enum_literals.len();
-            if size == 0 {
+            let Some(literals) = class_def.concrete_enum_literals() else {
                 continue;
-            }
+            };
+            let size = literals.len();
             self.eval_ctx.enum_sizes.insert(name.clone(), size);
             let Some(short) = class_index.local_name(def_id) else {
                 return Err(Box::new(TypeCheckError::phase_diagnostic(
@@ -73,9 +73,11 @@ impl TypeChecker {
         class_index: &ClassDefIndex<'_>,
         def_id: rumoca_core::DefId,
     ) -> Option<usize> {
-        class_index
-            .get(def_id)
-            .map(|class| class.enum_literals.len())
+        class_index.get(def_id).and_then(|class| {
+            class
+                .concrete_enum_literals()
+                .map(|literals| literals.len())
+        })
     }
 
     fn collect_enum_ordinals(
@@ -87,7 +89,7 @@ impl TypeChecker {
         let class = class_index
             .get(def_id)
             .expect("enum ordinal collection requires an indexed enum class definition");
-        for (i, literal) in class.enum_literals.iter().enumerate() {
+        for (i, literal) in class.enum_literals().iter().enumerate() {
             let ordinal = (i + 1) as i64;
             let lit_name = &*literal.ident.text;
             let full = format!("{}.{}", type_name, lit_name);
@@ -113,9 +115,7 @@ impl TypeChecker {
                 .collect(),
         };
         for (name, def_id) in pairs {
-            if let Some(size) = Self::enum_literal_count(class_index, def_id)
-                && size > 0
-            {
+            if let Some(size) = Self::enum_literal_count(class_index, def_id) {
                 ctx.enum_sizes.entry(name.clone()).or_insert(size);
                 Self::collect_enum_ordinals(class_index, def_id, &name, ctx);
             }

@@ -543,7 +543,7 @@ fn ast_name_to_comp_ref(
     name: &rumoca_ir_ast::Name,
     context: &str,
 ) -> anyhow::Result<rumoca_ir_ast::ComponentReference> {
-    ast_name_to_comp_ref_with_local(name, false, context)
+    ast_name_to_comp_ref_with_local(name, name.absolute, context)
 }
 
 /// Build the redeclared component's name reference, keeping the array
@@ -622,7 +622,10 @@ fn convert_type_class_specifier_inner(
     tcs: &modelica_grammar_trait::TypeClassSpecifier,
 ) -> Result<rumoca_ir_ast::Expression, anyhow::Error> {
     let name_ref = ident_to_comp_ref(&tcs.ident)?;
-    let new_type_ref = ast_name_to_comp_ref(&tcs.type_specifier.name, "type class specifier")?;
+    let new_type_ref = ast_name_to_comp_ref(
+        &crate::references::type_specifier_name(&tcs.type_specifier),
+        "type class specifier",
+    )?;
     let arg_list = tcs
         .type_class_specifier_opt0
         .as_ref()
@@ -679,7 +682,7 @@ fn convert_function_partial_specifier_inner(
 ) -> Result<rumoca_ir_ast::Expression, anyhow::Error> {
     let name_ref = ident_to_comp_ref(&fpcs.ident)?;
     let base_func_ref = ast_name_to_comp_ref(
-        &fpcs.function_partial_application.type_specifier.name,
+        &crate::references::type_specifier_name(&fpcs.function_partial_application.type_specifier),
         "function partial class specifier",
     )?;
 
@@ -769,8 +772,10 @@ fn convert_component_clause_redecl_inner(
     }
 
     let name_ref = redeclared_name_ref(decl)?;
-    let new_type_ref =
-        ast_name_to_comp_ref(&cc1.type_specifier.name, "component clause redeclaration")?;
+    let new_type_ref = ast_name_to_comp_ref(
+        &crate::references::type_specifier_name(&cc1.type_specifier),
+        "component clause redeclaration",
+    )?;
 
     let (args, direct_value) = extract_component_mod_args(decl);
 

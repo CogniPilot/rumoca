@@ -6,6 +6,7 @@ import {
   workspaceModelicaSourcesJson,
   workspaceSourceRootSourceMap,
   workspaceSourceRootSourcesJson,
+  workspaceSourcesForPlan,
 } from "../viz/visualization_shared.js";
 
 const entries = [
@@ -72,4 +73,39 @@ test("workspace source-root JSON normalizes relative root paths", () => {
   assert.deepEqual(Object.keys(sources), [
     "target/cmm/CMM-a642c381/LieGroups/package.mo",
   ]);
+});
+
+test("selected empty roots do not promote excluded libraries into ordinary workspace sources", () => {
+  const files = [
+    {path:"project/Main.mo",content:"model Main end Main;"},
+    {path:"project/Helper.mo",content:"model Helper end Helper;"},
+    {path:"vendor/A/Lib.mo",content:"package Lib constant Real a=1; end Lib;"},
+    {path:"vendor/B/Lib.mo",content:"package Lib constant Real b=2; end Lib;"},
+  ];
+  const catalog = ["vendor/A", "vendor/B"];
+  const empty = workspaceSourcesForPlan(files, "project/Main.mo", {
+    effectiveSourceRootPaths: [], declaredSourceRootPaths: catalog,
+  });
+  assert.deepEqual(Object.keys(JSON.parse(empty.workspaceSources)), ["project/Helper.mo"]);
+  assert.deepEqual(JSON.parse(empty.sourceRoots), {});
+  const selected = workspaceSourcesForPlan(files, "project/Main.mo", {
+    effectiveSourceRootPaths: ["vendor/B"], declaredSourceRootPaths: catalog,
+  });
+  assert.deepEqual(Object.keys(JSON.parse(selected.workspaceSources)), ["project/Helper.mo"]);
+  assert.deepEqual(Object.keys(JSON.parse(selected.sourceRoots)), ["vendor/B/Lib.mo"]);
+  const external = workspaceSourcesForPlan(files, "project/Main.mo", {
+    effectiveSourceRootPaths: [], declaredSourceRootPaths: ["../project", "/project", "C:/project"],
+  });
+  assert.deepEqual(Object.keys(JSON.parse(external.workspaceSources)), [
+    "project/Helper.mo", "vendor/A/Lib.mo", "vendor/B/Lib.mo",
+  ]);
+});
+
+test("an explicit workspace root dot includes every local model except focus", () => {
+  const files = [{path:"M.mo",content:"M"}, {path:"Other.mo",content:"Other"}];
+  const plan = workspaceSourcesForPlan(files, "M.mo", {
+    effectiveSourceRootPaths: ["."], declaredSourceRootPaths: ["."],
+  });
+  assert.deepEqual(JSON.parse(plan.workspaceSources), {});
+  assert.deepEqual(JSON.parse(plan.sourceRoots), {"Other.mo":"Other"});
 });

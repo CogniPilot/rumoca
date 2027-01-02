@@ -57,6 +57,46 @@ impl LazyScalarProjection {
             })
             .as_ref()
     }
+    /// Apply the IR's register-version and fault analysis *after* expanding
+    /// structured nodes. A linear solve can leave a factor unused even when
+    /// none of its input rows contained a dead operation. Only consumers
+    /// asking for the live scalar plan pay for this projection.
+    fn live_plan(&self) -> Result<Value, CodegenError> {
+        use solve::ScalarOutputPlacementView as Placement;
+        let source = self.scalar().map_err(Clone::clone)?;
+        let mut changed = false;
+        let programs = source
+            .programs()
+            .iter()
+            .map(|program| {
+                let live = solve::prune_unread_pure_operations(program.clone());
+                changed |= live.len() != program.len();
+                live
+            })
+            .collect();
+        if !changed {
+            return self.plan().cloned().map_err(Clone::clone);
+        }
+        let spans = source.program_spans().to_vec();
+        let block = match source.output_placements() {
+            Placement::Dense { .. } => {
+                solve::ScalarProgramBlock::with_program_spans(programs, spans)
+            }
+            Placement::Explicit(indices) => {
+                solve::ScalarProgramBlock::with_output_indices(programs, spans, indices.to_vec())
+            }
+            Placement::ProgramRanges(ranges) => {
+                solve::ScalarProgramBlock::with_program_output_placements(
+                    programs,
+                    spans,
+                    ranges.to_vec(),
+                )
+            }
+        }
+        .map_err(|error| CodegenError::template(error.to_string()))?;
+        ScalarProgramPlan::new(Arc::new(block), self.numbering).map(Value::from_object)
+    }
+
     #[cfg(test)]
     pub(super) fn initialized(&self) -> bool {
         self.scalar.get().is_some()
@@ -110,6 +150,9 @@ impl Object for LazyScalarPlan {
         ])
     }
     fn get_value(self: &Arc<Self>, key: &Value) -> Option<Value> {
+        if key.as_str()? == "live" {
+            return Some(self.0.live_plan().unwrap_or_else(|error| invalid(&error)));
+        }
         if !matches!(
             key.as_str()?,
             "programs"

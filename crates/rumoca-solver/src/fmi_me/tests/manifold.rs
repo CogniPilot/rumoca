@@ -30,7 +30,8 @@ fn constrained_state_with_nonlinear_output(target: f64) -> solve::SolveModel {
         solve::ComputeBlock::from_scalar_program_block(block(
             vec![vec![LoadSeed { dst: 0, index: 0 }, StoreOutput { src: 0 }]],
             "fmi_me_constrained_state_jacobian.mo",
-        ));
+        ))
+        .into();
     model.problem.continuous.manifold_projection_plan = solve::AlgebraicProjectionPlan {
         blocks: (vec![solve::AlgebraicProjectionBlock {
             rows: vec![0],

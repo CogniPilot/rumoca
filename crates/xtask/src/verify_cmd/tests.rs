@@ -109,6 +109,87 @@ fn parity_config_lock_serializes_fixed_path_harness_configuration() {
 }
 
 #[test]
+fn concurrent_parity_cleanup_waits_for_live_evidence_owner() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let first = ParityConfigLock::acquire(temp.path()).expect("first lock");
+    let results = temp.path().join("target/msl/results");
+    std::fs::create_dir_all(&results).unwrap();
+    let sentinel = results.join("msl_results.json");
+    std::fs::write(&sentinel, "live evidence").unwrap();
+    let args = VerifyMslParityArgs {
+        clean_results: true,
+        ..Default::default()
+    };
+    let second_env = MslCiEnvironment::from_args(temp.path(), &args);
+    let (started_tx, started_rx) = mpsc::channel();
+    let (done_tx, done_rx) = mpsc::channel();
+    let waiter = thread::spawn(move || {
+        started_tx.send(()).unwrap();
+        let lease = second_env.acquire_and_clean().unwrap();
+        done_tx.send(()).unwrap();
+        drop(lease);
+    });
+    started_rx.recv().unwrap();
+    assert_eq!(
+        done_rx.recv_timeout(Duration::from_millis(100)),
+        Err(mpsc::RecvTimeoutError::Timeout)
+    );
+    assert_eq!(std::fs::read_to_string(&sentinel).unwrap(), "live evidence");
+    drop(first);
+    done_rx.recv_timeout(Duration::from_secs(1)).unwrap();
+    waiter.join().unwrap();
+    assert!(!sentinel.exists());
+}
+
+#[test]
+fn separate_worktrees_sharing_one_output_wait_for_its_owner() {
+    let first_root = tempfile::tempdir().unwrap();
+    let second_root = tempfile::tempdir().unwrap();
+    let output = tempfile::tempdir().unwrap();
+    let results = output.path().join("shared");
+    let first_env = MslCiEnvironment::from_args(
+        first_root.path(),
+        &VerifyMslParityArgs {
+            results_dir: Some(results.clone()),
+            ..Default::default()
+        },
+    );
+    let first = first_env.acquire_and_clean().unwrap();
+    std::fs::create_dir_all(&results).unwrap();
+    let sentinel = results.join("msl_results.json");
+    std::fs::write(&sentinel, "live shared evidence").unwrap();
+    let second_env = MslCiEnvironment::from_args(
+        second_root.path(),
+        &VerifyMslParityArgs {
+            clean_results: true,
+            results_dir: Some(results),
+            ..Default::default()
+        },
+    );
+    let (started_tx, started_rx) = mpsc::channel();
+    let (done_tx, done_rx) = mpsc::channel();
+    let waiter = thread::spawn(move || {
+        started_tx.send(()).unwrap();
+        let lease = second_env.acquire_and_clean().unwrap();
+        done_tx.send(()).unwrap();
+        drop(lease);
+    });
+    started_rx.recv().unwrap();
+    assert_eq!(
+        done_rx.recv_timeout(Duration::from_millis(100)),
+        Err(mpsc::RecvTimeoutError::Timeout)
+    );
+    assert_eq!(
+        std::fs::read_to_string(&sentinel).unwrap(),
+        "live shared evidence"
+    );
+    drop(first);
+    done_rx.recv_timeout(Duration::from_secs(1)).unwrap();
+    waiter.join().unwrap();
+    assert!(!sentinel.exists());
+}
+
+#[test]
 fn quick_suite_runs_format_tests_architecture_and_msl_parity() {
     let steps = step_argvs(VerifySuite::Quick);
     assert_eq!(

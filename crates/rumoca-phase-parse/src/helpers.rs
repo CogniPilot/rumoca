@@ -167,6 +167,7 @@ pub(crate) fn convert_for_indices(
 fn convert_for_index(
     index: &modelica_grammar_trait::ForIndex,
 ) -> anyhow::Result<rumoca_ir_ast::ForIndex> {
+    crate::definitions::validate_declared_name(&index.ident)?;
     let range = match &index.for_index_opt {
         Some(opt) => (*opt.expression).clone(),
         None => rumoca_ir_ast::Expression::Empty {

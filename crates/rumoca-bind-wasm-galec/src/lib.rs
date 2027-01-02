@@ -200,13 +200,14 @@ fn render_galec_c_from_alg_impl(
     // The C targets print from the block's Solve refinement (#483), refused
     // with a typed error before any file is rendered.
     let manifest = bundle.parse_manifest().map_err(|error| error.to_string())?;
-    let refined = refine(&edited_package(&checked)?, &manifest)?;
+    let package = edited_package(&checked)?;
+    let refined = refine(&package, &manifest)?;
     // An edited block carries no start values, so it renders from the
     // checked-block view (as before) plus its Solve refinement.
     let sources = SourceMap::new();
     let render = |template: &str| {
-        rumoca_phase_codegen::render_checked_algorithm_block_template_with_solve(
-            &checked, &refined, &sources, &artifact, template, &model_id,
+        rumoca_phase_codegen::render_refined_algorithm_block_template(
+            &refined, &sources, &artifact, template, &model_id,
         )
         .map_err(|error| error.to_string())
     };
@@ -430,22 +431,20 @@ fn solve_renderer(
     sources: &SourceMap,
 ) -> Result<rumoca_compile::codegen::AlgorithmCodeTemplateRenderer, String> {
     let block = refine(package, manifest)?;
-    rumoca_compile::codegen::AlgorithmCodeTemplateRenderer::with_solve_block(
-        package, &block, sources,
-    )
-    .map_err(|error| error.to_string())
+    rumoca_compile::codegen::AlgorithmCodeTemplateRenderer::from_refinement(&block, sources)
+        .map_err(|error| error.to_string())
 }
 
 /// A package's refinement under the target's arithmetic profile, refused
 /// with a typed error before any output.
-fn refine(
-    package: &rumoca_ir_galec::package::AlgorithmCodePackage,
+fn refine<'a>(
+    package: &'a rumoca_ir_galec::package::AlgorithmCodePackage,
     manifest: &rumoca_compile::codegen::targets::TargetManifest,
-) -> Result<rumoca_ir_solve::SolveAlgorithmBlock, String> {
+) -> Result<rumoca_phase_solve::AlgorithmBlockRefinement<'a>, String> {
     let profile = manifest
         .algorithm_block_profile()
         .map_err(|error| error.to_string())?;
-    rumoca_phase_solve::lower_algorithm_block(package, profile)
+    rumoca_phase_solve::AlgorithmBlockRefinement::issue(package, profile)
         .map_err(|error| format!("Solve refinement refused the block before any output: {error}"))
 }
 

@@ -48,6 +48,8 @@ mod cache_ledger;
 mod cache_store;
 mod codegen_api;
 mod codegen_target;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod compile_products;
 mod embedded_packages;
 mod experiment;
 mod external_modelica;
@@ -129,12 +131,16 @@ pub mod scenario {
         ScenarioConfig, ScenarioConfigFile, ScenarioSimulationSnapshot, ScenarioTask,
         ScenarioViewerConfig, ScenarioViewerMode, SimulationConfig, SimulationDefaults,
         SimulationModelOverride, clear_model_simulation_preset, codegen_config_from_json,
-        codegen_config_to_json, is_rumoca_task_filename, load_codegen_config_for_model,
-        load_plot_views_for_model, load_simulation_snapshot_for_model, load_source_roots_for_model,
+        codegen_config_to_json, default_scenario_codegen_output_dir, is_rumoca_task_filename,
+        load_codegen_config_for_model, load_plot_views_for_model,
+        load_simulation_snapshot_for_model, load_source_roots_for_model,
         load_source_roots_for_model_task, normalize_solver_opt, parse_fallback_simulation,
         parse_scenario_config_file, parse_views_payload, resolve_scenario_codegen_target,
-        scenario_config_full_to_json, scenario_config_response, scenario_config_text_from_json,
-        simulation_override_from_json, simulation_preset_to_json, simulation_settings_to_json,
+        scenario_codegen_output_path, scenario_config_full_to_json,
+        scenario_config_full_to_json_for_path, scenario_config_response,
+        scenario_config_response_for_path, scenario_config_text_from_json,
+        scenario_source_root_paths_for_file, simulation_override_from_json,
+        simulation_preset_to_json, simulation_settings_to_json, simulation_snapshot_for_scenario,
         source_roots_from_json, source_roots_to_json, visualization_views_to_json,
         write_codegen_config_for_model, write_model_simulation_preset, write_plot_views_for_model,
         write_source_roots_for_model, write_source_roots_for_model_task,
@@ -144,8 +150,9 @@ pub mod scenario {
 /// Workspace context config shared by editors, WASM, and docs.
 pub mod workspace {
     pub use crate::workspace_config::{
-        WORKSPACE_CONFIG_FILE_NAME, WorkspaceConfig, WorkspaceConfigFile, WorkspaceSourceRootScope,
-        collect_workspace_config_paths, is_workspace_config_filename,
+        WORKSPACE_CONFIG_FILE_NAME, WorkspaceConfig, WorkspaceConfigFile, WorkspaceSourcePlan,
+        WorkspaceSourceRootScope, collect_workspace_config_paths, is_workspace_config_filename,
+        workspace_source_plan_from_files,
     };
 }
 

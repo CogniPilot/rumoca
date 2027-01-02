@@ -4,6 +4,7 @@ use minijinja::Value;
 use rumoca_ir_galec::package::AlgorithmCodePackage;
 
 use super::{CodegenError, create_environment};
+use rumoca_phase_solve::AlgorithmBlockRefinement;
 
 /// One immutable Algorithm Code template context, shared by every artifact in
 /// a target invocation.
@@ -43,6 +44,18 @@ impl AlgorithmCodeTemplateRenderer {
         })
     }
 
+    /// Normal rendering consumes the source and its derived executable
+    /// together. No detached-root comparison or second lowering is needed.
+    pub fn from_refinement(
+        refinement: &AlgorithmBlockRefinement<'_>,
+        sources: &rumoca_core::SourceMap,
+    ) -> Result<Self, CodegenError> {
+        let view =
+            crate::views::algorithm_code::AlgorithmCodeView::new(refinement.package(), sources)
+                .map_err(CodegenError::template)?;
+        Self::solve_context(view, refinement.root(), sources)
+    }
+
     /// [`Self::new`] plus the package's refined Solve block: the context of a
     /// target that prints its C from Solve IR (#483, DAE → GALEC → Solve IR →
     /// C). `block` must be the refinement of `package`.
@@ -51,28 +64,33 @@ impl AlgorithmCodeTemplateRenderer {
         block: &rumoca_ir_solve::SolveAlgorithmBlock,
         sources: &rumoca_core::SourceMap,
     ) -> Result<Self, CodegenError> {
+        let block = super::verify_refinement(package.checked_block(), block)?;
         let view = crate::views::algorithm_code::AlgorithmCodeView::new(package, sources)
             .map_err(CodegenError::template)?;
-        Self::solve_context(view, block, sources)
+        Self::solve_context(view, &block, sources)
     }
 
-    /// [`Self::with_solve_block`] for an eFMI container whose two
-    /// representations come from two projections of one model (#483):
-    /// `reference` is the structured package its AlgorithmCode ships, and
-    /// `package` the policy-shaped one `block` refines for the C.
+    /// Detached packages cannot attest to two different projections of the
+    /// same model. An identical reference is supported for compatibility.
+    /// A container with distinct projections renders them independently at
+    /// the target layer, which owns both packages and the file roles.
     pub fn with_solve_block_and_reference(
         reference: &AlgorithmCodePackage,
         package: &AlgorithmCodePackage,
         block: &rumoca_ir_solve::SolveAlgorithmBlock,
         sources: &rumoca_core::SourceMap,
     ) -> Result<Self, CodegenError> {
-        use crate::views::algorithm_code::AlgorithmCodeView;
-        let reference =
-            AlgorithmCodeView::new(reference, sources).map_err(CodegenError::template)?;
-        let view = AlgorithmCodeView::new(package, sources)
-            .and_then(|view| view.with_reference(reference))
-            .map_err(CodegenError::template)?;
-        Self::solve_context(view, block, sources)
+        if reference.block() != package.block()
+            || reference.variable_nominals() != package.variable_nominals()
+            || reference.clock_variable_ordinal() != package.clock_variable_ordinal()
+            || reference.constant_folded_parameters() != package.constant_folded_parameters()
+            || reference.emission_policy() != package.emission_policy()
+        {
+            return Err(CodegenError::template(
+                "different Algorithm Code projections require a common source witness",
+            ));
+        }
+        Self::with_solve_block(package, block, sources)
     }
 
     fn solve_context(
@@ -164,3 +182,6 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod ownership;

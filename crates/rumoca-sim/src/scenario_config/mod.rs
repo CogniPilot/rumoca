@@ -21,20 +21,8 @@ pub const CONFIG_TEMPLATE: &str = include_str!("template.toml");
 
 // ── Top-level ──────────────────────────────────────────────────────────────
 
-/// Authoritative marker that a TOML file is a Rumoca task file.
-///
-/// The filename convention (`rumoca-scenario.toml` /
-/// `rumoca-scenario.<profile>.toml`) is the discovery hook; this `[rumoca]`
-/// section is the authoritative declaration. Keeping a `version` field gives a
-/// clean path for future schema evolution.
-#[derive(Debug, Clone, Deserialize, Serialize)]
-pub struct RumocaMarker {
-    /// Task-file schema version (currently `"1"`).
-    pub version: String,
-    /// Optional declared task kind (e.g. `"simulate"`, `"codegen"`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub task: Option<String>,
-}
+pub use rumoca_core::scenario_config::RumocaTaskMarker as RumocaMarker;
+use rumoca_core::scenario_config::{ScenarioTask, validate_scenario_sim_numbers};
 
 /// Whether a path's filename matches the Rumoca task-file convention:
 /// `rumoca-scenario.toml` (default) or `rumoca-scenario.<profile>.toml`.
@@ -59,6 +47,8 @@ pub struct SimulationConfig {
     pub rumoca: Option<RumocaMarker>,
 
     pub sim: SimConfig,
+    #[serde(default)]
+    pub parameters: indexmap::IndexMap<String, f64>,
     #[serde(default)]
     pub lockstep: Option<LockstepConfig>,
 
@@ -139,6 +129,10 @@ pub struct ExternalInterfaceConfig {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SimConfig {
+    /// Additional roots written by the simulation preset editor. Merged into
+    /// the top-level scenario roots when constructing the runnable config.
+    #[serde(default)]
+    pub source_root_overrides: Vec<String>,
     #[serde(default = "default_dt")]
     pub dt: f64,
     #[serde(default = "default_t_end")]
@@ -457,17 +451,44 @@ pub struct ResetConfig {
 impl SimulationConfig {
     pub fn load(path: &Path) -> anyhow::Result<Self> {
         let text = std::fs::read_to_string(path)?;
-        let config: SimulationConfig = toml::from_str(&text)?;
-        if config.rumoca.is_none() {
+        Self::from_text(path, &text)
+    }
+
+    /// Decode the same revision used for task selection, without reopening it.
+    pub fn from_text(path: &Path, text: &str) -> anyhow::Result<Self> {
+        let mut config: SimulationConfig = toml::from_str(text)?;
+        let Some(marker) = config.rumoca.as_ref() else {
             anyhow::bail!(
                 "'{}' is not a Rumoca task file: missing the required `[rumoca]` marker section. \
-                 Add:\n\n[rumoca]\nversion = \"1\"\n\nand name task files `rumoca-scenario.toml` or \
+                 Add:\n\n[rumoca]\nversion = \"1\"\ntask = \"simulate\"\n\nand name task files `rumoca-scenario.toml` or \
                  `rumoca-scenario.<profile>.toml` (e.g. `rumoca-scenario.f16.toml`).",
                 path.display()
             );
+        };
+        marker.validate().map_err(anyhow::Error::msg)?;
+        if marker.task != ScenarioTask::Simulate {
+            anyhow::bail!("a simulation run requires [rumoca] task = \"simulate\"");
         }
         config.validate()?;
+        config
+            .source_roots
+            .append(&mut config.sim.source_root_overrides);
         Ok(config)
+    }
+
+    /// Validate the effective batch or scheduled settings after host overrides.
+    pub fn validate_simulation_options(&self) -> anyhow::Result<()> {
+        if let Some(solver) = self.sim.solver.as_deref() {
+            rumoca_core::canonical_solver_name(solver)?;
+        }
+        validate_scenario_sim_numbers(
+            Some(self.sim.t_end),
+            Some(self.sim.dt),
+            self.sim.atol,
+            self.sim.rtol,
+        )
+        .map_err(anyhow::Error::msg)?;
+        Ok(())
     }
 
     /// True when a `[transport.zenoh]` section is configured.
@@ -480,14 +501,10 @@ impl SimulationConfig {
     /// The three FB sections must all be present (external coupling) or all
     /// absent (standalone). Any mix is a user error.
     fn validate(&self) -> anyhow::Result<()> {
-        if self.sim.dt <= 0.0 || !self.sim.dt.is_finite() {
-            anyhow::bail!("[sim] dt must be a positive finite number");
+        self.validate_simulation_options()?;
+        if self.parameters.values().any(|value| !value.is_finite()) {
+            anyhow::bail!("[parameters] values must be finite");
         }
-        if self.sim.t_end <= 0.0 || !self.sim.t_end.is_finite() {
-            anyhow::bail!("[sim] t_end must be a positive finite number");
-        }
-        validate_positive_finite_option("[sim] atol", self.sim.atol)?;
-        validate_positive_finite_option("[sim] rtol", self.sim.rtol)?;
         if self.sim.steps_per_packet == 0 {
             anyhow::bail!("[sim] steps_per_packet must be at least 1");
         }
@@ -648,15 +665,6 @@ impl SimulationConfig {
             || self.debug_log.is_some()
             || self.reset.is_some()
     }
-}
-
-fn validate_positive_finite_option(field: &str, value: Option<f64>) -> anyhow::Result<()> {
-    if let Some(value) = value
-        && (value <= 0.0 || !value.is_finite())
-    {
-        anyhow::bail!("{field} must be a positive finite number");
-    }
-    Ok(())
 }
 
 fn validate_zenoh_map_keys(

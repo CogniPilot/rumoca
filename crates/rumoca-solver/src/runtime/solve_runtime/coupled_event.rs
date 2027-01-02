@@ -792,7 +792,8 @@ mod tests {
             },
             artifacts: solve::SolveArtifacts {
                 continuous: solve::ContinuousSolveArtifacts {
-                    implicit_jacobian_v: solve::ComputeBlock::from_scalar_program_block(implicit_y),
+                    implicit_jacobian_v: solve::ComputeBlock::from_scalar_program_block(implicit_y)
+                        .into(),
                     implicit_jacobian_v_scalar: implicit_full,
                     ..Default::default()
                 },

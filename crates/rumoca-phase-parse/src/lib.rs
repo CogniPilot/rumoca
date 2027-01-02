@@ -1087,6 +1087,82 @@ function f_xy = der(f, x, y) "mixed";
     }
 
     #[test]
+    fn redundant_identifier_escapes_preserve_identity_and_source_extent() {
+        for (spelling, canonical) in [
+            (r"'a\?b'", "'a?b'"),
+            (r#"'a\"b'"#, r#"'a"b'"#),
+            (r"'a\\?b'", r"'a\\?b'"),
+            (r"'a\\\?b'", r"'a\\?b'"),
+        ] {
+            let source = format!("model M Real {spelling}=time; end M;");
+            let ast = parse_to_ast(&source, "M.mo").unwrap();
+            let token = &ast.classes["M"].components[canonical].name_token;
+            assert_eq!(token.text.as_ref(), canonical);
+            assert_eq!(
+                (token.location.end - token.location.start) as usize,
+                spelling.len()
+            );
+        }
+    }
+
+    #[test]
+    fn quoted_identifiers_obey_the_q_char_alphabet() {
+        for byte in 0_u8..=127 {
+            let c = char::from(byte);
+            let allowed =
+                c.is_ascii_alphanumeric() || r##"_ !"#$%&()*+,-./:;<=>?@[]^{}|~"##.contains(c);
+            let source = format!("model M Real 'a{c}z'=time; end M;");
+            assert_eq!(parse_to_ast(&source, "M.mo").is_ok(), allowed, "{byte}");
+        }
+    }
+
+    #[test]
+    fn modifier_flags_and_nested_arguments_survive_rendering() {
+        let source = "model M model T Real y; end T; T t(y(start=1)); Real x[2](each final start=7,each min=0)={1,2}; end M;";
+        let parsed = parse_to_ast(source, "M.mo").unwrap();
+        let text = parsed.to_modelica();
+        let again = parse_to_ast(&text, "M.mo").unwrap();
+        let members = &again.classes["M"].components;
+        let x = &members["x"];
+        assert!(x.start_has_each && x.start_is_modification, "{text}");
+        assert!(x.source_modification_final_flags[0], "{text}");
+        assert!(x.has_explicit_binding, "{text}");
+        assert_eq!(
+            members["t"].source_modifications[0].to_string(),
+            "y(start = 1)"
+        );
+    }
+
+    #[test]
+    fn primitive_names_cannot_bind_an_iterator_or_import_alias() {
+        for source in [
+            "model M Real x[2]={i for i in 1:2}; end M;",
+            "model M Real x[2]; equation for i in 1:2 loop x[i]=i; end for; end M;",
+            "model M import i=P.T; i x; end M;",
+        ] {
+            parse_to_ast(source, "M.mo").unwrap();
+            let bad = source
+                .replace("for i ", "for Integer ")
+                .replace("import i=", "import Integer=");
+            assert!(parse_to_ast(&bad, "M.mo").is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn binding_and_start_survive_render_and_reparse_independently() {
+        let source = "model M Real x(start=7)=time; Real y=42; end M;";
+        let emitted = parse_to_ast(source, "M.mo").unwrap().to_modelica();
+        let parsed = parse_to_ast(&emitted, "M.mo").unwrap();
+        let components = &parsed.classes["M"].components;
+        assert_eq!(components["x"].start.to_string(), "7");
+        assert_eq!(
+            components["x"].binding.as_ref().unwrap().to_string(),
+            "time"
+        );
+        assert_eq!(components["y"].binding.as_ref().unwrap().to_string(), "42");
+    }
+
+    #[test]
     fn test_roundtrip_der_class_specifier_short_form() {
         let source = r#"
 function f

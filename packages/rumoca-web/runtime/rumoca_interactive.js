@@ -30,7 +30,7 @@ function trimMaybeString(value) {
 
 function hasJsonObjectPayload(value) {
   const text = trimMaybeString(value);
-  return Boolean(text && text !== '{}' && text !== 'null');
+  return Boolean(text && text !== 'null');
 }
 
 function finiteNumber(value, fallback = 0) {
@@ -840,8 +840,8 @@ async function createInteractiveSession(options, input, onStatus) {
     modelName,
     config,
     sourceRootCacheUrl = '',
-    sourceRoots = '{}',
-    workspaceSources = '{}',
+    sourceRoots = null,
+    workspaceSources = null,
   } = options;
   if (!wasm || typeof wasm.WasmSimulationSession !== 'function') {
     throw new Error('Interactive simulation sessions are missing from this WASM package.');

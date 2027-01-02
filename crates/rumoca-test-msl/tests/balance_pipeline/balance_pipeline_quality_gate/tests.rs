@@ -336,7 +336,7 @@ fn current_quality_snapshot_separates_reviewed_exceptions_from_unclassified_debt
     .expect("snapshot should serialize");
     assert_eq!(
         snapshot
-            .pointer("/pipeline_progress/certified_simulations_strict_high")
+            .pointer("/pipeline_progress/verified_simulations_strict_high")
             .and_then(Value::as_u64),
         Some(8)
     );

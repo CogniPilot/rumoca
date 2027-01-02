@@ -173,3 +173,67 @@ fn default_scenario_config_creates_minimal_scenario_toml() {
     assert!(content.contains("task = \"codegen\""));
     assert!(content.contains("file = \"Rover.mo\""));
 }
+
+#[test]
+fn selected_path_owns_settings_parameters_and_roots() {
+    use crate::scenario_get_simulation_config_for_path;
+    let a = "source_roots = [\"libs/a\"]\n[rumoca]\nversion = \"1\"\ntask = \"simulate\"\n[model]\nname = \"M\"\n[sim]\nt_end = 1.0\ndt = 0.01\n[parameters]\np = 2.0\n";
+    let b = "source_roots = [\"libs/b\"]\n[rumoca]\nversion = \"1\"\ntask = \"simulate\"\n[model]\nname = \"M\"\n[sim]\nt_end = 8.0\ndt = 0.1\n[parameters]\np = 9.0\n";
+    let ap = "rumoca-scenario.a.toml";
+    let bp = "rumoca-scenario.b.toml";
+    for files in [[(ap, a), (bp, b)], [(bp, b), (ap, a)]] {
+        let map = files.into_iter().collect::<indexmap::IndexMap<_, _>>();
+        let json = serde_json::to_string(&map).unwrap();
+        assert!(
+            scenario_get_simulation_config(&json, "M", "{}").is_err(),
+            "model-only lookup must reject ambiguity"
+        );
+        for (path, end, parameter, root) in [(ap, 1.0, 2.0, "libs/a"), (bp, 8.0, 9.0, "libs/b")] {
+            let result = scenario_get_simulation_config_for_path(&json, path, "M", "{}").unwrap();
+            let config: serde_json::Value = serde_json::from_str(&result).unwrap();
+            assert_eq!(config["effective"]["tEnd"], end);
+            assert_eq!(config["parameterOverrides"]["p"], parameter);
+            assert_eq!(config["effective"]["sourceRootPaths"][0], root);
+        }
+    }
+    let backup = format!("backup/{ap}");
+    let files = [(backup.as_str(), a), (ap, b)]
+        .into_iter()
+        .collect::<indexmap::IndexMap<_, _>>();
+    let json = serde_json::to_string(&files).unwrap();
+    let full: serde_json::Value =
+        serde_json::from_str(&scenario_get_scenario_config_full(&json, ap).unwrap()).unwrap();
+    assert_eq!(full["config"]["parameters"]["p"], 9.0);
+}
+
+#[test]
+fn malformed_authored_scenario_never_gets_a_runnable_descriptor() {
+    use crate::scenario_get_simulation_config_for_path;
+    let model = "\n[model]\nname = \"M\"\n";
+    for marker in [
+        "",
+        "[rumoca]",
+        "[rumoca]\nversion=\"1\"",
+        "[rumoca]\ntask=\"simulate\"",
+        "[rumoca]\nversion=\"999\"\ntask=\"simulate\"",
+        "[rumoca]\nversion=\"1\"\ntask=\"wrong\"",
+    ] {
+        let content = format!("{marker}{model}");
+        let path = "rumoca-scenario.toml";
+        let ws = serde_json::json!({(path): content}).to_string();
+        let full: serde_json::Value =
+            serde_json::from_str(&scenario_get_scenario_config_full(&ws, path).unwrap()).unwrap();
+        assert_eq!(full["descriptor"]["ok"], false, "{marker}");
+        assert!(scenario_get_simulation_config_for_path(&ws, path, "M", "{}").is_err());
+    }
+    let marker = "[rumoca]\nversion=\"1\"\ntask=\"simulate\"";
+    for bad in ["dt=-0.1", "t_end=-2.0", "atol=-1.0", "rtol=0.0"] {
+        let content = format!("{marker}{model}[sim]\n{bad}");
+        let ws = serde_json::json!({"rumoca-scenario.toml": content}).to_string();
+        assert!(
+            scenario_get_simulation_config_for_path(&ws, "rumoca-scenario.toml", "M", "{}")
+                .is_err(),
+            "{bad}"
+        );
+    }
+}

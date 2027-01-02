@@ -10,6 +10,7 @@ impl TypeCheckTraversalCallbacks for FunctionCalls<'_> {
         &mut self,
         reference: &rumoca_ir_ast::ComponentReference,
         context: rumoca_ir_ast::ComponentReferenceContext,
+        _value_required: bool,
         _types: &TypeTable,
     ) {
         if matches!(

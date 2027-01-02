@@ -83,7 +83,7 @@ test('the check passes on a host that serves the files as a page needs them, and
 test('the Cloudflare job publishes the same artifact as GitHub Pages', () => {
   const job = ci.split('\n  deploy-cloudflare:\n')[1].split('\n  playground:\n')[0];
   assert.match(job, /github\.event_name == 'push'/);
-  assert.match(job, /needs: \[detect-release-tag, build-wasm\]/);
+  assert.match(job, /needs: \[detect-release-tag, build-wasm, qualify-release\]/);
   assert.match(job, /group: deploy-cloudflare\n      cancel-in-progress: false/);
   assert.match(job, /"\$main_sha" != "\$CI_SOURCE_SHA"/);
   assert.match(job, /name: github-pages\n/);

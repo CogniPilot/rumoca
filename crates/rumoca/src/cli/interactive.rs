@@ -69,7 +69,7 @@ fn batch(args: PrepareArgs) -> Result<Vec<Pending>> {
     Ok(files)
 }
 
-fn image(model: crate::DaeCompilationResult, path: PathBuf) -> Result<Pending> {
+fn image(model: rumoca_compile::compile::DaeCompilationResult, path: PathBuf) -> Result<Pending> {
     let model = simulation_input(model);
     let bytes =
         SimulationSession::prepare_interactive_image(&model.dae, model.rumoca_solver_fixed_step)

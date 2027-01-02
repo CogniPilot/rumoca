@@ -116,8 +116,8 @@ fn collect_vcg_from_equation(
 ///
 /// VCG calls like `Connections.root()` and `Connections.potentialRoot()` can appear
 /// inside if-equation branches (e.g., `if enforceStates then root else potentialRoot`).
-/// We try to evaluate the condition to select the right branch; if we can't, we scan
-/// all branches since VCG calls are structural.
+/// Graph operators are structural. An unevaluable guard must never invent
+/// graph edges from mutually exclusive branches.
 fn collect_vcg_from_if(
     cond_blocks: &[rumoca_ir_ast::EquationBlock],
     else_block: &Option<Vec<ast::Equation>>,
@@ -126,7 +126,7 @@ fn collect_vcg_from_if(
     data: &mut VcgPreScanData,
 ) -> Result<(), FlattenError> {
     // Try to evaluate conditions to select the right branch
-    for block in cond_blocks {
+    for (index, block) in cond_blocks.iter().enumerate() {
         let eval =
             crate::boolean_eval::try_eval_boolean_with_ctx_inner(&block.cond, Some(ctx), prefix);
         match eval {
@@ -142,34 +142,23 @@ fn collect_vcg_from_if(
                 continue;
             }
             None => {
-                // Can't evaluate — scan ALL branches conservatively
-                scan_all_if_branches(cond_blocks, else_block, prefix, ctx, data)?;
+                let future_graph = cond_blocks[index..]
+                    .iter()
+                    .any(|block| equations_contain_vcg_calls(ctx, &block.eqs))
+                    || else_block
+                        .as_deref()
+                        .is_some_and(|equations| equations_contain_vcg_calls(ctx, equations));
+                if future_graph {
+                    return Err(FlattenError::invalid_connection_graph(
+                        "cannot select a translation-time Connections graph branch",
+                        block.cond.span(),
+                    ));
+                }
                 return Ok(());
             }
         }
     }
     // All conditions were false — use else branch
-    if let Some(else_eqs) = else_block {
-        for eq in else_eqs {
-            collect_vcg_from_equation(eq, prefix, ctx, data)?;
-        }
-    }
-    Ok(())
-}
-
-/// Scan all branches of an if-equation when conditions can't be evaluated.
-fn scan_all_if_branches(
-    cond_blocks: &[rumoca_ir_ast::EquationBlock],
-    else_block: &Option<Vec<ast::Equation>>,
-    prefix: &ast::QualifiedName,
-    ctx: &Context,
-    data: &mut VcgPreScanData,
-) -> Result<(), FlattenError> {
-    for block in cond_blocks {
-        for eq in &block.eqs {
-            collect_vcg_from_equation(eq, prefix, ctx, data)?;
-        }
-    }
     if let Some(else_eqs) = else_block {
         for eq in else_eqs {
             collect_vcg_from_equation(eq, prefix, ctx, data)?;
@@ -186,7 +175,7 @@ fn collect_vcg_from_for(
     ctx: &Context,
     data: &mut VcgPreScanData,
 ) -> Result<(), FlattenError> {
-    if !equations_contain_vcg_calls(equations) {
+    if !equations_contain_vcg_calls(ctx, equations) {
         return Ok(());
     }
 
@@ -214,48 +203,40 @@ fn collect_vcg_from_for(
     Ok(())
 }
 
-fn equations_contain_vcg_calls(equations: &[ast::Equation]) -> bool {
-    equations.iter().any(equation_contains_vcg_call)
+fn equations_contain_vcg_calls(ctx: &Context, equations: &[ast::Equation]) -> bool {
+    equations
+        .iter()
+        .any(|eq| equation_contains_vcg_call(ctx, eq))
 }
 
-fn equation_contains_vcg_call(eq: &ast::Equation) -> bool {
+fn equation_contains_vcg_call(ctx: &Context, eq: &ast::Equation) -> bool {
     match eq {
-        ast::Equation::FunctionCall { comp, .. } => is_vcg_function_call(comp),
-        ast::Equation::For { equations, .. } => equations_contain_vcg_calls(equations),
+        ast::Equation::FunctionCall { comp, .. } => is_vcg_function_call(ctx, comp),
+        ast::Equation::For { equations, .. } => equations_contain_vcg_calls(ctx, equations),
         ast::Equation::When(blocks) => blocks
             .iter()
-            .any(|block| equations_contain_vcg_calls(&block.eqs)),
+            .any(|block| equations_contain_vcg_calls(ctx, &block.eqs)),
         ast::Equation::If {
             cond_blocks,
             else_block,
         } => {
             cond_blocks
                 .iter()
-                .any(|block| equations_contain_vcg_calls(&block.eqs))
+                .any(|block| equations_contain_vcg_calls(ctx, &block.eqs))
                 || else_block
                     .as_deref()
-                    .is_some_and(equations_contain_vcg_calls)
+                    .is_some_and(|eqs| equations_contain_vcg_calls(ctx, eqs))
         }
         _ => false,
     }
 }
 
-fn is_vcg_function_call(comp: &ast::ComponentReference) -> bool {
+fn is_vcg_function_call(ctx: &Context, comp: &ast::ComponentReference) -> bool {
     matches!(
-        get_connections_func(comp),
-        Some(("Connections", "root" | "branch" | "potentialRoot"))
+        ctx.predefined_intrinsics
+            .graph_operator(comp.target_def_id()),
+        Some("root" | "branch" | "potentialRoot")
     )
-}
-
-/// Get (parent, func) from a `Connections.<func>` component reference.
-fn get_connections_func(comp: &ast::ComponentReference) -> Option<(&str, &str)> {
-    if comp.parts.len() >= 2 {
-        let parent = comp.parts.first().map(|p| p.ident.text.as_ref())?;
-        let func = comp.parts.last().map(|p| p.ident.text.as_ref())?;
-        Some((parent, func))
-    } else {
-        None
-    }
 }
 
 /// Derive optional edges from connection statements on overconstrained connectors.
@@ -1220,10 +1201,17 @@ mod tests {
             potential_roots: Vec::new(),
         };
 
+        let context = Context {
+            predefined_intrinsics: crate::test_support::predefined_intrinsic(
+                "Connections.root",
+                rumoca_core::DefId::new(18_002),
+            ),
+            ..Context::default()
+        };
         let err = collect_vcg_from_equation(
             &equation,
             &ast::QualifiedName::default(),
-            &Context::default(),
+            &context,
             &mut data,
         )
         .expect_err("VCG pre-scan should reject unresolved source ranges");

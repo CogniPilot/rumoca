@@ -67,6 +67,12 @@ classes and element-kind splits), and TRP-042 (the capability profile keyed to
 its rows). Annexes add no rules of their own; edit the parent when the
 requirement itself changes.
 
+Stable row disambiguation: the former second SOLVE-C114 (contiguous call span)
+is SOLVE-C114a; the former second SOLVE-C118 (host local-byte requirement) is
+SOLVE-C118a. The former second ME-LSW-003 (opaque direct assembly) is
+ME-LSW-003q; the former second ME-LSW-003e (fixed-core heap globals) is
+ME-LSW-003g. Existing unique references to the primary rows retain their meanings.
+
 ## Deferred Specifications
 
 Deferred specs are non-active future-work proposals. They do not gate reviews or

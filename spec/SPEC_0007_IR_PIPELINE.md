@@ -208,7 +208,7 @@ Only private current-version wire records derive `Deserialize`. Decoding
 constructs checked children and then the checked root; derived counts and
 indexes are recomputed rather than accepted as wire inputs.
 
-**Contract:** rows `DAE-C01`–`DAE-C35` in
+**Contract:** all DAE rows in
 [SPEC_0040 §1](SPEC_0040_IR_STAGE_CONTRACT_CATALOG.md#1-dae-stage-contract-catalog-spec_0007-stage-3).
 
 Non-Real `fixed=false` initialization definitions have checked owners distinct
@@ -276,7 +276,7 @@ pre-versioned payloads are rejected.
 explicit arithmetic profile. It is not a mode
 of `SolveProblem`; rows SOLVE-C32–C38 define its complete obligations.
 
-**Contract:** rows `SOLVE-C01`–`SOLVE-C107` in
+**Contract:** all Solve rows in
 [SPEC_0040 §2](SPEC_0040_IR_STAGE_CONTRACT_CATALOG.md#2-solve-stage-contract-catalog-spec_0007-stage-4).
 
 Initialization planning follows matched rows through algebraic and derivative

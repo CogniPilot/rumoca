@@ -423,7 +423,7 @@ fn is_synthetic_package_placeholder(class: &ast::ClassDef) -> bool {
         && class.algorithm_keyword.is_none()
         && class.initial_algorithm_keyword.is_none()
         && class.end_name_token.is_none()
-        && class.enum_literals.is_empty()
+        && !class.is_enumeration()
         && class.annotation.is_empty()
         && class.external.is_none()
 }

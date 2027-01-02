@@ -687,7 +687,7 @@ impl TypeChecker {
                 continue;
             };
 
-            if !class.enum_literals.is_empty() {
+            if class.is_enumeration() {
                 let id = Self::register_enumeration_type(&mut type_table, qualified_name, class);
                 type_ids_by_def_id.insert(def_id, id);
                 continue;
@@ -711,9 +711,7 @@ impl TypeChecker {
             let Some(class) = tree.get_class_by_def_id(def_id) else {
                 continue;
             };
-            if !matches!(class.class_type, rumoca_core::ClassType::Type)
-                || !class.enum_literals.is_empty()
-            {
+            if !matches!(class.class_type, rumoca_core::ClassType::Type) || class.is_enumeration() {
                 continue;
             }
 
@@ -733,9 +731,7 @@ impl TypeChecker {
             let Some(class) = tree.get_class_by_def_id(def_id) else {
                 continue;
             };
-            if !matches!(class.class_type, rumoca_core::ClassType::Type)
-                || !class.enum_literals.is_empty()
-            {
+            if !matches!(class.class_type, rumoca_core::ClassType::Type) || class.is_enumeration() {
                 continue;
             }
 
@@ -794,11 +790,16 @@ impl TypeChecker {
         if let Some(existing) = type_table.lookup(qualified_name) {
             return existing;
         }
-        let literals = class
-            .enum_literals
-            .iter()
-            .map(|lit| lit.ident.text.to_string())
-            .collect();
+        let literals = match &class.enumeration {
+            Some(rumoca_ir_ast::EnumDefinition::Explicit(literals)) => Some(
+                literals
+                    .iter()
+                    .map(|lit| lit.ident.text.to_string())
+                    .collect(),
+            ),
+            Some(rumoca_ir_ast::EnumDefinition::Wildcard) => None,
+            None => unreachable!("only enumeration declarations are registered here"),
+        };
         type_table.add_type(Type::Enumeration(EnumerationType {
             name: qualified_name.to_string(),
             literals,
@@ -1067,7 +1068,7 @@ impl TypeChecker {
             && class.initial_equations.is_empty()
             && class.algorithms.is_empty()
             && class.initial_algorithms.is_empty()
-            && class.enum_literals.is_empty()
+            && !class.is_enumeration()
     }
 
     fn is_class_alias_wrapper(class: &ClassDef) -> bool {

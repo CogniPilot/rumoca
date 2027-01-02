@@ -12,13 +12,13 @@
   generationTool="Rumoca"
   instantiationToken="{{ artifact.identities.fmu }}">
 {% if fmi.deployment.interfaces == "model-exchange-and-co-simulation" %}
-  <ModelExchange modelIdentifier="{{ model_identifier }}"{% if me_refresh.switching or fmi.scalar_events %} needsCompletedIntegratorStep="true"{% endif %}{% if fmi.deployment.fmu_state %} canGetAndSetFMUState="true"{% endif %}{% if me_tangents %} providesDirectionalDerivatives="true" providesAdjointDerivatives="true"{% endif %}/>
+  <ModelExchange modelIdentifier="{{ model_identifier }}"{% if me_refresh.switching or fmi.needs_completed_integrator_step or (me_refresh.blocks|length > 0 and me_refresh.seed_rule == "CommittedAcceptedPoint") %} needsCompletedIntegratorStep="true"{% endif %}{% if fmi.deployment.fmu_state %} canGetAndSetFMUState="true"{% endif %}{% if me_tangents %} providesDirectionalDerivatives="true" providesAdjointDerivatives="true"{% endif %}/>
 {% endif %}
   <CoSimulation modelIdentifier="{{ model_identifier }}" canHandleVariableCommunicationStepSize="true"{% if fmi.deployment.fmu_state and (portable_state or not fmi.deployment.serialize_fmu_state|default(false)) %} canGetAndSetFMUState="true"{% endif %}{% if portable_state %} canSerializeFMUState="true"{% endif %}{% if fmi_tangents is defined and fmi_tangents.available %} providesDirectionalDerivatives="true" providesAdjointDerivatives="true"{% endif %}/>
   <UnitDefinitions>
-    <Unit name="s">
-      <BaseUnit s="1"/>
-    </Unit>
+{%- for unit in fmi.unit_definitions %}
+    <Unit name="{{ unit.name | xml_escape }}">{% if unit.base %}<BaseUnit {{ unit.base }}="1"/>{% elif unit.name == "1" %}<BaseUnit/>{% endif %}</Unit>
+{%- endfor %}
   </UnitDefinitions>
 {%- if fmi.enumerations|length > 0 %}
   <TypeDefinitions>
@@ -59,6 +59,7 @@
 {%- if variable.minimum_fmi3 is not none %} min="{% set value = variable.minimum_fmi3 %}{{ value if kind == "Real" else value | int }}"{% endif %}
 {%- if variable.maximum_fmi3 is not none %} max="{% set value = variable.maximum_fmi3 %}{{ value if kind == "Real" else value | int }}"{% endif %}
 {%- endif %}
+{%- if kind == "Real" and variable.unit %} unit="{{ variable.unit | xml_escape }}"{% endif %}
 {%- if kind == "Real" and variable.nominal_fmi3 is not none %} nominal="{{ variable.nominal_fmi3 }}"{% endif %}>
 {%- set attributes = dae_mode.parameter_attributes.annotations[loop.index0] if dae else [] %}
 {%- if variable.declared_causality or attributes %}

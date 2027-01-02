@@ -652,6 +652,31 @@ pub(super) mod max_step_duration_local {
     }
 
     #[test]
+    fn state_nominal_is_correlated_once_and_is_not_a_start_scale() {
+        let (mut model, mut state) = delay_bearing_model_with_one_state();
+        model.solver_nominals = vec![100.0, 2.0];
+        model.initial_y = vec![1000.0, 20.0].into();
+        assert_eq!(model.solver_variable_nominal(0), 100.0);
+        assert_eq!(model.solver_variable_scale(0), 1000.0);
+        state.nominal = Some(vec![100.0, 3.0].into());
+        let result = FmiComponent::construct(model.clone(), vec![state.clone()]);
+        assert!(matches!(
+            result,
+            Err(FmiComponentError::NominalMismatch {
+                scalar: 1,
+                declared: 3.0,
+                solver: 2.0,
+                ..
+            })
+        ));
+        state.nominal = Some(vec![100.0, 2.0].into());
+        let component = FmiComponent::construct(model, vec![state]).expect("matching metadata");
+        let projected = super::super::metadata_projection::state_nominals(component.metadata())
+            .expect("checked nominal runs");
+        assert_eq!(projected.to_vec(), vec![100.0, 2.0]);
+    }
+
+    #[test]
     fn the_unconstrained_sentinel_is_the_maximum_finite_float64() {
         assert_eq!(MAX_STEP_DURATION_UNCONSTRAINED, f64::MAX);
         assert!(MAX_STEP_DURATION_UNCONSTRAINED.is_finite());

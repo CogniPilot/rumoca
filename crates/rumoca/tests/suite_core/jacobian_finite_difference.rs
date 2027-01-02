@@ -633,3 +633,82 @@ pub(crate) fn battery_sources() -> Vec<(&'static str, String)> {
         })
         .collect()
 }
+
+#[test]
+fn synthesized_jacobian_preserves_matrix_constructor_axes() {
+    let source = r#"
+function f
+ input Real x[2];
+ output Real y;
+protected
+ Real A[2,2];
+algorithm
+ A := [x,{2*x[1],3*x[2]}];
+ y := A[2,1];
+end f;
+model M
+ Real x[2]={0.3+time,0.7+time};
+ Real y=f(x);
+ Real J[1,2]=jacobian(f(x),x);
+end M;
+"#;
+    let compiled = Compiler::new()
+        .model("M")
+        .compile_str(source, "concat_jacobian.mo")
+        .unwrap();
+    let trace = simulate_dae_with_diagnostics(
+        &compiled.dae,
+        &SimOptions {
+            t_end: 1.0,
+            dt: Some(0.1),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    for (name, expected) in [("J[1,1]", 0.0), ("J[1,2]", 1.0)] {
+        let col = trace.names.iter().position(|s| s == name).unwrap();
+        assert!(
+            trace.data[col].iter().all(|x| (*x - expected).abs() < 1e-9),
+            "{name}: {:?}",
+            trace.data[col]
+        );
+    }
+}
+
+#[test]
+fn exponent_zero_jacobian_is_zero_even_at_zero_base() {
+    let source = r#"
+function f
+ input Real x;
+ output Real y;
+algorithm
+ y:=x^0;
+end f;
+model M
+ Real x=time;
+ Real y=f(x);
+ Real J[1,1]=jacobian(f(x),x);
+end M;
+"#;
+    let compiled = Compiler::new()
+        .model("M")
+        .compile_str(source, "zero_power_jacobian.mo")
+        .unwrap();
+    let trace = simulate_dae_with_diagnostics(
+        &compiled.dae,
+        &SimOptions {
+            t_end: 1.0,
+            dt: Some(0.1),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    for (name, expected) in [("y", 1.0), ("J[1,1]", 0.0)] {
+        let col = trace.names.iter().position(|s| s == name).unwrap();
+        assert!(
+            trace.data[col].iter().all(|x| (*x - expected).abs() < 1e-9),
+            "{name}: {:?}",
+            trace.data[col]
+        );
+    }
+}

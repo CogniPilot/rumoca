@@ -28,6 +28,8 @@ pub mod diagnostic;
 pub mod lexical;
 pub mod package;
 pub mod signal_effect;
+pub mod startup_initialization;
+pub mod static_integer;
 pub mod validate;
 
 pub use ast::{Block, BlockMethod, BlockMethodKind, Expression, PredefinedSignal, Statement};

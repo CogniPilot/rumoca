@@ -952,3 +952,178 @@ fn the_adjoint_refuses_a_bdf_plugin_that_declares_no_extension_order() {
         "{text}"
     );
 }
+
+#[test]
+fn retained_aggregate_switching_function_refuses_trajectory_gradient() {
+    let source = r#"
+function f
+ input Real x[2];
+ input Real p;
+ output Real y[2];
+algorithm
+ for i in 1:2 loop
+   if x[i]>0 then y[i]:=2*p; else y[i]:=p; end if;
+ end for;
+ annotation(Inline=false);
+end f;
+model M
+ parameter Real p=1;
+ Real x[2](each start=-1,each fixed=true);
+equation
+ der(x)=f(x,p);
+end M;
+"#;
+    let result = compile(source, "M");
+    let objective = TrajectoryObjective {
+        running: Vec::new(),
+        terminal: vec![TerminalTerm {
+            variable: "x[1]".into(),
+            weight: 1.0,
+        }],
+    };
+    for adjoint in [false, true] {
+        let error = rumoca_sim::trajectory_objective_gradient_for_dae(
+            &result.dae,
+            &options(2.0, 0.1),
+            &["p".into()],
+            &objective,
+            adjoint,
+        )
+        .expect_err("the variational equations do not include the jump in switching time");
+        let message = error.to_string();
+        assert!(message.contains("switching"), "{message}");
+    }
+    let smooth = source.replace(
+        "if x[i]>0 then y[i]:=2*p; else y[i]:=p; end if;",
+        "y[i]:=p;",
+    );
+    let result = compile(&smooth, "M");
+    let trace =
+        rumoca_sim::trajectory_sensitivity_for_dae(&result.dae, &options(2.0, 0.1), &["p".into()])
+            .expect("comparison-free aggregate calls are still admitted");
+    assert_close(
+        *column(&trace, "d(x[1])/d(p)").last().unwrap(),
+        2.0,
+        1e-6,
+        "smooth control",
+    );
+}
+
+#[test]
+fn trajectory_point_requires_complete_finite_parameter_tuple() {
+    let result = compile(FIRST_ORDER, "FirstOrder");
+    let session = rumoca_sim::TrajectorySession::new(&result.dae, &options(1.0, 0.1), &[])
+        .expect("admitted smooth model");
+    for wrong in [
+        &[][..],
+        &[1.0][..],
+        &[1.0, 2.0, 3.0][..],
+        &[f64::NAN, 2.0][..],
+    ] {
+        assert!(session.with_parameter_values(wrong).is_err(), "{wrong:?}");
+    }
+    assert!(session.with_parameter_values(&[1.0, 2.0]).is_ok());
+}
+
+#[test]
+fn trajectory_admission_cannot_be_rebound_to_same_shape_runtime() {
+    use std::rc::Rc;
+    let a = compile(FIRST_ORDER, "FirstOrder");
+    let b = compile(
+        &FIRST_ORDER.replace("-a * x + b", "-a * x - b"),
+        "FirstOrder",
+    );
+    let opts = options(1.0, 0.1);
+    let admission_a = rumoca_sim::lower_correlated_for_simulation_with_overrides(&a.dae, &opts)
+        .unwrap()
+        .into_trajectory_sensitivity(&["a".into()])
+        .unwrap();
+    let admission_b = rumoca_sim::lower_correlated_for_simulation_with_overrides(&b.dae, &opts)
+        .unwrap()
+        .into_trajectory_sensitivity(&["a".into()])
+        .unwrap();
+    let source_b = admission_b.source().clone();
+    let runtime =
+        Rc::new(rumoca_solver::SolveRuntime::new_from_sensitivity_source(source_b).unwrap());
+    let config = rumoca_solver::TrajectoryConfig {
+        t_start: 0.0,
+        t_end: 1.0,
+        relative_tolerance: 1e-8,
+        absolute_tolerance: 1e-10,
+        initial_step: Some(0.01),
+        checkpoint_budget_bytes: 1 << 20,
+    };
+    let failure = rumoca_solver::TrajectoryProblem::new(runtime.clone(), admission_a, config);
+    assert!(matches!(
+        failure,
+        Err(rumoca_solver::TrajectoryError::InvalidRequest { .. })
+    ));
+    let problem = rumoca_solver::TrajectoryProblem::new(runtime, admission_b, config).unwrap();
+    assert!(problem.with_parameter_values(&[]).is_err());
+    assert!(problem.with_parameter_values(&[2.0, 3.0]).is_err());
+    assert!(problem.with_parameter_values(&[f64::NAN]).is_err());
+    assert!(problem.with_parameter_values(&[2.0]).is_ok());
+}
+
+#[test]
+fn retained_typed_parameter_relation_is_admitted_even_with_state_inputs() {
+    let source = r#"
+function f
+ input Real x[2];
+ input Real p;
+ output Real y[2];
+algorithm
+ for i in 1:2 loop
+   if p>0 then y[i]:=p+x[i]; else y[i]:=2*p+x[i]; end if;
+ end for;
+ annotation(Inline=false);
+end f;
+model M
+ parameter Real p=1;
+ Real x[2](each start=0,each fixed=true);
+equation
+ der(x)=f(x,p);
+end M;
+"#;
+    let result = compile(source, "M");
+    let session =
+        rumoca_sim::TrajectorySession::new(&result.dae, &options(1.0, 0.1), &["p".into()])
+            .expect("parameter-only guard cannot move during the trajectory");
+    let trace = session.sensitivity().expect("active branch sensitivity");
+    assert_close(
+        *column(&trace, "d(x[1])/d(p)").last().unwrap(),
+        1.0f64.exp() - 1.0,
+        1e-6,
+        "parameter-only branch",
+    );
+    let at_switch = session
+        .with_parameter_values(&[0.0])
+        .expect("one-sided sensitivity is admitted");
+    let notes = at_switch.switching_value_notes();
+    assert!(
+        !notes.is_empty(),
+        "direct requested-parameter comparison must retain switching note"
+    );
+}
+
+#[test]
+fn a_source_parameter_with_double_underscore_is_not_generated_storage() {
+    let source = r#"
+model M
+ parameter Real __gain=1;
+ Real x(start=0,fixed=true);
+equation
+ der(x)=__gain;
+end M;
+"#;
+    let result = compile(source, "M");
+    let session = rumoca_sim::TrajectorySession::new(&result.dae, &options(1.0, 0.1), &[]).unwrap();
+    assert_eq!(session.parameter_names(), ["__gain"]);
+    let trace = session.sensitivity().unwrap();
+    assert_close(
+        *column(&trace, "d(x)/d(__gain)").last().unwrap(),
+        1.0,
+        1e-6,
+        "source name",
+    );
+}

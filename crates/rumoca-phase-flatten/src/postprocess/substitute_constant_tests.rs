@@ -241,8 +241,8 @@ fn source_var_ref_with_target(name: &str, target: rumoca_core::DefId) -> rumoca_
 }
 
 fn insert_source_constant(ctx: &mut Context, reference: &str, value: rumoca_core::Expression) {
-    ctx.constant_values_by_def_id
-        .insert(component_ref(reference).target_def_id(), value);
+    ctx.constant_values_by_declaration
+        .insert(component_ref(reference).target_def_id(), Some(value));
 }
 
 fn int_literal(value: i64) -> rumoca_core::Expression {
@@ -579,9 +579,10 @@ fn exact_source_constants_ignore_same_spelling_generated_lookup() {
     let first = rumoca_core::DefId::new(91_001);
     let second = rumoca_core::DefId::new(91_002);
     let mut ctx = Context::new();
-    ctx.constant_values_by_def_id.insert(first, int_literal(11));
-    ctx.constant_values_by_def_id
-        .insert(second, int_literal(22));
+    ctx.constant_values_by_declaration
+        .insert(first, Some(int_literal(11)));
+    ctx.constant_values_by_declaration
+        .insert(second, Some(int_literal(22)));
     ctx.constant_values
         .insert("Pkg.k".to_string(), int_literal(99));
 
@@ -1775,7 +1776,7 @@ fn read_package_constant_without_package(
     concrete_packages: &[&str],
 ) -> (
     Option<rumoca_core::Expression>,
-    Vec<rumoca_ir_flat::PackageConstantAmbiguity>,
+    Vec<crate::PackageConstantAmbiguity>,
 ) {
     let declaration = fixture_def_id("P.Base.n");
     let mut ctx = Context::new();
@@ -1794,7 +1795,7 @@ fn read_package_constant_without_package(
     );
     let value = super::constant_lookup::resolve_source_constant(&read, &ctx)
         .map(|(_, value)| value.clone());
-    // A second read of the same declaration is not a second warning.
+    // A second read of the same declaration is not a second diagnostic.
     let _ = super::constant_lookup::resolve_source_constant(&read, &ctx);
     (value, ctx.take_package_constant_ambiguities())
 }
@@ -1804,15 +1805,20 @@ fn a_package_constant_read_without_its_package_while_packages_disagree_is_report
     let (value, ambiguities) =
         read_package_constant_without_package(&[("P.A", 1), ("P.B", 2)], &["P.A", "P.B"]);
     assert!(
-        value.is_some_and(|value| value.semantically_eq_ignoring_spans(&int_literal(2))),
-        "the read is still answered with the last exposure recorded"
+        value.is_none(),
+        "disagreement must not answer with a last exposure"
+    );
+    let (reversed, _) =
+        read_package_constant_without_package(&[("P.B", 2), ("P.A", 1)], &["P.A", "P.B"]);
+    assert!(
+        reversed.is_none(),
+        "refusal does not depend on traversal order"
     );
     let [ambiguity] = ambiguities.as_slice() else {
         panic!("expected one ambiguity, got {ambiguities:?}");
     };
     assert_eq!(ambiguity.constant, "n");
     assert_eq!(ambiguity.packages, ["P.A", "P.B"]);
-    assert_eq!(ambiguity.used, "P.B");
     assert_eq!(ambiguity.span, Some(test_span()));
 }
 

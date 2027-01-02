@@ -28,9 +28,11 @@ function sourceRootMatchesEntry(entry, sourceRoot) {
     && entry.matches.some((needle) => sourceRoot.includes(needle));
 }
 
-export function normalizeSimulationSolver(solver) {
-  const normalized = trimMaybeString(solver).toLowerCase();
-  return normalized === 'bdf' || normalized === 'rk-like' ? normalized : 'auto';
+export function normalizeSimulationSolver(solver = 'auto', wasm) {
+  if (typeof solver !== 'string' || !solver.trim()) throw new Error('Expected a nonempty solver name');
+  // Rust owns the complete vocabulary. A legacy runtime can still receive
+  // the actual request, never an invented default for an unrecognized name.
+  return wasm?.canonical_simulation_solver?.(solver) ?? solver.trim().toLowerCase();
 }
 
 export function createSourceRootCacheResolver({ manifestUrl, fetchImpl = fetch }) {
@@ -104,6 +106,11 @@ export async function fetchGzipBytes(url, fetchImpl = fetch) {
   return new Uint8Array(await new Response(decompressed).arrayBuffer());
 }
 
+export function clearParsedSourceRootCache(wasm) {
+  loadedSourceRootCaches.delete(wasm);
+  wasm.clear_source_root_cache();
+}
+
 export async function ensureParsedSourceRootCache(wasm, cacheUrl) {
   if (!cacheUrl) {
     return false;
@@ -117,7 +124,11 @@ export async function ensureParsedSourceRootCache(wasm, cacheUrl) {
     return true;
   }
   const promise = (async () => {
-    wasm.merge_parsed_source_roots_binary(await fetchGzipBytes(cacheUrl));
+    const bytes = await fetchGzipBytes(cacheUrl);
+    if (loadedSourceRootCaches.get(wasm)?.promise !== promise) {
+      throw new Error('Source-root selection changed during cache load');
+    }
+    wasm.merge_parsed_source_roots_binary(bytes);
     if (typeof wasm.prime_source_root_completion_cache === 'function') {
       wasm.prime_source_root_completion_cache();
     }
@@ -149,6 +160,7 @@ export function simulationTolerances({ atol, rtol } = {}) {
   const tolerances = {};
   for (const [name, value] of [['atol', atol], ['rtol', rtol]]) {
     if (value !== undefined && value !== null) {
+      if (!Number.isFinite(value) || value <= 0) throw new Error(`Invalid simulation ${name}`);
       tolerances[name] = value;
     }
   }
@@ -169,8 +181,10 @@ export async function simulateModelWithRuntime({
   rtol,
 }) {
   await ensureParsedSourceRootCache(wasm, sourceRootCacheUrl);
-  const normalizedSolver = normalizeSimulationSolver(solver);
-  const parameterOverridesJson = JSON.stringify(parameterOverrides || {});
+  const normalizedSolver = normalizeSimulationSolver(solver, wasm);
+  const parameterOverridesJson = typeof parameterOverrides === 'string'
+    ? parameterOverrides
+    : JSON.stringify(parameterOverrides ?? {});
   const tolerances = simulationTolerances({ atol, rtol });
   const authoredTolerances = Object.keys(tolerances).length > 0;
   if (normalizedSolver === 'bdf') {

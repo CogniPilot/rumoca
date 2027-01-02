@@ -144,15 +144,41 @@ impl Resolver {
     }
 
     fn add_direct_base_members(&self, base_id: DefId, visible: &mut InheritedMembers) {
-        let Some(base_scope) = self
+        if let Some(base_scope) = self
             .class_def_scopes
             .get(&base_id)
-            .and_then(|scope| self.scope_tree.get(*scope))
+            .and_then(|id| self.scope_tree.get(*id))
+        {
+            for (name, def_id) in &base_scope.members {
+                visible.insert(name.clone(), InheritedMember::Unique(*def_id));
+            }
+            return;
+        }
+        self.add_predefined_literals(base_id, visible);
+    }
+
+    fn add_predefined_literals(&self, base_id: DefId, visible: &mut InheritedMembers) {
+        // The predefined enumerations have registered members but no
+        // ClassDef scope. An alias inherits their exact literal identities.
+        let Some(&(name, literals)) =
+            rumoca_core::PREDEFINED_ENUM_LITERALS
+                .iter()
+                .find(|&&(name, _)| {
+                    self.scope_tree
+                        .predefined_member(&ComponentPath::from_parts([name]))
+                        == Some(base_id)
+                })
         else {
             return;
         };
-        for (name, def_id) in &base_scope.members {
-            visible.insert(name.clone(), InheritedMember::Unique(*def_id));
+        for &literal in literals {
+            let path = ComponentPath::from_parts([name, literal]);
+            if let Some(id) = self.scope_tree.predefined_member(&path) {
+                visible.insert(
+                    ComponentPath::from_parts([literal]),
+                    InheritedMember::Unique(id),
+                );
+            }
         }
     }
 }

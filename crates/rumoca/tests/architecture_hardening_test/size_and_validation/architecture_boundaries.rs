@@ -503,11 +503,6 @@ fn test_todae_uses_constructor_enforced_invariants_without_validation_passes() {
     let phase_dae = root.join("crates/rumoca-phase-dae/src");
     let construction =
         fs::read_to_string(phase_dae.join("construction.rs")).expect("read DAE construction");
-    assert!(
-        construction.contains("Dae::construct("),
-        "ToDAE must enter the canonical Dae::construct boundary"
-    );
-
     for removed in [
         "appendix_b_validation.rs",
         "reference_validation.rs",
@@ -521,6 +516,10 @@ fn test_todae_uses_constructor_enforced_invariants_without_validation_passes() {
 
     let dae_model =
         fs::read_to_string(root.join("crates/rumoca-ir-dae/src/model.rs")).expect("read DAE model");
+    assert!(
+        super::constructor::canonical(&construction, &dae_model),
+        "ToDAE and Dae::construct must share the branded, metadata-checked aggregate constructor"
+    );
     assert!(
         !dae_model.contains("pub fn validate(") && !dae_model.contains("pub fn insert_unchecked"),
         "canonical DAE must not expose validation or unchecked insertion escape hatches"

@@ -244,16 +244,20 @@ mod tests {
     fn retained_event_key_preserves_replay_and_binds_the_event_inventory() {
         let mut model = crate::SolveModel::default();
         model.problem.events.root_conditions = block(1.0, "Event.mo");
+        model.problem.events.root_relation_memory_targets = vec![None];
+        model.problem.events.root_zero_domains = vec![crate::RootZeroDomain::Previous];
+        model.problem.events.root_relation_refresh_roles =
+            vec![crate::RootRelationRefreshRole::Frozen];
         let mut replay = model.clone();
         replay.problem.events.root_conditions = serde_json::from_slice(
             &serde_json::to_vec(&model.problem.events.root_conditions).unwrap(),
         )
         .unwrap();
-        let source = crate::SolveExecutionSource::new(model.clone());
+        let source = crate::SolveExecutionSource::new(model.clone()).unwrap();
         let event = source
             .event_program(crate::RetainedAssertionSource::RootConditions, 0)
             .unwrap();
-        let replayed_source = crate::SolveExecutionSource::new(replay);
+        let replayed_source = crate::SolveExecutionSource::new(replay).unwrap();
         let replayed = replayed_source
             .event_program(crate::RetainedAssertionSource::RootConditions, 0)
             .unwrap();
@@ -262,7 +266,22 @@ mod tests {
         assert_eq!(original, context().retained_event(&replayed).unwrap());
 
         model.problem.events.action_conditions = block(0.0, "Action.mo");
-        let changed_source = crate::SolveExecutionSource::new(model);
+        model.problem.events.actions = vec![crate::SolveEventAction {
+            kind: crate::SolveEventActionKind::Warning,
+            message: crate::SolveEventMessage {
+                parts: vec![crate::SolveEventMessagePart::Text("changed action".into())],
+            },
+            span: model
+                .problem
+                .events
+                .action_conditions
+                .first_source_span()
+                .unwrap(),
+            origin: "changed action".into(),
+            clock_owner: None,
+            assertion_projection: None,
+        }];
+        let changed_source = crate::SolveExecutionSource::new(model).unwrap();
         let changed = changed_source
             .event_program(crate::RetainedAssertionSource::RootConditions, 0)
             .unwrap();

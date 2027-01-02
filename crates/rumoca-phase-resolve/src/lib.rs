@@ -577,7 +577,7 @@ impl Resolver {
         // stop adding inheritance edges. Intermediate rounds are diagnostic-
         // free; only the final, stable round reports unsupported names.
         loop {
-            self.resolve_imports_all(&tree.definitions, false);
+            self.resolve_imports_all(&mut tree.definitions, false);
             let edge_count = self.inheritance_edges.len();
             self.resolve_extends_all(&mut tree.definitions, false);
             self.populate_inherited_scope_members(&tree.definitions);
@@ -585,7 +585,7 @@ impl Resolver {
                 break;
             }
         }
-        self.resolve_imports_all(&tree.definitions, true);
+        self.resolve_imports_all(&mut tree.definitions, true);
         self.resolve_extends_all(&mut tree.definitions, true);
         let extends_ms = maybe_elapsed_ms(extends_start);
 

@@ -73,20 +73,15 @@ pub(super) fn flatten_assert_equation(
     Ok(assert_equation_result(assert_eq))
 }
 
-pub(super) fn is_assert_function_call(comp: &ast::ComponentReference) -> bool {
-    comp.parts
-        .last()
-        .map(|part| part.ident.text.as_ref() == "assert")
-        .unwrap_or(false)
+pub(super) fn is_assert_function_call(ctx: &Context, comp: &ast::ComponentReference) -> bool {
+    ctx.predefined_intrinsics.is_assertion(comp.target_def_id())
 }
 
-/// A function-call equation that is kept for evaluation: every call written
-/// as an equation except `assert` (lowered above), the `Connections` graph
-/// operators (which feed the virtual connection graph), and `terminate`,
-/// which is not lowered here.
+/// Calls that require evaluation rather than static graph or termination handling.
 pub(super) fn is_evaluated_call_equation(ctx: &Context, comp: &ast::ComponentReference) -> bool {
-    let first = comp.parts.first().map(|part| part.ident.text.as_ref());
-    !(comp.parts.len() >= 2 && first == Some("Connections"))
+    ctx.predefined_intrinsics
+        .graph_operator(comp.target_def_id())
+        .is_none()
         && !ctx
             .predefined_intrinsics
             .is_termination(comp.target_def_id())
@@ -254,7 +249,7 @@ fn qualify_assert_condition(
             None,
         );
     }
-    if !contains_structural_assert_intrinsic(condition) {
+    if !contains_structural_assert_intrinsic(ctx, condition) {
         return qualify_expression_imports_with_def_map_ctx(
             condition,
             prefix,
@@ -279,93 +274,27 @@ fn qualify_assert_condition(
     )
 }
 
-fn contains_structural_assert_intrinsic(expr: &ast::Expression) -> bool {
-    match expr {
-        ast::Expression::FunctionCall { comp, args, .. } => {
-            is_structural_assert_intrinsic(comp)
-                || args.iter().any(contains_structural_assert_intrinsic)
+struct StructuralIntrinsicFinder(ast::PredefinedIntrinsicIds);
+impl ast::Visitor for StructuralIntrinsicFinder {
+    fn visit_expression(&mut self, expr: &ast::Expression) -> std::ops::ControlFlow<()> {
+        if let ast::Expression::FunctionCall { comp, .. } = expr {
+            let target = comp.target_def_id();
+            if self.0.is_cardinality(target)
+                || matches!(self.0.graph_operator(target), Some("isRoot" | "rooted"))
+            {
+                return std::ops::ControlFlow::Break(());
+            }
         }
-        ast::Expression::Unary { rhs, .. } => contains_structural_assert_intrinsic(rhs),
-        ast::Expression::Binary { lhs, rhs, .. } => {
-            contains_structural_assert_intrinsic(lhs) || contains_structural_assert_intrinsic(rhs)
-        }
-        ast::Expression::Parenthesized { inner, .. } => contains_structural_assert_intrinsic(inner),
-        ast::Expression::Array { elements, .. } | ast::Expression::Tuple { elements, .. } => {
-            elements.iter().any(contains_structural_assert_intrinsic)
-        }
-        ast::Expression::If {
-            branches,
-            else_branch,
-            ..
-        } => {
-            branches.iter().any(|(cond, value)| {
-                contains_structural_assert_intrinsic(cond)
-                    || contains_structural_assert_intrinsic(value)
-            }) || contains_structural_assert_intrinsic(else_branch)
-        }
-        ast::Expression::Range {
-            start, step, end, ..
-        } => {
-            contains_structural_assert_intrinsic(start)
-                || step
-                    .as_ref()
-                    .is_some_and(|step| contains_structural_assert_intrinsic(step))
-                || contains_structural_assert_intrinsic(end)
-        }
-        ast::Expression::NamedArgument { value, .. } => contains_structural_assert_intrinsic(value),
-        ast::Expression::ArrayComprehension {
-            expr,
-            indices,
-            filter,
-            ..
-        } => {
-            contains_structural_assert_intrinsic(expr)
-                || indices
-                    .iter()
-                    .any(|index| contains_structural_assert_intrinsic(&index.range))
-                || filter
-                    .as_ref()
-                    .is_some_and(|filter| contains_structural_assert_intrinsic(filter))
-        }
-        ast::Expression::ArrayIndex {
-            base, subscripts, ..
-        } => {
-            contains_structural_assert_intrinsic(base)
-                || subscripts
-                    .iter()
-                    .any(subscript_contains_structural_assert_intrinsic)
-        }
-        ast::Expression::FieldAccess { base, .. } => contains_structural_assert_intrinsic(base),
-        ast::Expression::ClassModification {
-            modifications,
-            binding,
-            ..
-        } => modifications
-            .iter()
-            .chain(binding.as_deref())
-            .any(contains_structural_assert_intrinsic),
-        ast::Expression::Modification { value, .. } => contains_structural_assert_intrinsic(value),
-        ast::Expression::ComponentReference(_)
-        | ast::Expression::Empty { .. }
-        | ast::Expression::Terminal { .. } => false,
+        ast::visitor::walk_expression_default(self, expr)
     }
 }
 
-fn is_structural_assert_intrinsic(comp: &ast::ComponentReference) -> bool {
-    match comp.parts.as_slice() {
-        [name] => name.ident.text.as_ref() == "cardinality",
-        [package, name] if package.ident.text.as_ref() == "Connections" => {
-            matches!(name.ident.text.as_ref(), "isRoot" | "rooted")
-        }
-        _ => false,
-    }
-}
-
-fn subscript_contains_structural_assert_intrinsic(subscript: &ast::Subscript) -> bool {
-    match subscript {
-        ast::Subscript::Expression(expr) => contains_structural_assert_intrinsic(expr),
-        ast::Subscript::Empty | ast::Subscript::Range { .. } => false,
-    }
+fn contains_structural_assert_intrinsic(ctx: &Context, expr: &ast::Expression) -> bool {
+    ast::Visitor::visit_expression(
+        &mut StructuralIntrinsicFinder(ctx.predefined_intrinsics),
+        expr,
+    )
+    .is_break()
 }
 
 fn rewrite_structural_assert_condition(
@@ -605,7 +534,11 @@ fn cardinality_integer_value(
     prefix: &ast::QualifiedName,
 ) -> Option<i64> {
     match expr {
-        ast::Expression::FunctionCall { comp, .. } if comp.to_string() == "cardinality" => {
+        ast::Expression::FunctionCall { comp, .. }
+            if ctx
+                .predefined_intrinsics
+                .is_cardinality(comp.target_def_id()) =>
+        {
             try_eval_integer_for_comparison(Some(ctx), expr, prefix)
         }
         _ => None,
@@ -731,7 +664,13 @@ mod tests {
     }
 
     fn assert_context() -> (Context, ast::QualifiedName) {
-        let mut ctx = Context::default();
+        let mut ctx = Context {
+            predefined_intrinsics: crate::test_support::predefined_intrinsic(
+                "cardinality",
+                rumoca_core::DefId::new(14_001),
+            ),
+            ..Context::default()
+        };
         ctx.cardinality_counts.insert("sg.inPort".to_string(), 1);
         (ctx, ast::QualifiedName::from_ident("sg"))
     }

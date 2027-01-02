@@ -45,7 +45,7 @@ fn enum_literal_ordinal(expr: &Expression, tree: &ClassTree) -> Option<(rumoca_c
     let enum_class = enum_class_for_literal_reference(reference, tree)?;
     let enum_def_id = enum_class.def_id?;
     let ordinal = enum_class
-        .enum_literals
+        .enum_literals()
         .iter()
         .position(|candidate| candidate.ident.text.as_ref() == literal)? as i64
         + 1;
@@ -61,13 +61,13 @@ fn enum_class_for_literal_reference<'a>(
     }
     let first_def_id = reference.root_def_id();
     let mut class = tree.get_class_by_def_id(first_def_id)?;
-    if !class.enum_literals.is_empty() {
+    if class.is_enumeration() {
         return Some(class);
     }
     for part in &reference.parts()[1..reference.parts().len() - 1] {
         class = class.classes.get(part.ident.as_str())?;
     }
-    (!class.enum_literals.is_empty()).then_some(class)
+    (class.is_enumeration()).then_some(class)
 }
 
 /// Count the literals of the enumeration type a dimension reference names
@@ -86,9 +86,11 @@ fn enum_literal_count_for_reference(
     tree: &ClassTree,
 ) -> Option<usize> {
     let def_id = reference.target_def_id()?;
-    tree.get_class_by_def_id(def_id)
-        .map(|class| class.enum_literals.len())
-        .filter(|count| *count > 0)
+    tree.get_class_by_def_id(def_id).and_then(|class| {
+        class
+            .concrete_enum_literals()
+            .map(|literals| literals.len())
+    })
 }
 
 #[cfg(test)]

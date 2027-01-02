@@ -228,7 +228,7 @@ impl<'a> MeModelSource<'a> {
                 max_step_duration_value_reference,
                 configuration,
             } => Ok((
-                crate::SolveRuntimeModel::copied(model),
+                crate::SolveRuntimeModel::copied(model)?,
                 rumoca_ir_solve::fmi::FmiEventIndicatorInventory::derive(model)?
                     .plan()
                     .clone(),

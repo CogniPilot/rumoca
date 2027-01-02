@@ -311,6 +311,10 @@ pub enum TensorLayoutCapability {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TargetFile {
+    /// This file presents the structured Algorithm Code reference, independent
+    /// of the policy selected for the emitted executable.
+    #[serde(default)]
+    pub structured_reference: bool,
     pub path: String,
     pub template: String,
     /// Shared render-environment name this artifact template is additionally
@@ -1397,6 +1401,14 @@ fn validate_target_manifest(manifest: &TargetManifest) -> Result<()> {
     }
     validate_fmi_options(manifest)?;
     for file in &manifest.files {
+        if file.structured_reference
+            && (manifest.ir != TargetTemplateIr::AlgorithmBlock || manifest.package.is_none())
+        {
+            bail!(
+                "[[files]] structured_reference requires an algorithm-block package (file '{}')",
+                file.path
+            );
+        }
         if file.each.is_some() && manifest.ir != TargetTemplateIr::Dae {
             bail!(
                 "[[files]] `each` (file '{}') is only valid for ir = \"dae\" targets",

@@ -19,6 +19,7 @@ pub(crate) trait TypeCheckTraversalCallbacks {
         &mut self,
         _comp: &ComponentReference,
         _context: ast::ComponentReferenceContext,
+        _value_required: bool,
         _type_table: &TypeTable,
     ) {
     }
@@ -63,6 +64,10 @@ pub(crate) trait TypeCheckTraversalCallbacks {
     /// Function-call discovery supplies no equation-target checker.
     const WHEN_ASSIGNMENT: Option<fn(&mut Self, &Expression)> = None;
 
+    fn translation_condition(&self, _condition: &Expression) -> Option<bool> {
+        None
+    }
+
     /// MLS §8.3.4: report which branch of an if-equation is selected at
     /// translation time.
     ///
@@ -83,6 +88,7 @@ struct TypeCheckTraversal<'a, C> {
     callbacks: &'a mut C,
     type_table: &'a TypeTable,
     when_depth: usize,
+    value_required: bool,
 }
 
 impl<C: TypeCheckTraversalCallbacks> TypeCheckTraversal<'_, C> {
@@ -91,7 +97,32 @@ impl<C: TypeCheckTraversalCallbacks> TypeCheckTraversal<'_, C> {
             callbacks,
             type_table,
             when_depth: 0,
+            value_required: true,
         }
+    }
+
+    /// MLS §3.3: every branch is typed, but its indices are only evaluated
+    /// if selected. A dynamic condition cannot prove either value is needed.
+    fn visit_conditional<'b, T>(
+        &mut self,
+        branches: impl Iterator<Item = (&'b Expression, T)>,
+        otherwise: T,
+        visit: impl Fn(&mut Self, T) -> ControlFlow<()>,
+    ) -> ControlFlow<()> {
+        let outer = self.value_required;
+        for (condition, body) in branches {
+            self.visit_expression(condition)?;
+            let decision = self
+                .value_required
+                .then(|| self.callbacks.translation_condition(condition))
+                .flatten();
+            self.value_required = decision == Some(true);
+            visit(self, body)?;
+            self.value_required = decision == Some(false);
+        }
+        let result = visit(self, otherwise);
+        self.value_required = outer;
+        result
     }
 
     fn visit_array_comprehension(
@@ -151,7 +182,7 @@ impl<C: TypeCheckTraversalCallbacks> Visitor for TypeCheckTraversal<'_, C> {
         context: ast::ComponentReferenceContext,
     ) -> ControlFlow<()> {
         self.callbacks
-            .on_component_reference(comp, context, self.type_table);
+            .on_component_reference(comp, context, self.value_required, self.type_table);
         self.visit_component_reference(comp)
     }
 
@@ -226,6 +257,20 @@ impl<C: TypeCheckTraversalCallbacks> Visitor for TypeCheckTraversal<'_, C> {
         result
     }
 
+    fn visit_if_statement(
+        &mut self,
+        blocks: &[ast::StatementBlock],
+        otherwise: Option<&[Statement]>,
+    ) -> ControlFlow<()> {
+        self.visit_conditional(
+            blocks
+                .iter()
+                .map(|block| (&block.cond, block.stmts.as_slice())),
+            otherwise.unwrap_or_default(),
+            |visitor, body| visitor.visit_each(body, Self::visit_statement),
+        )
+    }
+
     fn visit_for_statement(
         &mut self,
         indices: &[ast::ForIndex],
@@ -265,6 +310,20 @@ impl<C: TypeCheckTraversalCallbacks> Visitor for TypeCheckTraversal<'_, C> {
     }
 
     fn visit_expression(&mut self, expression: &Expression) -> ControlFlow<()> {
+        if let Expression::If {
+            branches,
+            else_branch,
+            ..
+        } = expression
+        {
+            self.visit_conditional(
+                branches.iter().map(|(condition, body)| (condition, body)),
+                else_branch.as_ref(),
+                Self::visit_expression,
+            )?;
+            self.callbacks.on_expression(expression, self.type_table);
+            return ControlFlow::Continue(());
+        }
         if let Expression::FieldAccess { base, field, .. } = expression {
             self.visit_expression(base)?;
             self.callbacks.on_field_access(base, field, self.type_table);

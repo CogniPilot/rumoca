@@ -13,7 +13,9 @@ mod structural_asserts;
 
 pub(crate) use assertion_levels::{predefined_assertion_levels, settle_assertion_levels};
 pub(crate) use component_binding_values::collect_component_binding_values;
-pub(crate) use context::{ConstantOccurrenceId, Context, RecordConstructorInput};
+pub(crate) use context::{
+    ConstantOccurrenceId, Context, PackageConstantAmbiguity, RecordConstructorInput,
+};
 pub(crate) use function_resolution::resolve_function_name;
 pub(crate) use parameter_inventory::ParameterInventory;
 use record_fields::{

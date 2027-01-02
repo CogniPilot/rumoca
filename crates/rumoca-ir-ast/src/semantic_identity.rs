@@ -157,7 +157,8 @@ impl Visitor for ExpressionIdentity {
     }
 }
 
-fn expressions_are_equivalent(existing: &Expression, incoming: &Expression) -> bool {
+/// Compare expressions without source locations, retaining reference identities.
+pub fn expressions_are_equivalent(existing: &Expression, incoming: &Expression) -> bool {
     expression_identity(existing) == expression_identity(incoming)
 }
 

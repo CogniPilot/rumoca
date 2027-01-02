@@ -1171,6 +1171,9 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
         expression: dae::ExprId<'dae>,
     ) -> Result<solve::Reg, LowerError> {
         let span = self.node(expression).provenance().span();
+        if let Some((start, _)) = self.emit_exact_integer_expression(expression)? {
+            return Ok(start);
+        }
         if crate::lower::typed_functions::ExactExpressionForm::is_real_integer_power(
             self.view, expression,
         ) {

@@ -98,15 +98,15 @@ fn pipeline_value_at(sim: &SimResult, name: &str, time: f64) -> f64 {
         .position(|candidate| candidate == name)
         .unwrap_or_else(|| panic!("trace should carry `{name}`; names={:?}", sim.names));
     let values = &sim.data[index];
-    let mut result = values[0];
+    let mut result = None;
     for (sample, &stamp) in sim.times.iter().enumerate() {
         if stamp <= time + 1.0e-9 {
-            result = values[sample];
+            result = Some(values[sample]);
         } else {
             break;
         }
     }
-    result
+    result.expect("pipeline trace has no sample at or before requested instant")
 }
 
 /// The reference's value as an `f64`.
@@ -130,7 +130,10 @@ fn disagreements(case: &Case, reference: &Trace, mode: SimSolverMode) -> Vec<Str
         for name in case.observed {
             let expected = reference_value_at(reference, case, name, probe);
             let actual = pipeline_value_at(&pipeline, name, probe);
-            if (expected - actual).abs() > VALUE_TOLERANCE {
+            if !expected.is_finite()
+                || !actual.is_finite()
+                || (expected - actual).abs() > VALUE_TOLERANCE
+            {
                 found.push(format!(
                     "  {model} / {mode:?}: `{name}` at t={probe} is {actual} in \
                      the pipeline and {expected} in the reference (rows {registry:?})",

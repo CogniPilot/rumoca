@@ -371,7 +371,9 @@ pub(super) fn flatten_equations_list(
             ast::Equation::FunctionCall { comp, args, .. } => {
                 let flattened =
                     flatten_function_call_equation(ctx, comp, args, prefix, span, def_map, origin)?;
-                if flattened.is_empty() && !is_side_effect_only_function(comp) {
+                if flattened.is_empty()
+                    && !is_side_effect_only_function(ctx.predefined_intrinsics, comp)
+                {
                     return Err(FlattenError::unsupported_equation(
                         format!(
                             "function call equation '{}' in nested context not yet supported",

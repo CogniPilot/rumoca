@@ -118,37 +118,68 @@ fn prepare_admitted<'source>(
             prepare_quotient(transformed, overrides, input_policy, SelectionCause::Source)?
         }
     };
-    require_always_states(model, &selection)?;
+    require_state_constraints(model, &selection)?;
     own_selection_loop_guards(selection)
 }
 
-/// MLS 3.7 §3.7.3: "It is an error if the variable cannot be selected as a
-/// state." Every continuous Real `StateSelect.always` scalar of `model` is one
-/// the prepared selection integrates; otherwise the selection is refused, naming
-/// the scalars.
-fn require_always_states(
+/// The primary and every executable alternate chart must honor mandatory
+/// source state selections. Check the issued source coordinate names (not
+/// generated storage names); derivative successors are distinct coordinates.
+fn require_state_constraints(
     model: &dae::Dae,
     selection: &PreparedSelection<'_>,
 ) -> Result<(), StructuralError> {
-    let integrated = selection
-        .integrated_names()?
-        .into_iter()
-        .collect::<std::collections::BTreeSet<_>>();
-    let omitted = model.inspect(|source| {
-        source
-            .variables()
-            .filter(|(_, variable)| requests_forced_state(*variable))
-            .flat_map(|(_, variable)| variable.scalar_names())
-            .filter(|name| !integrated.contains(name))
-            .collect::<Vec<_>>()
+    let (required, forbidden) = model.inspect(|source| {
+        let mut required = std::collections::BTreeSet::new();
+        let mut forbidden = std::collections::BTreeSet::new();
+        for (_, variable) in source.variables() {
+            if requests_forced_state(variable) {
+                required.extend(variable.scalar_names());
+            } else if variable.continuous_state_select() == Some(StateSelect::Never) {
+                forbidden.extend(variable.scalar_names());
+            }
+        }
+        (required, forbidden)
     });
-    if omitted.is_empty() {
+    if required.is_empty() && forbidden.is_empty() {
         return Ok(());
     }
-    Err(failure(format!(
-        "the StateSelect.always values {} cannot be selected as states (MLS 3.7 §4.9.7.1, §3.7.3)",
-        omitted.join(", ")
-    )))
+    let verify = |names: Vec<String>| -> Result<(), StructuralError> {
+        let integrated = names.into_iter().collect::<std::collections::BTreeSet<_>>();
+        let omitted = required
+            .difference(&integrated)
+            .cloned()
+            .collect::<Vec<_>>();
+        if !omitted.is_empty() {
+            return Err(failure(format!(
+                "the StateSelect.always values {} cannot be selected as states (MLS 3.7 §4.9.7.1, §3.7.3)",
+                omitted.join(", ")
+            )));
+        }
+        let kept = integrated
+            .intersection(&forbidden)
+            .cloned()
+            .collect::<Vec<_>>();
+        if !kept.is_empty() {
+            return Err(failure(format!(
+                "the StateSelect.never values {} remain integrated (MLS 3.7 §4.9.7.1, §3.7.3)",
+                kept.join(", ")
+            )));
+        }
+        Ok(())
+    };
+    verify(selection.integrated_names()?)?;
+    for alternate in selection.alternates.iter().flatten() {
+        verify(alternate.inspect(|system| source_names(system.view, system.state_coordinates))?)?;
+    }
+    Ok(())
+}
+
+fn integrates_never(view: dae::DaeView<'_>) -> bool {
+    view.variables().any(|(_, variable)| {
+        variable.role() == dae::VariableRole::State
+            && variable.continuous_state_select() == Some(StateSelect::Never)
+    })
 }
 
 /// SPEC_0044 ME-EVENT-008: after BLT, a relation inside `smooth` that reads
@@ -532,6 +563,7 @@ fn reduce_or_retain<'source>(
     // value and ranks above the retained source coordinates also reduces
     // (MLS 3.7 §4.9.7.1).
     if !prepared.manifold_requires_reduction()
+        && !prepared.as_dae().inspect(integrates_never)
         && !prepared
             .as_dae()
             .inspect(|view| integrates_preferred_value(model, &basis, view))
@@ -641,7 +673,7 @@ pub(crate) fn executes_reduced_selection(
     prepared: &PreparedDae<'_>,
 ) -> Result<bool, StructuralError> {
     if let Some(formal) = formal_below_retained_dimension(model, prepared)? {
-        if prepared.manifold_requires_reduction() {
+        if prepared.manifold_requires_reduction() || prepared.as_dae().inspect(integrates_never) {
             return Ok(true);
         }
         let basis = formal.inspect(|formal| {

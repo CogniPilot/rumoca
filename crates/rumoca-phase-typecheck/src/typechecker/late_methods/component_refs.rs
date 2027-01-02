@@ -18,6 +18,15 @@ impl TypeChecker {
         cr: &rumoca_ir_ast::ComponentReference,
         type_table: &TypeTable,
     ) -> Option<TypeId> {
+        // Resolve assigns a user literal the DefId of its enumeration.
+        // The type table is qualified, so a source spelling like F.b
+        // alone cannot identify the enclosing class's F.
+        if let Some(owner) = cr.target_def_id()
+            && let Some(&ty) = self.type_ids_by_def_id.get(&owner)
+            && matches!(type_table.get(ty), Some(Type::Enumeration(_)))
+        {
+            return Some(ty);
+        }
         match self.resolve_component_reference_type(cr, type_table) {
             Ok(type_id) if !type_id.is_unknown() => {
                 Self::filter_non_value_component_type(type_table, type_id)

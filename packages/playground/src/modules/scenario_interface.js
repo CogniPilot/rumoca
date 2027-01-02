@@ -28,21 +28,6 @@ function isWorkspaceConfigPath(path) {
     return normalized.split('/').pop()?.toLowerCase() === 'rumoca-workspace.toml';
 }
 
-function normalizeWorkspacePath(path) {
-    return String(path || '')
-        .replace(/\\/g, '/')
-        .replace(/^\/+/, '')
-        .replace(/\/+/g, '/')
-        .trim()
-        .split('/')
-        .filter((part) => part && part !== '.')
-        .join('/');
-}
-
-function isInsideSourceRoot(filePath, sourceRoot) {
-    return filePath === sourceRoot || filePath.startsWith(`${sourceRoot}/`);
-}
-
 function captureWorkspaceSourcesJson(workspaceFs) {
     const sources = {};
     for (const file of workspaceFs.listFiles()) {
@@ -61,27 +46,11 @@ function captureWorkspaceSourcesJson(workspaceFs) {
     return JSON.stringify(sources);
 }
 
-function captureWorkspaceSourceRootsJson(workspaceFs, sourceRootPaths) {
-    const roots = Array.isArray(sourceRootPaths)
-        ? sourceRootPaths.map(normalizeWorkspacePath).filter(Boolean)
-        : [];
-    if (roots.length === 0) {
-        return '{}';
-    }
-    const sources = {};
-    for (const file of workspaceFs.listFiles()) {
-        const filePath = normalizeWorkspacePath(file.path);
-        if (!filePath || !filePath.toLowerCase().endsWith('.mo')) {
-            continue;
-        }
-        if (typeof file.content !== 'string') {
-            continue;
-        }
-        if (roots.some((root) => isInsideSourceRoot(filePath, root))) {
-            sources[filePath] = file.content;
-        }
-    }
-    return JSON.stringify(sources);
+function planFromSnapshot(snapshot) {
+    return {
+        effectiveSourceRootPaths: snapshot?.effective?.sourceRootPaths ?? [],
+        declaredSourceRootPaths: snapshot?.declaredSourceRootPaths ?? [],
+    };
 }
 
 function applyScenarioPatch(workspaceFs, response) {
@@ -147,6 +116,11 @@ export function createScenarioInterface({ workspaceFs, runtimeBridge = null, onW
             timeoutMs,
         );
         const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+        if (command === 'rumoca.scenario.setScenarioConfig'
+            && Object.prototype.hasOwnProperty.call(payload, 'expectedContent')
+            && workspaceFs.getFileContent(payload.path) !== payload.expectedContent) {
+            throw new Error('Scenario changed while editing; raw text was preserved.');
+        }
         const result = applyScenarioPatch(workspaceFs, parsed);
         onWorkspaceMutation?.();
         return result;
@@ -175,19 +149,6 @@ export function createScenarioInterface({ workspaceFs, runtimeBridge = null, onW
         };
     }
 
-    async function getScenarioParameterOverrides(path) {
-        const scenarioPath = trimMaybeString(path);
-        if (!scenarioPath || !shared.isRumocaScenarioPath(scenarioPath)) {
-            return {};
-        }
-        const full = await executeScenarioCommand('rumoca.scenario.getScenarioConfigFull', {
-            path: scenarioPath,
-        });
-        const parameters = full?.config?.parameters;
-        return parameters && typeof parameters === 'object' && !Array.isArray(parameters)
-            ? parameters
-            : {};
-    }
 
     async function getParameterMetadata({
         path,
@@ -210,23 +171,20 @@ export function createScenarioInterface({ workspaceFs, runtimeBridge = null, onW
                 ...(trimMaybeString(path) ? { path: trimMaybeString(path) } : {}),
             },
         );
+        if (path && !simulationConfig?.effective) throw new Error(simulationConfig?.error || 'Could not validate selected scenario');
         const effective = simulationConfig?.effective || normalizeSimulationSettingsCurrent(fallback);
         const requestPayload = {
             source,
             modelName: selectedModel,
         };
-        const sourceRoots = captureWorkspaceSourceRootsJson(workspaceFs, effective?.sourceRootPaths);
-        if (sourceRoots !== '{}') {
-            requestPayload.sourceRoots = sourceRoots;
-        }
-        if (typeof workspaceSources === 'string') {
-            requestPayload.workspaceSources = workspaceSources;
-        } else {
-            requestPayload.workspaceSources = shared.workspaceModelicaSourcesJson(workspaceFs.listFiles(), {
-                excludePath: sourcePath,
-                excludeSourceRootPaths: effective?.sourceRootPaths,
-            });
-        }
+        const plan = planFromSnapshot(simulationConfig);
+        const assembled = shared.workspaceSourcesForPlan(workspaceFs.listFiles(), sourcePath, plan);
+        requestPayload.sourceRoots = assembled.sourceRoots;
+        // A supplied workspace map must still respect the selected exclusion catalogue.
+        const entries = typeof workspaceSources === 'string'
+            ? Object.entries(JSON.parse(workspaceSources)).map(([path, content]) => ({ path, content }))
+            : workspaceFs.listFiles();
+        requestPayload.workspaceSources = shared.workspaceSourcesForPlan(entries, sourcePath, plan).workspaceSources;
         const raw = await requestScenarioCommand(
             'rumoca.model.parameterMetadata',
             requestPayload,
@@ -239,23 +197,32 @@ export function createScenarioInterface({ workspaceFs, runtimeBridge = null, onW
         return Array.isArray(parsed?.parameters) ? parsed.parameters : [];
     }
 
-    async function startSimulation({ source, model, fallback, timeoutMs, workspaceSources = null, scenarioPath = '' }) {
+    async function startSimulation({ source, model, fallback, timeoutMs, workspaceSources = null, scenarioPath = '',
+        preparedConfig = null, expectedScenarioContent = undefined, sourcePath = '' }) {
         const selectedModel = trimMaybeString(model) || readSelectedSimulationModel();
         if (!selectedModel) {
             throw new Error('No simulation model selected');
         }
         setSelectedSimulationModel(selectedModel);
-        const simulationConfig = await executeScenarioCommand(
+        const checkRevision = () => {
+            if (scenarioPath && expectedScenarioContent !== undefined
+                && workspaceFs.getFileContent(scenarioPath) !== expectedScenarioContent) {
+                throw new Error('Scenario changed before run; reopen the updated scenario.');
+            }
+        };
+        checkRevision();
+        const simulationConfig = preparedConfig ?? await executeScenarioCommand(
             'rumoca.scenario.getSimulationConfig',
-            {
-                model: selectedModel,
-                fallback,
-                ...(trimMaybeString(scenarioPath) ? { path: trimMaybeString(scenarioPath) } : {}),
-            },
+            { model: selectedModel, fallback, ...(trimMaybeString(scenarioPath) ? { path: trimMaybeString(scenarioPath) } : {}) },
         );
-        const effective = simulationConfig?.effective || normalizeSimulationSettingsCurrent(fallback);
+        checkRevision();
+        if (scenarioPath && simulationConfig?.scenarioPath !== scenarioPath) {
+            throw new Error('Run settings do not belong to the selected scenario.');
+        }
+        if (!simulationConfig?.effective) throw new Error(simulationConfig?.error || 'Could not validate selected scenario');
+        const effective = simulationConfig.effective;
         const resolvedScenarioPath = trimMaybeString(scenarioPath) || trimMaybeString(simulationConfig?.scenarioPath);
-        const parameterOverrides = await getScenarioParameterOverrides(resolvedScenarioPath);
+        const parameterOverrides = simulationConfig.parameterOverrides ?? {};
         const requestPayload = {
             source,
             modelName: selectedModel,
@@ -272,12 +239,14 @@ export function createScenarioInterface({ workspaceFs, runtimeBridge = null, onW
         if (Object.keys(parameterOverrides).length > 0) {
             requestPayload.parameterOverrides = parameterOverrides;
         }
-        const sourceRoots = captureWorkspaceSourceRootsJson(workspaceFs, effective?.sourceRootPaths);
-        if (sourceRoots !== '{}') {
-            requestPayload.sourceRoots = sourceRoots;
-        }
+        const plan = planFromSnapshot(simulationConfig);
+        const assembled = shared.workspaceSourcesForPlan(workspaceFs.listFiles(), sourcePath, plan);
+        requestPayload.sourceRoots = assembled.sourceRoots;
         if (typeof workspaceSources === 'string') {
-            requestPayload.workspaceSources = workspaceSources;
+            const entries = Object.entries(JSON.parse(workspaceSources)).map(([path, content]) => ({ path, content }));
+            requestPayload.workspaceSources = shared.workspaceSourcesForPlan(entries, sourcePath, plan).workspaceSources;
+        } else if (scenarioPath) {
+            requestPayload.workspaceSources = assembled.workspaceSources;
         }
         const raw = await requestScenarioCommand(
             'rumoca.scenario.startSimulation',

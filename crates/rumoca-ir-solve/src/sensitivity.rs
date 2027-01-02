@@ -21,6 +21,7 @@
 
 #[rustfmt::skip]
 mod nodes;
+mod typed_calls;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -28,7 +29,8 @@ use rumoca_core::Span;
 
 use crate::{
     CompareOp, ExclusionReason, LinearOp, LinearOpSliceKind, ParameterClassification, Reg,
-    ScalarSlot, SolveProblem, SolveVisitor, event_writes, read_continuous_parameter_slots,
+    ScalarSlot, SolveExecutionSource, SolveProblem, SolvePureCallTable, SolveVisitor, event_writes,
+    read_continuous_parameter_slots,
 };
 
 /// Why a sensitivity problem cannot be constructed.
@@ -76,6 +78,10 @@ pub enum SensitivityRefusal {
     )]
     SwitchingSurface { span: Option<Span> },
     #[error(
+        "a retained typed function compares values whose switching dependence has not been proved; trajectory sensitivity is not admitted for this call"
+    )]
+    UnprovedPureCallRelation { span: Option<Span> },
+    #[error(
         "the directional-derivative seed spans {y_scalars} Y scalars but the solver vector has \
          {solver_count}"
     )]
@@ -111,7 +117,9 @@ impl SensitivityRefusal {
     #[must_use]
     pub const fn span(&self) -> Option<Span> {
         match self {
-            Self::EventValueRead { span } | Self::SwitchingSurface { span } => *span,
+            Self::EventValueRead { span }
+            | Self::SwitchingSurface { span }
+            | Self::UnprovedPureCallRelation { span } => *span,
             _ => None,
         }
     }
@@ -332,8 +340,9 @@ impl AdmittedRelation {
 }
 
 /// A sensitivity problem: every decision proved once.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub struct SensitivityProblem {
+    source: SolveExecutionSource,
     parameters: Vec<SensitivityParameter>,
     initial: InitialSensitivityPlan,
     states: usize,
@@ -345,12 +354,16 @@ pub struct SensitivityProblem {
 impl SensitivityProblem {
     /// Prove `problem` admits the variational equations for the parameters
     /// named in `requested`, judged against the parameter `classification` the
-    /// lowering computed once, and derive the construction.
+    /// lowering computed once, and derive the numerical construction. A raw
+    /// plan is not executable authority: the trajectory adapter accepts only
+    /// a correlated phase-owned admission.
     pub fn construct(
-        problem: &SolveProblem,
+        source: SolveExecutionSource,
         requested: &[String],
         classification: &ParameterClassification,
     ) -> Result<Self, SensitivityRefusal> {
+        let model = source.model();
+        let problem = &model.problem;
         prove_continuous(problem)?;
         let y_scalars = problem.layout.y_scalars();
         let solver_count = problem.solve_layout.solver_scalar_count();
@@ -362,15 +375,28 @@ impl SensitivityProblem {
         }
         let parameters = resolve_parameters(problem, requested, classification)?;
         let chosen: BTreeSet<usize> = parameters.iter().map(|parameter| parameter.slot).collect();
-        let relations = prove_no_switching_surface(problem, &chosen)?;
+        let relations = prove_no_switching_surface(problem, &model.pure_calls, &chosen)?;
+        let initial = initial_plan(problem)?;
+        let states = problem.solve_layout.state_scalar_count();
         Ok(Self {
+            source,
             parameters,
-            initial: initial_plan(problem)?,
-            states: problem.solve_layout.state_scalar_count(),
+            initial,
+            states,
             checkpoint: CheckpointPolicy::FIVE_NODE,
             settle: SettlePolicy::SIMULATION,
             relations,
         })
+    }
+
+    /// Borrow the immutable execution source for the phase-issued admission.
+    pub fn source(&self) -> &SolveExecutionSource {
+        &self.source
+    }
+
+    /// Exact immutable runtime source for which this proof was issued.
+    pub fn admits_source(&self, source: &SolveExecutionSource) -> bool {
+        std::ptr::eq(self.source.model(), source.model())
     }
 
     #[must_use]
@@ -503,6 +529,8 @@ fn resolve_parameters(
     classification: &ParameterClassification,
 ) -> Result<Vec<SensitivityParameter>, SensitivityRefusal> {
     let mut parameters: Vec<SensitivityParameter> = Vec::with_capacity(names.len());
+    let typed_slots = problem.solve_layout.real_parameter_slots();
+    let mut seen = BTreeSet::new();
     for name in names {
         match classification.verdict(name) {
             None => return Err(SensitivityRefusal::UnknownParameter(name.clone())),
@@ -514,10 +542,18 @@ fn resolve_parameters(
             }
             Some(Ok(())) => {}
         }
-        let Some(ScalarSlot::P { index, .. }) = problem.layout.binding(name) else {
+        let Some(slot @ ScalarSlot::P { index, .. }) = problem.layout.binding(name) else {
             return Err(SensitivityRefusal::UnknownParameter(name.clone()));
         };
-        if parameters.iter().any(|parameter| parameter.slot == index) {
+        // The storage declaration is an independent typed check; no name
+        // convention or externally supplied role can turn an input into P.
+        if !typed_slots.contains(slot) {
+            return Err(SensitivityRefusal::NotDifferentiable {
+                name: name.clone(),
+                reason: ExclusionReason::NotTunable,
+            });
+        }
+        if !seen.insert(index) {
             return Err(SensitivityRefusal::DuplicateParameter(name.clone()));
         }
         if let Some(state) = classification.baked_start(name) {
@@ -608,10 +644,12 @@ pub fn updates_read_algebraics(problem: &SolveProblem) -> bool {
 /// relations of chosen parameters that are admitted.
 fn prove_no_switching_surface(
     problem: &SolveProblem,
+    calls: &SolvePureCallTable,
     chosen: &BTreeSet<usize>,
 ) -> Result<Vec<AdmittedRelation>, SensitivityRefusal> {
     struct Scan<'a> {
         chosen: &'a BTreeSet<usize>,
+        calls: &'a SolvePureCallTable,
         relations: Vec<AdmittedRelation>,
     }
     impl SolveVisitor for Scan<'_> {
@@ -622,11 +660,14 @@ fn prove_no_switching_surface(
             kind: LinearOpSliceKind,
             ops: &[LinearOp],
         ) -> Result<(), Self::Error> {
-            Taint::new(self.chosen, slice_span(kind), &mut self.relations).scan(ops)
+            Taint::new(self.chosen, slice_span(kind), &mut self.relations)
+                .with_calls(Some(self.calls))
+                .scan(ops)
         }
     }
     let mut scan = Scan {
         chosen,
+        calls,
         relations: Vec::new(),
     };
     scan.visit_continuous_system(&problem.continuous)?;
@@ -684,9 +725,9 @@ struct Taint<'a> {
     chosen: &'a BTreeSet<usize>,
     span: Option<Span>,
     relations: &'a mut Vec<AdmittedRelation>,
-    flags: BTreeMap<Reg, Dependence>,
-    /// Registers that hold exactly a chosen parameter or a constant.
-    exact: BTreeMap<Reg, RelationOperand>,
+    calls: Option<&'a SolvePureCallTable>,
+    /// Nonoverlapping register runs; a wide tensor is one fact, not one item per scalar.
+    flags: BTreeMap<Reg, (u64, typed_calls::Fact)>,
     /// Every register at or above this one is unknown (a compact op whose
     /// extent is not enumerable).
     poisoned_from: Option<Reg>,
@@ -702,33 +743,125 @@ impl<'a> Taint<'a> {
             chosen,
             span,
             relations,
+            calls: None,
             flags: BTreeMap::new(),
-            exact: BTreeMap::new(),
             poisoned_from: None,
         }
     }
 
-    fn of(&self, reg: Reg) -> Dependence {
-        if self.poisoned_from.is_some_and(|from| reg >= from) {
-            return Dependence::STATE;
+    fn with_calls(mut self, calls: Option<&'a SolvePureCallTable>) -> Self {
+        self.calls = calls;
+        self
+    }
+
+    fn fact_range(&self, start: Reg, count: usize) -> typed_calls::Fact {
+        let Some(end) = u64::from(start).checked_add(count as u64) else {
+            return typed_calls::Fact::UNKNOWN;
+        };
+        if count == 0 {
+            return typed_calls::Fact::default();
         }
-        self.flags.get(&reg).copied().unwrap_or_default()
+        if self.poisoned_from.is_some_and(|from| u64::from(from) < end) {
+            return typed_calls::Fact::UNKNOWN;
+        }
+        let mut cursor = u64::from(start);
+        let mut fact: Option<typed_calls::Fact> = None;
+        if let Some((_, (last, value))) = self.flags.range(..=start).next_back()
+            && *last > cursor
+        {
+            cursor = *last;
+            fact = Some(*value);
+        }
+        for (&first, (last, value)) in self
+            .flags
+            .range((std::ops::Bound::Excluded(start), std::ops::Bound::Unbounded))
+            .take_while(|(key, _)| u64::from(**key) < end)
+        {
+            if u64::from(first) > cursor {
+                return typed_calls::Fact::UNKNOWN;
+            }
+            cursor = cursor.max(*last);
+            fact = Some(fact.map_or(*value, |prior| prior.join(*value)));
+        }
+        if cursor < end {
+            return typed_calls::Fact::UNKNOWN;
+        }
+        let mut fact = fact.unwrap_or(typed_calls::Fact::UNKNOWN);
+        if count != 1 {
+            fact.exact = None;
+        }
+        fact
+    }
+
+    fn set_range(&mut self, start: Reg, count: usize, fact: typed_calls::Fact) {
+        if count == 0 {
+            return;
+        }
+        let Some(end) = u64::from(start)
+            .checked_add(count as u64)
+            .filter(|end| *end <= u64::from(Reg::MAX) + 1)
+        else {
+            self.poisoned_from = Some(self.poisoned_from.map_or(start, |from| from.min(start)));
+            return;
+        };
+        // Split overlapping facts; the newer defining operation owns the
+        // exact register range while unaffected left/right pieces survive.
+        let mut overlaps = Vec::new();
+        if let Some((&first, (last, _))) = self.flags.range(..start).next_back()
+            && *last > u64::from(start)
+        {
+            overlaps.push(first);
+        }
+        overlaps.extend(
+            self.flags
+                .range(start..)
+                .take_while(|(key, _)| u64::from(**key) < end)
+                .map(|(&key, _)| key),
+        );
+        for key in overlaps {
+            let (last, old) = self.flags.remove(&key).expect("collected overlapping run");
+            if key < start {
+                self.flags.insert(key, (u64::from(start), old));
+            }
+            if end < last {
+                self.flags.insert(end as Reg, (last, old));
+            }
+        }
+        self.flags.insert(start, (end, fact));
+    }
+
+    fn of(&self, reg: Reg) -> Dependence {
+        self.fact_range(reg, 1).dependence
     }
 
     fn set(&mut self, dst: Reg, flags: Dependence) {
-        self.flags.insert(dst, flags);
-        self.exact.remove(&dst);
+        self.set_range(
+            dst,
+            1,
+            typed_calls::Fact {
+                dependence: flags,
+                exact: None,
+            },
+        );
     }
 
     fn set_exact(&mut self, dst: Reg, flags: Dependence, operand: RelationOperand) {
-        self.set(dst, flags);
-        self.exact.insert(dst, operand);
+        self.set_range(
+            dst,
+            1,
+            typed_calls::Fact {
+                dependence: flags,
+                exact: Some(operand),
+            },
+        );
     }
 
     /// Record a relation of a chosen parameter that the register dataflow shows
     /// is a direct comparison of a parameter with a constant or another one.
     fn record_relation(&mut self, op: CompareOp, lhs: Reg, rhs: Reg) {
-        let (Some(&left), Some(&right)) = (self.exact.get(&lhs), self.exact.get(&rhs)) else {
+        let (Some(left), Some(right)) =
+            (self.fact_range(lhs, 1).exact, self.fact_range(rhs, 1).exact)
+        else {
             return;
         };
         let relation = AdmittedRelation {
@@ -751,6 +884,8 @@ impl<'a> Taint<'a> {
         Ok(())
     }
 
+    // SPEC_0021: Exception - exhaustive structural scalar/typed-call dispatch.
+    #[allow(clippy::too_many_lines)]
     fn step(&mut self, op: &LinearOp) -> Result<(), SensitivityRefusal> {
         match op {
             LinearOp::Const { dst, value } => {
@@ -768,7 +903,11 @@ impl<'a> Taint<'a> {
                 index,
                 ..
             } => {
-                let hit = (*base..base + count).any(|slot| self.chosen.contains(&slot));
+                let hit = self
+                    .chosen
+                    .range(*base..base.saturating_add(*count))
+                    .next()
+                    .is_some();
                 let flags = if hit {
                     Dependence::CHOSEN
                 } else {
@@ -777,11 +916,7 @@ impl<'a> Taint<'a> {
                 self.set(*dst, flags.union(self.of(*index)));
             }
             LinearOp::Move { dst, src } => {
-                let exact = self.exact.get(src).copied();
-                self.set(*dst, self.of(*src));
-                if let Some(operand) = exact {
-                    self.exact.insert(*dst, operand);
-                }
+                self.set_range(*dst, 1, self.fact_range(*src, 1));
             }
             LinearOp::Unary { dst, arg: src, .. } => self.set(*dst, self.of(*src)),
             LinearOp::Binary { dst, lhs, rhs, .. } => {
@@ -792,12 +927,17 @@ impl<'a> Taint<'a> {
                 cond,
                 if_true,
                 if_false,
-            } => self.set(
-                *dst,
-                self.of(*cond)
-                    .union(self.of(*if_true))
-                    .union(self.of(*if_false)),
-            ),
+            } => {
+                if self.of(*cond).switches() {
+                    return Err(SensitivityRefusal::SwitchingSurface { span: self.span });
+                }
+                self.set(
+                    *dst,
+                    self.of(*cond)
+                        .union(self.of(*if_true))
+                        .union(self.of(*if_false)),
+                );
+            }
             LinearOp::Compare { dst, op, lhs, rhs } => {
                 let flags = self.of(*lhs).union(self.of(*rhs));
                 if flags.switches() {
@@ -806,12 +946,196 @@ impl<'a> Taint<'a> {
                 self.record_relation(*op, *lhs, *rhs);
                 self.set(*dst, flags);
             }
+            LinearOp::PureCall {
+                site,
+                input_starts,
+                dst_start,
+            } => self.typed_call(
+                (site.owner(), false),
+                input_starts,
+                (site.inputs(), site.outputs()),
+                *dst_start,
+            )?,
+            LinearOp::PureCallDirectional {
+                site,
+                input_starts,
+                dst_start,
+            } => self.typed_call(
+                (site.owner(), true),
+                input_starts,
+                (site.inputs(), site.outputs()),
+                *dst_start,
+            )?,
+            LinearOp::TensorLoad {
+                dst_start,
+                input: crate::TensorInputKind::P,
+                input_start,
+                count,
+                lanes,
+                ..
+            } if *lanes == 1 => {
+                let chosen = self
+                    .chosen
+                    .range(*input_start..input_start.saturating_add(*count))
+                    .next()
+                    .is_some();
+                let dependence = if chosen {
+                    Dependence::CHOSEN
+                } else {
+                    Dependence::NONE
+                };
+                self.set_range(
+                    *dst_start,
+                    *count,
+                    typed_calls::Fact {
+                        dependence,
+                        exact: if chosen && *count == 1 {
+                            Some(RelationOperand::Parameter(*input_start))
+                        } else {
+                            None
+                        },
+                    },
+                );
+            }
             LinearOp::StoreOutput { .. }
             | LinearOp::StoreOutputRange { .. }
             | LinearOp::StoreOutputFoldTensorUpdate(_) => {}
             _ => self.other(op)?,
         }
         Ok(())
+    }
+
+    fn typed_call(
+        &mut self,
+        (owner, directional): (crate::SolvePureCallOwnerId, bool),
+        input_starts: &[Reg],
+        (input_types, output_types): (&[crate::SolveValueType], &[crate::SolvePureCallOutput]),
+        mut start: Reg,
+    ) -> Result<(), SensitivityRefusal> {
+        let table = self
+            .calls
+            .ok_or(SensitivityRefusal::UnprovedPureCallRelation { span: self.span })?;
+        let inputs = input_starts
+            .iter()
+            .zip(input_types)
+            .map(|(start, ty)| self.fact_range(*start, ty.scalar_count() as usize))
+            .collect();
+        let outputs =
+            typed_calls::analyze(table, owner, directional, inputs, self.relations, self.span)?;
+        if outputs.len() != output_types.len() {
+            return Err(SensitivityRefusal::UnprovedPureCallRelation { span: self.span });
+        }
+        for (output, fact) in output_types.iter().zip(outputs) {
+            let count = output.value_type().scalar_count() as usize;
+            self.set_range(start, count, fact);
+            start = start
+                .checked_add(count as Reg)
+                .ok_or(SensitivityRefusal::UnprovedPureCallRelation { span: self.span })?;
+        }
+        Ok(())
+    }
+
+    /// Whole-leaf dependence over compact register ranges without materializing
+    /// tensor coordinates. Bounding strided reads may conservatively include
+    /// untouched lanes, never omit a source.
+    // SPEC_0021: Exception - compact operator access table.
+    #[allow(clippy::too_many_lines)]
+    fn compact_dependence(&self, op: &LinearOp) -> Option<Dependence> {
+        let range = |start, count| self.fact_range(start, count).dependence;
+        let width = |count: usize, stride: usize, lanes: usize| {
+            count
+                .saturating_sub(1)
+                .saturating_mul(stride)
+                .saturating_add(lanes)
+        };
+        let size = |dimensions: &[u32]| {
+            dimensions
+                .iter()
+                .fold(1usize, |n, extent| n.saturating_mul(*extent as usize))
+        };
+        let dependence = match op {
+            LinearOp::TensorIdentity { .. } => Dependence::NONE,
+            LinearOp::TensorFill {
+                value_start, lanes, ..
+            } => range(*value_start, *lanes),
+            LinearOp::TensorBinary {
+                lhs_start,
+                rhs_start,
+                count,
+                lhs_stride,
+                rhs_stride,
+                lanes,
+                ..
+            } => range(*lhs_start, width(*count, *lhs_stride, *lanes))
+                .union(range(*rhs_start, width(*count, *rhs_stride, *lanes))),
+            LinearOp::TensorIntegerPower {
+                src_start,
+                count,
+                lanes,
+                ..
+            } => range(*src_start, count.saturating_mul(*lanes)),
+            LinearOp::TensorCross {
+                lhs_start,
+                rhs_start,
+                lanes,
+                ..
+            } => range(*lhs_start, 3usize.saturating_mul(*lanes))
+                .union(range(*rhs_start, 3usize.saturating_mul(*lanes))),
+            LinearOp::TensorTranspose {
+                src_start,
+                rows,
+                columns,
+                element_width,
+                lanes,
+                ..
+            } => range(
+                *src_start,
+                rows.saturating_mul(*columns)
+                    .saturating_mul(*element_width)
+                    .saturating_mul(*lanes),
+            ),
+            LinearOp::MatrixMultiply {
+                lhs_start,
+                rhs_start,
+                rows,
+                inner,
+                columns,
+                lanes,
+                ..
+            } => range(
+                *lhs_start,
+                rows.saturating_mul(*inner).saturating_mul(*lanes),
+            )
+            .union(range(
+                *rhs_start,
+                inner.saturating_mul(*columns).saturating_mul(*lanes),
+            )),
+            LinearOp::TensorConcatenate { sources, lanes, .. } => {
+                sources.iter().fold(Dependence::NONE, |all, source| {
+                    all.union(range(
+                        source.start,
+                        size(&source.dimensions).saturating_mul(*lanes),
+                    ))
+                })
+            }
+            LinearOp::DotProduct {
+                lhs_start,
+                rhs_start,
+                count,
+                lhs_stride,
+                rhs_stride,
+                ..
+            } => range(*lhs_start, width(*count, *lhs_stride, 1))
+                .union(range(*rhs_start, width(*count, *rhs_stride, 1))),
+            LinearOp::LinearSolveComponent {
+                matrix_start,
+                rhs_start,
+                n,
+                ..
+            } => range(*matrix_start, n.saturating_mul(*n)).union(range(*rhs_start, *n)),
+            _ => return None,
+        };
+        Some(dependence)
     }
 
     /// Any other op: its results are unknown, so a possible state dependence;
@@ -822,30 +1146,38 @@ impl<'a> Taint<'a> {
             | LinearOp::GuardedFunctionFold { program, .. }
             | LinearOp::StoreOutputFunctionFold { program, .. } => {
                 for region in program.regions() {
-                    Taint::new(self.chosen, self.span, &mut *self.relations).scan(region)?;
+                    Taint::new(self.chosen, self.span, &mut *self.relations)
+                        .with_calls(self.calls)
+                        .scan(region)?;
                 }
             }
             LinearOp::FunctionConditional { program, .. } => {
                 for arm in &program.arms {
                     Taint::new(self.chosen, self.span, &mut *self.relations)
+                        .with_calls(self.calls)
                         .scan(&arm.condition)?;
-                    Taint::new(self.chosen, self.span, &mut *self.relations).scan(&arm.result)?;
+                    Taint::new(self.chosen, self.span, &mut *self.relations)
+                        .with_calls(self.calls)
+                        .scan(&arm.result)?;
                 }
-                Taint::new(self.chosen, self.span, &mut *self.relations).scan(&program.fallback)?;
+                Taint::new(self.chosen, self.span, &mut *self.relations)
+                    .with_calls(self.calls)
+                    .scan(&program.fallback)?;
             }
             _ => {}
         }
         let Some(dst) = op.dst_register() else {
             return Ok(());
         };
-        let count = op.dst_register_count();
-        if count > (1 << 20) {
-            self.poisoned_from = Some(self.poisoned_from.map_or(dst, |from| from.min(dst)));
-        } else {
-            for offset in 0..count {
-                self.set(dst + offset as Reg, Dependence::STATE);
-            }
-        }
+        let dependence = self.compact_dependence(op).unwrap_or(Dependence::STATE);
+        self.set_range(
+            dst,
+            op.dst_register_count(),
+            typed_calls::Fact {
+                dependence,
+                exact: None,
+            },
+        );
         Ok(())
     }
 }
@@ -879,6 +1211,63 @@ mod tests {
                 rhs: 1,
             },
         ]
+    }
+
+    #[test]
+    fn compact_register_writes_preserve_overlapping_fact_ranges() {
+        let facts = [
+            Dependence::NONE,
+            Dependence::CHOSEN,
+            Dependence::TIME,
+            Dependence::STATE,
+        ];
+        for first in 0..4 {
+            for end in first + 1..=4 {
+                for second in 0..4 {
+                    for finish in second + 1..=4 {
+                        for a in facts {
+                            for b in facts {
+                                let chosen = BTreeSet::new();
+                                let mut relations = Vec::new();
+                                let mut scan = Taint::new(&chosen, None, &mut relations);
+                                scan.set_range(0, 4, typed_calls::Fact::default());
+                                let mut reference = [Dependence::NONE; 4];
+                                scan.set_range(
+                                    first as Reg,
+                                    end - first,
+                                    typed_calls::Fact {
+                                        dependence: a,
+                                        exact: None,
+                                    },
+                                );
+                                reference[first..end].fill(a);
+                                scan.set_range(
+                                    second as Reg,
+                                    finish - second,
+                                    typed_calls::Fact {
+                                        dependence: b,
+                                        exact: None,
+                                    },
+                                );
+                                reference[second..finish].fill(b);
+                                for lo in 0..4 {
+                                    for hi in lo + 1..=4 {
+                                        let expected = reference[lo..hi]
+                                            .iter()
+                                            .copied()
+                                            .fold(Dependence::NONE, Dependence::union);
+                                        assert_eq!(
+                                            scan.fact_range(lo as Reg, hi - lo).dependence,
+                                            expected
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     #[test]
@@ -1055,6 +1444,7 @@ mod tests {
 
     fn problem_with(relations: Vec<AdmittedRelation>) -> SensitivityProblem {
         SensitivityProblem {
+            source: SolveExecutionSource::new(crate::SolveModel::default()).unwrap(),
             parameters: vec![SensitivityParameter {
                 name: "C".to_string(),
                 slot: 3,

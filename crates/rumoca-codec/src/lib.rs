@@ -26,19 +26,19 @@ pub mod config {
 
 /// Encode a `SignalFrame` into wire bytes.
 pub trait PackCodec: Send + Sync {
-    fn pack(&self, frame: &SignalFrame) -> Vec<u8>;
+    fn pack(&self, frame: &SignalFrame) -> anyhow::Result<Vec<u8>>;
 }
 
 /// Decode wire bytes into a `SignalFrame`.
 pub trait UnpackCodec: Send + Sync {
-    fn unpack(&self, bytes: &[u8]) -> SignalFrame;
+    fn unpack(&self, bytes: &[u8]) -> anyhow::Result<SignalFrame>;
     fn expected_size(&self) -> usize;
 }
 
 struct FlatbuffersPack(rumoca_codec_flatbuffers::codec::PackCodec);
 
 impl PackCodec for FlatbuffersPack {
-    fn pack(&self, frame: &SignalFrame) -> Vec<u8> {
+    fn pack(&self, frame: &SignalFrame) -> anyhow::Result<Vec<u8>> {
         self.0.pack(frame)
     }
 }
@@ -46,7 +46,7 @@ impl PackCodec for FlatbuffersPack {
 struct FlatbuffersUnpack(rumoca_codec_flatbuffers::codec::UnpackCodec);
 
 impl UnpackCodec for FlatbuffersUnpack {
-    fn unpack(&self, bytes: &[u8]) -> SignalFrame {
+    fn unpack(&self, bytes: &[u8]) -> anyhow::Result<SignalFrame> {
         self.0.unpack(bytes)
     }
     fn expected_size(&self) -> usize {

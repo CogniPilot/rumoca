@@ -20,6 +20,7 @@ mod program;
 
 #[derive(Default)]
 struct PreparedCalls<'a, 'table> {
+    extra: &'a [Arc<solve::ScalarProgramBlock>],
     /// The folds the selected host target forks onto threads, if any.
     host_forks: Option<&'a solve::SolveHostForks>,
     deferred: Option<&'a PreparedDeferredCarries<'table>>,
@@ -348,6 +349,7 @@ impl PureCallFamilies {
         component: &'table solve::fmi::FmiCCodegenView,
         fixed: &BTreeMap<usize, bool>,
         emit_directional: bool,
+        extra: &[Arc<solve::ScalarProgramBlock>],
     ) -> Result<(Self, solve::SpecializedFrames<'table>), CodegenError> {
         let table = component.pure_calls();
         let portable = component.device_arithmetic() == solve::SolveDeviceArithmetic::Portable;
@@ -355,11 +357,12 @@ impl PureCallFamilies {
         // table. Link their results only after both are prepared.
         let (families, (grouped_prefix, packed, deferred)) = rayon::join(
             || {
-                let reachable = ReachableCallOwners::for_model(
+                let reachable = ReachableCallOwners::including_programs(
                     table,
                     component.problem(),
                     component.artifacts(),
                     emit_directional,
+                    extra.iter().map(Arc::as_ref),
                 )
                 .ok_or_else(|| {
                     CodegenError::template("FMI call closure contains a foreign owner")
@@ -396,6 +399,7 @@ impl PureCallFamilies {
             fixed,
             component.integer_deployment(),
             PreparedCalls {
+                extra,
                 host_forks: component.host_forks(),
                 deferred: Some(&deferred),
                 grouped_prefix: grouped_prefix.as_ref(),
@@ -431,6 +435,9 @@ impl PureCallFamilies {
         };
         let Ok(()) = demands.visit_solve_problem(problem);
         let Ok(()) = demands.visit_solve_artifacts(artifacts);
+        for block in prepared.extra {
+            let Ok(()) = demands.visit_scalar_program_block(block);
+        }
         let ScalarDemands { values, bound, .. } = demands;
         let specialized = self.link_prepared_demands(table, values, bound, &prepared)?;
         Ok((self, specialized))

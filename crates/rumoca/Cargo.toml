@@ -220,7 +220,7 @@ tungstenite = { workspace = true }
 walkdir = { workspace = true }
 serde = { workspace = true }
 syn = { workspace = true }
-proc-macro2 = { workspace = true }
+proc-macro2 = { workspace = true, features = ["span-locations"] }
 # Direct phase access for debugging/analysis tests
 rumoca-ir-ast = { workspace = true }
 rumoca-ir-flat = { workspace = true }

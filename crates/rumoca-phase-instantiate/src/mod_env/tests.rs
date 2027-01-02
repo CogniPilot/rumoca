@@ -116,6 +116,8 @@ fn indexed_modifier_resolution_rejects_unsupported_selections() {
 
 fn make_name(name: &str) -> ast::Name {
     ast::Name {
+        resolved_path: Vec::new(),
+        absolute: false,
         name: vec![make_token(name)],
         def_id: None,
     }
@@ -1388,6 +1390,8 @@ fn test_propagate_record_binding_projects_through_unique_constructor_record_fiel
         ast::Component {
             def_id: Some(outer_inner_params_def_id),
             type_name: ast::Name {
+                resolved_path: Vec::new(),
+                absolute: false,
                 name: vec![make_token("Pkg"), make_token("Inner")],
                 def_id: Some(inner_def_id),
             },

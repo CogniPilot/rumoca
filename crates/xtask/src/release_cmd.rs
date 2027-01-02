@@ -21,9 +21,9 @@ struct ReleaseEdits {
     package_json: String,
 }
 
-pub(crate) fn cmd_release(mut args: ReleaseArgs) -> Result<()> {
+pub(crate) fn cmd_release(args: ReleaseArgs) -> Result<()> {
     validate_semver(&args.version)?;
-    normalize_release_flags(&mut args);
+    ensure_version_bump_only(&args)?;
     let root = crate::repo_root();
     ensure_release_worktree_state(&root, &args)?;
     let paths = release_paths(&root);
@@ -41,16 +41,16 @@ pub(crate) fn cmd_release(mut args: ReleaseArgs) -> Result<()> {
     Ok(())
 }
 
-fn normalize_release_flags(args: &mut ReleaseArgs) {
-    if args.push {
-        args.commit = true;
-        args.tag = true;
-    }
+fn ensure_version_bump_only(args: &ReleaseArgs) -> Result<()> {
+    ensure!(
+        !args.push && !args.tag,
+        "release is a version-bump preparation command: submit the bump through a reviewed PR, then tag its qualified main commit"
+    );
+    Ok(())
 }
 
 fn ensure_release_worktree_state(root: &Path, args: &ReleaseArgs) -> Result<()> {
     if args.allow_dirty {
-        ensure_release_push_branch(root, args)?;
         return Ok(());
     }
     let mut status = Command::new("git");
@@ -59,26 +59,6 @@ fn ensure_release_worktree_state(root: &Path, args: &ReleaseArgs) -> Result<()> 
     ensure!(
         output.trim().is_empty(),
         "working tree is not clean; pass --allow-dirty to override"
-    );
-    ensure_release_push_branch(root, args)?;
-    Ok(())
-}
-
-fn ensure_release_push_branch(root: &Path, args: &ReleaseArgs) -> Result<()> {
-    if !args.push {
-        return Ok(());
-    }
-    let mut branch = Command::new("git");
-    branch
-        .arg("rev-parse")
-        .arg("--abbrev-ref")
-        .arg("HEAD")
-        .current_dir(root);
-    let current_branch = crate::run_capture(branch)?;
-    ensure!(
-        current_branch.trim() == "main",
-        "release --push must run from branch 'main' (current: '{}')",
-        current_branch.trim()
     );
     Ok(())
 }
@@ -143,12 +123,6 @@ fn run_release_git_steps(root: &Path, args: &ReleaseArgs) -> Result<()> {
     if args.commit {
         run_release_git_commit(root, &args.version)?;
     }
-    if args.tag {
-        run_release_git_tag(root, &args.version)?;
-    }
-    if args.push {
-        run_release_git_push(root, &args.version)?;
-    }
     Ok(())
 }
 
@@ -170,47 +144,6 @@ fn run_release_git_commit(root: &Path, version: &str) -> Result<()> {
         .arg(format!("Release v{version}"))
         .current_dir(root);
     crate::run_status(commit)
-}
-
-fn run_release_git_tag(root: &Path, version: &str) -> Result<()> {
-    let tag = format!("v{version}");
-    // Tolerate a re-run (e.g. phase 2 retried) as long as the existing tag still
-    // points at the commit we are about to release.
-    let mut list = Command::new("git");
-    list.arg("tag").arg("--list").arg(&tag).current_dir(root);
-    if !crate::run_capture(list)?.trim().is_empty() {
-        let mut points = Command::new("git");
-        points
-            .arg("tag")
-            .arg("--points-at")
-            .arg("HEAD")
-            .current_dir(root);
-        let at_head = crate::run_capture(points)?;
-        ensure!(
-            at_head.lines().any(|line| line.trim() == tag),
-            "tag {tag} already exists but does not point at HEAD; \
-             delete it or choose a new version"
-        );
-        println!("Tag {tag} already exists at HEAD; reusing it.");
-        return Ok(());
-    }
-    let mut create = Command::new("git");
-    create.arg("tag").arg(&tag).current_dir(root);
-    crate::run_status(create)
-}
-
-fn run_release_git_push(root: &Path, version: &str) -> Result<()> {
-    // Push the bump commit and the release tag together. Heavy build jobs and
-    // deploy are gated to the tag ref (and PRs), so the main-ref run only lints
-    // and tests while the tag-ref run builds and deploys exactly once.
-    let mut push_main_and_tag = Command::new("git");
-    push_main_and_tag
-        .arg("push")
-        .arg("origin")
-        .arg("main")
-        .arg(format!("refs/tags/v{version}"))
-        .current_dir(root);
-    crate::run_status(push_main_and_tag)
 }
 
 fn read_file_string(path: &Path) -> Result<String> {
@@ -265,7 +198,7 @@ fn validate_semver(version: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::{
-        ReleaseEdits, ReleasePaths, normalize_release_flags, replace_json_version_line,
+        ReleaseEdits, ReleasePaths, ensure_version_bump_only, replace_json_version_line,
         write_release_edits,
     };
     use crate::ReleaseArgs;
@@ -282,12 +215,14 @@ mod tests {
     }
 
     #[test]
-    fn push_implies_commit_and_tag() {
-        let mut a = args();
-        a.push = true;
-        normalize_release_flags(&mut a);
-        assert!(a.commit, "--push must commit the bump");
-        assert!(a.tag, "--push must create the tag (pushed alongside main)");
+    fn release_bump_cannot_tag_or_push_an_unreviewed_commit() {
+        for (push, tag) in [(true, false), (false, true), (true, true)] {
+            let mut a = args();
+            a.push = push;
+            a.tag = tag;
+            assert!(ensure_version_bump_only(&a).is_err());
+        }
+        assert!(ensure_version_bump_only(&args()).is_ok());
     }
 
     #[test]

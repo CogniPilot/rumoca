@@ -1,0 +1,10 @@
+{%- if solve_blocks.jax_rhs_abi not in ["array-v1", "checked-status-v1"] %}
+{{ fail("unsupported-feature:jax.rhs-abi-not-issued") }}
+{%- endif %}
+{
+  "schema_version": 1,
+  "target": "jax-ode",
+  "rhs_abi": "{{ solve_blocks.jax_rhs_abi }}",
+  "checked_entry": "rhs_checked",
+  "requires_error_consumption": {{ "true" if solve_blocks.jax_rhs_abi == "checked-status-v1" else "false" }}
+}

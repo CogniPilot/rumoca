@@ -31,6 +31,5 @@ pub(super) struct StrictCompileWarnings {
     pub(super) synthesized_inner_messages: Vec<String>,
     pub(super) structural_selections: Vec<rumoca_phase_dae::StructuralSelection>,
     pub(super) unevaluated_calls: Vec<rumoca_phase_dae::UnevaluatedCallEquation>,
-    pub(super) package_constant_ambiguities: Vec<rumoca_ir_flat::PackageConstantAmbiguity>,
     pub(super) ignored_call_equations: Vec<rumoca_ir_flat::IgnoredCallEquation>,
 }

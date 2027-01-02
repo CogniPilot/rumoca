@@ -10,18 +10,19 @@ use rumoca_ir_ast as ast;
 /// Handles `Connections.root(a)`, `Connections.branch(a, b)`, and
 /// `Connections.potentialRoot(a, priority)` (MLS §9.4).
 pub(super) fn extract_vcg_data_from_function_call(
+    intrinsics: ast::PredefinedIntrinsicIds,
     comp: &ast::ComponentReference,
     args: &[ast::Expression],
     prefix: &ast::QualifiedName,
 ) -> Result<FlattenedEquations, FlattenError> {
     let mut result = FlattenedEquations::default();
-    if is_connections_root_call(comp)
+    if intrinsics.graph_operator(comp.target_def_id()) == Some("root")
         && let Some(ref_arg) = args.first()
         && let ast::Expression::ComponentReference(cr) = ref_arg
     {
         result.definite_roots.push(build_qualified_name(prefix, cr));
     }
-    if is_connections_branch_call(comp)
+    if intrinsics.graph_operator(comp.target_def_id()) == Some("branch")
         && args.len() >= 2
         && let ast::Expression::ComponentReference(cr_a) = &args[0]
         && let ast::Expression::ComponentReference(cr_b) = &args[1]
@@ -30,7 +31,7 @@ pub(super) fn extract_vcg_data_from_function_call(
         let path_b = build_qualified_name(prefix, cr_b);
         result.branches.push((path_a, path_b));
     }
-    if is_connections_potential_root_call(comp)
+    if intrinsics.graph_operator(comp.target_def_id()) == Some("potentialRoot")
         && let Some(ref_arg) = args.first()
         && let ast::Expression::ComponentReference(cr) = ref_arg
     {
@@ -44,7 +45,12 @@ pub(super) fn extract_vcg_data_from_function_call(
 
 /// Remember the first dropped standalone call to this callee for diagnostics.
 pub(super) fn record_ignored_call_equation(ctx: &crate::Context, comp: &ast::ComponentReference) {
-    if super::is_assert_function_call(comp) || is_connections_graph_function(comp) {
+    if super::is_assert_function_call(ctx, comp)
+        || ctx
+            .predefined_intrinsics
+            .graph_operator(comp.target_def_id())
+            .is_some()
+    {
         return;
     }
     let function = comp.to_string();
@@ -72,7 +78,10 @@ pub(super) fn record_ignored_call_equation(ctx: &crate::Context, comp: &ast::Com
 /// - Connections.branch() - creates a required edge in the virtual connection graph
 /// - Connections.root() - defines a definite root node
 /// - Connections.potentialRoot() - defines a potential root with priority
-pub(super) fn is_side_effect_only_function(comp: &ast::ComponentReference) -> bool {
+pub(super) fn is_side_effect_only_function(
+    intrinsics: ast::PredefinedIntrinsicIds,
+    comp: &ast::ComponentReference,
+) -> bool {
     // Get the last part of the component reference (the actual function name).
     let func_name = comp
         .parts
@@ -85,7 +94,7 @@ pub(super) fn is_side_effect_only_function(comp: &ast::ComponentReference) -> bo
         func_name,
         "assert" | "terminate" | "print" | "close" | "readLine" | "error"
     ) || is_streams_utility_function(comp)
-        || is_connections_graph_function(comp)
+        || intrinsics.graph_operator(comp.target_def_id()).is_some()
 }
 
 /// Check if a function is from Modelica.Utilities.Streams (file I/O).
@@ -94,70 +103,6 @@ fn is_streams_utility_function(comp: &ast::ComponentReference) -> bool {
     comp.parts
         .iter()
         .any(|p| p.ident.text.as_ref() == "Streams")
-}
-
-/// Check if a function is a Connections.* graph function (MLS §9.4).
-/// These establish the virtual connection graph structure for overconstrained connectors
-/// but don't contribute equations to the DAE system.
-fn is_connections_graph_function(comp: &ast::ComponentReference) -> bool {
-    // Check if the path is Connections.branch, Connections.root, Connections.potentialRoot,
-    // Connections.isRoot, or Connections.rooted.
-    if comp.parts.len() >= 2 {
-        let parent = comp
-            .parts
-            .first()
-            .map(|p| p.ident.text.as_ref())
-            .unwrap_or("");
-        let func = comp
-            .parts
-            .last()
-            .map(|p| p.ident.text.as_ref())
-            .unwrap_or("");
-        parent == "Connections"
-            && matches!(
-                func,
-                "branch" | "root" | "potentialRoot" | "isRoot" | "rooted"
-            )
-    } else {
-        false
-    }
-}
-
-/// Check if a function call is Connections.root() (MLS §9.4.1).
-/// This declares the connector as a definite root for overconstrained types.
-fn is_connections_root_call(comp: &ast::ComponentReference) -> bool {
-    is_connections_call(comp, "root")
-}
-
-/// Check if a function call is Connections.branch(a, b) (MLS §9.4).
-/// This creates a required edge in the virtual connection graph.
-fn is_connections_branch_call(comp: &ast::ComponentReference) -> bool {
-    is_connections_call(comp, "branch")
-}
-
-/// Check if a function call is Connections.potentialRoot(a, priority) (MLS §9.4).
-/// This declares the connector as a potential root with a given priority.
-fn is_connections_potential_root_call(comp: &ast::ComponentReference) -> bool {
-    is_connections_call(comp, "potentialRoot")
-}
-
-/// Check if a function call is Connections.<func_name>().
-fn is_connections_call(comp: &ast::ComponentReference, func_name: &str) -> bool {
-    if comp.parts.len() >= 2 {
-        let parent = comp
-            .parts
-            .first()
-            .map(|p| p.ident.text.as_ref())
-            .unwrap_or("");
-        let func = comp
-            .parts
-            .last()
-            .map(|p| p.ident.text.as_ref())
-            .unwrap_or("");
-        parent == "Connections" && func == func_name
-    } else {
-        false
-    }
 }
 
 #[cfg(test)]
@@ -205,14 +150,28 @@ mod tests {
         }
     }
 
+    fn graph_intrinsics(name: &str) -> ast::PredefinedIntrinsicIds {
+        crate::test_support::predefined_intrinsic(name, cref(name).target_def_id().unwrap())
+    }
+
     #[test]
     fn test_is_side_effect_only_function_handles_connections_streams_and_print() {
-        assert!(is_side_effect_only_function(&cref("Connections.root")));
-        assert!(is_side_effect_only_function(&cref(
-            "Modelica.Utilities.Streams.print"
-        )));
-        assert!(is_side_effect_only_function(&cref("print")));
-        assert!(!is_side_effect_only_function(&cref("sin")));
+        assert!(is_side_effect_only_function(
+            graph_intrinsics("Connections.root"),
+            &cref("Connections.root")
+        ));
+        assert!(is_side_effect_only_function(
+            ast::PredefinedIntrinsicIds::default(),
+            &cref("Modelica.Utilities.Streams.print")
+        ));
+        assert!(is_side_effect_only_function(
+            ast::PredefinedIntrinsicIds::default(),
+            &cref("print")
+        ));
+        assert!(!is_side_effect_only_function(
+            ast::PredefinedIntrinsicIds::default(),
+            &cref("sin")
+        ));
     }
 
     #[test]
@@ -220,6 +179,7 @@ mod tests {
         let prefix = ast::QualifiedName::new();
 
         let root = extract_vcg_data_from_function_call(
+            graph_intrinsics("Connections.root"),
             &cref("Connections.root"),
             &[cref_expr("a.p")],
             &prefix,
@@ -228,6 +188,7 @@ mod tests {
         assert_eq!(root.definite_roots, vec!["a.p".to_string()]);
 
         let branch = extract_vcg_data_from_function_call(
+            graph_intrinsics("Connections.branch"),
             &cref("Connections.branch"),
             &[cref_expr("a.p"), cref_expr("b.n")],
             &prefix,
@@ -239,6 +200,7 @@ mod tests {
         );
 
         let potential = extract_vcg_data_from_function_call(
+            graph_intrinsics("Connections.potentialRoot"),
             &cref("Connections.potentialRoot"),
             &[cref_expr("a.p"), uint_expr(7)],
             &prefix,
@@ -251,6 +213,7 @@ mod tests {
     fn test_extract_vcg_data_default_priority_is_zero() {
         let prefix = ast::QualifiedName::new();
         let potential = extract_vcg_data_from_function_call(
+            graph_intrinsics("Connections.potentialRoot"),
             &cref("Connections.potentialRoot"),
             &[cref_expr("a.p")],
             &prefix,

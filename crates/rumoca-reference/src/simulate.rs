@@ -17,10 +17,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::eval::{Environment, EvalError, eval};
 use crate::expand::{Expanded, expand};
-use crate::model::{Equation, Expr, Model, Variability};
-use crate::schedule::next_event_time;
+use crate::model::{BinaryOp, Equation, Expr, Model, Variability};
+use crate::schedule::{crossing_instant, next_event_time};
 use crate::trajectory::Trajectory;
-use crate::value::Value;
+use crate::value::{Type, Value};
 
 /// How far the reference will iterate before declaring a model outside slice 1.
 #[derive(Debug, Clone, Copy)]
@@ -84,6 +84,10 @@ pub enum RefError {
     /// put it, which is a worse answer than refusing. Locating continuous
     /// crossings is slice 2.
     UnlocatedCrossing(String),
+    /// The trajectory does not supply a finite value for a continuous owner.
+    MissingTrajectory(String),
+    /// The guard cannot be scheduled or certified stable by slice 1.
+    UnsupportedGuard(String),
 }
 
 impl From<EvalError> for RefError {
@@ -112,6 +116,13 @@ impl std::fmt::Display for RefError {
             }
             RefError::TargetIsOverDetermined(name) => {
                 write!(f, "two equations determine `{name}`")
+            }
+            RefError::MissingTrajectory(name) => write!(
+                f,
+                "missing or non-finite continuous trajectory for `{name}`"
+            ),
+            RefError::UnsupportedGuard(name) => {
+                write!(f, "unsupported guard `{name}` in reference slice 1")
             }
             RefError::UnlocatedCrossing(name) => write!(
                 f,
@@ -184,6 +195,11 @@ pub fn simulate(
 ) -> Result<Trace, RefError> {
     let expanded = expand(model);
     check_admissible(&expanded.model)?;
+    for (name, condition) in &expanded.buffers {
+        if !time_guard_supported(condition, &expanded.model) {
+            return Err(RefError::UnsupportedGuard(name.clone()));
+        }
+    }
     let mut env = initialize(&expanded, trajectory, options)?;
     let mut records = vec![record(&env)];
     env.committed = env.current.clone();
@@ -192,10 +208,12 @@ pub fn simulate(
     env.initial = false;
     for _ in 0..options.max_events {
         let Some(instant) = next_event_time(&expanded.model, &env, options.t_stop)? else {
+            check_continuous_interval(&expanded, trajectory, &env, options.t_stop)?;
             return Ok(Trace { records });
         };
+        check_continuous_interval(&expanded, trajectory, &env, instant)?;
         env.time = instant;
-        refresh_continuous(&expanded.model, trajectory, &mut env);
+        refresh_continuous(&expanded.model, trajectory, &mut env)?;
         seed_condition_memory(&expanded, &mut env, trajectory, false)?;
         event_iteration(&expanded, &mut env, options, false)?;
         records.push(record(&env));
@@ -224,7 +242,7 @@ fn initialize(
         initial: true,
         time: options.t_start,
     };
-    refresh_continuous(&expanded.model, trajectory, &mut env);
+    refresh_continuous(&expanded.model, trajectory, &mut env)?;
     seed_condition_memory(expanded, &mut env, trajectory, true)?;
     event_iteration(expanded, &mut env, options, true)?;
     Ok(env)
@@ -244,14 +262,20 @@ fn start_environment(model: &Model, options: Options) -> Result<BTreeMap<String,
             deferred.push(variable);
         } else {
             let env = start_env(&values, options);
-            values.insert(variable.name.clone(), eval(&variable.start, &env)?);
+            values.insert(
+                variable.name.clone(),
+                checked_value(variable.ty, eval(&variable.start, &env)?, &variable.name)?,
+            );
         }
     }
     for variable in deferred {
         let env = start_env(&values, options);
         let value = eval(&variable.start, &env)
             .map_err(|_| RefError::UnorderedStart(variable.name.clone()))?;
-        values.insert(variable.name.clone(), value);
+        values.insert(
+            variable.name.clone(),
+            checked_value(variable.ty, value, &variable.name)?,
+        );
     }
     Ok(values)
 }
@@ -289,16 +313,150 @@ fn reads_a_variable(expr: &Expr) -> bool {
 }
 
 /// Overwrites every continuous variable from the trajectory at `env.time`.
-fn refresh_continuous(model: &Model, trajectory: &dyn Trajectory, env: &mut Environment) {
+fn refresh_continuous(
+    model: &Model,
+    trajectory: &dyn Trajectory,
+    env: &mut Environment,
+) -> Result<(), RefError> {
     for variable in &model.variables {
         if variable.variability != Variability::Continuous {
             continue;
         }
-        if let Some(value) = trajectory.value_at(&variable.name, env.time) {
-            env.current
-                .insert(variable.name.clone(), Value::Real(value));
+        let value = trajectory
+            .value_at(&variable.name, env.time)
+            .filter(|value| value.is_finite())
+            .ok_or_else(|| RefError::MissingTrajectory(variable.name.clone()))?;
+        env.current
+            .insert(variable.name.clone(), Value::Real(value));
+    }
+    Ok(())
+}
+
+fn checked_value(ty: Type, value: Value, name: &str) -> Result<Value, RefError> {
+    if value.type_of() == ty {
+        return Ok(value);
+    }
+    if let (Type::Real, Value::Integer(integer)) = (ty, value)
+        && integer.unsigned_abs() <= (1u64 << 53)
+    {
+        return value.as_real().map(Value::Real).ok_or_else(|| {
+            EvalError::TypeMismatch {
+                context: name.to_owned(),
+            }
+            .into()
+        });
+    }
+    Err(EvalError::TypeMismatch {
+        context: name.to_owned(),
+    }
+    .into())
+}
+
+fn reads_time(expr: &Expr) -> bool {
+    match expr {
+        Expr::Time => true,
+        Expr::Not(x) | Expr::Negate(x) => reads_time(x),
+        Expr::Binary(_, a, b) => reads_time(a) || reads_time(b),
+        Expr::If(a, b, c) => reads_time(a) || reads_time(b) || reads_time(c),
+        _ => false,
+    }
+}
+
+// A time-dependent guard is supported only as a scheduled direct relation,
+// optionally combined with Boolean connectives. Its threshold cannot itself
+// depend on time or the continuously moving trajectory.
+fn time_guard_supported(expr: &Expr, model: &Model) -> bool {
+    if !reads_time(expr) {
+        return true;
+    }
+    if let Some((threshold, _)) = crossing_instant(expr) {
+        return !reads_time(threshold) && !reads_continuous(threshold, model);
+    }
+    match expr {
+        Expr::Not(x) => time_guard_supported(x, model),
+        Expr::Binary(BinaryOp::And | BinaryOp::Or, a, b) => {
+            time_guard_supported(a, model) && time_guard_supported(b, model)
+        }
+        _ => false,
+    }
+}
+
+/// Certify no unseen crossing in the open interval or at the final endpoint.
+/// Direct ordered comparisons of one monotone continuous variable and one
+/// event-held threshold are stable if both endpoint truth values agree.
+/// Check every continuous predicate independently, even under Boolean masks.
+fn check_continuous_interval(
+    expanded: &Expanded,
+    trajectory: &dyn Trajectory,
+    env: &Environment,
+    end: f64,
+) -> Result<(), RefError> {
+    if end <= env.time {
+        return Ok(());
+    }
+    let mut right = env.clone();
+    right.time = end;
+    refresh_continuous(&expanded.model, trajectory, &mut right)?;
+    for (name, guard) in &expanded.buffers {
+        fn stable(
+            expr: &Expr,
+            model: &Model,
+            trajectory: &dyn Trajectory,
+            left: &Environment,
+            right: &Environment,
+        ) -> Result<bool, RefError> {
+            if !reads_continuous(expr, model) {
+                return Ok(true);
+            }
+            match expr {
+                Expr::Not(x) => stable(x, model, trajectory, left, right),
+                Expr::Binary(BinaryOp::And | BinaryOp::Or, a, b) => {
+                    Ok(stable(a, model, trajectory, left, right)?
+                        && stable(b, model, trajectory, left, right)?)
+                }
+                Expr::Binary(
+                    BinaryOp::Less
+                    | BinaryOp::LessEqual
+                    | BinaryOp::Greater
+                    | BinaryOp::GreaterEqual,
+                    a,
+                    b,
+                ) => {
+                    let is_continuous = |name: &str| {
+                        model
+                            .variable(name)
+                            .is_some_and(|v| v.variability == Variability::Continuous)
+                    };
+                    let (variable, threshold) = if let Expr::Variable(name) = a.as_ref()
+                        && is_continuous(name)
+                    {
+                        (name, b.as_ref())
+                    } else if let Expr::Variable(name) = b.as_ref()
+                        && is_continuous(name)
+                    {
+                        (name, a.as_ref())
+                    } else {
+                        return Ok(false);
+                    };
+                    if !model
+                        .variable(variable)
+                        .is_some_and(|v| v.variability == Variability::Continuous)
+                        || reads_continuous(threshold, model)
+                        || reads_time(threshold)
+                        || !trajectory.monotone_on(variable, left.time, right.time)
+                    {
+                        return Ok(false);
+                    }
+                    Ok(eval(expr, left)? == eval(expr, right)?)
+                }
+                _ => Ok(false),
+            }
+        }
+        if !stable(guard, &expanded.model, trajectory, env, &right)? {
+            return Err(RefError::UnlocatedCrossing(name.clone()));
         }
     }
+    Ok(())
 }
 
 /// Refuses every model shape slice 1 cannot mean something definite about.
@@ -407,7 +565,7 @@ fn seed_condition_memory(
     // previous event's values manufactures an edge for any condition whose
     // continuous operand moved in between, which reports a crossing at the
     // wrong instant — worse than not reporting it.
-    refresh_continuous(&expanded.model, trajectory, &mut left);
+    refresh_continuous(&expanded.model, trajectory, &mut left)?;
     for (name, condition) in &expanded.buffers {
         let seed = eval(condition, &left)?;
         // Slice 1 schedules time crossings only. If a condition over a
@@ -436,7 +594,12 @@ fn apply(equation: &Equation, env: &mut Environment, initial: bool) -> Result<bo
         Equation::InitialAssign { target, value } if initial => (target, value),
         _ => return Ok(false),
     };
-    let next = eval(value, env)?;
+    let current = env
+        .current
+        .get(target)
+        .copied()
+        .ok_or_else(|| RefError::UndeclaredTarget(target.clone()))?;
+    let next = checked_value(current.type_of(), eval(value, env)?, target)?;
     Ok(env.current.insert(target.clone(), next) != Some(next))
 }
 

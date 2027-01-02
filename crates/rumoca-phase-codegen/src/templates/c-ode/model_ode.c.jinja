@@ -1,3 +1,4 @@
+{%- from "fmi-c-kernel.jinja" import c_string %}
 {%- macro scalar_const(op) -%}
 {%- if op.value_class == "finite" -%}{{ op.value }}
 {%- elif op.value_class == "positive_infinity" -%}INFINITY
@@ -183,7 +184,7 @@ static ModelInstance *rmc_host_instance(double time, const double *y, const doub
     return instance;
 }
 {%- endif %}
-{%- set plan = (solve_blocks.continuous.derivative_rhs_scalar or solve_blocks.continuous.derivative_rhs).scalar_plan %}
+{%- set plan = (solve_blocks.continuous.derivative_rhs_scalar or solve_blocks.continuous.derivative_rhs).scalar_plan.live %}
 {%- set pinit_plan = solve_blocks.parameter_initialization.scalar_plan if solve_blocks.parameter_initialization else none %}
 {%- if plan.uses_linear_solve_component or (alg_plan and alg_plan.uses_linear_solve_component) or (pinit_plan and pinit_plan.uses_linear_solve_component) %}
 static int __rumoca_solve_linear_component(
@@ -197,13 +198,18 @@ static int __rumoca_solve_linear_component(
         return 1;
     }
 
+    /* A non-finite pivot candidate is unordered and can disappear during
+       partial pivoting. Validate every input and each elimination update.
+       Only publish after all solution components are finite. */
     double a[(size_t)n * (size_t)n];
     double b[(size_t)n];
     for (int i = 0; i < n * n; ++i) {
         a[i] = matrix[i];
+        if (!isfinite(a[i])) return 1;
     }
     for (int i = 0; i < n; ++i) {
         b[i] = rhs[i];
+        if (!isfinite(b[i])) return 1;
     }
 
     for (int pivot = 0; pivot < n; ++pivot) {
@@ -235,8 +241,10 @@ static int __rumoca_solve_linear_component(
             a[row * n + pivot] = 0.0;
             for (int col = pivot + 1; col < n; ++col) {
                 a[row * n + col] -= factor * a[pivot * n + col];
+                if (!isfinite(a[row * n + col])) return 1;
             }
             b[row] -= factor * b[pivot];
+            if (!isfinite(b[row])) return 1;
         }
     }
 
@@ -251,6 +259,7 @@ static int __rumoca_solve_linear_component(
             return 1;
         }
         x[row] = sum / diag;
+        if (!isfinite(x[row])) return 1;
     }
     *value = x[component];
     return 0;
@@ -438,7 +447,7 @@ int {{ model_name | sanitize }}_{{ role | lower }}_slot(const char *name)
 {
     (void)name;
 {%- for name, slot in solve.layout.bindings | dictsort %}{% if slot[role] is defined %}
-    if (strcmp(name, {{ name | tojson }}) == 0) {
+    if (strcmp(name, {{ c_string(name | utf8_bytes) }}) == 0) {
         return {{ slot[role].index }};
     }
 {%- endif %}{% endfor %}

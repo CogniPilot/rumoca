@@ -96,6 +96,7 @@ pub use operator_record::{
 pub use predefined::{PredefinedIds, PredefinedIntrinsicIds};
 pub use semantic_identity::{
     classes_are_semantically_compatible, components_are_semantically_compatible,
+    expressions_are_equivalent,
 };
 
 // Re-export key types from submodules

@@ -11,6 +11,7 @@ use std::time::Instant;
 
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList};
+use rumoca_compile::compile_products::OutputRecord;
 use rumoca_compile::scenario::{
     ScenarioConfigFile, ScenarioTask, parse_scenario_config_file, resolve_scenario_codegen_target,
 };
@@ -24,10 +25,11 @@ use serde_json::{Value, json};
 use crate::codegen::CodegenResult;
 use crate::diagnostics::Diagnostic;
 use crate::error::{ApiError, ApiResult};
+use crate::inputs::FileOperations;
 use crate::path_string;
 use crate::result::Result as SimPyResult;
 use crate::{
-    CompileSession, Source, compile_source_in_session, json_value_to_py, render_target_files,
+    Source, compile_source_in_session, json_value_to_py, render_target_files,
     resolve_source_root_paths,
 };
 
@@ -113,7 +115,7 @@ impl ScenarioResult {
 }
 
 pub(crate) fn run_scenario_in_session(
-    session: &mut CompileSession,
+    session: &mut FileOperations,
     session_roots: &[String],
     path: &str,
     overrides: Option<&Bound<'_, PyDict>>,
@@ -129,13 +131,27 @@ pub(crate) fn run_scenario_in_session(
             run_codegen_scenario(session, session_roots, scenario_path, config, overrides)
         }
         ScenarioTask::Simulate => {
-            run_simulation_scenario(session, session_roots, scenario_path, overrides)
+            run_simulation_scenario(session, session_roots, scenario_path, &text, overrides)
         }
     }
 }
 
+fn admit_file_codegen(
+    origin: &Path,
+    target: &str,
+    model: &str,
+    output: &Path,
+) -> ApiResult<OutputRecord> {
+    let record = OutputRecord::target(origin, target, Some(model), Some(output))
+        .map_err(|e| ApiError::Compile(e.to_string()))?;
+    record
+        .invalidate()
+        .map_err(|e| ApiError::Compile(e.to_string()))?;
+    Ok(record)
+}
+
 pub(crate) fn codegen_file_in_session(
-    session: &mut CompileSession,
+    session: &mut FileOperations,
     session_roots: &[String],
     path: &str,
     model_name: &str,
@@ -143,11 +159,12 @@ pub(crate) fn codegen_file_in_session(
     output: &str,
     roots: &[String],
 ) -> ApiResult<Vec<String>> {
+    let record = admit_file_codegen(Path::new(path), target, model_name, Path::new(output))?;
     let source = fs::read_to_string(path)
         .map_err(|e| ApiError::Compile(format!("Failed to read {path}: {e}")))?;
     let roots = merged_code_generation_roots(session_roots, roots);
     let (result, compiled_model) = compile_source_in_session(
-        session,
+        session.for_file(path),
         &source,
         Some(model_name),
         Source::File(path),
@@ -155,13 +172,13 @@ pub(crate) fn codegen_file_in_session(
     )
     .map_err(|e| ApiError::Compile(e.0))?;
     let files = render_target_files(&result, &compiled_model, target)?;
-    CodegenResult::new(target.to_string(), files)
-        .save_all_to(output)
+    CodegenResult::new_file(target.to_string(), files, Path::new(path), model_name)
+        .publish_with_record(Path::new(output), &record)
         .map_err(Into::into)
 }
 
 fn run_codegen_scenario(
-    session: &mut CompileSession,
+    session: &mut FileOperations,
     session_roots: &[String],
     scenario_path: &Path,
     config: ScenarioConfigFile,
@@ -171,18 +188,19 @@ fn run_codegen_scenario(
     let model_name = required_string(config.model.name.as_deref(), "[model].name")?;
     let model_file = required_string(config.model.file.as_deref(), "[model].file")?;
     let target = required_string(config.codegen.target.as_deref(), "[codegen].target")?;
-    let output_dir = overrides
-        .output_dir
-        .or(config.codegen.output_dir)
-        .unwrap_or_else(|| default_codegen_output_dir(&model_name, &target));
+    let output_path = match overrides.output_dir {
+        Some(output) => resolve_path(base, &output),
+        None => rumoca_compile::scenario::scenario_codegen_output_path(scenario_path, &config)
+            .map_err(|error| ApiError::Compile(error.to_string()))?,
+    };
     let model_path = resolve_path(base, &model_file);
-    let output_path = resolve_path(base, &output_dir);
+    let record = admit_file_codegen(scenario_path, &target, &model_name, &output_path)?;
     let source = fs::read_to_string(&model_path)
         .map_err(|e| ApiError::Compile(format!("Failed to read {}: {e}", model_path.display())))?;
     let roots = merged_roots(base, session_roots, &config.source_roots);
     let compile_started = Instant::now();
     let (result, compiled_model) = compile_source_in_session(
-        session,
+        session.for_file(&model_path.to_string_lossy()),
         &source,
         Some(&model_name),
         Source::File(&model_path.to_string_lossy()),
@@ -195,9 +213,8 @@ fn run_codegen_scenario(
         ApiError::Compile("scenario codegen target path is not UTF-8".to_string())
     })?;
     let files = render_target_files(&result, &compiled_model, target_argument)?;
-    let codegen = CodegenResult::new(target.clone(), files);
-    let output_dir_string = output_path.to_string_lossy().to_string();
-    let written = codegen.save_all_to(&output_dir_string)?;
+    let codegen = CodegenResult::new_file(target.clone(), files, scenario_path, &model_name);
+    let written = codegen.publish_with_record(&output_path, &record)?;
     Ok(ScenarioResult {
         task: "codegen".to_string(),
         status: "completed".to_string(),
@@ -217,23 +234,27 @@ fn run_codegen_scenario(
 }
 
 fn run_simulation_scenario(
-    session: &mut CompileSession,
+    session: &mut FileOperations,
     session_roots: &[String],
     scenario_path: &Path,
+    text: &str,
     overrides: ScenarioOverrides,
 ) -> ApiResult<ScenarioResult> {
     let base = parent_dir_or_current(scenario_path);
-    let mut config = ScenarioSimulationConfig::load(scenario_path)
+    let mut config = ScenarioSimulationConfig::from_text(scenario_path, text)
         .map_err(|e| ApiError::Compile(format!("Load simulation config: {e}")))?;
     apply_simulation_overrides(&mut config, &overrides)?;
+    config
+        .validate_simulation_options()
+        .map_err(|error| ApiError::Sim(error.to_string()))?;
     if config.requires_scheduled_loop() {
-        return run_scheduled_simulation(config, base, session.compiler.user_numerics());
+        return run_scheduled_simulation(config, base, session_roots, session.numerics);
     }
     run_batch_simulation(session, session_roots, base, config, overrides)
 }
 
 fn run_batch_simulation(
-    session: &mut CompileSession,
+    session: &mut FileOperations,
     session_roots: &[String],
     base: &Path,
     config: ScenarioSimulationConfig,
@@ -249,7 +270,7 @@ fn run_batch_simulation(
     let roots = merged_roots(base, session_roots, &config.source_roots);
     let compile_started = Instant::now();
     let (result, model_name) = compile_source_in_session(
-        session,
+        session.for_file(&model_path.to_string_lossy()),
         &source,
         Some(&model_config.name),
         Source::File(&model_path.to_string_lossy()),
@@ -294,6 +315,7 @@ fn run_batch_simulation(
 fn run_scheduled_simulation(
     mut config: ScenarioSimulationConfig,
     base: &Path,
+    session_roots: &[String],
     numerics: bool,
 ) -> ApiResult<ScenarioResult> {
     let model_config = config
@@ -304,11 +326,10 @@ fn run_scheduled_simulation(
     let model_path = resolve_path(base, &model_config.file);
     let model_source = fs::read_to_string(&model_path)
         .map_err(|e| ApiError::Compile(format!("Failed to read {}: {e}", model_path.display())))?;
-    let source_roots = config
-        .source_roots
-        .iter()
-        .map(|root| resolve_path(base, root))
-        .collect::<Vec<_>>();
+    let source_roots = merged_roots(base, session_roots, &config.source_roots)
+        .into_iter()
+        .map(PathBuf::from)
+        .collect();
     let (scene_script, scene_asset_dir) = resolve_scene_and_asset_dir(&config, base)?;
     let (solver_mode, solver_label) = SimSolverMode::parse_request(config.sim.solver.as_deref());
     let schedule = config.effective_pacing_mode().label().to_string();
@@ -400,6 +421,11 @@ fn sim_options_from_config(config: &ScenarioSimulationConfig) -> ApiResult<(SimO
         solver_mode,
         backend_options: None,
         pacing_mode: config.effective_pacing_mode(),
+        param_overrides: config
+            .parameters
+            .iter()
+            .map(|(name, value)| (name.clone(), *value))
+            .collect(),
         ..SimOptions::default()
     };
     if let Some(atol) = config.sim.atol {
@@ -543,14 +569,6 @@ fn required_string(value: Option<&str>, field: &str) -> ApiResult<String> {
         .filter(|value| !value.is_empty())
         .map(str::to_string)
         .ok_or_else(|| ApiError::Compile(format!("scenario is missing {field}")))
-}
-
-fn default_codegen_output_dir(model_name: &str, target: &str) -> String {
-    format!(
-        "gen/{}_{}",
-        model_name.replace(['.', ':', '/', '\\'], "_"),
-        target.replace(['.', ':', '/', '\\'], "_")
-    )
 }
 
 fn resolve_path(base: &Path, rel: &str) -> PathBuf {
