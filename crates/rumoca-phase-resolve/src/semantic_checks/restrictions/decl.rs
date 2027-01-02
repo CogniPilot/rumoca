@@ -1668,51 +1668,31 @@ pub(super) fn check_ambiguous_operator_overloads(class: &ClassDef, diags: &mut V
 pub(super) fn check_class_extends_redeclare(
     class: &ClassDef,
     def: &StoredDefinition,
-    ancestors: &[ClassContext],
     diags: &mut Vec<Diagnostic>,
 ) {
-    if !class.is_redeclare {
+    if !class.is_class_extends || !class.is_redeclare {
         return;
     }
-    // class-extends form: the redeclared class extends its own name.
-    let extends_self = class
-        .extends
-        .iter()
-        .any(|ext| ext.base_name.to_string() == class.name.text.as_ref());
-    if !extends_self {
-        return;
-    }
-    let Some(parent_def_id) = ancestors.last().and_then(|context| context.def_id) else {
+    let Some(slot) = class.redeclare_target_def_id else {
+        // Missing and ambiguous bases are diagnosed during extends resolution.
         return;
     };
-    let Some(parent) = find_class_by_def_id(def, parent_def_id) else {
-        return;
-    };
-    for ext in &parent.extends {
-        let Some(base) = ext
-            .base_def_id
-            .and_then(|def_id| find_class_by_def_id(def, def_id))
-        else {
-            continue;
-        };
-        if let Some(original) = base.classes.get(class.name.text.as_ref())
-            && !original.is_replaceable
-        {
-            diags.push(semantic_error(
-                ER123_CLASS_EXTENDS_NON_REPLACEABLE,
-                format!(
-                    "'redeclare {} extends {}' requires the original class in '{}' to be replaceable (MLS §7.3.1)",
-                    class.class_type.as_str(),
-                    class.name.text,
-                    base.name.text
-                ),
-                label_from_token(
-                    &class.name,
-                    "restrictions/class_extends_non_replaceable",
-                    "mark the original class replaceable",
-                ),
-            ));
-        }
+    if let Some(original) = find_class_by_def_id(def, slot)
+        && !original.is_replaceable
+    {
+        diags.push(semantic_error(
+            ER123_CLASS_EXTENDS_NON_REPLACEABLE,
+            format!(
+                "'redeclare {} extends {}' requires the inherited class to be replaceable (MLS §7.3.1)",
+                class.class_type.as_str(),
+                class.name.text
+            ),
+            label_from_token(
+                &class.name,
+                "restrictions/class_extends_non_replaceable",
+                "mark the original class replaceable",
+            ),
+        ));
     }
 }
 

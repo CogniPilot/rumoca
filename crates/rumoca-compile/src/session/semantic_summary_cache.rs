@@ -19,7 +19,7 @@ use std::path::Path;
 use crate::cache_store::{CacheFamily, FamilyDir, discard_cache_entry, publish_cache_entry};
 use crate::source_root_cache::source_root_cache_compiler_version;
 
-const SEMANTIC_SUMMARY_CACHE_SCHEMA_VERSION: u32 = 12;
+const SEMANTIC_SUMMARY_CACHE_SCHEMA_VERSION: u32 = 13;
 const SEMANTIC_SUMMARY_CACHE_MAGIC: &[u8] = b"rumoca-semantic-summary-v1";
 const MAX_SEMANTIC_SUMMARY_CACHE_BYTES: u64 = 512 * 1024 * 1024;
 

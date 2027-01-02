@@ -4,6 +4,112 @@
 use super::*;
 
 #[test]
+fn class_extends_inherits_the_slot_even_when_its_name_is_predefined() {
+    let source = r#"
+        partial package Base
+            replaceable partial function product
+                input Real x;
+                input Real y;
+                output Real z;
+            end product;
+        end Base;
+        partial package Middle
+            extends Base;
+        end Middle;
+        package Concrete
+            extends Middle;
+            redeclare function extends product
+            algorithm
+                z := x*y;
+            end product;
+        end Concrete;
+    "#;
+    let resolved = resolve_test_source(source).expect("the inherited slot hides the built-in");
+    let tree = resolved.inner();
+    let slot = tree
+        .get_class_by_qualified_name("Base.product")
+        .unwrap()
+        .def_id
+        .unwrap();
+    let derived = tree
+        .get_class_by_qualified_name("Concrete.product")
+        .unwrap();
+    assert_eq!(derived.extends[0].base_def_id, Some(slot));
+    assert_eq!(derived.redeclare_target_def_id, Some(slot));
+}
+
+#[test]
+fn redeclaration_slot_and_explicit_qualified_base_are_distinct() {
+    let source = r#"
+        package Other
+            record State Real x; end State;
+        end Other;
+        package Base
+            replaceable record State Real x; end State;
+        end Base;
+        package Derived
+            extends Base;
+            redeclare record State
+                extends Other.State;
+            end State;
+        end Derived;
+    "#;
+    let resolved = resolve_test_source(source).expect("qualified replacement base");
+    let tree = resolved.inner();
+    let slot = tree
+        .get_class_by_qualified_name("Base.State")
+        .unwrap()
+        .def_id
+        .unwrap();
+    let base = tree
+        .get_class_by_qualified_name("Other.State")
+        .unwrap()
+        .def_id
+        .unwrap();
+    let child = tree.get_class_by_qualified_name("Derived.State").unwrap();
+    assert!(!child.is_class_extends);
+    assert_ne!(slot, base);
+    assert_eq!(child.redeclare_target_def_id, Some(slot));
+    assert_eq!(child.extends[0].base_def_id, Some(base));
+}
+
+#[test]
+fn class_extends_cannot_select_an_unrelated_enclosing_class() {
+    let source = r#"
+        package Outer
+            record Slot Real x; end Slot;
+            package Inner
+                redeclare record extends Slot end Slot;
+            end Inner;
+        end Outer;
+    "#;
+    let errors = resolve_test_source(source).expect_err("a class-extends needs an inherited slot");
+    assert!(
+        errors.iter().any(|d| d.code.as_deref() == Some("ER003")),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn class_extends_checks_replaceability_through_intermediate_bases() {
+    let source = r#"
+        package Base
+            record Slot Real x; end Slot;
+        end Base;
+        package Middle extends Base; end Middle;
+        package Derived
+            extends Middle;
+            redeclare record extends Slot end Slot;
+        end Derived;
+    "#;
+    let errors = resolve_test_source(source).expect_err("the original slot must be replaceable");
+    assert!(
+        errors.iter().any(|d| d.code.as_deref() == Some("ER123")),
+        "{errors:?}"
+    );
+}
+
+#[test]
 fn class_redeclarations_record_exact_inherited_slot_identity() {
     let source = r#"
         package Base
