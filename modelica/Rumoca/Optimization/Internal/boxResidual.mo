@@ -18,4 +18,9 @@ algorithm
     residual := max(residual,
       abs(x[i] - min(max(x[i] - gradient / H[i, i], lower[i]), upper[i])));
   end for;
+  annotation(Documentation(info="<html>
+<p>Each projected coordinate uses the same candidate vector. The result is the largest
+absolute change in the units of the decision variables. A variable at a bound can have
+zero projected change even with a nonzero gradient.</p>
+</html>"));
 end boxResidual;

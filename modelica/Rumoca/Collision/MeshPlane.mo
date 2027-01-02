@@ -318,4 +318,12 @@ package MeshPlane "Contact manifold for a convex hull and an infinite plane"
       end if;
     end for;
   end contactBatch;
+  annotation(Documentation(info="<html>
+<p>Supply convex vertices in the order used by their adjacency table, a conservative
+radius around the mesh origin and a unit plane normal in world coordinates.
+<a href=\"modelica://Rumoca.Collision.MeshPlane.contacts\">contacts</a> returns up to
+three samples. Use
+<a href=\"modelica://Rumoca.Collision.MeshPlane.contactBatch\">contactBatch</a> for
+several meshes against the same plane.</p>
+</html>"));
 end MeshPlane;

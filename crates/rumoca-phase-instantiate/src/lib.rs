@@ -961,11 +961,9 @@ fn instantiate_class(
         let instance_id = reserved_instance_id.unwrap_or_else(|| overlay.alloc_id());
         let qualified_name = ctx.current_path();
         ctx.open_body(ast::BodyId(instance_id), qualified_name.clone());
-        // Get or compute the class template (cached to avoid recomputing inheritance)
-        // For example, if we have `Resistor r[100]`, we compute the template once and
-        // reuse it for all 100 instances, only applying per-instance modifications.
+        // Instances share inherited declarations. Apply each instance's
+        // redeclarations without changing the template seen by its siblings.
         let template = get_or_compute_template(tree, class, &mut ctx.template_cache)?;
-        // Borrow cached template structures directly to avoid per-instance deep clones.
         let effective_components = ctx
             .component_redeclarations
             .apply(&template.effective_components);

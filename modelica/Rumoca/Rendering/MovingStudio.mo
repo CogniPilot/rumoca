@@ -186,4 +186,9 @@ package MovingStudio "Tread finishes, robot enamel and the carry laboratory mirr
     shadow = noEvent(if abs(level-1)<.5 then 1 else 0);
     intensity = .84;
   end RobotPart;
+  annotation(Documentation(info="<html>
+<p><code>StudioDeck</code> uses the horizontal direction of a stair flight to orient its
+grain. Supply that direction in east and north components so adjacent flights can turn while
+their surface detail stays aligned.</p>
+</html>"));
 end MovingStudio;

@@ -129,4 +129,9 @@ package RevoluteArmatureTests "Joint-owned armature versus the original external
     Pair reverseLarger(J=0.05,reverse=true,axis={0,0,-1});
     annotation(experiment(StartTime=0,StopTime=0.1,Interval=0.002,Tolerance=1e-8));
   end Suite;
+  annotation(Documentation(info="<html>
+<p>Compare a hinge that owns its reflected inertia with the separate rotor in
+<a href=\"modelica://Rumoca.Tests.RevoluteArmatureTests.ExternalRotor\">ExternalRotor</a>.
+Applying both inertia terms to one hinge would count the same rotor twice.</p>
+</html>"));
 end RevoluteArmatureTests;

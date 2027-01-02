@@ -97,4 +97,9 @@ package CruiserRig "Visible hardware and inflow driven by the twin sterndrive an
     y=side*(width-.68*u);
     z=originZ+.05*u*sin(index*8.2)-.47*u*u;
   end Inflow;
+  annotation(Documentation(info="<html>
+<p><code>Downlight</code> chooses the port setting for positive lateral coordinates and
+starboard otherwise. Compare fittings at the same longitudinal station with different side
+settings to check the two light groups.</p>
+</html>"));
 end CruiserRig;

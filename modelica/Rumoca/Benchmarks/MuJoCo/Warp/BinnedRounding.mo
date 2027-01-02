@@ -103,4 +103,13 @@ protected
       end if;
     end if;
   end roundMagnitude;
+  annotation(Documentation(info="<html>
+<p>The reduction stores a signed high word and an unsigned low word in base 2³².
+<a href=\"modelica://Rumoca.Benchmarks.MuJoCo.Warp.BinnedRounding.addDouble\">addDouble</a>
+adds an integer coefficient shifted by 0 to 26 bits.
+<a href=\"modelica://Rumoca.Benchmarks.MuJoCo.Warp.BinnedRounding.toSingle\">toSingle</a>
+takes the exponent of one low-word unit.</p>
+<p>For example, words <code>{0,3}</code> and exponent −1 represent 3 × 2⁻¹ = 1.5. This
+representation requires an integer range large enough for the radix 4294967296.</p>
+</html>"));
 end BinnedRounding;

@@ -90,4 +90,9 @@ package DisplayPaint "Device-independent drawing operations for instrument surfa
     green = (g0*a0 + g1*a1 + g2*a2 + g3*a3)/divisor;
     blue = (b0*a0 + b1*a1 + b2*a2 + b3*a3)/divisor;
   end MipColor;
+  annotation(Documentation(info="<html>
+<p>Pass pixel bounds and the logical surface dimensions to <code>StrokeVertex</code>. The
+vertical axis reverses on conversion to clip space. In <code>StrokeAlpha</code>, zero
+thickness fills the rectangle, so use zero opacity to hide it.</p>
+</html>"));
 end DisplayPaint;

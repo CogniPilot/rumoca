@@ -49,6 +49,15 @@ package WaveImpacts "Relative water entry at fixed or moving surfaces"
         next[3:7]:={t,rate,point[1],point[2],level};
       end if;
     end if;
+    annotation(Documentation(info="<html>
+<p>Give a positive sampling interval in seconds, point coordinates in east, north, up
+metres and water level relative to the same datum. Clearance above 0.025 m arms the
+detector. At the next nonpositive clearance it records entry if the closing speed
+exceeds 0.22 m/s and at least 0.38 s has passed since any previous recorded entry.</p>
+<p>The seven history values are clearance, armed flag, event time, closing speed and the
+east, north and water elevation of the event. An enable value below 0.5 clears all but
+the current clearance.</p>
+</html>"));
   end crossing;
 
   function detectEntries
@@ -76,4 +85,13 @@ package WaveImpacts "Relative water entry at fixed or moving surfaces"
       events=detectEntries(pre(events),points,level,active,time,dt);
     end when;
   end System;
+  annotation(Documentation(info="<html>
+<p>Use <a href=\"modelica://Rumoca.Marine.Environment.WaveImpacts.crossing\">crossing</a>
+for one site or
+<a href=\"modelica://Rumoca.Marine.Environment.WaveImpacts.detectEntries\">detectEntries</a>
+for an array of sites. Entry depends on the gap between the point and water surface,
+so a rising wave can register against a stationary point.</p>
+<p>Carry the history forward between samples. An impact remains in the record until
+replaced or disabled. Check its time to avoid counting it twice.</p>
+</html>"));
 end WaveImpacts;

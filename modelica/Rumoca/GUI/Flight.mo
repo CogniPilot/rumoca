@@ -372,4 +372,9 @@ package Flight "Flight instrument primitives in logical display coordinates"
     parameter Integer width(min=1), height(min=1), offset, background;
     parameter Real size(min=1), full(min=0.001);
   end MeterStyle;
+  annotation(Documentation(info="<html>
+<p>Bind a display to a mesh with <a href=\"modelica://Rumoca.GUI.Flight.Surface\">Surface</a>
+and give it positive pixel dimensions. The bus index starts at zero. For key input,
+<code>tapRadius</code> measures allowed pointer travel in logical pixels.</p>
+</html>"));
 end Flight;

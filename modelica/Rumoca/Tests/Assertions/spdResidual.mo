@@ -10,4 +10,9 @@ algorithm
   (X, ok) := LinearAlgebra.solveSPD(A, B);
   assert(ok, "solveSPD rejected a positive-definite test matrix");
   residual := Tests.Assertions.maxAbsMatrix(A * X - B);
+  annotation(Documentation(info="<html>
+<p>Use a symmetric positive-definite matrix and a matrix of right-hand sides. A rejected solve
+raises an assertion. The result is the maximum absolute residual across all rows and
+columns.</p>
+</html>"));
 end spdResidual;

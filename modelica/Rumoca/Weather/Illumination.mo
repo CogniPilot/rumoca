@@ -23,4 +23,10 @@ equation
   direct=(0.12*moonlight+3.1*daylight)*(1-0.55*storm);
   fill=(0.018+0.252*moonlight+1.43*daylight)*(1-0.4*storm);
   warm=min(1,max(0,(0.23-up)/0.11));
+  annotation(Documentation(info="<html>
+<p>Use preset 5 to pass through the supplied Sun and Moon directions in east, north and
+up coordinates and the illuminated lunar fraction. Preset 4 advances a synthetic cycle
+using elapsed seconds. Direct and fill outputs are relative lighting weights for a
+scene.</p>
+</html>"));
 end Illumination;

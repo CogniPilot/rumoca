@@ -2,6 +2,10 @@
 within Rumoca;
 package FEA "Structural finite elements"
   annotation(Documentation(info="<html>
+<p>A one-element check needs no mesh file. Call
+<code>Rumoca.FEA.cantilever({1},{1000},{0},3)</code> for a 1 m beam with bending
+stiffness 1000 N·m² and a 3 N tip load. The clamped node stays fixed. The second node
+should move 0.001 m and rotate 0.0015 rad.</p>
 <p>Structural finite-element models and functions in SI units.</p>
 
 <h4>Static bending</h4>

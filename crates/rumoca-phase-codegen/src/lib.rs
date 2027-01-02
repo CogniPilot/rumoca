@@ -1,7 +1,7 @@
 //! Template-based code generation phase for the Rumoca compiler.
 //!
-//! This crate implements code generation from AST/Flat/DAE IR to various
-//! target languages using the minijinja template engine.
+//! MiniJinja templates consume the representation declared by the target.
+//! The manifest separately identifies the compiler stages the target reads.
 //!
 //! # Design Philosophy
 //!
@@ -11,9 +11,8 @@
 //!
 //! # Template Loading
 //!
-//! Every render function in this crate takes template **source text**, never a
-//! path: loading is the caller's, so that one renderer serves both a built-in
-//! target and a user's directory target without a second code path.
+//! Callers supply template **source text** so embedded bundles and user
+//! directories can share the same renderer without filesystem access here.
 //!
 //! The compiler's own path is the built-in target bundles that `build.rs`
 //! embeds from `src/templates/`. A bundle names its templates, its manifest,

@@ -266,4 +266,14 @@ protected
       inertia[7] * velocity[3] - inertia[9] * velocity[1] + inertia[10] * velocity[5],
       inertia[8] * velocity[1] - inertia[7] * velocity[2] + inertia[10] * velocity[6]};
   end inertiaProduct;
+  annotation(Documentation(info="<html>
+<p>Compute the mass matrix and bias of a floating tree of revolute joints. Supply body
+origins and joint axes in world coordinates, rotations from body to world, and spatial
+inertias at the body origins in local coordinates.</p>
+<p>Order speeds as world linear velocity, body angular velocity, then joint rates. Choose
+<a href=\"modelica://Rumoca.MultiBodyLie.CenterOfMassFrame.massAndBias\">massAndBias</a>
+for a dense matrix or
+<a href=\"modelica://Rumoca.MultiBodyLie.CenterOfMassFrame.packedMassAndBias\">packedMassAndBias</a>
+for packed storage.</p>
+</html>"));
 end CenterOfMassFrame;

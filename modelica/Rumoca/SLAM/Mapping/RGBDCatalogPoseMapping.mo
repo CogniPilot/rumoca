@@ -1,7 +1,7 @@
 within Rumoca.SLAM.Mapping;
 // Corrected pose metadata is explicit; immutable raw catalog poses stay raw.
 // This package does not import RGBDGraphEstimatorCommit (no cyclic dependency).
-package RGBDCatalogPoseMapping
+package RGBDCatalogPoseMapping "Use corrected poses with the original observations"
   import RGBDCatalogFrame = Rumoca.SLAM.Mapping.RGBDCatalogFrame;
   import RGBDCatalogMapping = Rumoca.SLAM.Mapping.RGBDCatalogMapping;
   import RGBDGraphMeasurements = Rumoca.SLAM.PoseGraph.RGBDGraphMeasurements;
@@ -100,4 +100,9 @@ package RGBDCatalogPoseMapping
       end if;
     end if;
   end Advance;
+  annotation(Documentation(info="<html>
+<p>Supply the corrected pose view and its source revision to <code>Advance</code>. Use
+<code>ValidView</code> to detect a stale view before associating points. The catalog still
+stores poses as originally measured.</p>
+</html>"));
 end RGBDCatalogPoseMapping;

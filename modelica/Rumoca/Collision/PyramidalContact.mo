@@ -362,4 +362,11 @@ damping terms. See the <a href='https://mujoco.readthedocs.io/en/3.11.0/modeling
     end for;
     rowCount := activeRows;
   end assemble;
+  annotation(Documentation(info="<html>
+<p>Start with the relative motion of the second body with respect to the first. In
+<a href=\"modelica://Rumoca.Collision.PyramidalContact.rows\">rows</a> the contact basis
+has the world normal in row one and two tangents below it. Contact dimensions 1, 3, 4
+and 6 generate 1, 4, 6 and 10 active rows respectively. Pass the returned count on to
+the solver so padding stays inactive.</p>
+</html>"));
 end PyramidalContact;

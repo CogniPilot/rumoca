@@ -899,4 +899,12 @@ protected
     diagonals := cross(polygon[a + 1,:] - polygon[c + 1,:], polygon[b + 1,:] - polygon[d + 1,:]);
     area := 0.5 * sqrt(diagonals * diagonals);
   end quadArea;
+  annotation(Documentation(info="<html>
+<p>A single closest pair can miss the extent of a contact patch. Supply a reference face
+and an incident feature in the same frame.
+<a href=\"modelica://Rumoca.Collision.ConvexManifold.clipWithArea\">clipWithArea</a>
+returns up to four witness pairs. Its area measures the projected overlap before gap
+filtering and reduction, so it can differ from the area spanned by the returned
+points.</p>
+</html>"));
 end ConvexManifold;

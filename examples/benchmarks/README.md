@@ -10,11 +10,21 @@ run included and inspect the source data.
 | Neural networks and physical simulation | [TRELLIS.2, CFD, collisions and walking](#recorded-comparisons) · [Solvers and linear algebra](solvers/README.md) |
 | All workloads | [Benchmark commands and environments](#benchmark-commands-and-environments) · [Model and hardware studies](#model-and-hardware-studies) |
 
-From the repository root, audit the archived robot training data without a GPU.
+## Check a published number
+
+From the repository root with the pinned Rust toolchain, audit the archived
+robot training tables on a CPU. This reads saved measurements and does
+not run a new training experiment.
 
 ```bash
 cargo xtask verify robot-bench --check
 ```
+
+Look for `G1 (J) PPO, 4096 worlds`. The archived rates are about 503,913
+and 445,817 decisions per second. Dividing the first by the second gives
+1.130×. This ratio concerns throughput on that workload. Check
+[policy quality](#did-microduck-learn-to-walk) separately. The archive
+check does not measure the speed of your checkout.
 
 ## GPU robot training
 
@@ -190,15 +200,21 @@ and [∇PO transfer experiment](microduck/nablapo/README.md) describe separate t
 
 ### Neural ODE JAX parity
 
-`neural_ode_jax_parity.py` compares `examples/models/NeuralODEBackprop.mo`
+[The comparison script](neural_ode_jax_parity.py) compares [NeuralODEBackprop](../models/NeuralODEBackprop.mo)
 with an equivalent JAX implementation. It reports:
 
 - Rumoca front-end compile, Solve IR/runtime prepare, and hot stepping time.
 - JAX JIT compile-plus-first-execute and hot execution time.
-- Initial loss/gradient parity against Rumoca CSV output.
-- JAX manual backpropagation equations versus `jax.value_and_grad`.
+- Initial and final values of six observables, including loss and RMS error,
+  compared with the Rumoca CSV.
+- JAX manual backpropagation equations versus `jax.value_and_grad` within
+  JAX. The CSV omits internal state gradients, so this does not compare
+  Rumoca and JAX gradients directly.
 
-The existing Python shell provides JAX for CPU runs:
+The Python shell provides JAX for CPU runs. Defaults include eight examples
+per batch, 30 hidden units and a 0.2 s horizon. The script prints JSON.
+Inspect `accuracy.initial_observable_max_abs_error` and
+`accuracy.final_observable_max_abs_error` before comparing timings.
 
 ```bash
 nix develop .#python --command cargo xtask verify python-reference neural-ode-jax -- --platform cpu
@@ -214,8 +230,8 @@ cargo xtask verify python-reference neural-ode-jax \
 ```
 
 The JSON report distinguishes Rumoca `compile_seconds`, Rumoca
-`prepare_seconds`, and JAX JIT compile time. For the user's first-run wait,
-compare Rumoca `ready_seconds` with JAX `integrate_compile_seconds`. When both
-runtimes are enabled, the `comparison` block reports the ready-time ratio,
-hot-loop ratio, structural-prepare fraction, and the maximum accuracy error
-across the parity checks.
+`prepare_seconds`, and JAX JIT time. Rumoca `ready_seconds` adds compilation and
+preparation. JAX `integrate_compile_seconds` includes the first execution
+as well as compilation. These intervals cover different work. The
+`comparison` block reports their ratio separately from the hot-loop ratio,
+the structural preparation fraction and the maximum error across the checks.

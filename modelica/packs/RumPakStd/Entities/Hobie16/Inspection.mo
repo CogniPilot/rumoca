@@ -67,4 +67,9 @@ package Inspection "Measurements in hull axes, drawn at the same stations as the
       paths[i,2,:]:=centre+.52*tanh(jump[i]/20)*normal;
     end for;
   end pressure;
+  annotation(Documentation(info="<html>
+<p>Pass force, moment and sail centre in consistent hull axes to <code>lineOfAction</code>.
+For a squared force magnitude at or below 0.0001 the line is poorly defined and the function
+returns the sail centre.</p>
+</html>"));
 end Inspection;

@@ -16,4 +16,9 @@ algorithm
     f[3 * c - 1] := step[2];
     f[3 * c] := step[3];
   end for;
+  annotation(Documentation(info="<html>
+<p>Pass one coefficient of friction and one positive step scale per contact. Each update
+writes three entries before the next contact is evaluated. Changing the order can
+therefore change the intermediate iterates.</p>
+</html>"));
 end frictionConeSweep;

@@ -19,6 +19,12 @@ with downward acceleration 9.81 m/s² and restitution 0.8.
 
 ## Run the experiment
 
+Use `examples/models/BouncingBall.mo` for this experiment. Its release
+height and velocity differ from the [quick start ball](../getting-started/quickstart.md).
+To check the numbers from the repository root, run
+`rumoca sim examples/models/BouncingBall.mo --model BouncingBall.Sensitivities --solver rk-like --dt 0.01 -o bounce.csv`.
+At 7 s, look for `impacts = 7` and `dv_dv0` close to one.
+
 ```modelica,interactive
 // rumoca-live-scenario: ../repo-examples/simulation/rumoca-scenario.bouncing_ball.toml
 ```

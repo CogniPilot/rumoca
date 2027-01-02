@@ -167,4 +167,15 @@ package Checks "Executable contact regressions for the handling course"
     end when;
     annotation(experiment(StopTime=1,Interval=.001,Tolerance=1e-6));
   end Lift;
+  annotation(Documentation(info="<html>
+<p>Start with
+<a href=\"modelica://RumPakStd.Worlds.MovingCompany.Checks.SetDown\">SetDown</a> to
+inspect bottom clearance and vertical shell load as a carton starts 2 mm above the
+floor.
+<a href=\"modelica://RumPakStd.Worlds.MovingCompany.Checks.Apertures\">Apertures</a>
+exercises the handhold openings through the collision system.</p>
+<p>For <a href=\"modelica://RumPakStd.Worlds.MovingCompany.Checks.Lift\">Lift</a> compare
+the rise of the freely moving carton with the vertical support supplied by the
+prescribed fingers. The default finger amplitude is 0.12 m.</p>
+</html>"));
 end Checks;

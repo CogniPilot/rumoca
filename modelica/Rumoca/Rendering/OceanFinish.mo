@@ -809,4 +809,9 @@ package OceanFinish "Radiance and coverage of the observed water surface"
     green=fogG+visibility*(g*exp(-.096*depth)-fogG)+.110*light;
     blue=fogB+visibility*(b*exp(-.075*depth)-fogB)+.145*light;
   end ViewFog;
+  annotation(Documentation(info="<html>
+<p><code>MeshWeight</code> fades local displacement at the patch edge while
+<code>BreakerTilt</code> limits steep shading slopes. Inspect the weight first if two adjacent
+patches disagree in height.</p>
+</html>"));
 end OceanFinish;

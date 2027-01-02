@@ -198,4 +198,9 @@ package Rig "Sundancer hardware measured in metres in forward, port, up coordina
     opacity=noEvent(if mask.platform>0 then wash.opacity else 1);
     bend=noEvent(if mask.platform>0 then wash.bend else 1);
   end CruiserWaterContact;
+  annotation(Documentation(info="<html>
+<p>Read hull locations in metres along forward, port and up axes. Each row of
+<code>lightRow</code> contains a centre, three radii and a weight. The separate
+<code>panels</code> table describes opaque surfaces that can block the light.</p>
+</html>"));
 end Rig;

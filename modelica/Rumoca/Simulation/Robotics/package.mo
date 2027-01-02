@@ -19,6 +19,11 @@ package Robotics "The Earth-bound robotics layer: ENU/FLU bodies, sensing, colli
     Real quaternionNorm = rendered.pose.q*rendered.pose.q;
   equation
     assert(abs(quaternionNorm - 1) < 1e-9, "entity " + String(id) + ": pose quaternion is not a unit quaternion");
+    annotation(Documentation(info="<html>
+<p>Define the rendered position in east, north and up coordinates and rotate the forward, left
+and up body axes with a scalar-first unit quaternion. The model checks that the squared
+quaternion norm differs from one by less than 1e−9.</p>
+</html>"));
   end Body;
 
   partial model MountedEntity "A body attached to a parent entity at a fixed or moving mount"
@@ -35,6 +40,12 @@ package Robotics "The Earth-bound robotics layer: ENU/FLU bodies, sensing, colli
     // of mounts is acyclic by construction (a cycle is an algebraic loop).
     rendered.pose.r = mount.pose.r + Rumoca.LieGroups.SO3.Quat.rotate(mount.pose.q, mountPosition);
     rendered.pose.q = Rumoca.LieGroups.SO3.Quat.product(mount.pose.q, mountAttitude);
+    annotation(Documentation(info="<html>
+<p>Express the mount offset in the parent’s body axes. The default rotation aligns child and
+parent. Override <code>mountPosition</code> for a moving attachment.
+<a href=\"modelica://Rumoca.Simulation.Examples.MountedCamera\">MountedCamera</a> shows a
+fixed offset on a moving base.</p>
+</html>"));
   end MountedEntity;
 
   connector SensedPort "Entity side of the Sensed Component: the sensor's pose out, its ground truth in"
@@ -200,6 +211,12 @@ package Robotics "The Earth-bound robotics layer: ENU/FLU bodies, sensing, colli
         end if;
       end for;
     end PlanarRays;
+    annotation(Documentation(info="<html>
+<p>The default functions make unavailable world services explicit. For example, the missing
+water provider raises an assertion. Choose a still-water function when the intended velocity
+is zero. See <a href=\"modelica://Rumoca.Simulation.Examples.DrifterOnLand\">DrifterOnLand</a>
+for the difference.</p>
+</html>"));
   end Fields;
 
   model EarthWorld "A world with air, water, a water surface, terrain and gravity; each field a sentinel until redeclared"
@@ -237,7 +254,13 @@ package Robotics "The Earth-bound robotics layer: ENU/FLU bodies, sensing, colli
       "Static solid boxes, one Collision box row each: centre and half extents [m], then yaw about up [rad]";
   equation
     connect(contactFrames,collision.frames);
-    annotation(__rumoca(ECS="world"));
+    annotation(__rumoca(ECS="world"),
+      Documentation(info="<html>
+<p>Supply the fields requested by the scenario. An entity that reads water velocity needs an
+explicit provider even when the intended current is zero. Compare
+<a href=\"modelica://Rumoca.Simulation.Examples.CurrentWorld\">CurrentWorld</a> and
+<a href=\"modelica://Rumoca.Simulation.Examples.DrifterOnLand\">DrifterOnLand</a>.</p>
+</html>"));
   end EarthWorld;
 
   partial model LandWorld "Dry land with ambient air in the first three field channels"
@@ -251,4 +274,9 @@ package Robotics "The Earth-bound robotics layer: ENU/FLU bodies, sensing, colli
     data[1:3]=weatherWind;
   end LandWorld;
 
+  annotation(Documentation(info="<html>
+<p>Use east, north and up for world coordinates and forward, left and up for body axes. A
+world provides fields such as terrain height or water velocity to the entities and systems
+that request them. Check which fields your example needs before selecting a world.</p>
+</html>"));
 end Robotics;

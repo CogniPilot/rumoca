@@ -131,7 +131,7 @@ explicit, and qualifying full CUDA coverage through the existing target.
 
 ## References
 
-- [Compiler crate and rendering boundaries](../../../../spec/SPEC_0029_CRATE_BOUNDARIES.md)
-- [Target and asset ownership catalog](../../../../spec/SPEC_0041_CRATE_OWNERSHIP_CATALOG.md)
-- [Draft target refinement and prepared products](../../../../spec/SPEC_0048_TARGET_REFINEMENT_AND_PREPARED_PRODUCTS.md)
-- [Current targets and templates](../../../user-guide/src/codegen/targets.md)
+- [Compiler crate and rendering boundaries](https://github.com/CogniPilot/rumoca/blob/main/spec/SPEC_0029_CRATE_BOUNDARIES.md)
+- [Target and asset ownership catalog](https://github.com/CogniPilot/rumoca/blob/main/spec/SPEC_0041_CRATE_OWNERSHIP_CATALOG.md)
+- [Draft target refinement and prepared products](https://github.com/CogniPilot/rumoca/blob/main/spec/SPEC_0048_TARGET_REFINEMENT_AND_PREPARED_PRODUCTS.md)
+- [Current targets and templates](https://cognipilot.github.io/rumoca/user-guide/codegen/targets.html)

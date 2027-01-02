@@ -6,10 +6,10 @@ A Neural ODE replaces a hand-written right-hand side with a neural network:
 der(x) = f_theta(x, time, inputs)
 ```
 
-The model is still an ODE. The difference is that `f_theta` is an MLP, CNN,
-or other differentiable computation with trained weights `theta`. In Rumoca,
-those weights are ordinary Modelica parameters, and the state trajectory is
-simulated with the same solver/runtime path used by physical models.
+In the first example, a multilayer perceptron maps a two-component
+state to its two time derivatives. Each solver evaluation uses the same
+weights. A run shows what the specified vector field predicts. To fit
+weights to data you also need a loss, training samples and an update rule.
 
 The [Correll Lab Neural ODE review][correll-neural-odes] uses the common
 spiral demonstration: train a network to describe a two-dimensional rotating
@@ -50,10 +50,9 @@ blog-post spiral without requiring an external training step.
 The useful part for larger models is the array shape:
 
 - `W1 * x`, `Wmid * a1`, and `W2 * a2` are Modelica matrix-vector products.
-- Rumoca lowers these as native tensor operations in Solve IR instead of
-  requiring you to write every scalar multiply-add by hand.
-- CPU, browser, and codegen paths still have scalar fallback behavior, but the
-  model source keeps the neural network structure visible.
+- The two hidden vectors have length `nHidden`. The final multiplication
+  maps that width back to two derivatives. Use `--emit flat-json` to inspect
+  the equations in your build. Representation can differ across targets.
 
 ## Parameter Count
 
@@ -69,28 +68,27 @@ b2:   2
 total = H^2 + 6H + 2
 ```
 
-The committed scenario uses `H = 32`, which is small enough for a quick browser
-run and gives `1186` trainable parameters. To exercise a roughly 100k-parameter
-model, edit `nHidden` in `examples/models/NeuralODETensor.mo`:
+The committed scenario uses `H = 32`, giving 1,218 coefficients
+(`32² + 6 × 32 + 2`). To see the initial state and its derivatives, run
+`rumoca sim examples/models/NeuralODETensor.mo --model NeuralODETensor --t-end 0.1 --dt 0.02 -o spiral.csv`.
+The first two state columns start at 1 and 0. The model fixes the layer
+shapes during translation. If you see `WD001`, change `nHidden` in the
+source and recompile. For a larger model use
 
 ```modelica,fragment,context-neural-width
 parameter Integer nHidden(min = 2) = 314;
 ```
 
-That instantiates `100482` trainable parameters. For this size, prefer the CLI
+That gives 100,482 coefficients. For this size, prefer the CLI
 over the browser guide page, because the report and default plots can dominate
 runtime and memory.
 
 ## Training and Backpropagation
 
-The examples above are simulation/deployment examples. They keep weights as
-Modelica parameters and run the learned vector field. Rumoca's long-term
-training surface lives one layer above Modelica in the `rumoca-opt` crate:
-Modelica defines the differentiable model, while `rumoca-opt` defines the
-trainables, objective, gradient method, and optimizer.
-
-The first supported API shape is RHS fitting, which is the core Neural ODE
-vector-field training problem:
+In the spiral example the weights are fixed. To fit a vector field,
+choose a state and compare the model's right-hand side (RHS) with the
+desired derivatives at that state. The Rust crate `rumoca-opt` lets you
+select which parameters to adjust and how to compute the gradient.
 
 The following code uses `compiled` from compiling the unchanged
 `NeuralODETensor.mo` model and a two-element `target_derivatives` vector.
@@ -101,16 +99,14 @@ The excerpt is included directly from its executable Rust test:
 {{#include ../../../../crates/rumoca-opt/src/tests.rs:guide-rhs-fit}}
 ```
 
-`GradientMode::Auto` uses reverse-mode VJP for pure ODE models and falls back
-to forward-mode parameter Jacobians for models with solver algebraics. That
-keeps backpropagation correct now while preserving a clear extension point for
-future algebraic-projection reverse mode. A simple optimizer loop is available
-through `rumoca_opt::GradientDescent`.
+The test requests `GradientMode::Auto`. For an independent check on a
+small model, perturb one selected bias in both directions and compare
+the central difference of the loss with that gradient component.
 
-`NeuralODEBackprop.mo` is also included as a native-equation demonstration:
-the trainable weights are states and the backprop equations are written
-directly in Modelica. It proves the tensor math and training dynamics can run
-inside Rumoca, but it is intentionally not the preferred public API.
+In `NeuralODEBackprop.mo`, the weights and biases themselves are
+continuous states. The Modelica equations specify the gradient updates.
+Plot the loss over time. The batch rotates, so the samples at successive
+times need not be identical.
 
 ```modelica,interactive
 // rumoca-live-scenario: ../repo-examples/simulation/rumoca-scenario.neural_ode_backprop.toml
@@ -118,7 +114,11 @@ inside Rumoca, but it is intentionally not the preferred public API.
 
 ## Benchmarking Against JAX
 
-The repository includes a reproducible Neural ODE parity benchmark:
+This optional comparison requires a source checkout, Python with
+`venv`, and a compatible JAX installation. These commands download
+packages without pinning their versions. Record package versions and
+hardware if comparing runs. The script invokes Cargo in release mode,
+so use the repository's [Rust toolchain](../getting-started/installation.md#from-source).
 
 ```bash
 python3 -m venv target/jax-bench-venv
@@ -143,13 +143,10 @@ enabled. It reports:
   trainable states or gradients, so the report explicitly leaves their
   cross-backend parity unavailable.
 
-Use Rumoca `ready_seconds` versus JAX `integrate_compile_seconds` when you care
-about first-run wait time. The benchmark also makes clear which Rumoca path is
-being measured: the Solve IR CPU simulator executes the Modelica
-backpropagation equations, while the JAX side uses `jax.value_and_grad` for the
-same RHS. Mandatory Linux wheel CI and `cargo xtask python test --require-guide`
-also check all eleven output samples against the independent JAX trajectory.
-Timings remain measurements; numerical assertions determine correctness.
+Check the numerical differences before comparing timings. Rumoca's
+`ready_seconds` and JAX's `integrate_compile_seconds` cover different
+work. Report the measurement boundaries and keep first-call latency
+separate from repeated execution.
 
 ## Using Trained Weights
 
@@ -169,9 +166,9 @@ scaling up.
 
 ## Predator-Prey Neural ODE
 
-Lotka-Volterra predator-prey dynamics are a more interesting Neural ODE test
-case because the state has physical meaning, nonlinear interaction, and a phase
-portrait that should remain coherent over long horizons. The
+A predator-prey model gives the two states a direct interpretation.
+Plot one population against the other to see whether their peaks occur
+at the same time. The
 [original Neural ODE paper][neural-ode-paper] frames these models as
 continuous-depth dynamics, while [recent SciML examples][lotka-volterra-sciml]
 use Lotka-Volterra systems as benchmarks for both full Neural ODEs and hybrid
@@ -205,8 +202,11 @@ Or from the repository root:
 rumoca sim -c examples/simulation/rumoca-scenario.neural_predator_prey.toml
 ```
 
-The default width is small for report size. With hidden width `H`, this
-network has:
+For a short native run, use
+`rumoca sim examples/models/NeuralPredatorPrey.mo --model NeuralPredatorPrey --t-end 0.1 --dt 0.02 -o populations.csv`.
+The first row starts with normalized populations 1.35 and 0.72.
+At the default width of 24, the model has 746 coefficients. Here is
+the count for any hidden width `H`.
 
 ```text
 W1:   H x 3
@@ -218,10 +218,8 @@ b2:   2
 total = H^2 + 7H + 2
 ```
 
-`H = 313` instantiates `100162` trainable parameters. The two large matrix
-products, `W1 * features` and `Wmid * a1`, remain tensor-shaped in the model
-source, so the same example scales from a small guide run to a much larger
-compiled model.
+With `H = 313` the count rises to 100,162. The simulation still
+integrates two population states with the supplied coefficients.
 
 ## Larger Latent Neural ODE
 
@@ -231,7 +229,7 @@ needs more parameters than the two-state examples above: the vector field lives
 in latent space, and the decoder is another learned map.
 
 `NeuralLatentOscillator` uses eight latent states, three decoded output
-channels, time features, a large recurrent tensor block, and a learned decoder:
+channels, time features, a large recurrent tensor block, and a decoder with preset weights.
 
 ```modelica,fragment,context-neural-observed
 z1 = W1 * features;
@@ -241,7 +239,7 @@ observed = Wobs * a2 + bobs;
 ```
 
 The baseline dynamics are four lightly damped oscillator pairs. The neural
-network adds a learned residual to the latent derivative and decodes the hidden
+network adds a parameterized residual to the latent derivative and decodes the hidden
 trajectory into three observable signals:
 
 ```modelica,fragment,context-neural-dynamics
@@ -280,11 +278,9 @@ bobs: 3
 total = H^2 + 23H + 11
 ```
 
-The committed default `H = 128` instantiates `19339` trainable parameters, so
-this is already much larger than the spiral and predator-prey guide examples
-while staying reasonable for the examples smoke gate. For heavier runs, set
-`nHidden = 256` for `71435` trainable parameters, or `nHidden = 512` for
-`273931` trainable parameters while keeping the same source structure.
+The default width of 128 gives 19,339 coefficients. Widths of 256 and
+512 give 71,435 and 273,931 respectively. Keep the same output grid
+and model horizon if you compare the cost of these configurations.
 
 [correll-neural-odes]: https://medium.com/correll-lab/neural-odes-a-review-35457d66ea2b
 [neural-ode-paper]: https://papers.neurips.cc/paper/7892-neural-ordinary-differential-equations

@@ -27,6 +27,11 @@ package ReplayHistory "Shared storage for overlapping observation histories"
       lag := min(age, if newestFirst then frame else frames - 1 - frame);
       source := if slot >= lag then slot - lag else slot + capacity - lag;
     end if;
+    annotation(Documentation(info="<html>
+<p>Both slot and frame start at zero. The circular storage has <code>rows + frames - 1</code>
+positions. At age zero every frame reads the reset slot. Check for negative outputs before
+converting a slot to a one-based Modelica subscript.</p>
+</html>"));
   end address;
 
   annotation(Documentation(info="<html>

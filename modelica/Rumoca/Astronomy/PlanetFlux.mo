@@ -34,4 +34,10 @@ equation
     elseif planet<5.5 then uranus else neptune);
   magnitude=5*log(max(1e-12,r*d))/log(10)+absoluteV;
   flux=exp(-0.4*log(10)*magnitude);
+  annotation(Documentation(info="<html>
+<p>Use indices 0 through 6 in order from Mercury to Neptune, skipping Earth. Both input
+vectors point toward the planet. Use astronomical units for their components and TDB
+centuries from J2000 for time. The model combines distance and phase terms to estimate
+apparent magnitude. A magnitude of zero corresponds to unit relative flux.</p>
+</html>"));
 end PlanetFlux;

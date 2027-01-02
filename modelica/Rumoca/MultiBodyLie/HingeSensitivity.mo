@@ -483,4 +483,13 @@ forest contact adjoint (normal option 3) hold the normal fixed below
 squared sine between the shafts falls below 0.0012, hold those coordinates
 fixed. This bounds the derivative at a nonunique closest pair.</p></html>"));
   end pairWitness;
+  annotation(Documentation(info="<html>
+<p>For a floating tree with hinges,
+<a href=\"modelica://Rumoca.MultiBodyLie.HingeSensitivity.work\">work</a> pairs local
+Newton–Euler forces and moments with virtual motions. To propagate a scalar objective
+through that calculation, see
+<a href=\"modelica://Rumoca.MultiBodyLie.HingeLoads.bodyWork\">bodyWork</a>. For just
+the differential of a pose update, see
+<a href=\"modelica://Rumoca.MultiBodyLie.FloatingStepSensitivity\">FloatingStepSensitivity</a>.</p>
+</html>"));
 end HingeSensitivity;

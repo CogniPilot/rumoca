@@ -1,7 +1,7 @@
 within Rumoca.SLAM.Mapping;
 // Per-landmark conditional first-order bound. No landmark/filter independence
 // or joint-landmark guarantee. Local geometry remains an immutable input.
-package RGBDMapAnchorUncertainty
+package RGBDMapAnchorUncertainty "Propagate anchor error to a single landmark"
   import RGBDUncertaintyProper = Rumoca.SLAM.Localization.RGBDUncertaintyProper;
   import RGBDUncertaintySkew = Rumoca.SLAM.Localization.RGBDUncertaintySkew;
   import SLAMCovariancePSDCheck = Rumoca.SLAM.Inertial.SLAMCovariancePSDCheck;
@@ -81,4 +81,9 @@ package RGBDMapAnchorUncertainty
       end if;
     end if;
   end Transport;
+  annotation(Documentation(info="<html>
+<p><code>Transport</code> uses a six-coordinate anchor error to bound the error of a
+three-coordinate point to first order. Points sharing an anchor can move together. Separate
+bounds therefore cannot establish joint independence.</p>
+</html>"));
 end RGBDMapAnchorUncertainty;

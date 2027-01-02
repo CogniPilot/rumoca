@@ -6,7 +6,7 @@ the steady-state evaluator free of repeated proof work; revalidate untrusted
 serialized inputs against their original producer. A failed check is a typed
 refusal, not permission to execute an unproved fallback.
 
-The verification architecture in [SPEC_0037](../../../../spec/SPEC_0037_FORMALLY_VERIFIED_COMPILER.md)
+The verification architecture in [SPEC_0037](https://github.com/CogniPilot/rumoca/blob/main/spec/SPEC_0037_FORMALLY_VERIFIED_COMPILER.md)
 is a draft. The phase contracts and their applicable annexes remain the
 requirements; these evidence categories do not change any spec status.
 
@@ -19,12 +19,13 @@ requirements; these evidence categories do not change any spec status.
 
 ## Current small milestones
 
-- The existing `infra/verification/kani-proofs.json` manifest contains the
-  SIM-010 bounded harness for the actual event-history code. Inspect its
-  symbolic domain, unwind limit, assertions and covers rather than reporting
-  a proof of the whole simulator. `cargo xtask verify kani` owns its release
-  evidence. A harness is not a proof until the pinned verifier executes it
-  against the release revision.
+- The [Kani manifest](https://github.com/CogniPilot/rumoca/blob/main/infra/verification/kani-proofs.json)
+  lists three Rust harnesses. One checks event-history updates on three
+  one-cell ranges. A second checks exact coverage **if** the checker
+  accepts three runs. A third checks a single cursor step. Read the
+  bounds, assumptions and cover obligations for each claim. None establishes
+  correctness for a whole model. `cargo xtask verify kani` runs the pinned
+  verifier. A release needs the matching revision's successful results.
 - `infra/verification/lean/check.sh` is an optional pinned Lean check of the
   mathematical exact-cover certificate kernel: endpoint-adjacent positive
   half-open ranges cover every in-range ordinal exactly once. Its controls

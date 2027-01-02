@@ -244,4 +244,14 @@ package RaceControl "Steward observations and course controls for a networked sa
     north=y+lead*vy;
     heading=previousYaw+blend*turn+lead*yawRate;
   end RacerPose;
+  annotation(Documentation(info="<html>
+<p><a href=\"modelica://Rumoca.Marine.Sailing.RaceControl.RaceStart\">RaceStart</a> rounds
+the publication time down to whole seconds before adding 300 s.
+<a href=\"modelica://Rumoca.Marine.Sailing.RaceControl.RaceGate\">RaceGate</a> checks
+whether the first point lies within ±2000 m on both local axes and whether the two
+points are at least 2 m apart.</p>
+<p>Use <a href=\"modelica://Rumoca.Marine.Sailing.RaceControl.RaceLeg\">RaceLeg</a> to
+convert chart indices to the scorer's one-based slots. The scoring rules here describe
+the simulated race.</p>
+</html>"));
 end RaceControl;

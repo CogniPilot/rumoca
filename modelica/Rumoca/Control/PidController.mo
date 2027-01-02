@@ -56,7 +56,7 @@ algorithm
 <p>Supply setpoint and measurement in the same units. Configure gains, sampling
 period, command bounds, integral limit and derivative cutoff through
 <a href=\"modelica://Rumoca.Control.PidParameters\">PidParameters</a>.</p>
-<pre>Control.PidController controller(params=Control.PidParameters(
+<pre>Rumoca.Control.PidController controller(params=Rumoca.Control.PidParameters(
   samplePeriod=0.01, kp=2.0, ki=0.5, kd=0.0,
   commandMin=-1.0, commandMax=1.0));</pre>
 <p>The block updates on its own sample clock. <code>command</code> is limited;
@@ -64,5 +64,10 @@ period, command bounds, integral limit and derivative cutoff through
 <code>saturated</code> reports clipping. For explicit scheduling or replay, use
 <a href=\"modelica://Rumoca.Control.pidTransition\">pidTransition</a> and carry
 <a href=\"modelica://Rumoca.Control.PidState\">PidState</a> between calls.</p>
-    </html>"));
+    <p>Sampling begins at time zero. For a first check, set
+<code>params=Rumoca.Control.PidParameters(kp=0.5)</code>, start the state at zero and use a
+setpoint of 3 with a measurement of 0. The first command clips from 1.5 to 1 and
+<code>saturated</code> is true. The block feeds its previous clipped command to
+<a href=\"modelica://Rumoca.Control.pidTransition\">pidTransition</a>.</p>
+</html>"));
 end PidController;

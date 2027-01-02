@@ -47,7 +47,7 @@ name = "MyClosedLoopVehicle"
 dt = 0.01          # simulation timestep in seconds
 atol = 1e-6        # optional absolute solver tolerance
 rtol = 1e-6        # optional relative solver tolerance
-solver = "auto"    # auto | bdf | rk-like
+solver = "auto"    # auto | bdf | rk-like | velimplicit | fixed-step
 output = "results.html"
 mode = "realtime"  # Optional schedule pacing:
                    #   "as_fast_as_possible" — drain available inputs and run without sleeping.

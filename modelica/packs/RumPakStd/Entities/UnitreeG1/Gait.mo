@@ -95,4 +95,9 @@ package Gait "Walking references in the G1 training coordinates"
       Rig.parent,Rig.offset,Rig.mountOrientation,Rig.axis,q,1);
     links:=cat(2,positions,orientations);
   end frames;
+  annotation(Documentation(info="<html>
+<p><code>stride</code> moves the supporting foot backwards relative to the advancing body. Use
+<code>sites</code> to inspect the heel, toe and outer sole points during this part of the
+cycle.</p>
+</html>"));
 end Gait;

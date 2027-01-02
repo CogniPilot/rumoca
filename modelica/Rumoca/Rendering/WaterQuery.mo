@@ -15,6 +15,11 @@ package WaterQuery "Sample the incident sea and both wetted hull tracks in ENU m
     row=count*(n-noEvent(floor(n)));
     u=(column+.5)/count;
     v=(row+.5)/count;
+    annotation(Documentation(info="<html>
+<p>Supply a positive sample count. With a 10 m period and 20 samples, east −1 m wraps to
+column 18. Texture coordinates add half a sample before dividing by the count. A disabled
+field gives zero column and row.</p>
+</html>"));
   end PeriodicCell;
 
   model WaterCell "Wrap a point on the periodic 32 by 32 incident grid"
@@ -25,6 +30,11 @@ package WaterQuery "Sample the incident sea and both wetted hull tracks in ENU m
   equation
     column=cell.column;
     row=cell.row;
+    annotation(Documentation(info="<html>
+<p>Specify spacing in metres. The grid repeats every 32 spacings along each axis. Moving east
+by one spacing advances the fractional column by one modulo 32. The sampling indices start at
+zero.</p>
+</html>"));
   end WaterCell;
 
   model WaterSprayPoint "Transform an advected bow drop from the hull frame to ENU"
@@ -134,4 +144,11 @@ package WaterQuery "Sample the incident sea and both wetted hull tracks in ENU m
     northSlope=visible*(trail.aftSlope*tangentN+normalSlope*offsetN);
     foam=visible*trail.foam;
   end WaterTrace;
+  annotation(Documentation(info="<html>
+<p>Convert local metres to periodic samples with
+<a href=\"modelica://Rumoca.Rendering.WaterQuery.PeriodicCell\">PeriodicCell</a>. Use
+<a href=\"modelica://Rumoca.Rendering.WaterQuery.WaterCell\">WaterCell</a> for a fixed 32 by
+32 grid. The wake models also track whether the hull touches the water, so a dry interval can
+break a trail.</p>
+</html>"));
 end WaterQuery;

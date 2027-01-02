@@ -64,4 +64,9 @@ package ObstacleContact "Static island obstacle contact on the MicroDuck's artic
       end if;
     end for;
   end loads;
+  annotation(Documentation(info="<html>
+<p>The scene supplies six slots for nearby boxes or capsule sections. Use
+<code>boxContact</code> for a single pair and <code>loads</code> to combine contacts for
+articulated links.</p>
+</html>"));
 end ObstacleContact;

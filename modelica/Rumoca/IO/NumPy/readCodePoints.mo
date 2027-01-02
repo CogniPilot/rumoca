@@ -19,4 +19,9 @@ algorithm
       values[i,j]:=integer(scalar);
     end for;
   end for;
+  annotation(Documentation(info="<html>
+<p>Each output row represents one fixed-width Unicode element. The columns retain the code
+point slots including zero padding. Invalid Unicode scalar values raise an assertion. The row
+order follows the file.</p>
+</html>"));
 end readCodePoints;

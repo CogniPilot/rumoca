@@ -78,4 +78,9 @@ package Landscape "Classified mountain and forest terrain in a local survey fram
     x = (west-east)*z;
     y = (north-south)*z;
   end Normal;
+  annotation(Documentation(info="<html>
+<p><code>Grade</code> keeps inland terrain and the seabed on opposite sides of the sea plane.
+Grid spacing affects the transition near the coast, so compare shoreline profiles at the same
+resolution.</p>
+</html>"));
 end Landscape;

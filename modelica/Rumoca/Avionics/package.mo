@@ -36,6 +36,12 @@ package Avionics
       "Position-increment sensitivity to gyroscope bias";
     Real deltaPositionAccelerometerBiasJacobian_s2[3, 3](each unit = "s2")
       "Position-increment sensitivity to accelerometer bias";
+    annotation(Documentation(info="<html>
+<p>The timestamp marks the end of the integration interval. Rates and specific forces use body
+forward, left and up axes. For a stationary level sensor expect positive gravity on the third
+specific-force component. A fresh sample marks one tick, while validity indicates whether the
+packet can be used.</p>
+</html>"));
   end ImuSample;
 
   record MocapSample
@@ -49,6 +55,11 @@ package Avionics
     Real positionCovarianceWorld_m2[3, 3](each unit = "m2");
     Real attitudeCovarianceBody_rad2[3, 3](each unit = "rad2")
       "Small-angle covariance expressed in body FLU";
+    annotation(Documentation(info="<html>
+<p>Position and its 3 by 3 covariance use world east, north and up coordinates in metres and
+square metres. The scalar-first unit quaternion rotates body axes into the world. The attitude
+covariance uses small body-frame angles in radians squared.</p>
+</html>"));
   end MocapSample;
 
   record GpsSample
@@ -64,6 +75,11 @@ package Avionics
     Real velocityWorldEnu_m_s[3](each unit = "m/s");
     Real positionCovarianceWorld_m2[3, 3](each unit = "m2");
     Real velocityCovarianceWorld_m2_s2[3, 3](each unit = "m2/s2");
+    annotation(Documentation(info="<html>
+<p>Read the position and velocity validity flags separately. Local coordinates use metres and
+m/s in east, north and up order. The optional source tuple uses latitude and longitude in
+degrees followed by altitude in metres.</p>
+</html>"));
   end GpsSample;
 
   record MagnetometerSample
@@ -73,6 +89,11 @@ package Avionics
     Real timestamp_s(unit = "s");
     Real magneticFieldBodyFlu_T[3](each unit = "T");
     Real covarianceBody_T2[3, 3](each unit = "T2");
+    annotation(Documentation(info="<html>
+<p>The three components give a calibrated field in tesla along the forward, left and up body
+axes. The 3 by 3 covariance uses tesla squared. Converting a reading from microtesla
+multiplies values by 10<sup>−6</sup> and covariance entries by 10<sup>−12</sup>.</p>
+</html>"));
   end MagnetometerSample;
 
   record BarometerSample
@@ -83,6 +104,10 @@ package Avionics
     Real altitudeWorldEnu_m(unit = "m")
       "Calibrated pressure altitude relative to the local-frame origin";
     Real variance_m2(unit = "m2");
+    annotation(Documentation(info="<html>
+<p>Altitude is relative to the local origin in metres. Store its variance in square metres.
+For example, a standard deviation of 0.5 m corresponds to <code>variance_m2=0.25</code>.</p>
+</html>"));
   end BarometerSample;
 
   record OpticalFlowSample
@@ -102,6 +127,11 @@ package Avionics
       "Variance of the range along the camera boresight";
     Real quality(min = 0.0, max = 1.0)
       "Normalized driver quality indicator";
+    annotation(Documentation(info="<html>
+<p>The two optical angles and the three gyro angles integrate over the same exposure in
+seconds. Both are increments in radians. Use a 2 by 2 covariance for the optical values and a
+3 by 3 covariance for the gyro values. Ground distance uses metres.</p>
+</html>"));
   end OpticalFlowSample;
 
   record NavigationEstimate

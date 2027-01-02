@@ -107,4 +107,13 @@ package MicroDuckLoads "Ocean water and rope loads on the articulated MicroDuck"
     end if;
     annotation(Documentation(info="<html><p>These are the Ocean MicroDuck's existing flooded-chassis and rope-grip models. The water load acts at the trunk, while the rope loads the upper beak and the joints that carry it. The moving lower jaw has no direct rope torque in this model. Provide a positive calibrated jaw length. The exposed chassis experiences drag relative to the local air. For telemetry, leave <code>observeGrip</code> enabled so the rope controller receives a grasp point velocity and estimated capacity while the robot is approaching the rope.</p></html>"));
   end evaluate;
+  annotation(Documentation(info="<html>
+<p>Use <a href=\"modelica://RumPakStd.Worlds.Ocean.MicroDuckLoads.evaluate\">evaluate</a>
+to inspect the water and rope forces on the articulated model. Supply water level in
+metres and local current in m/s in the plant's east, north, up frame. The default
+water level is −1000 m, so set it explicitly for an immersion experiment.</p>
+<p>The effort vector begins with world force and trunk-local torque, followed by joint
+torques. Rope loading starts above <code>gripActive=0.5</code>. The default
+<code>observeGrip=true</code> also reports beak motion with the rope inactive.</p>
+</html>"));
 end MicroDuckLoads;

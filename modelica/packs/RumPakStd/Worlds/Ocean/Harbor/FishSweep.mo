@@ -140,4 +140,14 @@ package FishSweep "Swept contact of fish and divers with bathymetry, scanned wre
     finish=noEvent(if s>=1e-10 then min(exit,f) else exit);
     miss=noEvent(if (abs(s)<1e-10 and d>0) or start>finish then 1 else 0);
   end Clip;
+  annotation(Documentation(info="<html>
+<p><a href=\"modelica://RumPakStd.Worlds.Ocean.Harbor.FishSweep.Path\">Path</a> divides
+motion between two positions into segments no longer than 0.4 m. A 1 m displacement
+gives three segments.
+<a href=\"modelica://RumPakStd.Worlds.Ocean.Harbor.FishSweep.Bracket\">Bracket</a>
+expresses each interval as fractions of the entire displacement.</p>
+<p>Use <a href=\"modelica://RumPakStd.Worlds.Ocean.Harbor.FishSweep.Earlier\">Earlier</a>
+to compare candidate contacts. Earlier contact takes precedence, with deeper overlap
+breaking a tie.</p>
+</html>"));
 end FishSweep;

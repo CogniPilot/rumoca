@@ -1,10 +1,9 @@
 use super::*;
 
 impl TypeChecker {
-    /// Type check an instanced model using the overlay for modification context.
-    ///
-    /// This builds an evaluation context from the overlay's parameter values
-    /// and evaluates dimensions for components that have unevaluated dimensions.
+    /// Check the model with its instance overlay. Two components of the
+    /// same class can have different dimensions after parameter modification,
+    /// so dimension evaluation needs the bindings for the current instance.
     pub fn check_instanced(
         &mut self,
         tree: &ClassTree,

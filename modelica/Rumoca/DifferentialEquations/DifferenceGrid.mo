@@ -126,4 +126,10 @@ package DifferenceGrid "Uniform backward differences for variable-order BDF and 
       rate := rate+w[2,i]*row[i+1];
     end for;
   end extend;
+  annotation(Documentation(info="<html>
+<p>The backward differences represent successive changes on a uniform time grid. Use
+<a href=\"modelica://Rumoca.DifferentialEquations.DifferenceGrid.regrid\">regrid</a>
+when the step length changes. A history built at the old spacing cannot be read as
+differences at the new spacing without transforming it.</p>
+</html>"));
 end DifferenceGrid;

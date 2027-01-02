@@ -29,6 +29,11 @@ package Sonic "SONIC A3-fast observation and action interface"
       history[t,:]:=if reset then sample else previous[t+1,:];
     end for;
     history[10,:]:=sample;
+    annotation(Documentation(info="<html>
+<p>Joint positions and velocities use deployment order. The previous action already uses
+training order. Supply one-based deployment indices for the 29 training joints. A reset
+repeats the current 93 values across all ten history rows.</p>
+</html>"));
   end historyStep;
 
   function observation "Pack the motion reference and term-first proprioception for A3-fast"
@@ -131,4 +136,10 @@ package Sonic "SONIC A3-fast observation and action interface"
     action=Network.infer(observation,weights);
     target=positionTarget(action,trainingIndex,standing,actionScale);
   end PolicyStep;
+  annotation(Documentation(info="<html>
+<p>The observation contains 640 motion-reference values and 930 history values. Use
+<a href=\"modelica://RumPakStd.Entities.AgibotA3Ultra.Sonic.historyStep\">historyStep</a> to
+maintain the ten rows, oldest first, then <code>observation</code> to pack all 1570 values in
+checkpoint order.</p>
+</html>"));
 end Sonic;

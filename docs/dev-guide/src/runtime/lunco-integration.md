@@ -2,7 +2,7 @@
 
 As a LunCo lander pilot, I want to possess the lander, fly it with my existing controls and see its accepted motion in the scene. Releasing the controls should clear the same command ports. A second viewer should see the same motion without stepping the vehicle again.
 
-This is an integration plan for [LunCoSim at 03b14912](https://github.com/LunCoSim/lunco-sim/tree/03b149124285f74730ca077383d7dcad4ffa7637). It follows the [Bevy host discussion](https://github.com/CogniPilot/rumoca/issues/1109) and [engine embedding contract](../../../../spec/SPEC_0058_SIMULATION_SYSTEM_COMPOSITION.md#3-engine-embedding). The adapter and its replay tests live in this repository. The proposed downstream wiring belongs in LunCo.
+This is an integration plan for [LunCoSim at 03b14912](https://github.com/LunCoSim/lunco-sim/tree/03b149124285f74730ca077383d7dcad4ffa7637). It follows the [Bevy host discussion](https://github.com/CogniPilot/rumoca/issues/1109) and [engine embedding contract](https://github.com/CogniPilot/rumoca/blob/main/spec/SPEC_0058_SIMULATION_SYSTEM_COMPOSITION.md#3-engine-embedding). The adapter and its replay tests live in this repository. The proposed downstream wiring belongs in LunCo.
 
 ## Choose the boundary
 
@@ -35,7 +35,7 @@ FMI 3 Co-Simulation remains the portable contract. The [native sample](bevy-nati
 
 ## Acceptance and rollback
 
-Run the [worker replay and lifecycle tests](../../../../crates/rumoca-adapter-bevy/tests/snapshots.rs) with
+Run the [worker replay and lifecycle tests](https://github.com/CogniPilot/rumoca/blob/main/crates/rumoca-adapter-bevy/tests/snapshots.rs) with
 
 ```sh
 cargo test --locked --manifest-path crates/rumoca-adapter-bevy/Cargo.toml --no-default-features

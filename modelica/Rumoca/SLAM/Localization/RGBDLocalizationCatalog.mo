@@ -2,7 +2,7 @@ within Rumoca.SLAM.Localization;
 // One source-owned publication of localization and optional catalog/map work.
 // The enclosing model binds proposed to the actual localization outputs once.
 // This is not graph correction, independent graph noise, or a complete SLAM preset.
-package RGBDLocalizationCatalog
+package RGBDLocalizationCatalog "Publish localization and optional map updates together"
   import ES15HeldIntervalValid = Rumoca.SLAM.Inertial.ES15HeldIntervalValid;
   import RGBDCatalogFrame = Rumoca.SLAM.Mapping.RGBDCatalogFrame;
   import RGBDCatalogMapping = Rumoca.SLAM.Mapping.RGBDCatalogMapping;
@@ -526,4 +526,9 @@ package RGBDLocalizationCatalog
       end if;
     end if;
   end Publish;
+  annotation(Documentation(info="<html>
+<p>Use the estimator output from the same camera sample when calling <code>Publish</code>.
+Inspect the returned receipt to distinguish a held reference from a new observation. Graph
+corrections are handled separately.</p>
+</html>"));
 end RGBDLocalizationCatalog;

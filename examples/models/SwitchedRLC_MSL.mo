@@ -22,4 +22,5 @@ equation
   connect(resistor.n, ground.p);
   connect(capacitor.n, ground.p);
   connect(source.n, ground.p);
+  annotation(Documentation(info="<html><p>Use Modelica Standard Library components for the 24 V step at 0.5 s. Compare capacitor.v in volts and inductor.i in amperes with V and i_L in the standalone SwitchedRLC equations.</p></html>"));
 end SwitchedRLC_MSL;

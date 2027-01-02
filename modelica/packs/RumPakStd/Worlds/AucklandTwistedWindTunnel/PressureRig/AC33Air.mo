@@ -25,4 +25,12 @@ package AC33Air "Field evaluation shared by the AC33 slice and streamline sample
         V.wakeVelocity(p,a[j,:],b[j,:],{1,0,0},core[j]));
     end for;
   end velocity;
+  annotation(Documentation(info="<html>
+<p><a href=\"modelica://RumPakStd.Worlds.AucklandTwistedWindTunnel.PressureRig.AC33Air.velocity\">velocity</a>
+combines the local jet direction with the contributions of 40 vortex filaments. Keep
+endpoints, core radii and circulation in matching order. With zero circulation the
+velocity reduces to the jet speed times
+<a href=\"modelica://RumPakStd.Worlds.AucklandTwistedWindTunnel.TwistWires.direction\">direction</a>
+at the sampling height.</p>
+</html>"));
 end AC33Air;

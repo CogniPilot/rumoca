@@ -164,4 +164,9 @@ package Rigging "Constrained sail edges and fittings for both sailing plants"
       end for;
     end for;
   end bridleTapes;
+  annotation(Documentation(info="<html>
+<p>Use <code>loft</code> to align the spar rings and cloth edges at the same stations. The
+moving fittings use local Y along the fitting, so apply their orientation before interpreting
+rope attachment positions.</p>
+</html>"));
 end Rigging;

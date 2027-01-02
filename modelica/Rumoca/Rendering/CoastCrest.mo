@@ -102,4 +102,9 @@ package CoastCrest "Curling breaker, impact jet and droplets over the intertidal
   equation
     height=up-(.065*(1-first.fraction*(1-last.fraction))+.04*(1-fade.fraction));
   end FoldSeam;
+  annotation(Documentation(info="<html>
+<p>The curling wave section and released droplets share the timing in
+<a href=\"modelica://Rumoca.Rendering.CoastCycle\">CoastCycle</a>. Keep phase and seed fixed
+while changing wave strength to distinguish changes in shape from a new spray pattern.</p>
+</html>"));
 end CoastCrest;

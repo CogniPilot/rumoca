@@ -1,7 +1,7 @@
 within Rumoca.SLAM.LoopClosure;
 // Measured appearance bootstrap. Word identities freeze before histogram storage.
 // This is not a loop constraint, geometric observation or scene/truth signature.
-package RGBDVisualVocabulary
+package RGBDVisualVocabulary "Learn a compact vocabulary of image patches"
   import NormalizeVisualWord = Rumoca.SLAM.LoopClosure.NormalizeVisualWord;
   import RGBDKeyframes = Rumoca.SLAM.LoopClosure.RGBDKeyframes;
 
@@ -160,4 +160,9 @@ package RGBDVisualVocabulary
     (next,accepted,reason) := Learn(previous,descriptor,descriptorEnabled,descriptorCount,
       generation,sourceRevision,version,requested,minimumMeasuredDescriptors,minimumDistanceSquared);
   end Bootstrap;
+  annotation(Documentation(info="<html>
+<p>Once <code>ready</code> is true, <code>Learn</code> leaves the vocabulary fixed so stored
+histograms keep their meaning. The state holds up to 256 visual words for descriptors of
+length 49. Check the vocabulary generation before combining observations across a reset.</p>
+</html>"));
 end RGBDVisualVocabulary;

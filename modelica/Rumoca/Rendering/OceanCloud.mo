@@ -302,4 +302,9 @@ package OceanCloud "Ocean star field and hemispherical cloud transport"
     green=resolve.green+transmission*g;
     blue=resolve.blue+transmission*b;
   end FairComposite;
+  annotation(Documentation(info="<html>
+<p><code>CloudMotion</code> rounds drift in metres to a two-metre atlas offset. For example,
+0.9 m maps to zero and 1.1 m to 2 m. Compare the residual drift when checking continuity
+across a cell boundary.</p>
+</html>"));
 end OceanCloud;

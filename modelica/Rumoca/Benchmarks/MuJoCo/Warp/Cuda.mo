@@ -14,6 +14,14 @@ package Cuda "Warp solver and Euler benchmark with NVIDIA Binary32 arithmetic"
     extends DenseConjugateGradient(
       redeclare function precondition = Cuda.solveCudaInertiaFactor,
       redeclare function chooseContactStep = Cuda.chooseCudaContactStep);
+    annotation(Documentation(info="<html>
+<p>This specialization of
+<a href=\"modelica://Rumoca.Benchmarks.MuJoCo.Warp.DenseConjugateGradient\">DenseConjugateGradient</a>
+uses the inertia factor for preconditioning and
+<a href=\"modelica://Rumoca.Benchmarks.MuJoCo.Warp.Cuda.chooseCudaContactStep\">chooseCudaContactStep</a>
+for contact step selection. Use it to compare the dense conjugate gradient replay with
+the Newton variant under the same contact arithmetic.</p>
+</html>"));
   end ConjugateGradient;
 
   package DeviceLineSearch "Bind the Warp line search to NVIDIA arithmetic"
@@ -21,6 +29,14 @@ package Cuda "Warp solver and Euler benchmark with NVIDIA Binary32 arithmetic"
       redeclare function divide = Cuda.divide,
       redeclare function squareRoot = Cuda.squareRoot,
       redeclare function subtractQuotient = Cuda.subtractQuotient);
+    annotation(Documentation(info="<html>
+<p><a href=\"modelica://Rumoca.Benchmarks.MuJoCo.Warp.Cuda.chooseCudaContactStep\">chooseCudaContactStep</a>
+uses this specialization of
+<a href=\"modelica://Rumoca.Benchmarks.MuJoCo.Warp.LineSearch\">LineSearch</a> for the
+prepared contact layout. It changes division, square root and subtraction of a
+quotient to reproduce the benchmark's arithmetic. A difference in trial step selection
+can originate in these rounded operations.</p>
+</html>"));
   end DeviceLineSearch;
 
   function smoothAcceleration "Solve an awake dense inertia block against smooth generalized force"

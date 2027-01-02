@@ -91,4 +91,9 @@ package SeaGlint "Sunlight reflected and masked by the ocean surface"
   equation
     visibility=(1-weight)+weight*((a.visible+b.visible+c.visible)/9);
   end HarborVisibility;
+  annotation(Documentation(info="<html>
+<p>The water index relative to air is 1.333. Use the same value for refraction and the
+unpolarized Fresnel reflection in <code>Dielectric</code> when comparing glints at different
+viewing angles.</p>
+</html>"));
 end SeaGlint;

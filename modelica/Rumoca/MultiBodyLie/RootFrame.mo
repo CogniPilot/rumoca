@@ -172,4 +172,12 @@ package RootFrame "World-frame RNEA at body origins and composite inertias about
       end if;
     end for;
   end massAndBias;
+  annotation(Documentation(info="<html>
+<p>Use <a href=\"modelica://Rumoca.MultiBodyLie.RootFrame.massAndBias\">massAndBias</a>
+when each body has a mass, centre offset, three principal moments and a separate
+orientation for the inertia axes. The first three root speeds are linear in world
+coordinates and the next three angular in body coordinates. Append the joint rates.</p>
+<p>For spatial inertia matrices already expressed at the body origins, see
+<a href=\"modelica://Rumoca.MultiBodyLie.CenterOfMassFrame\">CenterOfMassFrame</a>.</p>
+</html>"));
 end RootFrame;

@@ -19,5 +19,10 @@ model DubinsPolynomialGallery "Four reproducible smooth trajectory examples"
     goalPosition={-11.0, 7.0},
     goalHeading=2.4,
     turnRadius=1.4);
-  annotation(experiment(StartTime=0.0, StopTime=1.0, Interval=0.0025));
+  annotation(experiment(StartTime=0.0, StopTime=1.0, Interval=0.0025),
+    Documentation(info="<html>
+<p>The four cases change planar endpoints, headings and radius. Compare the smooth coordinate
+pairs over the same normalized interval. The first case uses the defaults of
+<a href=\"modelica://Rumoca.Planning.Examples.DubinsPolynomialSample\">DubinsPolynomialSample</a>.</p>
+</html>"));
 end DubinsPolynomialGallery;

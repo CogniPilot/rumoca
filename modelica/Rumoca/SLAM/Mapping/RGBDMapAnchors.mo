@@ -1,7 +1,7 @@
 within Rumoca.SLAM.Mapping;
 // Landmark coordinates stay local to stable keyframe identities. A graph
 // correction is a proposal until every persistent owner commits it together.
-package RGBDMapAnchors
+package RGBDMapAnchors "Reproject anchor-relative points into the world"
   constant Integer imageHeight = 90;
   constant Integer imageWidth = 160;
   constant Integer mapCapacity = imageHeight*imageWidth;
@@ -153,4 +153,9 @@ package RGBDMapAnchors
       nextRevision := previousRevision; projectedCount := 0; prunedCount := 0;
     end if;
   end Reproject;
+  annotation(Documentation(info="<html>
+<p><code>Reproject</code> uses the retained node poses to express local landmark coordinates
+in the world frame. The arrays allow 128 keyframes and 14,400 landmark slots, the pixel count
+of a 160 by 90 image.</p>
+</html>"));
 end RGBDMapAnchors;

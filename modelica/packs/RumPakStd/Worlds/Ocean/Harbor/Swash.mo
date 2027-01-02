@@ -43,4 +43,13 @@ package Swash "Fit a transect to the first beach reached by the breaking wave"
     mid=(lo+hi)*.5;
     d=hi*j/max(1,steps);
   end Sample;
+  annotation(Documentation(info="<html>
+<p>The beach transect follows the first bank reached by a breaking wave.
+<a href=\"modelica://RumPakStd.Worlds.Ocean.Harbor.Swash.Probe\">Probe</a> returns local
+survey coordinates for terrain lookup and world east and north coordinates for the
+corresponding mesh point.</p>
+<p><a href=\"modelica://RumPakStd.Worlds.Ocean.Harbor.Swash.Bracket\">Bracket</a> reduces
+the interval around the waterline. A midpoint at or above the water level becomes the
+upper bound.</p>
+</html>"));
 end Swash;

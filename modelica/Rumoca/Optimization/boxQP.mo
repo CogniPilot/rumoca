@@ -35,6 +35,10 @@ algorithm
     active[i] := if x[i] <= lower[i] then -1 elseif x[i] >= upper[i] then 1 else 0;
   end for;
   annotation(Documentation(info = "<html>
+<p>As a scalar check, use <code>H = [2]</code>, <code>g = {-6}</code> and bounds {0} and
+{2}. The unconstrained minimizer is 3, so the constrained result is {2} with active
+set {1} and zero projected residual. Check <code>converged</code> before using the
+result.</p>
 <p>Projected Gauss-Seidel: each sweep minimizes the objective exactly over one
 coordinate at a time and clamps it to its bounds, so the objective never
 increases. For symmetric positive definite H the sweeps converge to the unique

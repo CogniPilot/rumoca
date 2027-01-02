@@ -230,24 +230,18 @@ algorithm
   end when;
 
   annotation(Documentation(info="<html>
-    <p>Multiple shooting with dense condensing, run as a real-time
-    iteration: each tick the block shifts the previous horizon one interval
-    as a warm start, condenses the linearized continuity constraints
-    exactly around it (eliminating the node-state increments through their
-    defect and sensitivity), and takes one <code>NlpSolver</code> step on
-    the stacked controls. Node states are updated from the same condensed
-    linearization, so continuity defects contract as in standard multiple
-    shooting; for linear plants they vanish within the step and the tick is
-    the exact LQ tracking solution. The first optimized control becomes
-    <code>command</code>.</p>
-    <p>One linearize-and-step iteration per tick is the classical RTI
-    scheme. Running further SQP iterations inside a tick would need fresh
-    model evaluations at the stepped iterate, which the linearization ports
-    cannot provide within one event; in-tick SQP returns when the
-    transcription can call a replaceable prediction function directly (see
-    the package notes on the redeclare compiler bug).</p>
-    <p>The entire tick is one function call because the compiler does not
-    yet accept general loops inside <code>when</code> clauses; see the
-    package documentation for all M-A compromises.</p>
-  </html>"));
+<p>At each tick the block shifts the previous horizon, then eliminates the increments of the
+predicted states using their continuity errors and sensitivities. The solver takes one step on
+the stacked controls. The same linearization gives the corresponding state updates.</p>
+<p>Inspect <code>accepted</code> before interpreting the command. A rejected solve scales the
+update to zero and returns the first control of the shifted sequence.
+<code>predictedCost</code> is half the squared residual norm at the linearization point,
+before the step. Regularization and finite differences can affect the result even for a linear
+plant.</p>
+<p>A second iteration within the same tick would need fresh plant evaluations at the updated
+points. The ports supply one set per tick. Keeping the loops inside <code>solveTick</code>
+avoids general loops in the sample event. The array products, accumulation into zeroed arrays
+and zero step scale on rejection also avoid compiler limitations on nested and conditional
+loops.</p>
+</html>"));
 end MultipleShooting;

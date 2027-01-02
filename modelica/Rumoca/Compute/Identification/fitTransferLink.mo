@@ -7,4 +7,9 @@ function fitTransferLink "Fit fixed completion cost and sustained transfer rate 
 algorithm
   bytesPerNs := (largeBytes-smallBytes)/(largeNs-smallNs);
   setupNs := max(0,smallNs-smallBytes/bytesPerNs);
+  annotation(Documentation(info="<html>
+<p>Supply two increasing byte counts and their increasing transfer times in ns. For 100 bytes
+in 15 ns and 200 bytes in 25 ns, the slope gives 10 bytes/ns and the setup cost is 5 ns. The
+fit clamps a negative intercept to zero.</p>
+</html>"));
 end fitTransferLink;

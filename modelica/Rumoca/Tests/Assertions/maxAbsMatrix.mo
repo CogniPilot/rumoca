@@ -9,4 +9,8 @@ algorithm
       result := max(result, abs(values[row, column]));
     end for;
   end for;
+  annotation(Documentation(info="<html>
+<p>This is the largest absolute entry. For the row [3,4] the result is 4. The accumulator
+starts at zero, so an empty matrix also returns zero.</p>
+</html>"));
 end maxAbsMatrix;

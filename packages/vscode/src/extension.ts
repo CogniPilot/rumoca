@@ -46,29 +46,24 @@ interface ModelicaBlock {
     type: 'magic' | 'compile_source';  // Type of block for position mapping
 }
 
-// Track Modelica blocks in Python cells: cellUri -> ModelicaBlock[]
+// The block index in each cell determines the virtual document URI.
 const modelicaBlocks = new Map<string, ModelicaBlock[]>();
 
-// Track which virtual documents are already open in the LSP
 const openVirtualDocuments = new Map<string, { version: number; content: string }>();
 
-// Debounce timers for document updates
 const updateDebounceTimers = new Map<string, NodeJS.Timeout>();
 const DEBOUNCE_DELAY_MS = 150;
 
-// Virtual document scheme for embedded Modelica
 const EMBEDDED_MODELICA_SCHEME = 'embedded-modelica';
 
 /**
- * Parse a Python cell to find %%modelica blocks and compile_source() calls
+ * Find %%modelica cell bodies and triple-quoted arguments to compile_modelica().
  */
 function findModelicaBlocks(document: vscode.TextDocument): ModelicaBlock[] {
     const blocks: ModelicaBlock[] = [];
     const text = document.getText();
     const lines = text.split('\n');
 
-    // Pattern 1: %%modelica cell magic (the name registered by the rumoca
-    // Python package).
     let inBlock = false;
     let blockStartLine = 0;
     let blockLines: string[] = [];
@@ -82,13 +77,11 @@ function findModelicaBlocks(document: vscode.TextDocument): ModelicaBlock[] {
             blockStartLine = i;
             blockLines = [];
         } else if (inBlock) {
-            // Check if this line ends the block (empty line or new magic/code)
-            // In Jupyter, cell magics capture the entire rest of the cell
+            // Blank lines belong to the cell body and preserve diagnostic line numbers.
             blockLines.push(line);
         }
     }
 
-    // If we were in a block, save it
     if (inBlock && blockLines.length > 0) {
         blocks.push({
             startLine: blockStartLine,
@@ -99,8 +92,6 @@ function findModelicaBlocks(document: vscode.TextDocument): ModelicaBlock[] {
         });
     }
 
-    // Pattern 2: compile_modelica() with triple quotes
-    // Match both triple single and double quotes
     const compileSourcePatterns = [
         /compile_modelica\s*\(\s*'''/g,
         /compile_modelica\s*\(\s*"""/g
@@ -114,7 +105,6 @@ function findModelicaBlocks(document: vscode.TextDocument): ModelicaBlock[] {
             const endOffset = text.indexOf(quoteType, startOffset);
             if (endOffset === -1) continue;
 
-            // Find line numbers
             const beforeStart = text.substring(0, startOffset);
             const startLine = beforeStart.split('\n').length - 1;
             const content = text.substring(startOffset, endOffset);

@@ -88,4 +88,8 @@ package SurfaceGrid "Nested water tiles, foam coverage and refracted illuminatio
     x=originE+((east-originE)-path*(waveE*gradient+weight*(slopeE-128/255)));
     y=originN+((north-originN)-path*(waveN*gradient+weight*(slopeN-128/255)));
   end RefractedEntry;
+  annotation(Documentation(info="<html>
+<p>Use <code>TileVertex</code> at the common boundary of two grid resolutions. Matching the
+fine edge to the next coarser spacing prevents gaps as the eye moves between tiles.</p>
+</html>"));
 end SurfaceGrid;

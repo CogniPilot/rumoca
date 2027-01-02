@@ -34,4 +34,12 @@ equation
   red=r*scale;
   green=g*scale;
   blue=b*scale;
+  annotation(Documentation(info="<html>
+<p>Enter the J1991.25 catalog angles in degrees and proper motions in milliarcseconds per
+year. The right ascension component already includes the cosine of declination. Use
+the output unit vector for geometry and the linear RGB values for approximate colour.</p>
+<p>A magnitude increase of five divides the relative flux by 100. Atmospheric effects can
+be applied separately with
+<a href=\"modelica://Rumoca.Atmosphere.Earth.starScintillation\">starScintillation</a>.</p>
+</html>"));
 end CatalogStar;

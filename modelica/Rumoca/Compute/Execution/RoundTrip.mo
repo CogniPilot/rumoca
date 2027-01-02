@@ -16,4 +16,9 @@ equation
   outputNs = transferTime(downloadBytes, machine.link.downloadNs, machine.link.downloadBytesPerNs);
   offloadNs = inputNs + deviceNs + outputNs;
   savingNs = hostNs - offloadNs;
+  annotation(Documentation(info="<html>
+<p>Supply host time and device time including launch in nanoseconds. Count only new uploads
+and required downloads in bytes. With both counts zero, 90 ns on the host and 60 ns on the
+device give a positive saving of 30 ns. Transfer costs can reverse that comparison.</p>
+</html>"));
 end RoundTrip;

@@ -187,4 +187,9 @@ package TreeCanopy "Close-up deciduous trees in units of the measured crown radi
     green=noEvent(if stem > 0 then 0.58 else light);
     blue=noEvent(if stem > 0 then 0.25 else 0.65*light);
   end Leaf;
+  annotation(Documentation(info="<html>
+<p>The planting test combines mapped cover, grade and elevation. Its estimated timberline
+falls with absolute latitude beyond 25 degrees and has a lower limit of 300 m. Treat the
+resulting tree positions as scenery.</p>
+</html>"));
 end TreeCanopy;

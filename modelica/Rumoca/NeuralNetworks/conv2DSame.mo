@@ -40,4 +40,11 @@ algorithm
       end for;
     end for;
   end for;
+  annotation(Documentation(info="<html>
+<p>For an image with axes (row, column, channel), supply weights in (row, column, input
+channel, output channel) order. The calculation uses the kernel as stored, without flipping
+it. A 1 by 1 kernel of ones over two channels adds the two values at each pixel. Bias defaults
+to zero.<br>With stride 2, a 4 by 4 image produces a 2 by 2 grid. A 3 by 3 kernel then needs
+one extra row and column of zeros, placed at the bottom and right.</p>
+</html>"));
 end conv2DSame;

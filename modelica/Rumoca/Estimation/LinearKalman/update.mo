@@ -26,4 +26,10 @@ algorithm
     xUpdated := x;
     PUpdated := P;
   end if;
+  annotation(Documentation(info="<html>
+<p>For n states and m observations use an m by n observation matrix and an m by m noise
+covariance. With a direct scalar measurement of 3, prior mean 1 and both variances equal to 2,
+the updated mean is 2 and variance 1. Check <code>accepted</code> before using the correction.
+If the positive-definite solve fails the prior passes through unchanged.</p>
+</html>"));
 end update;

@@ -1,7 +1,7 @@
 within Rumoca.SLAM.Examples.Scene;
 // Six authored actors, ordered as three pedestrians then three traffic cars.
 // The rendering scene maps ENU (east,north) to (east,0,-north).
-model ActorMotion
+model ActorMotion "Sample pedestrian and traffic positions in local coordinates"
   parameter Integer actors = 6;
   parameter Real pi = 3.141592653589793;
   parameter Real speed[actors] = {0.78,0.78,0.78,2.2,2.2,2.2};
@@ -126,4 +126,9 @@ equation
       pedestrianCrossingRoutes*(crossingYaw[i]-routeYaw[i]));
     walkTime[i] = sampleTime*animationRate+phase[i];
   end for;
+  annotation(Documentation(info="<html>
+<p>The six default rows describe three pedestrians followed by three cars. Read east and north
+at the supplied sample time. The display convention maps a horizontal point to
+{east,0,−north}, so increasing north decreases the third display coordinate.</p>
+</html>"));
 end ActorMotion;

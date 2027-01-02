@@ -17,4 +17,9 @@ algorithm
         * abscissa^(power - derivativeOrder);
     end if;
   end for;
+  annotation(Documentation(info="<html>
+<p>Supply coefficients from constant to highest power. Order zero, the default, evaluates
+the polynomial. With <code>{1,2,3}</code> at 2 the value is 17 and the first
+derivative is 14. Divide the output units by the abscissa units once per derivative.</p>
+</html>"));
 end evaluateDerivative;

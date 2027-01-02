@@ -133,4 +133,9 @@ package FloodSurface "Surface motion over the mean fill supplied by a compartmen
     y=.454+v*(.03+.115*spread+froth);
     z=max(level,max(sole+.004,lip+(sole-lip)*u))+.01+froth;
   end Runnel;
+  annotation(Documentation(info="<html>
+<p>A compartment reservoir supplies the mean water level. <code>Grid</code> places samples at
+both ends of each span, so five columns across a length of 2 m give a spacing of 0.5 m. Local
+waves are measured relative to the mean.</p>
+</html>"));
 end FloodSurface;

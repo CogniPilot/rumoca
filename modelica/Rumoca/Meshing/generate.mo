@@ -39,4 +39,14 @@ algorithm
     mesh.points:=snapWall(mesh,triangles,lower,(upper-lower)./n,n,snapFraction);
   end if;
   mesh:=transitionCells(mesh);
+  annotation(Documentation(info="<html>
+<p>Pass triangle coordinates as an array indexed by triangle, vertex and Cartesian
+component, all in metres. The domain corners and refinement boxes use the same frame.
+With 8 base cells along one axis and two refinement levels, the finest grid has 32
+intervals along that axis.</p>
+<p>For the level-set method the subdivision is uniform and local refinement boxes are
+unsupported. Inspect the returned
+<a href=\"modelica://Rumoca.Meshing.PolyMesh\">PolyMesh</a> using
+<a href=\"modelica://Rumoca.Meshing.cellVolumes\">cellVolumes</a> before exporting it.</p>
+</html>"));
 end generate;

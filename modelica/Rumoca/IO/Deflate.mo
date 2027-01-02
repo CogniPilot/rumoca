@@ -3,8 +3,12 @@ encapsulated package Deflate "RFC 1951 decoding and stored-block zlib encoding"
   import Modelica;
   import Rumoca.IO.BinaryFrames;
   constant Integer powers[16]={1,2,4,8,16,32,64,128,256,512,1024,2048,4096,8192,16384,32768};
-  record Tree
+  record Tree "Canonical Huffman decoding tables by code length"
     Integer counts[15],start[15],symbols[288];
+    annotation(Documentation(info="<html>
+<p>Each of the 15 count and start entries describes one code length. Start positions index the
+symbol table from one, while the stored symbol numbers begin at zero.</p>
+</html>"));
   end Tree;
 
   function zlibStored "Wrap bytes in an RFC 1950 stream using uncompressed DEFLATE blocks"
@@ -32,9 +36,14 @@ encapsulated package Deflate "RFC 1951 decoding and stored-block zlib encoding"
     end for;
     (a,b):=BinaryFrames.adler32(data,1,0);
     bytes[p:p+3]:=BinaryFrames.checksum(a,b);
+    annotation(Documentation(info="<html>
+<p>Split the octets into stored blocks of up to 65535 bytes and append an Adler-32 checksum.
+The stream uses a block even for an empty input. The encoded size includes six wrapper bytes
+and five bytes per block.</p>
+</html>"));
   end zlibStored;
 
-  function bits
+  function bits "Read a little-endian bit field at a zero-based offset"
     input Integer data[:],pos,n;
     output Integer value=0;
   algorithm
@@ -42,8 +51,13 @@ encapsulated package Deflate "RFC 1951 decoding and stored-block zlib encoding"
     for i in 0:n-1 loop
       value:=value+powers[i+1]*mod(div(data[1+div(pos+i,8)],powers[1+mod(pos+i,8)]),2);
     end for;
+    annotation(Documentation(info="<html>
+<p>The bit position is zero-based within the stream. Within each octet the least significant
+bit comes first. For example, the first three bits of byte 13 give 5. Request at most 16 bits
+at once.</p>
+</html>"));
   end bits;
-  function tree
+  function tree "Construct a symbol table from code lengths"
     input Integer lengths[:];
     output Tree result;
   protected
@@ -67,8 +81,13 @@ encapsulated package Deflate "RFC 1951 decoding and stored-block zlib encoding"
       end if;
     end for;
     result:=Tree(counts,cursors-counts,symbols);
+    annotation(Documentation(info="<html>
+<p>Supply one code length per symbol in symbol order. A zero length omits that symbol.
+Positive lengths range from 1 through 15. The table holds up to 288 symbols and an
+oversubscribed set raises an assertion.</p>
+</html>"));
   end tree;
-  function symbol
+  function symbol "Decode a symbol and advance the bit position"
     input Integer data[:],pos;
     input Tree codes;
     output Integer value=-1,next=pos;
@@ -84,8 +103,12 @@ encapsulated package Deflate "RFC 1951 decoding and stored-block zlib encoding"
       first:=2*(first+codes.counts[i]);
     end for;
     assert(false,"Invalid Huffman code");
+    annotation(Documentation(info="<html>
+<p>Decode one symbol from the current bit position using a prepared code table. Use the
+returned next position for the following read. An invalid code raises an assertion.</p>
+</html>"));
   end symbol;
-  function trees
+  function trees "Obtain literal and distance tables for a compressed block"
     input Integer data[:],pos,kind;
     output Tree literals,distances;
     output Integer next=pos;
@@ -118,8 +141,12 @@ encapsulated package Deflate "RFC 1951 decoding and stored-block zlib encoding"
     end while;
     assert(lengths[257]>0,"Missing end of block symbol");
     literals:=tree(lengths[1:nl]);distances:=tree(lengths[nl+1:nl+nd]);
+    annotation(Documentation(info="<html>
+<p>Block kind 1 uses fixed codes without consuming table bits. Kind 2 reads the code lengths
+from the stream. Keep the returned bit position with the literal and distance tables.</p>
+</html>"));
   end trees;
-  function inflate
+  function inflate "Expand raw DEFLATE data to a specified length"
     input Integer data[:],length;
     output Integer bytes[length];
   protected
@@ -162,5 +189,15 @@ encapsulated package Deflate "RFC 1951 decoding and stored-block zlib encoding"
       end if;
     end while;
     assert(n==length and div(pos+7,8)==size(data,1),"DEFLATE output or stream size mismatch");
+    annotation(Documentation(info="<html>
+<p>Pass a raw DEFLATE payload and its expected decoded byte count. The function checks both
+the output length and consumed stream size. A complete zlib stream includes additional framing
+and cannot be passed directly.</p>
+</html>"));
   end inflate;
+  annotation(Documentation(info="<html>
+<p>The two directions use different framing. ZIP payloads use raw DEFLATE.
+<a href=\"modelica://Rumoca.IO.Deflate.zlibStored\">zlibStored</a> creates an RFC 1950 wrapper
+with uncompressed blocks, suitable for the MAT v7 encoder.</p>
+</html>"));
 end Deflate;

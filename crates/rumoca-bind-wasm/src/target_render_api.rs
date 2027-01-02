@@ -1,10 +1,10 @@
 //! Browser code generation: renders built-in and workspace targets.
 //!
-//! `render_target` accepts structural DAE JSON only for experimental targets;
-//! source-linked targets require the checked in-session result. The `*_for_source` /
-//! `*_with_workspace_sources` entry points compile in the session and render
-//! from the in-memory result, which also carries the Flat model and avoids
-//! re-encoding the DAE through JavaScript numbers.
+//! Use `render_target_for_source` or `render_target_with_workspace_sources`
+//! to keep the checked result tied to the source and preserve Flat data.
+//! This also avoids encoding DAE values as JavaScript numbers. Only
+//! experimental targets accept structural DAE JSON through `render_target`.
+//! An empty manifest selects a built-in bundle, including its templates.
 
 #[cfg(test)]
 mod source_preview_tests;

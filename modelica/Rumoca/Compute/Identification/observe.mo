@@ -25,4 +25,10 @@ algorithm
         else covariance[i,j];
     end for;
   end for;
+  annotation(Documentation(info="<html>
+<p>The fit learns the log ratio of measured to baseline duration. Use the same positive time
+units for both. Carry forward the returned coefficients and covariance. If either duration is
+nonpositive or the update denominator falls below one, the function returns the prior state
+and clears the acceptance flag.</p>
+</html>"));
 end observe;

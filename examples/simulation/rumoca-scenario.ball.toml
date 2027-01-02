@@ -18,8 +18,6 @@ y = [
 task = "simulate"
 version = "1"
 
-[signals]
-
 [sim]
 solver = "rk-like"
 t_end = 10

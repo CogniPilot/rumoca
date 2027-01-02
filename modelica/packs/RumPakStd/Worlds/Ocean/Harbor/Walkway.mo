@@ -225,4 +225,13 @@ package Walkway "Survey of the extended coastal path, beach access and jetty app
     open=noEvent(if x>left and x<right and abs(y-back)<.3 then 1 else 0);
     jamb=noEvent(if x<=left then left else right);
   end Door;
+  annotation(Documentation(info="<html>
+<p><a href=\"modelica://RumPakStd.Worlds.Ocean.Harbor.Walkway.Path\">Path</a> gives
+positions and normals along straight runs and quarter turns. Consecutive runs share an
+endpoint, so count that point once when joining the runs.</p>
+<p>Use <a href=\"modelica://RumPakStd.Worlds.Ocean.Harbor.Walkway.Stair\">Stair</a> for
+horizontal treads at the midpoint of each rise and
+<a href=\"modelica://RumPakStd.Worlds.Ocean.Harbor.Walkway.Ramp\">Ramp</a> for the
+switchback landings and jetty deck.</p>
+</html>"));
 end Walkway;

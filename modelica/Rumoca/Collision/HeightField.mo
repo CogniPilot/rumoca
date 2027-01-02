@@ -47,7 +47,16 @@ package HeightField "Contact between a convex hull and a finite triangulated hei
       d:=grid[j+1,i+1];
       heights[k]:=scale*(if u+v<=1 then a+u*(b-a)+v*(c-a) else d+(1-u)*(c-d)+(1-v)*(b-d));
     end for;
-    annotation(Inline=false);
+    annotation(Inline=false,
+    Documentation(info="<html>
+<p>Each input row gives east, north and up in metres. The first two values locate the
+sample. Set <code>scale</code> to metres per stored height unit, for example 0.001 for
+millimetres. Provide at least two rows and two columns and nonzero spacing on both
+axes.</p>
+<p>A grid <code>[0,2;4,8]</code> with origin {0,0} and spacing {1,1} gives 3 m at the
+cell centre with unit scale. The diagonal joins the samples 2 and 4. The function
+interpolates on triangles and clamps points outside the grid to its edges.</p>
+</html>"));
   end elevations;
 
   function contacts "Evaluate only the heightfield prisms in the hull's local bounds"
@@ -183,4 +192,12 @@ protected
         {right, y, elevation * height[row,column+1]}};
     end if;
   end cellTriangle;
+  annotation(Documentation(info="<html>
+<p>Use <a href=\"modelica://Rumoca.Collision.HeightField.elevations\">elevations</a> to
+sample a surveyed surface at known horizontal positions. Use
+<a href=\"modelica://Rumoca.Collision.HeightField.contacts\">contacts</a> for a convex
+hull that can meet the sides of terrain prisms. Both use columns for the first
+horizontal coordinate and rows for the second, but the sampling function takes signed
+grid spacing while the contact function takes half extents.</p>
+</html>"));
 end HeightField;

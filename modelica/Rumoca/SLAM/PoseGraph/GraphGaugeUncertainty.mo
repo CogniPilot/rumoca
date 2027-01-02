@@ -4,7 +4,7 @@ within Rumoca.SLAM.PoseGraph;
 // Anchor/relative cross-correlation is UNKNOWN, never silently set to zero.
 // sourceRevision is a positive session identity token, not a verified hash here.
 // Positive provenance tokens assert caller-provided bounds; they certify nothing.
-package GraphGaugeUncertainty
+package GraphGaugeUncertainty "Transport pose uncertainty between graph reference frames"
   import RGBDUncertaintyProper = Rumoca.SLAM.Localization.RGBDUncertaintyProper;
   import RGBDUncertaintySkew = Rumoca.SLAM.Localization.RGBDUncertaintySkew;
   import SLAMCovariancePSDCheck = Rumoca.SLAM.Inertial.SLAMCovariancePSDCheck;
@@ -169,4 +169,9 @@ package GraphGaugeUncertainty
       end if;
     end if;
   end Transport;
+  annotation(Documentation(info="<html>
+<p>The selected pair uses 12 coordinates, with east, north and up for position and a local
+rotation error for each pose. If both identifiers refer to the same capture, they describe one
+uncertain pose twice.</p>
+</html>"));
 end GraphGaugeUncertainty;

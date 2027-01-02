@@ -25,4 +25,9 @@ algorithm
       values[i]:=if width==8 then hi*4294967296.0+lo else hi;
     end if;
   end for;
+  annotation(Documentation(info="<html>
+<p>Pass the entire NPY byte vector. Values remain in file order, so use
+<a href=\"modelica://Rumoca.IO.NumPy.offset\">offset</a> to recover multidimensional indexing.
+A Real may round large 64-bit integers. Floating-point input must be finite.</p>
+</html>"));
 end readReal;

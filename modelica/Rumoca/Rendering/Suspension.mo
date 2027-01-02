@@ -180,4 +180,9 @@ package Suspension "Approximate Golden Gate suspension structure, local metres a
     count=size(parts,1);
     tints=size(colors,1);
   end Members;
+  annotation(Documentation(info="<html>
+<p><code>Alignment</code> fixes the bridge placement using two surveyed control points. The
+structural outline uses local metres above water and is intended as a visual approximation,
+with no structural load calculation.</p>
+</html>"));
 end Suspension;

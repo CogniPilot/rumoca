@@ -4055,7 +4055,7 @@ worker.onmessage = (e) => {
             refreshWorkbenchNavigation();
             requestStartupCompileIfReady();
             sendWorkspaceCommand('rumoca.workspace.getVersion', {}).then(version => {
-                setTerminalOutput(`Rumoca v${version} - Modelica Compiler\nHover over tabs/buttons for help.`);
+                setTerminalOutput(`Rumoca v${version} - Modelica Compiler\nExpand Project and choose Examples to open Ball.mo. Use Save ZIP first to keep your current workspace.`);
             }).catch(() => {
                 setTerminalOutput('WASM initialized! Edit code to compile.');
             });

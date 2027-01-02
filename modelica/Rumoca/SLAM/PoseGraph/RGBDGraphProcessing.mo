@@ -2,7 +2,7 @@ within Rumoca.SLAM.PoseGraph;
 // Source-owned graph correction and persistent session state. These functions
 // compose the actual optimizer, selected bound, gauge transport and atomic
 // filter/map commit; the host supplies neither a solved graph nor a proposal.
-package RGBDGraphProcessing
+package RGBDGraphProcessing "Coordinate graph optimization and estimator correction"
   import GraphGaugeUncertainty = Rumoca.SLAM.PoseGraph.GraphGaugeUncertainty;
   import OptimizeModelicaPoseGraph = Rumoca.SLAM.PoseGraph.OptimizeModelicaPoseGraph;
   import RGBDGraphAnchorBound = Rumoca.SLAM.PoseGraph.RGBDGraphAnchorBound;
@@ -406,4 +406,9 @@ package RGBDGraphProcessing
       end if;
     end if;
   end Correct;
+  annotation(Documentation(info="<html>
+<p><code>Correct</code> combines pose optimization, uncertainty transport and the filter and
+map update. Preserve the resulting state between calls. Starting from <code>Empty</code> would
+discard previously accepted corrections.</p>
+</html>"));
 end RGBDGraphProcessing;

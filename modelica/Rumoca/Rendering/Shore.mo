@@ -236,4 +236,9 @@ package Shore "Shallow-water presentation in a frame following the shoreline"
     blue=.92;
     opacity=.49*visibility*(1-a*a*(3-2*a))*(1-b*b*(3-2*b));
   end ShoreDrop;
+  annotation(Documentation(info="<html>
+<p>For a dusk sky sample, give <code>ShoreSky</code> a sight line in east, north and up
+coordinates. <code>ShoreGround</code> evaluates the material below this sky as the waterline
+moves between wet and dry sand.</p>
+</html>"));
 end Shore;

@@ -7,4 +7,9 @@ function predict "Positive runtime estimate in ns with an optional analytical ba
   output Real estimate;
 algorithm
   estimate := baseNs * exp(weights*x);
+  annotation(Documentation(info="<html>
+<p>Multiply a positive baseline in nanoseconds by the exponential of the feature and weight
+dot product. Zero weights reproduce the baseline. For one feature of 1 and weight log(2), a 10
+ns baseline gives 20 ns.</p>
+</html>"));
 end predict;

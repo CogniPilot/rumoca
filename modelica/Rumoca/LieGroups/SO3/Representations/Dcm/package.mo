@@ -54,4 +54,9 @@ package Dcm
   algorithm
     element.R := R;
   end from_Matrix;
+  annotation(Documentation(info="<html>
+<p>The field <code>R</code> holds a 3 by 3 direction cosine matrix. The identity has ones
+on its diagonal. Composition multiplies matrices in left-to-right order and inversion
+transposes the stored matrix.</p>
+</html>"));
 end Dcm;

@@ -96,4 +96,11 @@ package FusedKinematics "Floating hinge tree with explicit quaternion rounding o
       rotation[i,:,3] := rotate(orientation[i,:],{0,0,1});
     end for;
   end poses;
+  annotation(Documentation(info="<html>
+<p><a href=\"modelica://Rumoca.MultiBodyLie.FusedKinematics.poses\">poses</a> maps the
+floating pose and hinge angles to body frames and world hinge axes. Pack the world
+translation first, then the quaternion and one angle per joint. The separate
+<code>inverseNorm</code> is the reciprocal norm of the four quaternion entries alone.
+Recompute it when those entries change.</p>
+</html>"));
 end FusedKinematics;

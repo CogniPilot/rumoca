@@ -8,6 +8,11 @@ package Inspection "Physics overlay geometry in logical screen pixels"
     y=(1-v)*height/2;
     visible=noEvent(if abs(depth)<=1 then 1 else 0);
     pickable=noEvent(if visible>0 and min(min(x,y),min(width-x,height-y))>=0 then 1 else 0);
+    annotation(Documentation(info="<html>
+<p>The origin in normalized coordinates maps to the centre of the viewport. Positive v moves
+upward as pixel y decreases. A point with depth between −1 and 1 can remain visible for line
+clipping even if it falls outside the selectable rectangle.</p>
+</html>"));
   end InspectionPoint;
 
   model InspectionPath "Point and reading layout, including paths hidden from the menu"
@@ -18,6 +23,11 @@ package Inspection "Physics overlay geometry in logical screen pixels"
     coordinates=3*points;
     span=coordinates+readings*strips+anchorGate;
     cells=max(0,strips-1)*max(0,knots-1);
+    annotation(Documentation(info="<html>
+<p>Each knot occupies three coordinates. Two strips of four knots need 24 coordinates and form
+three cells. The span also includes one group of readings per strip and the optional anchor
+entry.</p>
+</html>"));
   end InspectionPath;
 
   model InspectionSphere "Three great circles of a contact sphere through its current witness"
@@ -213,4 +223,10 @@ package Inspection "Physics overlay geometry in logical screen pixels"
     maxText=w-16;
     visible=noEvent(if maxText>0 and count>0 then 1 else 0);
   end InspectionLegend;
+  annotation(Documentation(info="<html>
+<p>Use <a href=\"modelica://Rumoca.GUI.Inspection.InspectionPoint\">InspectionPoint</a> to
+project normalized coordinates to logical pixels. A path may cross the viewport while both
+endpoints are off screen. Keep depth visibility separate from whether the user can select a
+point.</p>
+</html>"));
 end Inspection;

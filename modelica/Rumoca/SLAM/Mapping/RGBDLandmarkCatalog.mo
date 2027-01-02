@@ -1,7 +1,7 @@
 within Rumoca.SLAM.Mapping;
 // A catalog proposal changes map geometry before the spatial index is built.
 // Stable identities prevent an evicted anchor from merging into its successor.
-package RGBDLandmarkCatalog
+package RGBDLandmarkCatalog "Reconcile landmarks when an anchor changes"
   import RGBDMapAnchors = Rumoca.SLAM.Mapping.RGBDMapAnchors;
 
   function Synchronize
@@ -146,4 +146,9 @@ package RGBDLandmarkCatalog
       projectedCount := 0; evictedCount := 0;
     end if;
   end Synchronize;
+  annotation(Documentation(info="<html>
+<p>Use <code>Synchronize</code> before rebuilding the spatial index. Inspect the counts of
+reprojected and evicted landmarks. When another keyframe reuses a slot, landmarks tied to the
+old identifier cannot follow it.</p>
+</html>"));
 end RGBDLandmarkCatalog;

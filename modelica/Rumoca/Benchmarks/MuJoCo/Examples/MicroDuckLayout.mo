@@ -98,4 +98,12 @@ package MicroDuckLayout "Packed inertia and joint indexing in the prepared Micro
   constant Boolean bodyAffects[17, 21] =
     Rumoca.Benchmarks.MuJoCo.Warp.SpatialGeometry.ancestorAxes(bodyParent, axisBody);
   constant Integer packedStart[22] = cat(1, {1}, diagonal + fill(1, 21));
+  annotation(Documentation(info="<html>
+<p>The replay has 22 positions and 21 velocities. The first scalar joint starts at
+position 8 and velocity 7 because the floating root stores a quaternion. Use
+<code>positionStart</code> and <code>velocityStart</code> for those one-based offsets.</p>
+<p>The Warp gather uses zero-based row offsets. For locating a physical inertia entry in
+the Newton matrix, see
+<a href=\"modelica://Rumoca.Benchmarks.MuJoCo.Examples.MicroDuckWalkingHessian.inertiaEntry\">inertiaEntry</a>.</p>
+</html>"));
 end MicroDuckLayout;

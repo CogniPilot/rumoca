@@ -354,9 +354,8 @@ impl<'t> modelica_grammar_trait::ModelicaGrammarTrait for ModelicaGrammar<'t> {
     }
 }
 
-/// Parse a Modelica source string.
-///
-/// Returns `Ok(())` if parsing succeeds.
+/// Check syntax without retaining the tree. Use [`parse_to_ast_with_errors`]
+/// when a caller needs individual diagnostic spans.
 pub fn parse_string(source: &str, file_name: &str) -> anyhow::Result<()> {
     parse_to_ast(source, file_name).map(|_| ())
 }
@@ -366,7 +365,7 @@ pub fn parse_to_ast(source: &str, file_name: &str) -> anyhow::Result<ast::Stored
     match parse_to_ast_with_errors(source, file_name) {
         Ok(ast) => Ok(ast),
         Err(parse_errors) => {
-            // Format all errors with source context
+            // Keep the source excerpt for callers that only display the error.
             Err(anyhow::anyhow!(
                 "{}",
                 format_parse_errors(&parse_errors, file_name, source)

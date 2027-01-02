@@ -64,4 +64,10 @@ partial package PartialChart
   algorithm
     deltaDot := to_Quat_jacobian_inv(delta) * omega;
   end rate;
+  annotation(Documentation(info="<html>
+<p>A chart converts a local three-vector into a unit quaternion about the identity.
+Compose that increment on the right of the base orientation. Check
+<code>inDomain</code> before expecting the inverse map to recover the original
+coordinates.</p>
+</html>"));
 end PartialChart;

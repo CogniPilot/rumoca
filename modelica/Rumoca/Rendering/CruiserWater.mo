@@ -199,4 +199,9 @@ package CruiserWater "Cabin cruiser hull clipping and visibility of deck-mounted
   equation
     active=max(reach.light,reach.fixture);
   end CruiserLit;
+  annotation(Documentation(info="<html>
+<p>Convert the water sample to hull coordinates with <code>CruiserLocal</code> before
+interpolating sections with <code>CruiserStation</code>. Subtracting the pose origin first
+keeps the clipping surface attached as the hull translates.</p>
+</html>"));
 end CruiserWater;

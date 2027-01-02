@@ -1,35 +1,33 @@
 # Pull Requests
 
-The PR process — required verification, metrics, MSL evidence, and done
-criteria — is normative in
-[SPEC_0025](https://github.com/CogniPilot/rumoca/blob/main/spec/SPEC_0025_PR_REVIEW_PROCESS.md).
-Read it before opening your first PR. The short practical version:
+Start with [SPEC_0025](https://github.com/CogniPilot/rumoca/blob/main/spec/SPEC_0025_PR_REVIEW_PROCESS.md)
+and the [PR template](https://github.com/CogniPilot/rumoca/blob/main/.github/pull_request_template.md).
+Use the same revision for the measurements, review and landing decision.
 
 ## Before Opening
 
-- `cargo xtask verify quick` passes locally (use `verify full` when your
-  change can affect MSL behavior).
-- The change follows the owning spec; if it required bending one, the spec
-  change is part of the discussion, not an afterthought.
-- Diagnostics added or changed carry spans and phase-local error codes.
-- Tests assert specific expected errors, not just failure.
+- Give a minimal input, expected result and actual result. Explain which
+  phase owns the change and cite the applicable specification.
+- For a diagnostic, assert the specific code and source location.
+  For a numerical change, state units, tolerances and the independent reference.
+- Pass `cargo xtask verify quick` locally. Use `cargo xtask verify full`
+  when the change can affect MSL behavior. Even the quick suite includes
+  full MSL parity. [Testing and Quality Gates](./testing.md) lists the stages.
+- Record your commands, results and any checks still outstanding.
 
 ## Commit Hygiene
 
-- Commits are signed off (`git commit -s`) — the DCO sign-off is required.
-- Write commit messages about *why*, not just *what*.
+Describe why the change is needed. Follow the
+[per-commit DCO procedure](https://github.com/CogniPilot/rumoca/blob/main/CONTRIBUTING.md#license-and-sign-off)
+and check every commit on the branch, including merges.
 
 ## Review Flow
 
-PRs run the full CI matrix: lint, workspace tests, coverage gate, MSL
-quality gate, docs build, VS Code extension gate, and the WASM gate. The
-MSL gate posts a comparison comment on the PR so reviewers see
-compile/simulate/parity movement at a glance.
-
-Upstream-first: when a bug traces to an earlier phase, fix it there rather
-than compensating downstream — reviewers will ask for the root-cause fix
-(see [Diagnostics and Spans](../compiler/diagnostics.md) for the same
-principle applied to error handling).
+A green local test is one part of the evidence. For the committed tip, run
+the [pre-landing gate](https://github.com/CogniPilot/rumoca/blob/main/CONTRIBUTING.md#common-commands)
+with coverage. Link its `GATE_OK` result and the approval for that exact SHA.
+If the tip changes, those records belong to the old revision. Check the
+hosted jobs and unresolved discussions before landing.
 
 ## Issues and Discussion
 

@@ -194,4 +194,13 @@ package WalkingSurface "Walking and skating reference frames, surface selection 
     b=-s*nx+c*ny;
     d=gap-a*x-b*y-nz*z;
   end Tangent;
+  annotation(Documentation(info="<html>
+<p><a href=\"modelica://RumPakStd.Worlds.Ocean.Harbor.WalkingSurface.World\">World</a> maps
+points from the equipment frame. Set the three offsets to zero when rotating a free
+vector. Use
+<a href=\"modelica://RumPakStd.Worlds.Ocean.Harbor.WalkingSurface.Plane\">Plane</a> to
+transform the height intercept together with the surface slopes.</p>
+<p><a href=\"modelica://RumPakStd.Worlds.Ocean.Harbor.WalkingSurface.Support\">Support</a>
+selects the ground below when a probe leaves the wooden tread.</p>
+</html>"));
 end WalkingSurface;

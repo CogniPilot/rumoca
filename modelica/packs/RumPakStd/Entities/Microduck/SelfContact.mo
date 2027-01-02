@@ -119,4 +119,9 @@ package SelfContact "Compliant internal collisions for the island MicroDuck"
       end if;
     end for;
   end loads;
+  annotation(Documentation(info="<html>
+<p><code>segmentPoints</code> finds the closest points on two capsule centrelines. Compare
+their separation with the combined radii when examining the contact loads between moving
+links.</p>
+</html>"));
 end SelfContact;

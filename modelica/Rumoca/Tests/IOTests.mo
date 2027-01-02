@@ -107,4 +107,9 @@ initial algorithm
     "Invalid stored block or Adler-32 trailer");
   assert(max(abs(zlibStored(fill(0,0))-{120,1,1,0,0,255,255,0,0,0,1}))==0,"Invalid empty zlib stream");
   assert(checkBlockBoundary(37),"Incorrect checksum across stored blocks");
+  annotation(Documentation(info="<html>
+<p>The NumPy fixture represents a 2 by 2 little-endian integer array in Fortran order. Its
+first payload byte is 129 and the expected flat values are {−2,300,0,1}. The other checks
+follow indexed JSON and GLB data and exercise a DEFLATE block boundary.</p>
+</html>"));
 end IOTests;

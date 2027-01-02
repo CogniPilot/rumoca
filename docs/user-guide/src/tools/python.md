@@ -1,9 +1,13 @@
 # Python API
 
-Rumoca ships a first-class, typed Python API. Create a `Session` once, compile
-models through it, and everything — metadata, simulation, code generation,
-symbolic export — hangs off the returned `Model`. Returned objects are real
-typed classes (full autocomplete), never JSON you have to `json.loads`.
+Use Python 3.10 or later in a virtual environment. A `Session` owns
+compiler caches and source roots. Load a `Model` once and reuse it for
+simulation, parameter sweeps or export to another tool.
+
+Choose the extras you need. The complete walkthrough uses `rumoca[all]`.
+For just the first block use `python -m pip install "rumoca[data,plot]"`.
+Quote package names containing brackets if your shell expands wildcards.
+When working from a checkout, use a wheel built from the same revision.
 
 ```bash
 pip install rumoca            # core
@@ -14,15 +18,17 @@ pip install rumoca[jax]       # + jax      (model.to_jax)
 pip install rumoca[all]       # everything, incl. the %%modelica magic
 ```
 
-Optional dependencies are genuinely optional: `import rumoca` never needs them,
-and a method that does (e.g. `result.plot()`) raises a message naming the extra
-to install.
+The core package supports compilation and simulation. Add `plot` for
+`result.plot()` or `data` for NumPy and pandas conversions.
 
 ## Quick start
 
 Run these examples from the Rumoca repository root. They use the tracked
 [`SympyDecay`](https://github.com/CogniPilot/rumoca/blob/main/examples/models/SympyDecay.mo)
-model, whose state is `x` and whose tunable decay rate is `k`.
+model, whose equation is `der(x) = -k*x`. Think of `x` as a
+fraction remaining and `k` as a rate per second. The file uses plain
+`Real` values without unit annotations. The same law describes a
+first-order reaction or the normalized voltage of a discharging capacitor.
 
 ```python
 from pathlib import Path
@@ -39,6 +45,11 @@ r = m.simulate(t=(0, 10), dt=0.01)
 r.plot("x")                        # needs rumoca[plot]
 df = r.to_dataframe()              # needs rumoca[data]
 ```
+
+Check `r["x"][-1]` against `exp(-0.5 × 10) ≈ 0.006738`. The 1,001
+samples include both endpoints. The output interval `dt` is 0.01 s.
+The solver can take different internal steps. If you only installed
+the core package, omit the plot and dataframe calls.
 
 Compile from a string with `session.loads(source, model=...)`. Keep and reuse
 the `Session`; it owns source roots and compiler caches.
@@ -64,7 +75,7 @@ run.result          # Result for batch simulation scenarios, otherwise None
 run.codegen         # CodegenResult for codegen scenarios, otherwise None
 ```
 
-Runtime knobs are scenario overrides, not a separate execution surface:
+Override the scenario end time and write a CSV in the current directory.
 
 ```python
 session = rm.Session()
@@ -84,8 +95,13 @@ as above writes into the current working directory.
 | `m.states`, `m.algebraics`, `m.inputs`, `m.outputs` | `VarView` of `VariableInfo` |
 | `m.parameters` | `ParamView` of `ParameterInfo` (`.value`, `.kind`) |
 | `m.structure()` | `StructuralInfo` (counts, balance, BLT blocks, algebraic loops) |
-| `m.to_dict("dae")` / `m.to_json("dae")` | the IR, only when you ask |
+| `m.to_dict("dae")` / `m.to_json("dae")` | Intermediate representation as a dictionary or JSON. Choose `"dae"` or `"flat"` |
 | `m.provenance()` | class provenance of each class-typed component instance (list of dicts), computed when you ask |
+
+Use `rm.targets()` to inspect the installed targets. Each target’s `ir`
+describes its template input. The set includes `fmi`, `algorithm-code`
+and `algorithm-block`. These target inputs are separate from the two
+representations accepted by `m.to_dict` and `m.to_json`.
 
 Views behave like sequences: `len(m.states)`, `m.states[0]`, `m.states["x"]`,
 `for v in m.states`, `m.states.names`. An unknown name raises a `KeyError` that
@@ -122,6 +138,9 @@ for rate in [0.0, 0.05, 0.1]:
     r = m.with_params(k=rate).simulate(t=(0, 10))
     print(rate, r["x"][-1])
 ```
+
+The three final fractions should be close to 1, 0.60653 and 0.36788.
+At zero rate the state stays constant.
 
 `m.simulate(params={...}, start={...})` applies overrides for a single run.
 Overriding a **structural** parameter (one that affects sizing/instantiation)
@@ -164,8 +183,7 @@ applied as an input event at its exact time:
 
 Array inputs are driven element by element (`"u[2]"`). The integrator restarts
 at each change, so prefer a table to a callable when the signal changes rarely:
-a callable changes the input at every output sample. A run without `inputs=`
-takes the same path as before and pays nothing for this.
+a callable is sampled at every output time.
 
 `simulate_batch` runs one simulation per parameter set without a Python round
 trip per run. The runs execute in parallel with the GIL released (`workers=`
@@ -193,16 +211,26 @@ runs = plant.simulate_batch(
 finals = [run["x"][-1] for run in runs]
 ```
 
+This example expects all three runs to succeed. With
+`return_exceptions=True` check for exceptions before indexing results
+from a new sweep. For the step at 1 s, the state at 3 s should be
+`(1 - exp(-2*k))/k` for positive `k`. With `k = 1` this is about 0.86466.
+
 ## Live symbolic export
 
-CasADi and JAX exports consume the same checked, computable Solve program used
-by compiled backends. A `SolveExport` exposes
-`xdot = rhs(t, x, u, p)`, `state_names`, `input_names`, and `parameter_names`:
+Both exports return a `SolveExport`. Use `state_names`, `input_names`
+and `parameter_names` to order `x`, `u` and `p` in `rhs(t, x, u, p)`.
+For `SympyDecay` the CasADi function returns the instantaneous rate.
+For models requiring a supported affine projection the CasADi entry
+point is a numeric wrapper. The JAX return type depends on the model.
 
 ```python
 casadi_model = m.to_casadi()       # rhs is a differentiable ca.Function
 jax_model = m.to_jax()
 ```
+
+The JAX export adds the checked calls and calling-convention metadata
+to the common `SolveExport` interface.
 
 Inspect `jax_model.rhs_abi` (`array-v1` or `checked-status-v1`) before using
 the default JAX call. To write one caller for both variants, use the
@@ -220,14 +248,27 @@ error, xdot = jax.jit(jax_model.rhs_checked)(t, x, u, p)
 error.throw()                     # consume status on the host before using xdot
 ```
 
-For checked AD, transform `rhs_unchecked_math` with `jax.jacfwd` or
-`jax.jacrev`, then wrap that transform in `jax.experimental.checkify.checkify`.
+For this model `xdot` should be `[-0.5]` at the initial state.
+The JAX error object reports checks in the generated code, such as a
+singular linear solve. You still need to choose inputs in the domain
+of functions such as `log` and `sqrt`.
+
+For checked automatic differentiation, transform `rhs_unchecked_math`
+with `jax.jacfwd` or `jax.jacrev`, then wrap that transform in
+`jax.experimental.checkify.checkify`.
 A plain `rhs_unchecked_math` call is only for a separately proven regular
 domain. The eager `rhs_eager` boundary consumes the error on the host.
 
-These render the same tested codegen targets used by `m.codegen(target)`, so the
-live object and the generated files never drift. For writing files instead, use
-the same model:
+For [a runnable derivative check](https://github.com/CogniPilot/rumoca/blob/main/examples/codegen/README.md)
+compare the partial derivatives of the rate in JAX and CasADi. With
+branch-dependent domains, `jax.vmap` can evaluate both alternatives.
+Use `jax.lax.map` when each sample needs scalar conditional evaluation.
+
+For files, keep the full `m.codegen(target)` result. `m.render(target)`
+concatenates the file contents for inspection. A concatenated JAX module
+and JSON receipt cannot be imported as Python. `save_all` writes
+all rendered files, including the ABI receipt for `jax-ode`. For CasADi
+the following call writes `out/casadi/SympyDecay_casadi_ode.py`.
 
 ```python
 written = m.codegen("casadi-ode").save_all("out/casadi")
@@ -293,7 +334,9 @@ Rumoca work in that step so compiler caches stay warm.
 
 ## Jupyter: the `%%modelica` magic
 
-With `rumoca[notebook]`, write Modelica in a cell and get back a typed object:
+Install `rumoca[notebook]` in the kernel environment and run `import rumoca`
+in a first cell. Start the next cell with the magic shown below. It binds
+`m` to the new model, replacing the earlier `SympyDecay` binding.
 
 ```text
 %%modelica -m Decay --name m
@@ -316,8 +359,7 @@ with python-control.
 `rm.validate(path)` / `rm.validate_source(src)` return a list of `Diagnostic`
 objects and never raise on model errors. `Session.load` / `Session.loads` /
 `Model.simulate` raise the typed hierarchy — `RumocaError` and its subclasses
-`ParseError`, `CompileError`, `SimulationError`, `StructuralParamError` — each
-carrying a message that teaches.
+`ParseError`, `CompileError`, `SimulationError`, `StructuralParamError` — with a diagnostic message.
 
 ```python
 diagnostics = rm.validate("examples/models/SympyDecay.mo")

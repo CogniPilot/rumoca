@@ -1,10 +1,14 @@
 # Targets and Templates
 
-Rumoca can render a compiled model into symbolic frameworks, compiled
-simulation kernels, eFMI artifacts, or Modelica source. Code generation is
-*target-directory based*: a
-target is a `target.toml` manifest plus Jinja templates, and each target
-declares which compiler IR stage it consumes.
+Choose a target for the next question you want to ask about your model.
+For the rate of change at one point, use `--inspect eval` with `rumoca compile`. To follow a trajectory, use [`rumoca sim`](../tools/cli.md). To
+differentiate the rate in your own Python code, export to JAX or CasADi.
+An ODE right-hand side (RHS) returns the state derivative at one instant. Your
+program chooses the integrator, step sizes and objective.
+
+A target directory bundles a `target.toml` manifest and Jinja templates.
+The manifest declares the intermediate representation (IR) the templates
+receive and which compiler stages the target reads.
 
 ## Listing Targets
 
@@ -12,24 +16,27 @@ declares which compiler IR stage it consumes.
 rumoca targets
 ```
 
-Built-in targets include:
+The table uses the IR and mode spellings in `target.toml`. The CLI prints
+`algorithm-code` and `algorithm-block` as `algorithmcode` and `algorithmblock`
+in the IR column. The target IDs are the same in both places.
 
 | Target | IR | Mode | Output |
 |---|---|---|---|
-| `casadi-ode` | solve | symbolic | Differentiable CasADi explicit RHS |
-| `jax-ode` | solve | symbolic | JIT/AD-capable JAX explicit RHS |
+| `casadi-ode` | solve | symbolic | CasADi RHS, symbolic for explicit assignments and numeric for supported affine projections |
+| `jax-ode` | solve | symbolic | JAX RHS and a JSON receipt describing how to call it |
 | `rust-fixed-ode` | solve | compiled | Fixed-size, allocation-free Rust explicit-ODE derivative kernel |
 | `rust-ode` / `c-ode` | solve | compiled | Checked explicit-ODE derivative kernels |
 | `cuda-ode` | solve | compiled | Batched CUDA explicit-ODE derivative kernel |
-| `wgsl-ode` | solve | JIT | Experimental WebGPU explicit-ODE kernels for browser execution |
-| `mlir` | solve | source | Inspectible MLIR solve-kernel source with affine tensor loops |
+| `wgsl-ode` | solve | jit | Experimental WebGPU explicit-ODE kernels for browser execution |
+| `mlir` | solve | compiled | Inspectable MLIR solve-kernel source with affine tensor loops |
 | `flat-modelica` / `base-modelica` | flat | source-transform | Flattened Modelica-family interchange artifacts |
 | `dae-modelica` | dae | source-transform | Modelica representation of the checked DAE |
-| `fmi2` / `fmi3` | fmi | standards container | Source-code Model Exchange and Co-Simulation FMUs |
-| `fmi-ls-wasm` | fmi | compiled component | Experimental FMI 3 Co-Simulation component with direct Wasm emission and the shared Rust runtime |
-| `fmi-ls-wasm-kernel` | fmi | compiled component | The same experimental component with the shared FMI 3 C kernel compiled in, for a model with states, events, clocks, initialization equations or Strings |
-| `galec` | algorithm-code | eFMI | Algorithm Code eFMU container |
-| `galec-production` | algorithm-block | eFMI | Production Code eFMU container, rendered from the checked `SolveAlgorithmBlock` |
+| `fmi2` / `fmi3` | fmi | packaged | Source-code Model Exchange and Co-Simulation FMUs |
+| `fmi-ls-dae` | fmi | packaged | Experimental FMI 3 source FMU with opt-in DAE mode for supported index-one models |
+| `fmi-ls-wasm` | fmi | compiled | Experimental FMI 3 Co-Simulation component with direct Wasm emission and the shared Rust runtime |
+| `fmi-ls-wasm-kernel` | fmi | compiled | The same experimental component with the shared FMI 3 C kernel compiled in, for a model with states, events, clocks, initialization equations or Strings |
+| `galec` | algorithm-code | packaged | Algorithm Code eFMU container |
+| `galec-production` | algorithm-block | packaged | Production Code eFMU container, rendered from the checked `SolveAlgorithmBlock` |
 | `embedded-c-galec` | algorithm-block | compiled | GALEC-derived embedded C from the checked `SolveAlgorithmBlock`, without an eFMI container |
 
 Build `rumoca` with `--features native-fmi-ls-build` to export a direct
@@ -56,15 +63,13 @@ and links with `add_to_linker_with_options_sync`.
 The public code generation API returns the FMI metadata and layered standard
 manifest. The package builder links the component with its Rust runtime.
 
-Targets without a complete checked artifact and executable or independent
-validation evidence are intentionally absent. Rumoca does not expose aliases
-for removed target names or route those names through a weaker IR.
-
-The `rumoca targets` table also reports a readiness level (0 = experimental
-… 2 = validated) and per-feature support columns (scalarization, tensor
-features such as matmul/linear solve/elementwise/stencil kernels, events, AD,
-…) for each target. Treat the table — not this page — as the current source of
-truth.
+Read `rumoca targets` as a capability summary for the installed build.
+Level 0 means experimental and 2 means validated for the declared profile.
+A feature marked `scalar` is lowered to scalar operations. An `unknown`
+entry gives no guarantee. The compiler still checks the particular model.
+For example, `rust-fixed-ode` supports some events but rejects linear solves.
+A readiness level does not certify standards conformance or numerical
+validity for arbitrary inputs.
 
 ## Rendering a Target
 
@@ -75,7 +80,40 @@ rumoca compile examples/models/SympyDecay.mo \
   --output /tmp/decay_c_ode
 ```
 
-`--output` may be a file or directory depending on what the target renders.
+Run from the repository root. For this model `c-ode` writes
+`SympyDecay_ode.c` and `SympyDecay_ode.h` into the output directory.
+A raw template can write a single file. Use a separate directory for each
+target so its products stay together. Check the C return status before
+using the output. A reported helper failure leaves the derivative buffer
+unchanged. Plain scalar operations can still overflow without reporting
+a helper error.
+
+## Differentiate the same equation in Python
+
+[Run the worked example](https://github.com/CogniPilot/rumoca/blob/main/examples/codegen/README.md)
+or use the [Python API](../tools/python.md#live-symbolic-export).
+For `SympyDecay` the equation is `der(x) = -k*x`. At `x = 3` and `k = 0.5`
+the rate is −1.5. The partial derivative of that rate with respect to `k`
+is −3 with `x` held fixed. Differentiating a final state after integration
+answers a different question.
+
+- `jax-ode` writes `SympyDecay_jax_ode.py` **and** `SympyDecay_jax_abi.json`.
+  Keep both from the same render. The receipt describes the calling
+  convention, without identifying the model or authenticating the module.
+  With `array-v1`, `rhs(t, x, u, p)` returns an array. With
+  `checked-status-v1` it returns `(error, xdot)` because a linear solve may
+  fail. For either convention, call `rhs_checked` under `jax.jit` and
+  call `error.throw()` on the host before reading the derivative.
+- `casadi-ode` writes `SympyDecay_casadi_ode.py`. For this equation `rhs`
+  is a CasADi function you can differentiate. A model requiring a supported
+  affine algebraic projection instead exposes a numeric wrapper that solves
+  for the algebraic values on each call.
+
+Use the generated `STATE_NAMES`, `INPUT_NAMES` and `PARAM_NAMES` to order
+the vectors. An empty input vector is still an argument. Check the domain
+of the model at the points you evaluate. Successful rendering or a clear
+linear-solve status cannot establish that every scalar operation or
+derivative is finite.
 
 ## The rust-fixed-ode Event Runtime
 
@@ -102,7 +140,10 @@ rumoca compile examples/models/SympyDecay.mo \
   `substeps` equal steps and refreshes algebraics; `states()`, `outputs()`,
   `discretes()`, `time()`, `simulator()` and `simulator_mut()` read it.
   `init_state` writes only starts computed from parameters: other states
-  start at 0, so a literal `start` is not applied.
+  start at 0, so a literal `start` is not applied. For example, the typed
+  wrapper starts `SympyDecay` at zero. To reproduce the CLI trajectory,
+  pass `[1.0]` as the state to `Simulator::new` and call `initialize()`.
+  With RK4 and 100 steps of 0.01 s, expect `x(1) ≈ 0.60653`.
 - `Method` is `Euler`, `Heun`, or `Rk4`. A step is clipped to land on every
   time event (static instants and `sample` clock ticks). A time event within
   the time-match tolerance of the step end applies at the end, so ulp-level
@@ -218,11 +259,14 @@ pub use plant::typed::{Inputs, Model, Parameters, States};
 
 ## Codegen Scenarios
 
-Like simulations, generation jobs worth repeating belong in a `rumoca-scenario.toml`
-with `task = "codegen"`. Runnable examples live under `examples/codegen/`
-and write into `examples/codegen/gen/` (git-ignored):
+The following scenarios use `task = "codegen"`. Pass a path below to
+`session.run_scenario(path)` in the [Python API](../tools/python.md).
+Paths inside the file resolve relative to the scenario. Output goes to
+`examples/codegen/gen/` (ignored by Git). The CLI equivalent uses
+`rumoca compile --target`. `rumoca sim check` expects a simulation scenario
+with a `[sim]` table.
 
-- `examples/codegen/rumoca-scenario.sympy_decay_jax_ode.toml` — checked ODE RHS JAX target
+- `examples/codegen/rumoca-scenario.sympy_decay_jax_ode.toml` — JAX RHS and ABI receipt
 - `examples/codegen/rumoca-scenario.sympy_decay_c_ode.toml` — checked ODE RHS C target
 - `examples/codegen/rumoca-scenario.sympy_decay_checked_dae_report.toml` —
   custom checked-DAE report target

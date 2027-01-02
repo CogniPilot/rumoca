@@ -1,5 +1,5 @@
 within Rumoca.Vision.Matching;
-function RGBDNormalizeDescriptor
+function RGBDNormalizeDescriptor "Centre and normalize a grayscale patch"
   input Real samples[patchSize];
   input Boolean eligible;
   input Real contrastThreshold;
@@ -31,4 +31,9 @@ algorithm
   for k in 1:patchSize loop
     descriptor[k] := if valid then patch[k]/scale else 0.0;
   end for;
+  annotation(Documentation(info="<html>
+<p>Supply a flattened 7 by 7 patch with samples between 0 and 1. The function subtracts the
+mean and divides by the square root of the remaining energy. Use a positive contrast threshold
+to reject constant patches before division. Check validity before comparing descriptors.</p>
+</html>"));
 end RGBDNormalizeDescriptor;

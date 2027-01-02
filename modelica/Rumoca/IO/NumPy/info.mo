@@ -60,4 +60,10 @@ protected
     assert(start>0,"Missing NumPy field value");
     start:=start+1;
   end afterColon;
+  annotation(Documentation(info="<html>
+<p>Pass the complete NPY buffer, including its signature and header. Versions 1.0, 2.0 and 3.0
+use different header conventions. The returned
+<a href=\"modelica://Rumoca.IO.NumPy.Header\">Header</a> identifies the element type, shape
+and first payload byte.</p>
+</html>"));
 end info;

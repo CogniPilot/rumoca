@@ -37,4 +37,14 @@ algorithm
   end for;
   (solution, accepted) := LinearAlgebra.solve(constraints, boundary);
   coefficient := solution[:, 1];
+  annotation(Documentation(info="<html>
+<p>Supply equal-length, nonempty endpoint vectors beginning with the value. If the
+interval is in seconds and the value in metres, the second entry is in m/s. The
+polynomial starts at abscissa zero and ends at <code>intervalLength</code>, which must
+be positive.</p>
+<p>For <code>{0,0}</code> and <code>{1,0}</code> over two seconds, expect
+<code>{0,0,0.75,-0.25}</code> in increasing power order. Check <code>accepted</code>
+before calling
+<a href=\"modelica://Rumoca.Polynomials.evaluateDerivative\">evaluateDerivative</a>.</p>
+</html>"));
 end hermiteCoefficients;

@@ -49,5 +49,20 @@ package ContactMaterial "Warp rigid contact material arithmetic"
     for i in 1:5 loop
       material[i + 8] := fusedMultiplyAdd(mix, impedance[1,i], (1 - mix)*impedance[2,i]);
     end for;
+    annotation(Documentation(info="<html>
+<p>Rows correspond to the two geometries. The result packs dimension at index 1, friction
+at 2 through 6, reference at 7 and 8, impedance at 9 through 13 and adhesion at 14.</p>
+<p>At equal priority the reference entries are averaged if both first reference values
+are positive. Otherwise the smaller value in each column is used.</p>
+</html>"));
   end implicitPair;
+  annotation(Documentation(info="<html>
+<p>Use
+<a href=\"modelica://Rumoca.Benchmarks.MuJoCo.Warp.ContactMaterial.implicitPair\">implicitPair</a>
+to combine two geometry materials for this benchmark. A higher priority selects one
+geometry. At equal priority the larger dimension and componentwise maximum friction
+apply, and adhesion values add.</p>
+<p>The five friction coefficients have a floor of 0.00001, so zero input friction still
+yields a small positive coefficient.</p>
+</html>"));
 end ContactMaterial;

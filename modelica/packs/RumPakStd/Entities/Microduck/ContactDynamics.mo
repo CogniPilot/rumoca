@@ -242,4 +242,9 @@ package ContactDynamics "Articulated physics driven by contact points and loads 
     (position,velocity) := A.integrateWith(mass,q,v,acceleration,damping,step,inertiaFactored,packedMass,
       velocitySolver,freeEffort+constraintEffort);
   end advanceWith;
+  annotation(Documentation(info="<html>
+<p>The articulated step consumes contact points and loads from a scene. Use <code>solve</code>
+for the constrained acceleration and <code>advance</code> for a state update. Match the scene
+sample to the pose used in the solve.</p>
+</html>"));
 end ContactDynamics;

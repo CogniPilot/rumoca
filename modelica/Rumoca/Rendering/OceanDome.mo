@@ -321,4 +321,9 @@ package OceanDome "Shared radiance atlas for the sky, reflections and Snell's wi
     blue=(1-storm)*fairB+scale*((1-haze)*baseB+haze*.30+flash.blue);
     transmission=fairThrough*(1-storm);
   end StormResolve;
+  annotation(Documentation(info="<html>
+<p><code>AtlasRefresh</code> can reuse an unchanged sky for less than 0.35 s, or 0.075 s when
+storm strength exceeds 0.3. Moving the clock backwards invalidates the capture even within
+that interval.</p>
+</html>"));
 end OceanDome;

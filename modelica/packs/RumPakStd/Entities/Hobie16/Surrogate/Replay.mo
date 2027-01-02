@@ -14,4 +14,9 @@ equation
     state=advance(pre(state),weather,command,scaling,motion);
     geometry=decode(state[1:31],weather,command,scaling,panels);
   end when;
+  annotation(Documentation(info="<html>
+<p>The first sample occurs one interval after initialization. The model uses all 47 entries
+for the next state and the first 31 for decoding the 350 geometry values. Save the state
+together with the weather and command inputs to repeat an update.</p>
+</html>"));
 end Replay;

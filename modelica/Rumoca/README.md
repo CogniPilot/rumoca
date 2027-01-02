@@ -1,6 +1,8 @@
 # Rumoca Library
 
-Vendor independent: plain standard Modelica, usable from any tool.
+This package contains reusable Modelica components and numerical functions.
+Check which language features and external libraries your tool supports before
+running a particular model.
 
 Read class documentation and browse the packages by Git revision in the [Modelica reference](https://cognipilot.github.io/rumoca/library/reference.html).
 
@@ -8,23 +10,8 @@ The [benchmark guide](https://github.com/CogniPilot/rumoca/tree/main/examples/be
 
 ## Use it
 
-With rumoca, put the parent of the Rumoca directory on `MODELICAPATH`, next to the Modelica Standard
-Library, which some packages use:
-
-```sh
-export MODELICAPATH=/path/to/rumoca/modelica:/path/to/ModelicaStandardLibrary
-rumoca sim Example.mo --model Example --t-end 1 --output example.html
-```
-
-The compiler embeds the numerics packages under Rumoca, including Rumoca.LinearAlgebra. An installed Rumoca package on MODELICAPATH takes precedence over the embedded library.
-
-With OpenModelica, load the library from a script:
-
-```modelica
-loadFile("/path/to/rumoca/modelica/Rumoca/package.mo");
-```
-
-`Example.mo`:
+Solve a two-equation linear system using the numerical functions embedded
+in the Rumoca CLI. Save this as `Example.mo` in a new directory.
 
 ```modelica
 model Example
@@ -33,9 +20,27 @@ model Example
 end Example;
 ```
 
+```sh
+rumoca sim Example.mo --numerics --t-end 1 --dt 0.5 -o example.csv
+```
+
+Here `solve(A, b)` finds a column `x` satisfying `A*x = b`. The first equation
+is `2*x[1,1] = 1 + time` and the second is `4*x[2,1] = 1`. At 0, 0.5 and 1 s,
+look for 0.5, 0.75 and 1 in `x[1,1]` and a constant 0.25 in `x[2,1]`.
+The example uses the numerical value of time in seconds.
+
+To use the library source from a checkout, replace `--numerics` with
+`--source-root /path/to/rumoca/modelica`. The root is the **parent**
+of the `Rumoca` directory. Some packages also need the Modelica Standard
+Library. See [library lookup](../../docs/user-guide/src/language/libraries.md).
+
+In OpenModelica, load the package from a scripting session with
+`loadFile("/path/to/rumoca/modelica/Rumoca/package.mo");` before loading
+your model.
+
 ## Packages
 
-| Package | |
+| Package | Purpose |
 |---|---|
 | `Actuators` | Motor, drive, and transmission models |
 | `Astronomy` | Ephemerides, celestial reference frames and observer coordinates |
@@ -77,7 +82,7 @@ end Example;
 | `Vision` | Calibrated visual acquisition, matching and registration |
 | `Weather` | Evaluate decoded weather snapshots using the simulation clock |
 
-Each package documents its own classes.
+The source tree includes `Tests`. The [core-only assembly](../packs/RumPakStd/README.md#build-from-the-checkout) omits that package.
 
 ## License
 

@@ -44,4 +44,10 @@ equation
   dependencyNs = waves * iterations *
     (wavePassNs + streamingFraction * (streamingPassNs - wavePassNs));
   estimatedNs = dispatchNs + max(dependencyNs, max(computeNs, memoryNs));
+  annotation(Documentation(info="<html>
+<p>Supply positive block and thread counts, nonzero throughput rates and enough resources for
+at least one resident block. <code>estimatedNs</code> adds dispatch time to the largest of the
+compute, memory and dependency estimates. Host enqueue and synchronization are outside this
+estimate.</p>
+</html>"));
 end Grid;

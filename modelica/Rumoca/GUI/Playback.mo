@@ -12,6 +12,11 @@ package Playback "Sampling, presentation and motion detail of a placed simulatio
     calibrate=optimized*hasEntity;
     targetHz=noEvent(if targetSlot>=0 then requestedHz else defaultHz);
     budgetMs=noEvent(if optimized>0 and targetSlot>=0 then 1000/targetHz else 0);
+    annotation(Documentation(info="<html>
+<p>Use a negative slot for an unavailable selection. A recognized positive target of 50 Hz
+gives a 20 ms frame budget when optimization is enabled. A zero budget keeps the timeline
+default.</p>
+</html>"));
   end SessionBuild;
 
   model SessionTransport "A paused image stays sharp. Only live real-time frames enter a timing trial"
@@ -21,6 +26,10 @@ package Playback "Sampling, presentation and motion detail of a placed simulatio
     rate=noEvent(if paused>0 or hidden>0 then 0 else requested);
     expose=noEvent(if paused>0 then 0 else 1);
     measure=noEvent(if live>0 and abs(rate-1)<=0 then 1 else 0);
+    annotation(Documentation(info="<html>
+<p>A paused or hidden session returns a playback rate of zero. A live session counts toward
+timing measurements only at rate 1. Pausing also disables exposure.</p>
+</html>"));
   end SessionTransport;
 
   model SessionFrame "Commit match events immediately and blend only the visible poses"
@@ -143,4 +152,11 @@ package Playback "Sampling, presentation and motion detail of a placed simulatio
     swept=noEvent(if abs(delta)*repeats>tau*limit then 1 else 0);
     sense=noEvent(if abs(rpm)<0.5 then 0 elseif rpm>0 then 1 else -1);
   end ShaftExposure;
+  annotation(Documentation(info="<html>
+<p>Use <a href=\"modelica://Rumoca.GUI.Playback.SessionBuild\">SessionBuild</a> to choose a
+frame budget and
+<a href=\"modelica://Rumoca.GUI.Playback.SessionTransport\">SessionTransport</a> to determine
+when playback advances. A paused or hidden view can stop presentation independently of the
+requested speed.</p>
+</html>"));
 end Playback;

@@ -349,4 +349,12 @@ package WorldContactTests "Collision world assembly, masks, broad phase and appl
     ArticulatedLink articulated;
     annotation(experiment(StopTime=.24,Interval=.001,Tolerance=1e-8));
   end Suite;
+  annotation(Documentation(info="<html>
+<p>Inspect
+<a href=\"modelica://Rumoca.Tests.WorldContactTests.OffCentreImpact\">OffCentreImpact</a> for
+conservation of linear and angular momentum during contact.
+<a href=\"modelica://Rumoca.Tests.WorldContactTests.MovingWheels\">MovingWheels</a> checks
+relative motion. A wheel resting on a deck that moves with it should have zero rolling
+speed.</p>
+</html>"));
 end WorldContactTests;

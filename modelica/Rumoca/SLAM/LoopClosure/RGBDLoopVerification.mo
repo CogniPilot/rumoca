@@ -2,7 +2,7 @@ within Rumoca.SLAM.LoopClosure;
 // Geometric verification of a retrieved keyframe. A verified measurement is a
 // proposal: graph identity/eviction and shared-image correlation policies must
 // still admit it before any optimizer or estimator state can change.
-package RGBDLoopVerification
+package RGBDLoopVerification "Estimate a rigid transform from matched point pairs"
   import RegistrationWeighted = Rumoca.Vision.Registration.RegistrationWeighted;
   import FitRigidPointPairs = Rumoca.Vision.Registration.FitRigidPointPairs;
   import MatchRGBDDescriptors = Rumoca.Vision.Matching.MatchRGBDDescriptors;
@@ -381,4 +381,9 @@ package RGBDLoopVerification
       end if;
     end if;
   end Verify;
+  annotation(Documentation(info="<html>
+<p><code>Verify</code> looks for geometric agreement among point pairs before refining a
+candidate transform. The search is bounded by 256 trials and eight refinements, so callers
+must handle proposals that fail verification.</p>
+</html>"));
 end RGBDLoopVerification;

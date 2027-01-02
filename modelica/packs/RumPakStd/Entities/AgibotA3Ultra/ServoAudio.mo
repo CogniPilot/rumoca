@@ -50,4 +50,9 @@ package ServoAudio "Relative joint motion driving four limb emitters"
     pitch=.82+1.2*motion;
     frequency=1450+950*motion;
   end ServoVoice;
+  annotation(Documentation(info="<html>
+<p><code>ServoJoint</code> compares child and parent orientations to isolate relative joint
+motion. A rigid rotation of the whole body should leave that speed unchanged. Use
+<code>ServoTick</code> to handle repeated timestamps and resets.</p>
+</html>"));
 end ServoAudio;

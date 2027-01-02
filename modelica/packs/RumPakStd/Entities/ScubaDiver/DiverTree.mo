@@ -137,4 +137,9 @@ package DiverTree "Free torso and bilateral limbs of the fitted diver"
     for i in 1:14 loop result[6+i]:=acc[6+jointIndex[i]];end for;
     for i in 1:4 loop result[387+i]:=acc[6+axialIndex[i]];end for;
   end forwardDynamics;
+  annotation(Documentation(info="<html>
+<p><code>bladeAxes</code> returns the heel-to-tip, span and normal directions in the trim
+frame. Use the side and cant of the corresponding foot when comparing loads on the two
+blades.</p>
+</html>"));
 end DiverTree;

@@ -12,7 +12,7 @@ explicit vector field or extend
 Modelica plant. Mass must be positive and inertia symmetric positive definite.</p>
 <h4>Level hover example</h4>
 <pre>model LevelHover
-  extends RigidBody.RigidBody6DOF(mass=1.5);
+  extends Rumoca.RigidBody.RigidBody6DOF(mass=1.5);
 equation
   F_b = {0,0,mass*g};
   M_b = zeros(3);

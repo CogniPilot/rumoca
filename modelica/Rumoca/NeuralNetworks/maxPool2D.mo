@@ -18,4 +18,9 @@ algorithm
       end for;
     end for;
   end for;
+  annotation(Documentation(info="<html>
+<p>Take the largest value in each complete spatial window independently per channel. The
+default 2 by 2 window and stride 2 reduce a 3 by 3 image to one value per channel, ignoring
+its final row and column. An axis shorter than its window gives a zero output extent.</p>
+</html>"));
 end maxPool2D;

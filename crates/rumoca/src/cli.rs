@@ -527,8 +527,7 @@ pub struct SimCommandArgs {
     #[command(flatten)]
     pub model_options: ModelOptions,
 
-    /// Solver: auto (recommended), bdf (stiff/implicit, bdf), or rk-like
-    /// (explicit Runge-Kutta-style, non-stiff)
+    /// Solver: auto (recommended), bdf, rk-like, velimplicit, or fixed-step
     #[arg(long, value_enum)]
     pub solver: Option<SimulateSolverMode>,
 

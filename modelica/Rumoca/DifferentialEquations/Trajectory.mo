@@ -108,4 +108,12 @@ package Trajectory "Interpolation of saved states and trajectory objective terms
   algorithm
     t := min(last,max(first,last-tau));
   end reverseTime;
+  annotation(Documentation(info="<html>
+<p>Supply saved times in strictly increasing order.
+<a href=\"modelica://Rumoca.DifferentialEquations.Trajectory.linear\">linear</a>
+interpolates between adjacent samples, while
+<a href=\"modelica://Rumoca.DifferentialEquations.Trajectory.history\">history</a>
+reconstructs an offset from a supplied base. Check the validity flag before using a
+reconstructed value. Keep intervals on the same side of a discontinuity.</p>
+</html>"));
 end Trajectory;

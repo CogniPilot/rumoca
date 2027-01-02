@@ -312,4 +312,9 @@ package WorldTiles "Catalog placement and scenery residency in the east/up/south
     x=-left/2;
     y=bottom/2;
   end Viewport;
+  annotation(Documentation(info="<html>
+<p><code>Profile</code> uses negative detail and extent values to request the local defaults
+of 198 and 630. Positions in the scene are ordered east, up and south, so increasing north
+decreases the third coordinate.</p>
+</html>"));
 end WorldTiles;

@@ -331,4 +331,9 @@ package Whitecap "Short-wave compression, fresh breakers and drifting foam histo
     east=pixel.east;
     north=pixel.north;
   end FilmPixel;
+  annotation(Documentation(info="<html>
+<p>The incident elevations used for crest detection are spaced 2 m apart downwind. Use
+<code>PatchUV</code> to relate a world position to the local mesh when comparing fresh
+breaking with drifting foam.</p>
+</html>"));
 end Whitecap;

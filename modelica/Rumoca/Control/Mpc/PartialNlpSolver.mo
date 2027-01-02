@@ -11,4 +11,9 @@ partial function PartialNlpSolver
     "Diagonal damping the solver may add where applicable";
   output Real step[size(jacobian, 2)] "Decision-variable step";
   output Boolean accepted "False when the solve must be rejected";
+  annotation(Documentation(info="<html>
+<p>For a residual of length r and d decision variables, supply an r by d Jacobian. The output
+step has d entries. Reject the update if <code>accepted</code> is false, even if a step vector
+is present.</p>
+</html>"));
 end PartialNlpSolver;

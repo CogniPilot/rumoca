@@ -164,4 +164,11 @@ public
       end for;
     end for;
   end pivots;
+  annotation(Documentation(info="<html>
+<p>Use <a href=\"modelica://Rumoca.LinearAlgebra.ColumnQR.leadingPivot\">leadingPivot</a>
+when only the first pivot magnitude is needed.
+<a href=\"modelica://Rumoca.LinearAlgebra.ColumnQR.pivots\">pivots</a> also returns
+later diagonal magnitudes and a workspace containing Householder reflection axes. A
+numerical rank decision needs a scale and threshold.</p>
+</html>"));
 end ColumnQR;

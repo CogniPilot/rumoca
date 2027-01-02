@@ -5,7 +5,7 @@ within Rumoca.Actuators;
 package ParallelTransmission "Inertia of a two-motor transmission"
   import Symmetric = Rumoca.LinearAlgebra.SymmetricMatrix;
 
-  function lowerCell
+  function lowerCell "Lower index of a bounded interpolation cell"
     input Real axis[:];
     input Real coordinate;
     output Integer lower;
@@ -23,6 +23,11 @@ package ParallelTransmission "Inertia of a two-motor transmission"
         lower := midpoint;
       end if;
     end while;
+    annotation(Documentation(info="<html>
+<p>Use an increasing axis with at least two points. The returned one-based index and its
+successor select a cell. At an interior knot the search chooses the cell to its left. Points
+beyond the grid select the first or last cell.</p>
+</html>"));
   end lowerCell;
 
   function sampleJacobian "Interpolate a two-axis velocity map and its directional derivative"
@@ -60,6 +65,11 @@ package ParallelTransmission "Inertia of a two-motor transmission"
     jacobian := (1-wp)*low+wp*high;
     rate := vp*(high-low)+vr*((1-wp)*(table[i,j+1,:,:]-table[i,j,:,:])
       +wp*(table[i+1,j+1,:,:]-table[i+1,j,:,:]));
+    annotation(Documentation(info="<html>
+<p>Index the table by pitch, roll, then the row and column of a 2 by 2 map. Use strictly
+increasing axes with at least two points each. Bilinear interpolation clamps each coordinate
+to its range and drops its contribution to the map rate strictly outside that range.</p>
+</html>"));
   end sampleJacobian;
 
   function rotorTerms "Reflect motor inertia and velocity bias through an invertible transmission"
@@ -79,6 +89,18 @@ package ParallelTransmission "Inertia of a two-motor transmission"
     inertia := Symmetric.weightedOuterProduct(inverse[1,:],motorInertia[1])
       + Symmetric.weightedOuterProduct(inverse[2,:],motorInertia[2]);
     bias := -Symmetric.mulVec(inertia,rate*(inverse*velocity));
+    annotation(Documentation(info="<html>
+<p>Supply an invertible 2 by 2 map and positive rotor inertias. The result packs the upper
+triangle of the joint inertia into three values and returns a separate left-hand-side bias
+vector. A constant transmission has zero map rate and hence zero bias.</p>
+</html>"));
   end rotorTerms;
 
+  annotation(Documentation(info="<html>
+<p>Describe a two-axis transmission with a table of motor-to-joint velocity maps. Use
+<a href=\"modelica://Rumoca.Actuators.ParallelTransmission.sampleJacobian\">sampleJacobian</a>
+to interpolate the map and its rate, then
+<a href=\"modelica://Rumoca.Actuators.ParallelTransmission.rotorTerms\">rotorTerms</a> to
+express rotor inertia in joint coordinates.</p>
+</html>"));
 end ParallelTransmission;

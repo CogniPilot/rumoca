@@ -11,4 +11,9 @@ model Rtx3090 "NVIDIA GeForce RTX 3090, GA102, compute capability 8.6"
     sectorBytes=32, cacheBytes=6291456,
     fp32PerNs=35580, fp64PerNs=556, dramBytesPerNs=936,
     fp32Slots=32, int32Slots=16, fp64SlotsPerSm=2);
+  annotation(Documentation(info="<html>
+<p>Use this GA102 profile to supply hardware limits to a grid model. The rates describe the
+device as a whole. Account for occupancy, memory traffic and launch overhead separately before
+comparing a prediction to a timed run.</p>
+</html>"));
 end Rtx3090;

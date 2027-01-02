@@ -22,4 +22,15 @@ package YatushFlow "Offline projection and short viscous startup on the surveyed
     Modelica.Utilities.Streams.print("Cells "+String(mesh.nCells)+", total faces "+String(mesh.nFaces)+
       ", pressure iterations "+String(iterations)+", continuity L2 "+String(continuity)+" m3/s, maximum transport CFL "+String(courant));
   end run;
+  annotation(Documentation(info="<html>
+<p><a href=\"modelica://RumPakStd.Worlds.Ocean.ShipwreckFlow.YatushFlow.run\">run</a> loads
+the surveyed mesh and writes a matrix named <code>velocity</code> with one east,
+north, up row per cell. It requires the mesh file, Modelica Standard Library file
+operations and a writable output path. The mesh must use the expected patch numbering,
+with patches 5 and 7 as stationary walls.</p>
+<p>The default current travels at 0.22 m/s at 80 degrees clockwise from north. The
+default run takes one 0.002 s step. The function returns the continuity residual in
+m³/s. For initial responses to different bearings, see
+<a href=\"modelica://RumPakStd.Worlds.Ocean.ShipwreckFlow.StartupResponse\">StartupResponse</a>.</p>
+</html>"));
 end YatushFlow;

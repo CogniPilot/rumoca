@@ -12,4 +12,9 @@ package Motion "Pose the rig from the plant's absolute segment angles"
     port=leftFin;
     starboard=rightFin;
   end Articulation;
+  annotation(Documentation(info="<html>
+<p>Pass absolute torso and tail angles in the same units. <code>Articulation</code> splits
+their difference between the front and rear joints in a 60 to 40 ratio. Equal input angles
+produce zero bend.</p>
+</html>"));
 end Motion;

@@ -87,4 +87,12 @@ algorithm
       end if;
     end for;
   end if;
+  annotation(Documentation(info="<html>
+<p>The result has one volume in m³ per cell. The function asserts on fewer than four
+faces, nonpositive volume or a failed closure test. Enable
+<code>checkFacePyramids</code> to check each oriented face against the cell centroid
+as well. See
+<a href=\"modelica://Rumoca.Meshing.Examples.FlowAroundCube\">FlowAroundCube</a> for a
+known total volume.</p>
+</html>"));
 end cellVolumes;

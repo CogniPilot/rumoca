@@ -109,4 +109,9 @@ package SonicNetwork "SONIC 089 A3-fast inference with externally supplied check
     d6:=silu(dense(d5,weights.decoderFinal,weights.decoderFinalBias));
     action:=dense(d6,weights.decoderAction,weights.decoderActionBias);
   end infer;
+  annotation(Documentation(info="<html>
+<p>Supply the checkpoint arrays through the Weights record. Matrix rows correspond to output
+channels. Keep the reference frames in the order expected by <code>interleaveReference</code>.
+The package evaluates a policy from those arrays and does not train or download weights.</p>
+</html>"));
 end SonicNetwork;

@@ -81,4 +81,13 @@ package NewtonLine "Per-lane pyramidal Newton line search arithmetic"
   algorithm
     value := localValue + neighbor;
   end addTileComponent;
+  annotation(Documentation(info="<html>
+<p><a href=\"modelica://Rumoca.Benchmarks.MuJoCo.Warp.NewtonLine.equalityQuadratic\">equalityQuadratic</a>
+accumulates the linear and quadratic coefficients of the cost change along a trial
+direction. For residual 2, direction 1, weight 4 and zero initial sums, the result is
+<code>{8,2}</code>.</p>
+<p><a href=\"modelica://Rumoca.Benchmarks.MuJoCo.Warp.NewtonLine.smoothPoint\">smoothPoint</a>
+evaluates those coefficients at a step length and returns the cost change, slope and
+curvature. At length 1 the example gives <code>{10,12,4}</code>.</p>
+</html>"));
 end NewtonLine;

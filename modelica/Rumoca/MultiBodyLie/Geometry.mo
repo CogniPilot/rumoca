@@ -105,4 +105,12 @@ package Geometry "Mesh contact and independent visual attachments on a rigid bod
       worldToVisual[i,:,:]=bodyToVisual[i,:,:]*frame_a.R.T;
     end for;
   end VisualShapes;
+  annotation(Documentation(info="<html>
+<p>Store the vertices of a
+<a href=\"modelica://Rumoca.MultiBodyLie.Geometry.TriangleMesh\">TriangleMesh</a> in
+mesh coordinates and index them starting at one.
+<a href=\"modelica://Rumoca.MultiBodyLie.Geometry.sphereMesh\">sphereMesh</a> returns a
+world-space contact for a sphere and a static mesh. Supply the mesh origin in metres
+and a rotation from world to mesh coordinates.</p>
+</html>"));
 end Geometry;

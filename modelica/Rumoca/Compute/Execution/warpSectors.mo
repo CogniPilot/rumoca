@@ -26,4 +26,10 @@ algorithm
     ideal := ceil(lanes*bytes/sectorBytes);
     sectors := {requested,ideal,requested-ideal};
   end if;
+  annotation(Documentation(info="<html>
+<p>For consecutive active lanes, the result lists requested, ideal and excess transaction
+counts. With 32 lanes reading 4 bytes each at stride 4 from offset 0, a 32-byte sector gives
+<code>{4,4,0}</code>. An offset of 4 gives <code>{5,4,1}</code>. Invalid alignment gives three
+negative values.</p>
+</html>"));
 end warpSectors;

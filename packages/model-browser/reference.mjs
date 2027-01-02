@@ -92,7 +92,7 @@ function showClass(entry, text) {
   if (!directory) options.resource = path => sourceUrl(rawRoot,path);
   if (doc.info) $('class-documentation').append(safeDocumentation(doc.info,options));
   if (revisions) $('class-documentation').append(elt('h2','Revisions'),safeDocumentation(revisions,options));
-  sectionTable($('class-members'),'Interface',['Name','Role','Type','Description'],
+  sectionTable($('class-members'),'Declared interface',['Name','Role','Type','Description'],
     members.map(member => [elt('code',member.name),member.role,member.type,member.description]));
   sectionTable($('class-children'),'Classes',['Name','Kind','Description'],
     (children.get(id) ?? []).map(child => [classLink(child.id,child.id.split('.').at(-1)),
@@ -119,7 +119,7 @@ function showMatches() {
     item.append(classLink(entry.id));
     matches.append(item);
   }
-  if (!result.length) matches.append(elt('li','No matching classes'));
+  if (!result.length) matches.append(elt('li','No matches in this version. Try a shorter class name.'));
   if (result.length > 30) matches.append(elt('li','Showing 30 of ' + result.length + ' matches'));
 }
 

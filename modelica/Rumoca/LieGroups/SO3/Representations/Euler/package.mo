@@ -70,4 +70,10 @@ package Euler
   algorithm
     element.angles := LieGroups.SO3.Euler.from_Matrix(R, sequence, bodyFixed);
   end from_Matrix;
+  annotation(Documentation(info="<html>
+<p>The default sequence rotates about moving z, y and x axes in that order. The
+<code>angles</code> field follows the selected sequence in radians. To change the
+convention, select a named specialization in
+<a href=\"modelica://Rumoca.LieGroups.SO3.EulerSequences\">EulerSequences</a>.</p>
+</html>"));
 end Euler;

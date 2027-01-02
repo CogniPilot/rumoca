@@ -63,4 +63,9 @@ package DeckMotion "Landing surfaces reconstructed from time-stamped vessel repo
     wn = sin(yaw)*inPlane + cos(yaw)*pitchRate;
     wu = yawRate + sin(pitch)*dRoll*rotation;
   end Twist;
+  annotation(Documentation(info="<html>
+<p>Use two reports with origins in east, north and up axes and angles in radians. Each angular
+difference follows the shortest arc independently, so a yaw change from 179 to −179 degrees
+interpolates through 180 degrees.</p>
+</html>"));
 end DeckMotion;

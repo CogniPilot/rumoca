@@ -15,4 +15,10 @@ equation
   north=noEvent(floor(2*eyeNorth+0.5))*0.5+northUnit*(48+160*n2*n2+6500*n2*n2*n2*n2*n2*n2);
   column=cell.column;
   row=cell.row;
+  annotation(Documentation(info="<html>
+<p>The grid centre snaps to the nearest half metre in east and north. Unit coordinates near
+zero give a dense centre and higher powers stretch the outer region. The returned column and
+row are fractional periodic indices from
+<a href=\"modelica://Rumoca.Rendering.WaterQuery.PeriodicCell\">PeriodicCell</a>.</p>
+</html>"));
 end WaterGrid;

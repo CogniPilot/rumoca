@@ -54,4 +54,13 @@ equation
   lightBlue = (1-airThroughBlue)*sunlight*(rayleighBlue*rayleigh+aerosolSource)
     /max(1e-10,rayleighBlue+aerosolDepth)+airThroughBlue*cloudLight;
   groundLight = 0.006+sunAbove*(0.10+0.95*max(0,solarZenithCosine));
+  annotation(Documentation(info="<html>
+<p>Supply a positive planet radius, altitude, nonnegative segment length and cloud
+thickness in metres. Use cosines for both angles. Within the cloud layer,
+<code>cloudHeight</code> runs from 0 at the base to 1 at the top. A
+<code>detailWeight</code> of 0 selects satellite density and 1 selects local detail.</p>
+<p>For each colour, multiply the incoming light by the segment transmittance and add the
+in-scattered light. As a check, a zero-length segment transmits all three channels and
+adds no light.</p>
+</html>"));
 end PlanetAir;

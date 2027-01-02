@@ -3,50 +3,64 @@
 For the optional Lab survey and `rumoca sim hardware`, see
 [Choose hardware settings](./hardware.md).
 
-Rumoca offers two ways to run a simulation. They share the same compiler and
-runtime; the difference is where the configuration lives.
+Start with a direct run to check the equations. Save the settings in a
+scenario when you need to repeat a run or share it.
 
 ## Direct Runs
 
-Point `rumoca sim` at a `.mo` file for quick, one-off runs:
+Save [the quick start model](../getting-started/quickstart.md) as
+`Ball.mo`. From the directory containing the file, run the following.
 
 ```bash
 rumoca sim Ball.mo --model Ball --t-end 10 --solver rk-like
 ```
 
-Everything is a CLI flag: `--t-end` (default: the model's
-`experiment(StopTime)`, else one time unit after `experiment(StartTime)`,
-where the run starts), `--dt`, `--solver`,
-`--source-root`, `--output`. The result is an HTML report with interactive
-plots of every variable (default `<MODEL>_results.html`).
+Open `Ball_results.html` and look for the first velocity jump near
+1.533 s. Append `-o ball.csv` to get columns `time,x,v` instead.
+Use `--dt 0.01` to request output every 0.01 s. The solver can take
+other steps in between, and events can add rows close together.
+Use the time column when aligning traces.
 
-Direct runs are great while developing a model. As soon as a run has
-settings worth repeating, switch to a scenario.
+Direct runs start at the model's finite `experiment(StartTime)`, or zero.
+`--t-end` sets an **absolute** end time. Without it, Rumoca uses a finite
+`StopTime` at or after the start, otherwise one second after the start.
+For example, with `StartTime = 2` and no stop time, a run ends at 3 s.
+Use `--t-end 2` in that case to get only the initialized sample.
 
 ## Scenario Runs
 
-A scenario is a `rumoca-scenario.toml` file colocated with the model it runs:
+Copy the [minimal batch scenario](./scenario-tomls.md#a-minimal-batch-scenario)
+into `rumoca-scenario.toml` next to `Ball.mo` and set `file = "Ball.mo"`.
+Run `rumoca sim -c rumoca-scenario.toml` to regenerate the HTML report.
+
+<details>
+<summary>Run the repository scenario from a checkout</summary>
+
+From the repository root, the command below selects the bundled
+ten-second configuration and plot settings. If an older batch scenario
+has an empty `[signals]` table, the native CLI can select the scheduled
+runner and report `Config missing [input] section`. Remove that empty
+table for a batch-only run, or use the minimal batch file above.
 
 ```bash
 rumoca sim -c examples/simulation/rumoca-scenario.ball.toml
 ```
 
-The scenario records the model file and name, simulation settings, plots,
-viewer/transport configuration, and source roots — one runnable thing per
-file. This keeps the CLI, VS Code, and the playground aligned: the play
-button runs the scenario instead of guessing solver and source roots from a
-bare `.mo` file.
-
-See [Scenario Files](./scenario-tomls.md) for the format.
+</details>
 
 ## Repository Simulation Scenarios
 
-Runnable simulation scenarios live under `examples/simulation/`. These are
-the same files opened by the playground and VS Code scenario GUI.
+Run these commands from the root of a Rumoca source checkout. Paths in
+each scenario refer to files relative to the scenario's directory.
 
 ### SympyDecay
 
-A one-state exponential decay, useful as a minimal solver and codegen smoke:
+Try a one-state model before exploring larger systems. From the repository
+root, run `rumoca sim examples/models/SympyDecay.mo --model SympyDecay --t-end 2 --dt 0.25 -o decay.csv`.
+The decay rate is 0.5 per second, so the solution from one is
+`x(t) = exp(-0.5 t)`. Look for `x` near 0.36788 in the last row.
+The scenario below runs the same equation for 10 s, so the last
+value is closer to 0.006738. Compare values at the same time.
 
 ```modelica,interactive
 // rumoca-live-scenario: ../repo-examples/simulation/rumoca-scenario.sympy_decay.toml
@@ -58,9 +72,10 @@ rumoca sim -c examples/simulation/rumoca-scenario.sympy_decay.toml
 
 ### Ball
 
-The bouncing ball event model from
-[Events and Discrete Behavior](../language/events.md), saved as a reusable
-scenario:
+For a three-second trace, run
+`rumoca sim examples/models/Ball.mo --model Ball --t-end 3 --dt 0.1 -o ball.csv`.
+The [event equations](../language/events.md) explain the velocity jump.
+For a ten-second report and its saved plot settings, run the scenario below.
 
 ```modelica,interactive
 // rumoca-live-scenario: ../repo-examples/simulation/rumoca-scenario.ball.toml
@@ -75,7 +90,9 @@ To see how the impact time depends on the initial conditions, run
 
 ### SwitchedRLC
 
-A compact circuit-style example with switching behavior:
+A voltage step at 0.5 s drives a series inductor and a parallel resistor
+and capacitor. Compare the voltage `V` with the source `Vs`, and check
+that the branch currents sum to `i_L`.
 
 ```modelica,interactive
 // rumoca-live-scenario: ../repo-examples/simulation/rumoca-scenario.switched_rlc.toml
@@ -116,8 +133,10 @@ rumoca sim -c examples/simulation/rumoca-scenario.neural_predator_prey.toml
 
 ### NeuralLatentOscillator
 
-A larger latent Neural ODE with eight hidden states, a learned residual vector
-field, a learned decoder, and about 19k trainable parameters by default:
+Allow more time for this example than for the two-state spiral.
+Eight continuous states feed a three-channel decoder. The model supplies
+19,339 coefficients at its default width. Simulation evaluates the network
+with those values held fixed.
 
 ```modelica,interactive
 // rumoca-live-scenario: ../repo-examples/simulation/rumoca-scenario.neural_latent_oscillator.toml
@@ -144,16 +163,15 @@ rumoca sim -c examples/simulation/rumoca-scenario.neural_ode_backprop.toml
 ## Driving a Session from Another Process
 
 `rumoca sim --serve-stdio` steps a session under external control, one JSON
-command and event per line; see [Driving a Session over stdio](./stdio-session.md).
+message per line. See [Driving a Session over stdio](./stdio-session.md).
 
 ## What a Run Produces
 
-- **Batch runs** write an HTML report with time-series plots of all
-  variables, simulation details (solver, tolerances, timing), and any
-  termination message (`terminate(...)` in the model).
-- **Interactive runs** (scenarios with transports/viewer sections) launch
-  the runtime with a browser viewer and input routing instead — see
-  [Interactive Simulation](./interactive.md).
+- **Batch runs** write an HTML report by default. Use `-o trace.csv` for
+  a time series. [MAT export](../getting-started/quickstart.md#export-a-matrix)
+  requires the model to publish a matrix.
+- **Interactive runs** can include a viewer or external inputs. See
+  [Interactive Simulation](./interactive.md) for the setup.
 
 ## Benchmarking
 
@@ -168,7 +186,7 @@ rumoca sim bench -c rumoca-scenario.toml
 
 ## Caching
 
-Compilation artifacts are cached under the platform cache directory, so
-repeated runs of unchanged models skip recompilation. `rumoca cache status`
-shows usage; `rumoca cache prune` trims it. `--cache-dir` overrides the
-location for any command.
+Rumoca can reuse cached compilation artifacts. The inputs, settings and
+compiler version can affect reuse. Check `rumoca cache status` before
+comparing timings. Use `--cache-dir` to isolate an experiment and
+`rumoca cache prune` to trim the cache.

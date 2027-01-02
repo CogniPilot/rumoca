@@ -65,4 +65,9 @@ package AlpineSurvey "Subalpine forest, lakes and high terrain"
     nx = x*ny;
     nz = z*ny;
   end Relief;
+  annotation(Documentation(info="<html>
+<p><code>Stand</code> combines the relative strengths of the red, green and blue survey
+channels with elevation and the vertical component of the terrain normal. Its tree mix is an
+inference from those samples, so a green patch alone cannot identify a species.</p>
+</html>"));
 end AlpineSurvey;

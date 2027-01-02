@@ -58,4 +58,10 @@ equation
   accel = a_b;
   gyro = omega;
   mag = transpose(R) * mag_world_enu;
+  annotation(Documentation(info="<html>
+<p>Supply normalized steering and throttle. The model uses relaxation terms for speed and
+yaw rate, with an 18 kg body and 0.15 m wheel radius by default. The accelerometer
+reports specific force in m/s², the gyroscope reports angular velocity in rad/s and
+the magnetic field is in gauss.</p>
+</html>"));
 end RoverPlant;

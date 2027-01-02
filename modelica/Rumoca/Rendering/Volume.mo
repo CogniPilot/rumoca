@@ -273,4 +273,9 @@ package Volume "Ray integration for body-fixed flows and surface impacts"
     blue=cell.lightB;
     weight=cell.weight;
   end Transfer;
+  annotation(Documentation(info="<html>
+<p><code>Interval</code> clips a unit viewing ray against the volume and the first opaque
+surface. The full integration uses 18 midpoint samples. A sliced pass instead evaluates a
+portion of that interval.</p>
+</html>"));
 end Volume;

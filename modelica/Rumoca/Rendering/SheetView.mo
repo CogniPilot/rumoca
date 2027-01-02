@@ -86,4 +86,9 @@ package SheetView "Straight tangent legs and the contact arc of a sheet passing 
     fraction=along/max(.001,distance);
     z=fromZ+fraction*(toZ-fromZ)-4*fraction*(1-fraction)*sag;
   end Knot;
+  annotation(Documentation(info="<html>
+<p>Locate the mast section at the sheet height before joining the two tangent legs.
+<code>Arc</code> wraps the angular differences so the path can cross the angle boundary
+without gaining a full turn.</p>
+</html>"));
 end SheetView;

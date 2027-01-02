@@ -79,4 +79,9 @@ package SportsField "Survey-derived football pitch inside a running track"
     blue = noEvent(if depth < band then 59+81*laneInk
       elseif paint > 0 then 213 else 54+4*stripe);
   end Paint;
+  annotation(Documentation(info="<html>
+<p>The color thresholds in <code>Evidence</code> expect sRGB byte values. For example, grass
+requires green to exceed red by more than 8 and blue by more than 10. <code>Layout</code> uses
+the mapped area to fit the track.</p>
+</html>"));
 end SportsField;

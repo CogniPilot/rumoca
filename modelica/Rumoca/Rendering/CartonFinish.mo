@@ -100,4 +100,9 @@ package CartonFinish "Kraft board, printing and the packing film across the lid"
     z=c/n;
     coat=tape*gloss;
   end StudioSeal;
+  annotation(Documentation(info="<html>
+<p><code>StudioSheet</code> converts texture coordinates into distances in metres on each
+face. Halfway across a face, <code>u=0.5</code> gives zero horizontal offset regardless of box
+width or depth.</p>
+</html>"));
 end CartonFinish;

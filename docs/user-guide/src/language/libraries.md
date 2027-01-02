@@ -10,7 +10,10 @@ A *source root* is a file or directory added to the compiler's search path.
 When a model references `Modelica.Blocks.Continuous.PID`, Rumoca resolves
 the name through the source roots you configured.
 
-On the command line, pass `--source-root` (repeatable):
+The [coffee model](../getting-started/first-model.md) needs no library.
+For a model with dependencies, pass `--source-root` once per extra file
+or directory. The following is a template. Substitute your file, class
+and installed library paths. Omit the last flag if you have no helper file.
 
 ```bash
 rumoca sim my_model.mo \
@@ -20,7 +23,7 @@ rumoca sim my_model.mo \
 ```
 
 In a `rumoca-scenario.toml` scenario, use the top-level `source_roots` key with paths
-relative to the scenario file:
+relative to the scenario file. Put this line before any table header.
 
 ```toml
 source_roots = ["../modelica_libraries"]
@@ -44,10 +47,12 @@ in `examples/modelica_dependencies.toml`. Fetch them once:
 cargo xtask repo modelica-deps ensure
 ```
 
-This downloads MSL and the CogniPilot Modelica Models (CMM) into `target/`.
-The repository's committed `examples/rumoca-workspace.toml` references those
-directories with workspace-relative paths, so simulation and completion work
-for every contributor without machine-specific configuration.
+This step needs network access unless the dependencies are already
+available. Check `examples/rumoca-workspace.toml` for the expected paths
+under `target/`. For a local MSL checkout, include the directory
+containing the package directories and `Complex.mo`. The repository
+pin expects `Modelica 4.1.0/package.mo` below that root. Also make
+`ModelicaServices` available if your model depends on it.
 
 ## Library-Backed Scenarios
 
@@ -69,11 +74,17 @@ each measurement, settling into a repeating sawtooth.
 
 ### PIDMSL
 
+Compare the state `x` with the controller output `pid.y`. The PID block
+responds to the error `1 - x`.
+
 ```modelica,interactive
 // rumoca-live-scenario: ../repo-examples/simulation/rumoca-scenario.pidmsl.toml
 ```
 
 ### SwitchedRLC_MSL
+
+Compare `capacitor.v` with `V` in the [standalone circuit](../simulation/running.md#switchedrlc)
+after the voltage step at 0.5 s. Both voltages are in volts.
 
 ```modelica,interactive
 // rumoca-live-scenario: ../repo-examples/simulation/rumoca-scenario.switched_rlc_msl.toml
@@ -87,15 +98,16 @@ building if you want these blocks to compile against the pinned libraries.
 Library code is organized as Modelica packages, either as a single `.mo`
 file or as a directory tree with `package.mo` files. The `within` clause at
 the top of a library file records which package the file belongs to. When you
-add a library's root directory as a source root, all of its classes become
-resolvable by their fully qualified names.
+add a library directory, check that the name following `within` matches
+the enclosing package. Finding the source is the first step. Compiling a
+model also depends on the [language features](./support-status.md) it uses.
 
 ## Practical Tips
 
-- Prefer pinned library versions over whatever happens to be checked out;
-  scenario files plus pinned paths give reproducible runs.
-- Large library trees compile slower in the browser playground than
-  natively; use the native CLI or VS Code for MSL-heavy work.
+- Record the library version and source roots alongside the scenario.
+- To separate parsing from resolution, try `rumoca compile examples/models/PIDMSL.mo --emit ast-json`
+  from the repository root. This can succeed without MSL. To simulate it,
+  supply the library root too.
 - If a name does not resolve, check
   [Troubleshooting](../troubleshooting.md) — the usual cause is a missing or
   wrong source root.

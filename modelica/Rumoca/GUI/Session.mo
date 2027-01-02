@@ -10,6 +10,10 @@ package Session "Projections shared by the desktop and browser session controls"
     leftEnd = positiveLeft;
     rightEnd = 1-leftEnd;
     increment = 10.0^(-precision);
+    annotation(Documentation(info="<html>
+<p>The precision sets the slider increment as a power of ten. For two decimal places the
+increment is 0.01. The positive-left flag determines which endpoint appears on the left.</p>
+</html>"));
   end ControlFace;
 
   model EffectsLevel "Mute session effects independently of the music transport"
@@ -28,6 +32,11 @@ package Session "Projections shared by the desktop and browser session controls"
     water = max(ocean,hasDatum);
     level = noEvent(if hasDatum>0 then datum else 0);
     showGrid = grid*(1-water);
+    annotation(Documentation(info="<html>
+<p>A supplied datum places the water plane at that height in metres. Without a datum the
+reference level is zero. The grid is suppressed when either the ocean or the datum provides
+water.</p>
+</html>"));
   end SceneSurface;
 
   model SwitchStart "Seed a switch or parked hold from its launch readout when available"
@@ -426,4 +435,11 @@ package Session "Projections shared by the desktop and browser session controls"
     left = noEvent(if visible > 0 and panelWidth <= viewportWidth*0.65 then max(0,horizontalOverlap) else 0);
     bottom = noEvent(if visible > 0 and panelWidth > viewportWidth*0.65 then max(0,verticalOverlap) else 0);
   end DrawerInset;
+  annotation(Documentation(info="<html>
+<p>These equations map session state to display choices.
+<a href=\"modelica://Rumoca.GUI.Session.ControlFace\">ControlFace</a> converts slider
+precision to an increment.
+<a href=\"modelica://Rumoca.GUI.Session.SceneSurface\">SceneSurface</a> chooses a water
+reference height or a visible grid.</p>
+</html>"));
 end Session;

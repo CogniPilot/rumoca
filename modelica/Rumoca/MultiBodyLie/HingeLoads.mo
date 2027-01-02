@@ -139,4 +139,12 @@ gradient projects to the world torque in slots 4 through 6.</p></html>"));
       else dot3(axis,torque);
     result[36] := dot3(axis,load[8:10])+dot3(load[11:13],crossProduct(w,axis));
   end jointWork;
+  annotation(Documentation(info="<html>
+<p>Use <a href=\"modelica://Rumoca.MultiBodyLie.HingeLoads.bodyWork\">bodyWork</a> to
+recover the derivative of
+<a href=\"modelica://Rumoca.MultiBodyLie.HingeSensitivity.work\">work</a> for unit
+weight on its output. The 34 entries start with a world force and torque, followed by
+one padding slot and the motion derivatives. Skip the padding when forming the
+six-component wrench.</p>
+</html>"));
 end HingeLoads;

@@ -393,4 +393,9 @@ package SubmergedLamp "Single scattering along finite viewing rays in turbid wat
     green=max(0,g+noise*sqrt(.000003+.0001*max(0,g)));
     blue=max(0,b+noise*sqrt(.000003+.0001*max(0,b)));
   end LampExposure;
+  annotation(Documentation(info="<html>
+<p>The layout allows five independent light slots. Share the slot order between captures,
+shadow maps and integration so that a beam samples its own depth data along the viewing
+ray.</p>
+</html>"));
 end SubmergedLamp;

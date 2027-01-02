@@ -7,5 +7,5 @@ features, or static obstacles.
 
 Reuse `RumPakStd.Worlds.Empty.World` as the environment in a Modelica scenario
 to test another entity that uses dry ground or air. Follow the
-[content assembly instructions](../../../README.md#assemble-modelica-sources) to
+[content assembly instructions](../../README.md#build-from-the-checkout) to
 make its class available to the compiler.

@@ -10,7 +10,15 @@ policy parameters and learning algorithm. CartPole uses a single neuron;
 `dense(W, b, x)` calculates `y = W*x + b`. Each row of `W` belongs to one
 output neuron, so its second dimension must match the input length. The
 array dimensions in each function signature express those contracts directly.
-The loops make the accumulation easy to inspect.
+Check the row order with a two-input example. In the repository root,
+save this one-line model as `Layer.mo`.
+
+`model Layer Real y[2]; equation y = NeuralNetwork.dense([1,2;3,4], {0.5,-1.0}, {2.0,1.0}); end Layer;`
+
+Run `rumoca sim Layer.mo --model Layer --source-root examples/reinforcement_learning/NeuralNetwork.mo --t-end 0 -o layer.csv`.
+The first output is `1 × 2 + 2 × 1 + 0.5 = 4.5`. The second is
+`3 × 2 + 4 × 1 − 1 = 9`. There are no states to advance, so the
+initialized row `0,4.5,9` is enough to check the calculation.
 
 `activate(x)` applies `tanh` element by element. Its outputs lie between −1
 and 1. `forward` composes two dense/tanh hidden layers and a final linear

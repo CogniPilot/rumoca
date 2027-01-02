@@ -15,7 +15,9 @@
       <label for="doc-version">Version</label>
       <select id="doc-version" disabled></select>
       <label for="class-search">Search Modelica classes</label>
-      <input id="class-search" type="search" spellcheck="false" autocomplete="off">
+      <input id="class-search" type="search" spellcheck="false" autocomplete="off"
+             placeholder="e.g. Rumoca.FFT.realForward" aria-describedby="search-help">
+      <small id="search-help">Search by name or part of a class path. On main, short descriptions also match. Press Enter to open the first result.</small>
       <ul id="class-matches" hidden></ul>
     </form>
     <nav id="doc-packages" aria-label="Modelica packages"></nav>
@@ -26,7 +28,7 @@
       <p id="class-description"></p>
       <details id="class-source" hidden>
         <summary>View Modelica source</summary>
-        <a id="source-file">Open original file</a>
+        <a id="source-file">Open full source file</a>
         <pre><code id="source-text"></code></pre>
       </details>
     </header>

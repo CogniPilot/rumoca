@@ -17,6 +17,12 @@ package ConvexPairs "Contact witnesses for an ordered set of convex collider pai
       "Packed hulls followed by an unused row";
     parameter Integer vertexStart[shapes+1]
       "One-based start of each packed hull followed by an end sentinel";
+    annotation(Documentation(info="<html>
+<p>Store centres, vertices, bounding radii and sweep radii in body-local metres. Both
+body and collider indices start at one. For packed storage, <code>vertexStart</code>
+needs one more entry than the number of shapes. The final entry marks the end of the
+last hull, leaving an unused vertex row.</p>
+</html>"));
   end ColliderData;
 
   record Colliders "Construct a hull table with optional packed storage"
@@ -36,6 +42,12 @@ package ConvexPairs "Contact witnesses for an ordered set of convex collider pai
     overlap:={Rumoca.Collision.sphereBoundsOverlap(
       centreA[i,:],radiusA[i],centreB[i,:],radiusB[i],includeTouching)
       for i in 1:size(centreA,1)};
+    annotation(Documentation(info="<html>
+<p>Each output describes the two spheres in the corresponding input row. With centres 3 m
+apart and radii 1 m and 2 m, the spheres touch. The default includes this pair. Set
+<code>includeTouching = false</code> to require overlap. A positive result still needs
+a shape-level test.</p>
+</html>"));
   end broadPhase;
 
   function appendSelfContacts "Fill unused contact slots with Modelica convex self-collision witnesses"
@@ -233,4 +245,11 @@ protected
       end for;
     end if;
   end transformHull;
+  annotation(Documentation(info="<html>
+<p>Use <a href=\"modelica://Rumoca.Collision.ConvexPairs.ColliderData\">ColliderData</a> to
+specify which shapes may interact. The pair table indexes shapes, while the body table
+assigns each shape to its owner.
+<a href=\"modelica://Rumoca.Collision.ConvexPairs.broadPhase\">broadPhase</a> can rule
+out separated bounding spheres before a more expensive test against the actual hulls.</p>
+</html>"));
 end ConvexPairs;

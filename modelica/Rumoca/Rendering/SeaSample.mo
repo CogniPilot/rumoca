@@ -150,4 +150,9 @@ package SeaSample "Sample the incident sea, a moving vessel patch and local capi
     t=min(1,max(0,(distance_m-75)/185));
     fade=1-t^2*(3-2*t);
   end SeaIntersection;
+  annotation(Documentation(info="<html>
+<p><code>ShortPhase</code> expects unwrapped phase at successive solver releases. The
+displayed phase extrapolates by at most 0.08 s either way. A negative interval discards the
+previous rate when playback moves backwards.</p>
+</html>"));
 end SeaSample;

@@ -38,4 +38,9 @@ equation
     +cos(pose[2])*(by*lift)-mass*9.80665*ballastDepth*sin(pose[2])-rollDamping*rates[2]);
   (.40*mass)*der(rates[3])=enabled*(-shell.wrench[5]+cos(pose[3])*(bx*lift)
     -mass*9.80665*ballastDepth*sin(pose[3])-rollDamping*rates[3]);
+  annotation(Documentation(info="<html>
+<p>Supply two horizontal current components and three water heights and rates, one per
+flotation station. The pose vector orders heave, roll and bow-up pitch. The default ballast
+depth is 0.20 m. Setting enabled to zero freezes the motion derivatives.</p>
+</html>"));
 end Buoy;

@@ -14,10 +14,35 @@ https://cognipilot.github.io/rumoca/pkg/<subdir>/ ← rumoca-bind-wasm package
 https://cognipilot.github.io/rumoca/src/        ← playground JS modules
 ```
 
-The WASM build job stages the Model Browser under `gh-pages/library/` and assembles
-the playground and both books alongside it. Pull requests build the catalog.
-Pushes to `main` publish the complete site. When a release tag is pushed with
-the same commit, the tag run handles deployment. See [the CI workflow](https://github.com/CogniPilot/rumoca/blob/main/.github/workflows/ci.yml).
+The WASM build stages the Model Browser under `gh-pages/library/` alongside
+the playground and both books. Pull requests build the catalog. A successful
+site build on the current `main` can deploy Pages. A release has
+[additional checks](https://github.com/CogniPilot/rumoca/blob/main/.github/workflows/ci.yml).
+
+## Release evidence
+
+For a new version, the pushed tag must identify the exact source being
+qualified. The workflow checks required job results and verifies the bundle
+inventory, product versions, source identity, proof summary and coverage
+measurement. Deployment checks the qualified files again. A successful
+PR build alone cannot qualify a release.
+
+Historical recovery uses a separate path on `main` for the pinned
+`v0.10.3` and `v0.12.0` sources only. The dashboard comes from the
+workflow revision. Recovery checks bind both revisions to the run and
+artifact digests. A local check of that policy does not establish that
+every historical build or deployment dependency is still available.
+
+To exercise the policy locally, run these tests from the repository root
+with Node.js, Python 3.11 or later, Git and the Rust toolchain available.
+
+```bash
+node --test .github/scripts/release-recovery.test.mjs
+python3 .github/scripts/release_qualification_test.py -v
+```
+
+The tests use local fixtures. See [compiler assurance](../architecture/assurance-evidence.md)
+for the scope of bounded verification.
 
 ## Nightly Buildings report
 

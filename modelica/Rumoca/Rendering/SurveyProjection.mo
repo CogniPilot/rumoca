@@ -59,4 +59,9 @@ package SurveyProjection "Project the ground-light survey into screen tiles"
     maxX=min(width-1,u+radius)/16;
     maxY=min(height-1,v+radius)/16;
   end SurveyFootprint;
+  annotation(Documentation(info="<html>
+<p><code>SurveyPoint</code> converts clip coordinates to pixels with the vertical axis
+pointing down. Zero horizontal and vertical clip components map to the middle of the
+viewport.</p>
+</html>"));
 end SurveyProjection;

@@ -151,4 +151,12 @@ package ColumnScaling "Scale small rows and columns according to absolute error 
       end if;
     end if;
   end conditioning;
+  annotation(Documentation(info="<html>
+<p>When rows differ in scale, use
+<a href=\"modelica://Rumoca.LinearAlgebra.ColumnScaling.weights\">weights</a> to choose
+row multipliers and column thresholds from error bounds. Apply the same row
+multipliers to the negative residual with
+<a href=\"modelica://Rumoca.LinearAlgebra.ColumnScaling.correctionRhs\">correctionRhs</a>
+so the scaled system represents the same correction.</p>
+</html>"));
 end ColumnScaling;

@@ -14,4 +14,10 @@ algorithm
     end while;
     values[i]:=Rumoca.IO.Bytes.ascii(codes[i,:],1,n);
   end for;
+  annotation(Documentation(info="<html>
+<p>Use for ASCII labels stored in fixed-width Unicode elements. Trailing zero padding is
+removed before conversion. Use
+<a href=\"modelica://Rumoca.IO.NumPy.readCodePoints\">readCodePoints</a> when labels contain
+non-ASCII characters.</p>
+</html>"));
 end readStrings;

@@ -1,7 +1,7 @@
 within Rumoca.SLAM.LoopClosure;
 // Appearance queries share the retained geometry catalog. Only its capture
 // owner publishes history; retrieval never advances a second FIFO or clock.
-package RGBDKeyframeRetrieval
+package RGBDKeyframeRetrieval "Find candidate revisits by visual word similarity"
   import RGBDKeyframes = Rumoca.SLAM.LoopClosure.RGBDKeyframes;
   import RetrieveVisualWords = Rumoca.SLAM.LoopClosure.RetrieveVisualWords;
 
@@ -109,4 +109,10 @@ package RGBDKeyframeRetrieval
       candidateScore := zeros(proposalCapacity); candidateCount := 0; assignmentCount := 0;
     end if;
   end PrepareCapture;
+  annotation(Documentation(info="<html>
+<p><code>PrepareCapture</code> returns up to four candidate identifiers and their storage
+slots. Compare image geometry with
+<a href=\"modelica://Rumoca.SLAM.LoopClosure.RGBDCatalogLoopVerification\">RGBDCatalogLoopVerification</a>
+before treating a visually similar frame as a revisit.</p>
+</html>"));
 end RGBDKeyframeRetrieval;

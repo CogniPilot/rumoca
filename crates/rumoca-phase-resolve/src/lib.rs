@@ -653,15 +653,12 @@ impl Default for Resolver {
     }
 }
 
-/// Resolve names in a ParsedTree.
+/// Resolve names in a [`ParsedTree`].
 ///
-/// This is the main entry point for name resolution.
-/// Takes a `ParsedTree` and returns a `ResolvedTree` with all DefIds
-/// and ScopeIds populated.
-///
-/// Note: The resolve phase performs partial resolution for type paths (MLS §7.3)
-/// but unresolved symbol references are treated as hard errors. Component
-/// references and function calls must resolve their leading name in scope.
+/// A successful [`ResolvedTree`] can still contain partially resolved type
+/// paths (MLS §7.3). Component references and function calls must resolve
+/// their leading name in scope. Use [`resolve_with_diagnostics`] to retain
+/// advisory diagnostics on success.
 pub fn resolve(parsed: ParsedTree) -> Result<ResolvedTree, Diagnostics> {
     resolve_with_diagnostics(parsed)
         .map(ResolveSuccess::into_tree)

@@ -103,4 +103,12 @@ package NewtonStages "Scalar operations shared by dense and blocked Newton launc
   algorithm
     updated := {base - sum};
   end subtractSum;
+  annotation(Documentation(info="<html>
+<p><a href=\"modelica://Rumoca.Benchmarks.MuJoCo.Warp.NewtonStages.gradientAndSquare\">gradientAndSquare</a>
+returns a gradient component and its square for accumulation across coordinates. When
+inspecting
+<a href=\"modelica://Rumoca.Benchmarks.MuJoCo.Warp.NewtonStages.stopping\">stopping</a>,
+read both status flags. Reaching the iteration limit sets <code>finished</code> even
+if the convergence check failed. In that case <code>overflow</code> is true.</p>
+</html>"));
 end NewtonStages;

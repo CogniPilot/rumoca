@@ -27,4 +27,9 @@ algorithm
   if not converged then
     error := error + 1.0;
   end if;
+  annotation(Documentation(info="<html>
+<p>Supply one expected bound status per variable. The score combines the maximum absolute
+solution error with a unit penalty per incorrect status and one more for nonconvergence. A
+score below one therefore requires every status to agree.</p>
+</html>"));
 end boxQPCheck;

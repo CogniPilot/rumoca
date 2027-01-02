@@ -155,5 +155,29 @@ package SpectralSea "Directional, finite-depth Fourier sea on a periodic patch"
       omega*sinh(k*level)/sinh(k*waterDepth)*sin(atProbe),cosh(k*level)/cosh(k*waterDepth)*cos(atProbe)};
     slope:=slope-amp*sin(atProbe)*{kx,ky};
     height:=Rumoca.FFT.inverseHermitianSeriesSquare(re,im);
+    annotation(Documentation(info="<html>
+<p>Supply time in seconds, wind speed in m/s, direction in radians from east toward
+north, nonnegative fetch and positive water depth in metres. Use the same vertical
+datum for the tide level and probe elevation. The vertical sampling position is
+clamped between bed and tide level.</p>
+<p>Add tide to the returned grid or first probe entry to obtain absolute surface
+elevation. Probe entries 2 to 4 give wave velocity east, north and up in m/s. Entry 5
+is dynamic pressure head in metres. The two slopes are ordered east, north.</p>
+<p>With a preset, this function uses the wind-wave height and period. The independent
+swell amplitude returned by
+<a href=\"modelica://Rumoca.Marine.Environment.SpectralSea.seaPreset\">seaPreset</a> is
+separate.</p>
+</html>"));
   end field;
+  annotation(Documentation(info="<html>
+<p>Use <a href=\"modelica://Rumoca.Marine.Environment.SpectralSea.field\">field</a> for a
+periodic 64 m square of wind waves and a local probe. The Fourier grid has 32 rows
+running north and 32 columns running east.
+<a href=\"modelica://Rumoca.Marine.Environment.SpectralSea.shortWaves\">shortWaves</a>
+describes smaller waves separately.</p>
+<p>In the default mode, wind and fetch set the spectrum and a background wave of
+amplitude 0.32 m remains even in calm air. A nonnegative sea state selects
+<a href=\"modelica://Rumoca.Marine.Environment.SpectralSea.seaPreset\">seaPreset</a> and
+removes that background wave.</p>
+</html>"));
 end SpectralSea;

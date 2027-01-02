@@ -83,4 +83,9 @@ package RayCaustics "Recover the local refracted solar ray bundle that illuminat
     irradiance=if noEvent(incident>.0001 and lightUp>0)
       then incident*exp(-.18*path)*(1-deep.fraction)/max(.20,abs(area)) else 0;
   end CausticFocus;
+  annotation(Documentation(info="<html>
+<p><code>CausticReceiver</code> tests depth before sampling waves. It enables the light
+calculation for a submerged point at most 16 m below the surface when the upward solar
+component exceeds 0.05.</p>
+</html>"));
 end RayCaustics;

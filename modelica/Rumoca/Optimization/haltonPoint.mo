@@ -20,4 +20,10 @@ algorithm
       digits:=div(digits,base[d]);
     end while;
   end for;
+  annotation(Documentation(info="<html>
+<p>The index starts at 1 and the dimension ranges from 1 to 16. The first point in two
+dimensions is {1/2,1/3}. Map each coordinate to its interval by multiplying by the
+interval width and adding the lower bound. Reuse the indices to repeat a set of
+starts.</p>
+</html>"));
 end haltonPoint;

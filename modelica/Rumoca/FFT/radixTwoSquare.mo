@@ -24,4 +24,10 @@ algorithm
     (lineR,lineI):=Rumoca.FFT.radixTwo(rowsR[:,column],rowsI[:,column],cosine,sine,order);
     re[:,column]:=lineR/normalization; im[:,column]:=lineI/normalization;
   end for;
+  annotation(Documentation(info="<html>
+<p>Supply matching real and imaginary arrays on a nonempty square grid of side
+<code>n</code>, a power of two. With <code>inverse = false</code> a constant grid of
+ones gives <code>n*n</code> at [1,1] and zero elsewhere. The inverse divides by
+<code>n*n</code> across the two dimensions.</p>
+</html>"));
 end radixTwoSquare;

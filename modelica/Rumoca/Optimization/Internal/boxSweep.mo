@@ -17,4 +17,10 @@ algorithm
     end for;
     x[i] := min(max(x[i] - gradient / H[i, i], lower[i]), upper[i]);
   end for;
+  annotation(Documentation(info="<html>
+<p>Each coordinate uses the previously updated entries of the vector. The diagonal of the
+positive-definite Hessian sets the scale of that coordinate's step. Use
+<a href=\"modelica://Rumoca.Optimization.Internal.boxResidual\">boxResidual</a> to
+assess the completed sweep.</p>
+</html>"));
 end boxSweep;

@@ -294,4 +294,9 @@ package Visual "Herring gull in the catalog's forward, up, starboard frame"
     ny=y*scale;
     nz=z*scale;
   end SurfaceNormal;
+  annotation(Documentation(info="<html>
+<p>Use <code>Rig</code> to inspect the order of wing rotations and <code>Skin</code> to follow
+deformation near the wrist. The mesh uses forward, up and starboard axes, so its vertical
+coordinate is the second component.</p>
+</html>"));
 end Visual;

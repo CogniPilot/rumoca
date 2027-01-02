@@ -28,4 +28,9 @@ equation
     "Free-fall velocity did not match the analytic solution");
   assert(abs(q * q - 1.0) < 1.0e-8,
     "Free fall did not preserve quaternion norm");
+  annotation(Documentation(info="<html>
+<p>With zero applied force and an initial height of 10 m, the vertical position is <code>10 -
+9.81*time^2/2</code> metres. At 1 s expect 5.095 m and a vertical velocity of −9.81 m/s. The
+equations check these relations throughout the trajectory.</p>
+</html>"));
 end FreeFall;

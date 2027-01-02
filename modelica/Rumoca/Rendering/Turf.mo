@@ -78,4 +78,8 @@ package Turf "Short clumps rooted in surveyed lawns"
     waist=.71;
     knee=.62;
   end Blade;
+  annotation(Documentation(info="<html>
+<p>The ground cover streams in patches 3 m on a side, with a retraction distance of 6 m.
+Integer cell coordinates keep the clump pattern tied to the lawn as the view moves.</p>
+</html>"));
 end Turf;

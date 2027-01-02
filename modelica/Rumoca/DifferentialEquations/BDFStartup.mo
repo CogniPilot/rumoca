@@ -237,4 +237,12 @@ package BDFStartup "Select and validate the initial history from a measured Eule
       end if;
     end if;
   end expansion;
+  annotation(Documentation(info="<html>
+<p>Use these functions before a multistep history exists.
+<a href=\"modelica://Rumoca.DifferentialEquations.BDFStartup.initialStep\">initialStep</a>
+bounds the displacement of an Euler probe.
+<a href=\"modelica://Rumoca.DifferentialEquations.BDFStartup.probe\">probe</a> uses the
+resulting change to assess curvature. Treat that evaluation as a trial until the
+initial grid has been selected and checked.</p>
+</html>"));
 end BDFStartup;

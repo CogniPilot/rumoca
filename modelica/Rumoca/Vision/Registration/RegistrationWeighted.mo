@@ -1,7 +1,7 @@
 within Rumoca.Vision.Registration;
 // Covariance-weighted refinement in the optical translation/left-angle chart.
 // Depth uncertainty is anisotropic: equal-weight Horn fits are only seeds.
-package RegistrationWeighted
+package RegistrationWeighted "Covariance-weighted rigid registration operations"
   function WeightedSkew
     input Real v[3]; output Real result[3,3];
   algorithm
@@ -184,4 +184,9 @@ end WeightedInverse6;
       end if;
     end for;
   end WeightedRefine;
+  annotation(Documentation(info="<html>
+<p>Use per-pair 3 by 3 covariances to weight three-component residuals and their six-column
+Jacobians. Check the validity flags from the whitening and matrix routines before interpreting
+a fitted transform.</p>
+</html>"));
 end RegistrationWeighted;

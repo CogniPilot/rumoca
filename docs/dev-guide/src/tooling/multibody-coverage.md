@@ -1305,7 +1305,7 @@ every direction, including the refusal, and is not a passing regression test.
 Consequently a runtime tangent-projection wrapper is insufficient. The next
 implementation must construct independent differential coordinates and their
 reconstruction/derivative equations together, upstream of the expanded ambient
-RHS. [SPEC_0053](../../../../spec/SPEC_0053_CONSTRAINED_STATE_SELECTION.md)
+RHS. [SPEC_0053](https://github.com/CogniPilot/rumoca/blob/main/spec/SPEC_0053_CONSTRAINED_STATE_SELECTION.md)
 records that proposed compiler/FMI contract, including tensor ownership,
 initialization, basis changes, and the stronger reconstruction tests. It is
 explicitly unimplemented. Compiler behavior remains `c488115f`, the Revolute

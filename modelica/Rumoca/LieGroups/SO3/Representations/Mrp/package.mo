@@ -54,4 +54,10 @@ package Mrp
   algorithm
     element.r := LieGroups.SO3.Mrp.from_Quat(LieGroups.SO3.Quat.from_DCM(R));
   end from_Matrix;
+  annotation(Documentation(info="<html>
+<p>The field <code>r</code> holds three modified Rodrigues parameters. The identity has
+three zero components. When using the local chart
+<a href=\"modelica://Rumoca.LieGroups.SO3.Charts.Mrp\">Mrp</a>, account for its factor
+of four before passing coordinates to this record.</p>
+</html>"));
 end Mrp;

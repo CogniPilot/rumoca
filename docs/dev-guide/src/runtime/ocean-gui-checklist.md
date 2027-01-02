@@ -1,6 +1,6 @@
 # Ocean interface verification
 
-Compare the original [Ocean viewer](../../../../packages/lab/viewer/index.html) at `c277a9bf5` with the Modelica session hosts. Each range includes both named elements and everything between them in document order. The [inventory test](../../../../packages/lab/test/ocean-checklist.test.mjs) checks coverage of all 540 IDs, including status elements and containers. The additional checks cover the 56 selectors, controls without IDs the behavior of the generated inspection view and [controls created at run time](#controls-created-at-run-time). Presence in this inventory says nothing about whether a control works. Also run [the general viewer checks](gui-overlay-proposal.md#restoring-the-ocean-interface).
+Compare the original [Ocean viewer](https://github.com/CogniPilot/rumoca/blob/c277a9bf5b65ff546c90055af0f85bd98a1ed895/packages/sim/viewer/index.html) at `c277a9bf5` with the Modelica session hosts. Each range includes both named elements and everything between them in document order. The [inventory test](https://github.com/CogniPilot/rumoca/blob/main/packages/lab/test/ocean-checklist.test.mjs) lists the expected coverage of 540 IDs, including status elements and containers. It still reads the removed local viewer page, so treat these counts as historical. The checklist also covers the 56 selectors, controls without IDs, the behavior of the generated inspection view and [controls created at run time](#controls-created-at-run-time). Presence in this inventory says nothing about whether a control works. Also run [the general viewer checks](gui-overlay-proposal.md#restoring-the-ocean-interface).
 
 **Open** means there is no result yet. **Gap** means a known difference needs work. **Partial** records a narrower check. Only mark **Pass** with a linked replay showing the action and the resulting observations on that host. Check keyboard, pointer and touch at desktop and compact widths where applicable. Use the same spawn, weather, inputs and simulation timestamps for a comparison. Include focus loss, error handling and a reset. Report timing separately from simulated time.
 
@@ -367,7 +367,7 @@ The test follows relative module imports and looks for control construction and 
 
 ## Hobie replay
 
-Launch the Hobie 16 at the Harbor launch in Open Ocean. The [browser replay](../../../../packages/lab/check-ocean-inspection.mjs) checks the rendered overlay itself. Run it against a packaged site with Playwright and Chromium. Use a windowed WebGPU-capable browser for the two Modelica renderers. Set `PLACEMENT_SHOTS` to save the pressure and wave frames.
+Launch the Hobie 16 at the Harbor launch in Open Ocean. The [browser replay](https://github.com/CogniPilot/rumoca/blob/main/packages/lab/check-ocean-inspection.mjs) checks the rendered overlay itself. Run it against a packaged site with Playwright and Chromium. Use a windowed WebGPU-capable browser for the two Modelica renderers. Set `PLACEMENT_SHOTS` to save the pressure and wave frames.
 
 ```sh
 node packages/lab/check-ocean-inspection.mjs "$SIM_URL" three

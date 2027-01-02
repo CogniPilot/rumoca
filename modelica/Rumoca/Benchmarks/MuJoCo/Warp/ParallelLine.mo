@@ -121,4 +121,11 @@ package ParallelLine "Logarithmic line search with dry friction and unilateral r
     denominator := meanInertia*dofs;
     finished := (previousCost-cost)/denominator < tolerance or sqrt(squaredGradient)/denominator < tolerance;
   end converged;
+  annotation(Documentation(info="<html>
+<p>Each row passed to
+<a href=\"modelica://Rumoca.Benchmarks.MuJoCo.Warp.ParallelLine.best\">best</a> contains
+a trial step length and its cost. Supply at least one trial. The result is the step
+length with the lowest cost, with ties resolved in favour of the first row. Preserve
+trial order when comparing two implementations.</p>
+</html>"));
 end ParallelLine;

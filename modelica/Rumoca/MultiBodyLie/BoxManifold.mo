@@ -486,4 +486,12 @@ package BoxManifold "Contact witnesses on oriented boxes"
       end if;
     end for;
   end collect;
+  annotation(Documentation(info="<html>
+<p>Use <a href=\"modelica://Rumoca.MultiBodyLie.BoxManifold.floorWitness\">floorWitness</a>
+to track a particular box corner relative to the horizontal plane z = 0. A positive
+gap means the corner is above the floor. Keeping these separated corners lets a caller
+follow a slot across the onset of contact.</p>
+<p>For a patch between two boxes, see
+<a href=\"modelica://Rumoca.Collision.BoxManifold\">BoxManifold</a>.</p>
+</html>"));
 end BoxManifold;

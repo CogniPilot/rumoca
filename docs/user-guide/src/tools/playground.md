@@ -1,15 +1,18 @@
 # Web Playground
 
-The browser playground runs the full Rumoca compiler in WebAssembly: a
-project file tree, Monaco editors with LSP support, simulation with plots,
-code generation, and package archive loading — no install required.
+The playground runs Rumoca in WebAssembly. Open the project tree, edit
+Modelica in Monaco, simulate and plot results, or generate code without
+installing a local compiler.
 
 ```text
 https://cognipilot.github.io/rumoca/
 ```
 
-It is useful for small models, quick experiments, sharing reproductions in
-bug reports, and demos.
+For a first experiment, paste the contents of
+[SympyDecay.mo](https://github.com/CogniPilot/rumoca/blob/main/examples/models/SympyDecay.mo)
+into a model file. Run `SympyDecay` to 1 s and plot `x`. It starts at 1 and
+should reach about 0.607. Change `k` from 0.5 to 1 and run again. The
+final fraction drops to about 0.368 because `x(t) = exp(-k*t)`.
 
 ## Runnable Blocks in This Book
 
@@ -17,7 +20,7 @@ The runnable code blocks throughout this book (look for the **▶ Simulate**
 button) use the same WASM package as the playground, embedded as focused
 mini editors:
 
-- the same compiler, solvers, and diagnostics as the native CLI,
+- the compiler and solvers enabled in the web build,
 - Monaco-based editing with Rumoca's completion, hover, and error checking,
 - inline plots, DAE views, and per-example visualizations.
 
@@ -46,9 +49,21 @@ in the scenario file under `[[plot.views]]` (see
 [Scenario TOMLs](../simulation/scenario-tomls.md)), so a saved view reopens with
 the same channels on the next run.
 
+## Rendering from JavaScript
+
+With an initialized `full-web` Wasm module called `w` and the text of
+`SympyDecay.mo` in `source`, call
+`w.render_target_for_source(source, "SympyDecay", "jax-ode", "", "{}")`.
+The empty manifest selects a built-in target. The last argument would
+supply a template map encoded as JSON for a custom target. The call
+returns a JavaScript object. Handle thrown errors before accessing
+`result.files`. For JAX, keep the Python module and its JSON
+[calling convention](../codegen/targets.md#differentiate-the-same-equation-in-python)
+together. The browser generates these files. Python runs them.
+
 ## Limitations
 
-- Large package trees compile more slowly than native builds.
+- Large package trees can take longer to compile in the browser.
 - Browser storage and worker memory limits matter for full MSL-sized
   projects.
 - Native interactive examples may have more solver/backend options than the

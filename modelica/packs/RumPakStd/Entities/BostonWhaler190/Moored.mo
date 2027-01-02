@@ -18,4 +18,9 @@ equation
   shell.rotation=plant.rotationBodyToENU;
   shell.velocity=plant.velocityENU;
   shell.spin=plant.angularVelocityENU;
+  annotation(Documentation(info="<html>
+<p>Supply four water elevations and two horizontal current components. The origin translates
+the displayed boat position. The attitude vector reports elevation, yaw, roll and nose-up
+pitch in that order. Throttle and helm are held at zero.</p>
+</html>"));
 end Moored;

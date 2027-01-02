@@ -1,6 +1,10 @@
 # Custom Targets
 
-When the built-in targets do not fit, write your own. There are two levels:
+Start with the small `SympyDecay` model in the repository. Run the
+commands from the repository root with `rumoca` on your path. The
+filenames in the command patterns below are placeholders. See the
+[worked commands](https://github.com/CogniPilot/rumoca/blob/main/examples/codegen/README.md)
+for this model, its raw template and a complete target directory.
 
 ## Raw Jinja Templates
 
@@ -15,7 +19,11 @@ The template gets the canonical stage projection as its context. The
 repository example `examples/codegen/custom_checked_variables.jinja` shows
 this workflow.
 
-To learn the available fields, dump the matching IR as JSON first:
+To inspect the input, dump the matching IR as JSON. For example, use
+`flat-json` for the `flat` phase. The template context is a projection
+of that stage, so check field names against a working template. The
+checked variables example uses the default `dae` phase and lists `x`
+as a state and `k` as a parameter.
 
 ```bash
 rumoca compile Model.mo --emit flat-json | head -50
@@ -31,12 +39,16 @@ rumoca compile Model.mo --target path/to/my_target -o out/
 ```
 
 The manifest declares which IR stage the target consumes and which
-templates render which output files. The target — not individual templates —
-owns the IR choice, so a bundle stays consistent.
+templates render which output files. The `ir` key selects the template context.
+The `reads` list declares which compiler stages the target needs. A
+target can read more than one stage. For example, `jax-ode` declares
+`ir = "solve"` and `reads = ["dae", "solve"]`.
 
 The repository ships a complete worked example:
 `examples/codegen/checked_dae_report/target.toml` renders a readable report
-from the canonical checked DAE projection.
+from the canonical checked DAE projection. For `SympyDecay`, look in
+`SympyDecay_checked_dae.txt` for two variables and one continuous
+equation owner.
 
 For `ir = "solve"`, `solve_blocks.continuous.residual_scalar` is an optional
 scalar view of the residual, using the same tensor lowering and pure-call
@@ -101,10 +113,10 @@ equations of one `connect` share a span. Pair a flow balance with its
 potentials through the members' `component_reference` (the same connector
 instance) and `physical.flow`.
 
-## Design Rule: Language Knowledge Lives in Targets
+## Where to put target logic
 
-Rumoca's compiler phases are deliberately target-agnostic: no Rust code
-special-cases C, CUDA, Python, or MLIR. Everything language-specific belongs
-in `target.toml` metadata and templates. If a custom target needs
-information the IR does not expose, that is a compiler feature request — not
-something to hack around in a template.
+Use templates for target syntax and file layout. The compiler supplies
+checked model facts and validates declared capabilities. For example, a
+template can print a variable’s name, but should use its declared role
+instead of guessing from the spelling. If a required fact is missing,
+request it in the projection before relying on it in generated code.

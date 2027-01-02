@@ -11,5 +11,16 @@ package Sensors "Inertial processing; head range and microphone processing are i
   algorithm
     value := worldToBody*(originAcceleration-gravity)
       +cross(angularAcceleration,offset)+cross(angularVelocity,cross(angularVelocity,offset));
+    annotation(Documentation(info="<html>
+<p>For aligned axes at rest with default gravity the result is <code>{0,0,9.80665}</code>
+m/s². In free fall with zero rotation and origin acceleration equal to gravity, all three
+components vanish.</p>
+</html>"));
   end specificForce;
+  annotation(Documentation(info="<html>
+<p>Evaluate
+<a href=\"modelica://RumPakStd.Entities.Microduck.Sensors.specificForce\">specificForce</a>
+with the origin acceleration in world axes and the sensor offset in body axes. The offset
+matters during rotation even if the origin is stationary.</p>
+</html>"));
 end Sensors;

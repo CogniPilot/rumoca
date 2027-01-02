@@ -17,6 +17,12 @@ package BDF "Adaptive implicit integration on a uniform backward-difference hist
     iterations := 8;
     backtracks := 6;
     depth := min(width,4);
+    annotation(Documentation(info="<html>
+<p>The five outputs are separate budgets. A step allows 24 trials and 10 failures, a
+nonlinear solve allows 8 iterations, and a line search allows 6 backtracks. The final
+history depth is the smaller of the supplied width and 4. For width 3 the tuple is
+(24,10,8,6,3).</p>
+</html>"));
   end limits;
 
   function chord "Disposition of a line search trial"
@@ -607,4 +613,13 @@ package BDF "Adaptive implicit integration on a uniform backward-difference hist
     end for;
     next := if resolved then ExponentialStart.handoff(h,before,after,movement,tolerance,initialStep) else -1;
   end handoff;
+  annotation(Documentation(info="<html>
+<p>A backward differentiation formula uses earlier states to form an implicit equation
+for the next state. The history here uses a uniform grid of backward differences. When
+a trial fails,
+<a href=\"modelica://Rumoca.DifferentialEquations.BDF.rejectedGrid\">rejectedGrid</a>
+works from the last accepted history. See
+<a href=\"modelica://Rumoca.DifferentialEquations.BDFStartup\">BDFStartup</a> for the
+first step.</p>
+</html>"));
 end BDF;

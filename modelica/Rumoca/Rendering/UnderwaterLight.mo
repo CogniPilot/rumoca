@@ -54,4 +54,8 @@ package UnderwaterLight "Light transport shared by the raster and ray ocean view
   equation
     illumination=(.15+.85*day.fraction)*exp(-.045*wind)*((.3+.7*moonlight)*(1-day.fraction)+day.fraction);
   end UnderwaterFill;
+  annotation(Documentation(info="<html>
+<p>For a locally level surface, <code>UnderwaterRay</code> divides the east and north solar
+components by 1.333. A sun directly overhead therefore has no horizontal deflection.</p>
+</html>"));
 end UnderwaterLight;

@@ -128,4 +128,13 @@ package MantaContact "Capsule envelopes in metres for the 5.5 m manta and nearby
       end for;
     end for;
   end pair;
+  annotation(Documentation(info="<html>
+<p><a href=\"modelica://Rumoca.Marine.Wildlife.MantaContact.shapes\">shapes</a> describes
+the 5.5 m manta with ten capsules. Each row holds two endpoints in forward, left, up
+coordinates followed by a radius, all in metres. By default both wings use the same
+angle.</p>
+<p><a href=\"modelica://Rumoca.Marine.Wildlife.MantaContact.pair\">pair</a> returns force
+and moment on the vessel first and the animal second, in east, north, up coordinates.
+The two fin torques are ordered port then starboard.</p>
+</html>"));
 end MantaContact;

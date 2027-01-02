@@ -28,4 +28,9 @@ package BridgeApproach "Pedestrian deck continuation onto a sampled bank"
     // Elsewhere cut only protrusions, leaving the terrain below the span intact.
     elevation = noEvent(if abs(along-run)<=reach then finish else min(ground,finish));
   end Bed;
+  annotation(Documentation(info="<html>
+<p><code>Profile</code> estimates a landing height from three bank samples, giving the centre
+twice the weight of either edge. Compare the highest and lowest samples when a wide deck fails
+to meet a sloping bank cleanly.</p>
+</html>"));
 end BridgeApproach;

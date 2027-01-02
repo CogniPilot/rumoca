@@ -32,4 +32,9 @@ package GroundView "Flat ENU reference surface and survey grid"
     green=(noEvent(if custom>0 then g elseif layer<.5 then 67 elseif layer<1.5 then 185 else 93)/255)^2.2;
     blue=(noEvent(if custom>0 then b elseif layer<.5 then 71 elseif layer<1.5 then 181 else 96)/255)^2.2;
   end Paint;
+  annotation(Documentation(info="<html>
+<p><code>Layout</code> rounds the interactive grid radius down to a whole pitch. With a 10 m
+pitch the default grid reaches 250 m on each side. A custom grid with nonpositive spacing
+disables divisions.</p>
+</html>"));
 end GroundView;

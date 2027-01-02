@@ -143,14 +143,13 @@ fn merge_class_at_top_level(
         return Ok(());
     };
 
-    // Check if both are packages that can be merged
     let both_packages = matches!(existing.class_type, rumoca_core::ClassType::Package)
         && matches!(class_def.class_type, rumoca_core::ClassType::Package);
 
     if both_packages {
         merge_package_contents(existing, class_def, &class_name, file_path)?;
     } else if existing.same_source_declaration(&class_def) {
-        // Identical duplicate definition; keep first definition.
+        // Keep the first source location when roots overlap.
     } else {
         return Err(merge_error_from_primary_with_related(
             format!(
@@ -220,16 +219,14 @@ fn place_class_in_hierarchy(
         }
     }
 
-    // Now add the class to the final package
     if let Some(existing) = current_map.get_mut(&class_name) {
-        // Check if it's a package that can be merged
         if matches!(existing.class_type, rumoca_core::ClassType::Package)
             && matches!(class_def.class_type, rumoca_core::ClassType::Package)
         {
             let qualified = format!("{}.{}", prefix, class_name);
             merge_package_contents(existing, class_def, &qualified, file_path)?;
         } else if existing.same_source_declaration(&class_def) {
-            // Identical duplicate definition; keep first definition.
+            // Keep the first source location when roots overlap.
         } else {
             return Err(merge_error_from_primary_with_related(
                 format!(

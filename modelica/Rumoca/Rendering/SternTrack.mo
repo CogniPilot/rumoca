@@ -153,4 +153,9 @@ package SternTrack "Water-frame tracks and spray from measured hull sections"
     span=width+widthDelta*fraction;
     value=255*(1-edge.fraction)*(opacity+opacityDelta*fraction);
   end Pixel;
+  annotation(Documentation(info="<html>
+<p>The track history survives a forward time gap of at most 0.26 s. A rewind or longer
+interruption starts a separate track so the display does not draw spray between unrelated
+positions.</p>
+</html>"));
 end SternTrack;

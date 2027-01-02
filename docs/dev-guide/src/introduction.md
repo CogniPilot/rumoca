@@ -6,16 +6,16 @@
   />
 </p>
 
-This book explains **how the Rumoca compiler works** and **how to contribute
-to it**. It is written for humans first: the chapters tell the story of a
-model moving through the pipeline, then point you at the code and the specs
-that own each piece.
+Follow [one model through the compiler](./compiler/pipeline-overview.md)
+from Modelica source to equations and generated code. To try a simulation
+first, start with the [user guide](https://cognipilot.github.io/rumoca/user-guide/).
+To change the compiler, follow the [build instructions](./contributing/setup.md).
 
-Rumoca is a Modelica compiler written in Rust. It compiles Modelica models
-to differential-algebraic equations (DAE), simulates them with pluggable
-solver backends, and generates code for symbolic, compiled, and packaged
-targets. The same compiler runs natively, in the `rumoca-lsp` language
-server, and in WebAssembly in the browser.
+Rumoca is written in Rust. Its front end turns models into
+differential-algebraic equations (DAEs). Downstream stages prepare equations
+for numerical solvers and generate code for specific targets. The CLI,
+language server and browser share compiler code. The available solvers and
+exports depend on the build.
 
 ## How to Use This Book
 
@@ -27,15 +27,13 @@ server, and in WebAssembly in the browser.
 - **Looking up a rule?** Skip this book and go straight to
   [`spec/`](https://github.com/CogniPilot/rumoca/tree/main/spec).
 
-## This Book Explains; the Specs Decide
+## Design rules and proposals
 
 Normative architecture and contribution rules live in
 [`spec/`](https://github.com/CogniPilot/rumoca/tree/main/spec), and
 [`AGENTS.md`](https://github.com/CogniPilot/rumoca/blob/main/AGENTS.md) is
-the routing index from task to spec. This book deliberately does not
-restate spec rules — it gives you the mental model that makes the specs easy
-to read, and links to them. When this book and a spec disagree, the spec
-wins (and a docs fix is welcome).
+the routing index from task to spec. Check each document's status before
+treating a design as implemented. See [how to read a spec](./contributing/specs-process.md).
 
 ## Philosophy in One Paragraph
 

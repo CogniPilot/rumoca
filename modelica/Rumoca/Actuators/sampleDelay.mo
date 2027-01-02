@@ -13,4 +13,10 @@ algorithm
   for i in 1:size(history,1) loop
     nextHistory[i,:] := if reset or i == 1 then command else history[i-1,:];
   end for;
+  annotation(Documentation(info="<html>
+<p>Store one command per row with the newest first and one column per channel. Feed
+<code>nextHistory</code> back on the next call. A lag of one returns the previous command,
+zero passes the current one through, and reset fills all rows with the current command. The
+lag cannot exceed the row count.</p>
+</html>"));
 end sampleDelay;

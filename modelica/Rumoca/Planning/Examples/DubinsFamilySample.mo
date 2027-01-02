@@ -26,5 +26,10 @@ equation
         abs(MathUtilities.wrapAngle(heading - goalHeading)) < 2.0e-8,
       "Dubins gallery path failed its terminal boundary condition");
   end when;
-  annotation(experiment(StartTime=0.0, StopTime=1.0, Interval=0.0025));
+  annotation(experiment(StartTime=0.0, StopTime=1.0, Interval=0.0025),
+    Documentation(info="<html>
+<p>Use the full normalized interval from zero to one. The default curve starts at {0,0} and
+ends at {2,1} with heading 1.2 radians modulo a full turn. The terminal assertions check
+position and wrapped heading.</p>
+</html>"));
 end DubinsFamilySample;

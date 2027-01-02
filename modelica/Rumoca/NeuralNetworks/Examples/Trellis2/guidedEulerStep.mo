@@ -37,4 +37,12 @@ algorithm
     end if;
   end if;
   nextLatent := latent + (nextTime-t)*velocity;
+  annotation(Documentation(info="<html>
+<p>Supply nonempty token-by-channel matrices of equal shape and times with <code>0 &lt;=
+nextTime &lt;= t &lt;= 1</code>. Inside the closed interval the velocity is the unconditional
+prediction plus the guidance factor times the difference between predictions. Outside it, the
+conditional prediction alone applies. A positive rescale can require nonzero spread in the
+guided clean prediction. The Euler increment uses the signed difference <code>nextTime -
+t</code>.</p>
+</html>"));
 end guidedEulerStep;

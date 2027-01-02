@@ -18,4 +18,9 @@ equation
   fps = frames*scale;
   stateRate = states*scale;
   pace = simulation*scale;
+  annotation(Documentation(info="<html>
+<p>Supply elapsed wall time in milliseconds. At 1000 ms the reporting flag becomes one. With
+60 counted presentations and 30 distinct advances in that interval, fps is 60 and stateRate is
+30. The pace uses accumulated forward simulation time.</p>
+</html>"));
 end FrameRate;

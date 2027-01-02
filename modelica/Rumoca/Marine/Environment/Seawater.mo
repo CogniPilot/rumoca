@@ -17,6 +17,10 @@ equation
     salinity*(802 + temperature*(-2.001 + temperature*(0.01677 - 3.060e-5*temperature))) -
     1.613e-5*(salinity*temperature)^2;
   kinematicViscosity = dynamicViscosity/density;
-  annotation(Documentation(info="<html><p>Sharqawy, Lienhard and Zubair (2010),
+  annotation(Documentation(info="<html>
+<p>Provide temperature in degrees Celsius and salt mass as a fraction of the total mass.
+For 35 g of salt per kg of solution, enter 0.035. Divide dynamic viscosity in Pa·s by
+density in kg/m³ to check kinematic viscosity in m²/s. The correlations use reference
+pressure and omit variation with depth.</p><p>Sharqawy, Lienhard and Zubair (2010),
     equations 8, 22 and 23. <a href=\"https://doi.org/10.5004/dwt.2010.1079\">Thermophysical properties of seawater</a>.</p></html>"));
 end Seawater;

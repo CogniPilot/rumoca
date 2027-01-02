@@ -362,4 +362,11 @@ package RigContact "Three-dimensional compliant contact between two Hobie sailin
       end if;
     end for;
   end rigLoads;
+  annotation(Documentation(info="<html>
+<p><a href=\"modelica://Rumoca.Marine.Sailing.RigContact.rigLoads\">rigLoads</a> combines
+sail panels and capsule geometry to compute contact with neighbouring rigs. Each side
+of the flexible sail has an 8 mm envelope. The six returned loads are force and moment
+about the local hull origin, resolved east, north and up. The contact array retains
+one entry per neighbour.</p>
+</html>"));
 end RigContact;

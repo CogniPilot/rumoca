@@ -33,7 +33,7 @@ Use matrix products and solves instead of forming explicit inverses.</p>
 <h4>Example</h4>
 <p>With <code>Real solution[2,1]</code> and <code>Boolean accepted</code>, this
 algorithm fragment solves two diagonal equations:</p>
-<pre>(solution, accepted) := LinearAlgebra.solveSPD([2,0;0,4], [2;8]);</pre>
+<pre>(solution, accepted) := Rumoca.LinearAlgebra.solveSPD([2,0;0,4], [2;8]);</pre>
 <p>The accepted result is {1,2} as a column. Always check the returned acceptance
 flag before using a solve. Positive semidefinite and positive definite are
 separate contracts; a rank-deficient covariance is not an invertible system.

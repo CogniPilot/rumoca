@@ -85,4 +85,9 @@ package LampView "Shared visual response of lamps, flares and directed illuminat
       else if radius < 0.4 then 0.62 - 0.48*(radius-0.15)/0.25
       else max(0,0.14*(1-radius)/0.6));
   end Glow;
+  annotation(Documentation(info="<html>
+<p><code>BeamPose</code> combines the fixed mounting angles with the movable head. Heading
+adds pan to azimuth and downward angle subtracts tilt from dip. Specify angles in radians in
+the forward, port and up frame.</p>
+</html>"));
 end LampView;

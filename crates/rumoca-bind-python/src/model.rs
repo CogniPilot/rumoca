@@ -473,8 +473,8 @@ impl Model {
         Ok(crate::json_value_to_py(py, &value))
     }
 
-    /// Render a codegen target and return its single concatenated content string.
-    /// Use [`Model::codegen`] for the per-file result.
+    /// Concatenate the rendered files for inspection. Use `codegen` to keep
+    /// file boundaries, including the JAX module and its ABI receipt.
     fn render(&self, target: &str) -> std::result::Result<String, PyRuntimeStringError> {
         let files = render_target_files(&self.result, &self.name, target)?;
         Ok(CodegenResult::new(
@@ -729,22 +729,21 @@ impl Model {
         Ok(GradientResult::from_probe(self.name.clone(), mode, probe))
     }
 
-    // ── live symbolic exports — both consume the checked Solve program. The
-    // removed DAE-template schema is not reconstructed for language backends.
+    /// Export the checked Solve program. Affine projection can require a numeric RHS.
     #[pyo3(signature = ())]
     fn to_casadi(&self) -> ApiResult<Py<PyAny>> {
         self.live_export("build_casadi", "casadi-ode", "solve")
     }
 
+    /// Call `rhs_checked` and consume its error on the host before using the derivative.
     #[pyo3(signature = ())]
     fn to_jax(&self) -> ApiResult<Py<PyAny>> {
         self.live_export("build_jax", "jax-ode", "solve")
     }
 
-    /// A new `Model` handle with tunable parameter overrides applied at the next
-    /// `simulate` — sharing this model's compiled artifact, so a tunable sweep
-    /// compiles once. `recompile=True` (structural re-instantiation) is the
-    /// compile-API path and not yet available.
+    /// Return a model with parameter overrides. Tunable changes reuse the
+    /// compiled model for simulation. Pass `recompile=True` for structural
+    /// changes so dimensions and conditional components are evaluated again.
     #[pyo3(signature = (*, recompile=false, **overrides))]
     fn with_params(
         &self,
@@ -941,8 +940,8 @@ impl Model {
         Ok(Model::from_parts(name, result, Rc::clone(&self.recompile)))
     }
 
-    /// Render a python codegen target in memory and hand its source to the
-    /// `rumoca._export` builder, which exec+wraps it into a live typed object.
+    /// Keep the JAX receipt with its own render so the Python builder can
+    /// check the module's calling convention before exposing it.
     fn live_export(&self, builder: &str, target: &str, form: &str) -> ApiResult<Py<PyAny>> {
         let files = render_target_files(&self.result, &self.name, target)?;
         let content = files

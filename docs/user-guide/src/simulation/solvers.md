@@ -1,44 +1,36 @@
 # Solvers and Accuracy
 
-Rumoca ships several integration methods behind one `--solver` flag (CLI),
-`solver` key (`[sim]` in scenarios), or `Solver` experiment annotation.
-
-The table below is the whole set. A name that is not in it is an error naming
-the valid ones — rumoca never falls back to a different solver than the one you
-asked for, because a run that quietly changed integrator would report timings
-and trajectories for a method you did not select.
+Start with the [coffee example](../getting-started/first-model.md).
+Run `rumoca sim Coffee.mo --solver auto --t-end 300 --dt 1 -o coffee.csv`.
+After one time constant, the temperature should be about 45.75 °C
+(`20 + 70/exp(1)`). Repeat with `--solver bdf` and another filename.
+Compare temperatures at the same times.
 
 ## Choosing a Solver
 
-| Solver | Kind | Use for |
-|---|---|---|
-| `auto` | — | Default; picks a method from the model's structure |
-| `bdf` | Variable-order BDF/NDF | Stiff systems, smooth DAEs |
-| `rk-like` | Explicit Runge–Kutta-style | Non-stiff systems, event-heavy models |
+The native CLI accepts the following names for `--solver`. Check
+`rumoca sim --help` on your installation. Available settings can differ
+in other tools and some methods require particular model structures.
 
-Rules of thumb:
-
-- Start with `auto`.
-- *Stiff* systems — fast and slow dynamics together (chemical kinetics,
-  stiff mechanical contacts, `mu`-large Van der Pol) — need an implicit
-  solver; explicit methods crawl with tiny steps.
-- Models that switch rapidly (relays, hysteresis controllers) currently run
-  most robustly with `rk-like`; the implicit path can stall with a
-  *step size too small* error near dense event cascades. Pin it in the
-  model: `annotation(experiment(Solver = "rk-like"))`.
+| Name | When to try it |
+|---|---|
+| `auto` | Start here when you have no preferred method. |
+| `bdf` | Try an implicit method when fast and slow dynamics coexist. |
+| `rk-like` | Try an explicit Runge–Kutta-style method for non-stiff systems. |
+| `fixed-step` | Compare explicit Runge–Kutta runs with a prescribed step. |
+| `velimplicit` | Test the opt-in fixed-step method with implicit velocity treatment. |
 
 ## Tolerances and Output Interval
 
-Implicit solvers control local error against relative/absolute tolerances.
-Sources, in priority order:
+Use `--dt` for output spacing in a direct run. For a fixed-step method
+the step size also affects integration accuracy. Halve it and compare
+the values at the original sample times.
 
-1. CLI/scenario settings (`--dt`, `[sim] dt`).
-2. The model's `experiment` annotation: `Tolerance` and `Interval` are used
-   by scenario and browser runs.
-3. Runtime defaults.
-
-`--dt` (or `[sim] dt`) sets the *output* interval — and the fixed step for
-the explicit solver path. If omitted, the runtime chooses automatically.
+For adaptive methods, `--atol` sets an absolute tolerance and `--rtol`
+a relative one. The absolute term matters near zero. Neither tolerance
+bounds the total error over the full run. Try adding
+`--atol 1e-7 --rtol 1e-6` and comparing against the cooling law above.
+Record both tolerances, solver and output spacing with your results.
 
 ## Experiment Annotations
 
@@ -55,24 +47,29 @@ annotation(experiment(
 ));
 ```
 
-`StopTime`, `StartTime`, `Tolerance`, `Interval`, and `Solver` (also
-accepted: `Algorithm`, `__Dymola_Algorithm`) are parsed from the annotation.
-Browser/live runs and the playground honor them fully; native *direct* CLI
-runs take end time from `--t-end`, else `StopTime`, else 1.0 s, and scenario
-runs from `[sim]`.
+For direct native runs, explicit solver and tolerance flags override
+model settings. The [simulation window](./running.md#direct-runs) uses
+`StartTime` and `StopTime` unless you override the end. Specify `--dt`
+explicitly if the output grid matters. In a direct run, an annotation
+with `Interval = 0.25` alone need not produce quarter-second rows.
+For a batch scenario, record the horizon and solver settings in
+[`[sim]`](./scenario-tomls.md#sim).
 
 ## Events and the Solver
 
-All solvers cooperate with the event system: zero crossings from `when`
-conditions and if-expressions are located, the state is re-initialized
-(`reinit`), and integration restarts cleanly at the event instant. Sampled
-events (`sample(t0, period)`) are scheduled exactly, not detected.
+Look at the samples on both sides of a jump. For instance, the
+[ball](../language/events.md) reverses velocity at impact. A value
+interpolated across that jump can be physically meaningless. When
+comparing solvers, check event times as well as continuous values
+away from each event.
 
 ## Try It
 
-The Van der Pol oscillator becomes stiff as `mu` grows. Compare solvers by
-editing the annotation — try `mu = 1000` with `Solver = "bdf"` versus
-`Solver = "rk-like"` and watch the run time in the status line:
+The Van der Pol oscillator becomes stiff as `mu` grows. Save this as
+`VanDerPolStiff.mo`. Start with a short interval using
+`rumoca sim VanDerPolStiff.mo --t-end 2 --dt 0.1 -o stiff.csv`.
+Try `mu = 1`, then `1000`. Compare `--solver bdf` and `--solver rk-like`
+over the same interval before attempting the full 3,000 s experiment.
 
 ```modelica,interactive
 model VanDerPolStiff

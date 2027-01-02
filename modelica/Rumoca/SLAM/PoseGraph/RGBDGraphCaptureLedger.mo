@@ -1,7 +1,7 @@
 within Rumoca.SLAM.PoseGraph;
 // Durable capture birth identities. Catalog ID, camera epoch and accepted
 // processing-step sequence are separate clocks; none is inferred from another.
-package RGBDGraphCaptureLedger
+package RGBDGraphCaptureLedger "Track capture identity across graph revisions"
   import RGBDKeyframes = Rumoca.SLAM.LoopClosure.RGBDKeyframes;
 
   constant Integer capacity = RGBDKeyframes.keyframeCapacity;
@@ -112,4 +112,9 @@ package RGBDGraphCaptureLedger
       end if;
     end if;
   end Advance;
+  annotation(Documentation(info="<html>
+<p>Keep the catalog identifier, camera epoch and accepted processing step as separate values.
+A skipped image can advance the camera epoch without adding a graph node. Pass the retained
+ledger to <code>Advance</code>.</p>
+</html>"));
 end RGBDGraphCaptureLedger;

@@ -14,6 +14,11 @@ package MAT "Encode dense real matrices as MATLAB v4, v6 and v7 byte buffers"
     else
       bytes:=encodeLevel5(name,matrix,format=="7");
     end if;
+    annotation(Documentation(info="<html>
+<p>Pass a nonempty printable ASCII name and a two-dimensional array. For example,
+<code>encodeRealMatrix(&quot;x&quot;,[1,2; 3,4])</code> yields 54 bytes in the default v4
+format. The data order is 1, 3, 2, 4. A vector must be shaped as a row or column first.</p>
+</html>"));
   end encodeRealMatrix;
 
   function encodeLevel4 "Encode one dense MAT v4 record from the name octets and matrix"
@@ -27,6 +32,11 @@ package MAT "Encode dense real matrices as MATLAB v4, v6 and v7 byte buffers"
     // MOPT=0 selects little-endian doubles. The name includes a trailing NUL.
     bytes:=cat(1,BinaryFrames.level4Prefix(name,size(matrix,1),size(matrix,2)),
       columnBytes(matrix,maxSize-21-n));
+    annotation(Documentation(info="<html>
+<p>Supply the matrix name as printable ASCII bytes without the final zero. A matrix with m
+rows and n columns uses 21 bytes plus the name length and 8mn data bytes. The result is a
+single little-endian v4 record.</p>
+</html>"));
   end encodeLevel4;
 
   function encodeLevel5 "Encode a MAT v6 or v7 file from the name octets and matrix"
@@ -42,6 +52,11 @@ package MAT "Encode dense real matrices as MATLAB v4, v6 and v7 byte buffers"
     else
       bytes:=cat(1,BinaryFrames.level5Header(),element);
     end if;
+    annotation(Documentation(info="<html>
+<p>Supply name octets and finite matrix values. The default writes a v6 buffer. With
+<code>compressed=true</code> the v7 element uses a stored-block zlib stream, so payloads can
+grow.</p>
+</html>"));
   end encodeLevel5;
 
   function appendRealMatrix "Add or replace a matrix in a little-endian dense real MAT v4 buffer"
@@ -54,6 +69,11 @@ package MAT "Encode dense real matrices as MATLAB v4, v6 and v7 byte buffers"
   algorithm
     (addition,first,last):=planLevel4Update(original,Bytes.asciiOctets(matrixName),matrix);
     bytes:=cat(1,original[1:first],original[last+1:size(original,1)],addition);
+    annotation(Documentation(info="<html>
+<p>Use a little-endian dense real v4 buffer. A matrix with the same name is replaced by
+appending its new record after the retained data. This function returns the updated bytes and
+leaves the source file untouched.</p>
+</html>"));
   end appendRealMatrix;
 
   function planLevel4Update "Validate the whole v4 file and locate the record to remove before appending"
@@ -84,6 +104,11 @@ package MAT "Encode dense real matrices as MATLAB v4, v6 and v7 byte buffers"
     end while;
     assert(offset==total,"Truncated MAT v4 header");
     assert(total-(last-first)<=maxSize-size(addition,1),"MAT file is too large");
+    annotation(Documentation(info="<html>
+<p>The original buffer must contain an existing v4 file. The two returned positions delimit a
+zero-based, half-open byte range to remove. If the name is new, both positions equal the
+original length. Append the encoded addition after retaining the other records.</p>
+</html>"));
   end planLevel4Update;
 
 protected

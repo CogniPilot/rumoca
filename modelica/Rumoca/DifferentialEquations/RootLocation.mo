@@ -314,4 +314,12 @@ package RootLocation "Scan a continuous extension and refine a bracketed domain 
     bound := max(atol,rtol*max(max(nominal,abs(expected)),abs(actual)));
     agrees := abs(expected-actual) <= bound;
   end agreement;
+  annotation(Documentation(info="<html>
+<p>Scan the continuous extension of one smooth step to bracket a change.
+<a href=\"modelica://Rumoca.DifferentialEquations.RootLocation.crossing\">crossing</a>
+suggests a fraction within the bracket and
+<a href=\"modelica://Rumoca.DifferentialEquations.RootLocation.located\">located</a>
+checks its width. Closely spaced crossings can lie between samples, so choose the scan
+spacing separately from the refinement tolerance.</p>
+</html>"));
 end RootLocation;
