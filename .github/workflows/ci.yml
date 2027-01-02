@@ -4248,14 +4248,10 @@ jobs:
       - name: Configure musl build (Linux musl)
         if: contains(matrix.target, 'musl')
         run: |
-          mkdir -p .cargo
           target_env_suffix="$(echo '${{ matrix.target }}' | tr '-' '_')"
           target_env_upper="$(echo '${{ matrix.target }}' | tr '[:lower:]-' '[:upper:]_')"
-          cat >> .cargo/config.toml <<'EOF'
-          [target.${{ matrix.target }}]
-          linker = "musl-gcc"
-          rustflags = ["-C", "link-arg=-static"]
-          EOF
+          # Keep the tracked Cargo config clean for the embedded build identity.
+          echo "CARGO_TARGET_${target_env_upper}_RUSTFLAGS=-C link-arg=-static" >> "$GITHUB_ENV"
           echo "CC_${target_env_suffix}=musl-gcc" >> $GITHUB_ENV
           echo "CARGO_TARGET_${target_env_upper}_LINKER=musl-gcc" >> $GITHUB_ENV
           bash "$RUNNER_TEMP/fixed-packaging/prepare-musl-libudev.sh"
@@ -4276,7 +4272,7 @@ jobs:
             -p rumoca --test suite_core --no-run --message-format=json > release-native-core.jsonl
 
       - name: Build release binaries
-        run: cargo build --release --target ${{ matrix.target }} --bin rumoca --bin rumoca-lsp
+        run: cargo build --locked --release --target ${{ matrix.target }} --bin rumoca --bin rumoca-lsp
 
       - name: Strip binaries (Linux native)
         if: runner.os == 'Linux'

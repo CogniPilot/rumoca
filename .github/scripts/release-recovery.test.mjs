@@ -203,3 +203,30 @@ test('registry publishes depend on their own setup after the bundle and stop on 
   assert.deepEqual(enabled('python_dist'), [npm]);
   assert.deepEqual(enabled('npm_setup'), [python]);
 });
+
+test('musl packaging keeps static linking without modifying the tagged Cargo config', () => {
+  const step = workflow.split('      - name: Configure musl build (Linux musl)\n')[1].split('      - name: ')[0];
+  const script = step.split('        run: |\n')[1].replace(/^          /gm, '');
+  for (const target of ['x86_64-unknown-linux-musl', 'aarch64-unknown-linux-musl']) {
+    const dir = mkdtempSync(join(tmpdir(), 'release-musl-'));
+    try {
+      mkdirSync(join(dir, '.cargo'));
+      const config = join(dir, '.cargo/config.toml');
+      writeFileSync(config, '[build]\ntarget-dir="target"\n');
+      mkdirSync(join(dir, 'fixed-packaging'));
+      writeFileSync(join(dir, 'fixed-packaging/prepare-musl-libudev.sh'), 'exit 0\n');
+      const envFile = join(dir, 'environment');
+      const result = spawnSync('bash', ['-e', '-c', script.replaceAll('${{ matrix.target }}', target)], {
+        cwd: dir, encoding: 'utf8', env: { ...process.env, GITHUB_ENV: envFile, RUNNER_TEMP: dir },
+      });
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(readFileSync(config, 'utf8'), '[build]\ntarget-dir="target"\n');
+      const suffix = target.replaceAll('-', '_');
+      const key = 'CARGO_TARGET_' + suffix.toUpperCase();
+      const env = readFileSync(envFile, 'utf8').split('\n');
+      assert.ok(env.includes('CC_' + suffix + '=musl-gcc'));
+      assert.ok(env.includes(key + '_LINKER=musl-gcc'));
+      assert.ok(env.includes(key + '_RUSTFLAGS=-C link-arg=-static'));
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  }
+});
