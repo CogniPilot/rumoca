@@ -160,9 +160,17 @@ def compare(original, replayed):
         require(files[name] == expected, f"replay differs: {name}")
 
 
+def archive_name(model):
+    # Match target_manifest::TargetModelIdentity while retaining the qualified CLI name.
+    require(
+        all(re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]*", part) for part in model.split(".")),
+        "unsafe model name",
+    )
+    return model.replace(".", "_") + ".efmu"
+
+
 def replay(args):
-    require(re.fullmatch(r"[A-Za-z_][A-Za-z_0-9.]*", args.model), "unsafe model name")
-    require(args.package.name == args.model + ".efmu", "package/model mismatch")
+    require(args.package.name == archive_name(args.model), "package/model mismatch")
     compiler = args.compiler.resolve(strict=True)
     entry = Path(args.entry)
     check_pin(compiler, args.compiler_sha256)

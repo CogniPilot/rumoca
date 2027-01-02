@@ -15,12 +15,12 @@ def pair(x=0, status=0, recovery=replay.RECOVERY):
 
 class SpecialReplay(unittest.TestCase):
     def test_ci_requires_two_ordered_distinct_plans(self):
-        a = dict(
-            inline_policy="none",
-            representatives=[],
-            solve_blake3="a",
-            benchmark_inputs_sha256={"entry": "a"},
-        )
+        a = {
+            "inline_policy": "none",
+            "representatives": [],
+            "solve_blake3": "a",
+            "benchmark_inputs_sha256": {"entry": "a"},
+        }
         b = dict(
             a,
             inline_policy="all",

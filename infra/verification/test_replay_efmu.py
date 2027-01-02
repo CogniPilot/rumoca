@@ -18,6 +18,12 @@ def refused(action, reason):
 
 
 def negative_controls(args):
+    verify.require(
+        verify.archive_name("GalecCliPkg.Inner") == "GalecCliPkg_Inner.efmu",
+        "qualified model name",
+    )
+    for name in ("A..B", ".A", "A.", "A.B/../C"):
+        refused(lambda name=name: verify.archive_name(name), "unsafe model name")
     original = verify.package(args.package, args.receipt_sha256)
     record, files = original
     changed = copy.deepcopy(record)
