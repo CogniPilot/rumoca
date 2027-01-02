@@ -19,6 +19,21 @@ int main(void) {
     if (state.rumoca_galec_error_signal_status != 0u) {
         return 2;
     }
+    /* Force the output initializer to overwrite both stale data and status. */
+    state.rumoca_galec_error_signal_status = UINT32_MAX;
+    memset(state.y, 1, sizeof state.y);
+    memset(state.J, 1, sizeof state.J);
+    memset(state.tangent, 1, sizeof state.tangent);
+    memset(state.pullback, 1, sizeof state.pullback);
+    MatchedAD_initialize_states_and_outputs(&state);
+    const uint32_t zero[6] = {0};
+    if (state.rumoca_galec_error_signal_status != 0u ||
+        memcmp(state.y, zero, sizeof state.y) ||
+        memcmp(state.J, zero, sizeof state.J) ||
+        memcmp(state.tangent, zero, sizeof state.tangent) ||
+        memcmp(state.pullback, zero, sizeof state.pullback)) {
+        return 6;
+    }
     for (;;) {
         size_t n = fread(input, 1u, sizeof input, stdin);
         if (n == 0u && feof(stdin) && !ferror(stdin)) {

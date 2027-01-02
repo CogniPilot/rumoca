@@ -18,6 +18,9 @@ pub struct TerminalPlan {
     pub elided: Vec<usize>,
     /// Returned status on the normal path. ABI precondition failures stay intact.
     pub normal_status: u32,
+    /// Every surviving operand has a home outside this method's scratch frame.
+    /// Scalar locals may still require compiler stack space.
+    pub scratch_free: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
@@ -37,9 +40,64 @@ impl RefinedAlgorithmBlock {
     /// Backends must preserve disjoint block fields and publish that mask.
     #[must_use]
     pub fn terminal_plan(&self) -> Option<TerminalPlan> {
-        self.fusion.as_ref()?;
-        check(self.do_step().program())
+        self.terminal_for(SolveBlockMethodKind::DoStep)
     }
+
+    /// Only literal publication can omit the initializer's rollback storage.
+    /// A distinct proof is required even if DoStep needs no working memory.
+    #[must_use]
+    pub fn terminal_initialization_plan(&self) -> Option<TerminalPlan> {
+        let kind = SolveBlockMethodKind::InitializeStatesAndOutputs;
+        if self.method(kind).program().operations().iter().any(|op| {
+            !matches!(
+                op.operation(),
+                Op::Constant { .. } | Op::Fill { .. } | Op::UpdateElement { .. } | Op::Store { .. }
+            )
+        }) {
+            return None;
+        }
+        self.terminal_for(kind).filter(|plan| plan.scratch_free)
+    }
+
+    fn terminal_for(&self, kind: SolveBlockMethodKind) -> Option<TerminalPlan> {
+        self.fusion.as_ref()?;
+        let program = self.method(kind).program();
+        let mut plan = check(program)?;
+        let frame = self.workspace().methods().get(kind as usize)?;
+        // Compact frames have separate handoff and uniform-value policies.
+        // Only omit an ordinary, unnested frame without any private members.
+        if !self.workspace().compact()
+            && frame.members().is_empty()
+            && let [root] = frame.programs()
+            && root.path().is_empty()
+        {
+            plan.scratch_free = outside_frame(program, &plan, root.pool_of());
+        }
+        Some(plan)
+    }
+}
+
+/// `check` has excluded faults, helpers, late reads and non-output stores.
+/// The only surviving aggregate values can be immutable Real input loads.
+/// Vectors can alias their public field. Higher ranks need a flat mirror.
+/// All aggregate output stores are direct, including matrix cells. Check
+/// the actual issued pools too, so a future placement change fails closed.
+fn outside_frame(program: &TypedProgram, plan: &TerminalPlan, pools: &[Option<usize>]) -> bool {
+    if pools.len() != program.register_types().len()
+        || pools
+            .iter()
+            .enumerate()
+            .any(|(id, pool)| pool.is_some() && plan.elided.binary_search(&id).is_err())
+    {
+        return false;
+    }
+    program.operations().iter().all(|op| match op.operation() {
+        Op::Load { slot, .. } => program
+            .slots()
+            .get(slot.index())
+            .is_some_and(|input| input.value_type().dimensions().len() <= 1),
+        _ => true,
+    })
 }
 
 fn status_prefix(program: &TypedProgram, plan: &mut TerminalPlan) -> Option<()> {
@@ -233,6 +291,7 @@ fn check(program: &TypedProgram) -> Option<TerminalPlan> {
         direct: Vec::new(),
         elided: Vec::new(),
         normal_status: 0,
+        scratch_free: false,
     };
     status_prefix(program, &mut plan)?;
     let mut proof = Proof::default();
@@ -315,7 +374,19 @@ mod tests {
     #[test]
     fn requires_exact_ordered_cover_zero_status_and_no_late_read() {
         let valid = [[1, 1], [1, 2], [2, 1], [2, 2]];
-        let plan = check(&matrix(&valid, false, false)).unwrap();
+        let program = matrix(&valid, false, false);
+        let plan = check(&program).unwrap();
+        let mut pools = vec![None; program.register_types().len()];
+        assert!(outside_frame(&program, &plan, &pools));
+        let retained = pools
+            .iter()
+            .enumerate()
+            .find(|(id, _)| !plan.elided.contains(id))
+            .unwrap()
+            .0;
+        pools[retained] = Some(0);
+        assert!(!outside_frame(&program, &plan, &pools));
+        assert!(!outside_frame(&program, &plan, &[]));
         let cells: Vec<_> = plan
             .operations
             .iter()

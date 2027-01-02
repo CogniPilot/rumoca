@@ -1,10 +1,9 @@
 {#- #483: the header for the Solve-printed source. The block struct keeps
     `model.h.jinja`'s declarations, names, types and order, then the status
     word; the instance-owned working memory that follows is generated from
-    the Solve programs (one frame per method, overlaid in a union because the
-    six functions never run together on one State, one frame per function,
-    and the InitializeStatesAndOutputs backup). Nothing is on the stack except scalar
-    temporaries. -#}
+    the Solve programs. Methods with a scratch frame share one union, since
+    the six methods never run together on one State. Solve can issue a
+    scratch-free terminal plan for DoStep or InitializeStatesAndOutputs. -#}
 {%- import "galec-c-symbols.jinja" as c_symbol_policy -%}
 {%- import "galec-solve-c.jinja" as solve_c -%}
 {%- set c_symbols = c_symbol_policy.symbols -%}
@@ -53,6 +52,9 @@ struct {{ c_model }}RumocaGalecFn{{ owner.id }} {
 };
 {%- endfor %}
 
+{%- set init = solve_block.initialize_states_and_outputs %}
+{%- if init.terminal is not defined or not init.terminal.scratch_free %}
+
 /* What a failed InitializeStatesAndOutputs restores. */
 struct {{ c_model }}RumocaGalecBackup {
     bool rumoca_galec_unused;
@@ -61,8 +63,10 @@ struct {{ c_model }}RumocaGalecBackup {
     {{ "int32_t" if slot.value_type.scalar.kind == "integer" else solve_c.ctype(slot.value_type) }} {{ symbol(c_state_symbols, slot.name) }}{% for size in slot.value_type.dimensions %}[{{ size }}]{% endfor %};
 {%- endfor %}
 };
+{%- endif %}
 {%- set lifecycle = [("initialize_constants", solve_block.initialize_constants), ("initialize_tunable_parameters", solve_block.initialize_tunable_parameters), ("initialize_dependent_parameters", solve_block.initialize_dependent_parameters), ("initialize_inputs", solve_block.initialize_inputs), ("initialize_states_and_outputs", solve_block.initialize_states_and_outputs), ("dostep", solve_block.do_step)] %}
 {%- for method, prog in lifecycle %}
+{%- if prog.terminal is not defined or not prog.terminal.scratch_free %}
 
 {%- if prog.workspace is defined %}
 /* Solve workspace {{ method }} {{ prog.workspace_json }} */
@@ -76,12 +80,15 @@ struct {{ c_model }}RumocaGalec{{ method | capitalize }} {
 {{- solve_c.members(prog, "rumoca_galec_") }}
 {{- solve_c.pools(prog) }}
 };
+{%- endif %}
 {%- endfor %}
 
 typedef struct {
     union {
 {%- for method, prog in lifecycle %}
+{%- if prog.terminal is not defined or not prog.terminal.scratch_free %}
         struct {{ c_model }}RumocaGalec{{ method | capitalize }} {{ method }};
+{%- endif %}
 {%- endfor %}
     } methods;
 {#- One union per call level: a call chain climbs levels strictly, so the

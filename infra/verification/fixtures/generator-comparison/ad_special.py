@@ -9,6 +9,7 @@ does not establish which build is correct or prove fault rollback.
 import argparse
 import itertools
 import json
+import math
 import struct
 import subprocess
 import sys
@@ -131,21 +132,67 @@ def run(root, inputs):
         ).stdout
 
 
-def issue(index, x, y, recovery):
+def nonquiet(word):
+    return 0x7F800000 < (word & 0x7FFFFFFF) < 0x7FC00000
+
+
+def reference(row):
+    """MatchedAD host control for this corpus only, with binary32 stores per op.
+
+    Use the product rule even for zero seeds. The finite-case central difference
+    oracle cannot predict Inf * 0 or the exceptional values of the basis calls.
+    None denotes a required quiet NaN, without choosing its sign or payload.
+    """
+    if any(map(nonquiet, row)):
+        raise ValueError("signaling NaN input outside the MatchedAD corpus")
+
+    def f32(x):
+        try:
+            return struct.unpack("<f", struct.pack("<f", x))[0]
+        except OverflowError:
+            return math.copysign(math.inf, x)
+
+    a, b, c, u, v, w, p, q = struct.unpack("<8f", INPUT.pack(*row))
+
+    def tangent(i, j, k):
+        return (
+            f32(f32(f32(i * b) + f32(a * j)) + k),
+            f32(f32(f32(j * c) + f32(b * k)) - i),
+        )
+
+    columns = (tangent(1, 0, 0), tangent(0, 1, 0), tangent(0, 0, 1))
+    values = (
+        f32(f32(a * b) + c),
+        f32(f32(b * c) - a),
+        *(x for line in zip(*columns, strict=True) for x in line),
+        *tangent(u, v, w),
+        *(f32(f32(p * r) + f32(q * s)) for r, s in columns),
+    )
+    return tuple(
+        None if math.isnan(x) else struct.unpack("<I", struct.pack("<f", x))[0]
+        for x in values
+    ) + (0,)
+
+
+def issue(index, x, y, recovery, expected):
     if index == 13:
         return "unexpected_status" if x or y else None
     if recovery and (x != RECOVERY[index] or y != RECOVERY[index]):
         return "incorrect_recovery"
     # Inspect raw binary32 words. A host float conversion may quiet a signaling NaN.
-    if any(0x7F800000 < (word & 0x7FFFFFFF) < 0x7FC00000 for word in (x, y)):
+    if nonquiet(x) or nonquiet(y):
         return "nonquiet_nan"
+    # Two schedules can agree on the same incorrect result.
+    if expected is None:
+        if any((word & 0x7FFFFFFF) < 0x7FC00000 for word in (x, y)):
+            return "missing_quiet_nan"
+    elif x != expected or y != expected:
+        return "value_bits" if x != y else "reference_bits"
     if x == y:
         return None
-    if all((word & 0x7FFFFFFF) >= 0x7FC00000 for word in (x, y)):
-        if (x ^ y) == 0x80000000:
-            return "qnan_sign"
-        return "qnan_sign_payload" if (x ^ y) & 0x80000000 else "qnan_payload"
-    return "value_bits"
+    if (x ^ y) == 0x80000000:
+        return "qnan_sign"
+    return "qnan_sign_payload" if (x ^ y) & 0x80000000 else "qnan_payload"
 
 
 def compare(inputs, before, after):
@@ -159,6 +206,7 @@ def compare(inputs, before, after):
     ):
         raise ValueError("incomplete input or output streams")
     counts = Counter()
+    nan_words = 0
     details = []
     for step, (row, a, b) in enumerate(
         zip(
@@ -171,8 +219,10 @@ def compare(inputs, before, after):
         recovery = bool(step % 2)
         if recovery and any(row):
             raise ValueError("expected +0 recovery input")
-        for i, (x, y) in enumerate(zip(a, b, strict=True)):
-            kind = issue(i, x, y, recovery)
+        expected = RECOVERY if recovery else reference(row)
+        nan_words += expected.count(None)
+        for i, (x, y, ref) in enumerate(zip(a, b, expected, strict=True)):
+            kind = issue(i, x, y, recovery, ref)
             if kind:
                 counts[kind] += 1
                 details.append(
@@ -183,15 +233,19 @@ def compare(inputs, before, after):
                         "field": FIELDS[i],
                         "before": f"{x:08x}",
                         "after": f"{y:08x}",
+                        "expected": "quiet_nan" if ref is None else f"{ref:08x}",
                         "kind": kind,
                     }
                 )
     return {
         "passed": not details,
         "bit_exact": before == after,
-        "exact_except_quiet_nan_representation": all(
-            k.startswith("qnan_") for k in counts
-        ),
+        "required_quiet_nan_words": nan_words,
+        "exact_except_quiet_nan_representation": set(counts) <= {
+            "qnan_sign",
+            "qnan_payload",
+            "qnan_sign_payload",
+        },
         "all_status_zero": not counts["unexpected_status"],
         "all_recoveries_exact": not any(d["recovery"] for d in details),
         "affected_steps": len({d["step"] for d in details}),
@@ -257,7 +311,7 @@ def main():
         path.write_bytes(data)
         hashes[name] = digest(path)
     report.update(
-        scope="Host MatchedAD differential only. Strict verdict counts every changed bit. Quiet-class gate permits only quiet NaN sign and payload changes. Zero status and exact recovery required. No fault rollback or full arithmetic proof.",
+        scope="Host MatchedAD corpus with product-rule reference and per-operation binary32 stores. Strict verdict counts every changed bit. Quiet-class gate permits only quiet NaN sign and payload changes. Zero status and exact recovery required. No fault rollback or full arithmetic proof.",
         host_target=target,
         compiler=compiler,
         options=COMMON + ["-std=c99"],

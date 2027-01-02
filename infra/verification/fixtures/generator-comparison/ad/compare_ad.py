@@ -39,8 +39,8 @@ LIMITS = {
 AXES = ("flash", "scratch", "stack", "peak_ram")
 
 
-def check_destinations(plan, source, shared):
-    """Pin the four MatchedAD output slots and row-major DoStep stores."""
+def check_destinations(plan, source, shared, method="dostep"):
+    """Pin the four MatchedAD output slots and row-major method stores."""
     if not shared:
         if plan is not None:
             raise ValueError("portable MatchedAD unexpectedly uses a terminal plan")
@@ -56,16 +56,19 @@ def check_destinations(plan, source, shared):
     cells = [a["cell"] for a in plan["operations"] if isinstance(a, dict)]
     if cells != expected:
         raise ValueError("wrong MatchedAD terminal cell order or coverage")
-    body = source.partition("void MatchedAD_dostep(")[2].partition("\n}")[0]
+    if not plan.get("scratch_free"):
+        raise ValueError(f"MatchedAD {method} still requires a frame")
+    body = source.partition(f"void MatchedAD_{method}(")[2].partition("\n}")[0]
     body = re.sub(r"/\*.*?\*/", "", body, flags=re.DOTALL)
     if (
         re.findall(r"self->(\w+(?:\[\d+\])+)\s*=", body) != stores
         or re.findall(r"self->rumoca_galec_error_signal_status\s*=\s*([^;]+);", body)
         != ["0u"]
         or "ctx->" in body
+        or "rumoca_galec_scratch" in body
         or "memcpy(" in body
     ):
-        raise ValueError("MatchedAD DoStep did not render the terminal plan")
+        raise ValueError(f"MatchedAD {method} did not render the terminal plan")
 
 
 def margins(generator, arm):
@@ -407,6 +410,17 @@ def main():
                 check_destinations(
                     receipt["schedule"]["terminal_plan"], source, args.share_calls
                 )
+                check_destinations(
+                    receipt["schedule"]["terminal_initialization_plan"],
+                    source,
+                    args.share_calls,
+                    "initialize_states_and_outputs",
+                )
+                if (
+                    args.share_calls
+                    and result["arm"]["caller_storage"]["scratch_bytes"] > 28
+                ):
+                    raise ValueError("unexpected MatchedAD lifecycle scratch size")
                 result["schedule_sha256"] = receipt["schedule_sha256"]
                 result["receipt_sha256"] = digest(
                     archive.with_suffix(".efmu.evidence.json")

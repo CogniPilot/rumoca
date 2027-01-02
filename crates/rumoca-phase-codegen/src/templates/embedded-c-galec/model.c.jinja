@@ -585,6 +585,7 @@ if ({{ c_symbol_policy.function_symbol(solve_block.function_names[op.owner]) }}(
 {%- for k in range(6) %}{% set run.status = run.status + ["(&ctx->rumoca_galec_st[" ~ k ~ "])"] %}{% endfor -%}
 {%- set body = program(prog, "ctx->rumoca_galec_", "method", [], [], fault, run) -%}
 void {{ c_model }}_{{ name }}({{ c_model }}State *self) {
+{%- if prog.terminal is not defined or not prog.terminal.scratch_free %}
     {{ c_model }}Scratch *const scratch = &self->rumoca_galec_scratch;
     struct {{ c_model }}RumocaGalec{{ name | capitalize }} *const ctx = &scratch->methods.{{ name }};
 {%- if prog.terminal is defined %}
@@ -592,7 +593,8 @@ void {{ c_model }}_{{ name }}({{ c_model }}State *self) {
 {%- else %}
     uint32_t rumoca_galec_status = 0u;
 {%- endif %}
-{%- if not (solve_block.sharing and name == "dostep") %}
+{%- endif %}
+{%- if prog.terminal is not defined and not (solve_block.sharing and name == "dostep") %}
     for (size_t k = 0; k < 6u; ++k) {
         ctx->rumoca_galec_st[k] = false;
     }

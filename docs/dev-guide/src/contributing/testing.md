@@ -400,7 +400,7 @@ to measure one policy. Explicit CLI policy flags conflict with an active schedul
 Before rendering, Rumoca rechecks the declared policies against this model,
 rejects stale Solve digests and asks `rumoca-phase-schedule` to select the
 lowest cost feasible plan. Ties follow declaration order. With
-`objective = "preference"` the first feasible candidate wins. The example
+`objective = "preference"` the scheduler selects the first feasible candidate. The example
 `--limits infra/verification/fixtures/generator-comparison/prefer-tiled.toml`
 orders the tiled covariance candidate first within 5 KiB of flash. To
 exercise fallback choose a limit between two measured costs and rank the
