@@ -246,3 +246,36 @@ requires a [MISRA Compliance:2020](https://www.misra.org.uk/app/uploads/2021/06/
 plan, guideline classification and enforcement records, review of coverage
 gaps and adopted code, approved deviations and a compliance summary.
 The workflow provides neither safety certification nor tool qualification.
+
+### Checked forward coloring on the host
+
+The optional library path in `rumoca::scheduled_coloring` takes a checked
+scalar JVP. It derives the structural pattern from the source itself and
+uses Solve's canonical column groups. The recovery table checks that a
+color never owns two columns of one row. Grouping is admitted only for
+short additive seed programs. With at most 24 instructions per program,
+binary seeds, loads, addition and output stores, all intermediate sums are
+nonnegative exact integers no greater than 2^24. Absent derivatives are
+positive zero. There is no mutable input, clock, conditional, helper call
+or exceptional arithmetic in this domain. The evaluator must implement
+the given Solve program. An evaluation error discards the partial result.
+
+Pin the target, arithmetic and implementation build in a profile digest.
+Obtain the workload identity with `ForwardRecovery::problem`, measure
+the available `candidate` runs including seed preparation, sweeps,
+allocation and scatter, and supply inclusive resource evidence with the
+corresponding trials. The caller remains responsible for measurement
+integrity, allocator overhead and the accuracy of linked bounds. Save
+the decision, trials and limits separately. Replay reconstructs the choice
+and returns the executable forward plan for this source. A change in the
+input evidence requires a new decision.
+
+Run `cargo test --locked -p rumoca --lib scheduled_coloring -- --nocapture`
+to compare the same checked scalar evaluator on individual and grouped
+seeds. Timing is observational. The test uses synthetic resource limits,
+with no target memory claim. The 32 by 64 pair-sum control has two colors.
+The dense derivative benchmark needs three independent columns and has
+no compression benefit. The generic schedule price comparison can also
+represent independently admitted reverse sweeps and retained Jacobians.
+The forward adapter does not issue those witnesses. Row coloring and use
+of this recovery plan by the eFMI and FMI 3 emitters remain open.

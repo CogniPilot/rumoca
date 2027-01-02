@@ -29,6 +29,7 @@
 
 mod compiler;
 mod error;
+pub mod scheduled_coloring;
 #[cfg(all(not(target_arch = "wasm32"), feature = "native-fmi-ls-build"))]
 pub mod native_fmi_ls;
 

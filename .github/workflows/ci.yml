@@ -1065,6 +1065,7 @@ jobs:
           set -euo pipefail
           fixture=infra/verification/fixtures/generator-comparison
           python3 -m unittest discover -s "$fixture"
+          cargo test --locked -p rumoca --lib scheduled_coloring
           cargo xtask verify generator-comparison --smoke --limits "$fixture/compact.toml" \
             --arm-toolchain "$ARM_TOOLCHAIN_ROOT"
           cargo xtask verify generator-comparison --smoke --battery current \
