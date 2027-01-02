@@ -837,8 +837,6 @@ fn row_slices(
 /// into seed, call, and placement ranges over the compressed-row pattern: as
 /// multi-lane calls when the colored tangent plan constructs, otherwise as
 /// one-direction calls per color.
-// SPEC_0021: Exception - the Jacobian record threads the sources, table, block, structure, pattern, and record together.
-#[allow(clippy::too_many_arguments)]
 fn record_jacobian(
     sources: &BlockSources<'_>,
     table: &mut ProgramTable,

@@ -127,30 +127,34 @@ fn skip_trivia(mut text: &str) -> &str {
         if let Some(rest) = text.strip_prefix("//") {
             text = rest.split_once('\n').map_or("", |(_, rest)| rest);
         } else if let Some(rest) = text.strip_prefix("/*") {
-            let mut depth = 1usize;
-            let bytes = rest.as_bytes();
-            let mut index = 0;
-            while depth > 0 && index + 1 < bytes.len() {
-                match &bytes[index..index + 2] {
-                    b"/*" => {
-                        depth += 1;
-                        index += 2;
-                    }
-                    b"*/" => {
-                        depth -= 1;
-                        index += 2;
-                    }
-                    _ => index += 1,
-                }
-            }
-            if depth != 0 {
-                return "";
-            }
-            text = &rest[index..];
+            text = after_block_comment(rest);
         } else {
             return text;
         }
     }
+}
+
+fn after_block_comment(rest: &str) -> &str {
+    let mut depth = 1usize;
+    let bytes = rest.as_bytes();
+    let mut index = 0;
+    while depth > 0 && index + 1 < bytes.len() {
+        match &bytes[index..index + 2] {
+            b"/*" => {
+                depth += 1;
+                index += 2;
+            }
+            b"*/" => {
+                depth -= 1;
+                index += 2;
+            }
+            _ => index += 1,
+        }
+    }
+    if depth != 0 {
+        return "";
+    }
+    &rest[index..]
 }
 
 type Name = Vec<String>;
@@ -225,14 +229,15 @@ impl Bindings {
             if !stack.insert(key) {
                 continue;
             }
-            for target in targets {
+            let found = targets.iter().any(|target| {
                 let mut next = target.clone();
                 next.extend_from_slice(&path[end..]);
-                if self.follow(&next, matches, stack) {
-                    return true;
-                }
-            }
+                self.follow(&next, matches, stack)
+            });
             stack.remove(key);
+            if found {
+                return true;
+            }
         }
         false
     }
@@ -281,38 +286,42 @@ impl Inventory {
     fn collect(&mut self, file: &str, module: &[String], items: &[Item]) {
         for item in items {
             match item {
-                Item::Mod(item) => {
-                    if let Some((_, inner)) = &item.content {
-                        let mut child = module.to_vec();
-                        child.push(item.ident.to_string());
-                        self.collect(file, &child, inner);
-                    }
+                Item::Mod(syn::ItemMod {
+                    ident,
+                    content: Some((_, inner)),
+                    ..
+                }) => {
+                    let mut child = module.to_vec();
+                    child.push(ident.to_string());
+                    self.collect(file, &child, inner);
                 }
-                Item::Use(item) => {
-                    for import in item_imports(item) {
-                        if let Some(bound) = &import.bound {
-                            self.owners.bind(module, bound.clone(), &import.path);
-                            self.types.bind(module, bound.clone(), &import.path);
-                        }
-                        if public(&item.vis) {
-                            let statement = format!(
-                                "pub use {} as {}",
-                                import.path.join("::"),
-                                import.bound.as_deref().unwrap_or("*")
-                            );
-                            self.exports.push(Export {
-                                file: file.into(),
-                                module: module.into(),
-                                path: qualify(module, &import.path),
-                                bound: import.bound,
-                                statement,
-                            });
-                        }
-                    }
-                }
+                Item::Use(item) => self.imports(file, module, item),
                 Item::Type(item) => self.alias(file, module, item),
                 Item::Struct(item) => self.structure(file, module, item),
                 _ => {}
+            }
+        }
+    }
+
+    fn imports(&mut self, file: &str, module: &[String], item: &syn::ItemUse) {
+        for import in item_imports(item) {
+            if let Some(bound) = &import.bound {
+                self.owners.bind(module, bound.clone(), &import.path);
+                self.types.bind(module, bound.clone(), &import.path);
+            }
+            if public(&item.vis) {
+                let statement = format!(
+                    "pub use {} as {}",
+                    import.path.join("::"),
+                    import.bound.as_deref().unwrap_or("*")
+                );
+                self.exports.push(Export {
+                    file: file.into(),
+                    module: module.into(),
+                    path: qualify(module, &import.path),
+                    bound: import.bound,
+                    statement,
+                });
             }
         }
     }
@@ -367,15 +376,16 @@ impl Inventory {
     }
 
     pub(super) fn unordered(&self) -> Vec<String> {
+        fn unordered_collection(path: &[String]) -> bool {
+            path.last()
+                .is_some_and(|name| matches!(name.as_str(), "HashMap" | "HashSet"))
+        }
         self.fields
             .iter()
             .filter(|f| {
-                f.paths.iter().any(|p| {
-                    self.types.reaches(p, |n| {
-                        n.last()
-                            .is_some_and(|s| matches!(s.as_str(), "HashMap" | "HashSet"))
-                    })
-                })
+                f.paths
+                    .iter()
+                    .any(|p| self.types.reaches(p, unordered_collection))
             })
             .map(|field| field.label.clone())
             .collect()

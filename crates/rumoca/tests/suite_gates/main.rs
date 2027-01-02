@@ -18,6 +18,7 @@
 //! cargo test -p rumoca --features rdd2-metric-gates --test suite_gates
 //! ```
 
+mod clippy_policy;
 mod code_size_budget_test;
 mod dae_loc_trigger_test;
 mod diagnostic_code_registry_test;

@@ -1,5 +1,11 @@
 //! Diagnostics handler for Modelica files.
 
+#[cfg(test)]
+mod compile_extra_tests;
+
+#[cfg(test)]
+mod extra_tests;
+
 use crate::text_position::span_to_range;
 use lsp_types::{Diagnostic, DiagnosticSeverity, NumberOrString, Position, Range};
 #[cfg(feature = "server")]
@@ -1772,9 +1778,3 @@ end Ball;
         );
     }
 }
-
-#[cfg(test)]
-mod compile_extra_tests;
-
-#[cfg(test)]
-mod extra_tests;

@@ -1,6 +1,9 @@
 mod json;
 mod targets;
 
+#[cfg(test)]
+mod tests;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -234,11 +237,10 @@ impl ScenarioConfig {
 
     fn read_workspace(workspace_root: &Path, editor: bool) -> Result<Self> {
         use crate::workspace_config::{
-            WorkspaceConfigFile, is_workspace_config_filename, push_declared_roots,
+            collect_workspace_declarations, is_workspace_config_filename,
         };
         let mut read_diagnostics = Vec::new();
-        let mut seen = IndexSet::new();
-        let mut declarations = Vec::new();
+        let mut declarations = IndexSet::new();
         let mut config_texts = Vec::new();
         for path in collect_workspace_config_files(workspace_root, editor)? {
             match fs::read_to_string(&path) {
@@ -248,16 +250,11 @@ impl ScenarioConfig {
                         .and_then(|s| s.to_str())
                         .is_some_and(is_workspace_config_filename) =>
                 {
-                    // Invalid siblings cannot declare exclusions. Parsing the
-                    // focused ancestry separately reports its errors to users.
-                    if let Ok(config) = toml::from_str::<WorkspaceConfigFile>(&text) {
-                        push_declared_roots(
-                            path.parent().unwrap_or(workspace_root),
-                            &config,
-                            &mut seen,
-                            &mut declarations,
-                        );
-                    }
+                    collect_workspace_declarations(
+                        path.parent().unwrap_or(workspace_root),
+                        &text,
+                        &mut declarations,
+                    );
                 }
                 Ok(text) => config_texts.push((path, text)),
                 Err(error) => read_diagnostics.push(format!(
@@ -268,7 +265,7 @@ impl ScenarioConfig {
         }
         // Disk mode: model sources are resolved from disk on demand.
         let mut config = Self::from_config_texts(workspace_root, config_texts, None);
-        config.workspace_declarations = declarations;
+        config.workspace_declarations = declarations.into_iter().collect();
         config.diagnostics.splice(0..0, read_diagnostics);
         Ok(config)
     }
@@ -1572,6 +1569,3 @@ fn normalize_dt_opt(raw: Option<f64>) -> Option<f64> {
 fn normalize_positive_f64_opt(raw: Option<f64>) -> Option<f64> {
     raw.filter(|value| value.is_finite() && *value > 0.0)
 }
-
-#[cfg(test)]
-mod tests;

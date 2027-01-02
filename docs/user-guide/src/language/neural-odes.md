@@ -218,7 +218,7 @@ b2:   2
 total = H^2 + 7H + 2
 ```
 
-With `H = 313` the count rises to 100,162. The simulation still
+With `H = 313` the count rises to `100162`. The simulation still
 integrates two population states with the supplied coefficients.
 
 ## Larger Latent Neural ODE
@@ -278,9 +278,9 @@ bobs: 3
 total = H^2 + 23H + 11
 ```
 
-The default width of 128 gives 19,339 coefficients. Widths of 256 and
-512 give 71,435 and 273,931 respectively. Keep the same output grid
-and model horizon if you compare the cost of these configurations.
+The default width of 128 gives 19,339 coefficients. Set `nHidden = 256`
+for `71435` coefficients or `nHidden = 512` for `273931`. Keep the same
+output grid and model horizon when comparing these configurations.
 
 [correll-neural-odes]: https://medium.com/correll-lab/neural-odes-a-review-35457d66ea2b
 [neural-ode-paper]: https://papers.neurips.cc/paper/7892-neural-ordinary-differential-equations

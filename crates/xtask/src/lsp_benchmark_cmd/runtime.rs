@@ -1,3 +1,7 @@
+mod cache_assertions;
+mod command_validation;
+mod provenance_assertions;
+
 use super::*;
 
 use super::render::{
@@ -7,9 +11,6 @@ use super::render::{
     render_warm_latency_snapshot_table,
 };
 
-mod cache_assertions;
-mod command_validation;
-mod provenance_assertions;
 use command_validation::validate_workspace_target_commands;
 use provenance_assertions::{
     compile_diagnostics_semantic_layer, diagnostics_entries_since,
@@ -1676,16 +1677,13 @@ pub(crate) fn run_lsp_api_validation(
     operations.extend(run_execute_command_validation(&mut client, &workspace)?);
     let warm_latency_snapshot =
         capture_warm_latency_snapshot(&mut client, &workspace, &timing_paths)?;
-    let (shutdown_ms, _) = client.request_timed("shutdown", Value::Null, VALIDATION_TIMEOUT)?;
+    let shutdown_ms = client.shutdown(VALIDATION_TIMEOUT)?;
     operations.push(ok_validation(
         "shutdown",
         "req",
         Some(shutdown_ms),
         "clean exit",
     ));
-    client.notify("exit", Value::Null)?;
-    drop(client.stdin.take());
-    wait_for_exit(&mut client.child, SHUTDOWN_TIMEOUT)?;
     ensure_required_lsp_validation_entries(&operations)?;
     cleanup_validation_timing_paths(&timing_paths);
     Ok(LspApiValidationReport {
@@ -1882,97 +1880,6 @@ fn cleanup_validation_timing_paths(paths: &LspTimingPaths) {
     .flatten()
     {
         let _ = fs::remove_file(path);
-    }
-}
-
-fn should_stop_lsp_reader(tx: &mpsc::Sender<LspInbound>, inbound: LspInbound) -> bool {
-    let done = !matches!(inbound, LspInbound::Json(_));
-    tx.send(inbound).is_err() || done
-}
-
-pub(crate) fn forward_lsp_messages(stdout: impl Read, tx: mpsc::Sender<LspInbound>) {
-    let mut reader = BufReader::new(stdout);
-    loop {
-        let inbound = match read_lsp_frame(&mut reader) {
-            Ok(Some(message)) => LspInbound::Json(message),
-            Ok(None) => LspInbound::Closed,
-            Err(error) => LspInbound::ReadError(format!("{error:#}")),
-        };
-        if should_stop_lsp_reader(&tx, inbound) {
-            return;
-        }
-    }
-}
-
-pub(crate) fn insert_params_field(payload: &mut Value, params: Value) {
-    if params.is_null() {
-        return;
-    }
-    if let Some(object) = payload.as_object_mut() {
-        object.insert("params".to_string(), params);
-    }
-}
-
-pub(crate) fn match_inbound_message<F>(
-    inbound: LspInbound,
-    predicate: &mut F,
-) -> Result<Option<Value>>
-where
-    F: FnMut(&Value) -> bool,
-{
-    match inbound {
-        LspInbound::Json(message) => Ok(predicate(&message).then_some(message)),
-        LspInbound::Closed => bail!("rumoca-lsp closed stdout unexpectedly"),
-        LspInbound::ReadError(error) => bail!("rumoca-lsp read failed: {error}"),
-    }
-}
-
-fn read_lsp_frame(reader: &mut impl BufRead) -> Result<Option<Value>> {
-    let mut content_length = None;
-    loop {
-        let mut line = String::new();
-        let read = reader
-            .read_line(&mut line)
-            .context("failed to read LSP header line")?;
-        if read == 0 {
-            return Ok(None);
-        }
-        let trimmed = line.trim_end_matches(['\r', '\n']);
-        if trimmed.is_empty() {
-            break;
-        }
-        let lower = trimmed.to_ascii_lowercase();
-        if let Some((_, value)) = lower.split_once("content-length:") {
-            content_length = Some(
-                value
-                    .trim()
-                    .parse::<usize>()
-                    .context("invalid Content-Length header")?,
-            );
-        }
-    }
-    let length = content_length.context("missing Content-Length header")?;
-    let mut body = vec![0_u8; length];
-    reader
-        .read_exact(&mut body)
-        .context("failed to read LSP body")?;
-    serde_json::from_slice(&body).context("failed to decode LSP JSON body")
-}
-
-pub(crate) fn wait_for_exit(child: &mut Child, timeout: Duration) -> Result<()> {
-    let deadline = Instant::now() + timeout;
-    loop {
-        if let Some(status) = child
-            .try_wait()
-            .context("failed to query rumoca-lsp exit")?
-        {
-            ensure!(status.success(), "rumoca-lsp exited with status {status}");
-            return Ok(());
-        }
-        if Instant::now() >= deadline {
-            bail!("timed out waiting for rumoca-lsp to exit");
-        }
-        thread::sleep(Duration::from_millis(50));
     }
 }
 

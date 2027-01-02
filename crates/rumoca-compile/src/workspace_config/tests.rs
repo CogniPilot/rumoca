@@ -230,3 +230,33 @@ source_roots=["lib"]"#
         assert_eq!(paths("ab/Main.mo").is_empty(), scope != ".", "{scope}");
     }
 }
+
+#[test]
+fn selected_scenario_appends_once_even_if_a_sibling_declared_its_root_first() {
+    let scenario = |name: &str, roots: &str| {
+        (
+            PathBuf::from(format!("rumoca-scenario.{name}.toml")),
+            format!(
+                "source_roots=[{roots}]\n[rumoca]\nversion=\"1\"\ntask=\"simulate\"\n[model]\nname=\"M\""
+            ),
+        )
+    };
+    let files = [
+        (
+            PathBuf::from("rumoca-workspace.toml"),
+            "source_roots=['common']".to_owned(),
+        ),
+        scenario("other", "'shared','other'"),
+        scenario("active", "'shared','common','local'"),
+    ];
+    let plan = workspace_source_plan_from_files(Path::new(""), &files[2].0, &files).unwrap();
+    assert_eq!(plan.workspace_source_root_paths, ["common"]);
+    assert_eq!(
+        plan.effective_source_root_paths,
+        ["common", "shared", "local"]
+    );
+    assert_eq!(
+        plan.declared_source_root_paths,
+        ["common", "shared", "other", "local"]
+    );
+}

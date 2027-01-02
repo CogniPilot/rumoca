@@ -1,15 +1,3 @@
-use super::*;
-use futures_util::StreamExt;
-use rumoca_compile::compile::{
-    ParsedSourceRootLoad, reset_session_cache_stats, session_cache_stats,
-};
-use serde::Deserialize;
-use std::collections::HashSet;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::Ordering;
-use std::time::{SystemTime, UNIX_EPOCH};
-use tower_lsp::LspService;
-
 mod code_lens_tests;
 mod compile_unit_source_tests;
 mod completion_surface_tests;
@@ -33,6 +21,18 @@ mod tool_config_tests;
 mod utf16_range_tests;
 mod workshop_codegen_tests;
 mod workspace_query_tests;
+
+use super::*;
+use futures_util::StreamExt;
+use rumoca_compile::compile::{
+    ParsedSourceRootLoad, reset_session_cache_stats, session_cache_stats,
+};
+use serde::Deserialize;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
+use std::time::{SystemTime, UNIX_EPOCH};
+use tower_lsp::LspService;
 
 static SESSION_STATS_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 static ASYNC_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());

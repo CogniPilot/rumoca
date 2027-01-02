@@ -1,3 +1,5 @@
+mod file_budget;
+
 use anyhow::{Context, Result, bail};
 use clap::Args;
 use serde::Serialize;
@@ -150,7 +152,9 @@ fn float_epsilon_needles() -> Vec<String> {
 
 pub(crate) fn run(args: ReviewScanArgs, repo_root: &Path) -> Result<()> {
     let files = changed_rust_files(repo_root, &args.base, &args.head)?;
-    let findings = scan_files(repo_root, &files)?;
+    let budget = file_budget::Budget::for_review(repo_root, &args.base, &args.head)?;
+    let mut findings = budget.changes();
+    findings.extend(scan_files(repo_root, &files, &budget)?);
     if let Some(out) = args.audit_out.as_ref() {
         write_audit(repo_root, out)?;
     }
@@ -291,7 +295,8 @@ fn is_forbidden_finding(finding: &ReviewFinding) -> bool {
         "boundary-target-encoder"
         | "boundary-eval-dae-backend"
         | "boundary-ir-behavior"
-        | "file-size-hard-limit" => true,
+        | "file-size-hard-limit"
+        | "file-size-ceiling-growth" => true,
         "unsafe-added" => !is_allowed_unsafe_boundary_path(&finding.path),
         _ => false,
     }
@@ -328,14 +333,19 @@ fn changed_rust_files(repo_root: &Path, base: &str, head: &str) -> Result<Vec<Pa
         .collect())
 }
 
-fn scan_files(repo_root: &Path, files: &[PathBuf]) -> Result<Vec<ReviewFinding>> {
+fn scan_files(
+    repo_root: &Path,
+    files: &[PathBuf],
+    budget: &file_budget::Budget,
+) -> Result<Vec<ReviewFinding>> {
     let mut findings = Vec::new();
     for rel_path in files {
         let path = repo_root.join(rel_path);
         let content = fs::read_to_string(&path)
             .with_context(|| format!("failed to read {}", path.display()))?;
-        findings.extend(scan_content(&rel_path.to_string_lossy(), &content));
-        findings.extend(scan_file_size(&rel_path.to_string_lossy(), &content));
+        let name = rel_path.to_string_lossy().replace('\\', "/");
+        findings.extend(scan_content(&name, &content));
+        findings.extend(scan_file_size(&name, &content, budget.ceiling(&name)));
     }
     Ok(findings)
 }
@@ -399,7 +409,7 @@ fn scan_content(path: &str, content: &str) -> Vec<ReviewFinding> {
     findings
 }
 
-fn scan_file_size(path: &str, content: &str) -> Vec<ReviewFinding> {
+fn scan_file_size(path: &str, content: &str, ceiling: Option<usize>) -> Vec<ReviewFinding> {
     if !path.ends_with(".rs")
         || !is_line_count_checked_rust_source(path)
         || is_test_rust_source(path)
@@ -408,7 +418,7 @@ fn scan_file_size(path: &str, content: &str) -> Vec<ReviewFinding> {
     }
     let line_count = content.lines().count();
     let (severity, rule) = if line_count > 2000 {
-        if has_spec_0021_file_size_exception(content) {
+        if ceiling == Some(line_count) && has_spec_0021_file_size_exception(content) {
             return Vec::new();
         }
         ("high", "file-size-hard-limit")
@@ -567,26 +577,38 @@ rumoca-eval-dae = { workspace = true }
 
     #[test]
     fn scan_file_size_reports_near_and_hard_limits() {
-        let near = scan_file_size("crates/example/src/lib.rs", &"x\n".repeat(1800));
+        let near = scan_file_size("crates/example/src/lib.rs", &"x\n".repeat(1800), None);
         assert_eq!(near[0].rule, "file-size-near-limit");
         assert_eq!(near[0].severity, "low");
 
-        let hard = scan_file_size("crates/example/src/lib.rs", &"x\n".repeat(2001));
+        let hard = scan_file_size("crates/example/src/lib.rs", &"x\n".repeat(2001), None);
         assert_eq!(hard[0].rule, "file-size-hard-limit");
         assert_eq!(hard[0].severity, "high");
 
-        let test_file = scan_file_size("crates/example/src/tests.rs", &"x\n".repeat(2001));
+        let test_file = scan_file_size("crates/example/src/tests.rs", &"x\n".repeat(2001), None);
         assert!(test_file.is_empty());
 
         let planned = format!(
             "// SPEC_0021 file-size exception; split plan: extract helpers\n{}",
             "x\n".repeat(2000)
         );
-        assert!(scan_file_size("crates/example/src/lib.rs", &planned).is_empty());
+        let path = "crates/example/src/lib.rs";
+        assert!(scan_file_size(path, &planned, Some(2001)).is_empty());
+        for ceiling in [None, Some(2000), Some(2002)] {
+            assert_eq!(
+                scan_file_size(path, &planned, ceiling)[0].rule,
+                "file-size-hard-limit"
+            );
+        }
+        assert_eq!(
+            scan_file_size(path, &"x\n".repeat(2001), Some(2001))[0].rule,
+            "file-size-hard-limit"
+        );
 
         let generated_file = scan_file_size(
             "crates/example/src/generated/parser.rs",
             &"x\n".repeat(2001),
+            None,
         );
         assert!(generated_file.is_empty());
     }

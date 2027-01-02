@@ -51,6 +51,35 @@ fn check_reference(root: &Path, reference: &Value, key: &str) {
     );
 }
 
+fn check_proof_status(root: &Path, row: &Value, category: &str, id: &str) {
+    let proof = &row[category];
+    match field(proof, "status") {
+        "pending" | "not_applicable" => {
+            field(proof, "reason");
+            if proof.get("harness").is_some() {
+                let manifest: Value =
+                    serde_json::from_slice(&fs::read(root.join(field(proof, "manifest"))).unwrap())
+                        .unwrap();
+                assert!(
+                    manifest["proofs"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|p| p["harness"] == proof["harness"]),
+                    "pending harness not registered"
+                );
+                field(proof, "receipt");
+            }
+        }
+        "mapped" if category == "mathematical_theorem" => {
+            let text = fs::read_to_string(root.join(field(proof, "file"))).unwrap();
+            assert!(text.contains(&format!("theorem {}", field(proof, "symbol"))));
+            field(proof, "scope");
+        }
+        other => panic!("unsupported proof credit {other} for {id}"),
+    }
+}
+
 fn validate(root: &Path, registry: &Value) {
     assert_eq!(registry["schema_version"], 1);
     assert_eq!(registry["default_status"], "unmapped");
@@ -93,33 +122,7 @@ fn validate(root: &Path, registry: &Value) {
         check_reference(root, &row["positive"], "test");
         check_reference(root, &row["negative"], "test");
         for category in ["bounded_rust_proof", "mathematical_theorem"] {
-            let proof = &row[category];
-            match field(proof, "status") {
-                "pending" | "not_applicable" => {
-                    field(proof, "reason");
-                    if proof.get("harness").is_some() {
-                        let manifest: Value = serde_json::from_slice(
-                            &fs::read(root.join(field(proof, "manifest"))).unwrap(),
-                        )
-                        .unwrap();
-                        assert!(
-                            manifest["proofs"]
-                                .as_array()
-                                .unwrap()
-                                .iter()
-                                .any(|p| p["harness"] == proof["harness"]),
-                            "pending harness not registered"
-                        );
-                        field(proof, "receipt");
-                    }
-                }
-                "mapped" if category == "mathematical_theorem" => {
-                    let text = fs::read_to_string(root.join(field(proof, "file"))).unwrap();
-                    assert!(text.contains(&format!("theorem {}", field(proof, "symbol"))));
-                    field(proof, "scope");
-                }
-                other => panic!("unsupported proof credit {other} for {id}"),
-            }
+            check_proof_status(root, row, category, id);
         }
     }
     assert!(

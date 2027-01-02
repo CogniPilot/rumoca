@@ -653,7 +653,7 @@ impl Default for Resolver {
     }
 }
 
-/// Resolve names in a [`ParsedTree`].
+/// Resolve names in a [`ParsedTree`](rumoca_ir_ast::ParsedTree).
 ///
 /// A successful [`ResolvedTree`] can still contain partially resolved type
 /// paths (MLS §7.3). Component references and function calls must resolve

@@ -1,5 +1,20 @@
 //! LSP server implementation (native only, behind "server" feature).
 
+mod completion;
+mod diagnostics;
+mod document_sources;
+mod lanes;
+mod navigation;
+mod preview;
+mod preview_cache;
+mod scenario_commands;
+mod simulation_jobs;
+mod source_root_runtime;
+mod support;
+#[cfg(test)]
+mod tests;
+mod tool_config;
+
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -46,17 +61,7 @@ use crate::completion_metrics::extract_import_completion_prefix;
 use crate::completion_metrics::extract_namespace_completion_prefix;
 use crate::handlers;
 use crate::helpers::get_word_at_position;
-mod completion;
-mod diagnostics;
-mod lanes;
-mod navigation;
-mod preview;
-mod preview_cache;
-mod scenario_commands;
-mod simulation_jobs;
-mod source_root_runtime;
-mod support;
-mod tool_config;
+
 use completion::*;
 use lanes::*;
 use preview::render_flattened_preview;
@@ -839,139 +844,6 @@ impl ModelicaLanguageServer {
         }
     }
 
-    async fn ensure_completion_source_roots(
-        &self,
-        source: &str,
-        position: Position,
-        current_document_path: &str,
-    ) {
-        let Some(completion_prefix) = extract_namespace_completion_prefix(source, position) else {
-            maybe_log_completion_debug(&self.client, "no namespace completion prefix detected")
-                .await;
-            return;
-        };
-        maybe_log_completion_debug(
-            &self.client,
-            format!("completion prefix={completion_prefix} doc={current_document_path}"),
-        )
-        .await;
-        let source_root_paths = self.source_root_paths.read().await.clone();
-        maybe_log_completion_debug(
-            &self.client,
-            format!(
-                "configured source root paths={}",
-                source_root_paths.join(" | ")
-            ),
-        )
-        .await;
-        let (progress_messages, load_errors) = self
-            .load_completion_source_roots(&source_root_paths, current_document_path)
-            .await;
-        for message in progress_messages {
-            self.client.log_message(MessageType::INFO, message).await;
-        }
-        for err in load_errors {
-            self.client.log_message(MessageType::WARNING, err).await;
-        }
-    }
-
-    async fn load_completion_source_roots(
-        &self,
-        source_root_paths: &[String],
-        current_document_path: &str,
-    ) -> (Vec<String>, Vec<String>) {
-        let (already_loaded, mut source_root_state_epoch) = {
-            let session = self.session.read().await;
-            (
-                session.loaded_source_root_path_keys(),
-                session.source_root_state_epoch(),
-            )
-        };
-        let load_plan = plan_source_root_loads(source_root_paths, &already_loaded);
-        let mut progress_messages = load_plan
-            .duplicate_root_skips
-            .iter()
-            .map(|skipped| {
-                format!(
-                    "[rumoca] Skipping source root {} (duplicate root '{}' already loaded from {})",
-                    skipped.source_root_path, skipped.root_name, skipped.provider_path
-                )
-            })
-            .collect::<Vec<_>>();
-        let mut load_errors = Vec::new();
-
-        for source_root_path in &load_plan.load_paths {
-            if let Some(message) = self
-                .load_completion_source_root(
-                    source_root_path,
-                    current_document_path,
-                    &mut source_root_state_epoch,
-                    &mut load_errors,
-                )
-                .await
-            {
-                progress_messages.push(message);
-            }
-        }
-
-        (progress_messages, load_errors)
-    }
-
-    async fn load_completion_source_root(
-        &self,
-        source_root_path: &str,
-        current_document_path: &str,
-        source_root_state_epoch: &mut u64,
-        load_errors: &mut Vec<String>,
-    ) -> Option<String> {
-        let path_key = canonical_path_key(source_root_path);
-        maybe_log_completion_debug(&self.client, format!("loading {source_root_path}")).await;
-        let source_set_id = source_root_source_set_key(source_root_path);
-        let loaded = match self
-            .load_source_root_if_current(
-                source_root_path,
-                &path_key,
-                &source_set_id,
-                Some(current_document_path),
-                *source_root_state_epoch,
-                SourceRootIndexingReason::CompletionImports,
-            )
-            .await
-        {
-            Ok(Some(loaded)) => loaded,
-            Ok(None) => {
-                maybe_log_completion_debug(
-                    &self.client,
-                    format!("load for {source_root_path} returned no-op"),
-                )
-                .await;
-                return None;
-            }
-            Err(err) => {
-                maybe_log_completion_debug(
-                    &self.client,
-                    format!("load for {source_root_path} failed: {err}"),
-                )
-                .await;
-                load_errors.push(err);
-                return None;
-            }
-        };
-        maybe_log_completion_debug(
-            &self.client,
-            format!(
-                "loaded {source_root_path}: inserted={} indexed={} cache={:?}",
-                loaded.inserted_file_count, loaded.parsed_file_count, loaded.cache_status
-            ),
-        )
-        .await;
-        *source_root_state_epoch = self.session.read().await.source_root_state_epoch();
-        Some(completion_source_root_progress_message(
-            source_root_path,
-            &loaded,
-        ))
-    }
-
     async fn should_reload_config_for_document(&self, uri: &Url, uri_path: &str) -> bool {
         let workspace_config = Path::new(uri_path)
             .file_name()
@@ -985,32 +857,6 @@ impl ModelicaLanguageServer {
         // A regular edit only changes overlays. Retry failed initial discovery.
         self.scenario_config.read().await.is_none() && self.workspace_root.read().await.is_some()
     }
-}
-
-fn completion_source_root_progress_message(
-    source_root_path: &str,
-    loaded: &SourceRootLoadOutcome,
-) -> String {
-    loaded
-        .status
-        .as_ref()
-        .map(render_source_root_status_message)
-        .unwrap_or_else(|| {
-            let status = match loaded.cache_status {
-                SourceRootCacheStatus::Hit => "cache hit",
-                SourceRootCacheStatus::Miss => "cache miss",
-                SourceRootCacheStatus::Disabled => "cache disabled",
-            };
-            format!(
-                "[rumoca] Source root {} ({}) — {} files, {} inserted [key={}, cache={}]",
-                source_root_path,
-                status,
-                loaded.parsed_file_count,
-                loaded.inserted_file_count,
-                loaded.cache_key,
-                loaded.cache_path
-            )
-        })
 }
 
 #[tower_lsp::async_trait]
@@ -1956,5 +1802,3 @@ pub async fn run_server_with_timing_paths(timing_paths: LspTimingPaths) {
         .serve(service)
         .await;
 }
-#[cfg(test)]
-mod tests;

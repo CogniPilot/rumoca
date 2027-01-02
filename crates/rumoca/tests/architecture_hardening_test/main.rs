@@ -10,6 +10,7 @@ mod env_var_registry;
 mod fmi_component_boundary;
 mod fmi_me_boundary;
 mod instantiate_value_fabrication;
+mod ownership_inventory;
 mod parser_contract;
 mod parser_ownership;
 mod phase_diagnostics;
@@ -1675,65 +1676,9 @@ classification"
     );
 }
 
-fn ownership_inventory() -> &'static (BTreeSet<String>, Vec<String>) {
-    static RESULT: std::sync::OnceLock<(BTreeSet<String>, Vec<String>)> =
-        std::sync::OnceLock::new();
-    RESULT.get_or_init(|| {
-        let root = workspace_root();
-        let mut files = Vec::new();
-        collect_rs_files(&root.join("crates"), &mut files);
-        files.sort();
-        let mut groups = std::collections::BTreeMap::<String, Vec<String>>::new();
-        for path in files {
-            let rel = path.strip_prefix(&root).expect("workspace file");
-            if !is_non_facade_crate_file(rel) {
-                continue;
-            }
-            let rel = normalized_rel_path(rel);
-            let base = rel.split_once("/src/").map_or(&*rel, |(base, _)| base);
-            groups.entry(base.into()).or_default().push(rel);
-        }
-        let mut exports = BTreeSet::new();
-        let mut unordered = Vec::new();
-        for (base, paths) in groups {
-            let mut inv = syntax_policy::Inventory::default();
-            for path in paths {
-                let source = fs::read_to_string(root.join(&path))
-                    .unwrap_or_else(|err| panic!("read {path}: {err}"));
-                let file = path.split_once("/src/").map_or("lib.rs", |(_, file)| file);
-                if path == base && !syntax_policy::may_have_public_export(&source) {
-                    continue;
-                }
-                inv.add(file, &source)
-                    .unwrap_or_else(|error| panic!("parse {path}: {error}"));
-            }
-            let prefix = if base.ends_with(".rs") {
-                String::new()
-            } else {
-                format!("{base}/src/")
-            };
-            for item in inv.foreign() {
-                exports.insert(if prefix.is_empty() {
-                    format!("{base}{}", item.strip_prefix("lib.rs").unwrap())
-                } else {
-                    format!("{prefix}{item}")
-                });
-            }
-            if base.starts_with("crates/rumoca-ir-") && !prefix.is_empty() {
-                unordered.extend(
-                    inv.unordered()
-                        .into_iter()
-                        .map(|item| format!("{prefix}{item}")),
-                );
-            }
-        }
-        (exports, unordered)
-    })
-}
-
 #[test]
 fn test_no_new_cross_crate_public_exports() {
-    let actual = &ownership_inventory().0;
+    let actual = &ownership_inventory::workspace().exports;
 
     let allowed: BTreeSet<String> = ALLOWED_CROSS_CRATE_PUBLIC_EXPORTS
         .iter()
@@ -1959,7 +1904,7 @@ fn test_ir_crates_have_no_public_hashmap_or_hashset_fields() {
     // SPEC_0021: public IR/DAE struct fields must use IndexMap/IndexSet, not
     // HashMap/HashSet, so that serialised payloads are deterministically ordered.
     // Method parameters and return types are permitted to use std collections.
-    let offenders = &ownership_inventory().1;
+    let offenders = &ownership_inventory::workspace().unordered;
     assert!(
         offenders.is_empty(),
         "found public HashMap/HashSet fields in rumoca-ir-* crates (SPEC_0021 violation). \
