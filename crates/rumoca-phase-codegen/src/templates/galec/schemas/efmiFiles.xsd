@@ -25,7 +25,7 @@
 						<!-- path: Path to the file relative to the container root. -->
 						<!-- needsChecksum: Indicates that checksum has to be calculated. -->
 						<!-- checksum: SHA-1 checksum of the binary content of the file. -->
-						<!-- role: Indicates the role of the file in the model representation,
+						<!-- role: Indicates the role of the file in the model representation, 
 							see also FileRole. -->
 						<!-- description: A description string for the file and its content. -->
 					</xs:complexType>
@@ -63,18 +63,18 @@ Possible values are Code, Manifest, FMU, FMUFolder, ReferenceData and other.
 			<xs:enumeration value="FMUFolder"/>
 			<xs:enumeration value="ReferenceData"/>
 			<xs:enumeration value="other"/>
-			<!-- Code: Indicating that the file is a code file, i.e.,
-				Algorithm Code, Production Code, Binary Code, which depends on the actual
+			<!-- Code: Indicating that the file is a code file, i.e., 
+				Algorithm Code, Production Code, Binary Code, which depends on the actual 
 				model representation. -->
 			<!-- Manifest: Flags the file as the manifest file of the model representation. -->
-			<!-- FMU: Reference to FMU container (zipped archive) that consists of
-				the production code of this model representation and a corresponding FMI
+			<!-- FMU: Reference to FMU container (zipped archive) that consists of 
+				the production code of this model representation and a corresponding FMI 
 				interface for co-simulation. -->
-			<!-- FMUFolder: Reference to FMU container (unzipped archive, i.e. a subfolder)
-                that consists of the production code of this model representation and a
+			<!-- FMUFolder: Reference to FMU container (unzipped archive, i.e. a subfolder) 
+                that consists of the production code of this model representation and a 
                 corresponding FMI interface for co-simulation. -->
             <!-- ReferenceData: Collection of data typically in comma separated value format. -->
-			<!-- other: All other files in the model representation, e.g. license files,
+			<!-- other: All other files in the model representation, e.g. license files, 
 				description files, linker scripts, etc. -->
 		</xs:restriction>
 	</xs:simpleType>
@@ -86,7 +86,7 @@ Possible values are Code, Manifest, FMU, FMUFolder, ReferenceData and other.
 			<xs:attribute name="fileRefId" type="efmiIdentifierType" use="required"/>
 			<xs:attribute name="kind" type="xs:normalizedString" use="optional"/>
 			<!-- fileRefId: Id of the referenced file. -->
-			<!-- kind: String specifying the content. May be fixed terms specified,
+			<!-- kind: String specifying the content. May be fixed terms specified, 
 				e.g. license, description, compliance? -->
 		</xs:complexType>
 	</xs:element>

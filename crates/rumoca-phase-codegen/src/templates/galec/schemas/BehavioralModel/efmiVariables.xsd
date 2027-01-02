@@ -2,7 +2,7 @@
 <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema" elementFormDefault="qualified" attributeFormDefault="unqualified">
 	<xs:include schemaLocation="../efmiManifestReferences.xsd"/>
 	<xs:include schemaLocation="../efmiIdentifierType.xsd"/>
-
+	
 	<xs:complexType name="efmiVariables">
 		<xs:sequence>
 			<xs:element name="Variable" minOccurs="0" maxOccurs="unbounded">

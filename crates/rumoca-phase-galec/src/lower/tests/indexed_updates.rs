@@ -944,3 +944,249 @@ fn a_deeply_shared_write_value_is_walked_once_per_node() {
         );
     });
 }
+
+/// A direct vector call is evaluated at the guarded write. Moving it ahead
+/// of the earlier store, outside the guard, or into the copy loop is wrong.
+#[test]
+fn guarded_slice_materializes_one_call_at_its_own_write() {
+    let mut sources = SourceMap::new();
+    let text = "if active then q[1] := 1.0; q[4:-1:2] := identity(v); end if;";
+    let source = sources.add("guarded-slice.mo", text);
+    let at = dae::DaeProvenance::source(Span::from_offsets(source, 0, text.len())).unwrap();
+    let model = dae::Dae::construct(sources, |dae| {
+        let (flag, vector, output) = dae.types(|t| {
+            Ok((
+                t.derived(dae::ValueType::scalar(dae::ScalarType::Boolean), at)?,
+                t.derived(dae::ValueType::array(dae::ScalarType::Real, [3]), at)?,
+                t.derived(dae::ValueType::array(dae::ScalarType::Real, [4]), at)?,
+            ))
+        })?;
+        let identity = define_identity_function(dae, vector, at)?;
+        dae.function(
+            dae::FunctionSignature::new(VarName::new("place"), [flag, vector], [output], at),
+            |dae, reservation| {
+                let (active, v, q) = dae.functions(|f| {
+                    Ok((
+                        f.parameter(&reservation, VarName::new("active"), 0, at)?,
+                        f.parameter(&reservation, VarName::new("v"), 1, at)?,
+                        f.output(&reservation, VarName::new("q"), 0, at)?,
+                    ))
+                })?;
+                let mut body = dae.functions(|f| f.begin(reservation, at))?;
+                let zero = real_literal(dae, 0.0, at)?;
+                let initial = dae.expressions(|e| e.at(at).array([zero; 4]))?;
+                assign_function_value(dae, &mut body, q, initial, at)?;
+                let base = read_function_value(dae, &body, q, at)?;
+                let first = indexed_real_update(dae, base, 1, at)?;
+                let conditional = dae.expressions(|e| {
+                    let condition = e.at(at).function_parameter(active)?;
+                    let input = e.at(at).function_parameter(v)?;
+                    let call = e.at(at).call(identity, 0, [input])?;
+                    let start = e.at(at).literal(dae::DaeLiteral::Integer(4))?;
+                    let step = e.at(at).literal(dae::DaeLiteral::Integer(-1))?;
+                    let stop = e.at(at).literal(dae::DaeLiteral::Integer(2))?;
+                    let range = e.at(at).range(start, Some(step), stop)?;
+                    let update = e.at(at).array_update(
+                        first,
+                        call,
+                        [dae::Subscript::Slice {
+                            expression: range,
+                            provenance: at,
+                        }],
+                    )?;
+                    e.at(at).conditional([(condition, update)], base)
+                })?;
+                assign_function_value(dae, &mut body, q, conditional, at)?;
+                dae.functions(|f| f.define(body, at))
+            },
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    model.inspect(|view| {
+        let definitions = rumoca_phase_structural::CausalDefinitions::derive(view);
+        let lowered = user_functions::lower_reachable(
+            view,
+            &definitions,
+            HashSet::from([1]),
+            EmissionFacts::structured(),
+        )
+        .unwrap();
+        let statements = &lowered
+            .iter()
+            .find(|f| f.name.lexeme() == "place")
+            .unwrap()
+            .statements;
+        assert_eq!(unguarded_calls(statements), 0);
+        assert_eq!(guarded_calls(statements), 1);
+        let gast::Statement::If(guard) = &statements.last().unwrap().node else {
+            panic!("expected the conditional write: {statements:#?}");
+        };
+        let body = &guard.branches[0].body;
+        let [prior @ .., call, copy] = body.as_slice() else {
+            panic!("missing call before the slice copy: {body:#?}");
+        };
+        assert_eq!(indexed_q_assignments(prior), [1]);
+        assert!(matches!(call.node, gast::Statement::MultiAssignment { .. }));
+        let gast::Statement::For(copy) = &copy.node else {
+            panic!("missing slice loop: {copy:#?}");
+        };
+        assert!(matches!(copy.start, gast::Expression::Integer(4)));
+        assert!(matches!(copy.step, Some(gast::Expression::Integer(-1))));
+        assert!(matches!(copy.stop, gast::Expression::Integer(2)));
+    });
+}
+
+/// Separate fault sites in the source program. The vector path can overflow
+/// on MAX + 1 and the scalar path on MIN - 1. This test inspects call order
+/// before any target-specific Integer range admission.
+fn checked_offset_function<'dae>(
+    dae: &mut dae::DaeConstruction<'dae>,
+    integer: dae::ValueTypeId<'dae>,
+    vector: Option<dae::ValueTypeId<'dae>>,
+    at: dae::DaeProvenance,
+) -> Result<dae::FunctionId<'dae>, dae::DaeConstructionError> {
+    let (name, op) = if vector.is_some() {
+        ("vectorCall", dae::BinaryOperator::Add)
+    } else {
+        ("scalarCall", dae::BinaryOperator::Subtract)
+    };
+    dae.function(
+        dae::FunctionSignature::new(
+            VarName::new(name),
+            [integer],
+            [vector.unwrap_or(integer)],
+            at,
+        ),
+        |dae, reservation| {
+            let (input, output) = dae.functions(|f| {
+                Ok((
+                    f.parameter(&reservation, VarName::new("u"), 0, at)?,
+                    f.output(&reservation, VarName::new("y"), 0, at)?,
+                ))
+            })?;
+            let mut body = dae.functions(|f| f.begin(reservation, at))?;
+            let value = dae.expressions(|e| {
+                let u = e.at(at).function_parameter(input)?;
+                let one = e.at(at).literal(dae::DaeLiteral::Integer(1))?;
+                let value = e.at(at).binary(op, u, one)?;
+                if vector.is_some() {
+                    e.at(at).array([value; 3])
+                } else {
+                    Ok(value)
+                }
+            })?;
+            assign_function_value(dae, &mut body, output, value, at)?;
+            dae.functions(|f| f.define(body, at))
+        },
+    )
+    .map(|(id, ())| id)
+}
+
+fn guarded_slice_then_element() -> dae::Dae {
+    let mut sources = SourceMap::new();
+    let text = "if active then q[2:4] := vectorCall(v); q[1] := scalarCall(x); end if;";
+    let source = sources.add("slice-then-element.mo", text);
+    let at = dae::DaeProvenance::source(Span::from_offsets(source, 0, text.len())).unwrap();
+    dae::Dae::construct(sources, |dae| {
+        let (flag, integer, vector, output) = dae.types(|t| {
+            Ok((
+                t.derived(dae::ValueType::scalar(dae::ScalarType::Boolean), at)?,
+                t.derived(dae::ValueType::scalar(dae::ScalarType::Integer), at)?,
+                t.derived(dae::ValueType::array(dae::ScalarType::Integer, [3]), at)?,
+                t.derived(dae::ValueType::array(dae::ScalarType::Integer, [4]), at)?,
+            ))
+        })?;
+        let vector_call = checked_offset_function(dae, integer, Some(vector), at)?;
+        let scalar_call = checked_offset_function(dae, integer, None, at)?;
+        dae.function(
+            dae::FunctionSignature::new(
+                VarName::new("place"),
+                [flag, integer, integer],
+                [output],
+                at,
+            ),
+            |dae, reservation| {
+                let (active, v, x, q) = dae.functions(|f| {
+                    Ok((
+                        f.parameter(&reservation, VarName::new("active"), 0, at)?,
+                        f.parameter(&reservation, VarName::new("v"), 1, at)?,
+                        f.parameter(&reservation, VarName::new("x"), 2, at)?,
+                        f.output(&reservation, VarName::new("q"), 0, at)?,
+                    ))
+                })?;
+                let mut body = dae.functions(|f| f.begin(reservation, at))?;
+                let zero = integer_literal(dae, 0, at)?;
+                let initial = dae.expressions(|e| e.at(at).array([zero; 4]))?;
+                assign_function_value(dae, &mut body, q, initial, at)?;
+                let base = read_function_value(dae, &body, q, at)?;
+                let (condition, first, scalar) = dae.expressions(|e| {
+                    let condition = e.at(at).function_parameter(active)?;
+                    let v = e.at(at).function_parameter(v)?;
+                    let x = e.at(at).function_parameter(x)?;
+                    let call = e.at(at).call(vector_call, 0, [v])?;
+                    let start = e.at(at).literal(dae::DaeLiteral::Integer(2))?;
+                    let stop = e.at(at).literal(dae::DaeLiteral::Integer(4))?;
+                    let range = e.at(at).range(start, None, stop)?;
+                    let first = e.at(at).array_update(
+                        base,
+                        call,
+                        [dae::Subscript::Slice {
+                            expression: range,
+                            provenance: at,
+                        }],
+                    )?;
+                    Ok((condition, first, e.at(at).call(scalar_call, 0, [x])?))
+                })?;
+                let second = indexed_update_with_value(dae, first, scalar, 1, at)?;
+                let conditional =
+                    dae.expressions(|e| e.at(at).conditional([(condition, second)], base))?;
+                assign_function_value(dae, &mut body, q, conditional, at)?;
+                dae.functions(|f| f.define(body, at))
+            },
+        )?;
+        Ok(())
+    })
+    .unwrap()
+}
+
+#[test]
+fn guarded_slice_precedes_faulting_scalar_call() {
+    guarded_slice_then_element().inspect(|view| {
+        let definitions = rumoca_phase_structural::CausalDefinitions::derive(view);
+        let lowered = user_functions::lower_reachable(
+            view,
+            &definitions,
+            HashSet::from([2]),
+            EmissionFacts::structured(),
+        )
+        .unwrap();
+        let statements = &lowered
+            .iter()
+            .find(|f| f.name.lexeme() == "place")
+            .unwrap()
+            .statements;
+        assert_eq!(unguarded_calls(statements), 0);
+        assert_eq!(guarded_calls(statements), 2);
+        let gast::Statement::If(guard) = &statements.last().unwrap().node else {
+            panic!("expected the conditional write: {statements:#?}");
+        };
+        assert!(guard.else_body.as_ref().is_none_or(Vec::is_empty));
+        let body = &guard.branches[0].body;
+        let [vector, copy, scalar, store] = body.as_slice() else {
+            panic!("expected exactly two calls and two stores: {body:#?}");
+        };
+        assert!(
+            matches!(&vector.node, gast::Statement::MultiAssignment { call, .. }
+            if call.function.lexeme() == "vectorCall")
+        );
+        assert!(matches!(&copy.node, gast::Statement::For(loop_)
+            if matches!(loop_.start, gast::Expression::Integer(2))
+                && matches!(loop_.stop, gast::Expression::Integer(4))));
+        assert!(
+            matches!(&scalar.node, gast::Statement::MultiAssignment { call, .. }
+            if call.function.lexeme() == "scalarCall")
+        );
+        assert_eq!(indexed_q_assignments(std::slice::from_ref(store)), [1]);
+    });
+}

@@ -6,9 +6,8 @@
 //! context validated in Rust → jinja templates (the eFMI manifest) plus the
 //! typed GALEC `.alg` view → the declared checksum and `[package]` graph
 //! container packaging.
-//! The galec target claims the "eFMI Algorithm Code export" rung of the
-//! SPEC_0034 conformance ladder, so these tests machine-check that rung:
-//! schema-valid `__content.xml` + `schemas/` + Algorithm Code representation,
+//! Check the Beta 2 candidate, including the known AC XSD conflict.
+//! Beta 2 `__content.xml` + `schemas/` + Algorithm Code representation,
 //! SHA-1 checksums recomputed from the written bytes, valid UUID/ids, strict
 //! UTC timestamps, and a `.efmu` zip form equal to the directory form. XSD
 //! validation runs through a real `xmllint` — a CI-installed dependency, so
@@ -231,12 +230,22 @@ fn corrupted_algorithm_code_manifest_is_rejected_by_the_xsd() {
     let out_dir = dir.path().join("out");
     let container = build_container(dir.path(), &out_dir);
     let manifest = fs::read_to_string(container.manifest_xml()).expect("read AC manifest");
-    let xsd = vendored_schemas_dir("galec").join("AlgorithmCode/efmiAlgorithmCodeManifest.xsd");
-
-    // Sanity: the pristine rendered manifest is valid (else the negatives
-    // below would be vacuous).
-    validate_against_xsd(&container.manifest_xml(), &xsd)
-        .expect("pristine rendered AC manifest must be schema-valid");
+    let xsd =
+        super::container_xml_support::check_beta2_interface(&container.manifest_xml(), dir.path());
+    assert_xsd_rejects(
+        "Beta 1 function",
+        &surgically(&manifest, "InitializeConstants", "Startup"),
+        &xsd,
+    );
+    assert_xsd_rejects(
+        "removed state causality",
+        &surgically(
+            &manifest,
+            "blockCausality=\"output\"",
+            "blockCausality=\"state\"",
+        ),
+        &xsd,
+    );
 
     // Missing required element: no Clock (efmiAlgorithmCodeManifest minOccurs=1).
     assert_xsd_rejects(
@@ -244,16 +253,16 @@ fn corrupted_algorithm_code_manifest_is_rejected_by_the_xsd() {
         &without_line(&manifest, "<Clock id=\"CLK\""),
         &xsd,
     );
-    // Missing required BlockMethods block.
+    // Missing required Functions block.
     assert_xsd_rejects(
-        "missing BlockMethods",
-        &without_block(&manifest, "<BlockMethods>", "</BlockMethods>"),
+        "missing Functions",
+        &without_block(&manifest, "<Functions>", "</Functions>"),
         &xsd,
     );
-    // Wrong child order: Clock moved after BlockMethods (violates xs:sequence).
+    // Wrong child order: Clock moved after Functions (violates xs:sequence).
     assert_xsd_rejects(
-        "Clock after BlockMethods",
-        &move_line_after(&manifest, "<Clock id=\"CLK\"", "</BlockMethods>"),
+        "Clock after Functions",
+        &move_line_after(&manifest, "<Clock id=\"CLK\"", "</Functions>"),
         &xsd,
     );
     // Bad blockCausality enumeration value.
@@ -277,7 +286,7 @@ fn corrupted_algorithm_code_manifest_is_rejected_by_the_xsd() {
 /// GAL-021 rung check, part 1: the on-disk layout is a complete eFMU
 /// directory form and both manifests validate against the vendored XSDs.
 #[test]
-fn compile_target_galec_emits_schema_valid_efmu_container() {
+fn compile_target_galec_emits_beta2_efmu_container() {
     let dir = tempdir().expect("tempdir");
     let out_dir = dir.path().join("out");
     let container = build_container(dir.path(), &out_dir);
@@ -297,7 +306,7 @@ fn compile_target_galec_emits_schema_valid_efmu_container() {
         "eFMU root must hold exactly __content.xml, schemas/, AlgorithmCode/"
     );
 
-    // schemas/ is the complete target-owned Beta-1 asset tree, byte for byte
+    // schemas/ is the complete target-owned Beta-2 asset tree, byte for byte
     // (GAL-023), including its origin/license README.
     let schemas = vendored_schemas_dir("galec");
     let vendored = relative_file_paths(&schemas);
@@ -315,7 +324,7 @@ fn compile_target_galec_emits_schema_valid_efmu_container() {
     // The representation carries the manifest and the GALEC block source.
     let alg = fs::read_to_string(container.alg_file()).expect("container must hold the .alg file");
     assert!(
-        alg.contains("method DoStep"),
+        alg.contains("function DoStep"),
         "GALEC block source must contain the DoStep method:\n{alg}"
     );
 
@@ -327,13 +336,10 @@ fn compile_target_galec_emits_schema_valid_efmu_container() {
         &vendored_schemas_dir("galec").join("efmiContainerManifest.xsd"),
     )
     .expect("__content.xml must validate against the vendored container XSD");
-    validate_against_xsd(
-        &container.manifest_xml(),
-        &vendored_schemas_dir("galec").join("AlgorithmCode/efmiAlgorithmCodeManifest.xsd"),
-    )
-    .expect("manifest.xml must validate against the vendored Algorithm Code XSD");
+    super::container_xml_support::check_beta2_interface(&container.manifest_xml(), dir.path());
 }
 
+/// GAL-021 checksums.
 /// GAL-021 rung check, part 2: every recorded SHA-1 recomputes from the
 /// bytes actually on disk — `__content.xml`'s manifest checksum from the
 /// written manifest.xml, and the manifest's `File` checksum from the
@@ -726,7 +732,7 @@ fn estimator_projection_preserves_call_cardinality_and_compact_tensors() {
     // loop: a move unrolled into per-element statements would be the expanded
     // form this ratchet must catch.
     assert!(
-        c.contains("for (size_t k = 0; k < 9; ++k) {"),
+        c.contains("for (size_t k = 0; k < 9u; ++k) {"),
         "a 3x3 tensor move must stay one counted loop:\n{c}"
     );
     let constant_coordinate_assignments = c
@@ -748,12 +754,24 @@ fn estimator_projection_preserves_call_cardinality_and_compact_tensors() {
         "GALEC artifact unexpectedly expanded to {} lines",
         galec.lines().count()
     );
-    // The shipped `.clang-format` layout puts each statement and block body
-    // on its own lines (1,241 here); the bound guards projection growth.
+    // Beta 2 emits two parameter initializers even for this parameter-free
+    // fixture. Limit those status-only bodies separately so a change in
+    // lifecycle overhead cannot hide growth in the tensor projection.
+    let parameter_lines = c
+        .lines()
+        .skip_while(|line| {
+            !line.starts_with("void CompactEstimatorCodegen_initialize_tunable_parameters(")
+        })
+        .take_while(|line| !line.starts_with("void CompactEstimatorCodegen_initialize_inputs("))
+        .count();
     assert!(
-        c.lines().count() <= 1250,
-        "C artifact unexpectedly expanded to {} lines",
-        c.lines().count()
+        (1..=52).contains(&parameter_lines),
+        "parameter initializers span {parameter_lines} lines"
+    );
+    let projection_lines = c.lines().count() - parameter_lines;
+    assert!(
+        projection_lines <= 1250,
+        "C projection expanded to {projection_lines} lines"
     );
     let longest_galec = galec
         .lines()
@@ -949,11 +967,11 @@ fn projection_rejection(model: &str, fixture: &str) -> String {
 }
 
 /// The `DoStep` body of a projected `.alg`, so ordering assertions cannot be
-/// satisfied by the `Startup` initializers that assign the same names.
+/// satisfied by the initialization functions that assign the same names.
 fn do_step_body(alg: &str) -> Vec<&str> {
     let mut lines = alg
         .lines()
-        .skip_while(|line| line.trim() != "method DoStep");
+        .skip_while(|line| line.trim() != "function DoStep");
     lines
         .by_ref()
         .position(|line| line.trim() == "algorithm")
@@ -963,9 +981,9 @@ fn do_step_body(alg: &str) -> Vec<&str> {
         .collect()
 }
 
-/// Index of the first `DoStep` line assigning `self.<name>`.
+/// Index of the first `DoStep` line assigning `block.<name>`.
 fn assignment_line(body: &[&str], name: &str) -> usize {
-    let needle = format!("self.{name} :=");
+    let needle = format!("block.{name} :=");
     body.iter()
         .position(|line| line.trim_start().starts_with(&needle))
         .unwrap_or_else(|| panic!("projected DoStep assigns `{name}`:\n{}", body.join("\n")))

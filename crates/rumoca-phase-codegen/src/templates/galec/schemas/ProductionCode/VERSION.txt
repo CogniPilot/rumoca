@@ -87,14 +87,14 @@ Changes decided on October plug-fest
 
 Version: 0.12.1
 Revision: 90931bd800cd7f27d4ea77f59d753442abab190d
-Description:
+Description: 
 Martin Otter
 Manifest attributes for all Manifest files defined in new file efmiManifestAttributes.xsd
 VendorAnnotations moved to the end
 
 Version: 0.12.0
 Revision: c6106ffcccdf422dd11e699288567a879cd00885
-Description:
+Description: 
 introduded identifier type
 
 Version: 0.11.0
@@ -123,12 +123,12 @@ Description:
 - Plug-Fest modifications.
 
 Version: 1.8
-Revision: 2f3126c04eb2cbb59b99e3fcbb2c47e3c1df680d
+Revision: 2f3126c04eb2cbb59b99e3fcbb2c47e3c1df680d 
 Description:
 - Added CompileRoot attribute to CompilerOptions
 
 Version: 1.7
-Revision: dcc5a4be0acb4b77bd5f60633b09029ad4b0ac42
+Revision: dcc5a4be0acb4b77bd5f60633b09029ad4b0ac42 
 Description:
 - Adapted attributes of Manifest element to changes from Algorithm Code manifest version 0.6.0 ("harmonized")
 

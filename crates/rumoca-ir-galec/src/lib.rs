@@ -1,5 +1,5 @@
 //! Checked GALEC Algorithm Code and semantic eFMI package data.
-//! (eFMI Standard 1.0.0 Beta 1, §3.2). See `spec/SPEC_0034_GALEC_EFMI_EXPORT.md`.
+//! (eFMI Standard 1.0.0 Beta 2, §3). See `spec/SPEC_0034_GALEC_EFMI_EXPORT.md`.
 //!
 //! This crate is pure checked export data (SPEC_0034 GAL-010): it has no
 //! canonical IR, phase, template, or CLI dependencies.
@@ -10,7 +10,7 @@
 //!   machinery (GAL-018); illegal shapes such as parameterized block methods
 //!   (trap T1) or unary minus over non-references (trap T4) are
 //!   unrepresentable;
-//! - [`builtins`] — the §3.2.6 builtin catalog as data plus Appendix C
+//! - [`builtins`] — the §3.11 builtin subset as data plus Appendix C
 //!   reserved names and keyword lists (parity source per GAL-005, collision
 //!   surface per GAL-015);
 //! - [`mod@validate`] — the six-analysis validator (name / type /

@@ -26,7 +26,9 @@ impl<'a> Evaluator<'a> {
             .map(|argument| self.expression(argument, locals))
             .collect::<Result<Vec<_>, _>>()?;
         let name = call.function.lexeme();
-        if rumoca_ir_galec::builtins::is_builtin_name(name) {
+        if matches!(call.function, ast::Name::Ident(..))
+            && rumoca_ir_galec::builtins::is_builtin_name(name)
+        {
             let builtin = rumoca_ir_galec::builtins::find_builtin(name)
                 .or_else(|| rumoca_ir_galec::builtins::find_lifted_base(name))
                 .ok_or_else(|| {
@@ -52,10 +54,11 @@ impl<'a> Evaluator<'a> {
             .filter(|parameter| parameter.direction == ast::Direction::Input)
             .collect::<Vec<_>>();
         require_arity(name, inputs.len(), arguments.len())?;
-        for (parameter, argument) in inputs.into_iter().zip(arguments) {
+        for (parameter, mut argument) in inputs.into_iter().zip(arguments) {
             if !self.value_matches_runtime_declaration(&parameter.decl, &argument, &frame)? {
                 return Err(EvaluationError::Type("function input argument"));
             }
+            self.limit_declaration_value(&parameter.decl, &mut argument, &frame)?;
             frame.insert(parameter.decl.name.lexeme().to_owned(), argument);
         }
         for parameter in function
@@ -79,7 +82,13 @@ impl<'a> Evaluator<'a> {
                 .map(|declaration| (declaration.name.lexeme().to_owned(), declaration.clone()))
                 .collect(),
         );
+        // The caller's active signals and lexical closures are invisible in
+        // the callee. Its escaping signals accumulate in the caller (§3.10).
+        let mut caller = std::mem::take(&mut self.active_signals);
+        let closures = std::mem::take(&mut self.signal_closures);
         let result = self.statements(&function.statements, &mut frame);
+        self.active_signals.append(&mut caller);
+        self.signal_closures = closures;
         self.declaration_scopes.pop();
         result?;
         function
@@ -96,8 +105,9 @@ impl<'a> Evaluator<'a> {
                             parameter.decl.name.lexeme()
                         ))
                     })
-                    .and_then(|value| {
+                    .and_then(|mut value| {
                         initialized(&value, parameter.decl.name.lexeme())?;
+                        self.limit_declaration_value(&parameter.decl, &mut value, &frame)?;
                         Ok(value)
                     })
             })
@@ -105,7 +115,8 @@ impl<'a> Evaluator<'a> {
     }
 
     fn builtin(&mut self, name: &str, args: Vec<Value>) -> Result<Vec<Value>, EvaluationError> {
-        if let Some(base) = name.strip_suffix("1D").or_else(|| name.strip_suffix("2D")) {
+        if let Some(builtin) = rumoca_ir_galec::builtins::find_lifted_base(name) {
+            let base = builtin.name;
             return lift_builtin(self, base, args).map(|value| vec![value]);
         }
         match name {
@@ -207,14 +218,27 @@ impl<'a> Evaluator<'a> {
         reference: &ast::Reference,
         locals: &BTreeMap<String, Value>,
     ) -> Result<Value, EvaluationError> {
+        let value = self.reference_storage(reference, locals)?;
+        let name = match reference {
+            ast::Reference::Local(part) => part.name.lexeme(),
+            ast::Reference::State(parts) => parts[0].name.lexeme(),
+        };
+        initialized(&value, name)?;
+        Ok(value)
+    }
+
+    // size() queries the shape of allocated storage, even before the first write.
+    pub(super) fn reference_storage(
+        &self,
+        reference: &ast::Reference,
+        locals: &BTreeMap<String, Value>,
+    ) -> Result<Value, EvaluationError> {
         match reference {
             ast::Reference::Local(part) => {
                 let value = locals
                     .get(part.name.lexeme())
                     .ok_or_else(|| EvaluationError::UnknownName(part.name.lexeme().to_owned()))?;
-                let value = indexed(value, &part.subscripts, self, locals)?;
-                initialized(&value, part.name.lexeme())?;
-                Ok(value)
+                indexed(value, &part.subscripts, self, locals)
             }
             ast::Reference::State(parts) => {
                 let first = parts.first().ok_or_else(|| {
@@ -231,7 +255,6 @@ impl<'a> Evaluator<'a> {
                     value = record_field(value, part.name.lexeme())?;
                     value = indexed_owned(value, &part.subscripts, self, locals)?;
                 }
-                initialized(&value, first.name.lexeme())?;
                 Ok(value)
             }
         }
@@ -273,7 +296,23 @@ impl<'a> Evaluator<'a> {
     }
 
     pub(super) fn limit_all(&mut self) -> Result<(), EvaluationError> {
-        let names = self.state.keys().cloned().collect::<Vec<_>>();
+        self.limit_initialized(ast::BlockMethodKind::DoStep, true)
+    }
+
+    pub(super) fn limit_initialized(
+        &mut self,
+        method: ast::BlockMethodKind,
+        returning: bool,
+    ) -> Result<(), EvaluationError> {
+        let names = self
+            .state
+            .iter()
+            .filter(|(_, slot)| {
+                method.initialized_on_entry(slot.initializer)
+                    || (returning && method == slot.initializer)
+            })
+            .map(|(name, _)| name.clone())
+            .collect::<Vec<_>>();
         for name in names {
             let mut slot = self
                 .state
@@ -283,8 +322,10 @@ impl<'a> Evaluator<'a> {
                 self.state.insert(name, slot);
                 continue;
             }
-            self.limit_declaration_value(slot.declaration, &mut slot.value, &BTreeMap::new())?;
+            let result =
+                self.limit_declaration_value(slot.declaration, &mut slot.value, &BTreeMap::new());
             self.state.insert(name, slot);
+            result?;
         }
         Ok(())
     }
@@ -311,11 +352,8 @@ impl<'a> Evaluator<'a> {
                 let mut value = locals
                     .remove(part.name.lexeme())
                     .ok_or_else(|| EvaluationError::UnknownName(part.name.lexeme().to_owned()))?;
-                let result = self.limit_declaration_value(
-                    &declaration,
-                    indexed_mut(&mut value, &evaluated)?,
-                    locals,
-                );
+                let result = indexed_mut(&mut value, &evaluated)
+                    .and_then(|target| self.limit_declaration_value(&declaration, target, locals));
                 locals.insert(part.name.lexeme().to_owned(), value);
                 result
             }
@@ -334,11 +372,8 @@ impl<'a> Evaluator<'a> {
                     .state
                     .remove(first.name.lexeme())
                     .ok_or_else(|| EvaluationError::UnknownName(first.name.lexeme().to_owned()))?;
-                let result = self.limit_declaration_value(
-                    &declaration,
-                    state_path_mut(&mut slot.value, parts, &evaluated)?,
-                    locals,
-                );
+                let result = state_path_mut(&mut slot.value, parts, &evaluated)
+                    .and_then(|target| self.limit_declaration_value(&declaration, target, locals));
                 self.state.insert(first.name.lexeme().to_owned(), slot);
                 result
             }

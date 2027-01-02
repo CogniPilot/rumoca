@@ -1,16 +1,14 @@
 //! End-to-end CLI coverage for `rumoca compile --target galec-production`
-//! (SPEC_0034 GAL-021/GAL-024 conformant track, contract rows E1-E8).
+//! (SPEC_0034 GAL-021/GAL-024 candidate track, contract rows E1-E8).
 //!
 //! Invokes the real binary so the whole chain is exercised: CLI dispatch →
 //! generic capability gate → GALEC projection facade → a product-agnostic
 //! context validated in Rust → jinja templates (the eFMI manifests + C) plus
 //! the typed GALEC `.alg` view → the declared checksum and `[package]` graph
-//! two-representation container packaging. The target claims the "eFMI Production Code export"
-//! rung of the SPEC_0034 conformance ladder, so these tests machine-check
-//! that rung:
+//! two-representation container packaging. These tests pin the candidate profile.
 //!
 //! - E1: complete eFMU directory form (`__content.xml` + `schemas/` +
-//!   `AlgorithmCode/` + `ProductionCode/`), all three XMLs valid against
+//!   `AlgorithmCode/` + `ProductionCode/`), AC cardinality conflict isolated when testing
 //!   the vendored XSDs through a real `xmllint` (a CI-installed hard
 //!   dependency — its absence fails, never skips);
 //! - E2: the full SHA-1 checksum web recomputed from the exact written
@@ -18,7 +16,7 @@
 //!   pair against the on-disk Algorithm Code manifest;
 //! - E3: the LogicalData cross-reference chain — every foreign reference
 //!   resolves into the Algorithm Code manifest, every AC variable and all
-//!   three BlockMethods are mapped exactly once;
+//!   six Functions are mapped exactly once;
 //! - E4: determinism boundary (only UUIDs, timestamps, and the checksums
 //!   derived from them may differ across runs);
 //! - E5: container hygiene (re-run replaces, foreign directories refused);
@@ -126,7 +124,7 @@ end GalecProdAlgebraicComponent;
 /// Two dependent parameters whose bindings each hold a conditional. Every
 /// dependent parameter is lowered by its own `ExpressionLowerer`, so each one
 /// restarts the temporary counter at zero, while their locals all land in the
-/// one list that Startup and Recalibrate both declare. Under a shared
+/// one list that InitializeDependentParameters declares. Under a shared
 /// temporary namespace the two conditionals would both be minted
 /// `rumoca_value_conditional_0` and collide (EG012).
 const DEPENDENT_CONDITIONAL_FIXTURE: &str = "\
@@ -156,14 +154,14 @@ annotation(
   Inline = true);
 end clip;
 
-function wrapAngle
+function angleAtUnitX
   input Real angle(unit = \"rad\");
   output Real result(unit = \"rad\");
 algorithm
-  result := atan2(sin(angle), cos(angle));
+  result := atan2(angle, 1.0);
 annotation(
   Inline = true);
-end wrapAngle;
+end angleAtUnitX;
 
 function lowPass
   input Real sample[:];
@@ -230,7 +228,7 @@ algorithm
     segmentStart := waypoints[currentWaypoint, :];
     horizontal := lowPass(sample[1:2], pre(horizontal), 0.5);
     bounded := clip(vectorNorm(sample[1:2]), -1.0, 1.0);
-    yaw := wrapAngle(pre(yaw) + 0.25);
+    yaw := angleAtUnitX(pre(yaw) + 0.25);
     roll := rateLimit(clip(yaw, -1.0, 1.0), pre(roll), 0.1);
     (splitLow, splitHigh) := splitCommand(sample[1]);
     currentWaypoint := pre(currentWaypoint);
@@ -381,12 +379,27 @@ const DRIVER_MAIN: &str = "\
 
 int main(void) {
     GalecProdCliSmokeState state;
-    GalecProdCliSmoke_startup(&state);
-    GalecProdCliSmoke_recalibrate(&state);
+    GalecProdCliSmoke_initialize_constants(&state);
+    if (state.rumoca_galec_error_signal_status != 0u) { return 1; }
+    GalecProdCliSmoke_initialize_tunable_parameters(&state);
+    if (state.rumoca_galec_error_signal_status != 0u) { return 2; }
+    GalecProdCliSmoke_initialize_dependent_parameters(&state);
+    if (state.rumoca_galec_error_signal_status != 0u) { return 3; }
+    GalecProdCliSmoke_initialize_inputs(&state);
+    if (state.rumoca_galec_error_signal_status != 0u) { return 4; }
+    GalecProdCliSmoke_initialize_states_and_outputs(&state);
+    if (state.rumoca_galec_error_signal_status != 0u) { return 5; }
     for (int step = 0; step < 3; ++step) {
         GalecProdCliSmoke_dostep(&state);
         printf(\"%.1f\\n\", state.y);
     }
+    state.gain = 3.0f;
+    GalecProdCliSmoke_initialize_dependent_parameters(&state);
+    GalecProdCliSmoke_dostep(&state);
+    if (state.y != 45.0f) { return 6; }
+    GalecProdCliSmoke_initialize_states_and_outputs(&state);
+    GalecProdCliSmoke_dostep(&state);
+    if (state.y != 3.0f) { return 7; }
     return 0;
 }
 ";
@@ -430,17 +443,14 @@ impl BuiltContainer {
         self.root.join("ProductionCode").join(format!("{MODEL}.c"))
     }
 
-    /// The container's second Production Code translation unit: the shared
-    /// array-kernel library the model unit calls into. Every link of
-    /// [`Self::c_source`] must include it.
+    /// The shared kernel translation unit shipped with the model.
     fn c_kernels(&self) -> PathBuf {
         self.root
             .join("ProductionCode")
             .join(super::cc_support::GALEC_KERNEL_LIBRARY)
     }
 
-    /// The kernel library's header (prototypes + the version constant the
-    /// model unit's `#error` check reads).
+    /// The kernel library's header and version constant.
     fn c_kernels_header(&self) -> PathBuf {
         self.root.join("ProductionCode").join(GALEC_KERNEL_HEADER)
     }
@@ -661,11 +671,11 @@ fn helper_specializations_multi_output_calls_and_row_slices_compile() {
             .join(format!("{model}.alg")),
     )
     .expect("read generated Algorithm Code");
-    assert!(alg.contains("self.sample[1]"), "{alg}");
-    assert!(alg.contains("self.waypoints["), "{alg}");
-    assert!(alg.contains("self.segmentStart[3] :="), "{alg}");
-    assert!(alg.contains("self.splitHigh :="), "{alg}");
-    assert!(alg.contains("self.currentWaypoint :="), "{alg}");
+    assert!(alg.contains("block.sample[1]"), "{alg}");
+    assert!(alg.contains("block.waypoints["), "{alg}");
+    assert!(alg.contains("block.segmentStart[3] :="), "{alg}");
+    assert!(alg.contains("block.splitHigh :="), "{alg}");
+    assert!(alg.contains("block.currentWaypoint :="), "{alg}");
     assert!(alg.contains("function lowPass_specialization_0"), "{alg}");
     assert!(alg.contains("function lowPass_specialization_1"), "{alg}");
     assert!(alg.contains("lowPass_specialization_0("), "{alg}");
@@ -675,7 +685,7 @@ fn helper_specializations_multi_output_calls_and_row_slices_compile() {
     assert!(alg.contains("function splitCommand"), "{alg}");
     assert!(alg.contains(") := splitCommand("), "{alg}");
     assert!(alg.contains("clip("), "{alg}");
-    assert!(alg.contains("wrapAngle("), "{alg}");
+    assert!(alg.contains("angleAtUnitX("), "{alg}");
     assert!(alg.contains(" in 1:2 loop"), "{alg}");
 }
 
@@ -889,10 +899,10 @@ fn mask_element_scoped_attribute(text: &str, element: &str, attribute: &str) -> 
 }
 
 /// Row E1: the on-disk layout is a complete two-representation eFMU
-/// directory form and all three XML documents validate against the
+/// directory form and validate the three XML documents with the
 /// vendored XSDs.
 #[test]
-fn compile_target_galec_production_emits_schema_valid_two_representation_efmu() {
+fn compile_target_galec_production_emits_beta2_two_representation_efmu() {
     let dir = tempdir().expect("tempdir");
     let out_dir = dir.path().join("out");
     let container = build_container(dir.path(), &out_dir);
@@ -944,7 +954,7 @@ fn compile_target_galec_production_emits_schema_valid_two_representation_efmu() 
          satisfy, and its manifest"
     );
 
-    // schemas/ is the complete target-owned Beta-1 asset tree, byte for byte
+    // schemas/ is the complete target-owned Beta-2 asset tree, byte for byte
     // (GAL-023), including its origin/license README.
     let schemas = vendored_schemas_dir("galec-production");
     let vendored = relative_file_paths(&schemas);
@@ -967,12 +977,7 @@ fn compile_target_galec_production_emits_schema_valid_two_representation_efmu() 
         &vendored_schemas_dir("galec-production").join("efmiContainerManifest.xsd"),
     )
     .expect("__content.xml must validate against the vendored container XSD");
-    validate_against_xsd(
-        &container.ac_manifest(),
-        &vendored_schemas_dir("galec-production")
-            .join("AlgorithmCode/efmiAlgorithmCodeManifest.xsd"),
-    )
-    .expect("AlgorithmCode/manifest.xml must validate against the vendored AC XSD");
+    super::container_xml_support::check_beta2_interface(&container.ac_manifest(), dir.path());
     validate_against_xsd(
         &container.pc_manifest(),
         &vendored_schemas_dir("galec-production")
@@ -1111,7 +1116,7 @@ fn container_checksum_web_recomputes_from_written_bytes() {
 /// Row E3: the LogicalData cross-reference chain. Every foreign reference
 /// resolves into the Algorithm Code manifest through the (single)
 /// ManifestReference anchor; every AC variable is data-referenced exactly
-/// once and all three BlockMethods are function-referenced exactly once
+/// once and all six Functions are function-referenced exactly once
 /// (rumoca's own conformance invariant — the XSD alone allows zero
 /// references); the local ends of the mapping resolve to declared
 /// FormalParameter/Function ids.
@@ -1123,19 +1128,18 @@ fn logical_data_cross_references_resolve_and_cover_the_algorithm_code() {
 
     // Foreign side: the AC manifest's variable and method id sets.
     let mut ac_variable_ids = ids_inside_wrapper(&container.ac_manifest(), "Variables");
-    let mut ac_method_ids = ids_inside_wrapper(&container.ac_manifest(), "BlockMethods");
+    let mut ac_method_ids = ids_inside_wrapper(&container.ac_manifest(), "Functions");
     ac_variable_ids.sort();
     ac_method_ids.sort();
-    assert_eq!(
-        ac_variable_ids.len(),
-        5,
-        "fixture projects four model variables plus the explicit checked clock-period variable, \
-         got {ac_variable_ids:?}"
-    );
+    let ac = fs::read_to_string(container.ac_manifest()).unwrap();
+    assert!(ac.contains(r#"name="gain" blockCausality="tunableParameter""#));
+    assert!(ac.contains(r#"name="y" blockCausality="output""#));
+    assert!(ac.contains(r#"blockCausality="constant""#));
+    assert!(!ac.contains(r#"blockCausality="state""#));
     assert_eq!(
         ac_method_ids.len(),
-        3,
-        "the block interface has exactly three methods, got {ac_method_ids:?}"
+        6,
+        "the block interface has exactly six functions, got {ac_method_ids:?}"
     );
 
     // Every LogicalData foreign reference names the single ManifestReference
@@ -1180,7 +1184,7 @@ fn logical_data_cross_references_resolve_and_cover_the_algorithm_code() {
     function_foreign_ids.sort();
     assert_eq!(
         function_foreign_ids, ac_method_ids,
-        "all three BlockMethods must be function-referenced exactly once"
+        "all six Functions must be function-referenced exactly once"
     );
 
     // Local side: formalParameterRefId / functionRefId resolve to declared
@@ -1518,11 +1522,8 @@ fn production_code_compiles_links_and_reproduces_the_discrete_dynamics() {
     );
 }
 
-/// Honesty: the emitted C header claims the Production Code representation
-/// and points at the manifest as the conformance surface, and the CLI
-/// completion message claims the rung while naming what stays unclaimed.
 #[test]
-fn export_claims_the_production_code_rung_and_names_the_conformance_surface() {
+fn candidate_discloses_schema_conflict_and_makes_no_guideline_claim() {
     let dir = tempdir().expect("tempdir");
     let out_dir = dir.path().join("out");
     let container = build_container(dir.path(), &out_dir);
@@ -1538,14 +1539,46 @@ fn export_claims_the_production_code_rung_and_names_the_conformance_surface() {
     );
 
     let stderr = strip_ansi(&container.cli_stderr);
-    assert!(
-        stderr.contains("Conformance: \"eFMI Production Code export\""),
-        "completion message must claim the rung, got:\n{stderr}"
-    );
-    assert!(
-        stderr.contains("round-trip parses (\"GALEC language conformance\")"),
-        "completion message must state the earned language-conformance claim, got:\n{stderr}"
-    );
+    assert!(stderr.contains("No conformance claim"), "{stderr}");
+    assert!(stderr.contains("XSD rejects six functions"), "{stderr}");
+    let language = sole_element_attributes(&container.pc_manifest(), "CodeContainer");
+    assert_eq!(language["languageStandard"], "1999");
+    assert!(!language.contains_key("standard"));
+    assert!(!language.contains_key("guidelines"));
+
+    let manifest = fs::read_to_string(container.pc_manifest()).unwrap();
+    for (id, unit, reference, header) in [
+        ("CF_C", container.c_source(), "CF_H", container.c_header()),
+        (
+            "CF_KC",
+            container.c_kernels(),
+            "CF_KH",
+            container.c_kernels_header(),
+        ),
+    ] {
+        let start = format!(r#"<CodeFile id="{id}""#);
+        let file = manifest
+            .split_once(&start)
+            .unwrap()
+            .1
+            .split_once("</CodeFile>")
+            .unwrap()
+            .0;
+        assert_eq!(file.matches("<Include ").count(), 1);
+        assert!(file.contains(&format!(r#"<Include codeFileRefId="{reference}"/>"#)));
+        let source = fs::read_to_string(unit).unwrap();
+        let local: Vec<_> = source
+            .lines()
+            .filter(|line| line.starts_with("#include \""))
+            .collect();
+        assert_eq!(
+            local,
+            [format!(
+                "#include \"{}\"",
+                header.file_name().unwrap().to_str().unwrap()
+            )]
+        );
+    }
 }
 
 /// Row E7: the continuous fixture is rejected by the generic capability
@@ -1595,7 +1628,7 @@ fn targets_listing_includes_galec_production() {
 
 /// Copy a target directory tree, so a test can pass it to `--target <dir>`
 /// exactly as a user customizing a built-in target would.
-fn copy_tree(from: &Path, to: &Path) {
+pub(super) fn copy_tree(from: &Path, to: &Path) {
     fs::create_dir_all(to).expect("create target directory copy");
     for entry in fs::read_dir(from).expect("read target directory") {
         let entry = entry.expect("target directory entry");
@@ -1664,4 +1697,259 @@ fn galec_production_directory_copy_is_usable_as_a_directory_target() {
             "schemas/{relative} must be byte-identical to the lender's file"
         );
     }
+}
+
+#[test]
+fn each_interface_function_maps_to_its_own_exported_symbol() {
+    let dir = tempdir().unwrap();
+    let container = build_container(dir.path(), &dir.path().join("out"));
+    let ac = container.ac_manifest();
+    let pc = container.pc_manifest();
+    let declared = |path: &Path| {
+        element_attribute_maps(path, "Function")
+            .into_iter()
+            .map(|attrs| (attrs["id"].clone(), attrs["name"].clone()))
+            .collect::<BTreeMap<_, _>>()
+    };
+    let interface = declared(&ac);
+    let symbols = declared(&pc);
+    let foreign = element_attribute_maps(&pc, "ForeignFunctionReference");
+    let local = element_attribute_maps(&pc, "GlobalFunction");
+    assert_eq!(foreign.len(), 6);
+    assert_eq!(local.len(), 6);
+    let mappings = foreign
+        .iter()
+        .zip(&local)
+        .map(|(source, target)| {
+            (
+                interface[&source["foreignRefId"]].as_str(),
+                symbols[&target["functionRefId"]].as_str(),
+            )
+        })
+        .collect::<BTreeMap<_, _>>();
+    for (interface, suffix) in [
+        ("InitializeConstants", "initialize_constants"),
+        (
+            "InitializeTunableParameters",
+            "initialize_tunable_parameters",
+        ),
+        (
+            "InitializeDependentParameters",
+            "initialize_dependent_parameters",
+        ),
+        ("InitializeInputs", "initialize_inputs"),
+        (
+            "InitializeStatesAndOutputs",
+            "initialize_states_and_outputs",
+        ),
+        ("DoStep", "dostep"),
+    ] {
+        assert_eq!(mappings[interface], format!("{MODEL}_{suffix}"));
+    }
+}
+
+#[test]
+fn binary32_conversion_raises_overflow_only_on_inexact_ticks() {
+    let dir = tempdir().expect("tempdir");
+    let model = "ConversionBoundary";
+    let source = r#"model ConversionBoundary
+  input Integer count;
+  input Integer raw;
+  input Real vertical;
+  discrete output Real angle(start = 0.0);
+  discrete output Real upward(start = 0.0);
+  discrete output Integer magnitude(start = 0);
+  discrete output Integer direction(start = 0);
+  discrete output Real y(start = 0.0);
+equation
+  when sample(0.0, 0.1) then
+    y = count * 1.0;
+    magnitude = abs(raw);
+    direction = sign(raw);
+    angle = atan2(vertical, 1.0);
+    upward = atan2(1.0, vertical);
+  end when;
+end ConversionBoundary;
+"#;
+    let fixture = write_fixture(dir.path(), model, source);
+    let output = run_compile_galec_production(&fixture, &dir.path().join("out"));
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let code = dir.path().join("out").join(model).join("ProductionCode");
+    let driver = dir.path().join("driver.c");
+    fs::write(
+        &driver,
+        r#"
+#include <math.h>
+#include "ConversionBoundary.h"
+int main(void) {
+    ConversionBoundaryState s = {0};
+    ConversionBoundary_startup(&s);
+    s.count = 16777217;
+    ConversionBoundary_dostep(&s);
+    if (s.y != 16777216.0f || s.rumoca_galec_error_signal_status != 2u) { return 1; }
+    s.count = 2147483647;
+    ConversionBoundary_dostep(&s);
+    if (s.y != 2147483648.0f || s.rumoca_galec_error_signal_status != 2u) { return 2; }
+    s.count = 16777216;
+    ConversionBoundary_dostep(&s);
+    if (s.y != 16777216.0f || s.rumoca_galec_error_signal_status != 0u) { return 3; }
+    s.raw = -16777217;
+    ConversionBoundary_dostep(&s);
+    if (s.magnitude != 16777217 || s.direction != -1 || s.rumoca_galec_error_signal_status != 0u) { return 4; }
+    s.raw = 2147483647;
+    ConversionBoundary_dostep(&s);
+    if (s.magnitude != s.raw || s.direction != 1 || s.rumoca_galec_error_signal_status != 0u) { return 5; }
+    const float cases[] = { 0.0f, -0.0f, 1.0f, -1.0f, NAN };
+    for (unsigned i = 0u; i < 5u; ++i) {
+        s.vertical = cases[i];
+        ConversionBoundary_dostep(&s);
+        const float expected = atan2f(cases[i], 1.0f);
+        if (s.rumoca_galec_error_signal_status != 0u) { return 6; }
+        const float second = atan2f(1.0f, cases[i]);
+        if (isnan(second) ? !isnan(s.upward) : s.upward != second) { return 8; }
+        if (isnan(expected) ? !isnan(s.angle) :
+            (s.angle != expected || signbit(s.angle) != signbit(expected))) { return 7; }
+    }
+    return 0;
+}
+"#,
+    )
+    .expect("write driver");
+    let binary = dir.path().join("check_conversion");
+    let cc = assurance_c99_cc()
+        .arg("-I")
+        .arg(&code)
+        .arg(driver)
+        .arg(code.join("ConversionBoundary.c"))
+        .arg(code.join(super::cc_support::GALEC_KERNEL_LIBRARY))
+        .arg("-lm")
+        .arg("-o")
+        .arg(&binary)
+        .output()
+        .expect("cc");
+    assert!(
+        cc.status.success(),
+        "{}",
+        String::from_utf8_lossy(&cc.stderr)
+    );
+    let result = Command::new(binary).status().expect("run driver");
+    assert!(result.success(), "conversion driver failed: {result}");
+}
+
+#[test]
+fn c99_header_macros_cannot_expand_output_fields_or_change_manifest_bindings() {
+    let dir = tempdir().unwrap();
+    let model = "MacroOutputs";
+    let file = write_fixture(
+        dir.path(),
+        model,
+        r#"model MacroOutputs
+  discrete output Real FLT_MAX(start = 0.0);
+  discrete output Real INT16_MAX(start = 0.0);
+  discrete output Real UINT64_MAX(start = 0.0);
+equation
+  when sample(0.0, 0.1) then
+    FLT_MAX = pre(FLT_MAX) + 1.0;
+    INT16_MAX = pre(INT16_MAX) + 2.0;
+    UINT64_MAX = pre(UINT64_MAX) + 3.0;
+  end when;
+end MacroOutputs;
+"#,
+    );
+    let driver = dir.path().join("host.c");
+    fs::write(&driver, r#"#include <stdint.h>
+#include <float.h>
+#include "MacroOutputs.h"
+int main(void) {
+    MacroOutputsState state = {0};
+    MacroOutputs_startup(&state);
+    MacroOutputs_dostep(&state);
+    return (state.FLT_MAX_2 == 1.0f && state.INT16_MAX_2 == 2.0f && state.UINT64_MAX_2 == 3.0f) ? 0 : 1;
+}
+"#).unwrap();
+    for target in ["embedded-c-galec", "galec-production"] {
+        let out = dir.path().join(target);
+        let output = run_compile_target(&file, target, &out);
+        assert!(
+            output.status.success(),
+            "{target}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let code = if target == "galec-production" {
+            let root = out.join(model);
+            assert_macro_output_bindings(&root);
+            root.join("ProductionCode")
+        } else {
+            out
+        };
+        let binary = dir.path().join(format!("{target}-host"));
+        let cc = assurance_c99_cc()
+            .arg("-I")
+            .arg(&code)
+            .arg(&driver)
+            .arg(code.join("MacroOutputs.c"))
+            .arg(code.join(super::cc_support::GALEC_KERNEL_LIBRARY))
+            .arg("-lm")
+            .arg("-o")
+            .arg(&binary)
+            .output()
+            .unwrap();
+        assert!(
+            cc.status.success(),
+            "{target}: {}",
+            String::from_utf8_lossy(&cc.stderr)
+        );
+        assert!(Command::new(binary).status().unwrap().success(), "{target}");
+    }
+}
+
+fn assert_macro_output_bindings(root: &Path) {
+    let pc = root.join("ProductionCode/manifest.xml");
+    let ac = root.join("AlgorithmCode/manifest.xml");
+    let variables = element_attribute_maps(&ac, "RealVariable");
+    let components = element_attribute_maps(&pc, "Component");
+    let ids = element_attribute_maps(&pc, "ForeignVariableReference");
+    let bindings = element_attribute_maps(&pc, "FormalParameter")
+        .into_iter()
+        .filter_map(|mut row| row.remove("componentIdentifier"))
+        .collect::<Vec<_>>();
+    assert_eq!(ids.len(), bindings.len());
+    for name in ["FLT_MAX", "INT16_MAX", "UINT64_MAX"] {
+        let var = variables.iter().find(|v| v["name"] == name).unwrap();
+        let field = format!("{name}_2");
+        assert!(components.iter().any(|c| c["name"] == field));
+        let position = ids
+            .iter()
+            .position(|r| r["foreignRefId"] == var["id"])
+            .unwrap();
+        assert_eq!(bindings[position], field);
+    }
+}
+
+#[test]
+fn unproved_atan2_domain_is_rejected_before_export() {
+    let dir = tempdir().expect("tempdir");
+    let source = r#"model AtanDomain
+  input Real vertical;
+  input Real horizontal;
+  discrete output Real angle(start = 0.0);
+equation
+  when sample(0.0, 0.1) then
+    angle = atan2(vertical, horizontal);
+  end when;
+end AtanDomain;
+"#;
+    let fixture = write_fixture(dir.path(), "AtanDomain", source);
+    let out = dir.path().join("out");
+    let output = run_compile_galec_production(&fixture, &out);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        !output.status.success() && stderr.contains("EGT017") && stderr.contains("`atan2-domain`"),
+        "{stderr}"
+    );
+    assert!(!out.exists());
 }

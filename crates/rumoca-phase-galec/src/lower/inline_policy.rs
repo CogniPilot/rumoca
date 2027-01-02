@@ -151,6 +151,12 @@ impl<'a, 'dae> ExpressionLowerer<'a, 'dae> {
         if requested == rumoca_core::InlineAnnotation::Never
             || self.expansion_reenters(function)
             || !self.substitution_preserves_tensors(function_view)
+            // Expression substitution has no representation of a carried
+            // loop value. In particular, a scalar reduction's first update
+            // is not its result. Keep control flow and actions in the callee.
+            || !function_view.statements().all(|statement| {
+                matches!(statement, dae::FunctionStatementView::Assignment { .. })
+            })
         {
             return false;
         }
@@ -191,7 +197,7 @@ impl<'a, 'dae> ExpressionLowerer<'a, 'dae> {
     /// mechanism does not exist yet; refusing is how its absence stays a missed
     /// optimization instead of becoming an emitted defect.
     fn substitution_preserves_tensors(&self, function: dae::FunctionView<'dae>) -> bool {
-        if !self.emission.policy.is_certifiable() {
+        if !self.emission.policy.keeps_tensors() {
             // A caller that asked for expansion has accepted it; nothing here
             // has to refuse on the tensors' behalf. Unreachable today, because
             // the projection refuses a non-default scalarization axis outright.

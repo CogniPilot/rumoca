@@ -1,0 +1,6 @@
+# Request tiled first, with a checked portable fallback.
+objective = "preference"
+flash = 5120
+scratch = 28672
+stack = 1024
+ram = 32768

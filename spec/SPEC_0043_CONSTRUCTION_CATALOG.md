@@ -1216,7 +1216,7 @@ time, never a value.
 | Real types carry their checked representation; Integer carries its domain; Boolean remains Boolean. Rounding is not part of a value type and is not carried on the profile either, since one admitted mode discriminates nothing (SPEC_0047 4.20) | Shared typed program construction | No numeric erasure |
 | Slots derive exact scalar/aggregate type, storage class, mutability, shape, and source identity | Algorithm-block storage construction | Parallel layout metadata cannot disagree |
 | Method locals construct inside lexical scopes and cannot become persistent/interface slots | Method construction | Scratch lifetime stays bounded |
-| Startup, Recalibrate, and DoStep are each issued exactly once before root completion | Lifecycle construction | Partial lifecycle is unrepresentable |
+| All six block-interface functions (GAL-017) are each issued exactly once before root completion | Lifecycle construction | Partial lifecycle is unrepresentable |
 | Register insertion proves dominance and exact operand/result types before committing an operation | Typed program construction | Invalid bytecode cannot escape |
 | Aggregate copy, fill, constructor, projection, selection, and call-transfer operations prove shape, domain, and alias policy atomically | Aggregate program construction | Tensor relationships stay compact |
 | Calls prove exact arity, result cardinality, evaluation order, bounded acyclic reachability, and a complete ABI plan | Call construction | Templates do not invent call mechanics |

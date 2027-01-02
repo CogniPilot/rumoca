@@ -7,7 +7,7 @@
 {%- endmacro -%}
 {%- macro reference(value) -%}
 {%- if value.kind == "local" -%}{{ ref_part(value.value) }}
-{%- elif value.kind == "state" -%}self{% for part in value.value %}.{{ ref_part(part) }}{% endfor %}
+{%- elif value.kind == "state" -%}block{% for part in value.value %}.{{ ref_part(part) }}{% endfor %}
 {%- else -%}{{ fail_closed_reference_kind }}{%- endif -%}
 {%- endmacro -%}
 {%- macro binary_operator(value) -%}
@@ -27,7 +27,7 @@
 {%- macro expr(value) -%}
 {%- if value.kind == "bool" -%}{% if value.value %}true{% else %}false{% endif %}
 {%- elif value.kind == "integer" -%}{{ value.value }}
-{%- elif value.kind == "real" -%}{{ value.value | xs_double }}
+{%- elif value.kind == "real" -%}{% set literal = value.value | canonical_real %}{% if literal == "-0.0" %}((-1.0) * 0.0){% else %}{{ literal }}{% endif %}
 {%- elif value.kind == "ref" -%}{{ reference(value.value) }}
 {%- elif value.kind == "size" -%}size({{ reference(value.value.array) }}, {{ expr(value.value.dimension) }})
 {%- elif value.kind == "call" -%}{{ call(value.value) }}
@@ -35,9 +35,9 @@
 {%- elif value.kind == "if" -%}({% for branch in value.value.branches %}{% if loop.first %}if{% else %} elseif{% endif %} {{ expr(branch[0]) }} then {{ expr(branch[1]) }}{% endfor %} else {{ expr(value.value.else_value) }})
 {%- elif value.kind == "bounded_selection" -%}({% for branch in value.value.galec.branches %}{% if loop.first %}if{% else %} elseif{% endif %} {{ expr(branch[0]) }} then {{ expr(branch[1]) }}{% endfor %} else {{ expr(value.value.galec.else_value) }})
 {%- elif value.kind == "array" -%}{% raw %}{{% endraw %}{% for item in value.value %}{{ expr(item) }}{% if not loop.last %}, {% endif %}{% endfor %}{% raw %}}{% endraw %}
-{%- elif value.kind == "neg" -%}-{{ reference(value.value) }}
+{%- elif value.kind == "neg" -%}-{% if value.rank|default(0) > 0 %}.{% endif %}{{ reference(value.value) }}
 {%- elif value.kind == "not" -%}not {% if value.value.kind == "if" or value.value.kind == "paren" %}{{ expr(value.value) }}{% else %}({{ expr(value.value) }}){% endif %}
-{%- elif value.kind == "binary" -%}{{ operand(value.value.lhs, value.value.precedence_class.kind, value.value.associativity.kind, "left") }} {{ binary_operator(value.value.op) }} {{ operand(value.value.rhs, value.value.precedence_class.kind, value.value.associativity.kind, "right") }}
+{%- elif value.kind == "binary" -%}{{ operand(value.value.lhs, value.value.precedence_class.kind, value.value.associativity.kind, "left") }} {% if value.value.lhs.rank|default(0) > 0 %}.{% endif %}{{ binary_operator(value.value.op) }}{% if value.value.rhs.rank|default(0) > 0 %}.{% endif %} {{ operand(value.value.rhs, value.value.precedence_class.kind, value.value.associativity.kind, "right") }}
 {%- else -%}{{ fail_closed_expression_kind }}{%- endif -%}
 {%- endmacro -%}
 {%- macro declaration(value, prefix) -%}
@@ -61,7 +61,9 @@
 {%- if value.kind == "assignment" -%}
 {{ indentation(depth) }}{{ reference(value.value.target) }} := {{ expr(value.value.value) }};{{ "\n" }}
 {%- elif value.kind == "multi_assignment" -%}
-{%- if value.value.targets|length <= 2 and value.value.call.arguments|length <= 3 -%}
+{%- if value.value.targets|length == 1 -%}
+{{ indentation(depth) }}{{ reference(value.value.targets[0]) }} := {{ call(value.value.call) }};{{ "\n" }}
+{%- elif value.value.targets|length <= 2 and value.value.call.arguments|length <= 3 -%}
 {{ indentation(depth) }}({% for target in value.value.targets %}{{ reference(target) }}{% if not loop.last %}, {% endif %}{% endfor %}) := {{ call(value.value.call) }};{{ "\n" }}
 {%- else -%}
 {{ indentation(depth) }}({{ "\n" -}}
@@ -91,41 +93,37 @@
 {{- statements(value.value.body, depth + 1) -}}
 {{ indentation(depth) }}end for;{{ "\n" }}
 {%- elif value.kind == "limit" -%}
-{{ indentation(depth) }}limit {% for target in value.value %}{% if target.kind == "self_state" %}self{% elif target.kind == "reference" %}{{ reference(target.value) }}{% else %}{{ fail_closed_limit_kind }}{% endif %}{% if not loop.last %}, {% endif %}{% endfor %};{{ "\n" }}
+{{ indentation(depth) }}limit {% for target in value.value %}{% if target.kind == "self_state" %}block{% elif target.kind == "reference" %}{{ reference(target.value) }}{% else %}{{ fail_closed_limit_kind }}{% endif %}{% if not loop.last %}, {% endif %}{% endfor %};{{ "\n" }}
 {%- elif value.kind == "signal" -%}
 {{ indentation(depth) }}signal {% for signal in value.value %}{{ signal }}{% if not loop.last %}, {% endif %}{% endfor %};{{ "\n" }}
 {%- else -%}{{ fail_closed_statement_kind }}{%- endif -%}
 {%- endfor -%}
 {%- endmacro -%}
 {%- macro method(method_name, value, signals) -%}
-{{ indentation(1) }}method {{ method_name }}{{ "\n" }}
+{{ indentation(1) }}function {{ method_name }}{{ "\n" }}
 {%- if signals|length > 0 -%}
 {{ indentation(2) }}signals {% for signal in signals %}{{ signal }}{% if not loop.last %}, {% endif %}{% endfor %};{{ "\n" }}
 {%- endif -%}
-{%- if value.locals|length > 0 -%}
 {{ indentation(1) }}protected{{ "\n" }}
 {%- for local in value.locals -%}
 {{ indentation(2) }}{{ declaration(local, "") }}{{ "\n" }}
 {%- endfor -%}
-{%- endif -%}
 {{ indentation(1) }}algorithm{{ "\n" }}
 {{- statements(value.statements, 2) -}}
 {{ indentation(1) }}end {{ method_name }};{{ "\n" }}
 {%- endmacro -%}
 {%- macro user_function(value) -%}
-{{ indentation(1) }}{% if value.kind.kind == "stateless" %}function{% elif value.kind.kind == "stateful" %}method{% else %}{{ fail_closed_function_kind }}{% endif %} {{ name(value.name) }}{{ "\n" }}
+{{ indentation(1) }}function {{ name(value.name) }}{{ "\n" }}
 {%- if value.signals|length > 0 -%}
 {{ indentation(2) }}signals {% for signal in value.signals %}{{ signal }}{% if not loop.last %}, {% endif %}{% endfor %};{{ "\n" }}
 {%- endif -%}
 {%- for parameter in value.parameters -%}
 {{ indentation(2) }}{{ declaration(parameter.decl, "input " if parameter.direction.kind == "input" else "output " if parameter.direction.kind == "output" else fail_closed_parameter_direction) }}{{ "\n" }}
 {%- endfor -%}
-{%- if value.locals|length > 0 -%}
 {{ indentation(1) }}protected{{ "\n" }}
 {%- for local in value.locals -%}
 {{ indentation(2) }}{{ declaration(local, "") }}{{ "\n" }}
 {%- endfor -%}
-{%- endif -%}
 {{ indentation(1) }}algorithm{{ "\n" }}
 {{- statements(value.statements, 2) -}}
 {{ indentation(1) }}end {{ name(value.name) }};{{ "\n" }}
@@ -153,8 +151,11 @@ protected{{ "\n" }}
 {{- user_function(function) -}}
 {%- endfor -%}
 public{{ "\n" }}
-{{- method("Startup", block.startup, algorithm_code.methods.startup_signals) -}}
-{{- method("Recalibrate", block.recalibrate, algorithm_code.methods.recalibrate_signals) -}}
+{{- method("InitializeConstants", block.initialize_constants, algorithm_code.methods.initialize_constants_signals) -}}
+{{- method("InitializeTunableParameters", block.initialize_tunable_parameters, algorithm_code.methods.initialize_tunable_parameters_signals) -}}
+{{- method("InitializeDependentParameters", block.initialize_dependent_parameters, algorithm_code.methods.initialize_dependent_parameters_signals) -}}
+{{- method("InitializeInputs", block.initialize_inputs, algorithm_code.methods.initialize_inputs_signals) -}}
+{{- method("InitializeStatesAndOutputs", block.initialize_states_and_outputs, algorithm_code.methods.initialize_states_and_outputs_signals) -}}
 {{- method("DoStep", block.do_step, algorithm_code.methods.do_step_signals) -}}
 {%- for function in block.public_functions -%}
 {{- user_function(function) -}}

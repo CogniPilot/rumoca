@@ -23,7 +23,7 @@ pub use algorithm_block::{
     SolveAlgorithmBlock, SolveAlgorithmBlockConstructionError, SolveAlgorithmBlockDigest,
     SolveAlgorithmBlockDigestError, SolveAlgorithmCodeEntityKind, SolveAlgorithmCodeRef,
     SolveBlockCallLevels, SolveBlockFunctions, SolveBlockMethod, SolveBlockMethodKind,
-    SolveBlockSlotDeclaration, SolveStatusBinding,
+    SolveBlockSlotDeclaration, SolveBlockWorkspace, SolveStatusBinding,
 };
 pub(crate) use call::dependency::CheckedCallDependencyProjection;
 pub use call::dependency::SolveCallDependency;

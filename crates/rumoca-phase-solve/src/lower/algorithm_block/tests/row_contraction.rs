@@ -11,22 +11,38 @@ block Product
 protected
     constant Real period;
 public
-    method Startup
+    function InitializeConstants
+    protected
     algorithm
-        self.period := 0.01;
-        self.P := {{0.0, 0.0, 0.0, 0.0}, {0.0, 0.0, 0.0, 0.0}};
-    end Startup;
-    method Recalibrate
+        block.period := 1.0e-2;
+    end InitializeConstants;
+    function InitializeTunableParameters
+    protected
     algorithm
-    end Recalibrate;
-    method DoStep
+    end InitializeTunableParameters;
+    function InitializeDependentParameters
+    protected
+    algorithm
+    end InitializeDependentParameters;
+    function InitializeInputs
+    protected
+    algorithm
+        block.A := {{0.0, 0.0, 0.0}, {0.0, 0.0, 0.0}};
+        block.B := {{0.0, 0.0, 0.0, 0.0}, {0.0, 0.0, 0.0, 0.0}, {0.0, 0.0, 0.0, 0.0}};
+    end InitializeInputs;
+    function InitializeStatesAndOutputs
+    protected
+    algorithm
+        block.P := {{0.0, 0.0, 0.0, 0.0}, {0.0, 0.0, 0.0, 0.0}};
+    end InitializeStatesAndOutputs;
+    function DoStep
     protected
         Real work[4];
         Real left[2, 3];
         Real right[3, 4];
     algorithm
-        left := self.A;
-        right := self.B;
+        left := block.A;
+        right := block.B;
         work := {0.0, 0.0, 0.0, 0.0};
         for i in 1:2 loop
             for j in 1:4 loop
@@ -36,7 +52,7 @@ public
                 end for;
             end for;
             for j in 1:4 loop
-                self.P[i, j] := work[j];
+                block.P[i, j] := work[j];
             end for;
         end for;
     end DoStep;
@@ -109,7 +125,7 @@ fn find_row(program: &TypedProgram) -> Option<&SolveRowContraction> {
     })
 }
 
-fn lower(block: Block) -> SolveAlgorithmBlock {
+fn lower(block: Block) -> RefinedAlgorithmBlock {
     let package =
         AlgorithmCodePackage::construct(block, vec![None; 4], "period").expect("checked package");
     lower_algorithm_block(&package, binary32()).expect("checked Solve block")
@@ -134,7 +150,13 @@ fn startup(
     let mut slots = vec![None; block.slots().len()];
     slots[0] = Some(tensor(left, vec![2, 3]));
     slots[1] = Some(tensor(right, vec![3, 4]));
-    eval_algorithm_method(block, SolveBlockMethodKind::Startup, &mut slots).unwrap();
+    eval_algorithm_method(block, SolveBlockMethodKind::InitializeConstants, &mut slots).unwrap();
+    eval_algorithm_method(
+        block,
+        SolveBlockMethodKind::InitializeStatesAndOutputs,
+        &mut slots,
+    )
+    .unwrap();
     slots
 }
 

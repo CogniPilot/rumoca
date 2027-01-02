@@ -19,6 +19,7 @@ mod galec_fold_carry_in_place;
 mod galec_guarded_element_writes;
 mod galec_index_function_faults;
 mod galec_integer_sign;
+mod galec_loop_step;
 mod galec_parameter_ranges;
 mod galec_periodic_real;
 mod galec_signed_zero;
@@ -30,6 +31,8 @@ mod galec_solve_c_inline_fp;
 mod galec_solve_digest_routing;
 mod galec_solve_refinement;
 mod galec_store_order;
+#[cfg(feature = "fmu-packaging")]
+mod galec_tiled_product;
 
 #[cfg(feature = "fmu-packaging")]
 mod cli_target_galec;

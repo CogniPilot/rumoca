@@ -294,6 +294,36 @@ pub trait GalecGrammarTrait {
         Ok(())
     }
 
+    /// Semantic action for non-terminal 'neg_operator'
+    fn neg_operator(&mut self, _arg: &NegOperator) -> Result<()> {
+        Ok(())
+    }
+
+    /// Semantic action for non-terminal 'add_plus'
+    fn add_plus(&mut self, _arg: &AddPlus) -> Result<()> {
+        Ok(())
+    }
+
+    /// Semantic action for non-terminal 'add_minus'
+    fn add_minus(&mut self, _arg: &AddMinus) -> Result<()> {
+        Ok(())
+    }
+
+    /// Semantic action for non-terminal 'mul_times'
+    fn mul_times(&mut self, _arg: &MulTimes) -> Result<()> {
+        Ok(())
+    }
+
+    /// Semantic action for non-terminal 'mul_divide'
+    fn mul_divide(&mut self, _arg: &MulDivide) -> Result<()> {
+        Ok(())
+    }
+
+    /// Semantic action for non-terminal 'power_operator'
+    fn power_operator(&mut self, _arg: &PowerOperator) -> Result<()> {
+        Ok(())
+    }
+
     /// Semantic action for non-terminal 'relational_operator'
     fn relational_operator(&mut self, _arg: &RelationalOperator) -> Result<()> {
         Ok(())
@@ -340,29 +370,7 @@ pub trait GalecGrammarTrait {
 //
 
 ///
-/// Type derived for production 18
-///
-/// `function_declarationGroup: 'function';`
-///
-#[allow(dead_code)]
-#[derive(Debug, Clone)]
-pub struct FunctionDeclarationGroupFunction {
-    pub function: crate::parse::token::ParserToken, /* function */
-}
-
-///
-/// Type derived for production 19
-///
-/// `function_declarationGroup: 'method';`
-///
-#[allow(dead_code)]
-#[derive(Debug, Clone)]
-pub struct FunctionDeclarationGroupMethod {
-    pub method: crate::parse::token::ParserToken, /* method */
-}
-
-///
-/// Type derived for production 35
+/// Type derived for production 31
 ///
 /// `state_entity_declarationOptGroup: 'constant';`
 ///
@@ -373,7 +381,7 @@ pub struct StateEntityDeclarationOptGroupConstant {
 }
 
 ///
-/// Type derived for production 36
+/// Type derived for production 32
 ///
 /// `state_entity_declarationOptGroup: 'parameter';`
 ///
@@ -384,7 +392,7 @@ pub struct StateEntityDeclarationOptGroupParameter {
 }
 
 ///
-/// Type derived for production 37
+/// Type derived for production 33
 ///
 /// `state_entity_declarationOptGroup: 'input';`
 ///
@@ -395,7 +403,7 @@ pub struct StateEntityDeclarationOptGroupInput {
 }
 
 ///
-/// Type derived for production 38
+/// Type derived for production 34
 ///
 /// `state_entity_declarationOptGroup: 'output';`
 ///
@@ -406,7 +414,7 @@ pub struct StateEntityDeclarationOptGroupOutput {
 }
 
 ///
-/// Type derived for production 41
+/// Type derived for production 37
 ///
 /// `parameter_declarationGroup: 'input';`
 ///
@@ -417,7 +425,7 @@ pub struct ParameterDeclarationGroupInput {
 }
 
 ///
-/// Type derived for production 42
+/// Type derived for production 38
 ///
 /// `parameter_declarationGroup: 'output';`
 ///
@@ -428,7 +436,7 @@ pub struct ParameterDeclarationGroupOutput {
 }
 
 ///
-/// Type derived for production 49
+/// Type derived for production 45
 ///
 /// `declared_type: 'Boolean';`
 ///
@@ -439,7 +447,7 @@ pub struct DeclaredTypeBoolean {
 }
 
 ///
-/// Type derived for production 50
+/// Type derived for production 46
 ///
 /// `declared_type: 'Integer';`
 ///
@@ -450,7 +458,7 @@ pub struct DeclaredTypeInteger {
 }
 
 ///
-/// Type derived for production 51
+/// Type derived for production 47
 ///
 /// `declared_type: 'Real';`
 ///
@@ -461,7 +469,7 @@ pub struct DeclaredTypeReal {
 }
 
 ///
-/// Type derived for production 52
+/// Type derived for production 48
 ///
 /// `declared_type: name;`
 ///
@@ -472,7 +480,7 @@ pub struct DeclaredTypeName {
 }
 
 ///
-/// Type derived for production 56
+/// Type derived for production 52
 ///
 /// `dimension: ':';`
 ///
@@ -483,7 +491,7 @@ pub struct DimensionColon {
 }
 
 ///
-/// Type derived for production 57
+/// Type derived for production 53
 ///
 /// `dimension: expression;`
 ///
@@ -494,7 +502,7 @@ pub struct DimensionExpression {
 }
 
 ///
-/// Type derived for production 63
+/// Type derived for production 59
 ///
 /// `statementGroup: name_headed_statement;`
 ///
@@ -505,7 +513,7 @@ pub struct StatementGroupNameHeadedStatement {
 }
 
 ///
-/// Type derived for production 64
+/// Type derived for production 60
 ///
 /// `statementGroup: state_assignment;`
 ///
@@ -516,7 +524,7 @@ pub struct StatementGroupStateAssignment {
 }
 
 ///
-/// Type derived for production 65
+/// Type derived for production 61
 ///
 /// `statementGroup: multi_assignment;`
 ///
@@ -527,7 +535,7 @@ pub struct StatementGroupMultiAssignment {
 }
 
 ///
-/// Type derived for production 66
+/// Type derived for production 62
 ///
 /// `statementGroup: if_statement;`
 ///
@@ -538,7 +546,7 @@ pub struct StatementGroupIfStatement {
 }
 
 ///
-/// Type derived for production 67
+/// Type derived for production 63
 ///
 /// `statementGroup: for_loop;`
 ///
@@ -549,7 +557,7 @@ pub struct StatementGroupForLoop {
 }
 
 ///
-/// Type derived for production 68
+/// Type derived for production 64
 ///
 /// `statementGroup: limit_statement;`
 ///
@@ -560,7 +568,7 @@ pub struct StatementGroupLimitStatement {
 }
 
 ///
-/// Type derived for production 69
+/// Type derived for production 65
 ///
 /// `statementGroup: error_signal_statement;`
 ///
@@ -571,7 +579,7 @@ pub struct StatementGroupErrorSignalStatement {
 }
 
 ///
-/// Type derived for production 71
+/// Type derived for production 67
 ///
 /// `name_headed_statementGroup: call_args;`
 ///
@@ -582,7 +590,7 @@ pub struct NameHeadedStatementGroupCallArgs {
 }
 
 ///
-/// Type derived for production 72
+/// Type derived for production 68
 ///
 /// `name_headed_statementGroup: name_headed_statementOpt /* Option */ ':='^ /* Clipped */ expression;`
 ///
@@ -594,7 +602,7 @@ pub struct NameHeadedStatementGroupNameHeadedStatementOptColonEquExpression {
 }
 
 ///
-/// Type derived for production 92
+/// Type derived for production 88
 ///
 /// `condition: error_signal_check;`
 ///
@@ -605,7 +613,7 @@ pub struct ConditionErrorSignalCheck {
 }
 
 ///
-/// Type derived for production 93
+/// Type derived for production 89
 ///
 /// `condition: expression;`
 ///
@@ -616,18 +624,18 @@ pub struct ConditionExpression {
 }
 
 ///
-/// Type derived for production 119
+/// Type derived for production 115
 ///
-/// `limit_target: 'self'^ /* Clipped */ limit_targetOpt /* Option */;`
+/// `limit_target: 'block'^ /* Clipped */ limit_targetOpt /* Option */;`
 ///
 #[allow(dead_code)]
 #[derive(Debug, Clone)]
-pub struct LimitTargetSelfLimitTargetOpt {
+pub struct LimitTargetBlockLimitTargetOpt {
     pub limit_target_opt: Option<LimitTargetOpt>,
 }
 
 ///
-/// Type derived for production 120
+/// Type derived for production 116
 ///
 /// `limit_target: local_reference;`
 ///
@@ -638,7 +646,7 @@ pub struct LimitTargetLocalReference {
 }
 
 ///
-/// Type derived for production 123
+/// Type derived for production 119
 ///
 /// `reference: state_reference;`
 ///
@@ -649,7 +657,7 @@ pub struct ReferenceStateReference {
 }
 
 ///
-/// Type derived for production 124
+/// Type derived for production 120
 ///
 /// `reference: local_reference;`
 ///
@@ -660,7 +668,7 @@ pub struct ReferenceLocalReference {
 }
 
 ///
-/// Type derived for production 166
+/// Type derived for production 162
 ///
 /// `unary_expr: neg;`
 ///
@@ -671,7 +679,7 @@ pub struct UnaryExprNeg {
 }
 
 ///
-/// Type derived for production 167
+/// Type derived for production 163
 ///
 /// `unary_expr: not_expr;`
 ///
@@ -682,7 +690,7 @@ pub struct UnaryExprNotExpr {
 }
 
 ///
-/// Type derived for production 168
+/// Type derived for production 164
 ///
 /// `unary_expr: primary;`
 ///
@@ -693,7 +701,7 @@ pub struct UnaryExprPrimary {
 }
 
 ///
-/// Type derived for production 171
+/// Type derived for production 167
 ///
 /// `primary: constant;`
 ///
@@ -704,7 +712,7 @@ pub struct PrimaryConstant {
 }
 
 ///
-/// Type derived for production 172
+/// Type derived for production 168
 ///
 /// `primary: dimension_query;`
 ///
@@ -715,7 +723,7 @@ pub struct PrimaryDimensionQuery {
 }
 
 ///
-/// Type derived for production 173
+/// Type derived for production 169
 ///
 /// `primary: reference_or_call;`
 ///
@@ -726,7 +734,7 @@ pub struct PrimaryReferenceOrCall {
 }
 
 ///
-/// Type derived for production 174
+/// Type derived for production 170
 ///
 /// `primary: parenthesized_or_if;`
 ///
@@ -737,7 +745,7 @@ pub struct PrimaryParenthesizedOrIf {
 }
 
 ///
-/// Type derived for production 175
+/// Type derived for production 171
 ///
 /// `primary: multi_dimension_constructor;`
 ///
@@ -748,7 +756,7 @@ pub struct PrimaryMultiDimensionConstructor {
 }
 
 ///
-/// Type derived for production 176
+/// Type derived for production 172
 ///
 /// `reference_or_call: state_reference;`
 ///
@@ -759,7 +767,7 @@ pub struct ReferenceOrCallStateReference {
 }
 
 ///
-/// Type derived for production 177
+/// Type derived for production 173
 ///
 /// `reference_or_call: local_ref_or_call;`
 ///
@@ -770,7 +778,7 @@ pub struct ReferenceOrCallLocalRefOrCall {
 }
 
 ///
-/// Type derived for production 180
+/// Type derived for production 176
 ///
 /// `local_ref_or_callOptGroup: call_args;`
 ///
@@ -781,7 +789,7 @@ pub struct LocalRefOrCallOptGroupCallArgs {
 }
 
 ///
-/// Type derived for production 181
+/// Type derived for production 177
 ///
 /// `local_ref_or_callOptGroup: computed_dimensions;`
 ///
@@ -792,7 +800,7 @@ pub struct LocalRefOrCallOptGroupComputedDimensions {
 }
 
 ///
-/// Type derived for production 185
+/// Type derived for production 181
 ///
 /// `parenthesized_or_ifGroup: if_expression;`
 ///
@@ -803,7 +811,7 @@ pub struct ParenthesizedOrIfGroupIfExpression {
 }
 
 ///
-/// Type derived for production 186
+/// Type derived for production 182
 ///
 /// `parenthesized_or_ifGroup: expression;`
 ///
@@ -814,7 +822,7 @@ pub struct ParenthesizedOrIfGroupExpression {
 }
 
 ///
-/// Type derived for production 193
+/// Type derived for production 189
 ///
 /// `constant: 'true';`
 ///
@@ -825,7 +833,7 @@ pub struct ConstantTrue {
 }
 
 ///
-/// Type derived for production 194
+/// Type derived for production 190
 ///
 /// `constant: 'false';`
 ///
@@ -836,7 +844,7 @@ pub struct ConstantFalse {
 }
 
 ///
-/// Type derived for production 195
+/// Type derived for production 191
 ///
 /// `constant: integer;`
 ///
@@ -847,7 +855,7 @@ pub struct ConstantInteger {
 }
 
 ///
-/// Type derived for production 196
+/// Type derived for production 192
 ///
 /// `constant: real;`
 ///
@@ -858,51 +866,293 @@ pub struct ConstantReal {
 }
 
 ///
-/// Type derived for production 197
+/// Type derived for production 193
 ///
-/// `add_operator: '+';`
+/// `add_operator: add_plus;`
 ///
 #[allow(dead_code)]
 #[derive(Debug, Clone)]
-pub struct AddOperatorPlus {
-    pub plus: crate::parse::token::ParserToken, /* + */
+pub struct AddOperatorAddPlus {
+    pub add_plus: AddPlus,
+}
+
+///
+/// Type derived for production 194
+///
+/// `add_operator: add_minus;`
+///
+#[allow(dead_code)]
+#[derive(Debug, Clone)]
+pub struct AddOperatorAddMinus {
+    pub add_minus: AddMinus,
+}
+
+///
+/// Type derived for production 195
+///
+/// `mul_operator: mul_times;`
+///
+#[allow(dead_code)]
+#[derive(Debug, Clone)]
+pub struct MulOperatorMulTimes {
+    pub mul_times: MulTimes,
+}
+
+///
+/// Type derived for production 196
+///
+/// `mul_operator: mul_divide;`
+///
+#[allow(dead_code)]
+#[derive(Debug, Clone)]
+pub struct MulOperatorMulDivide {
+    pub mul_divide: MulDivide,
+}
+
+///
+/// Type derived for production 197
+///
+/// `neg_operator: '-';`
+///
+#[allow(dead_code)]
+#[derive(Debug, Clone)]
+pub struct NegOperatorMinus {
+    pub minus: crate::parse::token::ParserToken, /* - */
 }
 
 ///
 /// Type derived for production 198
 ///
-/// `add_operator: '-';`
+/// `neg_operator: '-.';`
 ///
 #[allow(dead_code)]
 #[derive(Debug, Clone)]
-pub struct AddOperatorMinus {
-    pub minus: crate::parse::token::ParserToken, /* - */
+pub struct NegOperatorMinusDot {
+    pub minus_dot: crate::parse::token::ParserToken, /* -. */
 }
 
 ///
 /// Type derived for production 199
 ///
-/// `mul_operator: '*';`
+/// `add_plus: '+';`
 ///
 #[allow(dead_code)]
 #[derive(Debug, Clone)]
-pub struct MulOperatorStar {
-    pub star: crate::parse::token::ParserToken, /* * */
+pub struct AddPlusPlus {
+    pub plus: crate::parse::token::ParserToken, /* + */
 }
 
 ///
 /// Type derived for production 200
 ///
-/// `mul_operator: '/';`
+/// `add_plus: '.+';`
 ///
 #[allow(dead_code)]
 #[derive(Debug, Clone)]
-pub struct MulOperatorSlash {
-    pub slash: crate::parse::token::ParserToken, /* / */
+pub struct AddPlusDotPlus {
+    pub dot_plus: crate::parse::token::ParserToken, /* .+ */
 }
 
 ///
 /// Type derived for production 201
+///
+/// `add_plus: '+.';`
+///
+#[allow(dead_code)]
+#[derive(Debug, Clone)]
+pub struct AddPlusPlusDot {
+    pub plus_dot: crate::parse::token::ParserToken, /* +. */
+}
+
+///
+/// Type derived for production 202
+///
+/// `add_plus: '.+.';`
+///
+#[allow(dead_code)]
+#[derive(Debug, Clone)]
+pub struct AddPlusDotPlusDot {
+    pub dot_plus_dot: crate::parse::token::ParserToken, /* .+. */
+}
+
+///
+/// Type derived for production 203
+///
+/// `add_minus: '-';`
+///
+#[allow(dead_code)]
+#[derive(Debug, Clone)]
+pub struct AddMinusMinus {
+    pub minus: crate::parse::token::ParserToken, /* - */
+}
+
+///
+/// Type derived for production 204
+///
+/// `add_minus: '.-';`
+///
+#[allow(dead_code)]
+#[derive(Debug, Clone)]
+pub struct AddMinusDotMinus {
+    pub dot_minus: crate::parse::token::ParserToken, /* .- */
+}
+
+///
+/// Type derived for production 205
+///
+/// `add_minus: '-.';`
+///
+#[allow(dead_code)]
+#[derive(Debug, Clone)]
+pub struct AddMinusMinusDot {
+    pub minus_dot: crate::parse::token::ParserToken, /* -. */
+}
+
+///
+/// Type derived for production 206
+///
+/// `add_minus: '.-.';`
+///
+#[allow(dead_code)]
+#[derive(Debug, Clone)]
+pub struct AddMinusDotMinusDot {
+    pub dot_minus_dot: crate::parse::token::ParserToken, /* .-. */
+}
+
+///
+/// Type derived for production 207
+///
+/// `mul_times: '*';`
+///
+#[allow(dead_code)]
+#[derive(Debug, Clone)]
+pub struct MulTimesStar {
+    pub star: crate::parse::token::ParserToken, /* * */
+}
+
+///
+/// Type derived for production 208
+///
+/// `mul_times: '.*';`
+///
+#[allow(dead_code)]
+#[derive(Debug, Clone)]
+pub struct MulTimesDotStar {
+    pub dot_star: crate::parse::token::ParserToken, /* .* */
+}
+
+///
+/// Type derived for production 209
+///
+/// `mul_times: '*.';`
+///
+#[allow(dead_code)]
+#[derive(Debug, Clone)]
+pub struct MulTimesStarDot {
+    pub star_dot: crate::parse::token::ParserToken, /* *. */
+}
+
+///
+/// Type derived for production 210
+///
+/// `mul_times: '.*.';`
+///
+#[allow(dead_code)]
+#[derive(Debug, Clone)]
+pub struct MulTimesDotStarDot {
+    pub dot_star_dot: crate::parse::token::ParserToken, /* .*. */
+}
+
+///
+/// Type derived for production 211
+///
+/// `mul_divide: '/';`
+///
+#[allow(dead_code)]
+#[derive(Debug, Clone)]
+pub struct MulDivideSlash {
+    pub slash: crate::parse::token::ParserToken, /* / */
+}
+
+///
+/// Type derived for production 212
+///
+/// `mul_divide: './';`
+///
+#[allow(dead_code)]
+#[derive(Debug, Clone)]
+pub struct MulDivideDotSlash {
+    pub dot_slash: crate::parse::token::ParserToken, /* ./ */
+}
+
+///
+/// Type derived for production 213
+///
+/// `mul_divide: '/.';`
+///
+#[allow(dead_code)]
+#[derive(Debug, Clone)]
+pub struct MulDivideSlashDot {
+    pub slash_dot: crate::parse::token::ParserToken, /* /. */
+}
+
+///
+/// Type derived for production 214
+///
+/// `mul_divide: './.';`
+///
+#[allow(dead_code)]
+#[derive(Debug, Clone)]
+pub struct MulDivideDotSlashDot {
+    pub dot_slash_dot: crate::parse::token::ParserToken, /* ./. */
+}
+
+///
+/// Type derived for production 215
+///
+/// `power_operator: '^';`
+///
+#[allow(dead_code)]
+#[derive(Debug, Clone)]
+pub struct PowerOperatorCircumflex {
+    pub circumflex: crate::parse::token::ParserToken, /* ^ */
+}
+
+///
+/// Type derived for production 216
+///
+/// `power_operator: '.^';`
+///
+#[allow(dead_code)]
+#[derive(Debug, Clone)]
+pub struct PowerOperatorDotCircumflex {
+    pub dot_circumflex: crate::parse::token::ParserToken, /* .^ */
+}
+
+///
+/// Type derived for production 217
+///
+/// `power_operator: '^.';`
+///
+#[allow(dead_code)]
+#[derive(Debug, Clone)]
+pub struct PowerOperatorCircumflexDot {
+    pub circumflex_dot: crate::parse::token::ParserToken, /* ^. */
+}
+
+///
+/// Type derived for production 218
+///
+/// `power_operator: '.^.';`
+///
+#[allow(dead_code)]
+#[derive(Debug, Clone)]
+pub struct PowerOperatorDotCircumflexDot {
+    pub dot_circumflex_dot: crate::parse::token::ParserToken, /* .^. */
+}
+
+///
+/// Type derived for production 219
 ///
 /// `relational_operator: '<=';`
 ///
@@ -913,7 +1163,7 @@ pub struct RelationalOperatorLTEqu {
 }
 
 ///
-/// Type derived for production 202
+/// Type derived for production 220
 ///
 /// `relational_operator: '>=';`
 ///
@@ -924,7 +1174,7 @@ pub struct RelationalOperatorGTEqu {
 }
 
 ///
-/// Type derived for production 203
+/// Type derived for production 221
 ///
 /// `relational_operator: '<';`
 ///
@@ -935,7 +1185,7 @@ pub struct RelationalOperatorLT {
 }
 
 ///
-/// Type derived for production 204
+/// Type derived for production 222
 ///
 /// `relational_operator: '>';`
 ///
@@ -946,7 +1196,7 @@ pub struct RelationalOperatorGT {
 }
 
 ///
-/// Type derived for production 205
+/// Type derived for production 223
 ///
 /// `equality_operator: '==';`
 ///
@@ -957,7 +1207,7 @@ pub struct EqualityOperatorEquEqu {
 }
 
 ///
-/// Type derived for production 206
+/// Type derived for production 224
 ///
 /// `equality_operator: '<>';`
 ///
@@ -968,7 +1218,7 @@ pub struct EqualityOperatorLTGT {
 }
 
 ///
-/// Type derived for production 207
+/// Type derived for production 225
 ///
 /// `name: ident;`
 ///
@@ -979,7 +1229,7 @@ pub struct NameIdent {
 }
 
 ///
-/// Type derived for production 208
+/// Type derived for production 226
 ///
 /// `name: quoted;`
 ///
@@ -995,13 +1245,37 @@ pub struct NameQuoted {
 //
 
 ///
+/// Type derived for non-terminal add_minus
+///
+#[allow(dead_code)]
+#[derive(Debug, Clone)]
+pub enum AddMinus {
+    Minus(AddMinusMinus),
+    DotMinus(AddMinusDotMinus),
+    MinusDot(AddMinusMinusDot),
+    DotMinusDot(AddMinusDotMinusDot),
+}
+
+///
 /// Type derived for non-terminal add_operator
 ///
 #[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub enum AddOperator {
-    Plus(AddOperatorPlus),
-    Minus(AddOperatorMinus),
+    AddPlus(AddOperatorAddPlus),
+    AddMinus(AddOperatorAddMinus),
+}
+
+///
+/// Type derived for non-terminal add_plus
+///
+#[allow(dead_code)]
+#[derive(Debug, Clone)]
+pub enum AddPlus {
+    Plus(AddPlusPlus),
+    DotPlus(AddPlusDotPlus),
+    PlusDot(AddPlusPlusDot),
+    DotPlusDot(AddPlusDotPlusDot),
 }
 
 ///
@@ -1406,23 +1680,12 @@ pub struct FunctionCall {
 #[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct FunctionDeclaration {
-    pub function_declaration_group: FunctionDeclarationGroup,
     pub name: rumoca_ir_galec::ast::Name,
     pub function_declaration_opt: Option<FunctionDeclarationOpt>,
     pub function_declaration_list: Vec<FunctionDeclarationList>,
-    pub function_declaration_opt0: Option<FunctionDeclarationOpt0>,
     pub function_declaration_list0: Vec<FunctionDeclarationList0>,
+    pub function_declaration_list1: Vec<FunctionDeclarationList1>,
     pub name0: rumoca_ir_galec::ast::Name,
-}
-
-///
-/// Type derived for non-terminal function_declarationGroup
-///
-#[allow(dead_code)]
-#[derive(Debug, Clone)]
-pub enum FunctionDeclarationGroup {
-    Function(FunctionDeclarationGroupFunction),
-    Method(FunctionDeclarationGroupMethod),
 }
 
 ///
@@ -1440,6 +1703,15 @@ pub struct FunctionDeclarationList {
 #[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct FunctionDeclarationList0 {
+    pub local_variable_declaration: LocalVariableDeclaration,
+}
+
+///
+/// Type derived for non-terminal function_declarationList1
+///
+#[allow(dead_code)]
+#[derive(Debug, Clone)]
+pub struct FunctionDeclarationList1 {
     pub statement: crate::parse::stmt::ParsedStatement,
 }
 
@@ -1450,24 +1722,6 @@ pub struct FunctionDeclarationList0 {
 #[derive(Debug, Clone)]
 pub struct FunctionDeclarationOpt {
     pub signal_interface: SignalInterface,
-}
-
-///
-/// Type derived for non-terminal function_declarationOpt0
-///
-#[allow(dead_code)]
-#[derive(Debug, Clone)]
-pub struct FunctionDeclarationOpt0 {
-    pub function_declaration_opt0_list: Vec<FunctionDeclarationOpt0List>,
-}
-
-///
-/// Type derived for non-terminal function_declarationOpt0List
-///
-#[allow(dead_code)]
-#[derive(Debug, Clone)]
-pub struct FunctionDeclarationOpt0List {
-    pub local_variable_declaration: LocalVariableDeclaration,
 }
 
 ///
@@ -1596,7 +1850,7 @@ pub struct LimitStatementList {
 #[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub enum LimitTarget {
-    SelfLimitTargetOpt(LimitTargetSelfLimitTargetOpt),
+    BlockLimitTargetOpt(LimitTargetBlockLimitTargetOpt),
     LocalReference(LimitTargetLocalReference),
 }
 
@@ -1705,13 +1959,37 @@ pub struct LogicalOrExprList {
 }
 
 ///
+/// Type derived for non-terminal mul_divide
+///
+#[allow(dead_code)]
+#[derive(Debug, Clone)]
+pub enum MulDivide {
+    Slash(MulDivideSlash),
+    DotSlash(MulDivideDotSlash),
+    SlashDot(MulDivideSlashDot),
+    DotSlashDot(MulDivideDotSlashDot),
+}
+
+///
 /// Type derived for non-terminal mul_operator
 ///
 #[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub enum MulOperator {
-    Star(MulOperatorStar),
-    Slash(MulOperatorSlash),
+    MulTimes(MulOperatorMulTimes),
+    MulDivide(MulOperatorMulDivide),
+}
+
+///
+/// Type derived for non-terminal mul_times
+///
+#[allow(dead_code)]
+#[derive(Debug, Clone)]
+pub enum MulTimes {
+    Star(MulTimesStar),
+    DotStar(MulTimesDotStar),
+    StarDot(MulTimesStarDot),
+    DotStarDot(MulTimesDotStarDot),
 }
 
 ///
@@ -1830,7 +2108,18 @@ pub struct NameHeadedStatementOpt {
 #[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct Neg {
+    pub neg_operator: NegOperator,
     pub reference: rumoca_ir_galec::ast::Reference,
+}
+
+///
+/// Type derived for non-terminal neg_operator
+///
+#[allow(dead_code)]
+#[derive(Debug, Clone)]
+pub enum NegOperator {
+    Minus(NegOperatorMinus),
+    MinusDot(NegOperatorMinusDot),
 }
 
 ///
@@ -1897,8 +2186,20 @@ pub struct PowerExpr {
 #[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct PowerExprList {
-    pub circumflex: crate::parse::token::ParserToken, /* ^ */
+    pub power_operator: PowerOperator,
     pub unary_expr: rumoca_ir_galec::ast::Expression,
+}
+
+///
+/// Type derived for non-terminal power_operator
+///
+#[allow(dead_code)]
+#[derive(Debug, Clone)]
+pub enum PowerOperator {
+    Circumflex(PowerOperatorCircumflex),
+    DotCircumflex(PowerOperatorDotCircumflex),
+    CircumflexDot(PowerOperatorCircumflexDot),
+    DotCircumflexDot(PowerOperatorDotCircumflexDot),
 }
 
 ///
@@ -2118,7 +2419,7 @@ pub enum StateEntityDeclarationOptGroup {
 #[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct StateReference {
-    pub owner: crate::parse::token::ParserToken, /* self */
+    pub owner: crate::parse::token::ParserToken, /* block */
     pub state_reference_tail: StateReferenceTail,
 }
 
@@ -2215,7 +2516,9 @@ pub struct VariableDeclarationOpt0 {
 #[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub enum ASTType {
+    AddMinus(AddMinus),
     AddOperator(AddOperator),
+    AddPlus(AddPlus),
     AdditiveExpr(AdditiveExpr),
     AdditiveExprList(Vec<AdditiveExprList>),
     Block(Block),
@@ -2257,12 +2560,10 @@ pub enum ASTType {
     ForLoopList(Vec<ForLoopList>),
     FunctionCall(FunctionCall),
     FunctionDeclaration(FunctionDeclaration),
-    FunctionDeclarationGroup(FunctionDeclarationGroup),
     FunctionDeclarationList(Vec<FunctionDeclarationList>),
     FunctionDeclarationList0(Vec<FunctionDeclarationList0>),
+    FunctionDeclarationList1(Vec<FunctionDeclarationList1>),
     FunctionDeclarationOpt(Option<FunctionDeclarationOpt>),
-    FunctionDeclarationOpt0(Option<FunctionDeclarationOpt0>),
-    FunctionDeclarationOpt0List(Vec<FunctionDeclarationOpt0List>),
     Ident(Ident),
     IfExpression(IfExpression),
     IfExpressionList(Vec<IfExpressionList>),
@@ -2287,7 +2588,9 @@ pub enum ASTType {
     LogicalAndExprList(Vec<LogicalAndExprList>),
     LogicalOrExpr(LogicalOrExpr),
     LogicalOrExprList(Vec<LogicalOrExprList>),
+    MulDivide(MulDivide),
     MulOperator(MulOperator),
+    MulTimes(MulTimes),
     MultiAssignment(MultiAssignment),
     MultiAssignmentOpt(Option<MultiAssignmentOpt>),
     MultiAssignmentOptList(Vec<MultiAssignmentOptList>),
@@ -2300,6 +2603,7 @@ pub enum ASTType {
     NameHeadedStatementGroup(NameHeadedStatementGroup),
     NameHeadedStatementOpt(Option<NameHeadedStatementOpt>),
     Neg(Neg),
+    NegOperator(NegOperator),
     NotExpr(NotExpr),
     ParameterDeclaration(ParameterDeclaration),
     ParameterDeclarationGroup(ParameterDeclarationGroup),
@@ -2307,6 +2611,7 @@ pub enum ASTType {
     ParenthesizedOrIfGroup(ParenthesizedOrIfGroup),
     PowerExpr(PowerExpr),
     PowerExprList(Vec<PowerExprList>),
+    PowerOperator(PowerOperator),
     Primary(Primary),
     Quoted(Quoted),
     RangeAttr(RangeAttr),
@@ -2814,18 +3119,19 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
 
     /// Semantic action for production 17:
     ///
-    /// `function_declaration: function_declarationGroup name function_declarationOpt /* Option */ function_declarationList /* Vec */ function_declarationOpt0 /* Option */ 'algorithm'^ /* Clipped */ function_declarationList0 /* Vec */ 'end'^ /* Clipped */ name ';'^ /* Clipped */;`
+    /// `function_declaration: 'function'^ /* Clipped */ name function_declarationOpt /* Option */ function_declarationList /* Vec */ 'protected'^ /* Clipped */ function_declarationList0 /* Vec */ 'algorithm'^ /* Clipped */ function_declarationList1 /* Vec */ 'end'^ /* Clipped */ name ';'^ /* Clipped */;`
     ///
     #[parol_runtime::function_name::named]
     fn function_declaration(
         &mut self,
-        _function_declaration_group: &ParseTreeType<'t>,
+        _function: &ParseTreeType<'t>,
         _name: &ParseTreeType<'t>,
         _function_declaration_opt: &ParseTreeType<'t>,
         _function_declaration_list: &ParseTreeType<'t>,
-        _function_declaration_opt0: &ParseTreeType<'t>,
-        _algorithm: &ParseTreeType<'t>,
+        _protected: &ParseTreeType<'t>,
         _function_declaration_list0: &ParseTreeType<'t>,
+        _algorithm: &ParseTreeType<'t>,
+        _function_declaration_list1: &ParseTreeType<'t>,
         _end: &ParseTreeType<'t>,
         _name0: &ParseTreeType<'t>,
         _semicolon: &ParseTreeType<'t>,
@@ -2833,16 +3139,16 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         let context = function_name!();
         trace!("{}", self.trace_item_stack(context));
         let name0 = pop_item!(self, name0, Name, context);
+        let function_declaration_list1 = pop_and_reverse_item!(
+            self,
+            function_declaration_list1,
+            FunctionDeclarationList1,
+            context
+        );
         let function_declaration_list0 = pop_and_reverse_item!(
             self,
             function_declaration_list0,
             FunctionDeclarationList0,
-            context
-        );
-        let function_declaration_opt0 = pop_item!(
-            self,
-            function_declaration_opt0,
-            FunctionDeclarationOpt0,
             context
         );
         let function_declaration_list = pop_and_reverse_item!(
@@ -2858,21 +3164,14 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
             context
         );
         let name = pop_item!(self, name, Name, context);
-        let function_declaration_group = pop_item!(
-            self,
-            function_declaration_group,
-            FunctionDeclarationGroup,
-            context
-        );
         let function_declaration_built = FunctionDeclaration {
-            function_declaration_group,
             name: (&name)
                 .try_into()
                 .map_err(parol_runtime::ParolError::UserError)?,
             function_declaration_opt,
             function_declaration_list,
-            function_declaration_opt0,
             function_declaration_list0,
+            function_declaration_list1,
             name0: (&name0)
                 .try_into()
                 .map_err(parol_runtime::ParolError::UserError)?,
@@ -2889,21 +3188,32 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
 
     /// Semantic action for production 18:
     ///
-    /// `function_declarationGroup: 'function';`
+    /// `function_declarationList1 /* Vec<T>::Push */: statement function_declarationList1;`
     ///
     #[parol_runtime::function_name::named]
-    fn function_declaration_group_0(&mut self, function: &ParseTreeType<'t>) -> Result<()> {
+    fn function_declaration_list1_0(
+        &mut self,
+        _statement: &ParseTreeType<'t>,
+        _function_declaration_list1: &ParseTreeType<'t>,
+    ) -> Result<()> {
         let context = function_name!();
         trace!("{}", self.trace_item_stack(context));
-        let function = function
-            .token()?
-            .try_into()
-            .map_err(parol_runtime::ParolError::UserError)?;
-        let function_declaration_group_0_built = FunctionDeclarationGroupFunction { function };
-        let function_declaration_group_0_built =
-            FunctionDeclarationGroup::Function(function_declaration_group_0_built);
+        let mut function_declaration_list1 = pop_item!(
+            self,
+            function_declaration_list1,
+            FunctionDeclarationList1,
+            context
+        );
+        let statement = pop_item!(self, statement, Statement, context);
+        let function_declaration_list1_0_built = FunctionDeclarationList1 {
+            statement: (&statement)
+                .try_into()
+                .map_err(parol_runtime::ParolError::UserError)?,
+        };
+        // Add an element to the vector
+        function_declaration_list1.push(function_declaration_list1_0_built);
         self.push(
-            ASTType::FunctionDeclarationGroup(function_declaration_group_0_built),
+            ASTType::FunctionDeclarationList1(function_declaration_list1),
             context,
         );
         Ok(())
@@ -2911,21 +3221,15 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
 
     /// Semantic action for production 19:
     ///
-    /// `function_declarationGroup: 'method';`
+    /// `function_declarationList1 /* Vec<T>::New */: ;`
     ///
     #[parol_runtime::function_name::named]
-    fn function_declaration_group_1(&mut self, method: &ParseTreeType<'t>) -> Result<()> {
+    fn function_declaration_list1_1(&mut self) -> Result<()> {
         let context = function_name!();
         trace!("{}", self.trace_item_stack(context));
-        let method = method
-            .token()?
-            .try_into()
-            .map_err(parol_runtime::ParolError::UserError)?;
-        let function_declaration_group_1_built = FunctionDeclarationGroupMethod { method };
-        let function_declaration_group_1_built =
-            FunctionDeclarationGroup::Method(function_declaration_group_1_built);
+        let function_declaration_list1_1_built = Vec::new();
         self.push(
-            ASTType::FunctionDeclarationGroup(function_declaration_group_1_built),
+            ASTType::FunctionDeclarationList1(function_declaration_list1_1_built),
             context,
         );
         Ok(())
@@ -2933,12 +3237,12 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
 
     /// Semantic action for production 20:
     ///
-    /// `function_declarationList0 /* Vec<T>::Push */: statement function_declarationList0;`
+    /// `function_declarationList0 /* Vec<T>::Push */: local_variable_declaration function_declarationList0;`
     ///
     #[parol_runtime::function_name::named]
     fn function_declaration_list0_0(
         &mut self,
-        _statement: &ParseTreeType<'t>,
+        _local_variable_declaration: &ParseTreeType<'t>,
         _function_declaration_list0: &ParseTreeType<'t>,
     ) -> Result<()> {
         let context = function_name!();
@@ -2949,11 +3253,14 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
             FunctionDeclarationList0,
             context
         );
-        let statement = pop_item!(self, statement, Statement, context);
+        let local_variable_declaration = pop_item!(
+            self,
+            local_variable_declaration,
+            LocalVariableDeclaration,
+            context
+        );
         let function_declaration_list0_0_built = FunctionDeclarationList0 {
-            statement: (&statement)
-                .try_into()
-                .map_err(parol_runtime::ParolError::UserError)?,
+            local_variable_declaration,
         };
         // Add an element to the vector
         function_declaration_list0.push(function_declaration_list0_0_built);
@@ -3030,98 +3337,6 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
 
     /// Semantic action for production 24:
     ///
-    /// `function_declarationOpt0 /* Option<T>::Some */: 'protected'^ /* Clipped */ function_declarationOpt0List /* Vec */;`
-    ///
-    #[parol_runtime::function_name::named]
-    fn function_declaration_opt0_0(
-        &mut self,
-        _protected: &ParseTreeType<'t>,
-        _function_declaration_opt0_list: &ParseTreeType<'t>,
-    ) -> Result<()> {
-        let context = function_name!();
-        trace!("{}", self.trace_item_stack(context));
-        let function_declaration_opt0_list = pop_and_reverse_item!(
-            self,
-            function_declaration_opt0_list,
-            FunctionDeclarationOpt0List,
-            context
-        );
-        let function_declaration_opt0_0_built = FunctionDeclarationOpt0 {
-            function_declaration_opt0_list,
-        };
-        self.push(
-            ASTType::FunctionDeclarationOpt0(Some(function_declaration_opt0_0_built)),
-            context,
-        );
-        Ok(())
-    }
-
-    /// Semantic action for production 25:
-    ///
-    /// `function_declarationOpt0List /* Vec<T>::Push */: local_variable_declaration function_declarationOpt0List;`
-    ///
-    #[parol_runtime::function_name::named]
-    fn function_declaration_opt0_list_0(
-        &mut self,
-        _local_variable_declaration: &ParseTreeType<'t>,
-        _function_declaration_opt0_list: &ParseTreeType<'t>,
-    ) -> Result<()> {
-        let context = function_name!();
-        trace!("{}", self.trace_item_stack(context));
-        let mut function_declaration_opt0_list = pop_item!(
-            self,
-            function_declaration_opt0_list,
-            FunctionDeclarationOpt0List,
-            context
-        );
-        let local_variable_declaration = pop_item!(
-            self,
-            local_variable_declaration,
-            LocalVariableDeclaration,
-            context
-        );
-        let function_declaration_opt0_list_0_built = FunctionDeclarationOpt0List {
-            local_variable_declaration,
-        };
-        // Add an element to the vector
-        function_declaration_opt0_list.push(function_declaration_opt0_list_0_built);
-        self.push(
-            ASTType::FunctionDeclarationOpt0List(function_declaration_opt0_list),
-            context,
-        );
-        Ok(())
-    }
-
-    /// Semantic action for production 26:
-    ///
-    /// `function_declarationOpt0List /* Vec<T>::New */: ;`
-    ///
-    #[parol_runtime::function_name::named]
-    fn function_declaration_opt0_list_1(&mut self) -> Result<()> {
-        let context = function_name!();
-        trace!("{}", self.trace_item_stack(context));
-        let function_declaration_opt0_list_1_built = Vec::new();
-        self.push(
-            ASTType::FunctionDeclarationOpt0List(function_declaration_opt0_list_1_built),
-            context,
-        );
-        Ok(())
-    }
-
-    /// Semantic action for production 27:
-    ///
-    /// `function_declarationOpt0 /* Option<T>::None */: ;`
-    ///
-    #[parol_runtime::function_name::named]
-    fn function_declaration_opt0_1(&mut self) -> Result<()> {
-        let context = function_name!();
-        trace!("{}", self.trace_item_stack(context));
-        self.push(ASTType::FunctionDeclarationOpt0(None), context);
-        Ok(())
-    }
-
-    /// Semantic action for production 28:
-    ///
     /// `function_declarationOpt /* Option<T>::Some */: signal_interface;`
     ///
     #[parol_runtime::function_name::named]
@@ -3137,7 +3352,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 29:
+    /// Semantic action for production 25:
     ///
     /// `function_declarationOpt /* Option<T>::None */: ;`
     ///
@@ -3149,7 +3364,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 30:
+    /// Semantic action for production 26:
     ///
     /// `signal_interface: 'signals'^ /* Clipped */ ident signal_interfaceList /* Vec */ ';'^ /* Clipped */;`
     ///
@@ -3177,7 +3392,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 31:
+    /// Semantic action for production 27:
     ///
     /// `signal_interfaceList /* Vec<T>::Push */: ','^ /* Clipped */ ident signal_interfaceList;`
     ///
@@ -3200,7 +3415,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 32:
+    /// Semantic action for production 28:
     ///
     /// `signal_interfaceList /* Vec<T>::New */: ;`
     ///
@@ -3216,7 +3431,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 33:
+    /// Semantic action for production 29:
     ///
     /// `state_entity_declaration: state_entity_declarationOpt /* Option */ variable_declaration;`
     ///
@@ -3252,7 +3467,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 34:
+    /// Semantic action for production 30:
     ///
     /// `state_entity_declarationOpt /* Option<T>::Some */: state_entity_declarationOptGroup;`
     ///
@@ -3279,7 +3494,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 35:
+    /// Semantic action for production 31:
     ///
     /// `state_entity_declarationOptGroup: 'constant';`
     ///
@@ -3302,7 +3517,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 36:
+    /// Semantic action for production 32:
     ///
     /// `state_entity_declarationOptGroup: 'parameter';`
     ///
@@ -3328,7 +3543,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 37:
+    /// Semantic action for production 33:
     ///
     /// `state_entity_declarationOptGroup: 'input';`
     ///
@@ -3351,7 +3566,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 38:
+    /// Semantic action for production 34:
     ///
     /// `state_entity_declarationOptGroup: 'output';`
     ///
@@ -3374,7 +3589,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 39:
+    /// Semantic action for production 35:
     ///
     /// `state_entity_declarationOpt /* Option<T>::None */: ;`
     ///
@@ -3386,7 +3601,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 40:
+    /// Semantic action for production 36:
     ///
     /// `parameter_declaration: parameter_declarationGroup variable_declaration;`
     ///
@@ -3422,7 +3637,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 41:
+    /// Semantic action for production 37:
     ///
     /// `parameter_declarationGroup: 'input';`
     ///
@@ -3444,7 +3659,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 42:
+    /// Semantic action for production 38:
     ///
     /// `parameter_declarationGroup: 'output';`
     ///
@@ -3466,7 +3681,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 43:
+    /// Semantic action for production 39:
     ///
     /// `local_variable_declaration: variable_declaration;`
     ///
@@ -3494,7 +3709,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 44:
+    /// Semantic action for production 40:
     ///
     /// `variable_declaration: declared_type name variable_declarationOpt /* Option */ variable_declarationOpt0 /* Option */ ';'^ /* Clipped */;`
     ///
@@ -3541,7 +3756,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 45:
+    /// Semantic action for production 41:
     ///
     /// `variable_declarationOpt0 /* Option<T>::Some */: range_attributes;`
     ///
@@ -3562,7 +3777,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 46:
+    /// Semantic action for production 42:
     ///
     /// `variable_declarationOpt0 /* Option<T>::None */: ;`
     ///
@@ -3574,7 +3789,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 47:
+    /// Semantic action for production 43:
     ///
     /// `variable_declarationOpt /* Option<T>::Some */: constant_dimensions;`
     ///
@@ -3596,7 +3811,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 48:
+    /// Semantic action for production 44:
     ///
     /// `variable_declarationOpt /* Option<T>::None */: ;`
     ///
@@ -3608,7 +3823,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 49:
+    /// Semantic action for production 45:
     ///
     /// `declared_type: 'Boolean';`
     ///
@@ -3628,7 +3843,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 50:
+    /// Semantic action for production 46:
     ///
     /// `declared_type: 'Integer';`
     ///
@@ -3648,7 +3863,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 51:
+    /// Semantic action for production 47:
     ///
     /// `declared_type: 'Real';`
     ///
@@ -3668,7 +3883,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 52:
+    /// Semantic action for production 48:
     ///
     /// `declared_type: name;`
     ///
@@ -3689,7 +3904,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 53:
+    /// Semantic action for production 49:
     ///
     /// `constant_dimensions: '['^ /* Clipped */ dimension constant_dimensionsList /* Vec */ ']'^ /* Clipped */;`
     ///
@@ -3726,7 +3941,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 54:
+    /// Semantic action for production 50:
     ///
     /// `constant_dimensionsList /* Vec<T>::Push */: ','^ /* Clipped */ dimension constant_dimensionsList;`
     ///
@@ -3760,7 +3975,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 55:
+    /// Semantic action for production 51:
     ///
     /// `constant_dimensionsList /* Vec<T>::New */: ;`
     ///
@@ -3776,7 +3991,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 56:
+    /// Semantic action for production 52:
     ///
     /// `dimension: ':';`
     ///
@@ -3796,7 +4011,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 57:
+    /// Semantic action for production 53:
     ///
     /// `dimension: expression;`
     ///
@@ -3817,7 +4032,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 58:
+    /// Semantic action for production 54:
     ///
     /// `range_attributes: '('^ /* Clipped */ range_attr range_attributesList /* Vec */ ')'^ /* Clipped */;`
     ///
@@ -3845,7 +4060,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 59:
+    /// Semantic action for production 55:
     ///
     /// `range_attributesList /* Vec<T>::Push */: ','^ /* Clipped */ range_attr range_attributesList;`
     ///
@@ -3868,7 +4083,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 60:
+    /// Semantic action for production 56:
     ///
     /// `range_attributesList /* Vec<T>::New */: ;`
     ///
@@ -3884,7 +4099,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 61:
+    /// Semantic action for production 57:
     ///
     /// `range_attr: ident '='^ /* Clipped */ expression;`
     ///
@@ -3911,7 +4126,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 62:
+    /// Semantic action for production 58:
     ///
     /// `statement: statementGroup ';';`
     ///
@@ -3938,7 +4153,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 63:
+    /// Semantic action for production 59:
     ///
     /// `statementGroup: name_headed_statement;`
     ///
@@ -3956,7 +4171,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 64:
+    /// Semantic action for production 60:
     ///
     /// `statementGroup: state_assignment;`
     ///
@@ -3971,7 +4186,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 65:
+    /// Semantic action for production 61:
     ///
     /// `statementGroup: multi_assignment;`
     ///
@@ -3986,7 +4201,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 66:
+    /// Semantic action for production 62:
     ///
     /// `statementGroup: if_statement;`
     ///
@@ -4001,7 +4216,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 67:
+    /// Semantic action for production 63:
     ///
     /// `statementGroup: for_loop;`
     ///
@@ -4016,7 +4231,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 68:
+    /// Semantic action for production 64:
     ///
     /// `statementGroup: limit_statement;`
     ///
@@ -4031,7 +4246,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 69:
+    /// Semantic action for production 65:
     ///
     /// `statementGroup: error_signal_statement;`
     ///
@@ -4049,7 +4264,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 70:
+    /// Semantic action for production 66:
     ///
     /// `name_headed_statement: name name_headed_statementGroup;`
     ///
@@ -4084,7 +4299,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 71:
+    /// Semantic action for production 67:
     ///
     /// `name_headed_statementGroup: call_args;`
     ///
@@ -4103,7 +4318,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 72:
+    /// Semantic action for production 68:
     ///
     /// `name_headed_statementGroup: name_headed_statementOpt /* Option */ ':='^ /* Clipped */ expression;`
     ///
@@ -4141,7 +4356,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 73:
+    /// Semantic action for production 69:
     ///
     /// `name_headed_statementOpt /* Option<T>::Some */: computed_dimensions;`
     ///
@@ -4163,7 +4378,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 74:
+    /// Semantic action for production 70:
     ///
     /// `name_headed_statementOpt /* Option<T>::None */: ;`
     ///
@@ -4175,7 +4390,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 75:
+    /// Semantic action for production 71:
     ///
     /// `state_assignment: state_reference ':='^ /* Clipped */ expression;`
     ///
@@ -4203,7 +4418,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 76:
+    /// Semantic action for production 72:
     ///
     /// `multi_assignment: '(' multi_assignmentOpt /* Option */ ')'^ /* Clipped */ ':='^ /* Clipped */ function_call;`
     ///
@@ -4239,7 +4454,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 77:
+    /// Semantic action for production 73:
     ///
     /// `multi_assignmentOpt /* Option<T>::Some */: reference multi_assignmentOptList /* Vec */;`
     ///
@@ -4271,7 +4486,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 78:
+    /// Semantic action for production 74:
     ///
     /// `multi_assignmentOptList /* Vec<T>::Push */: ','^ /* Clipped */ reference multi_assignmentOptList;`
     ///
@@ -4305,7 +4520,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 79:
+    /// Semantic action for production 75:
     ///
     /// `multi_assignmentOptList /* Vec<T>::New */: ;`
     ///
@@ -4321,7 +4536,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 80:
+    /// Semantic action for production 76:
     ///
     /// `multi_assignmentOpt /* Option<T>::None */: ;`
     ///
@@ -4333,7 +4548,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 81:
+    /// Semantic action for production 77:
     ///
     /// `if_statement: 'if' condition 'then'^ /* Clipped */ if_statementList /* Vec */ if_statementList0 /* Vec */ if_statementOpt /* Option */ 'end'^ /* Clipped */ 'if'^ /* Clipped */;`
     ///
@@ -4376,7 +4591,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 82:
+    /// Semantic action for production 78:
     ///
     /// `if_statementList0 /* Vec<T>::Push */: 'elseif' condition 'then'^ /* Clipped */ if_statementList0List /* Vec */ if_statementList0;`
     ///
@@ -4412,7 +4627,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 83:
+    /// Semantic action for production 79:
     ///
     /// `if_statementList0List /* Vec<T>::Push */: statement if_statementList0List;`
     ///
@@ -4441,7 +4656,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 84:
+    /// Semantic action for production 80:
     ///
     /// `if_statementList0List /* Vec<T>::New */: ;`
     ///
@@ -4457,7 +4672,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 85:
+    /// Semantic action for production 81:
     ///
     /// `if_statementList0 /* Vec<T>::New */: ;`
     ///
@@ -4473,7 +4688,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 86:
+    /// Semantic action for production 82:
     ///
     /// `if_statementList /* Vec<T>::Push */: statement if_statementList;`
     ///
@@ -4498,7 +4713,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 87:
+    /// Semantic action for production 83:
     ///
     /// `if_statementList /* Vec<T>::New */: ;`
     ///
@@ -4511,7 +4726,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 88:
+    /// Semantic action for production 84:
     ///
     /// `if_statementOpt /* Option<T>::Some */: 'else'^ /* Clipped */ if_statementOptList /* Vec */;`
     ///
@@ -4535,7 +4750,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 89:
+    /// Semantic action for production 85:
     ///
     /// `if_statementOptList /* Vec<T>::Push */: statement if_statementOptList;`
     ///
@@ -4561,7 +4776,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 90:
+    /// Semantic action for production 86:
     ///
     /// `if_statementOptList /* Vec<T>::New */: ;`
     ///
@@ -4577,7 +4792,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 91:
+    /// Semantic action for production 87:
     ///
     /// `if_statementOpt /* Option<T>::None */: ;`
     ///
@@ -4589,7 +4804,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 92:
+    /// Semantic action for production 88:
     ///
     /// `condition: error_signal_check;`
     ///
@@ -4610,7 +4825,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 93:
+    /// Semantic action for production 89:
     ///
     /// `condition: expression;`
     ///
@@ -4631,7 +4846,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 94:
+    /// Semantic action for production 90:
     ///
     /// `error_signal_check: 'signal'^ /* Clipped */ error_signal_checkOpt /* Option */ error_signal_checkOpt0 /* Option */ error_signal_checkOpt1 /* Option */;`
     ///
@@ -4663,7 +4878,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 95:
+    /// Semantic action for production 91:
     ///
     /// `error_signal_checkOpt1 /* Option<T>::Some */: 'or'^ /* Clipped */ expression;`
     ///
@@ -4688,7 +4903,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 96:
+    /// Semantic action for production 92:
     ///
     /// `error_signal_checkOpt1 /* Option<T>::None */: ;`
     ///
@@ -4700,7 +4915,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 97:
+    /// Semantic action for production 93:
     ///
     /// `error_signal_checkOpt0 /* Option<T>::Some */: error_signal_checkOpt2 /* Option */ 'in'^ /* Clipped */ ident error_signal_checkOpt0List /* Vec */;`
     ///
@@ -4735,7 +4950,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 98:
+    /// Semantic action for production 94:
     ///
     /// `error_signal_checkOpt0List /* Vec<T>::Push */: ','^ /* Clipped */ ident error_signal_checkOpt0List;`
     ///
@@ -4765,7 +4980,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 99:
+    /// Semantic action for production 95:
     ///
     /// `error_signal_checkOpt0List /* Vec<T>::New */: ;`
     ///
@@ -4781,7 +4996,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 100:
+    /// Semantic action for production 96:
     ///
     /// `error_signal_checkOpt2 /* Option<T>::Some */: 'not';`
     ///
@@ -4801,7 +5016,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 101:
+    /// Semantic action for production 97:
     ///
     /// `error_signal_checkOpt2 /* Option<T>::None */: ;`
     ///
@@ -4813,7 +5028,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 102:
+    /// Semantic action for production 98:
     ///
     /// `error_signal_checkOpt0 /* Option<T>::None */: ;`
     ///
@@ -4825,7 +5040,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 103:
+    /// Semantic action for production 99:
     ///
     /// `error_signal_checkOpt /* Option<T>::Some */: ident;`
     ///
@@ -4842,7 +5057,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 104:
+    /// Semantic action for production 100:
     ///
     /// `error_signal_checkOpt /* Option<T>::None */: ;`
     ///
@@ -4854,7 +5069,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 105:
+    /// Semantic action for production 101:
     ///
     /// `error_signal_statement: 'signal' ident error_signal_statementList /* Vec */;`
     ///
@@ -4893,7 +5108,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 106:
+    /// Semantic action for production 102:
     ///
     /// `error_signal_statementList /* Vec<T>::Push */: ','^ /* Clipped */ ident error_signal_statementList;`
     ///
@@ -4923,7 +5138,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 107:
+    /// Semantic action for production 103:
     ///
     /// `error_signal_statementList /* Vec<T>::New */: ;`
     ///
@@ -4939,7 +5154,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 108:
+    /// Semantic action for production 104:
     ///
     /// `for_loop: 'for' bounded_iteration 'loop'^ /* Clipped */ for_loopList /* Vec */ 'end'^ /* Clipped */ 'for'^ /* Clipped */;`
     ///
@@ -4972,7 +5187,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 109:
+    /// Semantic action for production 105:
     ///
     /// `for_loopList /* Vec<T>::Push */: statement for_loopList;`
     ///
@@ -4997,7 +5212,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 110:
+    /// Semantic action for production 106:
     ///
     /// `for_loopList /* Vec<T>::New */: ;`
     ///
@@ -5010,7 +5225,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 111:
+    /// Semantic action for production 107:
     ///
     /// `bounded_iteration: bounded_iterationOpt /* Option */ expression ':'^ /* Clipped */ expression bounded_iterationOpt0 /* Option */;`
     ///
@@ -5048,7 +5263,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 112:
+    /// Semantic action for production 108:
     ///
     /// `bounded_iterationOpt0 /* Option<T>::Some */: ':'^ /* Clipped */ expression;`
     ///
@@ -5073,7 +5288,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 113:
+    /// Semantic action for production 109:
     ///
     /// `bounded_iterationOpt0 /* Option<T>::None */: ;`
     ///
@@ -5085,7 +5300,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 114:
+    /// Semantic action for production 110:
     ///
     /// `bounded_iterationOpt /* Option<T>::Some */: name 'in'^ /* Clipped */;`
     ///
@@ -5110,7 +5325,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 115:
+    /// Semantic action for production 111:
     ///
     /// `bounded_iterationOpt /* Option<T>::None */: ;`
     ///
@@ -5122,7 +5337,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 116:
+    /// Semantic action for production 112:
     ///
     /// `limit_statement: 'limit' limit_target limit_statementList /* Vec */;`
     ///
@@ -5153,7 +5368,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 117:
+    /// Semantic action for production 113:
     ///
     /// `limit_statementList /* Vec<T>::Push */: ','^ /* Clipped */ limit_target limit_statementList;`
     ///
@@ -5176,7 +5391,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 118:
+    /// Semantic action for production 114:
     ///
     /// `limit_statementList /* Vec<T>::New */: ;`
     ///
@@ -5192,28 +5407,28 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 119:
+    /// Semantic action for production 115:
     ///
-    /// `limit_target: 'self'^ /* Clipped */ limit_targetOpt /* Option */;`
+    /// `limit_target: 'block'^ /* Clipped */ limit_targetOpt /* Option */;`
     ///
     #[parol_runtime::function_name::named]
     fn limit_target_0(
         &mut self,
-        _self: &ParseTreeType<'t>,
+        _block: &ParseTreeType<'t>,
         _limit_target_opt: &ParseTreeType<'t>,
     ) -> Result<()> {
         let context = function_name!();
         trace!("{}", self.trace_item_stack(context));
         let limit_target_opt = pop_item!(self, limit_target_opt, LimitTargetOpt, context);
-        let limit_target_0_built = LimitTargetSelfLimitTargetOpt { limit_target_opt };
-        let limit_target_0_built = LimitTarget::SelfLimitTargetOpt(limit_target_0_built);
+        let limit_target_0_built = LimitTargetBlockLimitTargetOpt { limit_target_opt };
+        let limit_target_0_built = LimitTarget::BlockLimitTargetOpt(limit_target_0_built);
         // Calling user action here
         self.user_grammar.limit_target(&limit_target_0_built)?;
         self.push(ASTType::LimitTarget(limit_target_0_built), context);
         Ok(())
     }
 
-    /// Semantic action for production 120:
+    /// Semantic action for production 116:
     ///
     /// `limit_target: local_reference;`
     ///
@@ -5230,7 +5445,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 121:
+    /// Semantic action for production 117:
     ///
     /// `limit_targetOpt /* Option<T>::Some */: state_reference_tail;`
     ///
@@ -5250,7 +5465,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 122:
+    /// Semantic action for production 118:
     ///
     /// `limit_targetOpt /* Option<T>::None */: ;`
     ///
@@ -5262,7 +5477,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 123:
+    /// Semantic action for production 119:
     ///
     /// `reference: state_reference;`
     ///
@@ -5281,7 +5496,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 124:
+    /// Semantic action for production 120:
     ///
     /// `reference: local_reference;`
     ///
@@ -5300,9 +5515,9 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 125:
+    /// Semantic action for production 121:
     ///
-    /// `state_reference: 'self'@owner state_reference_tail;`
+    /// `state_reference: 'block'@owner state_reference_tail;`
     ///
     #[parol_runtime::function_name::named]
     fn state_reference(
@@ -5328,7 +5543,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 126:
+    /// Semantic action for production 122:
     ///
     /// `state_reference_tail: '.'^ /* Clipped */ ref_part state_reference_tailList /* Vec */;`
     ///
@@ -5364,7 +5579,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 127:
+    /// Semantic action for production 123:
     ///
     /// `state_reference_tailList /* Vec<T>::Push */: '.'^ /* Clipped */ ref_part state_reference_tailList;`
     ///
@@ -5398,7 +5613,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 128:
+    /// Semantic action for production 124:
     ///
     /// `state_reference_tailList /* Vec<T>::New */: ;`
     ///
@@ -5414,7 +5629,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 129:
+    /// Semantic action for production 125:
     ///
     /// `local_reference: name local_referenceOpt /* Option */;`
     ///
@@ -5440,7 +5655,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 130:
+    /// Semantic action for production 126:
     ///
     /// `local_referenceOpt /* Option<T>::Some */: computed_dimensions;`
     ///
@@ -5459,7 +5674,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 131:
+    /// Semantic action for production 127:
     ///
     /// `local_referenceOpt /* Option<T>::None */: ;`
     ///
@@ -5471,7 +5686,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 132:
+    /// Semantic action for production 128:
     ///
     /// `ref_part: name ref_partOpt /* Option */;`
     ///
@@ -5497,7 +5712,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 133:
+    /// Semantic action for production 129:
     ///
     /// `ref_partOpt /* Option<T>::Some */: computed_dimensions;`
     ///
@@ -5513,7 +5728,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 134:
+    /// Semantic action for production 130:
     ///
     /// `ref_partOpt /* Option<T>::None */: ;`
     ///
@@ -5525,7 +5740,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 135:
+    /// Semantic action for production 131:
     ///
     /// `computed_dimensions: '['^ /* Clipped */ expression computed_dimensionsList /* Vec */ ']'^ /* Clipped */;`
     ///
@@ -5562,7 +5777,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 136:
+    /// Semantic action for production 132:
     ///
     /// `computed_dimensionsList /* Vec<T>::Push */: ','^ /* Clipped */ expression computed_dimensionsList;`
     ///
@@ -5596,7 +5811,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 137:
+    /// Semantic action for production 133:
     ///
     /// `computed_dimensionsList /* Vec<T>::New */: ;`
     ///
@@ -5612,7 +5827,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 138:
+    /// Semantic action for production 134:
     ///
     /// `function_call: name call_args;`
     ///
@@ -5638,7 +5853,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 139:
+    /// Semantic action for production 135:
     ///
     /// `call_args: '('^ /* Clipped */ call_argsOpt /* Option */ ')'^ /* Clipped */;`
     ///
@@ -5659,7 +5874,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 140:
+    /// Semantic action for production 136:
     ///
     /// `call_argsOpt /* Option<T>::Some */: expression call_argsOptList /* Vec */;`
     ///
@@ -5684,7 +5899,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 141:
+    /// Semantic action for production 137:
     ///
     /// `call_argsOptList /* Vec<T>::Push */: ','^ /* Clipped */ expression call_argsOptList;`
     ///
@@ -5710,7 +5925,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 142:
+    /// Semantic action for production 138:
     ///
     /// `call_argsOptList /* Vec<T>::New */: ;`
     ///
@@ -5726,7 +5941,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 143:
+    /// Semantic action for production 139:
     ///
     /// `call_argsOpt /* Option<T>::None */: ;`
     ///
@@ -5738,7 +5953,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 144:
+    /// Semantic action for production 140:
     ///
     /// `expression: logical_or_expr;`
     ///
@@ -5758,7 +5973,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 145:
+    /// Semantic action for production 141:
     ///
     /// `logical_or_expr: logical_and_expr logical_or_exprList /* Vec */;`
     ///
@@ -5785,7 +6000,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 146:
+    /// Semantic action for production 142:
     ///
     /// `logical_or_exprList /* Vec<T>::Push */: 'or'^ /* Clipped */ logical_and_expr logical_or_exprList;`
     ///
@@ -5812,7 +6027,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 147:
+    /// Semantic action for production 143:
     ///
     /// `logical_or_exprList /* Vec<T>::New */: ;`
     ///
@@ -5828,7 +6043,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 148:
+    /// Semantic action for production 144:
     ///
     /// `logical_and_expr: equality_expr logical_and_exprList /* Vec */;`
     ///
@@ -5856,7 +6071,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 149:
+    /// Semantic action for production 145:
     ///
     /// `logical_and_exprList /* Vec<T>::Push */: 'and'^ /* Clipped */ equality_expr logical_and_exprList;`
     ///
@@ -5883,7 +6098,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 150:
+    /// Semantic action for production 146:
     ///
     /// `logical_and_exprList /* Vec<T>::New */: ;`
     ///
@@ -5899,7 +6114,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 151:
+    /// Semantic action for production 147:
     ///
     /// `equality_expr: relational_expr equality_exprList /* Vec */;`
     ///
@@ -5926,7 +6141,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 152:
+    /// Semantic action for production 148:
     ///
     /// `equality_exprList /* Vec<T>::Push */: equality_operator relational_expr equality_exprList;`
     ///
@@ -5954,7 +6169,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 153:
+    /// Semantic action for production 149:
     ///
     /// `equality_exprList /* Vec<T>::New */: ;`
     ///
@@ -5970,7 +6185,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 154:
+    /// Semantic action for production 150:
     ///
     /// `relational_expr: additive_expr relational_exprList /* Vec */;`
     ///
@@ -5997,7 +6212,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 155:
+    /// Semantic action for production 151:
     ///
     /// `relational_exprList /* Vec<T>::Push */: relational_operator additive_expr relational_exprList;`
     ///
@@ -6026,7 +6241,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 156:
+    /// Semantic action for production 152:
     ///
     /// `relational_exprList /* Vec<T>::New */: ;`
     ///
@@ -6042,7 +6257,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 157:
+    /// Semantic action for production 153:
     ///
     /// `additive_expr: multiplicative_expr additive_exprList /* Vec */;`
     ///
@@ -6069,7 +6284,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 158:
+    /// Semantic action for production 154:
     ///
     /// `additive_exprList /* Vec<T>::Push */: add_operator multiplicative_expr additive_exprList;`
     ///
@@ -6097,7 +6312,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 159:
+    /// Semantic action for production 155:
     ///
     /// `additive_exprList /* Vec<T>::New */: ;`
     ///
@@ -6113,7 +6328,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 160:
+    /// Semantic action for production 156:
     ///
     /// `multiplicative_expr: power_expr multiplicative_exprList /* Vec */;`
     ///
@@ -6148,7 +6363,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 161:
+    /// Semantic action for production 157:
     ///
     /// `multiplicative_exprList /* Vec<T>::Push */: mul_operator power_expr multiplicative_exprList;`
     ///
@@ -6184,7 +6399,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 162:
+    /// Semantic action for production 158:
     ///
     /// `multiplicative_exprList /* Vec<T>::New */: ;`
     ///
@@ -6200,7 +6415,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 163:
+    /// Semantic action for production 159:
     ///
     /// `power_expr: unary_expr power_exprList /* Vec */;`
     ///
@@ -6226,30 +6441,27 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 164:
+    /// Semantic action for production 160:
     ///
-    /// `power_exprList /* Vec<T>::Push */: '^' unary_expr power_exprList;`
+    /// `power_exprList /* Vec<T>::Push */: power_operator unary_expr power_exprList;`
     ///
     #[parol_runtime::function_name::named]
     fn power_expr_list_0(
         &mut self,
-        circumflex: &ParseTreeType<'t>,
+        _power_operator: &ParseTreeType<'t>,
         _unary_expr: &ParseTreeType<'t>,
         _power_expr_list: &ParseTreeType<'t>,
     ) -> Result<()> {
         let context = function_name!();
         trace!("{}", self.trace_item_stack(context));
-        let circumflex = circumflex
-            .token()?
-            .try_into()
-            .map_err(parol_runtime::ParolError::UserError)?;
         let mut power_expr_list = pop_item!(self, power_expr_list, PowerExprList, context);
         let unary_expr = pop_item!(self, unary_expr, UnaryExpr, context);
+        let power_operator = pop_item!(self, power_operator, PowerOperator, context);
         let power_expr_list_0_built = PowerExprList {
             unary_expr: (&unary_expr)
                 .try_into()
                 .map_err(parol_runtime::ParolError::UserError)?,
-            circumflex,
+            power_operator,
         };
         // Add an element to the vector
         power_expr_list.push(power_expr_list_0_built);
@@ -6257,7 +6469,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 165:
+    /// Semantic action for production 161:
     ///
     /// `power_exprList /* Vec<T>::New */: ;`
     ///
@@ -6270,7 +6482,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 166:
+    /// Semantic action for production 162:
     ///
     /// `unary_expr: neg;`
     ///
@@ -6287,7 +6499,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 167:
+    /// Semantic action for production 163:
     ///
     /// `unary_expr: not_expr;`
     ///
@@ -6306,7 +6518,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 168:
+    /// Semantic action for production 164:
     ///
     /// `unary_expr: primary;`
     ///
@@ -6329,16 +6541,22 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 169:
+    /// Semantic action for production 165:
     ///
-    /// `neg: '-'^ /* Clipped */ reference;`
+    /// `neg: neg_operator reference;`
     ///
     #[parol_runtime::function_name::named]
-    fn neg(&mut self, _minus: &ParseTreeType<'t>, _reference: &ParseTreeType<'t>) -> Result<()> {
+    fn neg(
+        &mut self,
+        _neg_operator: &ParseTreeType<'t>,
+        _reference: &ParseTreeType<'t>,
+    ) -> Result<()> {
         let context = function_name!();
         trace!("{}", self.trace_item_stack(context));
         let reference = pop_item!(self, reference, Reference, context);
+        let neg_operator = pop_item!(self, neg_operator, NegOperator, context);
         let neg_built = Neg {
+            neg_operator,
             reference: (&reference)
                 .try_into()
                 .map_err(parol_runtime::ParolError::UserError)?,
@@ -6349,7 +6567,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 170:
+    /// Semantic action for production 166:
     ///
     /// `not_expr: 'not'^ /* Clipped */ parenthesized_or_if;`
     ///
@@ -6373,7 +6591,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 171:
+    /// Semantic action for production 167:
     ///
     /// `primary: constant;`
     ///
@@ -6390,7 +6608,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 172:
+    /// Semantic action for production 168:
     ///
     /// `primary: dimension_query;`
     ///
@@ -6407,7 +6625,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 173:
+    /// Semantic action for production 169:
     ///
     /// `primary: reference_or_call;`
     ///
@@ -6424,7 +6642,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 174:
+    /// Semantic action for production 170:
     ///
     /// `primary: parenthesized_or_if;`
     ///
@@ -6445,7 +6663,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 175:
+    /// Semantic action for production 171:
     ///
     /// `primary: multi_dimension_constructor;`
     ///
@@ -6469,7 +6687,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 176:
+    /// Semantic action for production 172:
     ///
     /// `reference_or_call: state_reference;`
     ///
@@ -6487,7 +6705,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 177:
+    /// Semantic action for production 173:
     ///
     /// `reference_or_call: local_ref_or_call;`
     ///
@@ -6505,7 +6723,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 178:
+    /// Semantic action for production 174:
     ///
     /// `local_ref_or_call: name local_ref_or_callOpt /* Option */;`
     ///
@@ -6533,7 +6751,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 179:
+    /// Semantic action for production 175:
     ///
     /// `local_ref_or_callOpt /* Option<T>::Some */: local_ref_or_callOptGroup;`
     ///
@@ -6560,7 +6778,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 180:
+    /// Semantic action for production 176:
     ///
     /// `local_ref_or_callOptGroup: call_args;`
     ///
@@ -6579,7 +6797,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 181:
+    /// Semantic action for production 177:
     ///
     /// `local_ref_or_callOptGroup: computed_dimensions;`
     ///
@@ -6603,7 +6821,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 182:
+    /// Semantic action for production 178:
     ///
     /// `local_ref_or_callOpt /* Option<T>::None */: ;`
     ///
@@ -6615,7 +6833,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 183:
+    /// Semantic action for production 179:
     ///
     /// `dimension_query: 'size'^ /* Clipped */ '('^ /* Clipped */ reference ','^ /* Clipped */ expression ')'^ /* Clipped */;`
     ///
@@ -6647,7 +6865,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 184:
+    /// Semantic action for production 180:
     ///
     /// `parenthesized_or_if: '('^ /* Clipped */ parenthesized_or_ifGroup ')'^ /* Clipped */;`
     ///
@@ -6679,7 +6897,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 185:
+    /// Semantic action for production 181:
     ///
     /// `parenthesized_or_ifGroup: if_expression;`
     ///
@@ -6702,7 +6920,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 186:
+    /// Semantic action for production 182:
     ///
     /// `parenthesized_or_ifGroup: expression;`
     ///
@@ -6725,7 +6943,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 187:
+    /// Semantic action for production 183:
     ///
     /// `if_expression: 'if'^ /* Clipped */ expression 'then'^ /* Clipped */ expression if_expressionList /* Vec */ 'else'^ /* Clipped */ expression;`
     ///
@@ -6765,7 +6983,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 188:
+    /// Semantic action for production 184:
     ///
     /// `if_expressionList /* Vec<T>::Push */: 'elseif'^ /* Clipped */ expression 'then'^ /* Clipped */ expression if_expressionList;`
     ///
@@ -6797,7 +7015,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 189:
+    /// Semantic action for production 185:
     ///
     /// `if_expressionList /* Vec<T>::New */: ;`
     ///
@@ -6813,7 +7031,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 190:
+    /// Semantic action for production 186:
     ///
     /// `multi_dimension_constructor: '{'^ /* Clipped */ expression multi_dimension_constructorList /* Vec */ '}'^ /* Clipped */;`
     ///
@@ -6850,7 +7068,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 191:
+    /// Semantic action for production 187:
     ///
     /// `multi_dimension_constructorList /* Vec<T>::Push */: ','^ /* Clipped */ expression multi_dimension_constructorList;`
     ///
@@ -6884,7 +7102,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 192:
+    /// Semantic action for production 188:
     ///
     /// `multi_dimension_constructorList /* Vec<T>::New */: ;`
     ///
@@ -6900,7 +7118,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 193:
+    /// Semantic action for production 189:
     ///
     /// `constant: 'true';`
     ///
@@ -6920,7 +7138,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 194:
+    /// Semantic action for production 190:
     ///
     /// `constant: 'false';`
     ///
@@ -6940,7 +7158,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 195:
+    /// Semantic action for production 191:
     ///
     /// `constant: integer;`
     ///
@@ -6957,7 +7175,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 196:
+    /// Semantic action for production 192:
     ///
     /// `constant: real;`
     ///
@@ -6974,87 +7192,515 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 197:
+    /// Semantic action for production 193:
     ///
-    /// `add_operator: '+';`
+    /// `add_operator: add_plus;`
     ///
     #[parol_runtime::function_name::named]
-    fn add_operator_0(&mut self, plus: &ParseTreeType<'t>) -> Result<()> {
+    fn add_operator_0(&mut self, _add_plus: &ParseTreeType<'t>) -> Result<()> {
         let context = function_name!();
         trace!("{}", self.trace_item_stack(context));
-        let plus = plus
-            .token()?
-            .try_into()
-            .map_err(parol_runtime::ParolError::UserError)?;
-        let add_operator_0_built = AddOperatorPlus { plus };
-        let add_operator_0_built = AddOperator::Plus(add_operator_0_built);
+        let add_plus = pop_item!(self, add_plus, AddPlus, context);
+        let add_operator_0_built = AddOperatorAddPlus { add_plus };
+        let add_operator_0_built = AddOperator::AddPlus(add_operator_0_built);
         // Calling user action here
         self.user_grammar.add_operator(&add_operator_0_built)?;
         self.push(ASTType::AddOperator(add_operator_0_built), context);
         Ok(())
     }
 
-    /// Semantic action for production 198:
+    /// Semantic action for production 194:
     ///
-    /// `add_operator: '-';`
+    /// `add_operator: add_minus;`
     ///
     #[parol_runtime::function_name::named]
-    fn add_operator_1(&mut self, minus: &ParseTreeType<'t>) -> Result<()> {
+    fn add_operator_1(&mut self, _add_minus: &ParseTreeType<'t>) -> Result<()> {
         let context = function_name!();
         trace!("{}", self.trace_item_stack(context));
-        let minus = minus
-            .token()?
-            .try_into()
-            .map_err(parol_runtime::ParolError::UserError)?;
-        let add_operator_1_built = AddOperatorMinus { minus };
-        let add_operator_1_built = AddOperator::Minus(add_operator_1_built);
+        let add_minus = pop_item!(self, add_minus, AddMinus, context);
+        let add_operator_1_built = AddOperatorAddMinus { add_minus };
+        let add_operator_1_built = AddOperator::AddMinus(add_operator_1_built);
         // Calling user action here
         self.user_grammar.add_operator(&add_operator_1_built)?;
         self.push(ASTType::AddOperator(add_operator_1_built), context);
         Ok(())
     }
 
-    /// Semantic action for production 199:
+    /// Semantic action for production 195:
     ///
-    /// `mul_operator: '*';`
+    /// `mul_operator: mul_times;`
     ///
     #[parol_runtime::function_name::named]
-    fn mul_operator_0(&mut self, star: &ParseTreeType<'t>) -> Result<()> {
+    fn mul_operator_0(&mut self, _mul_times: &ParseTreeType<'t>) -> Result<()> {
         let context = function_name!();
         trace!("{}", self.trace_item_stack(context));
-        let star = star
-            .token()?
-            .try_into()
-            .map_err(parol_runtime::ParolError::UserError)?;
-        let mul_operator_0_built = MulOperatorStar { star };
-        let mul_operator_0_built = MulOperator::Star(mul_operator_0_built);
+        let mul_times = pop_item!(self, mul_times, MulTimes, context);
+        let mul_operator_0_built = MulOperatorMulTimes { mul_times };
+        let mul_operator_0_built = MulOperator::MulTimes(mul_operator_0_built);
         // Calling user action here
         self.user_grammar.mul_operator(&mul_operator_0_built)?;
         self.push(ASTType::MulOperator(mul_operator_0_built), context);
         Ok(())
     }
 
-    /// Semantic action for production 200:
+    /// Semantic action for production 196:
     ///
-    /// `mul_operator: '/';`
+    /// `mul_operator: mul_divide;`
     ///
     #[parol_runtime::function_name::named]
-    fn mul_operator_1(&mut self, slash: &ParseTreeType<'t>) -> Result<()> {
+    fn mul_operator_1(&mut self, _mul_divide: &ParseTreeType<'t>) -> Result<()> {
         let context = function_name!();
         trace!("{}", self.trace_item_stack(context));
-        let slash = slash
-            .token()?
-            .try_into()
-            .map_err(parol_runtime::ParolError::UserError)?;
-        let mul_operator_1_built = MulOperatorSlash { slash };
-        let mul_operator_1_built = MulOperator::Slash(mul_operator_1_built);
+        let mul_divide = pop_item!(self, mul_divide, MulDivide, context);
+        let mul_operator_1_built = MulOperatorMulDivide { mul_divide };
+        let mul_operator_1_built = MulOperator::MulDivide(mul_operator_1_built);
         // Calling user action here
         self.user_grammar.mul_operator(&mul_operator_1_built)?;
         self.push(ASTType::MulOperator(mul_operator_1_built), context);
         Ok(())
     }
 
+    /// Semantic action for production 197:
+    ///
+    /// `neg_operator: '-';`
+    ///
+    #[parol_runtime::function_name::named]
+    fn neg_operator_0(&mut self, minus: &ParseTreeType<'t>) -> Result<()> {
+        let context = function_name!();
+        trace!("{}", self.trace_item_stack(context));
+        let minus = minus
+            .token()?
+            .try_into()
+            .map_err(parol_runtime::ParolError::UserError)?;
+        let neg_operator_0_built = NegOperatorMinus { minus };
+        let neg_operator_0_built = NegOperator::Minus(neg_operator_0_built);
+        // Calling user action here
+        self.user_grammar.neg_operator(&neg_operator_0_built)?;
+        self.push(ASTType::NegOperator(neg_operator_0_built), context);
+        Ok(())
+    }
+
+    /// Semantic action for production 198:
+    ///
+    /// `neg_operator: '-.';`
+    ///
+    #[parol_runtime::function_name::named]
+    fn neg_operator_1(&mut self, minus_dot: &ParseTreeType<'t>) -> Result<()> {
+        let context = function_name!();
+        trace!("{}", self.trace_item_stack(context));
+        let minus_dot = minus_dot
+            .token()?
+            .try_into()
+            .map_err(parol_runtime::ParolError::UserError)?;
+        let neg_operator_1_built = NegOperatorMinusDot { minus_dot };
+        let neg_operator_1_built = NegOperator::MinusDot(neg_operator_1_built);
+        // Calling user action here
+        self.user_grammar.neg_operator(&neg_operator_1_built)?;
+        self.push(ASTType::NegOperator(neg_operator_1_built), context);
+        Ok(())
+    }
+
+    /// Semantic action for production 199:
+    ///
+    /// `add_plus: '+';`
+    ///
+    #[parol_runtime::function_name::named]
+    fn add_plus_0(&mut self, plus: &ParseTreeType<'t>) -> Result<()> {
+        let context = function_name!();
+        trace!("{}", self.trace_item_stack(context));
+        let plus = plus
+            .token()?
+            .try_into()
+            .map_err(parol_runtime::ParolError::UserError)?;
+        let add_plus_0_built = AddPlusPlus { plus };
+        let add_plus_0_built = AddPlus::Plus(add_plus_0_built);
+        // Calling user action here
+        self.user_grammar.add_plus(&add_plus_0_built)?;
+        self.push(ASTType::AddPlus(add_plus_0_built), context);
+        Ok(())
+    }
+
+    /// Semantic action for production 200:
+    ///
+    /// `add_plus: '.+';`
+    ///
+    #[parol_runtime::function_name::named]
+    fn add_plus_1(&mut self, dot_plus: &ParseTreeType<'t>) -> Result<()> {
+        let context = function_name!();
+        trace!("{}", self.trace_item_stack(context));
+        let dot_plus = dot_plus
+            .token()?
+            .try_into()
+            .map_err(parol_runtime::ParolError::UserError)?;
+        let add_plus_1_built = AddPlusDotPlus { dot_plus };
+        let add_plus_1_built = AddPlus::DotPlus(add_plus_1_built);
+        // Calling user action here
+        self.user_grammar.add_plus(&add_plus_1_built)?;
+        self.push(ASTType::AddPlus(add_plus_1_built), context);
+        Ok(())
+    }
+
     /// Semantic action for production 201:
+    ///
+    /// `add_plus: '+.';`
+    ///
+    #[parol_runtime::function_name::named]
+    fn add_plus_2(&mut self, plus_dot: &ParseTreeType<'t>) -> Result<()> {
+        let context = function_name!();
+        trace!("{}", self.trace_item_stack(context));
+        let plus_dot = plus_dot
+            .token()?
+            .try_into()
+            .map_err(parol_runtime::ParolError::UserError)?;
+        let add_plus_2_built = AddPlusPlusDot { plus_dot };
+        let add_plus_2_built = AddPlus::PlusDot(add_plus_2_built);
+        // Calling user action here
+        self.user_grammar.add_plus(&add_plus_2_built)?;
+        self.push(ASTType::AddPlus(add_plus_2_built), context);
+        Ok(())
+    }
+
+    /// Semantic action for production 202:
+    ///
+    /// `add_plus: '.+.';`
+    ///
+    #[parol_runtime::function_name::named]
+    fn add_plus_3(&mut self, dot_plus_dot: &ParseTreeType<'t>) -> Result<()> {
+        let context = function_name!();
+        trace!("{}", self.trace_item_stack(context));
+        let dot_plus_dot = dot_plus_dot
+            .token()?
+            .try_into()
+            .map_err(parol_runtime::ParolError::UserError)?;
+        let add_plus_3_built = AddPlusDotPlusDot { dot_plus_dot };
+        let add_plus_3_built = AddPlus::DotPlusDot(add_plus_3_built);
+        // Calling user action here
+        self.user_grammar.add_plus(&add_plus_3_built)?;
+        self.push(ASTType::AddPlus(add_plus_3_built), context);
+        Ok(())
+    }
+
+    /// Semantic action for production 203:
+    ///
+    /// `add_minus: '-';`
+    ///
+    #[parol_runtime::function_name::named]
+    fn add_minus_0(&mut self, minus: &ParseTreeType<'t>) -> Result<()> {
+        let context = function_name!();
+        trace!("{}", self.trace_item_stack(context));
+        let minus = minus
+            .token()?
+            .try_into()
+            .map_err(parol_runtime::ParolError::UserError)?;
+        let add_minus_0_built = AddMinusMinus { minus };
+        let add_minus_0_built = AddMinus::Minus(add_minus_0_built);
+        // Calling user action here
+        self.user_grammar.add_minus(&add_minus_0_built)?;
+        self.push(ASTType::AddMinus(add_minus_0_built), context);
+        Ok(())
+    }
+
+    /// Semantic action for production 204:
+    ///
+    /// `add_minus: '.-';`
+    ///
+    #[parol_runtime::function_name::named]
+    fn add_minus_1(&mut self, dot_minus: &ParseTreeType<'t>) -> Result<()> {
+        let context = function_name!();
+        trace!("{}", self.trace_item_stack(context));
+        let dot_minus = dot_minus
+            .token()?
+            .try_into()
+            .map_err(parol_runtime::ParolError::UserError)?;
+        let add_minus_1_built = AddMinusDotMinus { dot_minus };
+        let add_minus_1_built = AddMinus::DotMinus(add_minus_1_built);
+        // Calling user action here
+        self.user_grammar.add_minus(&add_minus_1_built)?;
+        self.push(ASTType::AddMinus(add_minus_1_built), context);
+        Ok(())
+    }
+
+    /// Semantic action for production 205:
+    ///
+    /// `add_minus: '-.';`
+    ///
+    #[parol_runtime::function_name::named]
+    fn add_minus_2(&mut self, minus_dot: &ParseTreeType<'t>) -> Result<()> {
+        let context = function_name!();
+        trace!("{}", self.trace_item_stack(context));
+        let minus_dot = minus_dot
+            .token()?
+            .try_into()
+            .map_err(parol_runtime::ParolError::UserError)?;
+        let add_minus_2_built = AddMinusMinusDot { minus_dot };
+        let add_minus_2_built = AddMinus::MinusDot(add_minus_2_built);
+        // Calling user action here
+        self.user_grammar.add_minus(&add_minus_2_built)?;
+        self.push(ASTType::AddMinus(add_minus_2_built), context);
+        Ok(())
+    }
+
+    /// Semantic action for production 206:
+    ///
+    /// `add_minus: '.-.';`
+    ///
+    #[parol_runtime::function_name::named]
+    fn add_minus_3(&mut self, dot_minus_dot: &ParseTreeType<'t>) -> Result<()> {
+        let context = function_name!();
+        trace!("{}", self.trace_item_stack(context));
+        let dot_minus_dot = dot_minus_dot
+            .token()?
+            .try_into()
+            .map_err(parol_runtime::ParolError::UserError)?;
+        let add_minus_3_built = AddMinusDotMinusDot { dot_minus_dot };
+        let add_minus_3_built = AddMinus::DotMinusDot(add_minus_3_built);
+        // Calling user action here
+        self.user_grammar.add_minus(&add_minus_3_built)?;
+        self.push(ASTType::AddMinus(add_minus_3_built), context);
+        Ok(())
+    }
+
+    /// Semantic action for production 207:
+    ///
+    /// `mul_times: '*';`
+    ///
+    #[parol_runtime::function_name::named]
+    fn mul_times_0(&mut self, star: &ParseTreeType<'t>) -> Result<()> {
+        let context = function_name!();
+        trace!("{}", self.trace_item_stack(context));
+        let star = star
+            .token()?
+            .try_into()
+            .map_err(parol_runtime::ParolError::UserError)?;
+        let mul_times_0_built = MulTimesStar { star };
+        let mul_times_0_built = MulTimes::Star(mul_times_0_built);
+        // Calling user action here
+        self.user_grammar.mul_times(&mul_times_0_built)?;
+        self.push(ASTType::MulTimes(mul_times_0_built), context);
+        Ok(())
+    }
+
+    /// Semantic action for production 208:
+    ///
+    /// `mul_times: '.*';`
+    ///
+    #[parol_runtime::function_name::named]
+    fn mul_times_1(&mut self, dot_star: &ParseTreeType<'t>) -> Result<()> {
+        let context = function_name!();
+        trace!("{}", self.trace_item_stack(context));
+        let dot_star = dot_star
+            .token()?
+            .try_into()
+            .map_err(parol_runtime::ParolError::UserError)?;
+        let mul_times_1_built = MulTimesDotStar { dot_star };
+        let mul_times_1_built = MulTimes::DotStar(mul_times_1_built);
+        // Calling user action here
+        self.user_grammar.mul_times(&mul_times_1_built)?;
+        self.push(ASTType::MulTimes(mul_times_1_built), context);
+        Ok(())
+    }
+
+    /// Semantic action for production 209:
+    ///
+    /// `mul_times: '*.';`
+    ///
+    #[parol_runtime::function_name::named]
+    fn mul_times_2(&mut self, star_dot: &ParseTreeType<'t>) -> Result<()> {
+        let context = function_name!();
+        trace!("{}", self.trace_item_stack(context));
+        let star_dot = star_dot
+            .token()?
+            .try_into()
+            .map_err(parol_runtime::ParolError::UserError)?;
+        let mul_times_2_built = MulTimesStarDot { star_dot };
+        let mul_times_2_built = MulTimes::StarDot(mul_times_2_built);
+        // Calling user action here
+        self.user_grammar.mul_times(&mul_times_2_built)?;
+        self.push(ASTType::MulTimes(mul_times_2_built), context);
+        Ok(())
+    }
+
+    /// Semantic action for production 210:
+    ///
+    /// `mul_times: '.*.';`
+    ///
+    #[parol_runtime::function_name::named]
+    fn mul_times_3(&mut self, dot_star_dot: &ParseTreeType<'t>) -> Result<()> {
+        let context = function_name!();
+        trace!("{}", self.trace_item_stack(context));
+        let dot_star_dot = dot_star_dot
+            .token()?
+            .try_into()
+            .map_err(parol_runtime::ParolError::UserError)?;
+        let mul_times_3_built = MulTimesDotStarDot { dot_star_dot };
+        let mul_times_3_built = MulTimes::DotStarDot(mul_times_3_built);
+        // Calling user action here
+        self.user_grammar.mul_times(&mul_times_3_built)?;
+        self.push(ASTType::MulTimes(mul_times_3_built), context);
+        Ok(())
+    }
+
+    /// Semantic action for production 211:
+    ///
+    /// `mul_divide: '/';`
+    ///
+    #[parol_runtime::function_name::named]
+    fn mul_divide_0(&mut self, slash: &ParseTreeType<'t>) -> Result<()> {
+        let context = function_name!();
+        trace!("{}", self.trace_item_stack(context));
+        let slash = slash
+            .token()?
+            .try_into()
+            .map_err(parol_runtime::ParolError::UserError)?;
+        let mul_divide_0_built = MulDivideSlash { slash };
+        let mul_divide_0_built = MulDivide::Slash(mul_divide_0_built);
+        // Calling user action here
+        self.user_grammar.mul_divide(&mul_divide_0_built)?;
+        self.push(ASTType::MulDivide(mul_divide_0_built), context);
+        Ok(())
+    }
+
+    /// Semantic action for production 212:
+    ///
+    /// `mul_divide: './';`
+    ///
+    #[parol_runtime::function_name::named]
+    fn mul_divide_1(&mut self, dot_slash: &ParseTreeType<'t>) -> Result<()> {
+        let context = function_name!();
+        trace!("{}", self.trace_item_stack(context));
+        let dot_slash = dot_slash
+            .token()?
+            .try_into()
+            .map_err(parol_runtime::ParolError::UserError)?;
+        let mul_divide_1_built = MulDivideDotSlash { dot_slash };
+        let mul_divide_1_built = MulDivide::DotSlash(mul_divide_1_built);
+        // Calling user action here
+        self.user_grammar.mul_divide(&mul_divide_1_built)?;
+        self.push(ASTType::MulDivide(mul_divide_1_built), context);
+        Ok(())
+    }
+
+    /// Semantic action for production 213:
+    ///
+    /// `mul_divide: '/.';`
+    ///
+    #[parol_runtime::function_name::named]
+    fn mul_divide_2(&mut self, slash_dot: &ParseTreeType<'t>) -> Result<()> {
+        let context = function_name!();
+        trace!("{}", self.trace_item_stack(context));
+        let slash_dot = slash_dot
+            .token()?
+            .try_into()
+            .map_err(parol_runtime::ParolError::UserError)?;
+        let mul_divide_2_built = MulDivideSlashDot { slash_dot };
+        let mul_divide_2_built = MulDivide::SlashDot(mul_divide_2_built);
+        // Calling user action here
+        self.user_grammar.mul_divide(&mul_divide_2_built)?;
+        self.push(ASTType::MulDivide(mul_divide_2_built), context);
+        Ok(())
+    }
+
+    /// Semantic action for production 214:
+    ///
+    /// `mul_divide: './.';`
+    ///
+    #[parol_runtime::function_name::named]
+    fn mul_divide_3(&mut self, dot_slash_dot: &ParseTreeType<'t>) -> Result<()> {
+        let context = function_name!();
+        trace!("{}", self.trace_item_stack(context));
+        let dot_slash_dot = dot_slash_dot
+            .token()?
+            .try_into()
+            .map_err(parol_runtime::ParolError::UserError)?;
+        let mul_divide_3_built = MulDivideDotSlashDot { dot_slash_dot };
+        let mul_divide_3_built = MulDivide::DotSlashDot(mul_divide_3_built);
+        // Calling user action here
+        self.user_grammar.mul_divide(&mul_divide_3_built)?;
+        self.push(ASTType::MulDivide(mul_divide_3_built), context);
+        Ok(())
+    }
+
+    /// Semantic action for production 215:
+    ///
+    /// `power_operator: '^';`
+    ///
+    #[parol_runtime::function_name::named]
+    fn power_operator_0(&mut self, circumflex: &ParseTreeType<'t>) -> Result<()> {
+        let context = function_name!();
+        trace!("{}", self.trace_item_stack(context));
+        let circumflex = circumflex
+            .token()?
+            .try_into()
+            .map_err(parol_runtime::ParolError::UserError)?;
+        let power_operator_0_built = PowerOperatorCircumflex { circumflex };
+        let power_operator_0_built = PowerOperator::Circumflex(power_operator_0_built);
+        // Calling user action here
+        self.user_grammar.power_operator(&power_operator_0_built)?;
+        self.push(ASTType::PowerOperator(power_operator_0_built), context);
+        Ok(())
+    }
+
+    /// Semantic action for production 216:
+    ///
+    /// `power_operator: '.^';`
+    ///
+    #[parol_runtime::function_name::named]
+    fn power_operator_1(&mut self, dot_circumflex: &ParseTreeType<'t>) -> Result<()> {
+        let context = function_name!();
+        trace!("{}", self.trace_item_stack(context));
+        let dot_circumflex = dot_circumflex
+            .token()?
+            .try_into()
+            .map_err(parol_runtime::ParolError::UserError)?;
+        let power_operator_1_built = PowerOperatorDotCircumflex { dot_circumflex };
+        let power_operator_1_built = PowerOperator::DotCircumflex(power_operator_1_built);
+        // Calling user action here
+        self.user_grammar.power_operator(&power_operator_1_built)?;
+        self.push(ASTType::PowerOperator(power_operator_1_built), context);
+        Ok(())
+    }
+
+    /// Semantic action for production 217:
+    ///
+    /// `power_operator: '^.';`
+    ///
+    #[parol_runtime::function_name::named]
+    fn power_operator_2(&mut self, circumflex_dot: &ParseTreeType<'t>) -> Result<()> {
+        let context = function_name!();
+        trace!("{}", self.trace_item_stack(context));
+        let circumflex_dot = circumflex_dot
+            .token()?
+            .try_into()
+            .map_err(parol_runtime::ParolError::UserError)?;
+        let power_operator_2_built = PowerOperatorCircumflexDot { circumflex_dot };
+        let power_operator_2_built = PowerOperator::CircumflexDot(power_operator_2_built);
+        // Calling user action here
+        self.user_grammar.power_operator(&power_operator_2_built)?;
+        self.push(ASTType::PowerOperator(power_operator_2_built), context);
+        Ok(())
+    }
+
+    /// Semantic action for production 218:
+    ///
+    /// `power_operator: '.^.';`
+    ///
+    #[parol_runtime::function_name::named]
+    fn power_operator_3(&mut self, dot_circumflex_dot: &ParseTreeType<'t>) -> Result<()> {
+        let context = function_name!();
+        trace!("{}", self.trace_item_stack(context));
+        let dot_circumflex_dot = dot_circumflex_dot
+            .token()?
+            .try_into()
+            .map_err(parol_runtime::ParolError::UserError)?;
+        let power_operator_3_built = PowerOperatorDotCircumflexDot { dot_circumflex_dot };
+        let power_operator_3_built = PowerOperator::DotCircumflexDot(power_operator_3_built);
+        // Calling user action here
+        self.user_grammar.power_operator(&power_operator_3_built)?;
+        self.push(ASTType::PowerOperator(power_operator_3_built), context);
+        Ok(())
+    }
+
+    /// Semantic action for production 219:
     ///
     /// `relational_operator: '<=';`
     ///
@@ -7078,7 +7724,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 202:
+    /// Semantic action for production 220:
     ///
     /// `relational_operator: '>=';`
     ///
@@ -7102,7 +7748,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 203:
+    /// Semantic action for production 221:
     ///
     /// `relational_operator: '<';`
     ///
@@ -7126,7 +7772,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 204:
+    /// Semantic action for production 222:
     ///
     /// `relational_operator: '>';`
     ///
@@ -7150,7 +7796,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 205:
+    /// Semantic action for production 223:
     ///
     /// `equality_operator: '==';`
     ///
@@ -7174,7 +7820,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 206:
+    /// Semantic action for production 224:
     ///
     /// `equality_operator: '<>';`
     ///
@@ -7198,7 +7844,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 207:
+    /// Semantic action for production 225:
     ///
     /// `name: ident;`
     ///
@@ -7215,7 +7861,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 208:
+    /// Semantic action for production 226:
     ///
     /// `name: quoted;`
     ///
@@ -7232,7 +7878,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 209:
+    /// Semantic action for production 227:
     ///
     /// `ident: /[A-Za-z][A-Za-z0-9_]*/;`
     ///
@@ -7251,7 +7897,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 210:
+    /// Semantic action for production 228:
     ///
     /// `quoted: /'[^'\r\n]*'/;`
     ///
@@ -7270,7 +7916,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 211:
+    /// Semantic action for production 229:
     ///
     /// `integer: /-?(0|[1-9][0-9]*)/;`
     ///
@@ -7289,7 +7935,7 @@ impl<'t, 'u> GalecGrammarAuto<'t, 'u> {
         Ok(())
     }
 
-    /// Semantic action for production 212:
+    /// Semantic action for production 230:
     ///
     /// `real: /-?(0|[1-9][0-9]*)\.[0-9]+(e[+-][0-9]+)?/;`
     ///
@@ -7368,83 +8014,80 @@ impl<'t> UserActionsTrait<'t> for GalecGrammarAuto<'t, '_> {
                 &children[7],
                 &children[8],
                 &children[9],
+                &children[10],
             ),
-            18 => self.function_declaration_group_0(&children[0]),
-            19 => self.function_declaration_group_1(&children[0]),
+            18 => self.function_declaration_list1_0(&children[0], &children[1]),
+            19 => self.function_declaration_list1_1(),
             20 => self.function_declaration_list0_0(&children[0], &children[1]),
             21 => self.function_declaration_list0_1(),
             22 => self.function_declaration_list_0(&children[0], &children[1]),
             23 => self.function_declaration_list_1(),
-            24 => self.function_declaration_opt0_0(&children[0], &children[1]),
-            25 => self.function_declaration_opt0_list_0(&children[0], &children[1]),
-            26 => self.function_declaration_opt0_list_1(),
-            27 => self.function_declaration_opt0_1(),
-            28 => self.function_declaration_opt_0(&children[0]),
-            29 => self.function_declaration_opt_1(),
-            30 => self.signal_interface(&children[0], &children[1], &children[2], &children[3]),
-            31 => self.signal_interface_list_0(&children[0], &children[1], &children[2]),
-            32 => self.signal_interface_list_1(),
-            33 => self.state_entity_declaration(&children[0], &children[1]),
-            34 => self.state_entity_declaration_opt_0(&children[0]),
-            35 => self.state_entity_declaration_opt_group_0(&children[0]),
-            36 => self.state_entity_declaration_opt_group_1(&children[0]),
-            37 => self.state_entity_declaration_opt_group_2(&children[0]),
-            38 => self.state_entity_declaration_opt_group_3(&children[0]),
-            39 => self.state_entity_declaration_opt_1(),
-            40 => self.parameter_declaration(&children[0], &children[1]),
-            41 => self.parameter_declaration_group_0(&children[0]),
-            42 => self.parameter_declaration_group_1(&children[0]),
-            43 => self.local_variable_declaration(&children[0]),
-            44 => self.variable_declaration(
+            24 => self.function_declaration_opt_0(&children[0]),
+            25 => self.function_declaration_opt_1(),
+            26 => self.signal_interface(&children[0], &children[1], &children[2], &children[3]),
+            27 => self.signal_interface_list_0(&children[0], &children[1], &children[2]),
+            28 => self.signal_interface_list_1(),
+            29 => self.state_entity_declaration(&children[0], &children[1]),
+            30 => self.state_entity_declaration_opt_0(&children[0]),
+            31 => self.state_entity_declaration_opt_group_0(&children[0]),
+            32 => self.state_entity_declaration_opt_group_1(&children[0]),
+            33 => self.state_entity_declaration_opt_group_2(&children[0]),
+            34 => self.state_entity_declaration_opt_group_3(&children[0]),
+            35 => self.state_entity_declaration_opt_1(),
+            36 => self.parameter_declaration(&children[0], &children[1]),
+            37 => self.parameter_declaration_group_0(&children[0]),
+            38 => self.parameter_declaration_group_1(&children[0]),
+            39 => self.local_variable_declaration(&children[0]),
+            40 => self.variable_declaration(
                 &children[0],
                 &children[1],
                 &children[2],
                 &children[3],
                 &children[4],
             ),
-            45 => self.variable_declaration_opt0_0(&children[0]),
-            46 => self.variable_declaration_opt0_1(),
-            47 => self.variable_declaration_opt_0(&children[0]),
-            48 => self.variable_declaration_opt_1(),
-            49 => self.declared_type_0(&children[0]),
-            50 => self.declared_type_1(&children[0]),
-            51 => self.declared_type_2(&children[0]),
-            52 => self.declared_type_3(&children[0]),
-            53 => self.constant_dimensions(&children[0], &children[1], &children[2], &children[3]),
-            54 => self.constant_dimensions_list_0(&children[0], &children[1], &children[2]),
-            55 => self.constant_dimensions_list_1(),
-            56 => self.dimension_0(&children[0]),
-            57 => self.dimension_1(&children[0]),
-            58 => self.range_attributes(&children[0], &children[1], &children[2], &children[3]),
-            59 => self.range_attributes_list_0(&children[0], &children[1], &children[2]),
-            60 => self.range_attributes_list_1(),
-            61 => self.range_attr(&children[0], &children[1], &children[2]),
-            62 => self.statement(&children[0], &children[1]),
-            63 => self.statement_group_0(&children[0]),
-            64 => self.statement_group_1(&children[0]),
-            65 => self.statement_group_2(&children[0]),
-            66 => self.statement_group_3(&children[0]),
-            67 => self.statement_group_4(&children[0]),
-            68 => self.statement_group_5(&children[0]),
-            69 => self.statement_group_6(&children[0]),
-            70 => self.name_headed_statement(&children[0], &children[1]),
-            71 => self.name_headed_statement_group_0(&children[0]),
-            72 => self.name_headed_statement_group_1(&children[0], &children[1], &children[2]),
-            73 => self.name_headed_statement_opt_0(&children[0]),
-            74 => self.name_headed_statement_opt_1(),
-            75 => self.state_assignment(&children[0], &children[1], &children[2]),
-            76 => self.multi_assignment(
+            41 => self.variable_declaration_opt0_0(&children[0]),
+            42 => self.variable_declaration_opt0_1(),
+            43 => self.variable_declaration_opt_0(&children[0]),
+            44 => self.variable_declaration_opt_1(),
+            45 => self.declared_type_0(&children[0]),
+            46 => self.declared_type_1(&children[0]),
+            47 => self.declared_type_2(&children[0]),
+            48 => self.declared_type_3(&children[0]),
+            49 => self.constant_dimensions(&children[0], &children[1], &children[2], &children[3]),
+            50 => self.constant_dimensions_list_0(&children[0], &children[1], &children[2]),
+            51 => self.constant_dimensions_list_1(),
+            52 => self.dimension_0(&children[0]),
+            53 => self.dimension_1(&children[0]),
+            54 => self.range_attributes(&children[0], &children[1], &children[2], &children[3]),
+            55 => self.range_attributes_list_0(&children[0], &children[1], &children[2]),
+            56 => self.range_attributes_list_1(),
+            57 => self.range_attr(&children[0], &children[1], &children[2]),
+            58 => self.statement(&children[0], &children[1]),
+            59 => self.statement_group_0(&children[0]),
+            60 => self.statement_group_1(&children[0]),
+            61 => self.statement_group_2(&children[0]),
+            62 => self.statement_group_3(&children[0]),
+            63 => self.statement_group_4(&children[0]),
+            64 => self.statement_group_5(&children[0]),
+            65 => self.statement_group_6(&children[0]),
+            66 => self.name_headed_statement(&children[0], &children[1]),
+            67 => self.name_headed_statement_group_0(&children[0]),
+            68 => self.name_headed_statement_group_1(&children[0], &children[1], &children[2]),
+            69 => self.name_headed_statement_opt_0(&children[0]),
+            70 => self.name_headed_statement_opt_1(),
+            71 => self.state_assignment(&children[0], &children[1], &children[2]),
+            72 => self.multi_assignment(
                 &children[0],
                 &children[1],
                 &children[2],
                 &children[3],
                 &children[4],
             ),
-            77 => self.multi_assignment_opt_0(&children[0], &children[1]),
-            78 => self.multi_assignment_opt_list_0(&children[0], &children[1], &children[2]),
-            79 => self.multi_assignment_opt_list_1(),
-            80 => self.multi_assignment_opt_1(),
-            81 => self.if_statement(
+            73 => self.multi_assignment_opt_0(&children[0], &children[1]),
+            74 => self.multi_assignment_opt_list_0(&children[0], &children[1], &children[2]),
+            75 => self.multi_assignment_opt_list_1(),
+            76 => self.multi_assignment_opt_1(),
+            77 => self.if_statement(
                 &children[0],
                 &children[1],
                 &children[2],
@@ -7454,132 +8097,44 @@ impl<'t> UserActionsTrait<'t> for GalecGrammarAuto<'t, '_> {
                 &children[6],
                 &children[7],
             ),
-            82 => self.if_statement_list0_0(
+            78 => self.if_statement_list0_0(
                 &children[0],
                 &children[1],
                 &children[2],
                 &children[3],
                 &children[4],
             ),
-            83 => self.if_statement_list0_list_0(&children[0], &children[1]),
-            84 => self.if_statement_list0_list_1(),
-            85 => self.if_statement_list0_1(),
-            86 => self.if_statement_list_0(&children[0], &children[1]),
-            87 => self.if_statement_list_1(),
-            88 => self.if_statement_opt_0(&children[0], &children[1]),
-            89 => self.if_statement_opt_list_0(&children[0], &children[1]),
-            90 => self.if_statement_opt_list_1(),
-            91 => self.if_statement_opt_1(),
-            92 => self.condition_0(&children[0]),
-            93 => self.condition_1(&children[0]),
-            94 => self.error_signal_check(&children[0], &children[1], &children[2], &children[3]),
-            95 => self.error_signal_check_opt1_0(&children[0], &children[1]),
-            96 => self.error_signal_check_opt1_1(),
-            97 => self.error_signal_check_opt0_0(
+            79 => self.if_statement_list0_list_0(&children[0], &children[1]),
+            80 => self.if_statement_list0_list_1(),
+            81 => self.if_statement_list0_1(),
+            82 => self.if_statement_list_0(&children[0], &children[1]),
+            83 => self.if_statement_list_1(),
+            84 => self.if_statement_opt_0(&children[0], &children[1]),
+            85 => self.if_statement_opt_list_0(&children[0], &children[1]),
+            86 => self.if_statement_opt_list_1(),
+            87 => self.if_statement_opt_1(),
+            88 => self.condition_0(&children[0]),
+            89 => self.condition_1(&children[0]),
+            90 => self.error_signal_check(&children[0], &children[1], &children[2], &children[3]),
+            91 => self.error_signal_check_opt1_0(&children[0], &children[1]),
+            92 => self.error_signal_check_opt1_1(),
+            93 => self.error_signal_check_opt0_0(
                 &children[0],
                 &children[1],
                 &children[2],
                 &children[3],
             ),
-            98 => self.error_signal_check_opt0_list_0(&children[0], &children[1], &children[2]),
-            99 => self.error_signal_check_opt0_list_1(),
-            100 => self.error_signal_check_opt2_0(&children[0]),
-            101 => self.error_signal_check_opt2_1(),
-            102 => self.error_signal_check_opt0_1(),
-            103 => self.error_signal_check_opt_0(&children[0]),
-            104 => self.error_signal_check_opt_1(),
-            105 => self.error_signal_statement(&children[0], &children[1], &children[2]),
-            106 => self.error_signal_statement_list_0(&children[0], &children[1], &children[2]),
-            107 => self.error_signal_statement_list_1(),
-            108 => self.for_loop(
-                &children[0],
-                &children[1],
-                &children[2],
-                &children[3],
-                &children[4],
-                &children[5],
-            ),
-            109 => self.for_loop_list_0(&children[0], &children[1]),
-            110 => self.for_loop_list_1(),
-            111 => self.bounded_iteration(
-                &children[0],
-                &children[1],
-                &children[2],
-                &children[3],
-                &children[4],
-            ),
-            112 => self.bounded_iteration_opt0_0(&children[0], &children[1]),
-            113 => self.bounded_iteration_opt0_1(),
-            114 => self.bounded_iteration_opt_0(&children[0], &children[1]),
-            115 => self.bounded_iteration_opt_1(),
-            116 => self.limit_statement(&children[0], &children[1], &children[2]),
-            117 => self.limit_statement_list_0(&children[0], &children[1], &children[2]),
-            118 => self.limit_statement_list_1(),
-            119 => self.limit_target_0(&children[0], &children[1]),
-            120 => self.limit_target_1(&children[0]),
-            121 => self.limit_target_opt_0(&children[0]),
-            122 => self.limit_target_opt_1(),
-            123 => self.reference_0(&children[0]),
-            124 => self.reference_1(&children[0]),
-            125 => self.state_reference(&children[0], &children[1]),
-            126 => self.state_reference_tail(&children[0], &children[1], &children[2]),
-            127 => self.state_reference_tail_list_0(&children[0], &children[1], &children[2]),
-            128 => self.state_reference_tail_list_1(),
-            129 => self.local_reference(&children[0], &children[1]),
-            130 => self.local_reference_opt_0(&children[0]),
-            131 => self.local_reference_opt_1(),
-            132 => self.ref_part(&children[0], &children[1]),
-            133 => self.ref_part_opt_0(&children[0]),
-            134 => self.ref_part_opt_1(),
-            135 => self.computed_dimensions(&children[0], &children[1], &children[2], &children[3]),
-            136 => self.computed_dimensions_list_0(&children[0], &children[1], &children[2]),
-            137 => self.computed_dimensions_list_1(),
-            138 => self.function_call(&children[0], &children[1]),
-            139 => self.call_args(&children[0], &children[1], &children[2]),
-            140 => self.call_args_opt_0(&children[0], &children[1]),
-            141 => self.call_args_opt_list_0(&children[0], &children[1], &children[2]),
-            142 => self.call_args_opt_list_1(),
-            143 => self.call_args_opt_1(),
-            144 => self.expression(&children[0]),
-            145 => self.logical_or_expr(&children[0], &children[1]),
-            146 => self.logical_or_expr_list_0(&children[0], &children[1], &children[2]),
-            147 => self.logical_or_expr_list_1(),
-            148 => self.logical_and_expr(&children[0], &children[1]),
-            149 => self.logical_and_expr_list_0(&children[0], &children[1], &children[2]),
-            150 => self.logical_and_expr_list_1(),
-            151 => self.equality_expr(&children[0], &children[1]),
-            152 => self.equality_expr_list_0(&children[0], &children[1], &children[2]),
-            153 => self.equality_expr_list_1(),
-            154 => self.relational_expr(&children[0], &children[1]),
-            155 => self.relational_expr_list_0(&children[0], &children[1], &children[2]),
-            156 => self.relational_expr_list_1(),
-            157 => self.additive_expr(&children[0], &children[1]),
-            158 => self.additive_expr_list_0(&children[0], &children[1], &children[2]),
-            159 => self.additive_expr_list_1(),
-            160 => self.multiplicative_expr(&children[0], &children[1]),
-            161 => self.multiplicative_expr_list_0(&children[0], &children[1], &children[2]),
-            162 => self.multiplicative_expr_list_1(),
-            163 => self.power_expr(&children[0], &children[1]),
-            164 => self.power_expr_list_0(&children[0], &children[1], &children[2]),
-            165 => self.power_expr_list_1(),
-            166 => self.unary_expr_0(&children[0]),
-            167 => self.unary_expr_1(&children[0]),
-            168 => self.unary_expr_2(&children[0]),
-            169 => self.neg(&children[0], &children[1]),
-            170 => self.not_expr(&children[0], &children[1]),
-            171 => self.primary_0(&children[0]),
-            172 => self.primary_1(&children[0]),
-            173 => self.primary_2(&children[0]),
-            174 => self.primary_3(&children[0]),
-            175 => self.primary_4(&children[0]),
-            176 => self.reference_or_call_0(&children[0]),
-            177 => self.reference_or_call_1(&children[0]),
-            178 => self.local_ref_or_call(&children[0], &children[1]),
-            179 => self.local_ref_or_call_opt_0(&children[0]),
-            180 => self.local_ref_or_call_opt_group_0(&children[0]),
-            181 => self.local_ref_or_call_opt_group_1(&children[0]),
-            182 => self.local_ref_or_call_opt_1(),
-            183 => self.dimension_query(
+            94 => self.error_signal_check_opt0_list_0(&children[0], &children[1], &children[2]),
+            95 => self.error_signal_check_opt0_list_1(),
+            96 => self.error_signal_check_opt2_0(&children[0]),
+            97 => self.error_signal_check_opt2_1(),
+            98 => self.error_signal_check_opt0_1(),
+            99 => self.error_signal_check_opt_0(&children[0]),
+            100 => self.error_signal_check_opt_1(),
+            101 => self.error_signal_statement(&children[0], &children[1], &children[2]),
+            102 => self.error_signal_statement_list_0(&children[0], &children[1], &children[2]),
+            103 => self.error_signal_statement_list_1(),
+            104 => self.for_loop(
                 &children[0],
                 &children[1],
                 &children[2],
@@ -7587,10 +8142,98 @@ impl<'t> UserActionsTrait<'t> for GalecGrammarAuto<'t, '_> {
                 &children[4],
                 &children[5],
             ),
-            184 => self.parenthesized_or_if(&children[0], &children[1], &children[2]),
-            185 => self.parenthesized_or_if_group_0(&children[0]),
-            186 => self.parenthesized_or_if_group_1(&children[0]),
-            187 => self.if_expression(
+            105 => self.for_loop_list_0(&children[0], &children[1]),
+            106 => self.for_loop_list_1(),
+            107 => self.bounded_iteration(
+                &children[0],
+                &children[1],
+                &children[2],
+                &children[3],
+                &children[4],
+            ),
+            108 => self.bounded_iteration_opt0_0(&children[0], &children[1]),
+            109 => self.bounded_iteration_opt0_1(),
+            110 => self.bounded_iteration_opt_0(&children[0], &children[1]),
+            111 => self.bounded_iteration_opt_1(),
+            112 => self.limit_statement(&children[0], &children[1], &children[2]),
+            113 => self.limit_statement_list_0(&children[0], &children[1], &children[2]),
+            114 => self.limit_statement_list_1(),
+            115 => self.limit_target_0(&children[0], &children[1]),
+            116 => self.limit_target_1(&children[0]),
+            117 => self.limit_target_opt_0(&children[0]),
+            118 => self.limit_target_opt_1(),
+            119 => self.reference_0(&children[0]),
+            120 => self.reference_1(&children[0]),
+            121 => self.state_reference(&children[0], &children[1]),
+            122 => self.state_reference_tail(&children[0], &children[1], &children[2]),
+            123 => self.state_reference_tail_list_0(&children[0], &children[1], &children[2]),
+            124 => self.state_reference_tail_list_1(),
+            125 => self.local_reference(&children[0], &children[1]),
+            126 => self.local_reference_opt_0(&children[0]),
+            127 => self.local_reference_opt_1(),
+            128 => self.ref_part(&children[0], &children[1]),
+            129 => self.ref_part_opt_0(&children[0]),
+            130 => self.ref_part_opt_1(),
+            131 => self.computed_dimensions(&children[0], &children[1], &children[2], &children[3]),
+            132 => self.computed_dimensions_list_0(&children[0], &children[1], &children[2]),
+            133 => self.computed_dimensions_list_1(),
+            134 => self.function_call(&children[0], &children[1]),
+            135 => self.call_args(&children[0], &children[1], &children[2]),
+            136 => self.call_args_opt_0(&children[0], &children[1]),
+            137 => self.call_args_opt_list_0(&children[0], &children[1], &children[2]),
+            138 => self.call_args_opt_list_1(),
+            139 => self.call_args_opt_1(),
+            140 => self.expression(&children[0]),
+            141 => self.logical_or_expr(&children[0], &children[1]),
+            142 => self.logical_or_expr_list_0(&children[0], &children[1], &children[2]),
+            143 => self.logical_or_expr_list_1(),
+            144 => self.logical_and_expr(&children[0], &children[1]),
+            145 => self.logical_and_expr_list_0(&children[0], &children[1], &children[2]),
+            146 => self.logical_and_expr_list_1(),
+            147 => self.equality_expr(&children[0], &children[1]),
+            148 => self.equality_expr_list_0(&children[0], &children[1], &children[2]),
+            149 => self.equality_expr_list_1(),
+            150 => self.relational_expr(&children[0], &children[1]),
+            151 => self.relational_expr_list_0(&children[0], &children[1], &children[2]),
+            152 => self.relational_expr_list_1(),
+            153 => self.additive_expr(&children[0], &children[1]),
+            154 => self.additive_expr_list_0(&children[0], &children[1], &children[2]),
+            155 => self.additive_expr_list_1(),
+            156 => self.multiplicative_expr(&children[0], &children[1]),
+            157 => self.multiplicative_expr_list_0(&children[0], &children[1], &children[2]),
+            158 => self.multiplicative_expr_list_1(),
+            159 => self.power_expr(&children[0], &children[1]),
+            160 => self.power_expr_list_0(&children[0], &children[1], &children[2]),
+            161 => self.power_expr_list_1(),
+            162 => self.unary_expr_0(&children[0]),
+            163 => self.unary_expr_1(&children[0]),
+            164 => self.unary_expr_2(&children[0]),
+            165 => self.neg(&children[0], &children[1]),
+            166 => self.not_expr(&children[0], &children[1]),
+            167 => self.primary_0(&children[0]),
+            168 => self.primary_1(&children[0]),
+            169 => self.primary_2(&children[0]),
+            170 => self.primary_3(&children[0]),
+            171 => self.primary_4(&children[0]),
+            172 => self.reference_or_call_0(&children[0]),
+            173 => self.reference_or_call_1(&children[0]),
+            174 => self.local_ref_or_call(&children[0], &children[1]),
+            175 => self.local_ref_or_call_opt_0(&children[0]),
+            176 => self.local_ref_or_call_opt_group_0(&children[0]),
+            177 => self.local_ref_or_call_opt_group_1(&children[0]),
+            178 => self.local_ref_or_call_opt_1(),
+            179 => self.dimension_query(
+                &children[0],
+                &children[1],
+                &children[2],
+                &children[3],
+                &children[4],
+                &children[5],
+            ),
+            180 => self.parenthesized_or_if(&children[0], &children[1], &children[2]),
+            181 => self.parenthesized_or_if_group_0(&children[0]),
+            182 => self.parenthesized_or_if_group_1(&children[0]),
+            183 => self.if_expression(
                 &children[0],
                 &children[1],
                 &children[2],
@@ -7599,44 +8242,66 @@ impl<'t> UserActionsTrait<'t> for GalecGrammarAuto<'t, '_> {
                 &children[5],
                 &children[6],
             ),
-            188 => self.if_expression_list_0(
+            184 => self.if_expression_list_0(
                 &children[0],
                 &children[1],
                 &children[2],
                 &children[3],
                 &children[4],
             ),
-            189 => self.if_expression_list_1(),
-            190 => self.multi_dimension_constructor(
+            185 => self.if_expression_list_1(),
+            186 => self.multi_dimension_constructor(
                 &children[0],
                 &children[1],
                 &children[2],
                 &children[3],
             ),
-            191 => {
+            187 => {
                 self.multi_dimension_constructor_list_0(&children[0], &children[1], &children[2])
             }
-            192 => self.multi_dimension_constructor_list_1(),
-            193 => self.constant_0(&children[0]),
-            194 => self.constant_1(&children[0]),
-            195 => self.constant_2(&children[0]),
-            196 => self.constant_3(&children[0]),
-            197 => self.add_operator_0(&children[0]),
-            198 => self.add_operator_1(&children[0]),
-            199 => self.mul_operator_0(&children[0]),
-            200 => self.mul_operator_1(&children[0]),
-            201 => self.relational_operator_0(&children[0]),
-            202 => self.relational_operator_1(&children[0]),
-            203 => self.relational_operator_2(&children[0]),
-            204 => self.relational_operator_3(&children[0]),
-            205 => self.equality_operator_0(&children[0]),
-            206 => self.equality_operator_1(&children[0]),
-            207 => self.name_0(&children[0]),
-            208 => self.name_1(&children[0]),
-            209 => self.ident(&children[0]),
-            210 => self.quoted(&children[0]),
-            211 => self.integer(&children[0]),
-            212 => self.real(&children[0]),
+            188 => self.multi_dimension_constructor_list_1(),
+            189 => self.constant_0(&children[0]),
+            190 => self.constant_1(&children[0]),
+            191 => self.constant_2(&children[0]),
+            192 => self.constant_3(&children[0]),
+            193 => self.add_operator_0(&children[0]),
+            194 => self.add_operator_1(&children[0]),
+            195 => self.mul_operator_0(&children[0]),
+            196 => self.mul_operator_1(&children[0]),
+            197 => self.neg_operator_0(&children[0]),
+            198 => self.neg_operator_1(&children[0]),
+            199 => self.add_plus_0(&children[0]),
+            200 => self.add_plus_1(&children[0]),
+            201 => self.add_plus_2(&children[0]),
+            202 => self.add_plus_3(&children[0]),
+            203 => self.add_minus_0(&children[0]),
+            204 => self.add_minus_1(&children[0]),
+            205 => self.add_minus_2(&children[0]),
+            206 => self.add_minus_3(&children[0]),
+            207 => self.mul_times_0(&children[0]),
+            208 => self.mul_times_1(&children[0]),
+            209 => self.mul_times_2(&children[0]),
+            210 => self.mul_times_3(&children[0]),
+            211 => self.mul_divide_0(&children[0]),
+            212 => self.mul_divide_1(&children[0]),
+            213 => self.mul_divide_2(&children[0]),
+            214 => self.mul_divide_3(&children[0]),
+            215 => self.power_operator_0(&children[0]),
+            216 => self.power_operator_1(&children[0]),
+            217 => self.power_operator_2(&children[0]),
+            218 => self.power_operator_3(&children[0]),
+            219 => self.relational_operator_0(&children[0]),
+            220 => self.relational_operator_1(&children[0]),
+            221 => self.relational_operator_2(&children[0]),
+            222 => self.relational_operator_3(&children[0]),
+            223 => self.equality_operator_0(&children[0]),
+            224 => self.equality_operator_1(&children[0]),
+            225 => self.name_0(&children[0]),
+            226 => self.name_1(&children[0]),
+            227 => self.ident(&children[0]),
+            228 => self.quoted(&children[0]),
+            229 => self.integer(&children[0]),
+            230 => self.real(&children[0]),
             _ => Err(ParserError::InternalError(format!(
                 "Unhandled production number: {prod_num}"
             ))

@@ -51,7 +51,7 @@
 
 mod comparison;
 mod cross;
-mod emit;
+pub(super) mod emit;
 mod fp_ops;
 mod manifest;
 mod parity;
@@ -68,7 +68,6 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use crate::run_status;
 use cross::Measurement;
 use emit::{EmitContext, artifact_stem};
 use manifest::{BudgetEntry, BudgetManifest, EntryRoot};
@@ -122,7 +121,7 @@ pub(super) fn run(root: &Path, args: &VerifyEmbeddedArgs) -> Result<()> {
     let toolchain = ArmToolchain::resolve(&args.arm_toolchain)?;
     ensure_models_root(args.models_root.as_deref(), &entries)?;
     ensure_fixtures(root, &entries)?;
-    let rumoca = resolve_compiler(root, args)?;
+    let rumoca = resolve_compiler(root, args.rumoca_binary.as_deref())?;
 
     println!(
         "embedded budget: {} row(s) from {}",
@@ -379,35 +378,59 @@ fn prepare_artifact_dir(root: &Path) -> Result<PathBuf> {
 /// bytes the compiler emits do not depend on how the compiler itself was
 /// optimized. Paying for a release build here would buy nothing the measurement
 /// can see.
-fn resolve_compiler(root: &Path, args: &VerifyEmbeddedArgs) -> Result<PathBuf> {
-    if let Some(path) = &args.rumoca_binary {
+pub(super) fn resolve_compiler(root: &Path, binary: Option<&Path>) -> Result<PathBuf> {
+    if let Some(path) = binary {
         ensure!(
             path.is_file(),
             "--rumoca-binary {} is not a file",
             path.display()
         );
-        return Ok(path.clone());
+        return Ok(path.to_path_buf());
     }
     let mut command = std::process::Command::new("cargo");
     command
         .arg("build")
+        .arg("--locked")
+        .arg("--message-format=json-render-diagnostics")
         .arg("--manifest-path")
         .arg(root.join("Cargo.toml"))
-        .arg("--package")
-        .arg("rumoca")
-        .arg("--bin")
-        .arg("rumoca")
-        .current_dir(root);
-    run_status(command)?;
-    built_compiler(root)
+        .args(["--package", "rumoca", "--bin", "rumoca"])
+        .current_dir(root)
+        .stderr(std::process::Stdio::inherit());
+    built_compiler(&crate::run_capture(command)?)
 }
 
-fn built_compiler(root: &Path) -> Result<PathBuf> {
-    let path = crate::verify_cmd::cargo_target_dir(root)
-        .join("debug")
-        .join(crate::exe_name("rumoca"));
+// Cargo's target configuration can put the new executable in a triple-specific
+// directory while a previous build still exists under target/debug.
+fn built_compiler(stdout: &str) -> Result<PathBuf> {
+    let mut executable = None;
+    let mut finished = false;
+    for line in stdout.lines() {
+        ensure!(!finished, "unexpected Cargo output after build-finished");
+        let message: serde_json::Value =
+            serde_json::from_str(line).context("invalid Cargo JSON")?;
+        match message["reason"].as_str() {
+            Some("build-finished") => {
+                ensure!(message["success"] == true, "Cargo reported a failed build");
+                finished = true;
+            }
+            Some("compiler-artifact")
+                if message["target"]["name"] == "rumoca"
+                    && message["target"]["kind"] == serde_json::json!(["bin"]) =>
+            {
+                let path = message["executable"]
+                    .as_str()
+                    .context("missing rumoca executable")?;
+                ensure!(executable.is_none(), "multiple rumoca executable artifacts");
+                executable = Some(PathBuf::from(path));
+            }
+            _ => {}
+        }
+    }
+    ensure!(finished, "missing Cargo build-finished");
+    let path = executable.context("Cargo did not report a rumoca binary")?;
     ensure!(
-        path.is_file(),
+        path.is_absolute() && path.is_file(),
         "the workspace build did not produce {}",
         path.display()
     );

@@ -761,6 +761,11 @@ fn oracle_ticks_driven(
                     .unwrap_or_else(|error| {
                         panic!("{model}: oracle drives `{}`: {error}", schedule.name)
                     });
+                // The driven channel is a tunable parameter. Beta 2 requires
+                // dependent parameters to be refreshed after an update.
+                evaluator
+                    .recalibrate()
+                    .expect("recompute dependent parameters");
             }
             evaluator
                 .do_step()

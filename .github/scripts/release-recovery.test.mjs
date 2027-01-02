@@ -380,3 +380,35 @@ test('musl packaging keeps static linking without modifying the tagged Cargo con
     } finally { rmSync(dir, { recursive: true, force: true }); }
   }
 });
+
+test('recovery uses only the embedded checks available in each tagged tree', () => {
+  const names = [
+    'Install the pinned ARM cross toolchain (Linux)',
+    'Embedded comparison pin (Linux)',
+    'Check both generated GALEC C targets (C99 preflight only)',
+    'Pin Python for eFMI replay',
+    'Check out the eFMI compatibility checker',
+    'Replay assurance controls and eFMI compatibility',
+    'Verify scheduled numerical kernels (Linux)',
+  ];
+  const steps = names.map(name => {
+    const body = workflow.split('      - name: ' + name + '\n')[1].split('      - name: ')[0];
+    const condition = body.match(/^        if: (.+)$/m)[1];
+    const enabled = new Function('matrix', 'env', 'github', 'return ' + condition);
+    return { body, enabled };
+  });
+  const commands = (tag, event) => steps
+    .filter(step => step.enabled({ part: 'binaries' }, { CI_RECOVERY_TAG: tag }, { event_name: event }))
+    .map(step => step.body).join('\n');
+  assert.equal(commands('v0.10.3', 'workflow_dispatch'), '');
+  const recovery = commands('v0.12.0', 'workflow_dispatch');
+  assert.match(recovery, /sha256sum --check --strict/);
+  assert.match(recovery, /cargo xtask verify embedded /);
+  assert.doesNotMatch(recovery, /install-embedded-arm\.sh|verify (misra|generated-c|generator-comparison)|check_efmi_beta2|test_misra_assessment|python3 -m unittest/);
+  const current = commands('', 'pull_request');
+  assert.match(current, /verify generated-c/);
+  assert.match(current, /test_misra_assessment/);
+  assert.match(current, /check_efmi_beta2/);
+  assert.doesNotMatch(current, /verify misra/);
+  assert.match(current, /verify generator-comparison --smoke --battery voltage/);
+});

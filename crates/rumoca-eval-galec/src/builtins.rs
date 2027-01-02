@@ -19,7 +19,7 @@ enum Factorization {
 
 enum LinearSolution {
     Unique(Vec<f64>),
-    // eFMI 1.0.0 Beta 1 §3.2.6, "Systems of linear equations", requires
+    // eFMI 1.0.0 Beta 2 §3.11, "Systems of linear equations", requires
     // every failed solution output to be qNaN (SPEC_0034 T14).
     Failed { dimension: usize },
 }
@@ -42,14 +42,22 @@ pub(super) fn lift_builtin(
     let length = *lengths.first().expect("one lifted length");
     let mut result = Vec::with_capacity(length);
     for index in 0..length {
-        let scalar_args = arguments
+        let scalar_args: Vec<Value> = arguments
             .iter()
             .map(|argument| match argument {
                 Value::Array(values) => values[index].clone(),
                 scalar => scalar.clone(),
             })
             .collect();
-        result.push(scalar_builtin(evaluator, base, scalar_args)?);
+        let element = if scalar_args
+            .iter()
+            .any(|value| matches!(value, Value::Array(_)))
+        {
+            lift_builtin(evaluator, base, scalar_args)?
+        } else {
+            scalar_builtin(evaluator, base, scalar_args)?
+        };
+        result.push(element);
     }
     Ok(Value::Array(result))
 }
@@ -61,13 +69,14 @@ pub(super) fn scalar_builtin(
 ) -> Result<Value, EvaluationError> {
     match name {
         "minInteger" | "maxInteger" | "minReal" | "maxReal" | "posMinReal" | "epsReal" | "nan"
-        | "minusInfinite" | "plusInfinite" | "euler" | "pi" | "isNaN" | "isInfinite"
+        | "minusInfinite" | "plusInfinite" | "euler" | "pi" | "isNan" | "isInfinite"
         | "isFinite" | "real" | "integer" => {
             scalar_constant_or_conversion(evaluator, name, &arguments)
         }
-        "safe_posdiv" | "safe_sqrt" | "safe_ln" | "safe_lg" | "safe_tan" | "safe_asin"
-        | "safe_acos" => scalar_safe_math(name, &arguments),
-        "roundDown" | "roundUp" | "roundHalfToEven" | "sign" | "absolute" | "fractional"
+        "sqrtSafe" | "lnSafe" | "lgSafe" | "tanSafe" | "asinSafe" | "acosSafe" => {
+            scalar_safe_math(name, &arguments)
+        }
+        "roundDown" | "roundUp" | "roundHalfToEven" | "sign" | "absolute" | "fractionalPart"
         | "sqrt" | "exp" | "ln" | "lg" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan"
         | "sinh" | "cosh" | "tanh" => scalar_unary_math(name, &arguments),
         _ => scalar_binary_or_array(evaluator, name, &arguments),
@@ -91,20 +100,25 @@ fn scalar_constant_or_conversion(
         "plusInfinite" => Value::Real(f64::INFINITY),
         "euler" => Value::Real(std::f64::consts::E),
         "pi" => Value::Real(std::f64::consts::PI),
-        "isNaN" => Value::Boolean(builtin_real(arguments, 0)?.is_nan()),
+        "isNan" => Value::Boolean(builtin_real(arguments, 0)?.is_nan()),
         "isInfinite" => Value::Boolean(builtin_real(arguments, 0)?.is_infinite()),
         "isFinite" => Value::Boolean(builtin_real(arguments, 0)?.is_finite()),
-        "real" => Value::Real(
-            arguments
+        "real" => {
+            let i = arguments
                 .first()
                 .and_then(Value::integer)
-                .ok_or(EvaluationError::Type("real conversion"))? as f64,
-        ),
+                .ok_or(EvaluationError::Type("real conversion"))?;
+            let r = i as f64;
+            if r as i128 != i128::from(i) {
+                evaluator.active_signals.insert("OVERFLOW".to_owned());
+            }
+            Value::Real(r)
+        }
         "integer" => {
             let value = builtin_real(arguments, 0)?;
             if value.is_nan() {
                 evaluator.active_signals.insert("NAN".to_owned());
-                // eFMI 1.0.0 Beta 1 §3.2.6, "Numeric type conversions",
+                // eFMI 1.0.0 Beta 2 §3.11, "Numeric type conversions",
                 // defines zero as integer()'s result when it signals
                 // NAN or OVERFLOW (SPEC_0034 T8/T14).
                 Value::Integer(0)
@@ -128,51 +142,42 @@ fn integer_conversion(value: f64, domain: IntegerDomain) -> Option<i64> {
         return None;
     }
     let converted = truncated as i64;
-    domain.contains(converted).then_some(converted)
+    let beyond_boundary = (converted == domain.max() && value > truncated)
+        || (converted == domain.min() && value < truncated);
+    (domain.contains(converted) && !beyond_boundary).then_some(converted)
 }
 
 fn scalar_safe_math(name: &str, arguments: &[Value]) -> Result<Value, EvaluationError> {
     let value = builtin_real(arguments, 0)?;
     Ok(match name {
-        "safe_posdiv" => {
-            let denominator = builtin_real(arguments, 1)?;
-            let epsilon = builtin_real(arguments, 2)?;
-            Value::Real(
-                if value.is_nan() || denominator.is_nan() || epsilon.is_nan() {
-                    f64::NAN
-                } else {
-                    value / denominator.max(epsilon.max(f64::MIN_POSITIVE))
-                },
-            )
-        }
-        "safe_sqrt" => Value::Real(if value.is_nan() {
+        "sqrtSafe" => Value::Real(if value.is_nan() {
             f64::NAN
         } else {
             value.max(0.0).sqrt()
         }),
-        "safe_ln" => Value::Real(if value.is_nan() {
+        "lnSafe" => Value::Real(if value.is_nan() {
             f64::NAN
         } else {
             rumoca_core::real_math::log(value.max(0.0))
         }),
-        "safe_lg" => Value::Real(if value.is_nan() {
+        "lgSafe" => Value::Real(if value.is_nan() {
             f64::NAN
         } else {
             rumoca_core::real_math::log10(value.max(0.0))
         }),
-        "safe_tan" => Value::Real(if value >= std::f64::consts::FRAC_PI_2 {
+        "tanSafe" => Value::Real(if value >= std::f64::consts::FRAC_PI_2 {
             f64::INFINITY
         } else if value <= -std::f64::consts::FRAC_PI_2 {
             f64::NEG_INFINITY
         } else {
             rumoca_core::real_math::tan(value)
         }),
-        "safe_asin" => Value::Real(if value.is_nan() {
+        "asinSafe" => Value::Real(if value.is_nan() {
             f64::NAN
         } else {
             rumoca_core::real_math::asin(value.clamp(-1.0, 1.0))
         }),
-        "safe_acos" => Value::Real(if value.is_nan() {
+        "acosSafe" => Value::Real(if value.is_nan() {
             f64::NAN
         } else {
             rumoca_core::real_math::acos(value.clamp(-1.0, 1.0))
@@ -187,20 +192,27 @@ fn scalar_unary_math(name: &str, arguments: &[Value]) -> Result<Value, Evaluatio
         "roundDown" => value.floor(),
         "roundUp" => value.ceil(),
         "roundHalfToEven" => value.round_ties_even(),
-        // The emitted C helper `rumoca_galec_sign` and this interpreter both
-        // follow the single normative `sign`: three-way compare, 0 at ±0 and
-        // NaN, owned by rumoca-core (SPEC_0041). `f64::signum` disagrees at
-        // all three points (+0.0 -> 1, -0.0 -> -1, NaN -> NaN).
+        "sign" if value.is_nan() => value,
         "sign" => rumoca_core::modelica_sign(value),
         "absolute" => value.abs(),
-        "fractional" => value.fract(),
+        "fractionalPart" if value.is_infinite() => 0.0,
+        "fractionalPart" => value.fract(),
         "sqrt" => value.sqrt(),
         "exp" => rumoca_core::real_math::exp(value),
         "ln" => rumoca_core::real_math::log(value),
         "lg" => rumoca_core::real_math::log10(value),
         "sin" => rumoca_core::real_math::sin(value),
         "cos" => rumoca_core::real_math::cos(value),
-        "tan" => rumoca_core::real_math::tan(value),
+        "tan" => {
+            // §3.11 uses the target's actual sine and cosine. Rounded
+            // pi()/2 is generally finite here, unlike tanSafe(pi()/2).
+            let ratio = rumoca_core::real_math::sin(value) / rumoca_core::real_math::cos(value);
+            if ratio.is_infinite() {
+                f64::NAN
+            } else {
+                rumoca_core::real_math::tan(value)
+            }
+        }
         "asin" => rumoca_core::real_math::asin(value),
         "acos" => rumoca_core::real_math::acos(value),
         "atan" => rumoca_core::real_math::atan(value),
@@ -212,22 +224,29 @@ fn scalar_unary_math(name: &str, arguments: &[Value]) -> Result<Value, Evaluatio
 }
 
 fn scalar_binary_or_array(
-    evaluator: &Evaluator<'_>,
+    evaluator: &mut Evaluator<'_>,
     name: &str,
     arguments: &[Value],
 ) -> Result<Value, EvaluationError> {
     Ok(match name {
         "atan2" => {
             let (y, x) = builtin_real_pair(arguments)?;
-            Value::Real(rumoca_core::real_math::atan2(y, x))
+            // Beta 2 §3.11 deliberately leaves the negative axis and origin
+            // undefined when y is zero. The result is a quiet NaN, with
+            // no signal raised and no dependence on the sign of zero.
+            Value::Real(if y == 0.0 && x <= 0.0 {
+                f64::NAN
+            } else {
+                rumoca_core::real_math::atan2(y, x)
+            })
         }
-        "min" => {
+        "rmin" => {
             let (a, b) = builtin_real_pair(arguments)?;
-            Value::Real(if a < b { a } else { b })
+            Value::Real(if a.is_nan() || a < b { a } else { b })
         }
-        "max" => {
+        "rmax" => {
             let (a, b) = builtin_real_pair(arguments)?;
-            Value::Real(if a > b { a } else { b })
+            Value::Real(if a.is_nan() || a > b { a } else { b })
         }
         "imin" | "imax" => {
             let a = arguments
@@ -240,7 +259,7 @@ fn scalar_binary_or_array(
                 .ok_or(EvaluationError::Type("Integer builtin argument"))?;
             Value::Integer(if name == "imin" { a.min(b) } else { a.max(b) })
         }
-        "divisionTowardsZero" | "remainderTowardsZero" => {
+        "divisionTowardZero" | "remainderTowardZero" => {
             let a = arguments
                 .first()
                 .and_then(Value::integer)
@@ -249,20 +268,19 @@ fn scalar_binary_or_array(
                 .get(1)
                 .and_then(Value::integer)
                 .ok_or(EvaluationError::Type("Integer builtin argument"))?;
-            if b == 0 {
-                return Err(EvaluationError::IntegerDivisionByZero);
-            }
-            return evaluator.checked_integer(Some(if name == "divisionTowardsZero" {
-                a.checked_div(b).ok_or(EvaluationError::IntegerOverflow)?
+            let divide = name == "divisionTowardZero";
+            if let Some(q) = a
+                .checked_div(b)
+                .filter(|q| evaluator.integer_domain.contains(*q))
+            {
+                Value::Integer(if divide { q } else { a % b })
             } else {
-                a.checked_rem(b).ok_or(EvaluationError::IntegerOverflow)?
-            }));
+                let signal = if a == 0 && b == 0 { "NAN" } else { "OVERFLOW" };
+                evaluator.active_signals.insert(signal.into());
+                Value::Integer(if divide { 0 } else { a })
+            }
         }
-        "realRemainderTowardsZero" => {
-            let (a, b) = builtin_real_pair(arguments)?;
-            Value::Real(a % b)
-        }
-        "hasNaN1D" | "hasNaN2D" => Value::Boolean(has_nan(
+        "hasNan1D" | "hasNan2D" => Value::Boolean(has_nan(
             arguments
                 .first()
                 .ok_or(EvaluationError::Type("array builtin argument"))?,

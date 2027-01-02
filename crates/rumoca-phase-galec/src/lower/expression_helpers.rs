@@ -748,11 +748,38 @@ fn integer_division_name(
     span: Span,
 ) -> Result<&'static str, GalecTargetError> {
     if has_proven_integer_divisor(arguments) {
-        return Ok("divisionTowardsZero");
+        return Ok("divisionTowardZero");
     }
     Err(unsupported(
         "integer-division-domain",
         "Integer div requires a proven representable nonzero divisor excluding signed-minimum overflow".to_owned(),
+        span,
+    ))
+}
+
+/// Beta 2 section 3.11 L-3 cannot distinguish signed zeros at the
+/// origin or on the negative axis. Only admit arguments proved outside
+/// that set in both Real profiles, allowing subnormals to flush to zero.
+fn checked_atan2(
+    arguments: &[TypedExpression],
+    span: Span,
+) -> Result<&'static str, GalecTargetError> {
+    let normal = |v: &TypedExpression| match v.expression {
+        gast::Expression::Real(value)
+            if (f64::from(f32::MIN_POSITIVE)..=f64::from(f32::MAX)).contains(&value.abs()) =>
+        {
+            Some(value)
+        }
+        _ => None,
+    };
+    if let [y, x] = arguments
+        && (normal(y).is_some() || normal(x).is_some_and(|value| value > 0.0))
+    {
+        return Ok("atan2");
+    }
+    Err(unsupported(
+        "atan2-domain",
+        "GALEC cannot preserve Modelica atan2(y, x) at signed zero with x <= 0. Require a normal nonzero literal y or positive literal x".to_owned(),
         span,
     ))
 }
@@ -774,7 +801,7 @@ pub(super) fn lower_builtin_arguments(
                     span,
                 )
             })?;
-        // MLS integer rounds down, while GALEC Beta-1 integer truncates toward
+        // MLS integer rounds down, while GALEC integer truncates toward
         // zero. Rounding in Real first makes the target conversion exact.
         let rounded = gast::Expression::Call(gast::FunctionCall {
             function: with_span(gast::Name::ident("roundDown"), span),
@@ -785,8 +812,8 @@ pub(super) fn lower_builtin_arguments(
             arguments: vec![rounded],
         }));
     }
-    if let Some(name) = integer_typed_real_builtin(builtin, &arguments) {
-        return integer_of_real_builtin(name, arguments, span);
+    if let Some(name) = integer_result_builtin(builtin, &arguments) {
+        return lower_integer_result(name, arguments, span);
     }
     let integer_arguments = all_integer(&arguments);
     let name = match builtin {
@@ -810,7 +837,7 @@ pub(super) fn lower_builtin_arguments(
         dae::PureBuiltin::Asin => "asin",
         dae::PureBuiltin::Acos => "acos",
         dae::PureBuiltin::Atan => "atan",
-        dae::PureBuiltin::Atan2 => "atan2",
+        dae::PureBuiltin::Atan2 => checked_atan2(&arguments, span)?,
         dae::PureBuiltin::Sinh => "sinh",
         dae::PureBuiltin::Cosh => "cosh",
         dae::PureBuiltin::Tanh => "tanh",
@@ -820,13 +847,13 @@ pub(super) fn lower_builtin_arguments(
         dae::PureBuiltin::Smooth => unreachable!("smooth is lowered as its value"),
         dae::PureBuiltin::NoEvent => unreachable!("noEvent is lowered as its value"),
         dae::PureBuiltin::Homotopy => unreachable!("homotopy is lowered as its actual value"),
-        // SPEC_0042 T8: GALEC scalar `min`/`max` are Real-only; Integer operands
+        // SPEC_0042 T8: GALEC scalar `rmin`/`rmax` are Real-only; Integer operands
         // use the distinct `imin`/`imax` builtins. Coercing them to Real instead
         // would return a Real where the checked view requires an Integer.
         dae::PureBuiltin::Min if integer_arguments => "imin",
         dae::PureBuiltin::Max if integer_arguments => "imax",
-        dae::PureBuiltin::Min => "min",
-        dae::PureBuiltin::Max => "max",
+        dae::PureBuiltin::Min => "rmin",
+        dae::PureBuiltin::Max => "rmax",
         dae::PureBuiltin::Sum
         | dae::PureBuiltin::Product
         | dae::PureBuiltin::Size
@@ -870,7 +897,7 @@ pub(super) fn lower_builtin_arguments(
 /// types `sign(v)` Integer for either operand type, and `abs(i)` Integer
 /// for an Integer operand, while GALEC `sign` and `absolute` are Real-only
 /// (SPEC_0042 T8).
-fn integer_typed_real_builtin(
+fn integer_result_builtin(
     builtin: dae::PureBuiltin,
     arguments: &[TypedExpression],
 ) -> Option<&'static str> {
@@ -881,10 +908,9 @@ fn integer_typed_real_builtin(
     }
 }
 
-/// `integer(name(real(x)))`: the Real builtin over the operand coerced to
-/// Real, converted back. The Real result is an exact integer value, so the
-/// conversion is exact.
-fn integer_of_real_builtin(
+/// Never round an Integer operand through Real. With binary32, even
+/// 16_777_217 is inexact. Checked subtraction faults for abs(INT_MIN).
+fn lower_integer_result(
     name: &'static str,
     arguments: Vec<TypedExpression>,
     span: Span,
@@ -899,14 +925,55 @@ fn integer_of_real_builtin(
             span,
         )
     })?;
+    // GAL-040. Each tested operand is repeated in one expression, with no
+    // intervening writes or signal checks. Opaque calls require staging.
+    let operand = argument.expression;
+    let _permission =
+        rumoca_ir_galec::RepeatableSignalEffect::prove(&operand).ok_or_else(|| {
+            unsupported(
+                "builtin:sign",
+                format!("cannot prove repeatable signal effects for the {name} operand"),
+                span,
+            )
+        })?;
+    if argument.scalar_type == gast::ScalarType::Integer {
+        return Ok(integer_sign_or_abs(operand, name == "sign"));
+    }
+    // GALEC sign propagates NaN. The Modelica evaluator maps unordered
+    // comparisons to zero. Avoid raising NAN on the Integer conversion.
+    let is_nan = gast::Expression::Call(gast::FunctionCall {
+        function: with_span(gast::Name::ident("isNan"), span),
+        arguments: vec![operand.clone()],
+    });
+    let operand = gast::Expression::If(gast::IfExpression::new(
+        vec![(is_nan, gast::Expression::Real(0.0))],
+        operand,
+    ));
     let real = gast::Expression::Call(gast::FunctionCall {
         function: with_span(gast::Name::ident(name), span),
-        arguments: vec![coerce(argument, gast::ScalarType::Real, span)?],
+        arguments: vec![operand],
     });
     Ok(gast::Expression::Call(gast::FunctionCall {
         function: with_span(gast::Name::ident("integer"), span),
         arguments: vec![real],
     }))
+}
+
+fn integer_sign_or_abs(value: gast::Expression, sign: bool) -> gast::Expression {
+    use gast::BinaryOp::{Gt, Lt, Sub};
+    use gast::Expression::{If, Integer};
+    let binary = gast::Expression::binary;
+    let negative = binary(Lt, value.clone(), Integer(0));
+    if sign {
+        let positive = binary(Gt, value, Integer(0));
+        If(gast::IfExpression::new(
+            vec![(negative, Integer(-1)), (positive, Integer(1))],
+            Integer(0),
+        ))
+    } else {
+        let magnitude = binary(Sub, Integer(0), value.clone());
+        If(gast::IfExpression::new(vec![(negative, magnitude)], value))
+    }
 }
 
 pub(super) fn coerce(
@@ -952,7 +1019,7 @@ mod tests {
         }
     }
 
-    /// SPEC_0042 T8: GALEC `min`/`max` are Real-only, so Integer operands must
+    /// SPEC_0042 T8: GALEC `rmin`/`rmax` are Real-only, so Integer operands must
     /// select `imin`/`imax` rather than being coerced to Real.
     #[test]
     fn integer_min_max_select_the_integer_builtins() {
@@ -983,46 +1050,28 @@ mod tests {
 
     /// `sign(v)` is Integer for either operand type, and `abs(i)` is Integer
     /// for an Integer operand, while GALEC `sign` and `absolute` are
-    /// Real-only: the Real result is converted, the operand coerced.
+    /// Real-only. Keep Integer operands in their own domain.
     #[test]
-    fn integer_typed_sign_and_abs_convert_the_real_builtin() {
+    fn only_real_operands_use_the_real_sign_and_absolute_builtins() {
         let span = Span::DUMMY;
-        for (builtin, operand, inner, coerced) in [
-            (
-                dae::PureBuiltin::Sign,
-                gast::ScalarType::Real,
-                "sign",
-                false,
-            ),
-            (
-                dae::PureBuiltin::Sign,
-                gast::ScalarType::Integer,
-                "sign",
-                true,
-            ),
-            (
-                dae::PureBuiltin::Abs,
-                gast::ScalarType::Integer,
-                "absolute",
-                true,
-            ),
-        ] {
-            let lowered = lower_builtin_arguments(builtin, vec![typed(operand)], span)
-                .expect("sign and abs lower");
-            assert_eq!(called_name(&lowered), "integer", "{builtin:?} {operand:?}");
-            let [real] = call_arguments(&lowered) else {
-                panic!("integer takes one argument");
-            };
-            assert_eq!(called_name(real), inner, "{builtin:?} {operand:?}");
-            let [argument] = call_arguments(real) else {
-                panic!("{inner} takes one argument");
-            };
-            assert_eq!(
-                matches!(argument, gast::Expression::Call(_)),
-                coerced,
-                "{builtin:?} {operand:?}: {argument:?}"
-            );
+        for builtin in [dae::PureBuiltin::Sign, dae::PureBuiltin::Abs] {
+            let lowered =
+                lower_builtin_arguments(builtin, vec![typed(gast::ScalarType::Integer)], span)
+                    .expect("integer sign and absolute value lower");
+            assert!(matches!(lowered, gast::Expression::If(_)));
         }
+        let sign = lower_builtin_arguments(
+            dae::PureBuiltin::Sign,
+            vec![typed(gast::ScalarType::Real)],
+            span,
+        )
+        .unwrap();
+        assert_eq!(called_name(&sign), "integer");
+        let [real] = call_arguments(&sign) else {
+            panic!("expected one operand")
+        };
+        assert_eq!(called_name(real), "sign");
+        assert!(matches!(call_arguments(real), [gast::Expression::If(_)]));
         let real_abs = lower_builtin_arguments(
             dae::PureBuiltin::Abs,
             vec![typed(gast::ScalarType::Real)],
@@ -1033,11 +1082,25 @@ mod tests {
     }
 
     #[test]
+    fn sign_guard_does_not_duplicate_an_opaque_call() {
+        let argument = TypedExpression {
+            expression: gast::Expression::Call(gast::FunctionCall {
+                function: gast::Name::ident("opaque"),
+                arguments: Vec::new(),
+            }),
+            scalar_type: gast::ScalarType::Real,
+        };
+        assert!(
+            lower_builtin_arguments(dae::PureBuiltin::Sign, vec![argument], Span::DUMMY).is_err()
+        );
+    }
+
+    #[test]
     fn real_min_max_keep_the_real_builtins() {
         let span = Span::DUMMY;
         for (builtin, expected) in [
-            (dae::PureBuiltin::Min, "min"),
-            (dae::PureBuiltin::Max, "max"),
+            (dae::PureBuiltin::Min, "rmin"),
+            (dae::PureBuiltin::Max, "rmax"),
         ] {
             let lowered = lower_builtin_arguments(
                 builtin,
@@ -1128,7 +1191,7 @@ mod tests {
                 Span::DUMMY,
             )
             .unwrap();
-            assert_eq!(called_name(&expression), "divisionTowardsZero");
+            assert_eq!(called_name(&expression), "divisionTowardZero");
         }
         let expression = lower_builtin_arguments(
             dae::PureBuiltin::Div,
@@ -1139,6 +1202,6 @@ mod tests {
             Span::DUMMY,
         )
         .unwrap();
-        assert_eq!(called_name(&expression), "divisionTowardsZero");
+        assert_eq!(called_name(&expression), "divisionTowardZero");
     }
 }

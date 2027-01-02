@@ -13,3 +13,6 @@ crates/rumoca/tests/fixtures/fmi-ls-wasm-schema/fmi3LayeredStandardManifest.xsd 
 # Vendored libraries are kept byte for byte, trailing whitespace included.
 packages/lab/viewer/vendor/** -text whitespace=-trailing-space
 packages/lab/viewer/licenses/** -text
+
+# Preserve the Modelica Association Beta 2 distribution, including CRLF.
+crates/rumoca-phase-codegen/src/templates/galec/schemas/** -text whitespace=-trailing-space,-space-before-tab

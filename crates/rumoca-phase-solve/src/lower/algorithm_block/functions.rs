@@ -5,6 +5,8 @@
 //! stay per method. Functions see no block state, run no saturation and are
 //! lowered callee first (GALEC has no recursion; a cycle is refused).
 
+mod leaf;
+
 use std::num::NonZeroU64;
 use std::rc::Rc;
 
@@ -21,6 +23,33 @@ use super::*;
 pub(super) struct Signature {
     inputs: Vec<SolveValueType>,
     outputs: Vec<SolveValueType>,
+}
+
+fn signature_of(
+    function: &UserFunction,
+    arithmetic: SolveArithmeticProfile,
+) -> Result<Signature, AlgorithmBlockLowerError> {
+    let mut signature = Signature {
+        inputs: Vec::new(),
+        outputs: Vec::new(),
+    };
+    for parameter in &function.parameters {
+        // Pure-call owners pass raw slots. They cannot yet model the
+        // GALEC entry/return saturation and its effect on fault proofs.
+        let range = &parameter.decl.range;
+        if range.min.is_some() || range.max.is_some() {
+            return Err(unsupported(
+                "ranged function parameter",
+                parameter.decl.name.span(),
+            ));
+        }
+        let (storage, types) = match parameter.direction {
+            Direction::Input => (SolveStorageClass::Input, &mut signature.inputs),
+            Direction::Output => (SolveStorageClass::Output, &mut signature.outputs),
+        };
+        types.push(variable(&parameter.decl, storage, Lifecycle::Any, arithmetic)?.value_type);
+    }
+    Ok(signature)
 }
 
 /// The block's functions as callers see them: signatures from the start,
@@ -46,6 +75,9 @@ pub(super) struct Functions {
 }
 
 impl Functions {
+    pub(super) fn source(&self) -> &Block {
+        self.checked.block()
+    }
     pub(super) fn declare(
         checked: &CheckedAlgorithmBlock,
         arithmetic: SolveArithmeticProfile,
@@ -57,25 +89,13 @@ impl Functions {
             if function.kind == FunctionKind::Stateful {
                 return Err(unsupported("stateful method", function.name.span()));
             }
-            if Builtin::named(name).is_some() {
+            if Builtin::named(name).is_some() || rumoca_ir_galec::builtins::is_builtin_name(name) {
                 return Err(unsupported(
                     "function named like a built-in",
                     function.name.span(),
                 ));
             }
-            let mut signature = Signature {
-                inputs: Vec::new(),
-                outputs: Vec::new(),
-            };
-            for parameter in &function.parameters {
-                let (storage, types) = match parameter.direction {
-                    Direction::Input => (SolveStorageClass::Input, &mut signature.inputs),
-                    Direction::Output => (SolveStorageClass::Output, &mut signature.outputs),
-                };
-                types.push(
-                    variable(&parameter.decl, storage, Lifecycle::Any, arithmetic)?.value_type,
-                );
-            }
+            let signature = signature_of(function, arithmetic)?;
             signatures.insert(name.to_owned(), signature);
         }
         Ok(Self {
@@ -253,7 +273,7 @@ fn literal_arguments(block: &Block) -> BTreeMap<String, Vec<Option<(i64, i64)>>>
             expression_calls(start, &mut record);
         }
     }
-    for method in [&block.startup, &block.recalibrate, &block.do_step] {
+    for method in BlockMethodKind::ALL.map(|kind| block.method(kind)) {
         statement_calls(&method.statements, &mut record);
     }
     for function in user_functions(block) {
@@ -595,7 +615,7 @@ fn literal_inputs(
 
 /// The scope every function body shares: only the six status bits, which
 /// lower to the owner's trailing outputs, located at the block.
-fn function_block_scope(scope: &BlockScope) -> BlockScope {
+pub(super) fn function_block_scope(scope: &BlockScope) -> BlockScope {
     let block = SIGNALS
         .iter()
         .map(|(_, name)| Variable {
@@ -620,7 +640,7 @@ fn function_block_scope(scope: &BlockScope) -> BlockScope {
 }
 
 /// Parameters in declaration order, then the function's locals.
-fn function_scope<'a>(
+pub(super) fn function_scope<'a>(
     scope: &'a BlockScope,
     function: &UserFunction,
 ) -> Result<MethodScope<'a>, AlgorithmBlockLowerError> {
@@ -686,6 +706,9 @@ fn lower_function<'p>(
     // The status bits are derived, so they carry the function's span.
     for status in &scope.scope.block {
         slots.push(local(builder, status, span)?);
+    }
+    if let Some(leaf) = leaf::DirectResult::derive(scope, function) {
+        return leaf.lower(builder, scope, inputs, outputs, &slots, span);
     }
     let mut inputs = inputs.iter();
     let mut results = Vec::new();
@@ -824,7 +847,16 @@ fn visit<'b>(
     Ok(())
 }
 
-/// What the walk over a block's expressions reports.
+pub(super) fn calls_owner(scope: &BlockScope, body: &BlockMethod) -> bool {
+    let mut found = false;
+    statement_calls(&body.statements, &mut |event| {
+        if let Found::Call(call) = event {
+            found |= scope.functions.is_user(call);
+        }
+    });
+    found
+}
+
 enum Found<'a> {
     /// A call, of a user function or a builtin.
     Call(&'a FunctionCall),

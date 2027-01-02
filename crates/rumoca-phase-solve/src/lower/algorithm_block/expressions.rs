@@ -250,8 +250,12 @@ fn has_comparison(expression: &Expression) -> bool {
         // `integer()` raises NAN or OVERFLOW.
         // A user function may raise anything its clause declares.
         Expression::Call(call) => {
-            Builtin::of(call).is_none_or(|builtin| builtin == Builtin::ToInteger)
-                || call.arguments.iter().any(has_comparison)
+            Builtin::of(call).is_none_or(|builtin| {
+                matches!(
+                    builtin,
+                    Builtin::ToInteger | Builtin::ToReal | Builtin::IntegerDivision(_)
+                )
+            }) || call.arguments.iter().any(has_comparison)
         }
         _ => false,
     }
@@ -483,25 +487,131 @@ fn lower_call<'p>(
         (Builtin::Constant(value), []) => {
             builder.constant(SolveValue::real(scope.scope.arithmetic, value), span)
         }
+        (Builtin::Unary(SolveUnaryOperator::Sign), [value]) => {
+            // GALEC sign propagates a NaN. The shared Modelica primitive
+            // returns zero on unordered input, so preserve that operand.
+            let sign = builder.unary(SolveUnaryOperator::Sign, *value, span)?;
+            let nan = builder.compare(SolveCompareOperator::NotEqual, *value, *value, span)?;
+            builder.select(nan, *value, sign, span)
+        }
         (Builtin::Unary(operator), [value]) => builder.unary(operator, *value, span),
         (Builtin::IsNaN, [value]) => {
             builder.compare(SolveCompareOperator::NotEqual, *value, *value, span)
         }
-        (Builtin::Atan2, [y, x]) => builder.binary(SolveBinaryOperator::Atan2, *y, *x, span),
+        (Builtin::Atan2, [y, x]) => lower_atan2(builder, scope, *y, *x, span),
         // A raw comparison: a built-in raises no NAN (only operators do).
-        (Builtin::Extremum(operator, _), [a, b]) => {
+        (Builtin::Extremum(operator, domain), [a, b]) => {
             let first = builder.compare(operator, *a, *b, span)?;
+            // An unordered comparison selects b. Propagate a NaN in a as
+            // well, without invoking GALEC's signaling relational operators.
+            let first = if matches!(domain, super::check::Domain::Real) {
+                let nan = builder.compare(SolveCompareOperator::NotEqual, *a, *a, span)?;
+                builder.binary(SolveBinaryOperator::Or, first, nan, span)?
+            } else {
+                first
+            };
             builder.select(first, *a, *b, span)
         }
-        (Builtin::ToReal, [value]) => {
-            builder.convert(SolveConversionOperator::IntegerToReal, *value, span)
+        (Builtin::ToReal, [value]) => lower_real_conversion(builder, scope, env, *value, span),
+        (Builtin::IntegerDivision(operator), [a, b]) => {
+            lower_integer_division(builder, scope, env, operator, [*a, *b], span)
         }
-        (Builtin::IntegerDivision(operator), [a, b]) => builder.binary(operator, *a, *b, span),
         (Builtin::ToInteger, [value]) => {
             lower_integer_conversion(builder, scope, env, *value, span)
         }
         _ => Err(SolveProgramConstructionError::InvalidRegion { provenance: span }),
     }
+}
+
+/// Beta 2 §3.11 leaves the negative axis and origin undefined for both
+/// zero signs. These are internal predicates, without GALEC NAN effects.
+fn lower_atan2<'p>(
+    builder: &mut TypedProgramBuilder<'p>,
+    scope: &MethodScope<'_>,
+    y: ProgramRegister<'p>,
+    x: ProgramRegister<'p>,
+    span: Span,
+) -> Result<ProgramRegister<'p>, SolveProgramConstructionError> {
+    let arithmetic = scope.scope.arithmetic;
+    let zero = builder.constant(SolveValue::real(arithmetic, 0.0), span)?;
+    let one = builder.constant(SolveValue::real(arithmetic, 1.0), span)?;
+    let nan = builder.constant(SolveValue::real(arithmetic, f64::NAN), span)?;
+    let horizontal = builder.compare(SolveCompareOperator::Equal, y, zero, span)?;
+    let left = builder.compare(SolveCompareOperator::LessEqual, x, zero, span)?;
+    let pole = builder.binary(SolveBinaryOperator::And, horizontal, left, span)?;
+    let safe_x = builder.select(pole, one, x, span)?;
+    let angle = builder.binary(SolveBinaryOperator::Atan2, y, safe_x, span)?;
+    builder.select(pole, nan, angle, span)
+}
+
+/// The raw Solve operation faults on zero and MIN / -1 (SOLVE-C33).
+/// Beta 2 instead defines a result and a signal. Select a safe divisor
+/// before executing the operation, including on eager targets.
+fn lower_integer_division<'p>(
+    builder: &mut TypedProgramBuilder<'p>,
+    scope: &MethodScope<'_>,
+    env: &mut Env<'p>,
+    operator: SolveBinaryOperator,
+    [a, b]: [ProgramRegister<'p>; 2],
+    span: Span,
+) -> Result<ProgramRegister<'p>, SolveProgramConstructionError> {
+    let arithmetic = scope.scope.arithmetic;
+    let mut constant = |i| {
+        let value = SolveValue::integer(arithmetic, i)
+            .map_err(|_| SolveProgramConstructionError::InvalidRegion { provenance: span })?;
+        builder.constant(value, span)
+    };
+    let zero = constant(0)?;
+    let one = constant(1)?;
+    let negative_one = constant(-1)?;
+    let minimum = constant(arithmetic.integer_domain().minimum())?;
+    let eq = SolveCompareOperator::Equal;
+    let zero_divisor = builder.compare(eq, b, zero, span)?;
+    let zero_dividend = builder.compare(eq, a, zero, span)?;
+    let nan = builder.binary(SolveBinaryOperator::And, zero_dividend, zero_divisor, span)?;
+    let min = builder.compare(eq, a, minimum, span)?;
+    let neg = builder.compare(eq, b, negative_one, span)?;
+    let unrepresentable = builder.binary(SolveBinaryOperator::And, min, neg, span)?;
+    let invalid = builder.binary(SolveBinaryOperator::Or, zero_divisor, unrepresentable, span)?;
+    let valid_number = builder.unary(SolveUnaryOperator::Not, nan, span)?;
+    let overflow = builder.binary(SolveBinaryOperator::And, invalid, valid_number, span)?;
+    let divisor = builder.select(invalid, one, b, span)?;
+    let normal = builder.binary(operator, a, divisor, span)?;
+    let fallback = if operator == SolveBinaryOperator::IntegerQuotient {
+        zero
+    } else {
+        a
+    };
+    raise(builder, scope, env, NAN_SIGNAL, nan, span)?;
+    raise(builder, scope, env, OVERFLOW_SIGNAL, overflow, span)?;
+    builder.select(invalid, fallback, normal, span)
+}
+
+/// Beta 2 §3.11 signals loss of integer precision even for finite results.
+/// The rounded upper endpoint (e.g. INT32_MAX -> 2^31) cannot safely be
+/// converted back. Substitute zero before the cast, which then differs
+/// from the original nonzero integer. The negative endpoint is exact.
+fn lower_real_conversion<'p>(
+    builder: &mut TypedProgramBuilder<'p>,
+    scope: &MethodScope<'_>,
+    env: &mut Env<'p>,
+    value: ProgramRegister<'p>,
+    span: Span,
+) -> Result<ProgramRegister<'p>, SolveProgramConstructionError> {
+    let arithmetic = scope.scope.arithmetic;
+    let result = builder.convert(SolveConversionOperator::IntegerToReal, value, span)?;
+    let (_, high) = integer_conversion_limits(arithmetic)
+        .ok_or(SolveProgramConstructionError::InvalidRegion { provenance: span })?;
+    if super::check::real_conversion_may_signal(arithmetic) {
+        let high = builder.constant(SolveValue::real(arithmetic, high), span)?;
+        let zero = builder.constant(SolveValue::real(arithmetic, 0.0), span)?;
+        let below = builder.compare(SolveCompareOperator::Less, result, high, span)?;
+        let safe = builder.select(below, result, zero, span)?;
+        let back = builder.convert(SolveConversionOperator::RealToIntegerTowardZero, safe, span)?;
+        let changed = builder.compare(SolveCompareOperator::NotEqual, value, back, span)?;
+        raise(builder, scope, env, OVERFLOW_SIGNAL, changed, span)?;
+    }
+    Ok(result)
 }
 
 /// `integer(x)`: the truncation when it lies in the Integer domain, else
@@ -522,10 +632,22 @@ fn lower_integer_conversion<'p>(
     };
     let nan = builder.compare(SolveCompareOperator::NotEqual, value, value, span)?;
     let truncated = builder.unary(SolveUnaryOperator::Truncate, value, span)?;
+    // Test the original value, before truncation. When MAX rounds up to
+    // the exclusive power-of-two endpoint, that endpoint is out of range.
+    let max = arithmetic.integer_domain().maximum();
+    let rounded = match arithmetic.real_format() {
+        SolveRealFormat::Binary32 => f64::from(max as f32),
+        SolveRealFormat::Binary64 => max as f64,
+    };
     let low = real(builder, low)?;
-    let high = real(builder, high)?;
-    let above = builder.compare(SolveCompareOperator::GreaterEqual, truncated, low, span)?;
-    let below = builder.compare(SolveCompareOperator::Less, truncated, high, span)?;
+    let above = builder.compare(SolveCompareOperator::GreaterEqual, value, low, span)?;
+    let below = if rounded < high {
+        let max = real(builder, rounded)?;
+        builder.compare(SolveCompareOperator::LessEqual, value, max, span)?
+    } else {
+        let high = real(builder, high)?;
+        builder.compare(SolveCompareOperator::Less, value, high, span)?
+    };
     let in_domain = builder.binary(SolveBinaryOperator::And, above, below, span)?;
     let zero = real(builder, 0.0)?;
     let safe = builder.select(in_domain, truncated, zero, span)?;

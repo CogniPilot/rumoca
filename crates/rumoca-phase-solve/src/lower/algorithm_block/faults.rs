@@ -1,6 +1,6 @@
 //! Fault-visible state.
 //!
-//! When Recalibrate or DoStep faults, the GALEC interpreter keeps every block
+//! When a non-atomic function faults, the GALEC interpreter keeps every block
 //! write and raised signal evaluated before the fault, and the block stays
 //! started. Top-level statements store as they go, so the Solve evaluator
 //! keeps those too. A value-only region (an `if` or `for` body, a lazy
@@ -169,15 +169,61 @@ pub(super) fn require_fault_visible_state(
         locals: local_ranges(scope, statements, &BTreeMap::new()),
         ..Ctx::default()
     };
+    let check_seeds = matches!(scope.method, Method::Interface(kind)
+        if !matches!(kind, SolveBlockMethodKind::InitializeStatesAndOutputs | SolveBlockMethodKind::DoStep));
+    let mut seeds = InitializerSeeds::default();
     for statement in statements {
-        if statement_summary(scope, &mut ctx, &statement.node).lost {
+        let summary = statement_summary(scope, &mut ctx, &statement.node);
+        if summary.lost {
             return Err(unsupported(
                 "statement that can fault after a block-visible effect inside one region",
                 statement.span,
             ));
         }
+        if check_seeds {
+            seeds.observe(scope, statement, summary)?;
+        }
     }
     Ok(())
+}
+
+/// Own-class slots cannot be loaded on entry. A split guard can publish a
+/// synthetic seed even when its assignment is skipped. A partial store can
+/// publish seed elements too. A non-atomic fault would expose those values
+/// before the initializer's final coverage proof takes effect.
+#[derive(Default)]
+struct InitializerSeeds {
+    whole: BTreeSet<VarId>,
+    exposed: BTreeSet<VarId>,
+}
+
+impl InitializerSeeds {
+    fn observe(
+        &mut self,
+        scope: &MethodScope<'_>,
+        statement: &Spanned<Statement>,
+        summary: Summary,
+    ) -> Result<(), AlgorithmBlockLowerError> {
+        let one = std::slice::from_ref(statement);
+        let mut assigned = BTreeSet::new();
+        statement_effects(scope, one, &mut assigned, &mut BTreeSet::new());
+        let complete = definite_writes(scope, one);
+        // A direct whole store evaluates its RHS before publishing. A split
+        // conditional publishes individual writes before the arms rejoin.
+        let split = matches!(statement.node, Statement::If(_));
+        self.exposed.extend(assigned.into_iter().filter(|id| {
+            scope.initializes(*id) && !self.whole.contains(id) && (split || !complete.contains(id))
+        }));
+        if summary.faults && !self.exposed.is_empty() {
+            return Err(unsupported(
+                "fault may expose a synthetic initializer seed",
+                statement.span,
+            ));
+        }
+        self.whole.extend(complete);
+        self.exposed.retain(|id| !self.whole.contains(id));
+        Ok(())
+    }
 }
 
 /// What a call contributes, and which top-level `if` statements lower split.
@@ -724,8 +770,12 @@ fn call_summary(scope: &MethodScope<'_>, ctx: &Ctx, call: &FunctionCall) -> Summ
         }
     } else {
         match Builtin::of(call) {
-            Some(Builtin::IntegerDivision(_)) => FAULT,
-            Some(Builtin::ToInteger) => EFFECT,
+            Some(Builtin::ToReal)
+                if super::check::real_conversion_may_signal(scope.scope.arithmetic) =>
+            {
+                EFFECT
+            }
+            Some(Builtin::IntegerDivision(_) | Builtin::ToInteger) => EFFECT,
             Some(_) => NOTHING,
             None => FAULT.or(EFFECT),
         }

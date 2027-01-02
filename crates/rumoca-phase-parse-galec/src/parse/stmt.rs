@@ -48,6 +48,12 @@ impl TryFrom<&g::Statement> for ParsedStatement {
                 Statement::Signal(idents(&s.error_signal_statement))
             }
         };
+        if matches!(&node, Statement::MultiAssignment{targets, ..} if targets.len() < 2) {
+            return Err(crate::parse::errors::GalecSyntaxError::syntax(
+                "non-procedural multi-assignment requires multiple results",
+            )
+            .into_anyhow());
+        }
         Ok(Self(Spanned::new(
             node,
             union(start, ast.semicolon.span()?),
@@ -182,13 +188,13 @@ fn limit_targets(ast: &g::LimitStatement) -> Vec<LimitTarget> {
     out
 }
 
-/// `limit_target : 'self' [ state_reference_tail ] | local_reference`.
+/// `limit_target : 'block' [ state_reference_tail ] | local_reference`.
 ///
-/// Bare `self` limits every ranged state (`LimitTarget::SelfState`); `self.x`
+/// Bare `block` limits every ranged state (`LimitTarget::SelfState`); `block.x`
 /// is a state reference and `x` a local reference.
 fn limit_target(ast: &g::LimitTarget) -> LimitTarget {
     match ast {
-        g::LimitTarget::SelfLimitTargetOpt(t) => match &t.limit_target_opt {
+        g::LimitTarget::BlockLimitTargetOpt(t) => match &t.limit_target_opt {
             None => LimitTarget::SelfState,
             Some(opt) => LimitTarget::Reference(Reference::State(state_reference_tail_parts(
                 &opt.state_reference_tail,

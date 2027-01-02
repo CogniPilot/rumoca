@@ -50,8 +50,7 @@ impl From<CompilePhase> for TemplateIr {
 /// boundary and for the call chain that pins working memory.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, ValueEnum)]
 pub enum InlinePolicyArg {
-    /// Every call stays a call, whatever the model asks for. The default: a
-    /// structural decision is taken deliberately or not at all.
+    /// Keep every call, overriding any target default.
     #[default]
     None,
     /// Only what `annotation(Inline = true)` / `LateInline = true` asks for.
@@ -134,15 +133,15 @@ impl From<EmissionPolicyArg> for rumoca_ir_galec::package::EmissionPolicy {
 /// naming both is a mistake worth reporting rather than a precedence rule
 /// worth inventing.
 pub(super) fn resolve_emission_policy(
-    preset: Option<EmissionPolicyArg>,
-    inline: Option<InlinePolicyArg>,
-    scalarize: Option<ScalarizePolicyArg>,
+    args: &super::CompileArgs,
+    defaults: rumoca_ir_galec::package::EmissionPolicy,
 ) -> rumoca_ir_galec::package::EmissionPolicy {
-    if let Some(preset) = preset {
+    if let Some(preset) = args.emission_policy {
         return preset.into();
     }
     rumoca_ir_galec::package::EmissionPolicy {
-        inline: inline.unwrap_or_default().into(),
-        scalarize: scalarize.unwrap_or_default().into(),
+        inline: args.inline_policy.map_or(defaults.inline, Into::into),
+        tile_contractions: defaults.tile_contractions,
+        scalarize: args.scalarize_policy.unwrap_or_default().into(),
     }
 }

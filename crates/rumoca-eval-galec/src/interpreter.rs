@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use rumoca_ir_galec::ast;
+use rumoca_ir_galec::ast::{self, BlockMethodKind as Method};
 use rumoca_ir_galec::package::CheckedAlgorithmBlock;
 
 use crate::runtime::{
@@ -57,6 +57,11 @@ pub enum EvaluationError {
         expected: usize,
         found: usize,
     },
+    #[error("initialization stopped after `{method}` signaled {signals:?}")]
+    InitializationSignals {
+        method: &'static str,
+        signals: Vec<String>,
+    },
     #[error("signals escaped method `{method}` outside its declared set: {signals:?}")]
     EscapedSignals {
         method: &'static str,
@@ -78,6 +83,7 @@ pub struct Evaluator<'a> {
 #[derive(Clone)]
 pub(super) struct StateSlot<'a> {
     pub(super) declaration: &'a ast::VariableDeclaration,
+    pub(super) initializer: Method,
     pub(super) external_write: Option<&'static str>,
     pub(super) value: Value,
 }
@@ -85,13 +91,27 @@ pub(super) struct StateSlot<'a> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Lifecycle {
     Created,
+    Constants,
+    Calibrated,
     Started,
+    RecalibrationRequired,
 }
 
 impl Lifecycle {
+    const fn after_tuning(self) -> Self {
+        match self {
+            Self::Started | Self::RecalibrationRequired => Self::RecalibrationRequired,
+            Self::Calibrated => Self::Constants,
+            other => other,
+        }
+    }
+
     const fn name(self) -> &'static str {
         match self {
             Self::Created => "created",
+            Self::Constants => "constants initialized",
+            Self::Calibrated => "parameters initialized",
+            Self::RecalibrationRequired => "recalibration required",
             Self::Started => "started",
         }
     }
@@ -102,13 +122,18 @@ impl<'a> Evaluator<'a> {
         block: &'a CheckedAlgorithmBlock,
         integer_domain: IntegerDomain,
     ) -> Result<Self, EvaluationError> {
-        let block = block.block();
+        let block = block.evaluation_block();
         let mut state = BTreeMap::new();
         for variable in &block.interface {
             state.insert(
                 variable.decl.name.lexeme().to_owned(),
                 StateSlot {
                     declaration: &variable.decl,
+                    initializer: match variable.kind {
+                        ast::InterfaceKind::Input => Method::InitializeInputs,
+                        ast::InterfaceKind::TunableParameter => Method::InitializeTunableParameters,
+                        ast::InterfaceKind::Output => Method::InitializeStatesAndOutputs,
+                    },
                     external_write: match variable.kind {
                         ast::InterfaceKind::Input => Some("control input"),
                         ast::InterfaceKind::TunableParameter => Some("tunable parameter"),
@@ -123,12 +148,19 @@ impl<'a> Evaluator<'a> {
                 variable.decl.name.lexeme().to_owned(),
                 StateSlot {
                     declaration: &variable.decl,
+                    initializer: match variable.kind {
+                        ast::ProtectedKind::Constant => Method::InitializeConstants,
+                        ast::ProtectedKind::DependentParameter => {
+                            Method::InitializeDependentParameters
+                        }
+                        ast::ProtectedKind::State => Method::InitializeStatesAndOutputs,
+                    },
                     external_write: None,
                     value: uninitialized_declaration(block, &variable.decl)?,
                 },
             );
         }
-        let mut evaluator = Self {
+        let evaluator = Self {
             block,
             state,
             active_signals: BTreeSet::new(),
@@ -137,26 +169,6 @@ impl<'a> Evaluator<'a> {
             integer_domain,
             lifecycle: Lifecycle::Created,
         };
-        let starts = block
-            .interface
-            .iter()
-            .filter(|variable| {
-                matches!(
-                    variable.kind,
-                    ast::InterfaceKind::Input | ast::InterfaceKind::TunableParameter
-                )
-            })
-            .filter_map(|variable| {
-                variable
-                    .start
-                    .as_ref()
-                    .map(|start| (variable.decl.name.lexeme().to_owned(), start.clone()))
-            })
-            .collect::<Vec<_>>();
-        for (name, start) in starts {
-            let value = evaluator.expression(&start, &BTreeMap::new())?;
-            evaluator.set_state(&name, value)?;
-        }
         Ok(evaluator)
     }
 
@@ -177,12 +189,15 @@ impl<'a> Evaluator<'a> {
         if !value_in_integer_domain(&value, self.integer_domain) {
             return Err(EvaluationError::IntegerOverflow);
         }
+        if slot.initializer == Method::InitializeTunableParameters {
+            self.lifecycle = self.lifecycle.after_tuning();
+        }
         slot.value = value;
         Ok(())
     }
 
     pub fn state(&self, name: &str) -> Result<&Value, EvaluationError> {
-        if self.lifecycle != Lifecycle::Started {
+        if self.lifecycle == Lifecycle::Created {
             return Err(self.lifecycle_error("read state"));
         }
         let value = &self
@@ -214,44 +229,130 @@ impl<'a> Evaluator<'a> {
         self.expression(expression, locals)
     }
 
+    /// Convenience initialization for a host that may already have supplied
+    /// some inputs or tunables. Each interface call owns its own signal word.
     pub fn startup(&mut self) -> Result<(), EvaluationError> {
         if self.lifecycle != Lifecycle::Created {
             return Err(self.lifecycle_error("invoke Startup"));
         }
-        self.ensure_external_state_initialized()?;
-        let state_before = self.state.clone();
-        match self.invoke("Startup", &self.block.startup, false) {
-            Ok(()) => {
-                if let Err(error) = self.ensure_all_state_initialized() {
-                    self.state = state_before;
-                    return Err(error);
-                }
-                self.lifecycle = Lifecycle::Started;
-                Ok(())
-            }
-            Err(error) => {
-                self.state = state_before;
-                Err(error)
+        let before = self.state.clone();
+        let result = self.initialize_with_overrides(&before);
+        if result.is_err() {
+            self.state = before;
+            self.lifecycle = Lifecycle::Created;
+        }
+        result
+    }
+
+    fn initialize_with_overrides(
+        &mut self,
+        before: &BTreeMap<String, StateSlot<'a>>,
+    ) -> Result<(), EvaluationError> {
+        self.initialize_constants()?;
+        self.check_initializer_signals(Method::InitializeConstants)?;
+        self.initialize_tunable_parameters()?;
+        self.check_initializer_signals(Method::InitializeTunableParameters)?;
+        self.restore_overrides(before, Method::InitializeTunableParameters);
+        self.initialize_dependent_parameters()?;
+        self.check_initializer_signals(Method::InitializeDependentParameters)?;
+        // Hosts may provide all inputs in lieu of running InitializeInputs.
+        if self.require_initialized(Method::InitializeInputs).is_err() {
+            self.initialize_inputs()?;
+            self.check_initializer_signals(Method::InitializeInputs)?;
+            self.restore_overrides(before, Method::InitializeInputs);
+        }
+        self.initialize_states_and_outputs()?;
+        self.check_initializer_signals(Method::InitializeStatesAndOutputs)
+    }
+
+    // Each entry point owns its own signal word. The convenience sequence
+    // must stop before the next call could clear evidence of a failed stage.
+    fn check_initializer_signals(&self, method: Method) -> Result<(), EvaluationError> {
+        if self.active_signals.is_empty() {
+            return Ok(());
+        }
+        Err(EvaluationError::InitializationSignals {
+            method: method.name(),
+            signals: self.active_signals.iter().cloned().collect(),
+        })
+    }
+
+    fn restore_overrides(&mut self, before: &BTreeMap<String, StateSlot<'a>>, kind: Method) {
+        for (name, slot) in before {
+            if slot.initializer == kind && slot.value.is_initialized() {
+                self.state.insert(name.clone(), slot.clone());
             }
         }
+    }
+
+    pub fn initialize_constants(&mut self) -> Result<(), EvaluationError> {
+        if self.lifecycle != Lifecycle::Created {
+            return Err(self.lifecycle_error("invoke InitializeConstants"));
+        }
+        self.invoke(Method::InitializeConstants)?;
+        self.lifecycle = Lifecycle::Constants;
+        Ok(())
+    }
+
+    pub fn initialize_tunable_parameters(&mut self) -> Result<(), EvaluationError> {
+        if self.lifecycle == Lifecycle::Created {
+            return Err(self.lifecycle_error("invoke InitializeTunableParameters"));
+        }
+        self.lifecycle = self.lifecycle.after_tuning();
+        self.invoke(Method::InitializeTunableParameters)
+    }
+
+    pub fn initialize_dependent_parameters(&mut self) -> Result<(), EvaluationError> {
+        if self.lifecycle == Lifecycle::Created {
+            return Err(self.lifecycle_error("invoke InitializeDependentParameters"));
+        }
+        self.require_initialized(Method::InitializeTunableParameters)?;
+        self.lifecycle = self.lifecycle.after_tuning();
+        self.invoke(Method::InitializeDependentParameters)?;
+        self.lifecycle = if self.lifecycle == Lifecycle::RecalibrationRequired {
+            Lifecycle::Started
+        } else {
+            Lifecycle::Calibrated
+        };
+        Ok(())
+    }
+
+    pub fn initialize_inputs(&mut self) -> Result<(), EvaluationError> {
+        if !matches!(self.lifecycle, Lifecycle::Calibrated | Lifecycle::Started) {
+            return Err(self.lifecycle_error("invoke InitializeInputs"));
+        }
+        self.invoke(Method::InitializeInputs)
+    }
+
+    pub fn initialize_states_and_outputs(&mut self) -> Result<(), EvaluationError> {
+        if !matches!(self.lifecycle, Lifecycle::Calibrated | Lifecycle::Started) {
+            return Err(self.lifecycle_error("invoke InitializeStatesAndOutputs"));
+        }
+        self.require_initialized(Method::InitializeInputs)?;
+        let before = self.state.clone();
+        if let Err(error) = self.invoke(Method::InitializeStatesAndOutputs) {
+            self.state = before;
+            return Err(error);
+        }
+        self.lifecycle = Lifecycle::Started;
+        Ok(())
     }
 
     pub fn recalibrate(&mut self) -> Result<(), EvaluationError> {
-        self.require_started("invoke Recalibrate")?;
-        self.invoke("Recalibrate", &self.block.recalibrate, true)
+        if !matches!(
+            self.lifecycle,
+            Lifecycle::Started | Lifecycle::RecalibrationRequired
+        ) {
+            return Err(self.lifecycle_error("invoke Recalibrate"));
+        }
+        self.initialize_dependent_parameters()
     }
 
     pub fn do_step(&mut self) -> Result<(), EvaluationError> {
-        self.require_started("invoke DoStep")?;
-        self.invoke("DoStep", &self.block.do_step, true)
-    }
-
-    fn require_started(&self, operation: &'static str) -> Result<(), EvaluationError> {
-        if self.lifecycle == Lifecycle::Started {
-            Ok(())
-        } else {
-            Err(self.lifecycle_error(operation))
+        if self.lifecycle != Lifecycle::Started {
+            return Err(self.lifecycle_error("invoke DoStep"));
         }
+        self.invoke(Method::DoStep)
     }
 
     fn lifecycle_error(&self, operation: &'static str) -> EvaluationError {
@@ -261,32 +362,20 @@ impl<'a> Evaluator<'a> {
         }
     }
 
-    fn ensure_external_state_initialized(&self) -> Result<(), EvaluationError> {
+    fn require_initialized(&self, kind: Method) -> Result<(), EvaluationError> {
         for (name, slot) in &self.state {
-            if slot.external_write.is_some() {
+            if slot.initializer == kind {
                 initialized(&slot.value, name)?;
             }
         }
         Ok(())
     }
 
-    fn ensure_all_state_initialized(&self) -> Result<(), EvaluationError> {
-        for (name, slot) in &self.state {
-            initialized(&slot.value, name)?;
-        }
-        Ok(())
-    }
-
-    fn invoke(
-        &mut self,
-        name: &'static str,
-        method: &ast::BlockMethod,
-        limit_at_entry: bool,
-    ) -> Result<(), EvaluationError> {
+    fn invoke(&mut self, kind: Method) -> Result<(), EvaluationError> {
+        let name = kind.name();
+        let method = self.block.method(kind);
         self.active_signals.clear();
-        if limit_at_entry {
-            self.limit_all()?;
-        }
+        self.limit_initialized(kind, false)?;
         let mut locals = declarations(self.block, &method.locals)?;
         self.declaration_scopes.push(
             method
@@ -298,7 +387,7 @@ impl<'a> Evaluator<'a> {
         let result = self.statements(&method.statements, &mut locals);
         self.declaration_scopes.pop();
         result?;
-        self.limit_all()?;
+        self.limit_initialized(kind, true)?;
         let declared = method
             .signals
             .iter()
@@ -438,15 +527,16 @@ impl<'a> Evaluator<'a> {
             .integer()
             .ok_or(EvaluationError::Type("for-loop stop"))?;
         let step = match &value.step {
-            Some(step) => self
-                .expression(step, locals)?
-                .integer()
-                .ok_or(EvaluationError::Type("for-loop step"))?,
-            None => 1,
+            Some(step) => Some(
+                self.expression(step, locals)?
+                    .integer()
+                    .ok_or(EvaluationError::Type("for-loop step"))?,
+            ),
+            None => None,
         };
-        if step == 0 {
-            return Err(EvaluationError::ZeroLoopStep);
-        }
+        let step = ast::ForLoop::iteration_step(start, stop, step).ok_or_else(|| {
+            EvaluationError::MalformedCheckedBlock("invalid loop direction".into())
+        })?;
         let mut current = start;
         while if step > 0 {
             current <= stop
@@ -477,47 +567,43 @@ impl<'a> Evaluator<'a> {
                     .ok_or(EvaluationError::Type("if condition"))?,
                 None,
             )),
-            ast::Condition::SignalCheck(check) => {
-                let closure = check
-                    .closure
-                    .as_ref()
-                    .map(|closure| (closure.as_str().to_owned(), self.active_signals.clone()));
-                let listed = check
-                    .test
-                    .as_ref()
-                    .map(|test| {
-                        test.signals
-                            .iter()
-                            .map(|signal| signal.as_str().to_owned())
-                            .collect::<BTreeSet<_>>()
-                    })
-                    .unwrap_or_else(|| self.active_signals.clone());
-                let caught = if check.test.as_ref().is_some_and(|test| test.negated) {
-                    self.active_signals
-                        .difference(&listed)
-                        .cloned()
-                        .collect::<BTreeSet<_>>()
-                } else {
-                    self.active_signals
-                        .intersection(&listed)
-                        .cloned()
-                        .collect::<BTreeSet<_>>()
-                };
-                let signal_match = !caught.is_empty();
-                if signal_match {
-                    self.active_signals
-                        .retain(|signal| !caught.contains(signal));
-                }
-                let fallback = match &check.fallback {
-                    Some(expression) => self
-                        .expression(expression, locals)?
-                        .boolean()
-                        .ok_or(EvaluationError::Type("signal-check fallback"))?,
-                    None => false,
-                };
-                Ok((signal_match || fallback, closure))
+            ast::Condition::SignalCheck(check) => self.signal_condition(check, locals),
+        }
+    }
+
+    fn signal_condition(
+        &mut self,
+        check: &ast::SignalCheck,
+        locals: &BTreeMap<String, Value>,
+    ) -> Result<ConditionResult, EvaluationError> {
+        let closure = check
+            .closure
+            .as_ref()
+            .map(|closure| (closure.as_str().to_owned(), self.active_signals.clone()));
+        // §3.10 §1.4. All tests have a static positive set in
+        // the evaluation block. A satisfied fallback can itself
+        // raise tested signals, so clear them after evaluating it.
+        let test = check.test.as_ref().expect("resolved signal-test set");
+        debug_assert!(!test.negated);
+        let caught = test
+            .signals
+            .iter()
+            .any(|id| self.active_signals.contains(id.as_str()));
+        let satisfied = if caught {
+            true
+        } else if let Some(expression) = &check.fallback {
+            self.expression(expression, locals)?
+                .boolean()
+                .ok_or(EvaluationError::Type("signal-check fallback"))?
+        } else {
+            false
+        };
+        if satisfied {
+            for id in &test.signals {
+                self.active_signals.remove(id.as_str());
             }
         }
+        Ok((satisfied, closure))
     }
 
     pub(super) fn expression(
@@ -531,7 +617,7 @@ impl<'a> Evaluator<'a> {
             ast::Expression::Real(value) => Ok(Value::Real(*value)),
             ast::Expression::Ref(reference) => self.reference(reference, locals),
             ast::Expression::Size { array, dimension } => {
-                let array = self.reference(array, locals)?;
+                let array = self.reference_storage(array, locals)?;
                 let dimension = self
                     .expression(dimension, locals)?
                     .integer()

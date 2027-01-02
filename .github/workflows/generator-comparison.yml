@@ -1,0 +1,60 @@
+name: Embedded generator comparison
+
+on:
+  schedule:
+    - cron: '27 4 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      CARGO_PROFILE_DEV_DEBUG: 0
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12.12'
+      - name: Install pinned Arm toolchain
+        run: bash .github/ci/install-embedded-arm.sh
+      - name: Install locked reference generators
+        run: |
+          python -m venv "$RUNNER_TEMP/comparison"
+          "$RUNNER_TEMP/comparison/bin/python" -m pip install --require-hashes --only-binary=:all: \
+            -r infra/verification/fixtures/generator-comparison/requirements.txt
+      - name: Build compiler and compare covariance, battery and derivative kernels
+        run: |
+          source "$RUNNER_TEMP/comparison/bin/activate"
+          cargo build --locked -p rumoca --bin rumoca --no-default-features \
+            --features scheduled-sim,scenario-config,input-keyboard,transport-udp,transport-zenoh,viewer-web,process-control,fmu-packaging
+          fixture=infra/verification/fixtures/generator-comparison
+          cargo xtask verify generator-comparison --limits "$fixture/compact.toml" --arm-toolchain "$ARM_TOOLCHAIN_ROOT" \
+            --rumoca-binary target/debug/rumoca --output target/verification/comparison/covariance
+          cargo xtask verify generator-comparison --ad --arm-toolchain "$ARM_TOOLCHAIN_ROOT" \
+            --rumoca-binary target/debug/rumoca --output target/verification/comparison/ad
+          cargo xtask verify generator-comparison --ad --share-calls --arm-toolchain "$ARM_TOOLCHAIN_ROOT" \
+            --rumoca-binary target/debug/rumoca --output target/verification/comparison/ad-shared
+          python3 "$fixture/ad_special.py" "target/verification/comparison/ad" "target/verification/comparison/ad-shared" --extended --class-only --output "target/verification/comparison/ad-special"
+          for kernel in current voltage; do
+            profile=small
+            if [ "$kernel" = voltage ]; then profile=voltage; fi
+            cargo xtask verify generator-comparison --battery "$kernel" --limits "$fixture/$profile.toml" \
+              --arm-toolchain "$ARM_TOOLCHAIN_ROOT" --rumoca-binary target/debug/rumoca \
+              --output "target/verification/comparison/$kernel"
+          done
+      - name: Preserve report, generated sources, binaries and raw observations
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: generator-comparison-${{ github.sha }}
+          path: |
+            target/verification/comparison/
+            !target/verification/comparison/**/cache/
+          if-no-files-found: warn
+          retention-days: 14

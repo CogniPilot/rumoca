@@ -1,6 +1,11 @@
+mod guarded_faults;
+mod refusals;
+
 mod bounded_selection;
 mod bounded_store;
 mod coverage_regressions;
+mod direct_result;
+mod fusion;
 mod row_contraction;
 mod startup_reads;
 
@@ -99,15 +104,18 @@ fn controller() -> Block {
             start: None,
         },
     ];
-    block.startup.span = span(10);
-    block.startup.statements = vec![
+    block.initialize_inputs.statements = vec![assign(state("u"), r(0.0), 9)];
+    block.initialize_tunable_parameters.statements = vec![
         assign(state("gain"), Expression::Real(2.5), 11),
         assign(state("period"), Expression::Real(0.005), 12),
+    ];
+    block.initialize_states_and_outputs.span = span(10);
+    block.initialize_states_and_outputs.statements = vec![
         assign(state("x"), Expression::Real(0.0), 13),
         assign(state("first"), Expression::Bool(true), 14),
         assign(state("y"), Expression::Real(0.0), 15),
     ];
-    block.recalibrate.span = span(20);
+    block.initialize_dependent_parameters.span = span(20);
     block.do_step.span = span(30);
     block.do_step.locals = vec![decl(ScalarType::Real, "e", 31)];
     let error = || Expression::Ref(local("e"));
@@ -159,23 +167,55 @@ fn controller() -> Block {
     block
 }
 
-fn package(block: Block) -> AlgorithmCodePackage {
+// The fixture's tunable "period" is an ordinary model parameter. Append
+// the separate fixed sampling period, just as the GALEC projection does.
+fn try_package(
+    mut block: Block,
+) -> Result<AlgorithmCodePackage, rumoca_ir_galec::package::PackageError> {
+    let clock = "clockSamplePeriod1";
+    block.protected.push(ProtectedEntity {
+        kind: ProtectedKind::Constant,
+        decl: decl(ScalarType::Real, clock, 9001),
+        start: Some(r(0.01)),
+    });
+    block.initialize_constants.span = span(9002);
+    block
+        .initialize_constants
+        .statements
+        .push(assign(state(clock), r(0.01), 9003));
     let nominals = vec![None; block.interface.len() + block.protected.len()];
-    AlgorithmCodePackage::construct(block, nominals, "period").expect("checked controller block")
+    AlgorithmCodePackage::construct(block, nominals, clock)
+}
+
+fn package(block: Block) -> AlgorithmCodePackage {
+    try_package(block).expect("checked controller block")
+}
+
+fn initialized_constants(
+    solve: &SolveAlgorithmBlock,
+) -> Vec<Option<rumoca_eval_solve::TypedValue>> {
+    let mut slots = vec![None; solve.slots().len()];
+    rumoca_eval_solve::eval_algorithm_method(
+        solve,
+        SolveBlockMethodKind::InitializeConstants,
+        &mut slots,
+    )
+    .unwrap();
+    slots
 }
 
 #[test]
 fn a_controller_block_refines_into_a_solve_block() {
     let block = lower_algorithm_block(&package(controller()), binary32()).expect("refined");
-    // Six declarations, then the six predefined signal status bits.
-    assert_eq!(block.slots().len(), 6 + SIGNALS.len());
+    // Six model declarations, the clock, then the six signal status bits.
+    assert_eq!(block.slots().len(), 7 + SIGNALS.len());
     let names = block
         .slots()
         .iter()
         .map(|slot| slot.source().qualified_name())
         .collect::<Vec<_>>();
     assert_eq!(&names[..6], ["u", "y", "gain", "period", "x", "first"]);
-    assert_eq!(names[6 + NAN_SIGNAL], "ErrorSignalStatus.NAN");
+    assert_eq!(names[7 + NAN_SIGNAL], "ErrorSignalStatus.NAN");
     assert_eq!(
         block
             .do_step()
@@ -185,15 +225,30 @@ fn a_controller_block_refines_into_a_solve_block() {
             .collect::<Vec<_>>(),
         ["DoStep.e"]
     );
-    assert!(block.startup().local_sources().is_empty());
+    assert!(
+        block
+            .method(SolveBlockMethodKind::InitializeStatesAndOutputs)
+            .local_sources()
+            .is_empty()
+    );
 }
 
 #[test]
 fn a_tunable_parameter_is_stored_only_by_startup() {
     let package = package(controller());
     let scope = block_scope(package.checked_block(), binary32()).unwrap();
-    let do_step = method_scope(&scope, Method::DoStep, &package.block().do_step).unwrap();
-    let startup = method_scope(&scope, Method::Startup, &package.block().startup).unwrap();
+    let do_step = method_scope(
+        &scope,
+        Method::Interface(SolveBlockMethodKind::DoStep),
+        &package.block().do_step,
+    )
+    .unwrap();
+    let startup = method_scope(
+        &scope,
+        Method::Interface(SolveBlockMethodKind::InitializeTunableParameters),
+        &package.block().initialize_tunable_parameters,
+    )
+    .unwrap();
     let gain = startup.resolve(&state("gain")).unwrap();
     assert!(startup.check_store(gain, span(1)).is_ok());
     assert!(matches!(
@@ -227,7 +282,7 @@ fn an_array_variable_refines_and_an_unsupported_statement_is_refused() {
         start: None,
     });
     // Startup defines every state slot.
-    block.startup.statements.push(assign(
+    block.initialize_states_and_outputs.statements.push(assign(
         state("buffer"),
         Expression::Array(vec![Expression::Real(0.0); 3]),
         9,
@@ -241,7 +296,12 @@ fn an_array_variable_refines_and_an_unsupported_statement_is_refused() {
         .unwrap();
     assert_eq!(buffer.value_type().dimensions(), [3]);
     let scope = block_scope(package.checked_block(), binary32()).unwrap();
-    let do_step = method_scope(&scope, Method::DoStep, &package.block().do_step).unwrap();
+    let do_step = method_scope(
+        &scope,
+        Method::Interface(SolveBlockMethodKind::DoStep),
+        &package.block().do_step,
+    )
+    .unwrap();
     let call = rumoca_ir_galec::ast::FunctionCall {
         function: n("solve"),
         arguments: Vec::new(),
@@ -448,13 +508,8 @@ fn rate_controller() -> Block {
     let mut block = Block {
         interface: rate_controller_interface(),
         protected: rate_controller_protected(),
-        startup: BlockMethod {
+        initialize_states_and_outputs: BlockMethod {
             statements: vec![
-                plain(state("gain"), r(2.5)),
-                plain(state("integralTime"), r(0.5)),
-                plain(state("derivativeTime"), r(0.01)),
-                plain(state("period"), r(0.005)),
-                dependent_gain_update(),
                 plain(state("integralState"), r(0.0)),
                 plain(stateq("previous(trackingError)"), r(0.0)),
                 plain(state("firstTick"), Expression::Bool(true)),
@@ -462,7 +517,7 @@ fn rate_controller() -> Block {
             ],
             ..Default::default()
         },
-        recalibrate: BlockMethod {
+        initialize_dependent_parameters: BlockMethod {
             statements: vec![dependent_gain_update()],
             ..Default::default()
         },
@@ -473,8 +528,39 @@ fn rate_controller() -> Block {
     block
 }
 
+/// Hand-built fixtures specify the sampled body and state initialization.
+/// Supply input and parameter initializers independently of those programs.
+fn fixture_defaults(block: &mut Block) {
+    block.initialize_inputs.statements.clear();
+    block.initialize_tunable_parameters.statements.clear();
+    for variable in &block.interface {
+        let method = match variable.kind {
+            InterfaceKind::Input => &mut block.initialize_inputs,
+            InterfaceKind::TunableParameter => &mut block.initialize_tunable_parameters,
+            InterfaceKind::Output => continue,
+        };
+        let mut value = match variable.decl.ty {
+            TypeRef::Primitive(ScalarType::Boolean) => Expression::Bool(false),
+            TypeRef::Primitive(ScalarType::Integer) => Expression::Integer(0),
+            _ => r(0.0),
+        };
+        for dimension in variable.decl.dimensions.iter().rev() {
+            let Dimension::Expr(Expression::Integer(n)) = dimension else {
+                panic!("static fixture")
+            };
+            value = Expression::Array(vec![value; usize::try_from(*n).unwrap()]);
+        }
+        method.statements.push(plain(
+            Reference::state(variable.decl.name.clone()),
+            variable.start.clone().unwrap_or(value),
+        ));
+    }
+}
+
 /// Give every declaration, statement, branch and method a distinct real span.
 fn respan(block: &mut Block) {
+    fixture_defaults(block);
+
     let mut next = 100;
     let mut fresh = || {
         next += 1;
@@ -487,11 +573,8 @@ fn respan(block: &mut Block) {
     for entity in &mut block.protected {
         entity.decl.span = fresh();
     }
-    for method in [
-        &mut block.startup,
-        &mut block.recalibrate,
-        &mut block.do_step,
-    ] {
+    for kind in BlockMethodKind::ALL {
+        let method = block.method_mut(kind);
         method.span = fresh();
         for local in &mut method.locals {
             local.span = fresh();
@@ -535,8 +618,7 @@ fn respan_statements(statements: &mut [Spanned<Statement>], fresh: &mut impl FnM
 
 #[test]
 fn the_golden_rate_controller_refines_into_a_solve_block() {
-    let package = AlgorithmCodePackage::construct(rate_controller(), vec![None; 11], "period")
-        .expect("the golden RateController validates");
+    let package = try_package(rate_controller()).expect("the golden RateController validates");
     let block = lower_algorithm_block(&package, binary32()).expect("refined");
     let names = block
         .slots()
@@ -561,9 +643,18 @@ fn the_golden_rate_controller_refines_into_a_solve_block() {
     // Recalibrate may store the dependent gain; DoStep may not.
     let scope = block_scope(package.checked_block(), binary32()).unwrap();
     let gain = VarId::Block(scope.by_name["integralGain"]);
-    let recalibrate =
-        method_scope(&scope, Method::Recalibrate, &package.block().recalibrate).unwrap();
-    let do_step = method_scope(&scope, Method::DoStep, &package.block().do_step).unwrap();
+    let recalibrate = method_scope(
+        &scope,
+        Method::Interface(SolveBlockMethodKind::InitializeDependentParameters),
+        &package.block().initialize_dependent_parameters,
+    )
+    .unwrap();
+    let do_step = method_scope(
+        &scope,
+        Method::Interface(SolveBlockMethodKind::DoStep),
+        &package.block().do_step,
+    )
+    .unwrap();
     assert!(recalibrate.check_store(gain, span(1)).is_ok());
     assert!(do_step.check_store(gain, span(1)).is_err());
 }
@@ -616,8 +707,7 @@ fn the_rate_controller_solve_block_matches_the_galec_evaluator() {
     use rumoca_eval_galec::{Evaluator, IntegerDomain, Value};
     use rumoca_ir_solve::SolveBlockMethodKind;
 
-    let package = AlgorithmCodePackage::construct(rate_controller(), vec![None; 11], "period")
-        .expect("the golden RateController validates");
+    let package = try_package(rate_controller()).expect("the golden RateController validates");
     let solve = lower_algorithm_block(&package, binary64()).expect("refined");
     let checked =
         rumoca_ir_galec::package::CheckedAlgorithmBlock::construct(package.block().clone())
@@ -635,8 +725,8 @@ fn the_rate_controller_solve_block_matches_the_galec_evaluator() {
             .position(|candidate| candidate == name)
             .unwrap()
     };
-    let nan_status = 11 + NAN_SIGNAL;
-    let mut state = vec![None; solve.slots().len()];
+    let nan_status = 12 + NAN_SIGNAL;
+    let mut state = initialized_constants(&solve);
     let set = |state: &mut Vec<_>, oracle: &mut Evaluator<'_>, name: &str, value: f64| {
         oracle.set_state(name, Value::Real(value)).unwrap();
         state[index(name)] = Some(real64(value));
@@ -669,8 +759,18 @@ fn the_rate_controller_solve_block_matches_the_galec_evaluator() {
             );
         };
     oracle.startup().unwrap();
-    rumoca_eval_solve::eval_algorithm_method(&solve, SolveBlockMethodKind::Startup, &mut state)
-        .unwrap();
+    rumoca_eval_solve::eval_algorithm_method(
+        &solve,
+        SolveBlockMethodKind::InitializeDependentParameters,
+        &mut state,
+    )
+    .unwrap();
+    rumoca_eval_solve::eval_algorithm_method(
+        &solve,
+        SolveBlockMethodKind::InitializeStatesAndOutputs,
+        &mut state,
+    )
+    .unwrap();
     compare(&state, &oracle, "Startup");
     let steps = [
         (10.0, 0.0),
@@ -688,7 +788,7 @@ fn the_rate_controller_solve_block_matches_the_galec_evaluator() {
             oracle.recalibrate().unwrap();
             rumoca_eval_solve::eval_algorithm_method(
                 &solve,
-                SolveBlockMethodKind::Recalibrate,
+                SolveBlockMethodKind::InitializeDependentParameters,
                 &mut state,
             )
             .unwrap();
@@ -791,9 +891,8 @@ fn matrix_averager() -> Block {
             decl: dims(real_decl(n("accumulator")), &[2, 3]),
             start: None,
         }],
-        startup: BlockMethod {
+        initialize_states_and_outputs: BlockMethod {
             statements: vec![
-                plain(state("period"), r(0.01)),
                 plain(
                     state("accumulator"),
                     Expression::Array(vec![zero_row(), zero_row()]),
@@ -863,8 +962,7 @@ fn the_matrix_averager_solve_block_matches_the_galec_evaluator() {
     use rumoca_eval_galec::{Evaluator, IntegerDomain, Value};
     use rumoca_ir_solve::SolveBlockMethodKind;
 
-    let package = AlgorithmCodePackage::construct(matrix_averager(), vec![None; 4], "period")
-        .expect("the golden MatrixAverager validates");
+    let package = try_package(matrix_averager()).expect("the golden MatrixAverager validates");
     let solve = lower_algorithm_block(&package, binary64()).expect("refined");
     let checked =
         rumoca_ir_galec::package::CheckedAlgorithmBlock::construct(package.block().clone())
@@ -881,7 +979,7 @@ fn the_matrix_averager_solve_block_matches_the_galec_evaluator() {
         oracle.set_state("samples", Value::Array(rows)).unwrap();
         state[0] = Some(real_tensor(&values, vec![2, 3]));
     };
-    let mut state = vec![None; solve.slots().len()];
+    let mut state = initialized_constants(&solve);
     set_samples(&mut state, &mut oracle, [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
     oracle.set_state("period", Value::Real(0.02)).unwrap();
     state[2] = Some(real64(0.02));
@@ -898,8 +996,12 @@ fn the_matrix_averager_solve_block_matches_the_galec_evaluator() {
             }
         };
     oracle.startup().unwrap();
-    rumoca_eval_solve::eval_algorithm_method(&solve, SolveBlockMethodKind::Startup, &mut state)
-        .unwrap();
+    rumoca_eval_solve::eval_algorithm_method(
+        &solve,
+        SolveBlockMethodKind::InitializeStatesAndOutputs,
+        &mut state,
+    )
+    .unwrap();
     compare(&state, &oracle, "Startup");
     for (step, samples) in [
         [1.0, 2.0, 3.0, 4.0, 5.0, 6.0],
@@ -948,7 +1050,7 @@ fn lazy_selector() -> Block {
         decl: VariableDeclaration::scalar(ScalarType::Boolean, n("flag")),
         start: None,
     }];
-    block.startup.statements = vec![
+    block.initialize_states_and_outputs.statements = vec![
         plain(state("flag"), Expression::Bool(true)),
         plain(state("y"), r(0.0)),
     ];
@@ -974,16 +1076,15 @@ fn an_unselected_if_arm_raises_nothing_and_startup_saturates_set_inputs() {
     use rumoca_eval_galec::{Evaluator, IntegerDomain, Value};
     use rumoca_ir_solve::SolveBlockMethodKind;
 
-    let package = AlgorithmCodePackage::construct(lazy_selector(), vec![None; 5], "period")
-        .expect("the selector validates");
+    let package = try_package(lazy_selector()).expect("the selector validates");
     let solve = lower_algorithm_block(&package, binary64()).expect("refined");
     let checked =
         rumoca_ir_galec::package::CheckedAlgorithmBlock::construct(package.block().clone())
             .unwrap();
     let mut oracle = Evaluator::new(&checked, IntegerDomain::signed_32()).unwrap();
     let names = ["x", "u", "y", "period", "flag"];
-    let nan_status = 5 + NAN_SIGNAL;
-    let mut state = vec![None; solve.slots().len()];
+    let nan_status = 6 + NAN_SIGNAL;
+    let mut state = initialized_constants(&solve);
     for (slot, name, value) in [(0, "x", f64::NAN), (1, "u", 5.0), (3, "period", 0.01)] {
         oracle.set_state(name, Value::Real(value)).unwrap();
         state[slot] = Some(real64(value));
@@ -1004,8 +1105,12 @@ fn an_unselected_if_arm_raises_nothing_and_startup_saturates_set_inputs() {
             );
         };
     oracle.startup().unwrap();
-    rumoca_eval_solve::eval_algorithm_method(&solve, SolveBlockMethodKind::Startup, &mut state)
-        .unwrap();
+    rumoca_eval_solve::eval_algorithm_method(
+        &solve,
+        SolveBlockMethodKind::InitializeStatesAndOutputs,
+        &mut state,
+    )
+    .unwrap();
     // u = 5 was set before Startup: both sides clamp it to 1 at its return.
     compare(&state, &oracle, "Startup");
     // flag is true, so the NaN comparison is not evaluated: no NAN raised.
@@ -1041,6 +1146,11 @@ fn integer_bounds_are_decided_exactly_in_a_signed64_domain() {
         decl: count,
         start: None,
     });
+    block.initialize_states_and_outputs.statements.push(assign(
+        state("count"),
+        Expression::Integer(0),
+        9,
+    ));
     let exact = package(block.clone());
     let scope = block_scope(exact.checked_block(), signed64).unwrap();
     let count = &scope.block[scope.by_name["count"]];
@@ -1052,11 +1162,13 @@ fn integer_bounds_are_decided_exactly_in_a_signed64_domain() {
         decl: wide,
         start: None,
     });
-    let fractional = package(block);
-    let Err(error) = block_scope(fractional.checked_block(), signed64) else {
-        panic!("a fractional Integer bound is refused");
-    };
-    assert_eq!(error.code(), EL007_UNSUPPORTED_ALGORITHM_CODE);
+    block.initialize_states_and_outputs.statements.push(assign(
+        state("wide"),
+        Expression::Integer(0),
+        9,
+    ));
+    let error = try_package(block).expect_err("fractional Integer bounds fail GALEC construction");
+    assert!(error.to_string().contains("EG045"), "{error}");
 }
 
 #[test]
@@ -1072,6 +1184,11 @@ fn bounds_outside_the_target_domain_are_refused_with_their_feature() {
         decl: edge,
         start: None,
     });
+    block.initialize_states_and_outputs.statements.push(assign(
+        state("edge"),
+        Expression::Integer(0),
+        9,
+    ));
     let at_edge = package(block.clone());
     let scope = block_scope(at_edge.checked_block(), binary32()).unwrap();
     let edge = &scope.block[scope.by_name["edge"]];
@@ -1089,6 +1206,10 @@ fn bounds_outside_the_target_domain_are_refused_with_their_feature() {
         decl: wide,
         start: None,
     });
+    outside
+        .initialize_states_and_outputs
+        .statements
+        .push(assign(state("wide"), Expression::Integer(0), 9));
     let Err(error) = block_scope(package(outside).checked_block(), binary32()) else {
         panic!("an Integer bound beyond the int32 domain is refused");
     };
@@ -1136,7 +1257,7 @@ fn integer_selector() -> Block {
         decl: VariableDeclaration::scalar(ScalarType::Boolean, n("flag")),
         start: None,
     }];
-    block.startup.statements = vec![
+    block.initialize_states_and_outputs.statements = vec![
         plain(state("flag"), Expression::Bool(true)),
         plain(state("m"), Expression::Integer(0)),
     ];
@@ -1159,15 +1280,14 @@ fn an_unselected_integer_arm_does_not_overflow() {
     use rumoca_eval_galec::{Evaluator, IntegerDomain, Value};
     use rumoca_ir_solve::SolveBlockMethodKind;
 
-    let package = AlgorithmCodePackage::construct(integer_selector(), vec![None; 4], "period")
-        .expect("the selector validates");
+    let package = try_package(integer_selector()).expect("the selector validates");
     let solve = lower_algorithm_block(&package, binary64()).expect("refined");
     let checked =
         rumoca_ir_galec::package::CheckedAlgorithmBlock::construct(package.block().clone())
             .unwrap();
     let mut oracle = Evaluator::new(&checked, IntegerDomain::signed_32()).unwrap();
     let names = ["k", "m", "period", "flag"];
-    let mut state = vec![None; solve.slots().len()];
+    let mut state = initialized_constants(&solve);
     // k * k overflows signed32.
     let k = SolveValue::integer(binary64(), 100_000).unwrap();
     oracle.set_state("k", Value::Integer(100_000)).unwrap();
@@ -1177,8 +1297,12 @@ fn an_unselected_integer_arm_does_not_overflow() {
     oracle.set_state("period", Value::Real(0.01)).unwrap();
     state[2] = Some(real64(0.01));
     oracle.startup().unwrap();
-    rumoca_eval_solve::eval_algorithm_method(&solve, SolveBlockMethodKind::Startup, &mut state)
-        .unwrap();
+    rumoca_eval_solve::eval_algorithm_method(
+        &solve,
+        SolveBlockMethodKind::InitializeStatesAndOutputs,
+        &mut state,
+    )
+    .unwrap();
     // flag is true: the overflowing arm is not evaluated on either side.
     oracle.do_step().unwrap();
     rumoca_eval_solve::eval_algorithm_method(&solve, SolveBlockMethodKind::DoStep, &mut state)
@@ -1202,22 +1326,15 @@ fn an_unselected_integer_arm_does_not_overflow() {
 fn lifecycle_methods_require_initialized_state() {
     use rumoca_ir_solve::SolveBlockMethodKind;
 
-    // Startup that leaves the output unassigned is refused at lowering.
+    // Missing initialization is rejected before Solve construction.
     let mut block = lazy_selector();
-    block.startup.statements.pop();
-    let package = AlgorithmCodePackage::construct(block, vec![None; 5], "period")
-        .expect("the selector validates");
-    let Err(error) = lower_algorithm_block(&package, binary64()) else {
-        panic!("Startup must define the output");
-    };
-    assert_eq!(error.code(), EL007_UNSUPPORTED_ALGORITHM_CODE);
-    assert!(error.to_string().contains("Startup"), "{error}");
+    block.initialize_states_and_outputs.statements.pop();
+    assert!(try_package(block).is_err());
 
     // DoStep before Startup is refused by the method evaluator.
-    let package = AlgorithmCodePackage::construct(lazy_selector(), vec![None; 5], "period")
-        .expect("the selector validates");
+    let package = try_package(lazy_selector()).expect("the selector validates");
     let solve = lower_algorithm_block(&package, binary64()).expect("refined");
-    let mut state = vec![None; solve.slots().len()];
+    let mut state = initialized_constants(&solve);
     for (slot, value) in [(0, 0.5), (1, 0.5), (3, 0.01)] {
         state[slot] = Some(real64(value));
     }
@@ -1234,22 +1351,25 @@ fn lifecycle_methods_require_initialized_state() {
     assert!(
         rumoca_eval_solve::eval_algorithm_method(
             &solve,
-            SolveBlockMethodKind::Startup,
+            SolveBlockMethodKind::InitializeStatesAndOutputs,
             &mut missing
         )
         .is_err()
     );
     assert_eq!(missing[2], None, "Startup did not run");
-    rumoca_eval_solve::eval_algorithm_method(&solve, SolveBlockMethodKind::Startup, &mut state)
-        .unwrap();
+    rumoca_eval_solve::eval_algorithm_method(
+        &solve,
+        SolveBlockMethodKind::InitializeStatesAndOutputs,
+        &mut state,
+    )
+    .unwrap();
     rumoca_eval_solve::eval_algorithm_method(&solve, SolveBlockMethodKind::DoStep, &mut state)
         .expect("DoStep after a successful Startup");
 }
 
 #[test]
 fn declared_signals_become_the_method_escape_set() {
-    let package = AlgorithmCodePackage::construct(rate_controller(), vec![None; 11], "period")
-        .expect("the golden RateController validates");
+    let package = try_package(rate_controller()).expect("the golden RateController validates");
     let block = lower_algorithm_block(&package, binary32()).expect("refined");
     let escapes = |method: &rumoca_ir_solve::SolveBlockMethod| {
         method
@@ -1259,14 +1379,19 @@ fn declared_signals_become_the_method_escape_set() {
             .collect::<Vec<_>>()
     };
     assert_eq!(escapes(block.do_step()), ["ErrorSignalStatus.NAN"]);
-    assert!(escapes(block.startup()).is_empty());
+    assert!(escapes(block.method(SolveBlockMethodKind::InitializeStatesAndOutputs)).is_empty());
 
     // The checked package derives each clause from GALEC's escape analysis;
     // lowering cross-checks it against what it actually raises.
     let scope = block_scope(package.checked_block(), binary32()).unwrap();
     let mut undeclared = package.block().do_step.clone();
     undeclared.signals.clear();
-    let do_step = method_scope(&scope, Method::DoStep, &undeclared).unwrap();
+    let do_step = method_scope(
+        &scope,
+        Method::Interface(SolveBlockMethodKind::DoStep),
+        &undeclared,
+    )
+    .unwrap();
     do_step.raised.borrow_mut().insert(NAN_SIGNAL);
     let Err(error) = declared_signals(&do_step, &undeclared) else {
         panic!("an undeclared NAN is refused");
@@ -1293,7 +1418,7 @@ const UNARY_BUILTINS: [&str; 17] = [
     "cosh",
     "tanh",
 ];
-const BINARY_BUILTINS: [&str; 3] = ["atan2", "min", "max"];
+const BINARY_BUILTINS: [&str; 3] = ["atan2", "rmin", "rmax"];
 
 fn builtin_call(name: &str, arguments: Vec<Expression>) -> Expression {
     Expression::Call(rumoca_ir_galec::ast::FunctionCall {
@@ -1331,9 +1456,9 @@ fn builtins_block() -> (Block, Vec<String>) {
             builtin_call(name, vec![sref("b"), sref("a")]),
         ));
     }
-    calls.push(("pi".into(), builtin_call("pi", Vec::new())));
-    calls.push(("euler".into(), builtin_call("euler", Vec::new())));
-    calls.push(("isNaN_a".into(), builtin_call("isNaN", vec![sref("a")])));
+    calls.push(("pi_value".into(), builtin_call("pi", Vec::new())));
+    calls.push(("euler_value".into(), builtin_call("euler", Vec::new())));
+    calls.push(("isNaN_a".into(), builtin_call("isNan", vec![sref("a")])));
     let mut names = vec!["a".to_owned(), "b".to_owned()];
     for (output, call) in &calls {
         let ty = if output == "isNaN_a" {
@@ -1346,7 +1471,7 @@ fn builtins_block() -> (Block, Vec<String>) {
             decl: VariableDeclaration::scalar(ty, n(output)),
             start: None,
         });
-        block.startup.statements.push(plain(
+        block.initialize_states_and_outputs.statements.push(plain(
             state(output),
             if output == "isNaN_a" {
                 Expression::Bool(false)
@@ -1377,8 +1502,7 @@ fn builtin_calls_match_the_galec_evaluator() {
     use rumoca_ir_solve::SolveBlockMethodKind;
 
     let (block, names) = builtins_block();
-    let package = AlgorithmCodePackage::construct(block, vec![None; names.len()], "period")
-        .expect("the built-ins block validates");
+    let package = try_package(block).expect("the built-ins block validates");
     let solve = lower_algorithm_block(&package, binary64()).expect("refined");
     let checked =
         rumoca_ir_galec::package::CheckedAlgorithmBlock::construct(package.block().clone())
@@ -1387,6 +1511,10 @@ fn builtin_calls_match_the_galec_evaluator() {
         (0.5, -0.25),
         (-0.0, 0.0),
         (0.0, -0.0),
+        (0.0, -1.0),
+        (-0.0, -1.0),
+        (-0.0, 0.0),
+        (0.0, 1.0),
         (f64::NAN, 1.0),
         (1.0, f64::NAN),
         (f64::INFINITY, f64::NEG_INFINITY),
@@ -1396,15 +1524,19 @@ fn builtin_calls_match_the_galec_evaluator() {
     ];
     for (a, b) in inputs {
         let mut oracle = Evaluator::new(&checked, IntegerDomain::signed_32()).unwrap();
-        let mut state = vec![None; solve.slots().len()];
+        let mut state = initialized_constants(&solve);
         let period = names.len() - 1;
         for (slot, name, value) in [(0, "a", a), (1, "b", b), (period, "period", 0.01)] {
             oracle.set_state(name, Value::Real(value)).unwrap();
             state[slot] = Some(real64(value));
         }
         oracle.startup().unwrap();
-        rumoca_eval_solve::eval_algorithm_method(&solve, SolveBlockMethodKind::Startup, &mut state)
-            .unwrap();
+        rumoca_eval_solve::eval_algorithm_method(
+            &solve,
+            SolveBlockMethodKind::InitializeStatesAndOutputs,
+            &mut state,
+        )
+        .unwrap();
         oracle.do_step().unwrap();
         rumoca_eval_solve::eval_algorithm_method(&solve, SolveBlockMethodKind::DoStep, &mut state)
             .unwrap();
@@ -1424,14 +1556,13 @@ fn builtin_calls_match_the_galec_evaluator() {
 
 #[test]
 fn an_unsupported_builtin_is_refused() {
-    let (mut block, names) = builtins_block();
+    let (mut block, _) = builtins_block();
     block.do_step.statements.push(plain(
-        state("pi"),
+        state("pi_value"),
         builtin_call("roundHalfToEven", vec![sref("a")]),
     ));
     respan(&mut block);
-    let package = AlgorithmCodePackage::construct(block, vec![None; names.len()], "period")
-        .expect("the block validates");
+    let package = try_package(block).expect("the block validates");
     let Err(error) = lower_algorithm_block(&package, binary64()) else {
         panic!("roundHalfToEven is not refined in this slice");
     };
@@ -1476,11 +1607,14 @@ fn integer_builtins_block() -> Block {
     ];
     for name in ["ix", "mn", "mx", "dq", "dr"] {
         block
-            .startup
+            .initialize_states_and_outputs
             .statements
             .push(plain(state(name), Expression::Integer(0)));
     }
-    block.startup.statements.push(plain(state("ri"), r(0.0)));
+    block
+        .initialize_states_and_outputs
+        .statements
+        .push(plain(state("ri"), r(0.0)));
     let ij = || vec![sref("i"), sref("j")];
     block.do_step.statements = vec![
         plain(state("ix"), builtin_call("integer", vec![sref("x")])),
@@ -1497,8 +1631,8 @@ fn integer_builtins_block() -> Block {
             }],
             None,
         ))),
-        plain(state("dq"), builtin_call("divisionTowardsZero", ij())),
-        plain(state("dr"), builtin_call("remainderTowardsZero", ij())),
+        plain(state("dq"), builtin_call("divisionTowardZero", ij())),
+        plain(state("dr"), builtin_call("remainderTowardZero", ij())),
     ];
     respan(&mut block);
     block
@@ -1517,17 +1651,45 @@ fn boolean(value: bool) -> rumoca_eval_solve::TypedValue {
 }
 
 #[test]
+fn inexact_integer_conversion_sets_overflow_even_at_the_rounded_endpoint() {
+    use rumoca_eval_solve::eval_algorithm_method;
+    use rumoca_ir_solve::SolveValueKind;
+    let mut block = integer_builtins_block();
+    block.do_step.statements = vec![plain(state("ri"), builtin_call("real", vec![sref("i")]))];
+    respan(&mut block);
+    let solve = lower_algorithm_block(&package(block), binary32()).unwrap();
+    let mut slots = vec![None; solve.slots().len()];
+    for kind in SolveBlockMethodKind::ALL.into_iter().take(5) {
+        eval_algorithm_method(&solve, kind, &mut slots).unwrap();
+    }
+    for (i, inexact) in [
+        (16_777_217, true),
+        (16_777_216, false),
+        (16_777_218, false),
+        (i32::MAX, true),
+        (i32::MIN, false),
+        (-16_777_217, true),
+        (0, false),
+    ] {
+        slots[1] = Some(int32(i.into()));
+        eval_algorithm_method(&solve, SolveBlockMethodKind::DoStep, &mut slots).unwrap();
+        let read = |index: usize| slots[index].as_ref().unwrap().elements()[0];
+        assert_eq!(read(5), SolveValueKind::Real32((i as f32).to_bits()));
+        assert_eq!(
+            read(INTEGER_BUILTIN_NAMES.len() + 1 + OVERFLOW_SIGNAL),
+            SolveValueKind::Boolean(inexact)
+        );
+    }
+}
+
+#[test]
 fn integer_builtins_and_signal_statements_match_the_galec_evaluator() {
     use rumoca_eval_galec::{Evaluator, IntegerDomain, Value};
     use rumoca_ir_solve::SolveBlockMethodKind;
 
     let names = INTEGER_BUILTIN_NAMES;
-    let package = AlgorithmCodePackage::construct(
-        integer_builtins_block(),
-        vec![None; names.len()],
-        "period",
-    )
-    .expect("the Integer built-ins block validates");
+    let package =
+        try_package(integer_builtins_block()).expect("the Integer built-ins block validates");
     let solve = lower_algorithm_block(&package, binary64()).expect("refined");
     let checked =
         rumoca_ir_galec::package::CheckedAlgorithmBlock::construct(package.block().clone())
@@ -1551,13 +1713,13 @@ fn integer_builtins_and_signal_statements_match_the_galec_evaluator() {
         -2_147_483_649.0,
         f64::INFINITY,
     ];
-    let pairs = [(7, -2), (-7, 2), (5, 0), (i64::from(i32::MIN), -1)];
+    let pairs = [(7, -2), (-7, 2), (5, 0), (0, 0), (i64::from(i32::MIN), -1)];
     let mut cases = 0;
     for (case, x) in xs.into_iter().enumerate() {
         for (i, j) in pairs {
             let flag = case % 2 == 0;
             let mut oracle = Evaluator::new(&checked, IntegerDomain::signed_32()).unwrap();
-            let mut state = vec![None; solve.slots().len()];
+            let mut state = initialized_constants(&solve);
             oracle.set_state("x", Value::Real(x)).unwrap();
             oracle.set_state("i", Value::Integer(i)).unwrap();
             oracle.set_state("j", Value::Integer(j)).unwrap();
@@ -1571,7 +1733,7 @@ fn integer_builtins_and_signal_statements_match_the_galec_evaluator() {
             oracle.startup().unwrap();
             rumoca_eval_solve::eval_algorithm_method(
                 &solve,
-                SolveBlockMethodKind::Startup,
+                SolveBlockMethodKind::InitializeStatesAndOutputs,
                 &mut state,
             )
             .unwrap();
@@ -1601,7 +1763,7 @@ fn integer_builtins_and_signal_statements_match_the_galec_evaluator() {
             }
             for (bit, signal) in signals.iter().enumerate() {
                 assert_eq!(
-                    solve_bits(state[names.len() + bit].as_ref()),
+                    solve_bits(state[names.len() + 1 + bit].as_ref()),
                     Bits::Boolean(oracle.active_signals().contains(*signal)),
                     "{at}: {signal}"
                 );
@@ -1610,8 +1772,8 @@ fn integer_builtins_and_signal_statements_match_the_galec_evaluator() {
     }
     assert_eq!(
         cases,
-        2 * xs.len(),
-        "the two non-faulting pairs run everywhere"
+        pairs.len() * xs.len(),
+        "Beta 2 division signals without faulting"
     );
 }
 
@@ -1700,7 +1862,10 @@ fn function_caller() -> Block {
     );
     block.protected_functions = vec![ratio, pair];
     for name in ["y", "s", "d"] {
-        block.startup.statements.push(plain(state(name), r(0.0)));
+        block
+            .initialize_states_and_outputs
+            .statements
+            .push(plain(state(name), r(0.0)));
     }
     block.do_step.statements = vec![
         plain(
@@ -1725,9 +1890,7 @@ fn user_function_calls_match_the_galec_evaluator() {
     use rumoca_ir_solve::SolveBlockMethodKind;
 
     let names = ["u", "v", "y", "s", "d", "period"];
-    let package =
-        AlgorithmCodePackage::construct(function_caller(), vec![None; names.len()], "period")
-            .expect("the function caller validates");
+    let package = try_package(function_caller()).expect("the function caller validates");
     let solve = lower_algorithm_block(&package, binary64()).expect("refined");
     assert_eq!(solve.functions().owners().len(), 2);
     // The block's functions are primal, and `pair` calls `ratio`: the
@@ -1755,7 +1918,7 @@ fn user_function_calls_match_the_galec_evaluator() {
     let checked =
         rumoca_ir_galec::package::CheckedAlgorithmBlock::construct(package.block().clone())
             .unwrap();
-    let nan_status = names.len() + NAN_SIGNAL;
+    let nan_status = names.len() + 1 + NAN_SIGNAL;
     for (u, v) in [
         (3.0, 1.5),
         (1.0, 4.0),
@@ -1764,14 +1927,18 @@ fn user_function_calls_match_the_galec_evaluator() {
         (-0.0, 0.0),
     ] {
         let mut oracle = Evaluator::new(&checked, IntegerDomain::signed_32()).unwrap();
-        let mut state = vec![None; solve.slots().len()];
+        let mut state = initialized_constants(&solve);
         for (slot, name, value) in [(0, "u", u), (1, "v", v), (5, "period", 0.01)] {
             oracle.set_state(name, Value::Real(value)).unwrap();
             state[slot] = Some(real64(value));
         }
         oracle.startup().unwrap();
-        rumoca_eval_solve::eval_algorithm_method(&solve, SolveBlockMethodKind::Startup, &mut state)
-            .unwrap();
+        rumoca_eval_solve::eval_algorithm_method(
+            &solve,
+            SolveBlockMethodKind::InitializeStatesAndOutputs,
+            &mut state,
+        )
+        .unwrap();
         oracle.do_step().unwrap();
         rumoca_eval_solve::eval_algorithm_method(&solve, SolveBlockMethodKind::DoStep, &mut state)
             .unwrap();
@@ -1789,123 +1956,3 @@ fn user_function_calls_match_the_galec_evaluator() {
         );
     }
 }
-
-/// DoStep stores `out := 1.0`, then `count := k + 1`, which overflows for
-/// `k = i32::MAX`; `looped` puts both in a two-iteration loop, else they sit
-/// under `if flag`.
-fn guarded_block(looped: bool) -> Block {
-    use rumoca_ir_galec::ast::ForLoop;
-    let mut block = Block::new(n("Guarded"));
-    block.interface = vec![
-        InterfaceVariable {
-            kind: InterfaceKind::Input,
-            decl: VariableDeclaration::scalar(ScalarType::Boolean, n("flag")),
-            start: None,
-        },
-        InterfaceVariable {
-            kind: InterfaceKind::Input,
-            decl: VariableDeclaration::scalar(ScalarType::Integer, n("k")),
-            start: None,
-        },
-        InterfaceVariable {
-            kind: InterfaceKind::Output,
-            decl: real_decl(n("out")),
-            start: None,
-        },
-        InterfaceVariable {
-            kind: InterfaceKind::TunableParameter,
-            decl: real_decl(n("period")),
-            start: Some(r(0.01)),
-        },
-    ];
-    block.protected = vec![ProtectedEntity {
-        kind: ProtectedKind::State,
-        decl: VariableDeclaration::scalar(ScalarType::Integer, n("count")),
-        start: None,
-    }];
-    block.startup.statements = vec![
-        plain(state("out"), r(0.0)),
-        plain(state("count"), Expression::Integer(0)),
-    ];
-    let body = vec![
-        plain(state("out"), r(1.0)),
-        plain(
-            state("count"),
-            bin(BinaryOp::Add, sref("k"), Expression::Integer(1)),
-        ),
-    ];
-    let statement = if looped {
-        Statement::for_loop(ForLoop::new(
-            Some(n("step")),
-            Expression::Integer(1),
-            None,
-            Expression::Integer(2),
-            body,
-        ))
-    } else {
-        Statement::If(IfStatement::new(
-            vec![IfBranch {
-                condition: Condition::Expression(sref("flag")),
-                body,
-                span: Span::DUMMY,
-            }],
-            None,
-        ))
-    };
-    block.do_step.statements = vec![Spanned::dummy(statement)];
-    respan(&mut block);
-    block
-}
-
-#[test]
-fn an_if_body_publishes_each_statement_and_a_loop_that_could_lose_one_is_refused() {
-    use rumoca_eval_galec::{Evaluator, IntegerDomain, Value};
-    use rumoca_ir_solve::SolveBlockMethodKind;
-
-    // Split `if`: `out` is stored before `count` overflows, on both sides.
-    let package = AlgorithmCodePackage::construct(guarded_block(false), vec![None; 5], "period")
-        .expect("the guarded block validates");
-    let solve = lower_algorithm_block(&package, binary64()).expect("a split if is exact");
-    let checked =
-        rumoca_ir_galec::package::CheckedAlgorithmBlock::construct(package.block().clone())
-            .unwrap();
-    let mut oracle = Evaluator::new(&checked, IntegerDomain::signed_32()).unwrap();
-    let names = ["flag", "k", "out", "period", "count"];
-    let mut state = vec![None; solve.slots().len()];
-    oracle.set_state("flag", Value::Boolean(true)).unwrap();
-    oracle
-        .set_state("k", Value::Integer(i32::MAX.into()))
-        .unwrap();
-    oracle.set_state("period", Value::Real(0.01)).unwrap();
-    state[0] = Some(boolean(true));
-    state[1] = Some(int32(i32::MAX.into()));
-    state[3] = Some(real64(0.01));
-    oracle.startup().unwrap();
-    rumoca_eval_solve::eval_algorithm_method(&solve, SolveBlockMethodKind::Startup, &mut state)
-        .unwrap();
-    assert!(oracle.do_step().is_err());
-    assert!(
-        rumoca_eval_solve::eval_algorithm_method(&solve, SolveBlockMethodKind::DoStep, &mut state)
-            .is_err()
-    );
-    for (slot, name) in names.iter().enumerate() {
-        assert_eq!(
-            solve_bits(state[slot].as_ref()),
-            oracle_bits(oracle.state(name).unwrap()),
-            "after the fault: {name}"
-        );
-    }
-    assert_eq!(solve_bits(state[2].as_ref()), Bits::Real(1.0f64.to_bits()));
-
-    // In a loop the first iteration's store precedes the second's fault, and
-    // the loop is one region: refused.
-    let package = AlgorithmCodePackage::construct(guarded_block(true), vec![None; 5], "period")
-        .expect("the looped block validates");
-    let Err(error) = lower_algorithm_block(&package, binary64()) else {
-        panic!("an effect before a fault inside one loop region is refused");
-    };
-    assert_eq!(error.code(), EL007_UNSUPPORTED_ALGORITHM_CODE);
-    assert!(error.to_string().contains("fault after"), "{error}");
-}
-
-mod refusals;

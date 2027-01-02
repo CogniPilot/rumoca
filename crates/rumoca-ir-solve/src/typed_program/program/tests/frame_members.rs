@@ -112,6 +112,12 @@ fn a_member_of_a_region_carries_the_steps_to_its_program() {
             Vec::new(),
             span(1),
             |region, _, _| {
+                region.declare_slot(
+                    SolveValueType::tensor(SolveScalarType::real(arithmetic), vec![3]).unwrap(),
+                    SolveStorageClass::MethodLocal,
+                    SolveSlotAccess::ReadWrite,
+                    span(2),
+                )?;
                 let initial =
                     region.constant(SolveValue::integer(arithmetic, 0).unwrap(), span(2))?;
                 region.fold(
@@ -139,19 +145,19 @@ fn a_member_of_a_region_carries_the_steps_to_its_program() {
         rows(issued.members()),
         vec![(
             in_true,
-            SolveFrameMemberKind::FoldDone { operation: 1 },
-            SolveElementToken::Boolean,
-            None
+            SolveFrameMemberKind::Slot { slot: 0 },
+            SolveElementToken::Real32,
+            Some(3)
         ),]
     );
     assert_eq!(
         serde_json::to_value(&issued.members()[0]).unwrap(),
         serde_json::json!({
             "path": [{"operation": 1, "region": "if_true"}],
-            "kind": "fold_done",
-            "operation": 1,
-            "element": "boolean",
-            "extent": null,
+            "kind": "slot",
+            "slot": 0,
+            "element": "real32",
+            "extent": 3,
         })
     );
 }
@@ -274,4 +280,107 @@ fn every_binder_axis_of_nested_and_multi_axis_folds_is_local_to_its_fold() {
         found,
         vec![serde_json::json!([true]), serde_json::json!([true, true])]
     );
+}
+
+#[test]
+fn compact_frame_elides_only_unobserved_local_arrays() {
+    for read in [false, true] {
+        let arithmetic = profile();
+        let program = TypedProgram::construct(arithmetic, |builder| {
+            let ty = SolveValueType::tensor(SolveScalarType::real(arithmetic), vec![3]).unwrap();
+            let local = builder.declare_slot(
+                ty.clone(),
+                SolveStorageClass::MethodLocal,
+                SolveSlotAccess::ReadWrite,
+                span(0),
+            )?;
+            let out = builder.declare_slot(
+                ty,
+                SolveStorageClass::Output,
+                SolveSlotAccess::ReadWrite,
+                span(1),
+            )?;
+            let zero = builder.constant(SolveValue::real(arithmetic, -0.0), span(2))?;
+            let seed = builder.fill(zero, vec![3], span(3))?;
+            builder.store(local, seed, span(4))?;
+            let result = if read {
+                builder.load(local, span(5))?
+            } else {
+                seed
+            };
+            builder.store(out, result, span(6))
+        })
+        .unwrap();
+        let frame = program.compact_frame_layout().unwrap();
+        let plan = serde_json::to_value(frame.workspace()).unwrap();
+        assert_eq!(plan["discard"], serde_json::json!([!read, false]));
+        assert!(
+            plan["uniform"][1].is_null(),
+            "observable value must be materialized"
+        );
+        assert_eq!(
+            frame
+                .members()
+                .iter()
+                .any(|m| matches!(m.kind(), SolveFrameMemberKind::Slot { slot: 0 })),
+            read
+        );
+        assert!(
+            program
+                .frame_layout()
+                .unwrap()
+                .members()
+                .iter()
+                .any(|m| matches!(m.kind(), SolveFrameMemberKind::Slot { slot: 0 }))
+        );
+    }
+}
+
+#[test]
+fn only_a_last_use_fold_seed_can_transfer_its_pool() {
+    for capture in [false, true] {
+        let program = two_folds(capture);
+        let frame = program.compact_frame_layout().unwrap();
+        let plan = serde_json::to_value(frame.workspace()).unwrap();
+        assert_eq!(plan["uniform"][1], 0);
+        assert_eq!(plan["handoff"][3].is_null(), capture);
+        let root = frame.programs().last().unwrap().pool_of();
+        assert!(root[2].is_some() && root[3].is_some());
+        assert_eq!(root[2] == root[3], !capture);
+    }
+}
+
+fn two_folds(capture: bool) -> TypedProgram {
+    let arithmetic = profile();
+    TypedProgram::construct(arithmetic, |builder| {
+        let out = builder.declare_slot(
+            SolveValueType::tensor(SolveScalarType::real(arithmetic), vec![3]).unwrap(),
+            SolveStorageClass::Output,
+            SolveSlotAccess::ReadWrite,
+            span(0),
+        )?;
+        let zero = builder.constant(SolveValue::real(arithmetic, -0.0), span(1))?;
+        let seed = builder.fill(zero, vec![3], span(2))?;
+        let mut value = seed;
+        for pass in 0..2 {
+            let captures = if pass == 1 && capture {
+                vec![value]
+            } else {
+                vec![]
+            };
+            value = builder.fold(
+                one_to_four(),
+                &[value],
+                &captures,
+                span(3 + pass),
+                |inner, carried, captured, _, outputs| {
+                    let register =
+                        inner.load(captured.first().copied().unwrap_or(carried[0]), span(5))?;
+                    inner.store(outputs[0], register, span(6))
+                },
+            )?[0];
+        }
+        builder.store(out, value, span(7))
+    })
+    .unwrap()
 }

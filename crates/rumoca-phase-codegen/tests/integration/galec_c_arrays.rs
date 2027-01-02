@@ -193,7 +193,7 @@ fn checked_array_block() -> CheckedAlgorithmBlock {
             }),
         ),
     ];
-    CheckedAlgorithmBlock::construct(block).expect("array projection fixture must be valid GALEC")
+    support::checked_fixture(block).expect("array projection fixture must be valid GALEC")
 }
 
 fn assert_recursive_array_source(header: &str, source: &str) {
@@ -205,7 +205,7 @@ fn assert_recursive_array_source(header: &str, source: &str) {
         .find("void ArrayProjection_dostep(")
         .unwrap_or_else(|| panic!("DoStep must be emitted:\n{source}"))..];
     assert!(
-        dostep.matches("for (size_t k = 0; k < 2; ++k)").count() >= 4,
+        dostep.matches("for (size_t k = 0; k < 2u; ++k)").count() >= 4,
         "each computed array relationship must remain one bounded loop:\n{dostep}"
     );
     assert!(
@@ -299,12 +299,36 @@ fn trace_fixture() -> CheckedAlgorithmBlock {
         },
         traced_span(TRACE_SOURCE_NAME),
     )];
-    CheckedAlgorithmBlock::construct(block).expect("trace fixture must be valid")
+    support::checked_fixture(block).expect("trace fixture must be valid")
 }
 
 /// With the session source map, the anchor a reviewer can act on leads: the
 /// source path and a 1-based line:column that resolves to the traced statement
 /// (SPEC_0034 GAL-032).
+#[test]
+fn nested_trace_paths_cannot_end_c_comments_or_lose_repeated_prefixes() {
+    let mut sources = rumoca_core::SourceMap::new();
+    let mut block = trace_fixture().block().clone();
+    let second = "trace/sub*/trace/Other.mo";
+    sources.add(TRACE_SOURCE_NAME, TRACE_SOURCE_TEXT);
+    sources.add(second, TRACE_SOURCE_TEXT);
+    let mut extra = block.do_step.statements[0].clone();
+    extra.span = traced_span(second);
+    block.do_step.statements.push(extra);
+    let source = support::render_refined(
+        &support::checked_fixture(block).unwrap(),
+        &sources,
+        templates::builtin_template_source("embedded-c-galec", "model.c.jinja").unwrap(),
+        MODEL,
+    )
+    .unwrap();
+    assert!(
+        source.contains("Modelica trace: sub* /trace/Other.mo:"),
+        "{source}"
+    );
+    assert!(!source.contains("sub*/"));
+}
+
 #[test]
 fn generated_statements_trace_to_a_modelica_path_and_line() {
     let mut sources = rumoca_core::SourceMap::new();
@@ -364,7 +388,7 @@ fn generated_c_is_byte_identical_from_two_checkout_locations() {
             },
             traced_span(name),
         )];
-        let checked = CheckedAlgorithmBlock::construct(block).expect("fixture must be valid");
+        let checked = support::checked_fixture(block).expect("fixture must be valid");
         support::render_refined(
             &checked,
             &sources,
@@ -435,8 +459,8 @@ fn large_checked_if_expression_renders_without_template_recursion() {
             galec::Expression::Real(225.0),
         )),
     )];
-    let block = CheckedAlgorithmBlock::construct(block)
-        .expect("bounded large conditional must be valid GALEC");
+    let block =
+        support::checked_fixture(block).expect("bounded large conditional must be valid GALEC");
     let source =
         render(&block, "model.c.jinja").expect("bounded conditional must render iteratively");
 
@@ -480,19 +504,19 @@ fn bounded_selection_has_equivalent_galec_and_native_c_legalizations() {
         "selected",
         galec::Expression::If(selection),
     )];
-    let checked = CheckedAlgorithmBlock::construct(block).expect("valid bounded selection block");
+    let checked = support::checked_fixture(block).expect("valid bounded selection block");
 
     let algorithm_code =
         render_target(&checked, "galec", "model.alg.jinja").expect("bounded selection GALEC");
     assert!(
-        algorithm_code.contains("self.samples[1]"),
+        algorithm_code.contains("block.samples[1]"),
         "{algorithm_code}"
     );
     assert!(
-        algorithm_code.contains("self.samples[3]"),
+        algorithm_code.contains("block.samples[3]"),
         "{algorithm_code}"
     );
-    assert!(!algorithm_code.contains("self.samples[self.index]"));
+    assert!(!algorithm_code.contains("block.samples[block.index]"));
 
     let header = render(&checked, "model.h.jinja").expect("bounded selection header");
     let source = render(&checked, "model.c.jinja").expect("bounded selection C");
@@ -650,7 +674,7 @@ fn multi_output_user_calls_compile_and_copy_every_result() {
             arguments: vec![expression("input_value")],
         },
     })];
-    let checked = CheckedAlgorithmBlock::construct(block).expect("valid multi-output GALEC block");
+    let checked = support::checked_fixture(block).expect("valid multi-output GALEC block");
     let header = render(&checked, "model.h.jinja").expect("checked header");
     let source = render(&checked, "model.c.jinja")
         .expect("checked source")
@@ -750,11 +774,9 @@ fn unequal_extents_fail_before_c_rendering() {
         },
     ];
     block.do_step.statements = vec![state_assignment("target", expression("source"))];
-    let checked =
-        CheckedAlgorithmBlock::construct(block).expect("rank-only checker accepts this fixture");
-
-    let error = render(&checked, "model.c.jinja").expect_err("extent mismatch must fail closed");
-    assert!(error.contains("type mismatch"), "{error}");
+    let error = support::checked_fixture(block)
+        .expect_err("unequal extents must fail checked construction");
+    assert!(error.to_string().contains("assignment extents"), "{error}");
 }
 
 #[test]
@@ -771,8 +793,8 @@ fn unresolved_local_never_reaches_rendering() {
         galec::Expression::Ref(local("missing")),
     )];
 
-    let error = CheckedAlgorithmBlock::construct(block)
-        .expect_err("unresolved local must be unconstructable");
+    let error =
+        support::checked_fixture(block).expect_err("unresolved local must be unconstructable");
     assert!(error.to_string().contains("unresolved"), "{error}");
 }
 
@@ -810,11 +832,8 @@ fn multipart_state_shape_is_rejected_when_the_c_state_view_cannot_represent_it()
         galec::RefPart::plain(galec::Name::ident("values")),
     ]);
     block.do_step.statements = vec![state_assignment("target", galec::Expression::Ref(source))];
-    let checked = CheckedAlgorithmBlock::construct(block).expect("valid multipart GALEC block");
-
-    let error =
-        render(&checked, "model.c.jinja").expect_err("unsupported C state layout must fail closed");
-    assert!(error.contains("state compartment"), "{error}");
+    let error = support::checked_fixture(block).expect_err("Beta 2 has no records");
+    assert!(error.to_string().contains("EG043"));
 }
 
 #[test]
@@ -860,7 +879,7 @@ fn generated_c_real_nan_comparisons_signal_and_return_false() {
             )
         })
         .collect();
-    let checked = CheckedAlgorithmBlock::construct(block).expect("valid comparing GALEC block");
+    let checked = support::checked_fixture(block).expect("valid comparing GALEC block");
     let header = render(&checked, "model.h.jinja").expect("checked header");
     let source = render(&checked, "model.c.jinja").expect("checked source");
 
@@ -907,7 +926,7 @@ fn generated_c_real_nan_comparisons_signal_and_return_false() {
 }
 
 #[test]
-fn generated_c_integer_conversion_matches_beta_1_signals_and_range() {
+fn generated_c_integer_conversion_matches_beta_2_signals_and_range() {
     let mut block = galec::Block::new(galec::Name::ident(MODEL));
     block.interface = vec![
         interface(
@@ -934,7 +953,7 @@ fn generated_c_integer_conversion_matches_beta_1_signals_and_range() {
             arguments: vec![expression("source")],
         }),
     )];
-    let checked = CheckedAlgorithmBlock::construct(block).expect("valid integer GALEC block");
+    let checked = support::checked_fixture(block).expect("valid integer GALEC block");
     let header = render(&checked, "model.h.jinja").expect("checked header");
     let source = render(&checked, "model.c.jinja").expect("checked source");
 
@@ -1002,7 +1021,7 @@ fn generated_c_exposes_and_resets_the_standard_error_signal_status() {
             None,
         ),
     ))];
-    let checked = CheckedAlgorithmBlock::construct(block).expect("valid signaling GALEC block");
+    let checked = support::checked_fixture(block).expect("valid signaling GALEC block");
     let header = render(&checked, "model.h.jinja").expect("checked header");
     let source = render(&checked, "model.c.jinja").expect("checked source");
 
@@ -1117,7 +1136,7 @@ fn copy_fixture(scalar: galec::ScalarType) -> CheckedAlgorithmBlock {
         },
     ];
     block.do_step.statements = vec![state_assignment("target", expression("source"))];
-    CheckedAlgorithmBlock::construct(block).expect("whole-array copy fixture must be valid GALEC")
+    support::checked_fixture(block).expect("whole-array copy fixture must be valid GALEC")
 }
 
 /// A computed source is not a copy and keeps its loop. Forcing every array
@@ -1142,13 +1161,13 @@ fn computed_array_sources_keep_their_loop() {
         "target",
         galec::Expression::Neg(state("source")),
     )];
-    let checked = CheckedAlgorithmBlock::construct(block).expect("negation fixture must be valid");
+    let checked = support::checked_fixture(block).expect("negation fixture must be valid");
     let source = render(&checked, "model.c.jinja").expect("negation fixture must render");
 
     // A computed source is not a copy: the negation is one bounded loop over
     // the run, computing each element in place of any copy kernel.
     assert!(
-        source.contains("for (size_t k = 0; k < 3; ++k)") && source.contains("(-"),
+        source.contains("for (size_t k = 0; k < 3u; ++k)") && source.contains("(-"),
         "a computed array source must keep its loop:\n{source}"
     );
     assert_model_unit_defines_no_kernels(&source);
@@ -1177,7 +1196,7 @@ fn a_scalar_source_never_reaches_the_array_assignment_emitter() {
     ];
     block.do_step.statements = vec![state_assignment("target", expression("gain"))];
 
-    let error = CheckedAlgorithmBlock::construct(block)
+    let error = support::checked_fixture(block)
         .expect_err("a scalar source for an array target must be unconstructable");
     assert!(error.to_string().contains("EG017"), "{error}");
 }
@@ -1343,7 +1362,7 @@ fn mixed_copy_block() -> CheckedAlgorithmBlock {
         state_assignment("int_target", expression("int_source")),
         state_assignment("bool_target", expression("bool_source")),
     ];
-    CheckedAlgorithmBlock::construct(block).expect("mixed copy fixture must be valid")
+    support::checked_fixture(block).expect("mixed copy fixture must be valid")
 }
 
 /// The kernel must move exactly the values the loop moved, for every element
@@ -1508,7 +1527,7 @@ fn scalar_run_block(spans: &[&str]) -> CheckedAlgorithmBlock {
             )
         })
         .collect();
-    CheckedAlgorithmBlock::construct(block).expect("trace-run fixture must be valid GALEC")
+    support::checked_fixture(block).expect("trace-run fixture must be valid GALEC")
 }
 
 /// An unbroken run of one anchor is announced once, at its head.
@@ -1621,10 +1640,12 @@ fn each_emitted_function_starts_a_fresh_trace_run() {
         },
         run_span("a := 1.0;"),
     )];
-    let checked =
-        CheckedAlgorithmBlock::construct(block).expect("function-boundary fixture must be valid");
+    let checked = support::checked_fixture(block).expect("function-boundary fixture must be valid");
     let source = render_with_run_sources(&checked);
-    for function in ["static int helper(", "void ArrayProjection_dostep("] {
+    for function in [
+        "static int rumoca_galec_user_helper(",
+        "void ArrayProjection_dostep(",
+    ] {
         assert!(
             emitted_function(&source, function).contains("/* Modelica trace: Runs.mo:5:3-5:11. */"),
             "the callee and the caller must each announce their own anchor:\n{source}"

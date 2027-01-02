@@ -67,7 +67,7 @@ Christoff Bürger
    (i.e., floating-point numbers as defined by the IEEE).
  * Changed <BaseUnit> units to xs:int (32bit signed integers).
  * Deleted <DisplayUnit>.
-
+ 
 Version: 0.9.0
 Revision: 90931bd800cd7f27d4ea77f59d753442abab190d
 Description:

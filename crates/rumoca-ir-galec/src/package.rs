@@ -7,7 +7,7 @@
 //! hierarchy, target types, and representation structure belong to target
 //! templates and the generic artifact graph.
 
-use crate::ast::{InterfaceKind, ProtectedKind, ScalarType, TypeRef};
+use crate::ast::{ProtectedKind, ScalarType, TypeRef};
 use serde::Serialize;
 
 /// Failure to close a block or its projection metadata.
@@ -24,26 +24,82 @@ pub enum PackageError {
 /// Opaque proof that one Algorithm Code block passed whole-root validation.
 #[derive(Debug, Clone, Serialize)]
 #[serde(transparent)]
-pub struct CheckedAlgorithmBlock(crate::Block);
+pub struct CheckedAlgorithmBlock(
+    std::sync::Arc<crate::Block>,
+    #[serde(skip)] Option<Box<crate::Block>>,
+);
 
 impl CheckedAlgorithmBlock {
     pub fn construct(block: crate::Block) -> Result<Self, PackageError> {
-        if let Err(diagnostics) = crate::validate(&block) {
-            return Err(PackageError::Block(
+        let tests = crate::validate::validate_with_tests(&block).map_err(|diagnostics| {
+            PackageError::Block(
                 diagnostics
                     .into_iter()
                     .map(|diagnostic| diagnostic.to_string())
                     .collect::<Vec<_>>()
                     .join("; "),
-            ));
-        }
-        Ok(Self(block))
+            )
+        })?;
+        let resolved = (!tests.is_empty()).then(|| resolve_signal_tests(&block, tests));
+        Ok(Self(block.into(), resolved))
     }
 
     #[must_use]
     pub fn block(&self) -> &crate::Block {
         &self.0
     }
+
+    /// Same program with implicit signal tests resolved against the static
+    /// in-set of each branch. Source and serialization retain the original form.
+    #[must_use]
+    pub fn evaluation_block(&self) -> &crate::Block {
+        self.1.as_deref().unwrap_or(&self.0)
+    }
+}
+
+/// Replay the signal walker's declaration and statement order. Only blocks
+/// with implicit tests require an additional tree.
+fn resolve_signal_tests(
+    block: &crate::Block,
+    tests: Vec<crate::ast::SignalTest>,
+) -> Box<crate::Block> {
+    use crate::ast::{BlockMethodKind, Condition, IfStatement, SignalTest, Spanned, Statement};
+    fn resolve(body: &mut [Spanned<Statement>], tests: &mut impl Iterator<Item = SignalTest>) {
+        for statement in body {
+            match &mut statement.node {
+                Statement::If(branches) => resolve_branches(branches, tests),
+                Statement::For(loop_) => resolve(&mut loop_.body, tests),
+                _ => {}
+            }
+        }
+    }
+    fn resolve_branches(branches: &mut IfStatement, tests: &mut impl Iterator<Item = SignalTest>) {
+        for branch in &mut branches.branches {
+            if let Condition::SignalCheck(check) = &mut branch.condition
+                && check.test.as_ref().is_none_or(|test| test.negated)
+            {
+                check.test = Some(tests.next().expect("every implicit test was validated"));
+            }
+            resolve(&mut branch.body, tests);
+        }
+        if let Some(body) = &mut branches.else_body {
+            resolve(body, tests);
+        }
+    }
+    let mut resolved = Box::new(block.clone());
+    let mut tests = tests.into_iter();
+    for kind in BlockMethodKind::ALL {
+        resolve(&mut resolved.method_mut(kind).statements, &mut tests);
+    }
+    for helper in resolved
+        .protected_functions
+        .iter_mut()
+        .chain(&mut resolved.public_functions)
+    {
+        resolve(&mut helper.statements, &mut tests);
+    }
+    debug_assert!(tests.next().is_none());
+    resolved
 }
 
 /// How much of the source CALL structure the emitted artifact keeps.
@@ -51,7 +107,9 @@ impl CheckedAlgorithmBlock {
 /// Inlining is information-PRESERVING. Substituting a callee's body moves a
 /// contraction; it does not stop it being a contraction, and its shape, index
 /// sets and structure arrive intact. It reorders no floating-point operation,
-/// so every setting computes bit-identical values. What it costs is flash per
+/// preserving ordered Solve arithmetic. Generated native code also needs an
+/// explicit exceptional-value contract before claiming bitwise identity
+/// (notably for competing NaN payloads). What it costs is flash per
 /// duplicated site, compile time, and a flatter artifact to read. What it buys
 /// is the marshalling at each boundary and, decisively, the call chain itself:
 /// a caller and any transitive callee are refused a shared storage class, so
@@ -134,7 +192,7 @@ impl ScalarizePolicy {
     }
 }
 
-/// The two independent axes an emission runs under.
+/// Independent call, tensor and bounded loop scheduling decisions.
 ///
 /// They are separate because they differ in kind, not in degree: inlining
 /// changes call structure and preserves information, scalarization changes
@@ -145,6 +203,8 @@ impl ScalarizePolicy {
 pub struct EmissionPolicy {
     pub inline: InlinePolicy,
     pub scalarize: ScalarizePolicy,
+    /// Permit fixed 3 by 3 tiles for independent dense Real products.
+    pub tile_contractions: bool,
 }
 
 impl EmissionPolicy {
@@ -154,6 +214,7 @@ impl EmissionPolicy {
         Self {
             inline: InlinePolicy::None,
             scalarize: ScalarizePolicy::Never,
+            tile_contractions: false,
         }
     }
 
@@ -163,6 +224,7 @@ impl EmissionPolicy {
         Self {
             inline: InlinePolicy::CostModel,
             scalarize: ScalarizePolicy::Never,
+            tile_contractions: false,
         }
     }
 
@@ -172,19 +234,21 @@ impl EmissionPolicy {
         Self {
             inline: InlinePolicy::All,
             scalarize: ScalarizePolicy::All,
+            tile_contractions: false,
         }
     }
 
-    /// Whether an artifact built under this pair stays eligible for the
-    /// certification path.
-    ///
-    /// Only the scalarization axis can take eligibility away. Inlining moves
-    /// arithmetic between functions while keeping its span, its provenance
-    /// path and its structure; scalarization deletes the structural artifact a
-    /// reviewer and a sparsity argument both depend on.
+    /// Whether lowering can require tensor-preserving substitution.
+    #[must_use]
+    pub const fn keeps_tensors(self) -> bool {
+        matches!(self.scalarize, ScalarizePolicy::Never)
+    }
+
+    /// Experimental contraction tiling and scalar expansion are outside
+    /// the certification path. Eligibility alone establishes no compliance.
     #[must_use]
     pub const fn is_certifiable(self) -> bool {
-        matches!(self.scalarize, ScalarizePolicy::Never)
+        self.keeps_tensors() && !self.tile_contractions
     }
 
     /// Whether this pair emits the fully structured artifact, with every call
@@ -201,12 +265,8 @@ impl EmissionPolicy {
 /// One dependent parameter whose defining call was evaluated while the code
 /// was generated and emitted as a literal.
 ///
-/// SPEC_0034 GAL-017 lets `Startup` call builtins only, so a parameter bound
-/// to a Modelica function call reaches the block as a value rather than as the
-/// call that produced it. The call is then absent from every emitted artifact,
-/// which is why the correlation is recorded here: the package states which
-/// block variable was folded and which function it was folded from, without
-/// any generated code having to carry a comment.
+/// The package preserves the source call identity when a frozen binding
+/// becomes a literal in InitializeDependentParameters.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ConstantFoldedParameter {
     /// Block variable the folded value is assigned to.
@@ -215,6 +275,67 @@ pub struct ConstantFoldedParameter {
     pub folded_from: String,
     /// Scalars the folded value carries.
     pub scalars: usize,
+}
+
+/// The selected representation for one checked, ordered matrix product.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ProductChoice {
+    Portable,
+    Scalar,
+    Tiled,
+}
+
+/// One protected declaration in the projection's DAE specialization order.
+/// A projection must supply all of them, including every inlining veto.
+/// Ordinals and specialization indices are zero-based.
+#[derive(Debug, Clone)]
+pub struct StaticCallSource {
+    pub ordinal: usize,
+    pub specialization: u32,
+    pub name: crate::ast::Name,
+    pub span: rumoca_core::Span,
+    pub inline: rumoca_core::InlineAnnotation,
+}
+
+impl StaticCallSource {
+    fn permits(&self, ordinal: usize, function: &crate::ast::UserFunction) -> bool {
+        use crate::ast::{Dimension, Direction, Expression, FunctionKind};
+        use rumoca_core::InlineAnnotation;
+
+        let mut outputs = function
+            .parameters
+            .iter()
+            .filter(|parameter| parameter.direction == Direction::Output);
+        let Some(output) = outputs.next() else {
+            return false;
+        };
+        self.ordinal == ordinal
+            && self.name == function.name
+            && !self.span.is_dummy()
+            && self.span == function.span
+            && matches!(
+                self.inline,
+                InlineAnnotation::Requested | InlineAnnotation::Unstated
+            )
+            && function.kind == FunctionKind::Stateless
+            && outputs.next().is_none()
+            && !output.decl.dimensions.is_empty()
+            && function
+                .parameters
+                .iter()
+                .map(|parameter| &parameter.decl)
+                .chain(&function.locals)
+                .all(|decl| {
+                    matches!(decl.ty, TypeRef::Primitive(ScalarType::Real))
+                        && decl.range.min.is_none()
+                        && decl.range.max.is_none()
+                        && decl.dimensions.len() <= 2
+                        && decl.dimensions.iter().all(|dimension| {
+                            matches!(dimension, Dimension::Expr(Expression::Integer(1..)))
+                        })
+                })
+    }
 }
 
 /// Checked GALEC block plus target-neutral projection correlations.
@@ -232,6 +353,11 @@ pub struct AlgorithmCodePackage {
     /// disclose how it was built must not be able to disagree with the run
     /// that built it.
     emission_policy: EmissionPolicy,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    product_choices: Vec<ProductChoice>,
+    // Issued only at construction, never recovered from a serialized package.
+    #[serde(skip)]
+    static_call_sources: Vec<StaticCallSource>,
 }
 
 impl AlgorithmCodePackage {
@@ -240,11 +366,10 @@ impl AlgorithmCodePackage {
         variable_nominals: Vec<Option<f64>>,
         clock_variable_name: &str,
     ) -> Result<Self, PackageError> {
-        let [startup, recalibrate, do_step] =
-            crate::validate::derive_generated_signal_clauses(&mut block);
-        block.startup.signals = startup;
-        block.recalibrate.signals = recalibrate;
-        block.do_step.signals = do_step;
+        let clauses = crate::validate::derive_generated_signal_clauses(&mut block);
+        for (kind, signals) in crate::ast::BlockMethodKind::ALL.into_iter().zip(clauses) {
+            block.method_mut(kind).signals = signals;
+        }
         let block = CheckedAlgorithmBlock::construct(block)?;
         let declarations = block_declarations(block.block());
         if declarations.len() != variable_nominals.len() {
@@ -261,7 +386,54 @@ impl AlgorithmCodePackage {
             clock_variable_ordinal,
             constant_folded_parameters: Vec::new(),
             emission_policy: EmissionPolicy::reviewable(),
+            product_choices: Vec::new(),
+            static_call_sources: Vec::new(),
         })
+    }
+
+    /// Close a DAE projection together with its protected-function source records.
+    ///
+    /// The DAE projection is responsible for the original annotation and
+    /// specialization identity. Standalone callers of this constructor assume
+    /// that responsibility as well. Neither is recoverable from parsed GALEC.
+    /// Only a complete, ordered, matching set can authorize substitution.
+    /// Declining this optimization always keeps the checked call path available.
+    pub fn construct_projection(
+        block: crate::Block,
+        variable_nominals: Vec<Option<f64>>,
+        clock_variable_name: &str,
+        policy: EmissionPolicy,
+        sources: Vec<StaticCallSource>,
+    ) -> Result<Self, PackageError> {
+        let mut package = Self::construct(block, variable_nominals, clock_variable_name)?
+            .with_emission_policy(policy);
+        let functions = &package.block().protected_functions;
+        if policy.inline == InlinePolicy::All
+            && policy.keeps_tensors()
+            && !policy.tile_contractions
+            && package.block().public_functions.is_empty()
+            && sources.len() == functions.len()
+            && sources
+                .windows(2)
+                .all(|pair| pair[0].specialization < pair[1].specialization)
+            && sources
+                .iter()
+                .zip(functions)
+                .enumerate()
+                .all(|(ordinal, (source, function))| source.permits(ordinal, function))
+        {
+            package.static_call_sources = sources;
+        }
+        Ok(package)
+    }
+
+    /// Permission to consider static coordinate scaffolding around scalar
+    /// operations. Never authority to expand an intact tensor operation. Solve
+    /// must still prove each substitution's bounds, arithmetic order, effects
+    /// and call identity. Policy labels alone cannot create this permission.
+    #[must_use]
+    pub fn permits_static_call_fusion(&self) -> bool {
+        !self.static_call_sources.is_empty()
     }
 
     /// Record which dependent parameters reached the block as folded values.
@@ -274,9 +446,25 @@ impl AlgorithmCodePackage {
         self
     }
 
+    /// Declare scoped decisions in definition order, including explicit probes.
+    /// This metadata is caller-supplied. Only replay of the checked graph
+    /// against its source, Solve digests and linked result substantiates it.
+    #[must_use]
+    pub fn with_product_choices(mut self, choices: Vec<ProductChoice>) -> Self {
+        self.static_call_sources.clear();
+        self.product_choices = choices;
+        self
+    }
+
+    #[must_use]
+    pub fn product_choices(&self) -> &[ProductChoice] {
+        &self.product_choices
+    }
+
     /// Record the emission policy the projection ran under.
     #[must_use]
-    pub const fn with_emission_policy(mut self, policy: EmissionPolicy) -> Self {
+    pub fn with_emission_policy(mut self, policy: EmissionPolicy) -> Self {
+        self.static_call_sources.clear();
         self.emission_policy = policy;
         self
     }
@@ -324,26 +512,15 @@ fn block_declarations(block: &crate::Block) -> Vec<&crate::ast::VariableDeclarat
 
 fn clock_ordinal(block: &crate::Block, name: &str) -> Option<usize> {
     block
-        .interface
+        .protected
         .iter()
-        .map(|variable| {
-            (
-                &variable.decl,
-                matches!(variable.kind, InterfaceKind::TunableParameter),
-            )
+        .position(|entity| {
+            entity.kind == ProtectedKind::Constant
+                && matches!(entity.decl.ty, TypeRef::Primitive(ScalarType::Real))
+                && entity.decl.dimensions.is_empty()
+                && entity.decl.name.lexeme() == name
         })
-        .chain(block.protected.iter().map(|variable| {
-            (
-                &variable.decl,
-                matches!(variable.kind, ProtectedKind::Constant),
-            )
-        }))
-        .enumerate()
-        .find_map(|(index, (declaration, constant))| {
-            let scalar_real = matches!(declaration.ty, TypeRef::Primitive(ScalarType::Real))
-                && declaration.dimensions.is_empty();
-            (constant && scalar_real && declaration.name.lexeme() == name).then_some(index + 1)
-        })
+        .map(|index| block.interface.len() + index + 1)
 }
 
 #[cfg(test)]
@@ -351,11 +528,18 @@ mod tests {
     use super::*;
     use crate::ast as galec;
 
+    fn result() -> galec::VariableDeclaration {
+        galec::VariableDeclaration::scalar(galec::ScalarType::Real, galec::Name::ident("result"))
+    }
+
     fn call(name: &str) -> galec::Spanned<galec::Statement> {
-        galec::Spanned::dummy(galec::Statement::Call(galec::FunctionCall {
-            function: galec::Name::ident(name),
-            arguments: Vec::new(),
-        }))
+        galec::Spanned::dummy(galec::Statement::Assignment {
+            target: galec::Reference::local(result().name),
+            value: galec::Expression::Call(galec::FunctionCall {
+                function: galec::Name::ident(name),
+                arguments: Vec::new(),
+            }),
+        })
     }
 
     fn function(
@@ -366,11 +550,40 @@ mod tests {
             kind: galec::FunctionKind::Stateless,
             name: galec::Name::ident(name),
             signals: Vec::new(),
-            parameters: Vec::new(),
+            parameters: vec![galec::Parameter {
+                direction: galec::Direction::Output,
+                decl: result(),
+            }],
             locals: Vec::new(),
             statements,
             span: rumoca_core::Span::DUMMY,
         }
+    }
+
+    #[test]
+    fn clock_requires_a_scalar_real_constant_and_preserves_its_block_ordinal() {
+        let mut block = galec::Block::new(galec::Name::ident("Clock"));
+        let real = |name| {
+            galec::VariableDeclaration::scalar(galec::ScalarType::Real, galec::Name::ident(name))
+        };
+        block.interface.push(galec::InterfaceVariable {
+            kind: galec::InterfaceKind::TunableParameter,
+            decl: real("period"),
+            start: Some(galec::Expression::Real(0.01)),
+        });
+        block.protected.push(galec::ProtectedEntity {
+            kind: ProtectedKind::Constant,
+            decl: real("samplePeriod"),
+            start: Some(galec::Expression::Real(0.01)),
+        });
+        block.initialize_from_starts();
+        assert!(matches!(
+            AlgorithmCodePackage::construct(block.clone(), vec![None; 2], "period"),
+            Err(PackageError::InvalidClockReference(_))
+        ));
+        let package =
+            AlgorithmCodePackage::construct(block, vec![None; 2], "samplePeriod").unwrap();
+        assert_eq!(package.clock_variable_ordinal(), 2);
     }
 
     #[test]
@@ -388,11 +601,19 @@ mod tests {
             function("caller", vec![call("callee")]),
             function(
                 "callee",
-                vec![galec::Spanned::dummy(galec::Statement::Signal(vec![
-                    galec::Identifier::new("INVALID_ARGUMENT"),
-                ]))],
+                vec![
+                    galec::Spanned::dummy(galec::Statement::Assignment {
+                        target: galec::Reference::local(result().name),
+                        value: galec::Expression::Real(0.0),
+                    }),
+                    galec::Spanned::dummy(galec::Statement::Signal(vec![galec::Identifier::new(
+                        "INVALID_ARGUMENT",
+                    )])),
+                ],
             ),
         ];
+        block.initialize_from_starts();
+        block.do_step.locals.push(result());
         block.do_step.statements = vec![call("caller")];
 
         let package = AlgorithmCodePackage::construct(block, vec![None], "period")

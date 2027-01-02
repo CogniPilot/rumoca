@@ -11,7 +11,7 @@
 	<xs:include schemaLocation="./efmiCsvMappings.xsd"/>
 	<xs:include schemaLocation="./efmiTolerancesSetups.xsd"/>
 	<xs:include schemaLocation="../efmiAnnotation.xsd"/>
-
+	
 	<xs:element name="Manifest">
 		<xs:complexType>
 			<xs:sequence>

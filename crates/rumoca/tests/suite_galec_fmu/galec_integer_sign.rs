@@ -2,9 +2,8 @@
 //!
 //! MLS 3.7 §3.7.1 types `sign(v)` Integer for either operand type, and
 //! `abs(i)` Integer for an Integer operand, while GALEC `sign` and `absolute`
-//! are Real-only (SPEC_0042 T8). The projection converts the exact Real
-//! result, so the checked block assigns an Integer to each Integer
-//! declaration and the GALEC oracle computes the Modelica values.
+//! are Real-only (SPEC_0042 T8). The projection keeps Integer operands in their own domain and
+//! converts only the result of a Real sign operation.
 
 use rumoca_eval_galec::{Evaluator, IntegerDomain, Value};
 use rumoca_phase_galec::{GalecInput, GalecOptions, lower_to_algorithm_code};

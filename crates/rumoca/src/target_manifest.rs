@@ -1,3 +1,8 @@
+#[cfg(feature = "fmu-packaging")]
+mod efmu_evidence;
+mod embedded_schedule;
+mod product_graph;
+
 use std::path::Path;
 #[cfg(any(feature = "scheduled-sim", feature = "fmu-packaging"))]
 use std::path::PathBuf;
@@ -18,14 +23,16 @@ use rumoca_compile::codegen::render_flat_template_with_name;
 #[cfg(any(feature = "scheduled-sim", feature = "fmu-packaging"))]
 use rumoca_compile::codegen::targets::safe_target_join;
 use rumoca_compile::codegen::targets::{
-    RenderedTargetFile, TargetBundle, TargetFile, TargetManifest, TargetStage, TargetTemplateIr,
-    TargetTemplateSource, bind_template, ensure_target_has_rendered_files, target_file_bindings,
+    RenderedTargetFile, TargetBundle, TargetFile, TargetInlinePolicy, TargetManifest, TargetStage,
+    TargetTemplateIr, TargetTemplateSource, bind_template, ensure_target_has_rendered_files,
+    target_file_bindings,
 };
 #[cfg(feature = "fmu-packaging")]
 use rumoca_compile::codegen::targets::{TargetArchiveFormat, TargetArchiveRoot};
 use rumoca_compile::compile::FlatModel;
 use rumoca_core::PhaseError;
-use rumoca_ir_galec::package::EmissionPolicy;
+use rumoca_ir_galec::package::{EmissionPolicy, InlinePolicy};
+use rumoca_phase_codegen::AlgorithmCodeTemplateRenderer;
 use rumoca_phase_galec::{GalecInput, GalecOptions, GalecTargetError};
 
 struct TargetModelIdentity<'a> {
@@ -75,6 +82,25 @@ impl<'a> TargetSource<'a> {
     }
 }
 
+/// A manifest can shape the executable projection. The existing
+/// checked lowering owns legality and the separate structured reference.
+fn target_emission_policy(manifest: &TargetManifest) -> EmissionPolicy {
+    EmissionPolicy {
+        inline: inline_policy(manifest.inline_policy),
+        tile_contractions: manifest.tile_contractions.unwrap_or(false),
+        ..EmissionPolicy::reviewable()
+    }
+}
+
+fn inline_policy(policy: Option<TargetInlinePolicy>) -> InlinePolicy {
+    match policy {
+        None | Some(TargetInlinePolicy::None) => InlinePolicy::None,
+        Some(TargetInlinePolicy::Annotated) => InlinePolicy::Annotated,
+        Some(TargetInlinePolicy::CostModel) => InlinePolicy::CostModel,
+        Some(TargetInlinePolicy::All) => InlinePolicy::All,
+    }
+}
+
 /// A manifest `--target`, resolved once: the bundle and manifest that both
 /// the compile depth and the render are taken from.
 #[cfg(feature = "scheduled-sim")]
@@ -85,6 +111,14 @@ pub(crate) struct ResolvedTarget {
 
 #[cfg(feature = "scheduled-sim")]
 impl ResolvedTarget {
+    pub(crate) fn has_embedded_schedule(&self) -> bool {
+        self.manifest.embedded_schedule.is_some() || self.manifest.product_graph.is_some()
+    }
+
+    pub(crate) fn default_emission_policy(&self) -> EmissionPolicy {
+        target_emission_policy(&self.manifest)
+    }
+
     /// The latest stage the target reads: how far its compile has to run.
     pub(crate) fn latest_stage(&self) -> TargetStage {
         self.manifest.latest_stage()
@@ -320,13 +354,11 @@ fn resolve_packaged_context<'model>(
     let validated =
         validate_target_bundle_requirements(TargetSource::Compiled(result), &manifest, &bundle)?;
     let identity = TargetModelIdentity::new(model);
-    // Packaging CI drives the certifiable default; the dial is a `compile`
-    // flag, and this entry point deliberately owns packaging only.
     let renderer = resolve_manifest_renderer(
         TargetSource::Compiled(result),
         &manifest,
         &identity,
-        EmissionPolicy::reviewable(),
+        target_emission_policy(&manifest),
         validated,
     )?;
     Ok((bundle, manifest, identity, renderer))
@@ -422,7 +454,7 @@ pub fn render_target_files(
             result,
             identity.semantic_name,
             &manifest,
-            EmissionPolicy::reviewable(),
+            target_emission_policy(&manifest),
         )?;
         let render = algorithm_code_web_render(&renderer, &bundle, &identity.artifact_stem);
         return crate::packaging::render_web_files(&manifest.files, render);
@@ -500,6 +532,8 @@ fn lower_algorithm_code(
 /// planner constructs both renderers directly from the same lowering witness.
 /// Neither the template nor the public codegen API can substitute a root.
 struct AlgorithmTargetRenderer {
+    #[cfg(feature = "fmu-packaging")]
+    evidence: Option<Box<serde_json::Value>>,
     emitted: rumoca_phase_codegen::AlgorithmCodeTemplateRenderer,
     reference: Option<rumoca_phase_codegen::AlgorithmCodeTemplateRenderer>,
 }
@@ -530,65 +564,98 @@ fn algorithm_code_renderer(
     manifest: &TargetManifest,
     emission_policy: EmissionPolicy,
 ) -> Result<AlgorithmTargetRenderer> {
-    let target = manifest.name.as_deref().unwrap_or("custom");
-    let pair = if manifest.ir == TargetTemplateIr::AlgorithmBlock
-        && manifest.package.is_some()
-        && emission_policy != EmissionPolicy::reviewable()
-    {
-        Some(
-            rumoca_phase_galec::AlgorithmCodeProjections::lower(
-                &GalecInput::new(&result.dae, model),
-                &GalecOptions {
-                    emission_policy,
-                    ..GalecOptions::default()
-                },
-            )
-            .map_err(|errors| galec_projection_error(result, errors, target))?,
-        )
+    let (emission_policy, selected_digest) = if let Some(schedule) = &manifest.embedded_schedule {
+        anyhow::ensure!(
+            emission_policy == EmissionPolicy::reviewable(),
+            "an explicit emission policy cannot override [embedded_schedule]"
+        );
+        let (policy, digest) = embedded_schedule::choose(result, model, manifest, schedule)?;
+        (policy, Some(digest))
     } else {
-        None
+        (emission_policy, None)
     };
-    let single;
-    let package = if let Some(pair) = &pair {
-        pair.emitted()
-    } else {
-        single = lower_algorithm_code(result, model, manifest.name.as_deref(), emission_policy)?;
-        &single
-    };
+    let project = || lower_algorithm_code(result, model, manifest.name.as_deref(), emission_policy);
     if manifest.ir != TargetTemplateIr::AlgorithmBlock {
+        let package = project()?;
         return Ok(AlgorithmTargetRenderer {
-            emitted: rumoca_phase_codegen::AlgorithmCodeTemplateRenderer::new(
-                package,
-                result.dae.source_map(),
-            )?,
+            #[cfg(feature = "fmu-packaging")]
+            evidence: None,
+            emitted: AlgorithmCodeTemplateRenderer::new(&package, result.dae.source_map())?,
             reference: None,
         });
     }
+    let target = manifest.name.as_deref().unwrap_or("custom");
     let profile = manifest.algorithm_block_profile()?;
     let refine = |package| {
-        rumoca_sim::algorithm_block::AlgorithmBlockRefinement::issue(package, profile)
+        rumoca_sim::algorithm_block::lower_algorithm_block(package, profile)
             .map_err(|error| solve_refinement_error(result, &error, target))
     };
-    let sources = result.dae.source_map();
-    let block = refine(package)?;
-    let reference = if let Some(pair) = &pair {
-        let reference = refine(pair.reference())?;
-        if !pair.same_interface() || reference.root().arithmetic() != block.root().arithmetic() {
-            bail!("inconsistent Algorithm Code container projections");
-        }
-        Some(
-            rumoca_phase_codegen::AlgorithmCodeTemplateRenderer::from_refinement(
-                &reference, sources,
-            )?,
+    let renderer = |package, block| -> Result<AlgorithmCodeTemplateRenderer> {
+        Ok(AlgorithmCodeTemplateRenderer::with_solve_block(
+            package,
+            block,
+            result.dae.source_map(),
+        )?)
+    };
+    if manifest.product_graph.is_none()
+        && (manifest.package.is_none() || emission_policy == EmissionPolicy::reviewable())
+    {
+        let package = project()?;
+        let block = refine(&package)?;
+        embedded_schedule::check_selection(&block, selected_digest)?;
+        return Ok(AlgorithmTargetRenderer {
+            #[cfg(feature = "fmu-packaging")]
+            evidence: efmu_evidence::capture(manifest, &package, &block, &block)?,
+            emitted: renderer(&package, &block)?,
+            reference: None,
+        });
+    }
+    if !manifest.files.iter().any(|file| file.structured_reference) {
+        bail!("a policy-shaped package must declare its structured reference templates");
+    }
+    // A container's AlgorithmCode is the structured reference whatever shaped
+    // its C. The reference must refine too, so a policy admits no container
+    // the default would refuse.
+    let (pair, production_block, reference_block) = if let Some(request) = &manifest.product_graph {
+        anyhow::ensure!(
+            emission_policy == EmissionPolicy::reviewable(),
+            "an explicit emission policy cannot override [product_graph]"
+        );
+        let selected = product_graph::choose(result, model, manifest, request)?;
+        (
+            selected.pair,
+            selected.production_block,
+            selected.reference_block,
         )
     } else {
-        None
+        let pair = rumoca_phase_galec::AlgorithmCodeProjections::lower(
+            &GalecInput::new(&result.dae, model),
+            &GalecOptions {
+                emission_policy,
+                ..GalecOptions::default()
+            },
+        )
+        .map_err(|errors| galec_projection_error(result, errors, target))?;
+        let production = refine(pair.production())?;
+        let reference = refine(pair.reference())?;
+        (pair, production, reference)
     };
+    embedded_schedule::check_selection(&production_block, selected_digest)?;
+    let production = pair.production();
+    let reference = pair.reference();
+    if !pair.same_interface() || production_block.arithmetic() != reference_block.arithmetic() {
+        bail!("structured and executable projections have different declarations or arithmetic");
+    }
     Ok(AlgorithmTargetRenderer {
-        emitted: rumoca_phase_codegen::AlgorithmCodeTemplateRenderer::from_refinement(
-            &block, sources,
+        #[cfg(feature = "fmu-packaging")]
+        evidence: efmu_evidence::capture(
+            manifest,
+            production,
+            &production_block,
+            &reference_block,
         )?,
-        reference,
+        emitted: renderer(production, &production_block)?,
+        reference: Some(renderer(reference, &reference_block)?),
     })
 }
 
@@ -991,20 +1058,26 @@ fn compile_manifest_package(
         zip: archive_path.map(|archive_path| crate::packaging::ZipPackage { archive_path }),
     };
     require_package_destination_absent(out_dir, &package_root, &package)?;
+    let pending =
+        efmu_evidence::Pending::new(&renderer, bundle, result, &package, out_dir, &package_root)?;
     let render = |template_or_path: &str,
                   artifact: &crate::packaging::ArtifactRenderContext<'_>| {
         let source = bundle
             .template_source(template_or_path)
             .unwrap_or(std::borrow::Cow::Borrowed(template_or_path));
+        if let Some(pending) = &pending {
+            pending.observe(template_or_path, source.as_ref())?;
+        }
         renderer.render_with_artifact(result, source.as_ref(), model_identifier, artifact)
     };
-    crate::packaging::render_and_package(
+    crate::packaging::render_and_package_with_companion(
         &manifest.files,
         render,
         &manifest.assets,
         |asset| bundle.asset_files(asset),
         &package,
         &package_root,
+        pending.as_ref().map(efmu_evidence::Pending::companion),
     )
 }
 

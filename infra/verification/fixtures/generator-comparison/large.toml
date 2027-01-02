@@ -1,0 +1,5 @@
+objective = "ram"
+flash = 655360
+scratch = 16384
+stack = 8192
+ram = 16384

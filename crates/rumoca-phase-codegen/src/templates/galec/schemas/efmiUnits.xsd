@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema" elementFormDefault="qualified" attributeFormDefault="unqualified">
 	<xs:include schemaLocation="efmiIdentifierType.xsd"/>
-
+	
 	<xs:complexType name="efmiUnits">
 		<xs:sequence minOccurs="0" maxOccurs="unbounded">
 			<xs:element name="Unit">
@@ -42,7 +42,7 @@
 										<xs:documentation>Exponent of SI base unit "K"</xs:documentation>
 									</xs:annotation>
 								</xs:attribute>
-
+			
 			                    <xs:attribute name="mol" type="xs:int" default="0">
 									<xs:annotation>
 										<xs:documentation>Exponent of SI base unit "mol"</xs:documentation>

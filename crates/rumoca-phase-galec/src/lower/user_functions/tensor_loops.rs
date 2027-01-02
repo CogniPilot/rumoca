@@ -16,6 +16,62 @@
 use super::*;
 use crate::lower::expression_projection::{AxisBounds, collapse_selector_axes};
 
+pub(super) fn lower_tensor_element_value<'a, 'dae>(
+    assignment: &TensorAssignment<'_, 'dae>,
+    lowerer: &mut ExpressionLowerer<'a, 'dae>,
+) -> Result<TensorElementValue, GalecTargetError> {
+    materialize_eager_aggregate_calls(assignment.expression, lowerer)?;
+    let scalar = scalar_type(
+        assignment.target_type.scalar_type(),
+        assignment.target.lexeme(),
+        assignment.span,
+    )?;
+    let names = assignment
+        .target_type
+        .dimensions()
+        .iter()
+        .enumerate()
+        .map(|(axis, _)| {
+            gast::Name::ident(format!(
+                "rumoca_tensor_{}_{}_{}",
+                lowerer.temporary_namespace, lowerer.temporary_counter, axis
+            ))
+        })
+        .collect::<Vec<_>>();
+    lowerer.temporary_counter += 1;
+    let bounds_depth = lowerer.loop_index_bounds.len();
+    for (name, &extent) in names.iter().zip(assignment.target_type.dimensions()) {
+        lowerer.loop_index_bounds.push(LoopIndexBound {
+            name: name.clone(),
+            minimum: 1,
+            maximum: i64::from(extent),
+        });
+    }
+    let indices = names
+        .iter()
+        .cloned()
+        .map(|name| gast::Expression::Ref(gast::Reference::local(name)))
+        .collect::<Vec<_>>();
+    let value = match assignment.record_field {
+        Some(field) => lowerer.lower_record_field_at(
+            assignment.expression,
+            field,
+            &indices,
+            scalar,
+            assignment.span,
+        ),
+        None => lowerer.lower_at(assignment.expression, &indices),
+    };
+    lowerer.loop_index_bounds.truncate(bounds_depth);
+    let value = coerce(value?, scalar, assignment.span)?;
+    Ok(TensorElementValue {
+        names,
+        indices,
+        value,
+        scalar,
+    })
+}
+
 /// Wrap `body` in one loop per tensor axis, innermost axis first, lifting the
 /// statements that cannot change with an axis out of that axis's loop.
 ///

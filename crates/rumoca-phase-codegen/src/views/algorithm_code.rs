@@ -24,6 +24,7 @@ pub(crate) struct AlgorithmCodeView<'a> {
     /// anchors refer to, and so no build-machine path reaches the artifact
     /// (SPEC_0034 GAL-032).
     traces: super::source_trace::TraceLegend,
+    product_choices: &'a [rumoca_ir_galec::package::ProductChoice],
     /// How the block was built: the emission policy in force, and whether that
     /// policy leaves the artifact eligible for the certification path.
     ///
@@ -52,14 +53,15 @@ struct EmissionView {
     inline: &'static str,
     /// Whether tensor operations were expanded (`never` .. `all`).
     scalarize: &'static str,
-    /// Whether the artifact stays eligible for the certification path. Only
-    /// the scalarization axis can take that away.
+    tile_contractions: bool,
+    /// Whether the artifact stays eligible for the certification path. The
+    /// experimental tile schedule is excluded.
     certifiable: bool,
     /// Whether every call boundary and every tensor operation the model wrote
     /// is still present, which is the one case with nothing to disclose.
     fully_structured: bool,
     /// The block's operation budget: statements the block emits, across its
-    /// three methods and every function it still declares.
+    /// six interface functions and every function it still declares.
     ///
     /// This is what the settings above cost or saved, in the unit the settings
     /// act on. SymForce prints `// Total ops:` for the same reason; a compiler
@@ -78,6 +80,7 @@ impl EmissionView {
             recorded: true,
             inline: policy.inline.as_str(),
             scalarize: policy.scalarize.as_str(),
+            tile_contractions: policy.tile_contractions,
             certifiable: policy.is_certifiable(),
             fully_structured: policy.keeps_every_structure(),
             emitted_statements: block_statement_count(block),
@@ -92,6 +95,7 @@ impl EmissionView {
             recorded: false,
             inline: "unrecorded",
             scalarize: "unrecorded",
+            tile_contractions: false,
             certifiable: false,
             fully_structured: false,
             emitted_statements: 0,
@@ -105,7 +109,8 @@ impl EmissionView {
 /// A budget that stopped at the top level of each method would report a nested
 /// loop as one operation, which is the opposite of what a budget is for.
 fn block_statement_count(block: &ast::Block) -> usize {
-    let methods = [&block.startup, &block.recalibrate, &block.do_step]
+    let methods = ast::BlockMethodKind::ALL
+        .map(|kind| block.method(kind))
         .into_iter()
         .map(|method| statements_count(&method.statements))
         .sum::<usize>();
@@ -198,6 +203,7 @@ impl<'a> AlgorithmCodeView<'a> {
             variables,
             methods: MethodsView::new(block),
             traces,
+            product_choices: package.product_choices(),
             emission: EmissionView::new(package.emission_policy(), block),
         })
     }
@@ -295,16 +301,28 @@ impl StartView {
 
 #[derive(Debug, Clone, Serialize)]
 struct MethodsView {
-    startup_signals: Vec<&'static str>,
-    recalibrate_signals: Vec<&'static str>,
+    initialize_constants_signals: Vec<&'static str>,
+    initialize_tunable_parameters_signals: Vec<&'static str>,
+    initialize_dependent_parameters_signals: Vec<&'static str>,
+    initialize_inputs_signals: Vec<&'static str>,
+    initialize_states_and_outputs_signals: Vec<&'static str>,
     do_step_signals: Vec<&'static str>,
 }
 
 impl MethodsView {
     fn new(block: &ast::Block) -> Self {
         Self {
-            startup_signals: signal_names(&block.startup.signals),
-            recalibrate_signals: signal_names(&block.recalibrate.signals),
+            initialize_constants_signals: signal_names(&block.initialize_constants.signals),
+            initialize_tunable_parameters_signals: signal_names(
+                &block.initialize_tunable_parameters.signals,
+            ),
+            initialize_dependent_parameters_signals: signal_names(
+                &block.initialize_dependent_parameters.signals,
+            ),
+            initialize_inputs_signals: signal_names(&block.initialize_inputs.signals),
+            initialize_states_and_outputs_signals: signal_names(
+                &block.initialize_states_and_outputs.signals,
+            ),
             do_step_signals: signal_names(&block.do_step.signals),
         }
     }

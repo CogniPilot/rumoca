@@ -383,9 +383,8 @@ pub struct CompileArgs {
     #[arg(long, value_enum, requires = "target", conflicts_with_all = COMPILE_TARGET_EXCLUDES)]
     pub phase: Option<CompilePhase>,
 
-    /// How much call structure a GALEC-derived target keeps (default `none`, so
-    /// no flag emits what a compiler with no dial emits). Information-preserving
-    /// and bit-identical at every setting, so all stay certification-eligible.
+    /// Override a GALEC-derived target's inline_policy. Without this flag or
+    /// a preset, use target.toml or `none` if the target omits it.
     #[arg(
         long,
         value_enum,
@@ -1101,18 +1100,15 @@ fn run_compile(args: CompileArgs) -> Result<()> {
         );
     }
 
-    let emission_policy = compile_selectors::resolve_emission_policy(
-        args.emission_policy,
-        args.inline_policy,
-        args.scalarize_policy,
-    );
     if args.emit.is_none()
         && args.inspect.is_none()
         && let Some(target) = &args.target
         && let Some(resolved) =
             target_manifest::resolve_target(target, args.phase.map(TemplateIr::from))?
     {
-        return compile_manifest_target(&args, &resolved, emission_policy, output_record.as_ref());
+        let policy =
+            compile_selectors::resolve_emission_policy(&args, resolved.default_emission_policy());
+        return compile_manifest_target(&args, &resolved, policy, output_record.as_ref());
     }
 
     let (result, model) = compile_with_inferred_model(&args.input, args.diagnostics.verbose)?;
@@ -1133,6 +1129,7 @@ fn run_compile(args: CompileArgs) -> Result<()> {
         });
     }
 
+    let emission_policy = compile_selectors::resolve_emission_policy(&args, Default::default());
     match (args.emit, args.target) {
         // IR dump of one compiler stage (--emit conflicts with --target).
         (Some(emit), _) => run_ir_dump(
@@ -1180,6 +1177,15 @@ fn compile_manifest_target(
     emission_policy: rumoca_ir_galec::package::EmissionPolicy,
     record: Option<&OutputRecord>,
 ) -> Result<()> {
+    if target.has_embedded_schedule()
+        && (args.inline_policy.is_some()
+            || args.scalarize_policy.is_some()
+            || args.emission_policy.is_some())
+    {
+        bail!(
+            "target schedule [product_graph] or [embedded_schedule] conflicts with --inline-policy, --scalarize-policy and --emission-policy"
+        );
+    }
     let verbose = args.diagnostics.verbose;
     if target.latest_stage() == TargetStage::Flat {
         let EarlyIrArtifact::Flat { flat, model } =

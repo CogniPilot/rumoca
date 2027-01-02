@@ -63,6 +63,19 @@ fn additive_identity(scalar_type: gast::ScalarType) -> gast::Expression {
 }
 
 impl<'a, 'dae> ExpressionLowerer<'a, 'dae> {
+    /// Only the materialized reduction starts at positive zero. The portable
+    /// expression starts at the first product instead, which preserves -0.0
+    /// when all products are negative zero.
+    pub(in crate::lower) fn materializes_contraction(
+        &mut self,
+        lhs: dae::ExprId<'dae>,
+        rhs: dae::ExprId<'dae>,
+    ) -> bool {
+        self.materialize_function_values
+            && !self.contains_function_fold_projection(lhs)
+            && !self.contains_function_fold_projection(rhs)
+    }
+
     pub(super) fn lower_dot_product(
         &mut self,
         lhs: dae::ExprId<'dae>,
@@ -71,10 +84,7 @@ impl<'a, 'dae> ExpressionLowerer<'a, 'dae> {
         scalar_type: gast::ScalarType,
         span: Span,
     ) -> Result<TypedExpression, GalecTargetError> {
-        let fold_projection = self.materialize_function_values
-            && (self.contains_function_fold_projection(lhs)
-                || self.contains_function_fold_projection(rhs));
-        if self.materialize_function_values && !fold_projection {
+        if self.materializes_contraction(lhs, rhs) {
             return self.lower_materialized_contraction(
                 lhs,
                 rhs,
@@ -125,10 +135,7 @@ impl<'a, 'dae> ExpressionLowerer<'a, 'dae> {
         scalar_type: gast::ScalarType,
         span: Span,
     ) -> Result<TypedExpression, GalecTargetError> {
-        let fold_projection = self.materialize_function_values
-            && (self.contains_function_fold_projection(lhs)
-                || self.contains_function_fold_projection(rhs));
-        if self.materialize_function_values && !fold_projection {
+        if self.materializes_contraction(lhs, rhs) {
             return self.lower_materialized_contraction(lhs, rhs, contraction, scalar_type, span);
         }
         let mut terms = Vec::with_capacity(contraction.extent as usize);
@@ -421,7 +428,7 @@ impl<'a, 'dae> ExpressionLowerer<'a, 'dae> {
         name
     }
 
-    fn declare_contraction_accumulator(
+    pub(in crate::lower) fn declare_contraction_accumulator(
         &mut self,
         scalar_type: gast::ScalarType,
         span: Span,

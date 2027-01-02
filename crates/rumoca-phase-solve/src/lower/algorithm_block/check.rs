@@ -121,7 +121,12 @@ pub(super) fn check_expression(
             if call.arguments.len() != builtin.arity() {
                 return Err(unsupported("built-in function arity", span));
             }
-            if let Some((_, rank)) = lifted(call.function.lexeme()) {
+            if let Some((op, rank)) = lifted(call.function.lexeme()) {
+                // GALEC sign propagates an unordered operand. The scalar
+                // Select in lower_builtin cannot choose per array element.
+                if matches!(op, Builtin::Unary(SolveUnaryOperator::Sign)) {
+                    return Err(unsupported("lifted sign", span));
+                }
                 let argument_rank = call
                     .arguments
                     .first()
@@ -131,11 +136,13 @@ pub(super) fn check_expression(
                     return Err(unsupported("lifted built-in argument rank", span));
                 }
             }
-            if builtin == Builtin::ToInteger
-                && integer_conversion_limits(scope.scope.arithmetic).is_none()
+            if matches!(
+                builtin,
+                Builtin::ToInteger | Builtin::ToReal | Builtin::IntegerDivision(_)
+            ) && integer_conversion_limits(scope.scope.arithmetic).is_none()
             {
                 return Err(unsupported(
-                    "integer() outside a two's-complement domain",
+                    "conversion outside a two's-complement domain",
                     span,
                 ));
             }
@@ -155,8 +162,8 @@ pub(super) fn check_expression(
 }
 
 /// The scalar built-ins this slice refines (rumoca-eval-galec builtins.rs
-/// is the reference). Only `integer` raises a signal; only the Integer
-/// divisions fault.
+/// is the reference). Both numerical conversions and rounded Integer
+/// divisions can signal.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum Builtin {
     Unary(SolveUnaryOperator),
@@ -172,7 +179,7 @@ pub(super) enum Builtin {
     /// `integer(x)`: truncation; NaN raises NAN, out of the domain raises
     /// OVERFLOW, and both return zero.
     ToInteger,
-    /// `divisionTowardsZero` / `remainderTowardsZero`.
+    /// `divisionTowardZero` / `remainderTowardZero`.
     IntegerDivision(SolveBinaryOperator),
 }
 
@@ -216,17 +223,17 @@ impl Builtin {
             "cosh" => Self::Unary(U::Cosh),
             "tanh" => Self::Unary(U::Tanh),
             "atan2" => Self::Atan2,
-            "min" => Self::Extremum(SolveCompareOperator::Less, Domain::Real),
-            "max" => Self::Extremum(SolveCompareOperator::Greater, Domain::Real),
+            "rmin" => Self::Extremum(SolveCompareOperator::Less, Domain::Real),
+            "rmax" => Self::Extremum(SolveCompareOperator::Greater, Domain::Real),
             "imin" => Self::Extremum(SolveCompareOperator::Less, Domain::Integer),
             "imax" => Self::Extremum(SolveCompareOperator::Greater, Domain::Integer),
-            "isNaN" => Self::IsNaN,
+            "isNan" => Self::IsNaN,
             "pi" => Self::Constant(std::f64::consts::PI),
             "euler" => Self::Constant(std::f64::consts::E),
             "real" => Self::ToReal,
             "integer" => Self::ToInteger,
-            "divisionTowardsZero" => Self::IntegerDivision(SolveBinaryOperator::IntegerQuotient),
-            "remainderTowardsZero" => Self::IntegerDivision(SolveBinaryOperator::IntegerRemainder),
+            "divisionTowardZero" => Self::IntegerDivision(SolveBinaryOperator::IntegerQuotient),
+            "remainderTowardZero" => Self::IntegerDivision(SolveBinaryOperator::IntegerRemainder),
             _ => return None,
         })
     }
@@ -298,6 +305,16 @@ pub(super) fn integer_conversion_limits(arithmetic: SolveArithmeticProfile) -> O
         .then(|| (domain.minimum() as f64, span as f64))
 }
 
+/// Every integer in the admitted two's-complement domain is exact up to
+/// the mantissa limit. An unrecognized domain cannot prove exactness.
+pub(super) fn real_conversion_may_signal(arithmetic: SolveArithmeticProfile) -> bool {
+    let digits = match arithmetic.real_format() {
+        SolveRealFormat::Binary32 => f32::MANTISSA_DIGITS,
+        SolveRealFormat::Binary64 => f64::MANTISSA_DIGITS,
+    };
+    integer_conversion_limits(arithmetic).is_none_or(|(_, high)| high > (1_u64 << digits) as f64)
+}
+
 /// An element reference names every axis of an array variable.
 pub(super) fn check_subscripts(
     scope: &MethodScope<'_>,
@@ -349,8 +366,15 @@ fn check_for(
         .iterator
         .as_ref()
         .ok_or_else(|| unsupported("for loop without an iterator", span))?;
-    loop_range(scope, for_loop)
+    let (_, _, step) = loop_range(scope, for_loop)
         .ok_or_else(|| unsupported("for loop with a non-static range", span))?;
+    if !scope.scope.arithmetic.integer_domain().contains(step) {
+        return Err(unrepresentable_bound(
+            "loop-step",
+            "loop step exceeds the target Integer domain",
+            span,
+        ));
+    }
     scope.with_loop(iterator.lexeme(), |_| {
         check_statements(scope, &for_loop.body)
     })
@@ -361,10 +385,10 @@ pub(super) fn loop_range(scope: &MethodScope<'_>, for_loop: &ForLoop) -> Option<
     let start = static_int(scope, &for_loop.start)?;
     let stop = static_int(scope, &for_loop.stop)?;
     let step = match &for_loop.step {
-        Some(step) => static_int(scope, step)?,
-        None => 1,
+        Some(step) => Some(static_int(scope, step)?),
+        None => None,
     };
-    (step != 0).then_some((start, stop, step))
+    Some((start, stop, ForLoop::iteration_step(start, stop, step)?))
 }
 
 /// An Integer known at construction: literals, `size` of a declared array
@@ -405,8 +429,7 @@ pub(super) fn may_fault(expression: &Expression) -> bool {
                 || may_fault(&if_expression.else_value)
         }
         Expression::Call(call) => {
-            matches!(Builtin::of(call), Some(Builtin::IntegerDivision(_)) | None)
-                || call.arguments.iter().any(may_fault)
+            Builtin::of(call).is_none() || call.arguments.iter().any(may_fault)
         }
         Expression::Array(_) => true,
     }

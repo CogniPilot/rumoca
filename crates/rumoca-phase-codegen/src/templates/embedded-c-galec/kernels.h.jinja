@@ -27,7 +27,7 @@
  * prove byte identity (a 32-bit digest can collide) — content-hash the
  * files themselves where identity must be certified. Conformance claims
  * live in the model artifacts emitted beside it, not here.
- * Designed for the MISRA C:2023 assurance profile in SPEC_0034 GAL-029/030.
+ * Designed for the MISRA C:2025 assurance profile in SPEC_0034 GAL-029/030.
  * MISRA compliance and DO-178C compliance are not claimed. */
 
 /* ---------------------------------------------------------------------------
@@ -72,8 +72,20 @@
 #ifndef RUMOCA_GALEC_KERNELS_H
 #define RUMOCA_GALEC_KERNELS_H
 
+#include <float.h>
 #include <stdbool.h>
 #include <stdint.h>
+
+/* Compile every unit, including inline users, with -ffp-contract=off. */
+#if FLT_RADIX != 2 || FLT_MANT_DIG != 24 || FLT_MIN_EXP != -125 || FLT_MAX_EXP != 128
+#error "GALEC requires binary32 precision and exponent range"
+#endif
+#if !defined(FLT_EVAL_METHOD) || FLT_EVAL_METHOD != 0
+#error "generated code requires FLT_EVAL_METHOD == 0"
+#endif
+#if defined(__FAST_MATH__) || (defined(__FINITE_MATH_ONLY__) && (__FINITE_MATH_ONLY__ != 0))
+#error "GALEC requires signed zero, NaN and infinity semantics"
+#endif
 
 /* Content identity of this kernel library. Derived from the emitting
  * templates' bytes, so two rumoca builds agree on it if and only if they emit

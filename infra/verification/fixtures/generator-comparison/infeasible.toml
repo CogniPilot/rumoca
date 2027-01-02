@@ -1,0 +1,5 @@
+objective = "stack"
+flash = 512
+scratch = 64
+stack = 32
+ram = 128

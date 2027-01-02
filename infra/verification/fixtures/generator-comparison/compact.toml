@@ -1,0 +1,6 @@
+# Require a lower per-step RAM bound than the recorded MX run.
+objective = "ram"
+flash = 4096
+scratch = 9580
+stack = 1024
+ram = 13303

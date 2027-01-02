@@ -1,0 +1,5 @@
+objective = "scratch"
+flash = 4096
+scratch = 28672
+stack = 1024
+ram = 32768

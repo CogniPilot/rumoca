@@ -5,25 +5,25 @@ name = "embedded-c-galec"
 # Conformance (SPEC_0034 GAL-024, two-track rule): this target is the
 # non-eFMI track — a GALEC-derived embedded C export that may exist
 # independently of any container. It is NOT an eFMI Production Code
-# container: no LogicalData/BlockMethods manifest mapping, no checksummed
+# container: no LogicalData/Functions manifest mapping, no checksummed
 # ManifestReference, no co-emitted Algorithm Code container. The eFMI
 # Algorithm Code rung is the separate `galec` target.
-description = "GALEC-derived embedded C export (block-state struct + startup/recalibrate/dostep over the projected GALEC block) for fixed-sample discrete models — NOT an eFMI Production Code container (SPEC_0034 GAL-024)"
+description = "GALEC-derived embedded C export (block-state struct + five initializers and dostep over the projected GALEC block) for fixed-sample discrete models — NOT an eFMI Production Code container (SPEC_0034 GAL-024)"
 execution_mode = "compiled"
 deployment_class = "cpu"
 readiness_level = 2
 completion_message = """GALEC-derived embedded C sources compiled to: {{ out_dir }}
   rumoca_galec_kernels.h  shared array-kernel prototypes (model-independent)
   rumoca_galec_kernels.c  shared array-kernel definitions (model-independent)
-  {{ model_name }}.h   block-state struct + startup/recalibrate/dostep prototypes
+  {{ model_name }}.h   block-state struct + five initializers and dostep prototypes
   {{ model_name }}.c   method definitions printed from the refined Solve block
 This is a GALEC-derived embedded C export, NOT an eFMI Production Code
 container (SPEC_0034 GAL-024): no eFMU manifest mapping is emitted.
-Safety assurance: designed for the MISRA C:2023 profile in GAL-029/030;
+Safety assurance: designed for the MISRA C:2025 profile in GAL-029/030;
 MISRA compliance and DO-178C compliance are not claimed.
-Compile preflight: cc -O2 -std=c99 -pedantic -Wall -Wextra -Wconversion
-  -Wsign-conversion -Wshadow -Wundef -Wcast-qual -Wstrict-prototypes
-  -Wmissing-prototypes -Werror -c {{ out_dir }}/rumoca_galec_kernels.c {{ out_dir }}/{{ model_name }}.c
+Compile preflight: cc -O2 -std=c99 -ffp-contract=off -pedantic -Wall -Wextra -Wconversion
+  -Wdouble-promotion -Wsign-conversion -Wshadow -Wundef -Wcast-qual -Wstrict-prototypes
+  -Wmissing-prototypes -Wvla -Werror -c {{ out_dir }}/rumoca_galec_kernels.c {{ out_dir }}/{{ model_name }}.c
 The model unit has no dependency on the kernel library; the kernel files are
 still emitted (with their content-derived RUMOCA_GALEC_KERNELS_VERSION) so
 existing build lists keep working.

@@ -1,0 +1,4 @@
+# Optional eFMI checker 1.0.1 replay, CPython 3.13 on x86-64 Linux.
+lxml==6.2.1 --hash=sha256:81307344fdc473cb0755f9162dde016dee27eb33de29066b87c35a2c4b6cc169
+colorama==0.4.6 --hash=sha256:4f1d9991f5acc0ca119f9d443620b77f9d6b33703e51011c16baf57afb285fc6
+lark-parser==0.12.0 --hash=sha256:0eaf30cb5ba787fe404d73a7d6e61df97b21d5a63ac26c5008c78a494373c675

@@ -12,7 +12,7 @@ use rumoca_core::SourceMap;
 use rumoca_eval_solve::eval_algorithm_method;
 use rumoca_ir_galec::ast::{
     BinaryOp, Block, Condition, Expression, ForLoop, IfBranch, IfStatement, InterfaceKind,
-    InterfaceVariable, Name, ScalarType, Spanned, Statement,
+    InterfaceVariable, Name, ProtectedEntity, ProtectedKind, ScalarType, Spanned, Statement,
 };
 use rumoca_ir_galec::package::AlgorithmCodePackage;
 use rumoca_ir_solve::{SolveBlockMethodKind, SolveOperation, SolveValue, TypedProgram};
@@ -24,7 +24,7 @@ use super::galec_solve_c_faults::{Spans, assign, bin, decl, profile, scalar, sre
 
 /// Inputs `a`, `b`; output `w` from `for i in 1:1 loop if a > 1 then w := 1;
 /// else if a < -1 then w := 2; elseif b > 0 then w := 3; else w := 4;
-/// end if; end if; end for;`; tunable `period`.
+/// end if; end if; end for;`; constant `period`.
 fn block() -> Block {
     let mut spans = Spans(0);
     let mut block = Block::new(Name::ident("Arms"));
@@ -39,12 +39,14 @@ fn block() -> Block {
         real(InterfaceKind::Input, "b", &mut spans),
         real(InterfaceKind::Output, "w", &mut spans),
     ];
-    block.interface.push(InterfaceVariable {
-        kind: InterfaceKind::TunableParameter,
+    block.protected.push(ProtectedEntity {
+        kind: ProtectedKind::Constant,
         decl: decl(ScalarType::Real, "period", &mut spans),
         start: Some(Expression::Real(0.01)),
     });
-    block.startup.statements = vec![assign("w", Expression::Real(0.0), &mut spans)];
+    block.initialize_from_starts();
+    block.initialize_states_and_outputs.statements =
+        vec![assign("w", Expression::Real(0.0), &mut spans)];
     let branch = |condition, value, spans: &mut Spans| IfBranch {
         condition: Condition::Expression(condition),
         body: vec![assign("w", Expression::Real(value), spans)],
@@ -185,7 +187,10 @@ fn an_elseif_inside_a_plain_else_keeps_every_arm_in_c() {
         state[0] = Some(scalar(SolveValue::real(profile(), f64::from(a))));
         state[1] = Some(scalar(SolveValue::real(profile(), f64::from(b))));
         state[3] = Some(scalar(SolveValue::real(profile(), 0.01)));
-        for method in [SolveBlockMethodKind::Startup, SolveBlockMethodKind::DoStep] {
+        for method in [
+            SolveBlockMethodKind::InitializeStatesAndOutputs,
+            SolveBlockMethodKind::DoStep,
+        ] {
             eval_algorithm_method(&solve, method, &mut state).expect("evaluate");
         }
         assert_eq!(

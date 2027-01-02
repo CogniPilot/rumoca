@@ -78,13 +78,28 @@ mod tests {
         let text = "block Ok
 protected
 public
-method Startup
+function InitializeConstants
+protected
 algorithm
-end Startup;
-method Recalibrate
+end InitializeConstants;
+function InitializeTunableParameters
+protected
 algorithm
-end Recalibrate;
-method DoStep
+end InitializeTunableParameters;
+function InitializeDependentParameters
+protected
+algorithm
+end InitializeDependentParameters;
+function InitializeInputs
+protected
+algorithm
+end InitializeInputs;
+function InitializeStatesAndOutputs
+protected
+algorithm
+end InitializeStatesAndOutputs;
+function DoStep
+protected
 algorithm
 end DoStep;
 end Ok;
@@ -98,9 +113,7 @@ end Ok;
     #[test]
     fn syntax_error_is_reported_and_positioned() {
         let bad = "block Bad\nprotected\npublic\n\
-                   method Startup\nalgorithm\nend Startup;\n\
-                   method Recalibrate\nalgorithm\nend Recalibrate;\n\
-                   method DoStep\nalgorithm\n1 := 2;\nend DoStep;\n\
+                   function InitializeConstants\nprotected\nalgorithm\nend InitializeConstants;\nfunction InitializeTunableParameters\nprotected\nalgorithm\nend InitializeTunableParameters;\nfunction InitializeDependentParameters\nprotected\nalgorithm\nend InitializeDependentParameters;\nfunction InitializeInputs\nprotected\nalgorithm\nend InitializeInputs;\nfunction InitializeStatesAndOutputs\nprotected\nalgorithm\nend InitializeStatesAndOutputs;\nfunction DoStep\nprotected\nalgorithm\n1 := 2;\nend DoStep;\n\
                    end Bad;\n";
         let diags = compute_diagnostics(bad, "bad.alg");
         assert_eq!(diags.len(), 1, "one syntax error expected");
@@ -116,9 +129,7 @@ end Ok;
         // `block Foo … end Bar;` — the block terminator name mismatches. The
         // EG051 diagnostic must point at the offending `end Bar`, not line 1.
         let bad = "block Foo\nprotected\npublic\n\
-                   method Startup\nalgorithm\nend Startup;\n\
-                   method Recalibrate\nalgorithm\nend Recalibrate;\n\
-                   method DoStep\nalgorithm\nend DoStep;\n\
+                   function InitializeConstants\nprotected\nalgorithm\nend InitializeConstants;\nfunction InitializeTunableParameters\nprotected\nalgorithm\nend InitializeTunableParameters;\nfunction InitializeDependentParameters\nprotected\nalgorithm\nend InitializeDependentParameters;\nfunction InitializeInputs\nprotected\nalgorithm\nend InitializeInputs;\nfunction InitializeStatesAndOutputs\nprotected\nalgorithm\nend InitializeStatesAndOutputs;\nfunction DoStep\nprotected\nalgorithm\nend DoStep;\n\
                    end Bar;\n";
         let diags = compute_diagnostics(bad, "mismatch.alg");
         let diag = diags
@@ -143,13 +154,28 @@ input Real u;
 input Real u;
 protected
 public
-method Startup
+function InitializeConstants
+protected
 algorithm
-end Startup;
-method Recalibrate
+end InitializeConstants;
+function InitializeTunableParameters
+protected
 algorithm
-end Recalibrate;
-method DoStep
+end InitializeTunableParameters;
+function InitializeDependentParameters
+protected
+algorithm
+end InitializeDependentParameters;
+function InitializeInputs
+protected
+algorithm
+end InitializeInputs;
+function InitializeStatesAndOutputs
+protected
+algorithm
+end InitializeStatesAndOutputs;
+function DoStep
+protected
 algorithm
 end DoStep;
 end Dup;

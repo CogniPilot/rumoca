@@ -52,7 +52,7 @@ pub use handlers::{
 pub fn refine_algorithm_block(
     package: &rumoca_ir_galec::package::AlgorithmCodePackage,
     profile: rumoca_ir_solve::SolveArithmeticProfile,
-) -> Result<rumoca_ir_solve::SolveAlgorithmBlock, String> {
+) -> Result<rumoca_phase_solve::RefinedAlgorithmBlock, String> {
     rumoca_phase_solve::lower_algorithm_block(package, profile).map_err(|error| error.to_string())
 }
 

@@ -7,7 +7,7 @@
 	<xs:include schemaLocation="../efmiIdentifierType.xsd"/>
 	<xs:include schemaLocation="../efmiManifestAttributes.xsd"/>
 	<xs:include schemaLocation="efmiVariable.xsd"/>
-
+	
 	<xs:element name="Manifest">
 		<xs:complexType>
 			<xs:sequence>
@@ -29,26 +29,13 @@
 						</xs:attribute>
 					</xs:complexType>
 				</xs:element>
-				<xs:element name="BlockMethods" minOccurs="1" maxOccurs="1">
-					<xs:annotation>
-						<xs:documentation>Methods to execute Algorithm Code. </xs:documentation>
-					</xs:annotation>
+				<xs:element name="Functions" minOccurs="1" maxOccurs="1">
 					<xs:complexType>
 						<xs:sequence minOccurs="3" maxOccurs="3">
-							<xs:element name="BlockMethod">
-								<xs:annotation>
-									<xs:documentation>Defining id and signals
-for every block method.
-Each kind must exist
-exactly once.</xs:documentation>
-								</xs:annotation>
+							<xs:element name="Function">
 								<xs:complexType>
 									<xs:sequence minOccurs="0" maxOccurs="1">
 										<xs:element name="Signals">
-											<xs:annotation>
-												<xs:documentation>Define all exposed error signals
-by this BlockMethod</xs:documentation>
-											</xs:annotation>
 											<xs:complexType>
 												<xs:sequence minOccurs="1" maxOccurs="unbounded">
 													<xs:element name="Signal">
@@ -72,18 +59,18 @@ by this BlockMethod</xs:documentation>
 										</xs:element>
 									</xs:sequence>
 									<xs:attribute name="id" type="efmiIdentifierType" use="required">
-										<xs:annotation>
-											<xs:documentation>id of BlockMethod</xs:documentation>
-										</xs:annotation>
 									</xs:attribute>
-									<xs:attribute name="kind" use="required">
+									<xs:attribute name="name" use="required">
 										<xs:annotation>
-											<xs:documentation>Kind and name of BlockMethod</xs:documentation>
+											<xs:documentation>Name of block-interface function.</xs:documentation>
 										</xs:annotation>
 										<xs:simpleType>
 											<xs:restriction base="xs:normalizedString">
-												<xs:enumeration value="Startup"/>
-												<xs:enumeration value="Recalibrate"/>
+												<xs:enumeration value="InitializeConstants"/>
+												<xs:enumeration value="InitializeTunableParameters"/>
+												<xs:enumeration value="InitializeDependentParameters"/>
+												<xs:enumeration value="InitializeInputs"/>
+												<xs:enumeration value="InitializeStatesAndOutputs"/>
 												<xs:enumeration value="DoStep"/>
 											</xs:restriction>
 										</xs:simpleType>
@@ -107,11 +94,6 @@ by this BlockMethod</xs:documentation>
 				</xs:element>
 				<xs:element name="Units" type="efmiUnits" minOccurs="1" maxOccurs="1"/>
 				<xs:element name="Variables" minOccurs="1" maxOccurs="1">
-					<xs:annotation>
-						<xs:documentation>Ordered list of variables
-(first element
- has index = 1).</xs:documentation>
-					</xs:annotation>
 					<xs:complexType>
 						<xs:group ref="efmiVariable" maxOccurs="unbounded" minOccurs="0"/>
 					</xs:complexType>

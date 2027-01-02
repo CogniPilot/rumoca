@@ -6,6 +6,8 @@
 //! One forward sweep pushes one input seed, one reverse sweep pulls one
 //! output seed. Compression changes the number of required directions.
 
+pub mod jacobian;
+
 /// The requested quantity is independent of the implementation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Product {

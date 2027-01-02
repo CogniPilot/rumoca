@@ -349,6 +349,7 @@ fn lower_conditional_branch_body<'dae>(
     let condition = lowerer.lower(branch.condition)?;
     require_boolean(&condition, branch.span)?;
     let mut statements = lowerer.drain_prefix_statements();
+    let first_local = lowerer.temporary_locals.len();
     for call in &branch.calls {
         lowerer.materialize_eager_call(call.call)?;
     }
@@ -356,6 +357,9 @@ fn lower_conditional_branch_body<'dae>(
     if body.is_empty() {
         return Ok(None);
     }
+    let Some(inactive) = shared_call_memo::inactive_results(lowerer, first_local) else {
+        return Ok(None);
+    };
     statements.push(gast::Spanned::new(
         gast::Statement::If(gast::IfStatement::new(
             vec![gast::IfBranch {
@@ -363,7 +367,7 @@ fn lower_conditional_branch_body<'dae>(
                 body,
                 span: branch.span,
             }],
-            None,
+            (!inactive.is_empty()).then_some(inactive),
         )),
         branch.span,
     ));
@@ -533,6 +537,7 @@ fn lower_guarded_shared_calls<'dae>(
         ) else {
             continue;
         };
+        let first_local = trial.temporary_locals.len();
         let mut reads = lowered.reads;
         let mut declined = false;
         for call in &calls {
@@ -553,6 +558,9 @@ fn lower_guarded_shared_calls<'dae>(
         // recorded as actually taking a temporary from.
         reads.extend(shared.inherited.iter().copied());
         reads.extend(trial.take_consumed_scheduled_calls());
+        let Some(inactive) = shared_call_memo::inactive_results(&trial, first_local) else {
+            continue;
+        };
         let mut statements = lowered.prefix;
         statements.push(gast::Spanned::new(
             gast::Statement::If(gast::IfStatement::new(
@@ -561,7 +569,7 @@ fn lower_guarded_shared_calls<'dae>(
                     body,
                     span,
                 }],
-                None,
+                (!inactive.is_empty()).then_some(inactive),
             )),
             span,
         ));

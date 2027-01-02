@@ -51,7 +51,7 @@ For each coded type, there exists a unique TargetType in order to abstract from 
 			<xs:enumeration value="efmiInteger16">
 				<xs:annotation>
 					<xs:documentation>
-					Represents signed integer data type without scaling and width 16 bits.
+    					Represents signed integer data type without scaling and width 16 bits.
 					</xs:documentation>
 				</xs:annotation>
 			</xs:enumeration>

@@ -125,7 +125,7 @@ fn fixture() -> CheckedAlgorithmBlock {
         },
         rumoca_core::Span::from_offsets(rumoca_core::SourceId::from_source_name("r.mo"), 0, 1),
     )];
-    CheckedAlgorithmBlock::construct(block).expect("routing fixture must be valid GALEC")
+    support::checked_fixture(block).expect("routing fixture must be valid GALEC")
 }
 
 #[test]
@@ -170,7 +170,7 @@ fn the_solve_c_templates_render_only_from_a_refinement() {
 /// artifact facts and the renderer's default options.
 fn paired_render(
     package: &rumoca_ir_galec::package::AlgorithmCodePackage,
-    refined: &rumoca_ir_solve::SolveAlgorithmBlock,
+    refined: &rumoca_phase_solve::RefinedAlgorithmBlock,
     template: &str,
 ) -> String {
     AlgorithmCodeTemplateRenderer::with_solve_block(
@@ -196,7 +196,8 @@ fn all_public_renderers_bind_the_checked_source_to_the_solve_root() {
         ("operation", u_times_or_plus(galec::BinaryOp::Add, 2.0)),
     ] {
         let variant = paired_fixture(rhs);
-        let variant_package = support::package(&variant).expect("variant must package");
+        let (variant_package, variant_refined) =
+            support::refine(&variant).expect("variant must refine");
         // The change is real in the GALEC view…
         assert_ne!(
             format!("{base_package:?}"),
@@ -204,7 +205,6 @@ fn all_public_renderers_bind_the_checked_source_to_the_solve_root() {
             "the {change} change must reach the GALEC package"
         );
         // …and reaches the C when the Solve block carries it (sensitivity).
-        let (_, variant_refined) = support::refine(&variant).expect("variant must refine");
         let model_c = templates::builtin_template_source("embedded-c-galec", "model.c.jinja")
             .expect("built-in template");
         assert_ne!(
@@ -213,11 +213,19 @@ fn all_public_renderers_bind_the_checked_source_to_the_solve_root() {
             "the {change} change must show in C printed from its own refinement"
         );
         let sources = rumoca_core::SourceMap::new();
-        let facts = support::fixture_facts();
+        let mismatch =
+            AlgorithmCodeTemplateRenderer::with_solve_block(&variant_package, &refined, &sources);
+        assert!(mismatch.unwrap_err().to_string().contains("does not match"));
+        // A clone retains its root, a rebuilt package has no such evidence.
         assert!(
-            AlgorithmCodeTemplateRenderer::with_solve_block(&variant_package, &refined, &sources)
-                .is_err()
+            AlgorithmCodeTemplateRenderer::with_solve_block(
+                &base_package.clone(),
+                &refined,
+                &sources,
+            )
+            .is_ok()
         );
+        let facts = support::fixture_facts();
         assert!(
             AlgorithmCodeTemplateRenderer::with_solve_block_and_reference(
                 &base_package,
@@ -272,4 +280,34 @@ fn all_public_renderers_bind_the_checked_source_to_the_solve_root() {
             assert!(render(&variant_refined).is_ok(), "{name}/{path}");
         }
     }
+}
+
+#[test]
+fn a_wider_executable_cannot_be_paired_with_a_shorter_header_or_reference() {
+    let vector = |n: usize| {
+        let mut block = galec::Block::new(galec::Name::ident(MODEL));
+        let mut decl =
+            galec::VariableDeclaration::scalar(galec::ScalarType::Real, galec::Name::ident("y"));
+        decl.dimensions = vec![galec::Dimension::Expr(galec::Expression::Integer(n as i64))];
+        block.interface.push(galec::InterfaceVariable {
+            kind: galec::InterfaceKind::Output,
+            decl,
+            start: None,
+        });
+        block.do_step.statements.push(galec::Spanned::new(
+            galec::Statement::Assignment {
+                target: galec::Reference::state(galec::Name::ident("y")),
+                value: galec::Expression::Array(vec![galec::Expression::Real(2.0); n]),
+            },
+            rumoca_core::Span::from_offsets(rumoca_core::SourceId::from_source_name("r.mo"), 0, 1),
+        ));
+        support::checked_fixture(block).unwrap()
+    };
+    let (short, _) = support::refine(&vector(1)).unwrap();
+    let (long, executable) = support::refine(&vector(2)).unwrap();
+    let sources = rumoca_core::SourceMap::new();
+    assert!(
+        AlgorithmCodeTemplateRenderer::with_solve_block(&short, &executable, &sources).is_err()
+    );
+    assert!(AlgorithmCodeTemplateRenderer::with_solve_block(&long, &executable, &sources).is_ok());
 }

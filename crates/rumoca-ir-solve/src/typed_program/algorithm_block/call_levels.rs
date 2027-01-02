@@ -37,6 +37,22 @@ impl SolveBlockCallLevels {
 }
 
 impl SolveAlgorithmBlock {
+    /// Put leaf functions at the last level so they share one overlay even
+    /// when reached by paths of different lengths. Moving only leaves down
+    /// cannot shorten a caller-to-callee edge below one level.
+    #[must_use]
+    pub fn compact_call_levels(&self) -> SolveBlockCallLevels {
+        let mut placement = self.call_levels();
+        for (level, owner) in placement.levels.iter_mut().zip(self.functions().owners()) {
+            let mut leaf = true;
+            visit_calls(owner.body(), &mut |_| leaf = false);
+            if leaf {
+                *level = placement.deepest;
+            }
+        }
+        placement
+    }
+
     /// The call level of every function owner, from the calls of the
     /// block's methods and of each owner's body.
     #[must_use]
@@ -44,7 +60,7 @@ impl SolveAlgorithmBlock {
         let owners = self.functions().owners();
         let count = owners.len();
         let mut roots = Vec::new();
-        for method in [self.startup(), self.recalibrate(), self.do_step()] {
+        for method in self.methods() {
             visit_calls(method.program(), &mut |owner| {
                 roots.push(owner.index() as usize)
             });
@@ -59,14 +75,20 @@ impl SolveAlgorithmBlock {
                 called
             })
             .collect();
-        let mut levels = vec![1usize; count];
+        // Zero means unseen. Re-entering an owner at the same level issues
+        // identical callee depths. Expanding it again can enumerate every
+        // path through a shared subgraph. A deeper path must still propagate.
+        let mut levels = vec![0usize; count];
         let mut frontier: Vec<(usize, usize)> = roots.into_iter().map(|owner| (owner, 1)).collect();
         while let Some((owner, depth)) = frontier.pop() {
-            if owner >= count || depth > count || levels[owner] > depth {
+            if owner >= count || depth > count || levels[owner] >= depth {
                 continue;
             }
             levels[owner] = depth;
             frontier.extend(edges[owner].iter().map(|callee| (*callee, depth + 1)));
+        }
+        for level in &mut levels {
+            *level = (*level).max(1);
         }
         let deepest = levels.iter().copied().max().unwrap_or(0);
         SolveBlockCallLevels {

@@ -5,7 +5,8 @@
 //! construction.
 
 use crate::ast::{
-    Condition, Dimension, Expression, FunctionCall, Reference, Statement, VariableDeclaration,
+    Condition, Dimension, Expression, FunctionCall, Reference, ScalarType, Statement, TypeRef,
+    VariableDeclaration,
 };
 use crate::diagnostic::{GalecError, PathSegment};
 
@@ -61,8 +62,46 @@ fn declaration(
             check_expression(expression, cursor, diagnostics);
         }
     }
-    optional_expression(declaration.range.min.as_ref(), cursor, diagnostics);
-    optional_expression(declaration.range.max.as_ref(), cursor, diagnostics);
+    if !valid_range(declaration) {
+        diagnostics.push(GalecError::InvalidRange {
+            location: cursor.here(),
+        });
+    }
+}
+
+// The checked subset only admits signed literals, possibly grouped. Bounds
+// are applied outside the statement call graph, including at helper entry.
+// Never allow an expression that can invoke a function or read a variable.
+fn valid_range(declaration: &VariableDeclaration) -> bool {
+    let range = &declaration.range;
+    let (low, high) = match (&range.min, &range.max) {
+        (None, None) => return true,
+        (Some(bound), None) | (None, Some(bound)) => (bound, bound),
+        (Some(low), Some(high)) => (low, high),
+    };
+    match (&declaration.ty, ungroup(low), ungroup(high)) {
+        (
+            TypeRef::Primitive(ScalarType::Integer),
+            Expression::Integer(a),
+            Expression::Integer(b),
+        ) => a <= b,
+        (TypeRef::Primitive(ScalarType::Real), Expression::Real(a), Expression::Real(b)) => {
+            // Negative zero prints as a product, outside the checked
+            // declaration grammar. Reject rather than erase its sign.
+            [a, b]
+                .iter()
+                .all(|v| v.is_finite() && v.to_bits() != (-0.0_f64).to_bits())
+                && a <= b
+        }
+        _ => false,
+    }
+}
+
+fn ungroup(mut expression: &Expression) -> &Expression {
+    while let Expression::Paren(inner) = expression {
+        expression = inner;
+    }
+    expression
 }
 
 fn optional_expression(

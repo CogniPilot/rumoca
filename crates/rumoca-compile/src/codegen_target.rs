@@ -1,5 +1,7 @@
+mod embedded_schedule;
 mod feature_analysis;
 mod file_each;
+mod product_graph;
 mod projection_roles;
 #[cfg(test)]
 mod tests;
@@ -14,6 +16,7 @@ use rumoca_ir_solve::{SolveArithmeticProfile, SolveIntegerDomain, SolveRealForma
 use rumoca_phase_codegen::templates;
 use serde::{Deserialize, Serialize};
 
+pub use embedded_schedule::{EmbeddedCandidate, EmbeddedObjective, EmbeddedSchedule};
 use feature_analysis::{
     AdmittedNativeBodies, dae_has_clocks, dae_has_dynamic_derivative_subscripts,
     dae_has_dynamic_ranges, dae_has_events, dae_has_external_functions, dae_has_initialization,
@@ -21,6 +24,9 @@ use feature_analysis::{
     dae_uses_random, solve_requires_residual_equations,
 };
 pub use file_each::{EachOutputPattern, TargetFileEach, bind_template, target_file_bindings};
+pub use product_graph::{
+    ProductGraph, ProductImplementation, ProductLink, ProductMeasurement, ProductOptimization,
+};
 
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
@@ -70,6 +76,17 @@ enum CallPrecision {
     F64,
 }
 
+/// Default call inlining requested before an algorithm-block projection.
+/// The manifest has no scalarization selector.
+#[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "kebab-case")]
+pub enum TargetInlinePolicy {
+    None,
+    Annotated,
+    CostModel,
+    All,
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TargetManifest {
@@ -82,6 +99,13 @@ pub struct TargetManifest {
     /// attribute facts). A compile runs to the latest of these, and the render
     /// input carries exactly these.
     pub reads: Vec<TargetStage>,
+    /// Used only when the caller selects neither an inline policy nor a preset.
+    pub inline_policy: Option<TargetInlinePolicy>,
+    /// Fixed schedule for measuring the opt-in bounded contraction candidate.
+    pub tile_contractions: Option<bool>,
+    /// Alternative to a fixed policy, with a bounded set of measured candidates.
+    pub embedded_schedule: Option<EmbeddedSchedule>,
+    pub product_graph: Option<ProductGraph>,
     pub name: Option<String>,
     pub description: Option<String>,
     pub execution_mode: Option<String>,
@@ -842,6 +866,24 @@ impl TargetManifest {
         }
     }
 
+    /// Source previews have no schedule selection or linked evidence replay.
+    /// Refuse scheduled targets before generating a default projection.
+    pub fn ensure_algorithm_source_preview(&self) -> Result<()> {
+        if self.product_graph.is_some() {
+            bail!("source preview cannot apply [product_graph]. Generate with the rumoca CLI");
+        }
+        if self.embedded_schedule.is_some() {
+            bail!("source preview cannot apply [embedded_schedule]. Generate with the rumoca CLI");
+        }
+        if self.tile_contractions == Some(true) {
+            bail!("source preview cannot apply tile_contractions. Generate with the rumoca CLI");
+        }
+        if !matches!(self.inline_policy, None | Some(TargetInlinePolicy::None)) {
+            bail!("source preview cannot apply inline_policy. Generate with the rumoca CLI");
+        }
+        Ok(())
+    }
+
     /// The arithmetic profile an `algorithm-block` target refines its GALEC
     /// package under: binary32 Real (the embedded C ABI) and the Integer
     /// domain the manifest declares, which it must.
@@ -892,8 +934,9 @@ impl TargetManifest {
 
 pub fn parse_target_manifest(source: &str) -> Result<TargetManifest> {
     let mut manifest: TargetManifest = toml::from_str(source).context("Parse target.toml")?;
-    validate_target_manifest(&manifest)?;
+    // Resolve inherited package roles before checking the product graph.
     projection_roles::resolve(&mut manifest, source)?;
+    validate_target_manifest(&manifest)?;
     Ok(manifest)
 }
 
@@ -1374,6 +1417,11 @@ fn validate_target_manifest(manifest: &TargetManifest) -> Result<()> {
         bail!("target name must not be empty when present");
     }
     validate_reads(manifest)?;
+    embedded_schedule::validate(manifest)?;
+    product_graph::validate(manifest)?;
+    if manifest.inline_policy.is_some() && manifest.ir != TargetTemplateIr::AlgorithmBlock {
+        bail!("inline_policy is only valid for ir = \"algorithm-block\" targets");
+    }
     if manifest.description.as_deref().is_some_and(str::is_empty) {
         bail!("target description must not be empty when present");
     }

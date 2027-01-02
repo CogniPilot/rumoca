@@ -209,6 +209,8 @@ fn minimal() -> Block {
         interface_var(InterfaceKind::Input, real_decl("u")),
         interface_var(InterfaceKind::Output, real_decl("y")),
     ];
+    block.initialize_inputs.statements = vec![assign(state("u"), r(0.0))];
+    block.initialize_states_and_outputs.statements = vec![assign(state("y"), r(0.0))];
     block
 }
 
@@ -239,20 +241,6 @@ fn classify_fn(declared: bool, raises: bool) -> UserFunction {
     }
 }
 
-/// A stateful accumulator method writing block state.
-fn accumulate_fn() -> UserFunction {
-    let mut accumulate = function(
-        FunctionKind::Stateful,
-        "accumulate",
-        vec![assign(
-            state("total"),
-            bin(BinaryOp::Add, sref("total"), lref("w")),
-        )],
-    );
-    accumulate.parameters = vec![in_real("w")];
-    accumulate
-}
-
 /// Full-featured valid fixture: interface ordering, dependent parameter,
 /// state, user signal, stateless + stateful functions reachable from
 /// `DoStep`, and a catching signal check making the `DoStep` escape set
@@ -269,14 +257,12 @@ fn estimator() -> Block {
         protected_entity(ProtectedKind::State, real_decl("total")),
     ];
     block.error_signals = vec![id("probeFault")];
-    block.protected_functions = vec![classify_fn(true, true), accumulate_fn()];
-    block.startup.statements = vec![
-        assign(state("gain"), r(2.0)),
-        assign(state("invGain"), r(0.5)),
-        assign(state("total"), r(0.0)),
-        assign(state("y"), r(0.0)),
-    ];
-    block.recalibrate.statements = vec![assign(
+    block.protected_functions = vec![classify_fn(true, true)];
+    block.initialize_inputs.statements = vec![assign(state("u"), r(0.0))];
+    block.initialize_tunable_parameters.statements = vec![assign(state("gain"), r(2.0))];
+    block.initialize_states_and_outputs.statements =
+        vec![assign(state("total"), r(0.0)), assign(state("y"), r(0.0))];
+    block.initialize_dependent_parameters.statements = vec![assign(
         state("invGain"),
         bin(BinaryOp::Div, r(1.0), sref("gain")),
     )];
@@ -287,7 +273,7 @@ fn estimator() -> Block {
             Expression::Call(fcall("classify", vec![sref("u")])),
         ),
         catch_stmt(&["probeFault", "NAN"], vec![assign(local("w"), r(0.0))]),
-        call_stmt("accumulate", vec![lref("w")]),
+        assign(state("total"), bin(BinaryOp::Add, sref("total"), lref("w"))),
         assign(
             state("y"),
             bin(BinaryOp::Mul, sref("total"), sref("invGain")),
@@ -315,6 +301,68 @@ fn minimal_block_is_valid() {
 #[test]
 fn full_featured_block_is_valid() {
     expect_valid(&estimator());
+}
+
+#[test]
+fn helper_range_cannot_reenter_its_own_call() {
+    // Recursion through a parameter bound would run before the helper body.
+    // Exercise checked construction only, never execute the invalid block.
+    let mut block = estimator();
+    block.protected_functions[0].parameters[0].decl.range.max =
+        Some(Expression::Call(fcall("classify", vec![r(1.0)])));
+    let error = rumoca_ir_galec::package::CheckedAlgorithmBlock::construct(block)
+        .expect_err("a range must not call its own helper");
+    assert!(error.to_string().contains("EG045"), "{error}");
+}
+
+#[test]
+fn ranges_reject_computed_mistyped_nonfinite_and_reversed_bounds() {
+    for bound in [
+        Expression::Bool(true),
+        int(1),
+        r(f64::INFINITY),
+        r(-0.0),
+        r(f64::NAN),
+        bin(BinaryOp::Add, r(1.0), r(2.0)),
+        Expression::Paren(Box::new(sref("u"))),
+        Expression::Neg(state("u")),
+    ] {
+        let mut block = minimal();
+        block.interface[1].decl.range.max = Some(bound);
+        expect_codes(&block, &["EG045"]);
+    }
+    let mut block = estimator();
+    block.protected[0].decl.range = RangeAttributes {
+        min: Some(r(2.0)),
+        max: Some(r(-1.0)),
+    };
+    let mut flag = VariableDeclaration::scalar(ScalarType::Boolean, n("flag"));
+    flag.range.min = Some(Expression::Bool(false));
+    block.do_step.locals.push(flag);
+    let mut count = int_decl("count");
+    count.range = RangeAttributes {
+        min: Some(int(9_007_199_254_740_993)),
+        max: Some(int(9_007_199_254_740_992)),
+    };
+    block.protected_functions[0].locals.push(count);
+    expect_codes(&block, &["EG045", "EG045", "EG045"]);
+}
+
+#[test]
+fn ranges_admit_signed_literals_and_exact_integer_extremes() {
+    let mut block = estimator();
+    block.interface[0].decl.range.min = Some(r(0.0));
+    block.protected_functions[0].parameters[0].decl.range = RangeAttributes {
+        min: Some(Expression::Paren(Box::new(r(-2.0)))),
+        max: Some(r(-2.0)),
+    };
+    let mut count = int_decl("count");
+    count.range = RangeAttributes {
+        min: Some(int(i64::MIN)),
+        max: Some(Expression::Paren(Box::new(int(i64::MAX)))),
+    };
+    block.do_step.locals.push(count);
+    expect_valid(&block);
 }
 
 #[test]
@@ -383,16 +431,18 @@ fn reserved_names_rejected() {
 }
 
 #[test]
-fn state_entities_are_a_separate_namespace() {
-    // S-2.5 R-2: state entities (always accessed via `self.`) MAY share
-    // names with functions — including builtins and predefined signals.
+fn block_variables_cannot_shadow_functions() {
     let mut block = minimal();
-    block.protected = vec![
-        protected_entity(ProtectedKind::State, real_decl("sign")),
-        protected_entity(ProtectedKind::State, real_decl("max")),
-        protected_entity(ProtectedKind::State, real_decl("NAN")),
-    ];
-    expect_valid(&block);
+    for name in ["sign", "rmax", "DoStep"] {
+        block
+            .protected
+            .push(protected_entity(ProtectedKind::State, real_decl(name)));
+        block
+            .initialize_states_and_outputs
+            .statements
+            .push(assign(state(name), r(0.0)));
+    }
+    expect_codes(&block, &["EG011", "EG011", "EG011"]);
 }
 
 #[test]
@@ -409,6 +459,30 @@ fn empty_identifier_rejected() {
     let mut block = minimal();
     block.do_step.locals = vec![real_decl("")];
     expect_codes(&block, &["EG002"]);
+}
+
+#[test]
+fn nested_quoted_qualifiers_have_nonempty_elements_and_positive_dimensions() {
+    for (name, valid) in [
+        ("group(a[2],b.der(x[1]))[1,2].result", true),
+        ("(value,group(a,b)).field", true),
+        ("group()", false),
+        ("group(a,)", false),
+        ("group(a,b[1,0])", false),
+        ("a,b", false),
+        ("x[1][2]", false),
+    ] {
+        let mut block = minimal();
+        block.do_step.locals = vec![VariableDeclaration::scalar(
+            ScalarType::Real,
+            Name::quoted(name),
+        )];
+        if valid {
+            expect_valid(&block);
+        } else {
+            expect_codes(&block, &["EG003"]);
+        }
+    }
 }
 
 #[test]
@@ -573,6 +647,13 @@ fn vector_arithmetic_with_scalar_broadcast_is_legal() {
             ),
         ),
     )];
+    block.initialize_constants.statements = vec![assign(state("stepSize"), r(0.5))];
+    for target in [state("x"), stateq("derivative(x)")] {
+        block
+            .initialize_states_and_outputs
+            .statements
+            .push(assign(target, Expression::Array(vec![r(0.0); 4])));
+    }
     expect_valid(&block);
 }
 
@@ -615,20 +696,36 @@ fn call_input_arity_checked() {
     expect_codes(&block, &["EG018"]);
 }
 
-/// `luFactorize` signals SOLVE_LINEAR_EQUATIONS_FAILED; declaring it keeps
-/// DoStep's escape set coherent so the tests below isolate their defect.
-fn declare_solver_signal(block: &mut Block) {
-    block.do_step.signals = vec![PredefinedSignal::SolveLinearEquationsFailed];
+/// A two-result user function permits isolating call-site arity/type errors.
+fn declare_two_results(block: &mut Block) {
+    let mut function = function(FunctionKind::Stateless, "factor", vec![]);
+    let mut pivots = arr_decl("p", &[2]);
+    pivots.ty = TypeRef::Primitive(ScalarType::Integer);
+    function.parameters = vec![
+        Parameter {
+            direction: Direction::Input,
+            decl: arr_decl("a", &[2, 2]),
+        },
+        Parameter {
+            direction: Direction::Output,
+            decl: arr_decl("b", &[2, 2]),
+        },
+        Parameter {
+            direction: Direction::Output,
+            decl: pivots,
+        },
+    ];
+    block.protected_functions.push(function);
 }
 
 #[test]
 fn multi_output_call_rejected_in_expression_context() {
     let mut block = minimal();
-    declare_solver_signal(&mut block);
-    // luFactorize has output-arity 2; expressions require exactly 1.
+    declare_two_results(&mut block);
+    // factor has output-arity 2; expressions require exactly 1.
     block.do_step.statements = vec![assign(
         state("y"),
-        Expression::Call(fcall("luFactorize", vec![matrix2()])),
+        Expression::Call(fcall("factor", vec![matrix2()])),
     )];
     expect_codes(&block, &["EG019"]);
 }
@@ -636,14 +733,14 @@ fn multi_output_call_rejected_in_expression_context() {
 #[test]
 fn multi_assignment_output_arity_checked() {
     let mut block = minimal();
-    declare_solver_signal(&mut block);
+    declare_two_results(&mut block);
     let mut lu = real_decl("lu");
     lu.dimensions = vec![Dimension::Expr(int(2)), Dimension::Expr(int(2))];
     block.do_step.locals = vec![lu];
-    // One target for luFactorize's two outputs.
+    // One target for factor's two outputs.
     block.do_step.statements = vec![Spanned::dummy(Statement::MultiAssignment {
         targets: vec![local("lu")],
-        call: fcall("luFactorize", vec![matrix2()]),
+        call: fcall("factor", vec![matrix2()]),
     })];
     expect_codes(&block, &["EG019"]);
 }
@@ -651,14 +748,14 @@ fn multi_assignment_output_arity_checked() {
 #[test]
 fn multi_assignment_mismatch_reports_target_as_expected() {
     let mut block = minimal();
-    declare_solver_signal(&mut block);
+    declare_two_results(&mut block);
     let mut lu = real_decl("lu");
     lu.dimensions = vec![Dimension::Expr(int(2)), Dimension::Expr(int(2))];
-    // Should be Integer[2] (luFactorize's pivots output).
+    // Should be Integer[2] (factor's pivots output).
     block.do_step.locals = vec![lu, arr_decl("pivots", &[2])];
     block.do_step.statements = vec![Spanned::dummy(Statement::MultiAssignment {
         targets: vec![local("lu"), local("pivots")],
-        call: fcall("luFactorize", vec![matrix2()]),
+        call: fcall("factor", vec![matrix2()]),
     })];
     let errors = validate(&block).expect_err("mismatched target must fail");
     assert_eq!(errors.len(), 1, "diagnostics: {errors:#?}");
@@ -716,6 +813,64 @@ fn subscripts_must_be_static() {
     // `k` is a plain local, not a loop iterator: not statically evaluable.
     block.do_step.statements = vec![assign(state_at("arr", vec![lref("k")]), r(0.0))];
     expect_codes(&block, &["EG022"]);
+}
+
+#[test]
+fn explicit_loop_steps_must_match_the_beta_two_direction() {
+    for (start, step, stop, valid) in [
+        (1, 2, 3, true),
+        (3, -2, 1, true),
+        (1, -1, 1, true),
+        (1, 1, 1, false),
+        (3, 1, 1, false),
+        (1, -1, 3, false),
+        (1, 0, 3, false),
+    ] {
+        let mut block = minimal();
+        block.do_step.statements = vec![Spanned::dummy(Statement::for_loop(ForLoop::new(
+            Some(n("i")),
+            int(start),
+            Some(int(step)),
+            int(stop),
+            vec![assign(state("y"), sref("u"))],
+        )))];
+        if valid {
+            validate(&block).expect("valid direction");
+        } else {
+            expect_codes(&block, &["EG044"]);
+        }
+    }
+}
+
+#[test]
+fn explicit_step_must_agree_with_a_known_array_extent() {
+    for (step, valid) in [(1, true), (-1, false)] {
+        let mut block = minimal();
+        block.protected.push(protected_entity(
+            ProtectedKind::State,
+            arr_decl("arr", &[3]),
+        ));
+        block
+            .initialize_states_and_outputs
+            .statements
+            .push(assign(state("arr"), Expression::Array(vec![r(0.0); 3])));
+        let stop = Expression::Size {
+            array: state("arr"),
+            dimension: Box::new(int(1)),
+        };
+        block.do_step.statements = vec![Spanned::dummy(Statement::for_loop(ForLoop::new(
+            Some(n("i")),
+            int(1),
+            Some(int(step)),
+            stop,
+            vec![assign(state("y"), sref("u"))],
+        )))];
+        if valid {
+            validate(&block).expect("known extent fixes ascending direction");
+        } else {
+            expect_codes(&block, &["EG044"]);
+        }
+    }
 }
 
 #[test]
@@ -812,6 +967,10 @@ fn non_signaling_builtins_allowed_in_static_positions() {
             vec![Expression::Call(fcall("imin", vec![int(2), int(3)]))],
         )),
     )];
+    block
+        .initialize_states_and_outputs
+        .statements
+        .push(assign(state("arr"), Expression::Array(vec![r(0.0); 3])));
     expect_valid(&block);
 }
 
@@ -840,6 +999,10 @@ fn in_bounds_literal_subscripts_accepted() {
         assign(state_at("arr", vec![int(1)]), r(0.0)),
         assign(state_at("arr", vec![int(3)]), r(0.0)),
     ];
+    block
+        .initialize_states_and_outputs
+        .statements
+        .push(assign(state("arr"), Expression::Array(vec![r(0.0); 3])));
     expect_valid(&block);
 }
 
@@ -893,13 +1056,44 @@ fn functions_unreachable_from_do_step_rejected() {
 }
 
 #[test]
-fn startup_may_not_call_user_functions() {
+fn initializer_may_reach_a_pure_helper() {
     let mut block = minimal();
-    block.protected_functions = vec![function(FunctionKind::Stateless, "helper", vec![])];
-    block.startup.statements = vec![call_stmt("helper", vec![])];
-    // Also reached from DoStep, so the only defect is the Startup call.
-    block.do_step.statements = vec![call_stmt("helper", vec![])];
-    expect_codes(&block, &["EG028"]);
+    let mut helper = function(
+        FunctionKind::Stateless,
+        "helper",
+        vec![assign(local("v"), r(3.0))],
+    );
+    helper.parameters = vec![out_real("v")];
+    block.protected_functions.push(helper);
+    block.initialize_inputs.statements = vec![assign(
+        state("u"),
+        Expression::Call(fcall("helper", vec![])),
+    )];
+    expect_valid(&block);
+}
+
+#[test]
+fn initialization_proofs_reject_forbidden_effects_and_fallthrough() {
+    let mut block = minimal();
+    block.initialize_inputs.statements = vec![assign(state("u"), sref("y"))];
+    expect_codes(&block, &["EG043"]);
+    let mut block = minimal();
+    block.initialize_states_and_outputs.statements =
+        vec![Spanned::dummy(Statement::If(IfStatement::new(
+            vec![IfBranch {
+                condition: Condition::Expression(Expression::Bool(true)),
+                body: vec![assign(state("y"), r(1.0))],
+                span: Span::DUMMY,
+            }],
+            None,
+        )))];
+    expect_codes(&block, &["EG043"]);
+    let mut block = minimal();
+    block
+        .initialize_constants
+        .statements
+        .push(assign(state("y"), r(1.0)));
+    expect_codes(&block, &["EG043"]);
 }
 
 #[test]
@@ -934,9 +1128,9 @@ fn calls_inside_subscripts_count_for_reachability() {
 }
 
 #[test]
-fn startup_may_call_builtins() {
+fn initializer_may_call_builtins() {
     let mut block = minimal();
-    block.startup.statements = vec![assign(
+    block.initialize_states_and_outputs.statements = vec![assign(
         state("y"),
         Expression::Call(fcall("sqrt", vec![r(2.0)])),
     )];
@@ -1143,6 +1337,10 @@ fn integer_comparisons_do_not_spuriously_signal_nan() {
         }],
         None,
     )))];
+    block
+        .do_step
+        .statements
+        .insert(0, assign(local("k"), int(2)));
     expect_valid(&block);
 
     block.do_step.signals = vec![PredefinedSignal::Nan];
@@ -1206,11 +1404,238 @@ fn signal_closure_reraise_is_accounted() {
             ))),
         ],
     );
+    relabel.parameters = vec![out_real("value")];
+    relabel.statements.push(assign(local("value"), r(1.0)));
     relabel.signals = vec![id("probeFault")];
     block.protected_functions = vec![relabel];
     block.do_step.statements = vec![
-        call_stmt("relabel", vec![]),
+        assign(state("y"), Expression::Call(fcall("relabel", vec![]))),
         catch_stmt(&["probeFault"], vec![assign(state("y"), r(0.0))]),
     ];
     expect_valid(&block);
+}
+
+#[test]
+fn beta_two_rejects_undefined_locals_and_helper_outputs() {
+    let mut block = minimal();
+    block.do_step.locals = vec![real_decl("temp")];
+    block.do_step.statements = vec![assign(state("y"), lref("temp"))];
+    expect_codes(&block, &["EG043"]);
+    let mut block = minimal();
+    let mut helper = function(FunctionKind::Stateless, "helper", vec![]);
+    helper.parameters = vec![out_real("result")];
+    block.protected_functions.push(helper);
+    block.do_step.statements = vec![assign(
+        state("y"),
+        Expression::Call(fcall("helper", vec![])),
+    )];
+    expect_codes(&block, &["EG043"]);
+}
+
+#[test]
+fn array_locals_and_helper_outputs_require_definite_element_coverage() {
+    let at = |name: &str, index| {
+        Reference::Local(RefPart {
+            name: n(name),
+            subscripts: vec![index],
+            span: Span::DUMMY,
+        })
+    };
+    let mut block = minimal();
+    block.do_step.locals = vec![arr_decl("tmp", &[2])];
+    block.do_step.statements = vec![assign(state("y"), Expression::Ref(at("tmp", int(1))))];
+    expect_codes(&block, &["EG043"]);
+    block
+        .do_step
+        .statements
+        .insert(0, assign(at("tmp", int(1)), r(1.0)));
+    expect_valid(&block);
+    let mut helper = function(
+        FunctionKind::Stateless,
+        "fillPair",
+        vec![assign(at("v", int(1)), r(1.0))],
+    );
+    helper.parameters.push(Parameter {
+        direction: Direction::Output,
+        decl: arr_decl("v", &[2]),
+    });
+    block.protected_functions.push(helper);
+    block.do_step.statements[0] = assign(local("tmp"), Expression::Call(fcall("fillPair", vec![])));
+    expect_codes(&block, &["EG043"]);
+    block.protected_functions[0]
+        .statements
+        .push(assign(at("v", int(2)), r(2.0)));
+    expect_valid(&block);
+    let all = std::mem::take(&mut block.protected_functions[0].statements);
+    block.protected_functions[0].statements =
+        vec![Spanned::dummy(Statement::If(IfStatement::new(
+            vec![IfBranch {
+                condition: Condition::Expression(Expression::Bool(true)),
+                body: all,
+                span: Span::DUMMY,
+            }],
+            None,
+        )))];
+    expect_codes(&block, &["EG043"]);
+    for (stop, valid) in [(0, false), (1, false), (2, true)] {
+        block.protected_functions[0].statements =
+            vec![Spanned::dummy(Statement::for_loop(ForLoop::new(
+                Some(n("i")),
+                int(1),
+                None,
+                int(stop),
+                vec![assign(at("v", lref("i")), r(3.0))],
+            )))];
+        if valid {
+            expect_valid(&block);
+        } else {
+            expect_codes(&block, &["EG043"]);
+        }
+    }
+}
+
+#[test]
+fn unequal_fixed_extents_are_rejected_even_at_equal_rank() {
+    for bad in [
+        sref("w"),
+        bin(BinaryOp::Add, sref("v"), sref("w")),
+        Expression::Array(vec![r(0.0); 3]),
+    ] {
+        let mut block = minimal();
+        block.protected = vec![
+            protected_entity(ProtectedKind::State, arr_decl("v", &[2])),
+            protected_entity(ProtectedKind::State, arr_decl("w", &[3])),
+        ];
+        block.do_step.statements = vec![assign(state("v"), bad)];
+        expect_codes(&block, &["EG017"]);
+    }
+    let mut block = minimal();
+    block.protected = vec![protected_entity(
+        ProtectedKind::State,
+        arr_decl("a", &[2, 2]),
+    )];
+    block.do_step.statements = vec![assign(
+        state("a"),
+        Expression::Array(vec![
+            Expression::Array(vec![r(1.0), r(2.0)]),
+            Expression::Array(vec![r(3.0)]),
+        ]),
+    )];
+    expect_codes(&block, &["EG017"]);
+}
+
+fn matrix_argument_block(dimensions: Vec<Dimension>) -> Block {
+    let mut block = minimal();
+    let mut helper = function(
+        FunctionKind::Stateless,
+        "first",
+        vec![assign(
+            local("result"),
+            Expression::Ref(Reference::Local(RefPart {
+                name: n("x"),
+                subscripts: vec![int(1), int(1)],
+                span: Span::DUMMY,
+            })),
+        )],
+    );
+    let mut input = in_real("x");
+    input.decl.dimensions = dimensions;
+    helper.parameters = vec![input, out_real("result")];
+    block.protected_functions.push(helper);
+    let matrix = Expression::Array(vec![Expression::Array(vec![r(1.0); 4]); 3]);
+    block.do_step.statements = vec![assign(
+        state("y"),
+        Expression::Call(fcall("first", vec![matrix])),
+    )];
+    block
+}
+
+#[test]
+fn a_derived_axis_preserves_known_argument_extents() {
+    let fixed = |size| Dimension::Expr(int(size));
+    for dims in [
+        vec![fixed(2), Dimension::Derived],
+        vec![Dimension::Derived, fixed(2)],
+    ] {
+        let block = matrix_argument_block(dims);
+        expect_codes(&block, &["EG017"]);
+        let errors = validate(&block).unwrap_err();
+        assert!(errors[0].to_string().contains("found [3, 4]"));
+    }
+    expect_valid(&matrix_argument_block(vec![fixed(3), Dimension::Derived]));
+    expect_valid(&matrix_argument_block(vec![Dimension::Derived, fixed(4)]));
+}
+
+#[test]
+fn local_and_parameter_dimensions_must_be_positive() {
+    for size in [0, -1] {
+        let mut block = minimal();
+        block.do_step.locals.push(arr_decl("tmp", &[size]));
+        expect_codes(&block, &["EG017"]);
+
+        let mut block = matrix_argument_block(vec![Dimension::Derived, Dimension::Expr(int(size))]);
+        // Avoid an independent out-of-bounds reference to the empty axis.
+        block.protected_functions[0].statements = vec![assign(local("result"), r(0.0))];
+        assert!(
+            validate(&block)
+                .unwrap_err()
+                .iter()
+                .any(|e| e.to_string().contains("positive Integer"))
+        );
+    }
+}
+
+#[test]
+fn a_fully_written_row_can_supply_a_later_bounded_traversal() {
+    let element = |row, column| {
+        Reference::Local(RefPart {
+            name: n("wide"),
+            subscripts: vec![int(row), column],
+            span: Span::DUMMY,
+        })
+    };
+    let traversal = |iterator, stop, statement| {
+        Spanned::dummy(Statement::for_loop(ForLoop::new(
+            Some(n(iterator)),
+            int(1),
+            None,
+            int(stop),
+            vec![statement],
+        )))
+    };
+    let fixture = |written, row, read| {
+        let mut block = minimal();
+        block.do_step.locals = vec![arr_decl("wide", &[2, 4])];
+        block.do_step.statements = vec![
+            traversal("j", written, assign(element(2, lref("j")), sref("u"))),
+            traversal(
+                "k",
+                read,
+                assign(state("y"), Expression::Ref(element(row, lref("k")))),
+            ),
+        ];
+        block
+    };
+    expect_valid(&fixture(4, 2, 4));
+    expect_valid(&fixture(4, 2, 3));
+    expect_codes(&fixture(4, 1, 4), &["EG043"]);
+    expect_codes(&fixture(3, 2, 4), &["EG043"]);
+    expect_codes(&fixture(4, 2, 5), &["EG043"]);
+}
+
+#[test]
+fn checked_execution_names_do_not_collapse_distinct_quoted_bindings() {
+    let mut block = minimal();
+    block.do_step.locals.push(real_decl("x"));
+    block.do_step.locals.push(VariableDeclaration::scalar(
+        ScalarType::Real,
+        Name::quoted("x"),
+    ));
+    expect_codes(&block, &["EG012"]);
+    let mut functions = estimator();
+    let mut alias = functions.protected_functions[0].clone();
+    alias.name = Name::quoted(alias.name.lexeme());
+    functions.protected_functions.push(alias);
+    let findings = validate(&functions).unwrap_err();
+    assert!(findings.iter().any(|error| error.code() == "EG012"));
 }

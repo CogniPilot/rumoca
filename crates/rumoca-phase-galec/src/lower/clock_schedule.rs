@@ -366,13 +366,6 @@ fn append_divider_state<'dae>(
         decl: declaration,
         start: Some(gast::Expression::Integer(0)),
     });
-    declarations.startup.push(gast::Spanned::new(
-        gast::Statement::Assignment {
-            target: state_reference(name.clone(), span),
-            value: gast::Expression::Integer(0),
-        },
-        span,
-    ));
     declarations.nominals.push(None);
     Ok(name)
 }

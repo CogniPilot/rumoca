@@ -456,7 +456,10 @@ impl<'a, 'dae> ExpressionLowerer<'a, 'dae> {
         }
     }
 
-    fn contains_function_fold_projection(&mut self, expression: dae::ExprId<'dae>) -> bool {
+    pub(super) fn contains_function_fold_projection(
+        &mut self,
+        expression: dae::ExprId<'dae>,
+    ) -> bool {
         if let Some(found) = self.function_fold_projection_cache.get(&expression.index()) {
             return *found;
         }

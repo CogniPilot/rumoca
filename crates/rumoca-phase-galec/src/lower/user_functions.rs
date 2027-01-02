@@ -5,7 +5,9 @@ pub(super) mod finite_counter_bounds;
 mod guard_fusion;
 mod indexed_update;
 mod loop_invariants;
+pub(super) mod reachable;
 mod tensor_loops;
+mod tiled_product;
 mod update_aliasing;
 mod value_dependencies;
 
@@ -15,6 +17,8 @@ pub(super) use guard_fusion::{
     coalesce_correlated_guards, fuse_guarded_tensor_loop, merge_guarded_tensor_loops,
 };
 pub(super) use loop_invariants::{partition_by_dependence, partition_tensor_prefixes};
+#[cfg(test)]
+pub(super) use reachable::lower_reachable;
 pub(super) use value_dependencies::{
     collect_defined_names, expression_depends_on, statement_depends_on,
 };
@@ -25,40 +29,6 @@ pub(super) use tensor_loops::is_reorderable;
 pub(super) use tensor_loops::nest_tensor_loops;
 pub(in crate::lower) use update_aliasing::same_index;
 use update_aliasing::{GroupDefinition, UpdatedAggregate, order_by_value_dependency};
-
-pub(super) fn lower_reachable<'a, 'dae>(
-    view: dae::DaeView<'dae>,
-    definitions: &rumoca_phase_structural::CausalDefinitions<'dae>,
-    roots: HashSet<u32>,
-    emission: EmissionFacts<'a>,
-) -> Result<Vec<gast::UserFunction>, GalecTargetError> {
-    let mut pending = roots.into_iter().collect::<Vec<_>>();
-    pending.sort_unstable();
-    let mut lowered = HashMap::new();
-    while let Some(raw) = pending.pop() {
-        if lowered.contains_key(&raw) {
-            continue;
-        }
-        let id =
-            view.function_id(raw as usize)
-                .ok_or_else(|| GalecTargetError::LoweringInternal {
-                    detail: format!("reachable function identity {raw} does not resolve"),
-                })?;
-        let (function, calls) = lower_function(view, definitions, id, emission)?;
-        lowered.insert(raw, function);
-        for call in calls {
-            if !lowered.contains_key(&call) {
-                pending.push(call);
-            }
-        }
-    }
-    let mut functions = lowered.into_iter().collect::<Vec<_>>();
-    functions.sort_by_key(|(id, _)| *id);
-    Ok(functions
-        .into_iter()
-        .map(|(_, function)| function)
-        .collect())
-}
 
 pub(super) fn is_directly_lowerable<'dae>(
     view: dae::DaeView<'dae>,
@@ -176,57 +146,6 @@ pub(super) fn dimensions(extents: &[u32]) -> Vec<gast::Dimension> {
         .iter()
         .map(|extent| gast::Dimension::Expr(gast::Expression::Integer(i64::from(*extent))))
         .collect()
-}
-
-fn lower_function<'a, 'dae>(
-    view: dae::DaeView<'dae>,
-    definitions: &rumoca_phase_structural::CausalDefinitions<'dae>,
-    id: dae::FunctionId<'dae>,
-    emission: EmissionFacts<'a>,
-) -> Result<(gast::UserFunction, HashSet<u32>), GalecTargetError> {
-    if !is_directly_lowerable(view, id) {
-        return Err(unsupported(
-            "galec-user-function",
-            "reachable Modelica function is external, has no result, or uses a nested record value type that the GALEC profile cannot represent"
-                .to_owned(),
-            view.function(id)
-                .expect("checked function identity resolves")
-                .declaration()
-                .span(),
-        ));
-    }
-    let function = view
-        .function(id)
-        .expect("checked function identity resolves");
-    let variables = HashMap::new();
-    let previous = HashMap::new();
-    let mut lowerer =
-        ExpressionLowerer::with_do_step_effects(view, definitions, &variables, &previous)
-            .with_emission(emission);
-    lowerer.function_scope = Some(id);
-    let FunctionDeclarations {
-        parameters,
-        mut locals,
-    } = function_declarations(view, function)?;
-    let mut statements = Vec::new();
-    for statement in function.statements() {
-        lower_function_statement(view, statement, &mut lowerer, &mut statements)?;
-    }
-    let statements = coalesce_correlated_guards(statements);
-    locals.extend(lowerer.take_temporary_locals());
-    let calls = lowerer.take_called_user_functions();
-    Ok((
-        gast::UserFunction {
-            kind: gast::FunctionKind::Stateless,
-            name: function_name(view, function)?,
-            signals: Vec::new(),
-            parameters,
-            locals,
-            statements,
-            span: function.declaration().span(),
-        },
-        calls,
-    ))
 }
 
 /// Names of the function locals a statement list may assign, including inside
@@ -992,6 +911,9 @@ fn lower_function_for<'a, 'dae>(
     let domain = view
         .domain(fold_view.domain())
         .expect("checked function fold domain resolves");
+    if !function_loop_runs_body(view, fold) {
+        return Ok(());
+    }
     let names = function_loop_names(fold, domain);
     let bounds_depth = lowerer.loop_index_bounds.len();
     for (binder, name) in domain.structured().binders.iter().zip(&names) {
@@ -1019,12 +941,8 @@ fn lower_function_for<'a, 'dae>(
     Ok(())
 }
 
-/// Whether the loop nest emitted for one fold always runs its body.
-///
-/// Every binder is emitted with a literal start, stop and step, so the nest runs
-/// its body exactly when each binder's range holds at least one value. A fold
-/// with no binder emits no loop at all and so runs its body once.
-fn function_loop_runs_body<'dae>(
+/// Omit empty Modelica ranges before GALEC infers a descending step.
+pub(super) fn function_loop_runs_body<'dae>(
     view: dae::DaeView<'dae>,
     fold: dae::FunctionFoldId<'dae>,
 ) -> bool {
@@ -1066,7 +984,7 @@ fn function_loop_names(
         .collect()
 }
 
-fn wrap_function_loops(
+pub(super) fn wrap_function_loops(
     domain: dae::DomainView<'_>,
     names: Vec<gast::Name>,
     mut body: Vec<gast::Spanned<gast::Statement>>,
@@ -1077,7 +995,8 @@ fn wrap_function_loops(
             gast::Statement::for_loop(gast::ForLoop::new(
                 Some(name),
                 gast::Expression::Integer(binder.lower),
-                (binder.step != 1).then_some(gast::Expression::Integer(binder.step)),
+                (binder.lower != binder.upper && binder.step != 1)
+                    .then_some(gast::Expression::Integer(binder.step)),
                 gast::Expression::Integer(binder.upper),
                 body,
             )),
@@ -1113,62 +1032,6 @@ struct TensorElementValue {
     indices: Vec<gast::Expression>,
     value: gast::Expression,
     scalar: gast::ScalarType,
-}
-
-fn lower_tensor_element_value<'a, 'dae>(
-    assignment: &TensorAssignment<'_, 'dae>,
-    lowerer: &mut ExpressionLowerer<'a, 'dae>,
-) -> Result<TensorElementValue, GalecTargetError> {
-    materialize_eager_aggregate_calls(assignment.expression, lowerer)?;
-    let scalar = scalar_type(
-        assignment.target_type.scalar_type(),
-        assignment.target.lexeme(),
-        assignment.span,
-    )?;
-    let names = assignment
-        .target_type
-        .dimensions()
-        .iter()
-        .enumerate()
-        .map(|(axis, _)| {
-            gast::Name::ident(format!(
-                "rumoca_tensor_{}_{}_{}",
-                lowerer.temporary_namespace, lowerer.temporary_counter, axis
-            ))
-        })
-        .collect::<Vec<_>>();
-    lowerer.temporary_counter += 1;
-    let bounds_depth = lowerer.loop_index_bounds.len();
-    for (name, &extent) in names.iter().zip(assignment.target_type.dimensions()) {
-        lowerer.loop_index_bounds.push(LoopIndexBound {
-            name: name.clone(),
-            minimum: 1,
-            maximum: i64::from(extent),
-        });
-    }
-    let indices = names
-        .iter()
-        .cloned()
-        .map(|name| gast::Expression::Ref(gast::Reference::local(name)))
-        .collect::<Vec<_>>();
-    let value = match assignment.record_field {
-        Some(field) => lowerer.lower_record_field_at(
-            assignment.expression,
-            field,
-            &indices,
-            scalar,
-            assignment.span,
-        ),
-        None => lowerer.lower_at(assignment.expression, &indices),
-    };
-    lowerer.loop_index_bounds.truncate(bounds_depth);
-    let value = coerce(value?, scalar, assignment.span)?;
-    Ok(TensorElementValue {
-        names,
-        indices,
-        value,
-        scalar,
-    })
 }
 
 /// Materialize aggregate calls before scalar projection introduces a tensor
@@ -1275,13 +1138,25 @@ fn lower_tensor_function_assignment<'a, 'dae>(
     if let Some(moved) = lower_direct_aggregate_move(&assignment, lowerer)? {
         return Ok(Some(moved));
     }
+    if lowerer.emission.policy.tile_contractions
+        && let Some(tile) = tiled_product::lower(&assignment, lowerer)
+    {
+        return Ok(Some(tile));
+    }
+    lower_portable_tensor_assignment(assignment, lowerer)
+}
+
+fn lower_portable_tensor_assignment<'a, 'dae>(
+    assignment: TensorAssignment<'_, 'dae>,
+    lowerer: &mut ExpressionLowerer<'a, 'dae>,
+) -> Result<Option<LoweredTensorAssignment>, GalecTargetError> {
     let single_coordinate = stored_single_coordinate_axes(&assignment, lowerer.view);
     let TensorElementValue {
         names,
         indices,
         mut value,
         scalar,
-    } = lower_tensor_element_value(&assignment, lowerer)?;
+    } = tensor_loops::lower_tensor_element_value(&assignment, lowerer)?;
     let (mut before, mut body) =
         partition_tensor_prefixes(lowerer.drain_prefix_statements(), &names);
     let prologue = update_aliasing::snapshot_prologue(

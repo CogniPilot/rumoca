@@ -294,3 +294,50 @@ int main(void) {
     );
     compile_and_run(&source);
 }
+
+#[test]
+fn fmi_integer_column_product_stays_unsupported() {
+    let span = rumoca_core::Span::from_offsets(
+        rumoca_core::SourceId::from_source_name("integer_product.mo"),
+        0,
+        1,
+    );
+    let profile = solve::SolveArithmeticProfile::construct(
+        solve::SolveRealFormat::Binary64,
+        solve::SolveIntegerDomain::FULL,
+    );
+    let program = solve::TypedProgram::construct(profile, |b| {
+        let left = b.declare_slot(
+            solve::SolveValueType::tensor(INTEGER, vec![2, 3]).unwrap(),
+            solve::SolveStorageClass::Input,
+            solve::SolveSlotAccess::ReadOnly,
+            span,
+        )?;
+        let right = b.declare_slot(
+            solve::SolveValueType::tensor(INTEGER, vec![3]).unwrap(),
+            solve::SolveStorageClass::Input,
+            solve::SolveSlotAccess::ReadOnly,
+            span,
+        )?;
+        let output = b.declare_slot(
+            solve::SolveValueType::tensor(INTEGER, vec![2]).unwrap(),
+            solve::SolveStorageClass::Output,
+            solve::SolveSlotAccess::ReadWrite,
+            span,
+        )?;
+        let left = b.load(left, span)?;
+        let right = b.load(right, span)?;
+        let product = b.matrix_multiply(left, right, span)?;
+        b.store(output, product, span)
+    })
+    .unwrap();
+    let plan = serde_json::to_value(program.print_plan()).unwrap();
+    assert!(plan.get("matrix_products").is_none());
+    let error = render(&[("integer_column", program)]).unwrap_err();
+    let cause: &dyn std::error::Error = &error;
+    assert!(
+        std::iter::successors(Some(cause), |e| e.source())
+            .any(|e| e.to_string().contains("non-Real tensor arithmetic")),
+        "{error:?}"
+    );
+}

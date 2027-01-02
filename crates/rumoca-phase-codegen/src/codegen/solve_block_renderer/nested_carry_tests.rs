@@ -26,7 +26,7 @@ use rumoca_ir_solve::{
     SolveSlotAccess, SolveStorageClass, SolveValue, SolveValueType, TypedProgram,
 };
 
-use super::{render_direct_fixture, solve_block_value};
+use super::{fixture_block_value, render_direct_fixture};
 
 const MODEL: &str = "NestProbe";
 
@@ -147,14 +147,14 @@ fn nest_block(homed: bool) -> SolveAlgorithmBlock {
         slot(
             integer.clone(),
             SolveStorageClass::Input,
-            SolveSlotAccess::ReadOnly,
+            SolveSlotAccess::ReadWrite,
             SolveAlgorithmCodeEntityKind::Interface,
             "o",
         ),
         slot(
             vector.clone(),
             SolveStorageClass::Input,
-            SolveSlotAccess::ReadOnly,
+            SolveSlotAccess::ReadWrite,
             SolveAlgorithmCodeEntityKind::Interface,
             "v",
         ),
@@ -173,18 +173,24 @@ fn nest_block(homed: bool) -> SolveAlgorithmBlock {
             "n",
         ),
     ];
-    SolveAlgorithmBlock::construct(
-        profile,
-        slots,
-        |builder, slots| {
+    SolveAlgorithmBlock::construct(profile, slots, |kind, builder, slots| match kind {
+        rumoca_ir_solve::SolveBlockMethodKind::InitializeInputs => {
+            let offset = builder.constant(SolveValue::integer(profile, 0).expect("0"), span(2))?;
+            builder.store(slots[0], offset, span(2))?;
+            let zero = builder.constant(SolveValue::real(profile, 0.0), span(2))?;
+            let vector = builder.fill(zero, vec![4], span(2))?;
+            builder.store(slots[1], vector, span(2))?;
+            Ok(Vec::new())
+        }
+        rumoca_ir_solve::SolveBlockMethodKind::InitializeStatesAndOutputs => {
             let start = builder.load(slots[1], span(2))?;
             builder.store(slots[2], start, span(2))?;
             let none = builder.constant(SolveValue::integer(profile, 0).expect("0"), span(2))?;
             builder.store(slots[3], none, span(2))?;
             Ok(Vec::new())
-        },
-        |_, _| Ok(Vec::new()),
-        |builder, slots| {
+        }
+        _ if kind != rumoca_ir_solve::SolveBlockMethodKind::DoStep => Ok(Vec::new()),
+        _ => {
             let offset = builder.load(slots[0], span(3))?;
             let seed = builder.load(slots[1], span(3))?;
             let carried = builder.fold(
@@ -218,8 +224,8 @@ fn nest_block(homed: bool) -> SolveAlgorithmBlock {
             let next = builder.binary(SolveBinaryOperator::Add, count, one, span(13))?;
             builder.store(slots[3], next, span(13))?;
             Ok(Vec::new())
-        },
-    )
+        }
+    })
     .expect("checked Solve block")
 }
 
@@ -257,13 +263,14 @@ fn context(block: &SolveAlgorithmBlock) -> (Value, serde_json::Value) {
         ),
         start: Some(galec::Expression::Integer(0)),
     });
+    abi.initialize_from_starts();
     let checked = CheckedAlgorithmBlock::construct(abi).expect("probe header");
     let package = crate::codegen::solve_render_fixture_tests::package(&checked)
         .expect("checked header package");
     let sources = SourceMap::new();
     let view = crate::views::algorithm_code::AlgorithmCodeView::new(&package, &sources)
         .expect("header ABI view");
-    let solve = serde_json::to_value(solve_block_value(block, &sources).expect("Solve view"))
+    let solve = serde_json::to_value(fixture_block_value(block, &sources).expect("Solve view"))
         .expect("Solve view as JSON");
     (
         minijinja::context! {
@@ -320,9 +327,9 @@ fn run(context: &Value) -> (String, String) {
     (source, String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
-/// Copy loops of a whole carry: `for (size_t k = 0; k < 4; ++k)`.
+/// Copy loops of a whole carry: `for (size_t k = 0; k < 4u; ++k)`.
 fn carry_copies(source: &str) -> usize {
-    source.matches("for (size_t k = 0; k < 4; ++k)").count()
+    source.matches("for (size_t k = 0; k < 4u; ++k)").count()
 }
 
 #[test]

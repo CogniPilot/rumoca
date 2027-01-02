@@ -2,7 +2,7 @@
 //!
 //! The GALEC targets compile DAE → GALEC → Solve IR → C. This module is the
 //! GALEC → Solve step: it reads the checked [`AlgorithmCodePackage`] and builds
-//! the block's slot table and its three lifecycle methods as typed programs.
+//! the block's slot table and its six lifecycle methods as typed programs.
 //! A construct this refinement does not yet represent is refused with a coded,
 //! source-bearing diagnostic before any part of the block exists.
 //!
@@ -16,9 +16,7 @@
 //! The semantics mirrored here come from the GALEC oracle
 //! (`rumoca-eval-galec`) and the embedded C target:
 //! - declared ranges saturate at every method boundary (low bound first, NaN
-//!   passes through): on entry to `Recalibrate` and `DoStep` and on every
-//!   return. At `Startup`'s return only the variables `Startup` definitely
-//!   wrote are saturated, and inputs are saturated too;
+//!   passes through) for initialized classes only;
 //! - each method clears the error-signal status on entry, and a Real
 //!   relational comparison on a NaN operand evaluates to false and raises NAN.
 
@@ -29,11 +27,13 @@ mod definedness;
 mod expressions;
 mod faults;
 mod functions;
+mod fusion;
 mod row_contraction;
 
 #[cfg(test)]
 mod tests;
 
+pub use fusion::{Action, TerminalPlan};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
@@ -54,19 +54,21 @@ use functions::{
 
 use rumoca_core::{IndexBinderProvenance, Span, StructuredIndexBinder, StructuredIndexDomain};
 use rumoca_ir_galec::ast::{
-    BinaryOp, Block, BlockMethod, BoundedSelection, BoundedStore, Condition, Dimension, Expression,
-    ForLoop, FunctionCall, IfBranch, IfExpression, IfStatement, InterfaceKind, LimitTarget,
-    PredefinedSignal, ProtectedKind, RefPart, Reference, ScalarType, Spanned, Statement, TypeRef,
-    VariableDeclaration,
+    BinaryOp, Block, BlockMethod, BlockMethodKind, BoundedSelection, BoundedStore, Condition,
+    Dimension, Expression, ForLoop, FunctionCall, IfBranch, IfExpression, IfStatement,
+    InterfaceKind, LimitTarget, PredefinedSignal, ProtectedKind, RefPart, Reference, ScalarType,
+    Spanned, Statement, TypeRef, VariableDeclaration,
 };
-use rumoca_ir_galec::package::{AlgorithmCodePackage, CheckedAlgorithmBlock};
+use rumoca_ir_galec::package::{
+    AlgorithmCodePackage, CheckedAlgorithmBlock, EmissionPolicy, ProductChoice,
+};
 use rumoca_ir_solve::{
     ProgramRegister, ProgramSlot, SolveAlgorithmBlock, SolveAlgorithmBlockConstructionError,
     SolveAlgorithmCodeEntityKind, SolveAlgorithmCodeRef, SolveArithmeticProfile,
     SolveBinaryOperator, SolveBlockFunctions, SolveBlockMethodKind, SolveBlockSlotDeclaration,
-    SolveCompareOperator, SolveConversionOperator, SolveProgramConstructionError, SolveRealFormat,
-    SolveScalarType, SolveSlotAccess, SolveStorageClass, SolveUnaryOperator, SolveValue,
-    SolveValueType, TypedProgramBuilder,
+    SolveBlockWorkspace, SolveCompareOperator, SolveConversionOperator,
+    SolveProgramConstructionError, SolveRealFormat, SolveScalarType, SolveSlotAccess,
+    SolveStorageClass, SolveUnaryOperator, SolveValue, SolveValueType, TypedProgramBuilder,
 };
 
 use crate::diagnostic_codes::EL007_UNSUPPORTED_ALGORITHM_CODE;
@@ -86,6 +88,8 @@ pub enum AlgorithmBlockLowerError {
         reason: &'static str,
         span: Span,
     },
+    /// The checked program has no supported workspace under the requested policy.
+    Workspace(String),
     /// The Solve block constructor refused the refined block.
     Construction(SolveAlgorithmBlockConstructionError),
     /// A user function's body did not build as a pure-call owner.
@@ -105,7 +109,10 @@ impl AlgorithmBlockLowerError {
             Self::Unsupported { .. }
             | Self::LifecycleStore { .. }
             | Self::UnrepresentableBound { .. } => EL007_UNSUPPORTED_ALGORITHM_CODE,
-            Self::Construction(_) | Self::Function { .. } | Self::MissingProvenance { .. } => {
+            Self::Workspace(_)
+            | Self::Construction(_)
+            | Self::Function { .. }
+            | Self::MissingProvenance { .. } => {
                 crate::diagnostic_codes::EL005_INVALID_SOLVE_CONTRACT
             }
         }
@@ -132,6 +139,7 @@ impl std::fmt::Display for AlgorithmBlockLowerError {
                 "{}: unsupported-feature:{feature}: {reason}",
                 self.code()
             ),
+            Self::Workspace(reason) => write!(f, "{}: block workspace: {reason}", self.code()),
             Self::Construction(error) => write!(f, "{}: {error}", self.code()),
             Self::Function { name, error } => {
                 write!(f, "{}: function `{name}`: {error}", self.code())
@@ -153,7 +161,7 @@ impl AlgorithmBlockLowerError {
             | Self::UnrepresentableBound { span, .. } => Some(*span),
             Self::Construction(error) => error.source_span(),
             Self::Function { error, .. } => error.source_span(),
-            Self::MissingProvenance { .. } => None,
+            Self::Workspace(_) | Self::MissingProvenance { .. } => None,
         }
     }
 }
@@ -198,21 +206,14 @@ const NAN_SIGNAL: usize = 2;
 /// Which methods may store a block variable.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Lifecycle {
-    /// Written only by the boundary saturation (inputs).
-    BoundaryOnly,
-    /// Written by `Startup` only (tunable parameters, constants).
-    StartupOnly,
-    /// Written by `Startup` and `Recalibrate` (dependent parameters).
-    StartupAndRecalibrate,
-    /// Written by any method (outputs, states, signal status).
+    InitializedBy(SolveBlockMethodKind),
+    /// Method locals and implicit status slots.
     Any,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Method {
-    Startup,
-    Recalibrate,
-    DoStep,
+    Interface(SolveBlockMethodKind),
     /// A user function body.
     Function,
 }
@@ -238,16 +239,6 @@ struct Variable {
 }
 
 impl Variable {
-    /// Values available to a source-level read on entry to Startup.
-    fn startup_input(&self) -> bool {
-        matches!(
-            self.storage,
-            SolveStorageClass::Input
-                | SolveStorageClass::TunableParameter
-                | SolveStorageClass::SignalStatus
-        )
-    }
-
     /// Whether the slot holds a value before any store: the builder starts
     /// outputs and method locals uninitialized.
     fn starts_initialized(&self) -> bool {
@@ -311,14 +302,20 @@ impl MethodScope<'_> {
         }
     }
 
-    /// Whether `id` holds a value when the method starts. Recalibrate and
-    /// DoStep see every block variable Startup defined.
     fn starts_initialized(&self, id: VarId) -> bool {
-        match id {
-            VarId::Loop(_) => false,
-            VarId::Block(_) if !matches!(self.method, Method::Startup | Method::Function) => true,
+        match (id, self.method) {
+            (VarId::Loop(_), _) => false,
+            (VarId::Block(_), Method::Interface(kind)) => match self.variable(id).lifecycle {
+                Lifecycle::InitializedBy(initializer) => kind.needs(initializer),
+                Lifecycle::Any => true,
+            },
             _ => self.variable(id).starts_initialized(),
         }
+    }
+
+    fn initializes(&self, id: VarId) -> bool {
+        matches!((id, self.method), (VarId::Block(_), Method::Interface(kind))
+            if self.variable(id).lifecycle == Lifecycle::InitializedBy(kind))
     }
 
     /// A whole-variable reference.
@@ -406,10 +403,10 @@ impl MethodScope<'_> {
         let variable = &self.scope.block[index];
         let allowed = match variable.lifecycle {
             Lifecycle::Any => true,
-            Lifecycle::BoundaryOnly => false,
-            Lifecycle::StartupOnly => self.method == Method::Startup,
-            Lifecycle::StartupAndRecalibrate => {
-                matches!(self.method, Method::Startup | Method::Recalibrate)
+            Lifecycle::InitializedBy(initializer) => {
+                self.method == Method::Interface(initializer)
+                    || (initializer == SolveBlockMethodKind::InitializeStatesAndOutputs
+                        && self.method == Method::Interface(SolveBlockMethodKind::DoStep))
             }
         };
         if allowed {
@@ -464,22 +461,11 @@ fn reference_subscripts(reference: &Reference) -> bool {
     }
 }
 
-/// Refine `package`'s checked block into a Solve block typed under
-/// `arithmetic`. Its functions are issued primal, as a block requires, so the
-/// same package and profile issue the same block and digest for every
-/// consumer.
-pub fn lower_algorithm_block(
-    package: &AlgorithmCodePackage,
-    arithmetic: SolveArithmeticProfile,
-) -> Result<SolveAlgorithmBlock, AlgorithmBlockLowerError> {
-    Ok(AlgorithmBlockRefinement::issue(package, arithmetic)?.root)
-}
-
 /// Source and target profile travel with the result of lowering. There is
 /// deliberately no constructor accepting a separately supplied Solve root.
 pub struct AlgorithmBlockRefinement<'source> {
     package: &'source AlgorithmCodePackage,
-    root: SolveAlgorithmBlock,
+    root: RefinedAlgorithmBlock,
 }
 
 impl<'source> AlgorithmBlockRefinement<'source> {
@@ -487,56 +473,142 @@ impl<'source> AlgorithmBlockRefinement<'source> {
         package: &'source AlgorithmCodePackage,
         arithmetic: SolveArithmeticProfile,
     ) -> Result<Self, AlgorithmBlockLowerError> {
-        let root = lower_checked(package.checked_block(), arithmetic)?;
+        let root = lower_algorithm_block(package, arithmetic)?;
         Ok(Self { package, root })
     }
 
+    #[must_use]
     pub fn package(&self) -> &'source AlgorithmCodePackage {
         self.package
     }
-    pub fn root(&self) -> &SolveAlgorithmBlock {
-        &self.root
-    }
 
-    /// Compatibility boundary for callers holding detached checked IR.
-    /// Reconstruct the actual executable product and compare every field.
-    /// Only the fresh root is used. Digests are for traceability alone.
-    pub fn verify_detached(
-        source: &CheckedAlgorithmBlock,
-        claimed: &SolveAlgorithmBlock,
-    ) -> Result<SolveAlgorithmBlock, AlgorithmBlockLowerError> {
-        let issued = lower_checked(source, claimed.arithmetic())?;
-        if &issued != claimed {
-            return Err(unsupported(
-                "Solve refinement does not match its checked source",
-                source.block().span,
-            ));
-        }
-        Ok(issued)
+    #[must_use]
+    pub fn root(&self) -> &RefinedAlgorithmBlock {
+        &self.root
     }
 }
 
-fn lower_checked(
-    source: &CheckedAlgorithmBlock,
+/// An immutable refinement and its originating checked syntax tree. Only
+/// the lowering below issues this correlation. Cloning a checked package
+/// retains the same tree, while rebuilding a package requires fresh checks.
+#[derive(Clone, Debug)]
+pub struct RefinedAlgorithmBlock {
+    source: CheckedAlgorithmBlock,
+    program: SolveAlgorithmBlock,
+    fusion_permitted: bool,
+    fusion: Option<Box<fusion::Witness>>,
+    policy: EmissionPolicy,
+    choices: Box<[ProductChoice]>,
+    workspace: SolveBlockWorkspace,
+}
+
+impl RefinedAlgorithmBlock {
+    /// A package can be cloned and relabeled without replacing its checked
+    /// tree. Such a clone cannot reuse an earlier deployment refinement.
+    #[must_use]
+    pub fn refines_package(&self, package: &AlgorithmCodePackage) -> bool {
+        self.refines(package.checked_block())
+            && package.emission_policy() == self.policy
+            && package.permits_static_call_fusion() == self.fusion_permitted
+            && package.product_choices() == self.choices.as_ref()
+    }
+
+    #[must_use]
+    pub fn logical_program(&self) -> &SolveAlgorithmBlock {
+        self.fusion
+            .as_ref()
+            .map_or(&self.program, |proof| &proof.logical)
+    }
+
+    /// Dynamic pure call occurrences (owner name, source span, first equivalent
+    /// occurrence) in evaluation order. Empty on the portable schedule.
+    #[must_use]
+    pub fn shared_calls(&self) -> &[(String, Span, usize)] {
+        self.fusion.as_ref().map_or(&[], |proof| &proof.calls)
+    }
+
+    #[must_use]
+    pub fn workspace(&self) -> &SolveBlockWorkspace {
+        &self.workspace
+    }
+
+    #[must_use]
+    pub fn refines(&self, source: &CheckedAlgorithmBlock) -> bool {
+        std::ptr::eq(self.source.block(), source.block())
+    }
+}
+
+impl std::ops::Deref for RefinedAlgorithmBlock {
+    type Target = SolveAlgorithmBlock;
+    fn deref(&self) -> &Self::Target {
+        &self.program
+    }
+}
+
+/// Refine `package`'s checked block into a Solve block typed under
+/// `arithmetic`. Its functions are issued primal, as a block requires, so the
+/// same package and profile issue the same block and digest for every
+/// consumer.
+pub fn lower_algorithm_block(
+    package: &AlgorithmCodePackage,
     arithmetic: SolveArithmeticProfile,
-) -> Result<SolveAlgorithmBlock, AlgorithmBlockLowerError> {
-    let block = source.block();
+) -> Result<RefinedAlgorithmBlock, AlgorithmBlockLowerError> {
+    use rumoca_ir_galec::package::ScalarizePolicy;
+
+    let source = package.checked_block().clone();
+    let policy = package.emission_policy();
+    let choices = package.product_choices();
+    let scalarize = if choices.contains(&ProductChoice::Scalar) {
+        ScalarizePolicy::CostModel
+    } else {
+        ScalarizePolicy::Never
+    };
+    // Public package builders can supply declarations without a graph.
+    // They cannot make a compact claim on a portable workspace or label
+    // unscoped scalarization as a checked product projection.
+    if policy.scalarize != scalarize
+        || (!choices.is_empty()
+            && (!policy.tile_contractions || source.block().protected_functions.is_empty()))
+    {
+        return Err(AlgorithmBlockLowerError::Workspace(
+            "inconsistent product choices and emission policy".to_owned(),
+        ));
+    }
+    let fusion_permitted = package.permits_static_call_fusion();
+    let (program, fusion) = lower_checked_algorithm_block(&source, arithmetic, fusion_permitted)?;
+    let workspace = program
+        .workspace_layout(policy.tile_contractions)
+        .map_err(AlgorithmBlockLowerError::Workspace)?;
+    Ok(RefinedAlgorithmBlock {
+        source,
+        program,
+        fusion_permitted,
+        fusion,
+        policy,
+        choices: package.product_choices().into(),
+        workspace,
+    })
+}
+
+fn lower_checked_algorithm_block(
+    checked: &CheckedAlgorithmBlock,
+    arithmetic: SolveArithmeticProfile,
+    fuse: bool,
+) -> Result<(SolveAlgorithmBlock, Option<Box<fusion::Witness>>), AlgorithmBlockLowerError> {
+    let block = checked.block();
     require_supported_block(block)?;
-    let scope = block_scope(source, arithmetic)?;
+    let scope = block_scope(checked, arithmetic)?;
     // Refuse every unsupported construct before any program is built, so the
     // builder closures below meet only construction errors.
-    let checked = |method, body: &BlockMethod| {
-        let method_scope = method_scope(&scope, method, body)?;
-        check_statements(&method_scope, &body.statements)?;
-        Ok::<_, AlgorithmBlockLowerError>(method_scope)
-    };
-    let startup = checked(Method::Startup, &block.startup)?;
-    let recalibrate = checked(Method::Recalibrate, &block.recalibrate)?;
-    let do_step = checked(Method::DoStep, &block.do_step)?;
-    let _startup_proof = rumoca_ir_galec::startup_initialization::StartupInitialization::construct(
-        source,
-    )
-    .map_err(|error| unsupported("block state not definitely assigned by Startup", error.span))?;
+    let mut methods = Vec::new();
+    for kind in SolveBlockMethodKind::ALL {
+        let body = block.method(source_method(kind));
+        let method = method_scope(&scope, Method::Interface(kind), body)?;
+        check_statements(&method, &body.statements)?;
+        methods.push((method, body));
+    }
+    rumoca_ir_galec::startup_initialization::StartupInitialization::construct(checked)
+        .map_err(|error| unsupported("incomplete block initialization", error.span))?;
     let slots = scope
         .block
         .iter()
@@ -554,13 +626,10 @@ fn lower_checked(
         })
         .collect::<Vec<_>>();
     let (functions, function_sources, status_bindings) = lower_functions(block, &scope)?;
-    for (scope, body) in [
-        (&startup, &block.startup),
-        (&recalibrate, &block.recalibrate),
-        (&do_step, &block.do_step),
-    ] {
-        require_fault_visible_state(scope, &body.statements)?;
-        require_defined_reads(scope, &body.statements)?;
+    // Call summaries exist only after the functions have been lowered.
+    for (method, body) in &methods {
+        require_fault_visible_state(method, &body.statements)?;
+        require_defined_reads(method, &body.statements)?;
     }
     let mut refined = SolveAlgorithmBlock::construct_with_functions(
         arithmetic,
@@ -570,20 +639,13 @@ fn lower_checked(
             sources: function_sources,
             status_bindings,
         },
-        |builder, slots| lower_method(builder, slots, &startup, &block.startup),
-        |builder, slots| lower_method(builder, slots, &recalibrate, &block.recalibrate),
-        |builder, slots| lower_method(builder, slots, &do_step, &block.do_step),
+        |kind, builder, slots| {
+            let (scope, body) = &methods[kind as usize];
+            lower_method(builder, slots, scope, body)
+        },
     )
     .map_err(AlgorithmBlockLowerError::Construction)?;
-    for (scope, body, kind) in [
-        (&startup, &block.startup, SolveBlockMethodKind::Startup),
-        (
-            &recalibrate,
-            &block.recalibrate,
-            SolveBlockMethodKind::Recalibrate,
-        ),
-        (&do_step, &block.do_step, SolveBlockMethodKind::DoStep),
-    ] {
+    for (kind, (scope, body)) in SolveBlockMethodKind::ALL.into_iter().zip(&methods) {
         let declared = declared_signals(scope, body)?;
         refined = refined
             .with_method_escapes(
@@ -592,7 +654,16 @@ fn lower_checked(
             )
             .map_err(AlgorithmBlockLowerError::Construction)?;
     }
-    Ok(refined)
+    if fuse && let Some((deployed, calls)) = fusion::deploy(&refined, block, &methods) {
+        return Ok((
+            deployed,
+            Some(Box::new(fusion::Witness {
+                logical: refined,
+                calls,
+            })),
+        ));
+    }
+    Ok((refined, None))
 }
 
 /// A method's `signals` clause is its declared escape set. With no
@@ -634,7 +705,8 @@ fn block_provenance(block: &Block) -> Option<Span> {
         .iter()
         .map(|variable| variable.decl.span)
         .chain(block.protected.iter().map(|entity| entity.decl.span));
-    let statements = [&block.startup, &block.recalibrate, &block.do_step]
+    let statements = BlockMethodKind::ALL
+        .map(|kind| block.method(kind))
         .into_iter()
         .flat_map(|method| method.statements.iter().map(|statement| statement.span));
     std::iter::once(block.span)
@@ -651,11 +723,18 @@ fn block_scope(
     let mut variables = Vec::new();
     for interface in &block.interface {
         let (storage, lifecycle) = match interface.kind {
-            InterfaceKind::Input => (SolveStorageClass::Input, Lifecycle::BoundaryOnly),
-            InterfaceKind::Output => (SolveStorageClass::Output, Lifecycle::Any),
-            InterfaceKind::TunableParameter => {
-                (SolveStorageClass::TunableParameter, Lifecycle::StartupOnly)
-            }
+            InterfaceKind::Input => (
+                SolveStorageClass::Input,
+                Lifecycle::InitializedBy(SolveBlockMethodKind::InitializeInputs),
+            ),
+            InterfaceKind::Output => (
+                SolveStorageClass::Output,
+                Lifecycle::InitializedBy(SolveBlockMethodKind::InitializeStatesAndOutputs),
+            ),
+            InterfaceKind::TunableParameter => (
+                SolveStorageClass::TunableParameter,
+                Lifecycle::InitializedBy(SolveBlockMethodKind::InitializeTunableParameters),
+            ),
         };
         variables.push(variable(&interface.decl, storage, lifecycle, arithmetic)?);
     }
@@ -663,15 +742,16 @@ fn block_scope(
         let (storage, lifecycle) = match entity.kind {
             ProtectedKind::DependentParameter => (
                 SolveStorageClass::CalculatedParameter,
-                Lifecycle::StartupAndRecalibrate,
+                Lifecycle::InitializedBy(SolveBlockMethodKind::InitializeDependentParameters),
             ),
-            // Assigned once by Startup and immutable afterwards: a
-            // writable slot whose only store site is Startup.
             ProtectedKind::Constant => (
                 SolveStorageClass::CalculatedParameter,
-                Lifecycle::StartupOnly,
+                Lifecycle::InitializedBy(SolveBlockMethodKind::InitializeConstants),
             ),
-            ProtectedKind::State => (SolveStorageClass::PersistentState, Lifecycle::Any),
+            ProtectedKind::State => (
+                SolveStorageClass::PersistentState,
+                Lifecycle::InitializedBy(SolveBlockMethodKind::InitializeStatesAndOutputs),
+            ),
         };
         variables.push(variable(&entity.decl, storage, lifecycle, arithmetic)?);
     }
@@ -679,6 +759,13 @@ fn block_scope(
     // status bits take the block's first exact span.
     let provenance = block_provenance(block)
         .ok_or_else(|| unsupported("block without source provenance", block.span))?;
+    // Synthetic status slots are accessible only by their issued indices.
+    // A quoted user identifier can have exactly the same display spelling.
+    let by_name = variables
+        .iter()
+        .enumerate()
+        .map(|(index, variable)| (variable.name.clone(), index))
+        .collect();
     let mut status = [0; 6];
     for (index, (_, name)) in SIGNALS.iter().enumerate() {
         status[index] = variables.len();
@@ -693,11 +780,6 @@ fn block_scope(
             span: provenance,
         });
     }
-    let by_name = variables
-        .iter()
-        .enumerate()
-        .map(|(index, variable)| (variable.name.clone(), index))
-        .collect();
     Ok(BlockScope {
         arithmetic,
         block: variables,
@@ -936,13 +1018,16 @@ fn literal_number(expression: &Expression) -> Option<Literal> {
 
 fn block_access(variable: &Variable) -> SolveSlotAccess {
     // Every block slot has some store site: inputs are saturated at method
-    // boundaries and parameters are written by Startup. The
+    // boundaries and parameters have explicit initializers. The
     // lifecycle check above is what limits the store sites.
     let _ = variable;
     SolveSlotAccess::ReadWrite
 }
 
 fn block_source_kind(variable: &Variable) -> SolveAlgorithmCodeEntityKind {
+    if variable.lifecycle == Lifecycle::InitializedBy(SolveBlockMethodKind::InitializeConstants) {
+        return SolveAlgorithmCodeEntityKind::BlockConstant;
+    }
     match variable.storage {
         SolveStorageClass::CalculatedParameter | SolveStorageClass::PersistentState => {
             SolveAlgorithmCodeEntityKind::Protected
@@ -972,14 +1057,11 @@ impl<'p> Env<'p> {
         })
     }
 
-    /// Whether a value can be carried here. Even an unassigned Startup
-    /// output must be carried out of its first loop or conditional. The
-    /// separate read proof prevents observing a synthetic seed.
+    /// Synthetic seeds carry the first writes out of branches or loops.
+    /// The independent read proof prevents a source read of a seed.
     fn available(&self, scope: &MethodScope<'_>, id: VarId) -> bool {
         self.values.contains_key(&id)
-            || (self.slots.is_some()
-                && (scope.starts_initialized(id)
-                    || (scope.method == Method::Startup && matches!(id, VarId::Block(_)))))
+            || (self.slots.is_some() && (scope.starts_initialized(id) || scope.initializes(id)))
     }
 
     fn read(
@@ -997,10 +1079,7 @@ impl<'p> Env<'p> {
             .ok_or(SolveProgramConstructionError::UninitializedSlot { provenance: span })?;
         // Never fetch uninitialized caller storage for a fold seed,
         // branch capture or the original tensor of an element store.
-        let value = if scope.method == Method::Startup
-            && matches!(id, VarId::Block(_))
-            && !scope.variable(id).startup_input()
-        {
+        let value = if scope.initializes(id) {
             zero_filled(builder, scope.scope.arithmetic, &scope.value_type(id), span)?
         } else {
             builder.load(slot, span)?
@@ -1069,23 +1148,16 @@ fn lower_method<'p>(
         (0..scope.locals.len()).map(VarId::Local),
         method_span,
     )?;
-    // Recalibrate and DoStep also saturate on entry, after the clear: the
-    // caller may have written an out-of-range input or parameter since the
-    // last return (`rumoca-eval-galec` `invoke`, `limit_at_entry`).
-    if scope.method != Method::Startup {
-        lower_limit_target(
-            builder,
-            scope,
-            &mut env,
-            &LimitTarget::SelfState,
-            method_span,
-        )?;
-    }
+    // Only preceding classes can be read at entry. A host can supply
+    // parameters or inputs out of range between invocations.
+    lower_limit_target(
+        builder,
+        scope,
+        &mut env,
+        &LimitTarget::SelfState,
+        method_span,
+    )?;
     lower_statements(builder, scope, &mut env, &body.statements)?;
-    // StartupInitialization already proves coverage of all outputs and
-    // protected slots at exit, including writes in nonempty folds. Use
-    // that same contract for boundary saturation, without re-deriving a
-    // weaker statement-level set of writes.
     lower_limit_target(
         builder,
         scope,
@@ -1096,11 +1168,26 @@ fn lower_method<'p>(
     Ok(sources)
 }
 
+const fn source_method(kind: SolveBlockMethodKind) -> BlockMethodKind {
+    match kind {
+        SolveBlockMethodKind::InitializeConstants => BlockMethodKind::InitializeConstants,
+        SolveBlockMethodKind::InitializeTunableParameters => {
+            BlockMethodKind::InitializeTunableParameters
+        }
+        SolveBlockMethodKind::InitializeDependentParameters => {
+            BlockMethodKind::InitializeDependentParameters
+        }
+        SolveBlockMethodKind::InitializeInputs => BlockMethodKind::InitializeInputs,
+        SolveBlockMethodKind::InitializeStatesAndOutputs => {
+            BlockMethodKind::InitializeStatesAndOutputs
+        }
+        SolveBlockMethodKind::DoStep => BlockMethodKind::DoStep,
+    }
+}
+
 const fn method_name(method: Method) -> &'static str {
     match method {
-        Method::Startup => "Startup",
-        Method::Recalibrate => "Recalibrate",
-        Method::DoStep => "DoStep",
+        Method::Interface(kind) => source_method(kind).name(),
         Method::Function => "function",
     }
 }
@@ -1189,7 +1276,12 @@ fn lower_limit_target<'p>(
     let ids = match target {
         LimitTarget::SelfState => (0..scope.scope.block.len())
             .map(VarId::Block)
-            .filter(|&id| is_ranged(scope.variable(id)) && env.available(scope, id))
+            // A synthetic seed is not an initialized boundary value.
+            .filter(|&id| {
+                is_ranged(scope.variable(id))
+                    && (env.values.contains_key(&id)
+                        || (env.slots.is_some() && scope.starts_initialized(id)))
+            })
             .collect::<Vec<_>>(),
         LimitTarget::Reference(reference) => vec![resolved(scope, reference, span)?],
     };

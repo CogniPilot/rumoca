@@ -111,6 +111,37 @@ fn portable_real_filter_rejects_non_finite_values() {
     }
 }
 
+fn checked_fixture(mut block: galec::Block) -> Result<CheckedAlgorithmBlock, String> {
+    for variable in &mut block.interface {
+        variable.start = support::flat_zero(&variable.decl);
+    }
+    block.initialize_from_starts();
+    CheckedAlgorithmBlock::construct(block).map_err(|error| format!("{error:?}"))
+}
+
+#[test]
+fn generated_c_escapes_macros_and_numeric_prefix_tails() {
+    let mut block = galec::Block::new(galec::Name::ident("Reserved"));
+    block.interface = ["INT32_MAX", "rumoca_galec_1", "RUMOCA_example"]
+        .into_iter()
+        .map(|name| galec::InterfaceVariable {
+            kind: galec::InterfaceKind::Input,
+            decl: galec::VariableDeclaration::scalar(
+                galec::ScalarType::Real,
+                galec::Name::ident(name),
+            ),
+            start: None,
+        })
+        .collect();
+    let block = checked_fixture(block).expect("valid naming fixture");
+    for target in ["embedded-c-galec", "galec-production"] {
+        let header = render_block_fixture(&block, template_source(target, "model.h.jinja"));
+        for field in ["INT32_MAX_2", "id_1", "example"] {
+            assert!(header.contains(&format!("float {field};")), "{header}");
+        }
+    }
+}
+
 fn collision_block() -> CheckedAlgorithmBlock {
     let input = |name| galec::InterfaceVariable {
         kind: galec::InterfaceKind::Input,
@@ -128,7 +159,7 @@ fn collision_block() -> CheckedAlgorithmBlock {
         galec::ScalarType::Real,
         galec::Name::quoted("imu.valid"),
     )];
-    CheckedAlgorithmBlock::construct(block).expect("valid collision fixture")
+    checked_fixture(block).expect("valid collision fixture")
 }
 
 fn artifact_facts() -> serde_json::Value {
@@ -215,7 +246,15 @@ fn galec_c_symbols_are_collision_safe_reserved_disjoint_and_consistent() {
     );
     assert!(!header.contains("float imu_valid_2;"), "{header}");
     assert!(header.contains("constexpr_2State"), "{header}");
-    assert!(source.contains("void constexpr_2_startup"), "{source}");
+    assert!(
+        source.contains("void constexpr_2_initialize_constants"),
+        "{source}"
+    );
+    assert!(!source.contains("rumoca_galec_fault:"), "{source}");
+    assert!(
+        !source.contains("if (rumoca_galec_status != 0u)"),
+        "{source}"
+    );
     assert!(manifest.contains("name=\"constexpr_2State\""), "{manifest}");
     assert!(
         manifest.contains("<Component id=\"CO_1\" name=\"b\" typeDefRefId=\"TD_F32\""),
@@ -320,7 +359,7 @@ fn generated_prefix_block() -> CheckedAlgorithmBlock {
             ),
         }),
     ];
-    CheckedAlgorithmBlock::construct(block).expect("valid generated-prefix fixture")
+    checked_fixture(block).expect("valid generated-prefix fixture")
 }
 
 #[test]
@@ -396,7 +435,7 @@ fn generated_prefix_stem_block() -> CheckedAlgorithmBlock {
         input(galec::Name::ident("rumoca_galec")),
         input(galec::Name::quoted("rumoca.galec")),
     ];
-    CheckedAlgorithmBlock::construct(block).expect("valid generated-prefix-stem fixture")
+    checked_fixture(block).expect("valid generated-prefix-stem fixture")
 }
 
 /// Regression for a non-terminating allocation: the numbered fallback must
@@ -418,7 +457,7 @@ fn galec_c_symbols_terminate_when_the_fallback_stem_is_a_generated_prefix() {
         "a name that only borders the generated namespace stays as written: {header}"
     );
     assert!(
-        header.contains("float _rumoca_galec; /* declaration 3: rumoca.galec"),
+        header.contains("float id_rumoca_galec; /* declaration 3: rumoca.galec"),
         "the fallback must escape the base whose whole numbered family lands \
          inside the generated namespace: {header}"
     );
@@ -460,7 +499,7 @@ fn galec_c_symbols_let_legitimate_names_keep_their_spelling() {
         input(galec::Name::ident("rumoca_galec_x")),
         input(galec::Name::ident("x")),
     ];
-    let block = CheckedAlgorithmBlock::construct(block).expect("valid stealing fixture");
+    let block = checked_fixture(block).expect("valid stealing fixture");
     let header = render_block_fixture(&block, template_source("embedded-c-galec", "model.h.jinja"));
 
     assert!(
@@ -479,7 +518,7 @@ fn galec_c_symbols_let_legitimate_names_keep_their_spelling() {
         input(galec::Name::ident("rumoca_galec_x")),
         input(galec::Name::ident("y")),
     ];
-    let benign = CheckedAlgorithmBlock::construct(benign).expect("valid benign fixture");
+    let benign = checked_fixture(benign).expect("valid benign fixture");
     let header = render_block_fixture(
         &benign,
         template_source("embedded-c-galec", "model.h.jinja"),
@@ -530,14 +569,53 @@ fn galec_c_policy_reserves_the_helper_local_identifiers() {
 
     // A user function spelled like a helper local is renamed at file scope;
     // a state field of that spelling is a struct member and keeps it.
+    // Beta 2 shares one namespace for block variables and functions.
+    let block = helper_function_fixture("helper");
+    let header = render_block_fixture(&block, template_source("embedded-c-galec", "model.h.jinja"));
+    assert!(
+        header.contains("float k; /* declaration 1: k"),
+        "a struct member is in its own C namespace and must not be renamed: {header}"
+    );
+    let block = helper_function_fixture("k");
+    let source = render_block_fixture(&block, template_source("embedded-c-galec", "model.c.jinja"));
+    assert!(
+        source.contains("static int rumoca_galec_user_k_2(") && !source.contains("static int k("),
+        "a function spelled like a helper local must yield to it: {source}"
+    );
+}
+
+#[test]
+fn private_functions_cannot_collide_with_the_generated_public_abi() {
+    for name in [
+        "hypot",
+        "HelperLocals_initialize_inputs",
+        "HelperLocalsState",
+        "HelperLocalsScratch",
+    ] {
+        let block = helper_function_fixture(name);
+        for target in ["embedded-c-galec", "galec-production"] {
+            let source = render_block_fixture(&block, template_source(target, "model.c.jinja"));
+            assert!(!source.contains(&format!("static int {name}(")), "{source}");
+            let escaped = format!("rumoca_galec_user_{name}(");
+            assert_eq!(
+                source.matches(&escaped).count(),
+                2,
+                "definition and call: {source}"
+            );
+        }
+    }
+}
+
+fn helper_function_fixture(name: &str) -> CheckedAlgorithmBlock {
     let real = |name: &str| {
         galec::VariableDeclaration::scalar(galec::ScalarType::Real, galec::Name::ident(name))
     };
+    let input = if name == "k" { "u" } else { "k" };
     let mut block = galec::Block::new(galec::Name::ident("HelperLocals"));
     block.interface = vec![
         galec::InterfaceVariable {
             kind: galec::InterfaceKind::Input,
-            decl: real("k"),
+            decl: real(input),
             start: None,
         },
         galec::InterfaceVariable {
@@ -548,7 +626,7 @@ fn galec_c_policy_reserves_the_helper_local_identifiers() {
     ];
     block.protected_functions = vec![galec::UserFunction {
         kind: galec::FunctionKind::Stateless,
-        name: galec::Name::ident("k"),
+        name: galec::Name::ident(name),
         signals: Vec::new(),
         parameters: vec![
             galec::Parameter {
@@ -570,24 +648,13 @@ fn galec_c_policy_reserves_the_helper_local_identifiers() {
     block.do_step.statements = vec![galec::Spanned::dummy(galec::Statement::Assignment {
         target: galec::Reference::state(galec::Name::ident("y")),
         value: galec::Expression::Call(galec::FunctionCall {
-            function: galec::Name::ident("k"),
+            function: galec::Name::ident(name),
             arguments: vec![galec::Expression::Ref(galec::Reference::state(
-                galec::Name::ident("k"),
+                galec::Name::ident(input),
             ))],
         }),
     })];
-    let block = CheckedAlgorithmBlock::construct(block).expect("valid helper-local fixture");
-
-    let header = render_block_fixture(&block, template_source("embedded-c-galec", "model.h.jinja"));
-    assert!(
-        header.contains("float k; /* declaration 1: k"),
-        "a struct member is in its own C namespace and must not be renamed: {header}"
-    );
-    let source = render_block_fixture(&block, template_source("embedded-c-galec", "model.c.jinja"));
-    assert!(
-        source.contains("static int k_2(") && !source.contains("static int k("),
-        "a function spelled like a helper local must yield to it: {source}"
-    );
+    checked_fixture(block).expect("valid helper-local fixture")
 }
 
 /// The reduction is a C-target emission choice and must leave the normative
@@ -635,7 +702,7 @@ fn square_block(value: galec::Expression) -> CheckedAlgorithmBlock {
         target: galec::Reference::state(galec::Name::ident("y")),
         value,
     })];
-    CheckedAlgorithmBlock::construct(block).expect("valid square fixture")
+    checked_fixture(block).expect("valid square fixture")
 }
 
 #[test]
@@ -975,8 +1042,13 @@ fn galec_c_symbol_policy_has_exactly_one_declaration_site() {
         policy.contains("{%- set reserved = ["),
         "the shared policy must declare the reserved list: {policy}"
     );
+    let prefix = "rumoca_";
+    let namespaces = format!(
+        r#""generated_prefixes": ["{prefix}galec_", "{}", "_"]"#,
+        prefix.to_ascii_uppercase()
+    );
     assert!(
-        policy.contains("\"generated_prefixes\": [\"rumoca_galec_\"]"),
+        policy.contains(&namespaces),
         "the shared policy must declare the generated namespace: {policy}"
     );
     assert_eq!(
@@ -1192,5 +1264,27 @@ fn galec_c_artifacts_agree_on_one_state_field_ordering() {
         fields, components,
         "LogicalData components must name the same fields, in the same order, as \
          the generated struct — both resolve through one shared allocation"
+    );
+}
+
+#[test]
+fn both_renderers_require_the_issued_deployment() {
+    use rumoca_ir_galec::package::ProductChoice;
+    let (package, refined) = support::refine(&collision_block()).expect("fixture refines");
+    let sources = rumoca_core::SourceMap::new();
+    let check = |package: &rumoca_ir_galec::package::AlgorithmCodePackage, expected| {
+        let standalone = super::SolveBlockTemplateRenderer::new(package, &refined, &sources);
+        let paired =
+            super::AlgorithmCodeTemplateRenderer::with_solve_block(package, &refined, &sources);
+        assert_eq!(standalone.is_ok(), expected);
+        assert_eq!(paired.is_ok(), expected);
+    };
+    check(&package.clone(), true);
+    let mut policy = package.emission_policy();
+    policy.tile_contractions = !policy.tile_contractions;
+    check(&package.clone().with_emission_policy(policy), false);
+    check(
+        &package.with_product_choices(vec![ProductChoice::Scalar]),
+        false,
     );
 }

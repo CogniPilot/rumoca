@@ -192,7 +192,7 @@ const DISCLOSURE: &str = "How this block was built";
 /// this fixture.
 fn defines_function(generated: &str, name: &str) -> bool {
     // A function owner returns its fault flag (#483: Solve-printed C).
-    generated.contains(&format!("static int {name}("))
+    generated.contains(&format!("static int rumoca_galec_user_{name}("))
 }
 
 /// The fully structured emission is what no flag produces, is reachable by
@@ -562,6 +562,181 @@ fn every_inline_setting_computes_bit_identical_values() {
             observed, structured,
             "`--inline-policy {inline}` changed what the block computes"
         );
+    }
+}
+
+/// A directory target can choose inlining for its executable projection.
+/// The caller can override it, even back to an explicitly structured policy.
+#[cfg(feature = "fmu-packaging")]
+#[test]
+fn manifest_inline_policy_shapes_only_c_and_yields_to_cli_overrides() {
+    let dir = tempdir().unwrap();
+    let file = write_fixture(dir.path(), MODEL, FIXTURE);
+    let target = dir.path().join("configured");
+    let builtin = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../rumoca-phase-codegen/src/templates/galec-production");
+    super::cli_target_galec_production::copy_tree(&builtin, &target);
+    let manifest = target.join("target.toml");
+    let original = fs::read_to_string(&manifest).unwrap();
+    fs::write(&manifest, format!("inline_policy = \"all\"\n{original}")).unwrap();
+    let build = |name: &str, flags: &[&str]| {
+        let output = dir.path().join(name);
+        let result = run_compile_target_with(&file, target.to_str().unwrap(), &output, flags);
+        assert!(
+            result.status.success(),
+            "{flags:?}: {}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        let root = output.join(MODEL);
+        let alg = fs::read_to_string(root.join(format!("AlgorithmCode/{MODEL}.alg"))).unwrap();
+        let c = fs::read_to_string(root.join(format!("ProductionCode/{MODEL}.c"))).unwrap();
+        (alg, c)
+    };
+    let (reference, configured) = build("default", &[]);
+    assert!(reference.contains("squareTwice"));
+    assert!(configured.contains("inline policy:    all"));
+    assert!(configured.contains("scalarize policy: never"));
+    assert!(!defines_function(&configured, "squareTwice"));
+    assert!(defines_function(&configured, "keepAsCall"));
+    let (algorithm, structured) = build("explicit", &["--inline-policy", "none"]);
+    assert_eq!(algorithm, reference);
+    assert!(defines_function(&structured, "squareTwice"));
+    assert!(!structured.contains(DISCLOSURE));
+    let (algorithm, preset) = build("preset", &["--emission-policy", "reviewable"]);
+    assert_eq!(algorithm, reference);
+    assert_eq!(preset, structured);
+}
+
+#[test]
+fn embedded_schedule_refuses_even_explicit_default_emission_flags() {
+    let dir = tempdir().unwrap();
+    let file = write_fixture(dir.path(), MODEL, FIXTURE);
+    let target = dir.path().join("scheduled");
+    fs::create_dir(&target).unwrap();
+    fs::write(target.join("model.c.jinja"), "unexpected output").unwrap();
+    fs::write(
+        target.join("target.toml"),
+        r#"version = 1
+ir = "algorithm-block"
+reads = ["solve"]
+[integer]
+minimum = -2147483648
+maximum = 2147483647
+[capabilities]
+[[files]]
+path = "model.c"
+template = "model.c.jinja"
+[embedded_schedule]
+profile = "example-c99"
+objective = "flash"
+max_flash_bytes = 2048
+max_scratch_bytes = 64
+max_stack_bytes = 32
+max_ram_bytes = 256
+[[embedded_schedule.candidates]]
+inline_policy = "none"
+solve_blake3 = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+step_sha256 = "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"
+flash_bytes = 1024
+scratch_bytes = 32
+nonstack_ram_bytes = 128
+stack_bound_bytes = 16
+"#,
+    )
+    .unwrap();
+    for flags in [
+        ["--inline-policy", "none"],
+        ["--scalarize-policy", "never"],
+        ["--emission-policy", "reviewable"],
+    ] {
+        let out = dir.path().join("refused");
+        let result = run_compile_target_with(&file, target.to_str().unwrap(), &out, &flags);
+        let error = super::cli_support::strip_ansi(&String::from_utf8_lossy(&result.stderr));
+        assert!(!result.status.success(), "accepted {flags:?}");
+        assert!(error.contains("[embedded_schedule] conflicts"), "{error}");
+        assert!(!out.exists(), "conflicts must be rejected before rendering");
+    }
+}
+
+/// A scalar result can depend on every pass through a bounded loop. An
+/// expression-only substitution used to silently keep just the first pass.
+/// The numerical battery gate also checks all 64 outputs of this function.
+#[test]
+fn all_preserves_scalar_reductions_as_calls() {
+    let dir = tempdir().unwrap();
+    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join(
+        "../../infra/verification/fixtures/generator-comparison/BatteryComparison/package.mo",
+    );
+    let out = dir.path().join("current");
+    let result = run_compile_target_with(
+        &file,
+        TARGET,
+        &out,
+        &[
+            "--model",
+            "BatteryComparison.Current",
+            "--inline-policy",
+            "all",
+        ],
+    );
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let code = fs::read_to_string(out.join("BatteryComparison_Current.c")).unwrap();
+    assert!(defines_function(&code, "currentDraw"), "{code}");
+}
+
+#[cfg(feature = "fmu-packaging")]
+#[test]
+fn stale_or_oversized_schedules_cannot_emit_a_product() {
+    let dir = tempdir().unwrap();
+    let file = write_fixture(dir.path(), MODEL, FIXTURE);
+    let target = dir.path().join("schedule");
+    let builtin = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../rumoca-phase-codegen/src/templates/galec-production");
+    super::cli_target_galec_production::copy_tree(&builtin, &target);
+    let manifest = target.join("target.toml");
+    let original = fs::read_to_string(&manifest).unwrap();
+    let base = generate(&[]);
+    let digest = &base
+        .split_once("Solve program digest (BLAKE3): ")
+        .unwrap()
+        .1[..64];
+    for (id, error) in [
+        ("0".repeat(64), "stale embedded schedule"),
+        (digest.to_string(), "no feasible embedded schedule"),
+    ] {
+        fs::write(
+            &manifest,
+            format!(
+                r#"{original}
+[embedded_schedule]
+profile = "synthetic-test"
+objective = "flash"
+max_flash_bytes = 1024
+max_scratch_bytes = 40
+max_ram_bytes = 130
+max_stack_bytes = 80
+[[embedded_schedule.candidates]]
+inline_policy = "none"
+solve_blake3 = "{id}"
+step_sha256 = "{id}"
+flash_bytes = 1024
+scratch_bytes = 40
+nonstack_ram_bytes = 100
+stack_bound_bytes = 31
+"#
+            ),
+        )
+        .unwrap();
+        let out = dir.path().join("refused");
+        let result = run_compile_target_with(&file, target.to_str().unwrap(), &out, &[]);
+        let message = super::cli_support::strip_ansi(&String::from_utf8_lossy(&result.stderr));
+        assert!(!result.status.success());
+        assert!(message.contains(error), "{message}");
+        assert!(!out.exists());
     }
 }
 

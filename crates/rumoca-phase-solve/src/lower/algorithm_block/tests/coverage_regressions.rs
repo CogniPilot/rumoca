@@ -14,7 +14,7 @@ pub(super) fn compare_step(block: Block, inputs: &[(&str, f64)], expected: &[(&s
         rumoca_ir_galec::package::CheckedAlgorithmBlock::construct(package.block().clone())
             .unwrap();
     let mut oracle = Evaluator::new(&checked, IntegerDomain::signed_32()).unwrap();
-    let mut state = vec![None; solve.slots().len()];
+    let mut state = initialized_constants(&solve);
     for &(name, value) in inputs {
         oracle.set_state(name, Value::Real(value)).unwrap();
         let index = solve
@@ -25,8 +25,12 @@ pub(super) fn compare_step(block: Block, inputs: &[(&str, f64)], expected: &[(&s
         state[index] = Some(real64(value));
     }
     oracle.startup().unwrap();
-    rumoca_eval_solve::eval_algorithm_method(&solve, SolveBlockMethodKind::Startup, &mut state)
-        .unwrap();
+    rumoca_eval_solve::eval_algorithm_method(
+        &solve,
+        SolveBlockMethodKind::InitializeStatesAndOutputs,
+        &mut state,
+    )
+    .unwrap();
     oracle.do_step().unwrap();
     rumoca_eval_solve::eval_algorithm_method(&solve, SolveBlockMethodKind::DoStep, &mut state)
         .unwrap();
@@ -50,8 +54,9 @@ pub(super) fn compare_step(block: Block, inputs: &[(&str, f64)], expected: &[(&s
 #[test]
 fn saturation_inside_a_conditional_publishes_its_clamped_state() {
     // The region's limit reads and writes x; its clamped value must become
-    // the value published to the surrounding block, for both target forms.
-    for target in [LimitTarget::Reference(state("x")), LimitTarget::SelfState] {
+    // the value published to the surrounding block, for an explicit reference.
+    {
+        let target = LimitTarget::Reference(state("x"));
         let mut block = controller();
         block.do_step.locals.clear();
         block.do_step.statements = vec![at(
@@ -96,7 +101,12 @@ fn a_user_call_inside_a_builtin_keeps_its_declared_result_type() {
 fn missing_callee_summaries_refuse_a_region_until_the_effects_are_known() {
     let package = package(function_caller());
     let scope = block_scope(package.checked_block(), binary64()).unwrap();
-    let method = method_scope(&scope, Method::DoStep, &package.block().do_step).unwrap();
+    let method = method_scope(
+        &scope,
+        Method::Interface(SolveBlockMethodKind::DoStep),
+        &package.block().do_step,
+    )
+    .unwrap();
     // Signatures alone cannot prove that a call preserves fault-visible
     // state. This must fail closed before the callee-first pass populates it.
     let error = require_fault_visible_state(&method, &package.block().do_step.statements)

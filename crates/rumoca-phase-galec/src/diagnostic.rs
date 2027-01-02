@@ -170,14 +170,10 @@ pub enum GalecTargetError {
     #[error("start expressions form a dependency cycle through `{through}`")]
     StartDependencyCycle { through: String },
 
-    /// GAL-017: `Startup` may call builtins only, so a dependent parameter
-    /// bound to a Modelica function call has to be folded to a value. The
-    /// fold needs every input frozen when the code is generated; `reason`
-    /// says which requirement this binding does not meet.
+    /// The checked projection requires frozen arguments for this binding.
     #[error(
-        "dependent parameter `{variable}` is bound to a call to `{function}`, which \
-         Startup may not make, and the call could not be folded while the code was \
-         generated: {reason}"
+        "dependent parameter `{variable}` is bound to a call to `{function}` that \
+         could not be folded while the code was generated: {reason}"
     )]
     DependentParameterNotFoldable {
         variable: String,
@@ -226,7 +222,7 @@ pub enum GalecTargetError {
         span: Option<Span>,
     },
 
-    /// GAL-025: initial equations are a projection-scope rejection. Startup
+    /// GAL-025: initial equations are a projection-scope rejection. Initialization
     /// is built from manifest `start` values (plus the dependent-parameter
     /// recomputation) only, so admitting a non-empty initialization
     /// partition would silently ignore the model's initial equations.
@@ -234,7 +230,7 @@ pub enum GalecTargetError {
         "model has {equations} scalar initial equation(s) \
          ({structured_families} structured initial-equation famil(y/ies)); \
          initial equations are not yet supported by the Rumoca GALEC \
-         projection (Startup initializes from `start` values only)"
+         projection (InitializeStatesAndOutputs initializes from `start` values only)"
     )]
     InitialEquations {
         equations: usize,
@@ -243,11 +239,11 @@ pub enum GalecTargetError {
 
     /// MLS §8.6: an `initial algorithm` that determines a discrete-time
     /// variable is an initialization-partition definition of that variable's
-    /// initial value. GALEC Startup initializes from `start` attributes only,
+    /// initial value. GALEC InitializeStatesAndOutputs initializes from `start` attributes only,
     /// so admitting one would silently start the block from the declared
     /// `start` instead of the determined value.
     #[error(
-        "model determines {definitions} discrete initial value(s) in an initial section; algorithm-determined initial values are not yet supported by the Rumoca GALEC projection (Startup initializes from `start` values only)"
+        "model determines {definitions} discrete initial value(s) in an initial section; algorithm-determined initial values are not yet supported by the Rumoca GALEC projection (InitializeStatesAndOutputs initializes from `start` values only)"
     )]
     InitialDiscreteValues { definitions: usize },
 }

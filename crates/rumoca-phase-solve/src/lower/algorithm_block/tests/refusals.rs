@@ -31,7 +31,7 @@ fn local_reader(statements: Vec<Spanned<Statement>>) -> Block {
             start: Some(r(0.01)),
         },
     ];
-    block.startup.statements = vec![plain(state("y"), r(0.0))];
+    block.initialize_states_and_outputs.statements = vec![plain(state("y"), r(0.0))];
     block.do_step.locals = vec![real_decl(n("z"))];
     block.do_step.statements = statements;
     respan(&mut block);
@@ -49,22 +49,58 @@ fn when_flag(body: Vec<Spanned<Statement>>) -> Spanned<Statement> {
     )))
 }
 
-fn refine(block: Block) -> Result<SolveAlgorithmBlock, AlgorithmBlockLowerError> {
-    let package = AlgorithmCodePackage::construct(block, vec![None; 4], "period")
-        .expect("the block validates");
+fn refine(block: Block) -> Result<RefinedAlgorithmBlock, AlgorithmBlockLowerError> {
+    let package = try_package(block).expect("the block validates");
     lower_algorithm_block(&package, binary64())
+}
+
+// Solve tracks repeated guards and per-iteration facts more precisely than
+// the GALEC subset. Exercise that proof directly on the candidate body,
+// without ever lowering an unchecked program. For negative witnesses check
+// both diagnostic layers; for accepted packages also run full refinement.
+fn prove_defined(mut block: Block) -> Result<(), AlgorithmBlockLowerError> {
+    let checked = try_package(block.clone());
+    let functions = std::mem::take(&mut block.protected_functions);
+    let method = std::mem::take(&mut block.do_step);
+    let declarations = package(block);
+    let scope = block_scope(declarations.checked_block(), binary64())?;
+    let proof = if let Some(helper) = functions.last() {
+        let helper_scope = functions::function_scope(&scope, helper)?;
+        require_defined_function(&helper_scope, helper)
+    } else {
+        let step = method_scope(
+            &scope,
+            Method::Interface(SolveBlockMethodKind::DoStep),
+            &method,
+        )?;
+        require_defined_reads(&step, &method.statements)
+    };
+    match checked {
+        Ok(package) => {
+            proof.expect("GALEC construction must reject the unassigned-read witnesses");
+            lower_algorithm_block(&package, binary64()).map(|_| ())
+        }
+        Err(error) => {
+            let diagnostic = error.to_string();
+            assert!(
+                diagnostic.contains("EG043") || diagnostic.contains("EG012"),
+                "{error}"
+            );
+            proof
+        }
+    }
 }
 
 #[test]
 fn a_read_of_a_possibly_unassigned_local_is_refused() {
     // Regression: z is never assigned, and the oracle faults on the read.
-    let Err(error) = refine(local_reader(vec![plain(state("y"), lref("z"))])) else {
+    let Err(error) = prove_defined(local_reader(vec![plain(state("y"), lref("z"))])) else {
         panic!("an unassigned read is refused");
     };
     assert!(error.to_string().contains("unassigned local"), "{error}");
 
     // Assigned under `flag`, read under the same `flag`: proven.
-    refine(local_reader(vec![
+    prove_defined(local_reader(vec![
         when_flag(vec![plain(local("z"), sref("v"))]),
         when_flag(vec![plain(state("y"), lref("z"))]),
     ]))
@@ -72,7 +108,7 @@ fn a_read_of_a_possibly_unassigned_local_is_refused() {
 
     // Read outside the guard: refused.
     assert!(
-        refine(local_reader(vec![
+        prove_defined(local_reader(vec![
             when_flag(vec![plain(local("z"), sref("v"))]),
             plain(state("y"), lref("z")),
         ]))
@@ -114,7 +150,7 @@ fn a_function_output_unassigned_on_some_path_is_refused() {
         span: Span::DUMMY,
     }];
     respan(&mut block);
-    let Err(error) = refine(block) else {
+    let Err(error) = prove_defined(block) else {
         panic!("an output missing on one path is refused");
     };
     assert!(error.to_string().contains("output"), "{error}");
@@ -150,7 +186,7 @@ fn recomputed_guard(
     a_value: Expression,
     b_value: Expression,
     between: Vec<Spanned<Statement>>,
-) -> Result<SolveAlgorithmBlock, AlgorithmBlockLowerError> {
+) -> Result<(), AlgorithmBlockLowerError> {
     let mut statements = vec![
         plain(local("w"), sref("v")),
         short_circuit("a", a_value),
@@ -169,7 +205,7 @@ fn recomputed_guard(
     ]);
     block.do_step.signals = vec![PredefinedSignal::Nan];
     respan(&mut block);
-    refine(block)
+    prove_defined(block)
 }
 
 #[test]
@@ -231,7 +267,7 @@ fn a_limit_between_two_guards_forgets_the_guard() {
         .push(ranged(real_decl(n("g")), 0.0, 1.0));
     block.do_step.signals = vec![PredefinedSignal::Nan];
     respan(&mut block);
-    let Err(error) = refine(block) else {
+    let Err(error) = prove_defined(block) else {
         panic!("the limit invalidates the guard");
     };
     assert!(error.to_string().contains("unassigned local"), "{error}");
@@ -240,17 +276,18 @@ fn a_limit_between_two_guards_forgets_the_guard() {
 #[test]
 fn a_later_condition_that_faults_after_an_earlier_raise_is_refused() {
     // Regression: the first condition is false, `v > 0` raises NAN on the false
-    // path, then the next condition divides by zero. In one lazy region the
+    // path, then the next condition overflows. In one lazy region the
     // raise would be lost.
-    let division = builtin_call(
-        "divisionTowardsZero",
-        vec![Expression::Integer(1), Expression::Integer(0)],
+    let overflow = bin(
+        BinaryOp::Add,
+        Expression::Integer(2147483647),
+        Expression::Integer(1),
     );
     let selected = Expression::If(IfExpression::new(
         vec![
             (sref("flag"), r(1.0)),
             (bin(BinaryOp::Gt, sref("v"), r(0.0)), r(2.0)),
-            (bin(BinaryOp::Gt, division, Expression::Integer(0)), r(3.0)),
+            (bin(BinaryOp::Gt, overflow, Expression::Integer(0)), r(3.0)),
         ],
         r(4.0),
     ));
@@ -296,7 +333,7 @@ fn a_guard_on_a_rebound_iterator_proves_nothing() {
         over(1, on_two(vec![plain(local("z"), r(7.0))])),
         over(2, on_two(vec![plain(state("y"), lref("z"))])),
     ]);
-    let Err(error) = refine(block) else {
+    let Err(error) = prove_defined(block) else {
         panic!("a fact under a guard on an earlier iterator binding is not reused");
     };
     assert!(error.to_string().contains("unassigned local"), "{error}");
@@ -330,10 +367,12 @@ fn a_limited_local_has_no_assigned_range() {
             ],
         ))),
     ]);
-    block.do_step.locals = vec![
-        ranged(decl(ScalarType::Integer, "k", 1), 10.0, 20.0),
-        decl(ScalarType::Integer, "m", 2),
-    ];
+    let mut k = decl(ScalarType::Integer, "k", 1);
+    k.range = RangeAttributes {
+        min: Some(Expression::Integer(10)),
+        max: Some(Expression::Integer(20)),
+    };
+    block.do_step.locals = vec![k, decl(ScalarType::Integer, "m", 2)];
     respan(&mut block);
     let Err(error) = refine(block) else {
         panic!("the limit leaves k without the assigned range");
@@ -376,7 +415,7 @@ fn a_failed_startup_keeps_the_signals_it_raised() {
         decl: VariableDeclaration::scalar(ScalarType::Integer, n("count")),
         start: None,
     }];
-    block.startup.statements = vec![
+    block.initialize_states_and_outputs.statements = vec![
         plain(
             state("y"),
             Expression::If(IfExpression::new(
@@ -390,8 +429,7 @@ fn a_failed_startup_keeps_the_signals_it_raised() {
         ),
     ];
     respan(&mut block);
-    let package = AlgorithmCodePackage::construct(block, vec![None; 5], "period")
-        .expect("the block validates");
+    let package = try_package(block).expect("the block validates");
     let solve = lower_algorithm_block(&package, binary64()).expect("refined");
     let checked =
         rumoca_ir_galec::package::CheckedAlgorithmBlock::construct(package.block().clone())
@@ -402,18 +440,22 @@ fn a_failed_startup_keeps_the_signals_it_raised() {
         .set_state("k", Value::Integer(i32::MAX.into()))
         .unwrap();
     oracle.set_state("period", Value::Real(0.01)).unwrap();
-    let mut state = vec![None; solve.slots().len()];
+    let mut state = initialized_constants(&solve);
     state[0] = Some(real64(f64::NAN));
     state[1] = Some(int32(i32::MAX.into()));
     state[3] = Some(real64(0.01));
     let before = state.clone();
     assert!(oracle.startup().is_err());
     assert!(
-        rumoca_eval_solve::eval_algorithm_method(&solve, SolveBlockMethodKind::Startup, &mut state)
-            .is_err()
+        rumoca_eval_solve::eval_algorithm_method(
+            &solve,
+            SolveBlockMethodKind::InitializeStatesAndOutputs,
+            &mut state
+        )
+        .is_err()
     );
     assert!(oracle.active_signals().contains("NAN"));
-    let nan = 5 + NAN_SIGNAL;
+    let nan = 6 + NAN_SIGNAL;
     assert_eq!(solve_bits(state[nan].as_ref()), Bits::Boolean(true));
     for slot in 0..5 {
         assert_eq!(state[slot], before[slot], "slot {slot} is restored");
@@ -463,13 +505,13 @@ fn literal_element_writes_on_every_arm_define_the_array() {
             Some(else_body),
         )))
     };
-    refine(array_reader(vec![
+    prove_defined(array_reader(vec![
         chain(vec![plain(a(2), r(1.0)), plain(a(1), r(0.0))]),
         plain(state("y"), bin(BinaryOp::Add, a_read(1), a_read(2))),
     ]))
     .expect("every arm writes both elements");
 
-    let Err(error) = refine(array_reader(vec![
+    let Err(error) = prove_defined(array_reader(vec![
         chain(vec![plain(a(1), r(0.0))]),
         plain(state("y"), a_read(2)),
     ])) else {
@@ -482,7 +524,7 @@ fn literal_element_writes_on_every_arm_define_the_array() {
 fn an_element_written_this_iteration_is_readable_this_iteration() {
     let a_i = || element_ref("a", lsref("i"));
     // The tensor-contraction accumulator: a[i] := 0; a[i] := a[i] + v.
-    refine(array_reader(vec![
+    prove_defined(array_reader(vec![
         over_i(
             2,
             vec![
@@ -499,7 +541,7 @@ fn an_element_written_this_iteration_is_readable_this_iteration() {
 
     // Written under a guard, read outside it: refused.
     assert!(
-        refine(array_reader(vec![over_i(
+        prove_defined(array_reader(vec![over_i(
             2,
             vec![
                 when_flag(vec![plain(a_i(), r(0.0))]),
@@ -520,7 +562,7 @@ fn an_element_written_this_iteration_is_readable_this_iteration() {
             body,
         )))
     };
-    let Err(error) = refine(array_reader(vec![
+    let Err(error) = prove_defined(array_reader(vec![
         over_i(1, vec![plain(a_i(), sref("v"))]),
         over_two(vec![plain(state("y"), Expression::Ref(a_i()))]),
     ])) else {
@@ -529,7 +571,7 @@ fn an_element_written_this_iteration_is_readable_this_iteration() {
     assert!(error.to_string().contains("unassigned local"), "{error}");
 
     // What a loop wrote is known element by element afterwards: a[1] here.
-    refine(array_reader(vec![
+    prove_defined(array_reader(vec![
         over_i(1, vec![plain(a_i(), sref("v"))]),
         over_i(1, vec![plain(state("y"), Expression::Ref(a_i()))]),
     ]))
@@ -555,7 +597,7 @@ fn power_operations(value: Expression) -> Result<Vec<serde_json::Value>, Algorit
             start: Some(r(0.01)),
         },
     ];
-    block.startup.statements = vec![plain(state("y"), r(0.0))];
+    block.initialize_states_and_outputs.statements = vec![plain(state("y"), r(0.0))];
     block.do_step.statements = vec![plain(state("y"), value)];
     respan(&mut block);
     let refined = refine(block)?;
@@ -637,7 +679,7 @@ fn a_squared_base_is_evaluated_once() {
     // Call base: `max` selects once, and that selection is squared.
     let call = power_operations(pow(
         Expression::Call(rumoca_ir_galec::ast::FunctionCall {
-            function: n("max"),
+            function: n("rmax"),
             arguments: vec![sref("a"), r(1.0)],
         }),
         real_two(),
@@ -696,18 +738,10 @@ fn a_state_written_only_conditionally_by_startup_is_refused() {
     // A write under `if` leaves the other arm's value indeterminate, so it
     // does not count as Startup defining the output.
     let mut block = local_reader(vec![plain(state("y"), r(1.0))]);
-    block.startup.statements = vec![when_flag(vec![plain(state("y"), r(0.0))])];
+    block.initialize_states_and_outputs.statements =
+        vec![when_flag(vec![plain(state("y"), r(0.0))])];
     respan(&mut block);
-    let Err(error) = refine(block) else {
-        panic!("a conditional-only Startup write is refused");
-    };
-    assert_eq!(error.code(), EL007_UNSUPPORTED_ALGORITHM_CODE);
-    assert!(
-        error
-            .to_string()
-            .contains("not definitely assigned by Startup"),
-        "{error}"
-    );
+    assert!(try_package(block).is_err());
 }
 
 /// `local_reader` with a local `m[2, 2]` beside `z`.
@@ -753,7 +787,7 @@ fn a_shared_iterator_writes_only_its_diagonal() {
             vec![plain(m_at(lsref("i"), lsref("i")), sref("v"))],
         )
     };
-    refine(matrix_reader(vec![
+    prove_defined(matrix_reader(vec![
         diagonal(),
         plain(
             state("y"),
@@ -761,7 +795,7 @@ fn a_shared_iterator_writes_only_its_diagonal() {
         ),
     ]))
     .expect("m[2, 2] is on the written diagonal");
-    let Err(error) = refine(matrix_reader(vec![
+    let Err(error) = prove_defined(matrix_reader(vec![
         diagonal(),
         plain(
             state("y"),
@@ -774,30 +808,31 @@ fn a_shared_iterator_writes_only_its_diagonal() {
 }
 
 #[test]
-fn a_zero_trip_nested_loop_writes_nothing() {
-    // Regression: the inner loop over j = 2:1 never runs.
-    let Err(error) = refine(matrix_reader(vec![
-        over(
-            "i",
-            1,
-            1,
-            vec![over(
-                "j",
-                2,
+fn a_descending_nested_loop_defines_the_written_cell_only() {
+    let read = |column| {
+        matrix_reader(vec![
+            over(
+                "i",
                 1,
-                vec![plain(
-                    m_at(Expression::Integer(1), Expression::Integer(1)),
-                    sref("v"),
+                1,
+                vec![over(
+                    "j",
+                    2,
+                    1,
+                    vec![plain(
+                        m_at(Expression::Integer(1), Expression::Integer(1)),
+                        sref("v"),
+                    )],
                 )],
-            )],
-        ),
-        plain(
-            state("y"),
-            Expression::Ref(m_at(Expression::Integer(1), Expression::Integer(1))),
-        ),
-    ])) else {
-        panic!("a write inside a zero-trip loop is not a write");
+            ),
+            plain(
+                state("y"),
+                Expression::Ref(m_at(Expression::Integer(1), Expression::Integer(column))),
+            ),
+        ])
     };
+    prove_defined(read(1)).expect("the implicit descending range 2:1 runs twice");
+    let error = prove_defined(read(2)).expect_err("the other cell remains undefined");
     assert!(error.to_string().contains("unassigned local"), "{error}");
 }
 
@@ -824,7 +859,7 @@ fn a_shadowed_iterator_never_covers_a_whole_array() {
             Expression::Ref(m_at(Expression::Integer(1), Expression::Integer(2))),
         )
     };
-    let Err(error) = refine(matrix_reader(vec![shadowed(), off_diagonal()])) else {
+    let Err(error) = prove_defined(matrix_reader(vec![shadowed(), off_diagonal()])) else {
         panic!("a shadowed diagonal does not write m[1, 2]");
     };
     assert!(error.to_string().contains("unassigned local"), "{error}");
@@ -841,7 +876,7 @@ fn a_shadowed_iterator_never_covers_a_whole_array() {
             vec![plain(m_at(lsref("i"), lsref("j")), sref("v"))],
         )],
     );
-    refine(matrix_reader(vec![full, off_diagonal()]))
+    prove_defined(matrix_reader(vec![full, off_diagonal()]))
         .expect("independent loops over both axes define the matrix");
 }
 
@@ -870,9 +905,10 @@ fn a_raise_a_function_loop_region_still_holds_at_a_fault_is_refused() {
                             Spanned::dummy(Statement::Signal(vec![Identifier::new("NAN")])),
                             plain(
                                 local("k"),
-                                builtin_call(
-                                    "divisionTowardsZero",
-                                    vec![Expression::Integer(1), Expression::Integer(0)],
+                                bin(
+                                    BinaryOp::Add,
+                                    Expression::Integer(2147483647),
+                                    Expression::Integer(1),
                                 ),
                             ),
                         ],
@@ -952,4 +988,89 @@ fn a_reversed_guard_proves_only_the_selected_array_indices_safe() {
     let error = refine(reader(BinaryOp::Le))
         .expect_err("0 <= i allows a fault after the first region store");
     assert!(error.to_string().contains("fault after"), "{error}");
+}
+
+#[test]
+fn raw_pure_calls_refuse_ranged_inputs_and_outputs() {
+    for index in [0, 2] {
+        let mut block = function_caller();
+        block.protected_functions[0].parameters[index]
+            .decl
+            .range
+            .max = Some(r(1.0));
+        let Err(error) = refine(block) else {
+            panic!("missing parameter saturation must prevent refinement");
+        };
+        assert!(
+            error.to_string().contains("ranged function parameter"),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn a_quoted_helper_cannot_shadow_a_lifted_builtin_in_solve() {
+    let mut block = function_caller();
+    let mut helper = user_function(
+        "identity",
+        &["x"],
+        &["z"],
+        vec![plain(local("z"), lsref("x"))],
+    );
+    helper.name = Name::quoted("sin1D");
+    block.do_step.statements[0] = plain(
+        state("y"),
+        Expression::Call(rumoca_ir_galec::ast::FunctionCall {
+            function: helper.name.clone(),
+            arguments: vec![sref("u")],
+        }),
+    );
+    block.protected_functions.push(helper);
+    respan(&mut block);
+    let Err(error) = refine(block) else {
+        panic!("Solve resolves pure calls by lexeme");
+    };
+    assert!(
+        error.to_string().contains("function named like a built-in"),
+        "{error}"
+    );
+}
+
+#[test]
+fn lifted_sign_stops_at_the_checked_boundary() {
+    for (function, rank) in [("sign1D", 1), ("sign2D", 2)] {
+        let mut block = local_reader(vec![plain(
+            state("y"),
+            builtin_call(function, vec![sref("v")]),
+        )]);
+        for variable in &mut block.interface[1..=2] {
+            variable.decl.dimensions = vec![Dimension::Expr(Expression::Integer(2)); rank];
+        }
+        block.initialize_states_and_outputs.statements = vec![plain(state("y"), sref("v"))];
+        respan(&mut block);
+        let expected = block.do_step.statements[0].span;
+        let error = refine(block).unwrap_err();
+        assert_eq!(error.code(), EL007_UNSUPPORTED_ALGORITHM_CODE);
+        assert_eq!(error.source_span(), Some(expected));
+        assert!(error.to_string().contains("lifted sign"));
+    }
+}
+
+#[test]
+fn fresh_refinement_rejects_a_relabelled_non_product_package() {
+    use rumoca_ir_galec::package::ScalarizePolicy;
+    let package = package(controller());
+    for tile_contractions in [false, true] {
+        let policy = EmissionPolicy {
+            scalarize: ScalarizePolicy::CostModel,
+            tile_contractions,
+            ..EmissionPolicy::reviewable()
+        };
+        let claimed = package
+            .clone()
+            .with_emission_policy(policy)
+            .with_product_choices(vec![ProductChoice::Scalar]);
+        let error = lower_algorithm_block(&claimed, binary32()).unwrap_err();
+        assert!(error.to_string().contains("inconsistent product choices"));
+    }
 }

@@ -19,6 +19,8 @@ use std::process::Command;
 pub(crate) struct Emission {
     /// Every emitted `.c`, sorted by path so the report is stable.
     pub(crate) sources: Vec<PathBuf>,
+    /// All generated headers, including the model-independent library.
+    pub(crate) headers: Vec<PathBuf>,
     /// Directories holding emitted headers, for the cross compiler's `-I`.
     pub(crate) include_dirs: Vec<PathBuf>,
     /// The header declaring the block state struct.
@@ -100,6 +102,7 @@ fn collect(out_dir: &Path, command_line: &str) -> Result<Emission> {
     include_dirs.dedup();
     Ok(Emission {
         sources,
+        headers,
         include_dirs,
         state_header,
         state_type,

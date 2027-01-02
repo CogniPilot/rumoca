@@ -11,7 +11,8 @@ use rumoca_core::SourceMap;
 use rumoca_eval_solve::eval_algorithm_method;
 use rumoca_ir_galec::ast::{
     BinaryOp, Block, Condition, Expression, IfBranch, IfStatement, InterfaceKind,
-    InterfaceVariable, Name, Reference, ScalarType, Spanned, Statement,
+    InterfaceVariable, Name, ProtectedEntity, ProtectedKind, Reference, ScalarType, Spanned,
+    Statement,
 };
 use rumoca_ir_galec::package::AlgorithmCodePackage;
 use rumoca_ir_solve::{SolveAlgorithmBlock, SolveBlockMethodKind, SolveValue};
@@ -26,7 +27,7 @@ use super::galec_solve_c_faults::{
 /// Inputs `a`, `b`, `c`, `d`; outputs `y = (a * b + c) - d`,
 /// `z = -a * c + (b - d)`, and `w1`, `w2` from `if a > b then w1 := c;
 /// w2 := d; else w1 := c; w2 := c;` (both arms pass `c` through to `w1`, the
-/// arms disagree on `w2`); tunable `period`.
+/// arms disagree on `w2`); constant `period`.
 fn block() -> Block {
     let mut spans = Spans(0);
     let mut block = Block::new(Name::ident("Inline"));
@@ -48,12 +49,13 @@ fn block() -> Block {
             .interface
             .push(real(InterfaceKind::Output, output, &mut spans));
     }
-    block.interface.push(InterfaceVariable {
-        kind: InterfaceKind::TunableParameter,
+    block.protected.push(ProtectedEntity {
+        kind: ProtectedKind::Constant,
         decl: decl(ScalarType::Real, "period", &mut spans),
         start: Some(Expression::Real(0.01)),
     });
-    block.startup.statements = vec![
+    block.initialize_from_starts();
+    block.initialize_states_and_outputs.statements = vec![
         assign("y", Expression::Real(0.0), &mut spans),
         assign("z", Expression::Real(0.0), &mut spans),
         assign("w1", Expression::Real(0.0), &mut spans),
@@ -142,7 +144,7 @@ fn evaluator_trace(block: &SolveAlgorithmBlock, inputs: [u32; 4]) -> String {
     state[8] = Some(scalar(SolveValue::real(profile, 0.01)));
     let mut trace = String::new();
     for (method, at) in [
-        (SolveBlockMethodKind::Startup, "startup"),
+        (SolveBlockMethodKind::InitializeStatesAndOutputs, "startup"),
         (SolveBlockMethodKind::DoStep, "dostep"),
     ] {
         let failed = eval_algorithm_method(block, method, &mut state).is_err();
@@ -186,7 +188,11 @@ int main(void) {
 "#;
 
 /// Renders the block's C into `dir`, returning the C source.
-fn render(block: &SolveAlgorithmBlock, package: &AlgorithmCodePackage, dir: &Path) -> String {
+fn render(
+    block: &rumoca_phase_solve::RefinedAlgorithmBlock,
+    package: &AlgorithmCodePackage,
+    dir: &Path,
+) -> String {
     let sources = SourceMap::default();
     let renderer = SolveBlockTemplateRenderer::new(package, block, &sources).expect("renderer");
     let mut c = String::new();

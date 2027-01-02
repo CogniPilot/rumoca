@@ -31,6 +31,7 @@ mod compiler;
 mod error;
 #[cfg(all(not(target_arch = "wasm32"), feature = "native-fmi-ls-build"))]
 pub mod native_fmi_ls;
+pub mod scheduled_coloring;
 
 // The CLI surface — argument parsing/dispatch (`cli`) plus the per-command
 // implementations below — depends on the scheduled simulation feature

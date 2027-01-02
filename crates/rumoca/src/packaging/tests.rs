@@ -672,3 +672,39 @@ fn deterministic_archive_contains_exact_staged_bytes() {
         fs::read(first_root.join("assets/payload.bin")).unwrap()
     );
 }
+
+#[test]
+fn late_companion_collision_preserves_foreign_file_and_rolls_back_package() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("package");
+    let archive = temp.path().join("package.zip");
+    let evidence = temp.path().join("evidence.json");
+    let package = PackageSpec {
+        required_files: vec!["marker.txt".to_owned()],
+        zip: Some(ZipPackage {
+            archive_path: archive.clone(),
+        }),
+    };
+    let pending = Companion {
+        destination: &evidence,
+        encode: Box::new(|files, staged| {
+            assert_eq!(files[Path::new("marker.txt")], b"marker-template");
+            assert!(staged.metadata()?.len() > 0);
+            fs::write(&evidence, b"foreign")?;
+            Ok(b"new evidence".to_vec())
+        }),
+    };
+    let result = render_and_package_with_companion(
+        &fixture_manifest().files,
+        |source, _| Ok(source.to_owned()),
+        &[],
+        |_| unreachable!(),
+        &package,
+        &root,
+        Some(pending),
+    );
+    assert!(result.is_err());
+    assert_eq!(fs::read(evidence).unwrap(), b"foreign");
+    assert!(!root.exists());
+    assert!(!archive.exists());
+}

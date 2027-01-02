@@ -80,7 +80,7 @@ fn grid_store_of(
         ),
         start: None,
     }];
-    block.startup.statements = vec![plain(
+    block.initialize_states_and_outputs.statements = vec![plain(
         state("grid"),
         grid_literal(element_type, declared, &mut 0),
     )];
@@ -123,8 +123,7 @@ fn lower_matching_the_checked_chain(block: Block, inputs: &[(i64, i64)]) -> Stri
     use rumoca_eval_galec::{Evaluator, IntegerDomain, Value};
     use rumoca_ir_solve::SolveBlockMethodKind;
 
-    let package = AlgorithmCodePackage::construct(block, vec![None; 4], "period")
-        .expect("the store validates");
+    let package = try_package(block).expect("the store validates");
     let solve = lower_algorithm_block(&package, binary64()).expect("refined");
     let checked =
         rumoca_ir_galec::package::CheckedAlgorithmBlock::construct(package.block().clone())
@@ -133,7 +132,7 @@ fn lower_matching_the_checked_chain(block: Block, inputs: &[(i64, i64)]) -> Stri
     // The Integer inputs are only set; the compared slots are the parameter
     // and the stored grid.
     let names = [(2, "period"), (3, "grid")];
-    let mut state = vec![None; solve.slots().len()];
+    let mut state = initialized_constants(&solve);
     for (slot, name) in [(0, "k"), (1, "j")] {
         oracle.set_state(name, Value::Integer(1)).unwrap();
         state[slot] = Some(integer(1));
@@ -141,8 +140,12 @@ fn lower_matching_the_checked_chain(block: Block, inputs: &[(i64, i64)]) -> Stri
     oracle.set_state("period", Value::Real(0.01)).unwrap();
     state[2] = Some(real64(0.01));
     oracle.startup().unwrap();
-    rumoca_eval_solve::eval_algorithm_method(&solve, SolveBlockMethodKind::Startup, &mut state)
-        .unwrap();
+    rumoca_eval_solve::eval_algorithm_method(
+        &solve,
+        SolveBlockMethodKind::InitializeStatesAndOutputs,
+        &mut state,
+    )
+    .unwrap();
     for &(k, j) in inputs {
         oracle.set_state("k", Value::Integer(k)).unwrap();
         oracle.set_state("j", Value::Integer(j)).unwrap();
@@ -221,14 +224,10 @@ fn a_bounded_store_over_part_of_an_axis_keeps_the_checked_chain() {
 }
 
 /// The checked chain's selected branch evaluates its stored value before the
-/// untouched subscripts of its target, so Solve must too. In
-/// `grid[2 * 2147483647 - 2147483647 - 2147483646, k] := divisionTowardsZero(1, j)` at `k = 1, j = 0`
-/// the value divides by zero and the untouched subscript overflows; the
-/// checked chain raises the division. Solve reports both as the same
-/// Integer-arithmetic fault, so the order is checked in the program: the
-/// value's quotient precedes the untouched subscript's product. (Inside a
-/// loop such a store faults after the loop's earlier stores, which Solve
-/// refuses before this order matters.)
+/// untouched subscripts of its target, so Solve must too.
+/// Both the value and an untouched subscript overflow. Check that the
+/// addition precedes the subscript product. Beta 2 integer division by
+/// zero signals a status bit instead of faulting, so cannot test this.
 #[test]
 fn a_bounded_store_evaluates_its_value_before_its_untouched_subscripts() {
     use rumoca_eval_galec::{EvaluationError, Evaluator, IntegerDomain, Value};
@@ -240,10 +239,7 @@ fn a_bounded_store_evaluates_its_value_before_its_untouched_subscripts() {
             &[2, 2],
             vec![None, Some(2)],
             vec![subscript, sref("k")],
-            builtin_call(
-                "divisionTowardsZero",
-                vec![Expression::Integer(1), sref("j")],
-            ),
+            bin(BinaryOp::Add, Expression::Integer(2147483647), sref("j")),
             None,
         )
     };
@@ -254,49 +250,47 @@ fn a_bounded_store_evaluates_its_value_before_its_untouched_subscripts() {
     );
     let invalid = fixture(product.clone());
     assert!(
-        AlgorithmCodePackage::construct(invalid, vec![None; 4], "period")
+        try_package(invalid)
             .unwrap_err()
             .to_string()
             .contains("EG040")
     );
-    // The exact constant expression denotes index 1, but computing the
-    // intermediate product in the declared i32 domain still overflows.
+    // Exact arithmetic gives index 1, but the intermediate product
+    // still overflows when computed in the declared i32 domain.
     let block = fixture(bin(
         BinaryOp::Sub,
         bin(BinaryOp::Sub, product, Expression::Integer(2147483647)),
         Expression::Integer(2147483646),
     ));
-    let package = AlgorithmCodePackage::construct(block, vec![None; 4], "period")
-        .expect("the store validates");
+    let package = try_package(block).expect("the store validates");
     let solve = lower_algorithm_block(&package, binary64()).expect("refined");
     let program = format!("{:?}", solve.do_step().program());
     assert_one_update(&program);
-    let quotient = program
-        .find("IntegerQuotient")
-        .expect("the value's division");
+    let sum = program.find("Add").expect("the value's addition");
     let product = program
         .find("Mul")
         .expect("the untouched subscript's product");
-    assert!(quotient < product, "{program}");
+    assert!(sum < product, "{program}");
 
     let checked =
         rumoca_ir_galec::package::CheckedAlgorithmBlock::construct(package.block().clone())
             .unwrap();
     let mut oracle = Evaluator::new(&checked, IntegerDomain::signed_32()).unwrap();
-    let mut state = vec![None; solve.slots().len()];
-    for (slot, name, value) in [(0, "k", 1), (1, "j", 0)] {
+    let mut state = initialized_constants(&solve);
+    for (slot, name, value) in [(0, "k", 1), (1, "j", 1)] {
         oracle.set_state(name, Value::Integer(value)).unwrap();
         state[slot] = Some(integer(value));
     }
     oracle.set_state("period", Value::Real(0.01)).unwrap();
     state[2] = Some(real64(0.01));
     oracle.startup().unwrap();
-    rumoca_eval_solve::eval_algorithm_method(&solve, SolveBlockMethodKind::Startup, &mut state)
-        .unwrap();
-    assert_eq!(
-        oracle.do_step(),
-        Err(EvaluationError::IntegerDivisionByZero)
-    );
+    rumoca_eval_solve::eval_algorithm_method(
+        &solve,
+        SolveBlockMethodKind::InitializeStatesAndOutputs,
+        &mut state,
+    )
+    .unwrap();
+    assert_eq!(oracle.do_step(), Err(EvaluationError::IntegerOverflow));
     assert!(
         rumoca_eval_solve::eval_algorithm_method(&solve, SolveBlockMethodKind::DoStep, &mut state)
             .is_err()

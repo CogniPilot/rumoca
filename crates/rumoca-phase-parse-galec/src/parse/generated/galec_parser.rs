@@ -16,7 +16,7 @@ use std::path::Path;
 use crate::grammar::GalecGrammar;
 use crate::grammar_trait::GalecGrammarAuto;
 
-pub const TERMINAL_NAMES: &[&str; 65] = &[
+pub const TERMINAL_NAMES: &[&str; 78] = &[
     /*  0 */ "EndOfInput",
     /*  1 */ "Newline",
     /*  2 */ "Whitespace",
@@ -29,59 +29,72 @@ pub const TERMINAL_NAMES: &[&str; 65] = &[
     /*  9 */ "Semicolon",
     /* 10 */ "Signal",
     /* 11 */ "Record",
-    /* 12 */ "Algorithm",
-    /* 13 */ "Function",
-    /* 14 */ "Method",
-    /* 15 */ "Signals",
-    /* 16 */ "Comma",
-    /* 17 */ "Constant",
-    /* 18 */ "Parameter",
-    /* 19 */ "Input",
-    /* 20 */ "Output",
-    /* 21 */ "Boolean",
-    /* 22 */ "Integer",
-    /* 23 */ "Real",
-    /* 24 */ "LBracket",
-    /* 25 */ "RBracket",
-    /* 26 */ "Colon",
-    /* 27 */ "LParen",
-    /* 28 */ "RParen",
-    /* 29 */ "Equ",
-    /* 30 */ "ColonEqu",
-    /* 31 */ "If",
-    /* 32 */ "Then",
-    /* 33 */ "Elseif",
-    /* 34 */ "Else",
-    /* 35 */ "Or",
-    /* 36 */ "In",
-    /* 37 */ "Not",
-    /* 38 */ "For",
-    /* 39 */ "Loop",
-    /* 40 */ "Limit",
-    /* 41 */ "Self",
-    /* 42 */ "Dot",
-    /* 43 */ "And",
-    /* 44 */ "Circumflex",
-    /* 45 */ "Minus",
-    /* 46 */ "Size",
-    /* 47 */ "LBrace",
-    /* 48 */ "RBrace",
-    /* 49 */ "True",
-    /* 50 */ "False",
-    /* 51 */ "Plus",
-    /* 52 */ "Star",
-    /* 53 */ "Slash",
-    /* 54 */ "LTEqu",
-    /* 55 */ "GTEqu",
-    /* 56 */ "LT",
-    /* 57 */ "GT",
-    /* 58 */ "EquEqu",
-    /* 59 */ "LTGT",
-    /* 60 */ "Ident",
-    /* 61 */ "Quoted",
-    /* 62 */ "Integer0",
-    /* 63 */ "Real0",
-    /* 64 */ "Error",
+    /* 12 */ "Function",
+    /* 13 */ "Algorithm",
+    /* 14 */ "Signals",
+    /* 15 */ "Comma",
+    /* 16 */ "Constant",
+    /* 17 */ "Parameter",
+    /* 18 */ "Input",
+    /* 19 */ "Output",
+    /* 20 */ "Boolean",
+    /* 21 */ "Integer",
+    /* 22 */ "Real",
+    /* 23 */ "LBracket",
+    /* 24 */ "RBracket",
+    /* 25 */ "Colon",
+    /* 26 */ "LParen",
+    /* 27 */ "RParen",
+    /* 28 */ "Equ",
+    /* 29 */ "ColonEqu",
+    /* 30 */ "If",
+    /* 31 */ "Then",
+    /* 32 */ "Elseif",
+    /* 33 */ "Else",
+    /* 34 */ "Or",
+    /* 35 */ "In",
+    /* 36 */ "Not",
+    /* 37 */ "For",
+    /* 38 */ "Loop",
+    /* 39 */ "Limit",
+    /* 40 */ "Dot",
+    /* 41 */ "And",
+    /* 42 */ "Size",
+    /* 43 */ "LBrace",
+    /* 44 */ "RBrace",
+    /* 45 */ "True",
+    /* 46 */ "False",
+    /* 47 */ "Minus",
+    /* 48 */ "MinusDot",
+    /* 49 */ "Plus",
+    /* 50 */ "DotPlus",
+    /* 51 */ "PlusDot",
+    /* 52 */ "DotPlusDot",
+    /* 53 */ "DotMinus",
+    /* 54 */ "DotMinusDot",
+    /* 55 */ "Star",
+    /* 56 */ "DotStar",
+    /* 57 */ "StarDot",
+    /* 58 */ "DotStarDot",
+    /* 59 */ "Slash",
+    /* 60 */ "DotSlash",
+    /* 61 */ "SlashDot",
+    /* 62 */ "DotSlashDot",
+    /* 63 */ "Circumflex",
+    /* 64 */ "DotCircumflex",
+    /* 65 */ "CircumflexDot",
+    /* 66 */ "DotCircumflexDot",
+    /* 67 */ "LTEqu",
+    /* 68 */ "GTEqu",
+    /* 69 */ "LT",
+    /* 70 */ "GT",
+    /* 71 */ "EquEqu",
+    /* 72 */ "LTGT",
+    /* 73 */ "Ident",
+    /* 74 */ "Quoted",
+    /* 75 */ "Integer0",
+    /* 76 */ "Real0",
+    /* 77 */ "Error",
 ];
 
 scanner! {
@@ -97,114 +110,127 @@ scanner! {
             token r";" => 9; // "Semicolon"
             token r"signal" => 10; // "Signal"
             token r"record" => 11; // "Record"
-            token r"algorithm" => 12; // "Algorithm"
-            token r"function" => 13; // "Function"
-            token r"method" => 14; // "Method"
-            token r"signals" => 15; // "Signals"
-            token r"," => 16; // "Comma"
-            token r"constant" => 17; // "Constant"
-            token r"parameter" => 18; // "Parameter"
-            token r"input" => 19; // "Input"
-            token r"output" => 20; // "Output"
-            token r"Boolean" => 21; // "Boolean"
-            token r"Integer" => 22; // "Integer"
-            token r"Real" => 23; // "Real"
-            token r"\[" => 24; // "LBracket"
-            token r"\]" => 25; // "RBracket"
-            token r":" => 26; // "Colon"
-            token r"\(" => 27; // "LParen"
-            token r"\)" => 28; // "RParen"
-            token r"=" => 29; // "Equ"
-            token r":=" => 30; // "ColonEqu"
-            token r"if" => 31; // "If"
-            token r"then" => 32; // "Then"
-            token r"elseif" => 33; // "Elseif"
-            token r"else" => 34; // "Else"
-            token r"or" => 35; // "Or"
-            token r"in" => 36; // "In"
-            token r"not" => 37; // "Not"
-            token r"for" => 38; // "For"
-            token r"loop" => 39; // "Loop"
-            token r"limit" => 40; // "Limit"
-            token r"self" => 41; // "Self"
-            token r"\." => 42; // "Dot"
-            token r"and" => 43; // "And"
-            token r"\^" => 44; // "Circumflex"
-            token r"\-" => 45; // "Minus"
-            token r"size" => 46; // "Size"
-            token r"\{" => 47; // "LBrace"
-            token r"\}" => 48; // "RBrace"
-            token r"true" => 49; // "True"
-            token r"false" => 50; // "False"
-            token r"\+" => 51; // "Plus"
-            token r"\*" => 52; // "Star"
-            token r"/" => 53; // "Slash"
-            token r"<=" => 54; // "LTEqu"
-            token r">=" => 55; // "GTEqu"
-            token r"<" => 56; // "LT"
-            token r">" => 57; // "GT"
-            token r"==" => 58; // "EquEqu"
-            token r"<>" => 59; // "LTGT"
-            token r"[A-Za-z][A-Za-z0-9_]*" => 60; // "Ident"
-            token r"'[^'\r\n]*'" => 61; // "Quoted"
-            token r"-?(0|[1-9][0-9]*)" => 62; // "Integer0"
-            token r"-?(0|[1-9][0-9]*)\.[0-9]+(e[+-][0-9]+)?" => 63; // "Real0"
-            token r"." => 64; // "Error"
+            token r"function" => 12; // "Function"
+            token r"algorithm" => 13; // "Algorithm"
+            token r"signals" => 14; // "Signals"
+            token r"," => 15; // "Comma"
+            token r"constant" => 16; // "Constant"
+            token r"parameter" => 17; // "Parameter"
+            token r"input" => 18; // "Input"
+            token r"output" => 19; // "Output"
+            token r"Boolean" => 20; // "Boolean"
+            token r"Integer" => 21; // "Integer"
+            token r"Real" => 22; // "Real"
+            token r"\[" => 23; // "LBracket"
+            token r"\]" => 24; // "RBracket"
+            token r":" => 25; // "Colon"
+            token r"\(" => 26; // "LParen"
+            token r"\)" => 27; // "RParen"
+            token r"=" => 28; // "Equ"
+            token r":=" => 29; // "ColonEqu"
+            token r"if" => 30; // "If"
+            token r"then" => 31; // "Then"
+            token r"elseif" => 32; // "Elseif"
+            token r"else" => 33; // "Else"
+            token r"or" => 34; // "Or"
+            token r"in" => 35; // "In"
+            token r"not" => 36; // "Not"
+            token r"for" => 37; // "For"
+            token r"loop" => 38; // "Loop"
+            token r"limit" => 39; // "Limit"
+            token r"\." => 40; // "Dot"
+            token r"and" => 41; // "And"
+            token r"size" => 42; // "Size"
+            token r"\{" => 43; // "LBrace"
+            token r"\}" => 44; // "RBrace"
+            token r"true" => 45; // "True"
+            token r"false" => 46; // "False"
+            token r"\-" => 47; // "Minus"
+            token r"\-\." => 48; // "MinusDot"
+            token r"\+" => 49; // "Plus"
+            token r"\.\+" => 50; // "DotPlus"
+            token r"\+\." => 51; // "PlusDot"
+            token r"\.\+\." => 52; // "DotPlusDot"
+            token r"\.\-" => 53; // "DotMinus"
+            token r"\.\-\." => 54; // "DotMinusDot"
+            token r"\*" => 55; // "Star"
+            token r"\.\*" => 56; // "DotStar"
+            token r"\*\." => 57; // "StarDot"
+            token r"\.\*\." => 58; // "DotStarDot"
+            token r"/" => 59; // "Slash"
+            token r"\./" => 60; // "DotSlash"
+            token r"/\." => 61; // "SlashDot"
+            token r"\./\." => 62; // "DotSlashDot"
+            token r"\^" => 63; // "Circumflex"
+            token r"\.\^" => 64; // "DotCircumflex"
+            token r"\^\." => 65; // "CircumflexDot"
+            token r"\.\^\." => 66; // "DotCircumflexDot"
+            token r"<=" => 67; // "LTEqu"
+            token r">=" => 68; // "GTEqu"
+            token r"<" => 69; // "LT"
+            token r">" => 70; // "GT"
+            token r"==" => 71; // "EquEqu"
+            token r"<>" => 72; // "LTGT"
+            token r"[A-Za-z][A-Za-z0-9_]*" => 73; // "Ident"
+            token r"'[^'\r\n]*'" => 74; // "Quoted"
+            token r"-?(0|[1-9][0-9]*)" => 75; // "Integer0"
+            token r"-?(0|[1-9][0-9]*)\.[0-9]+(e[+-][0-9]+)?" => 76; // "Real0"
+            token r"." => 77; // "Error"
         }
     }
 }
 
 const MAX_K: usize = 2;
 
-pub const NON_TERMINALS: &[&str; 122] = &[
-    /*   0 */ "add_operator",
-    /*   1 */ "additive_expr",
-    /*   2 */ "additive_exprList",
-    /*   3 */ "block",
-    /*   4 */ "blockList",
-    /*   5 */ "blockList0",
-    /*   6 */ "blockList1",
-    /*   7 */ "blockList2",
-    /*   8 */ "blockList3",
-    /*   9 */ "blockList4",
-    /*  10 */ "bounded_iteration",
-    /*  11 */ "bounded_iterationOpt",
-    /*  12 */ "bounded_iterationOpt0",
-    /*  13 */ "call_args",
-    /*  14 */ "call_argsOpt",
-    /*  15 */ "call_argsOptList",
-    /*  16 */ "computed_dimensions",
-    /*  17 */ "computed_dimensionsList",
-    /*  18 */ "condition",
-    /*  19 */ "constant",
-    /*  20 */ "constant_dimensions",
-    /*  21 */ "constant_dimensionsList",
-    /*  22 */ "declared_type",
-    /*  23 */ "dimension",
-    /*  24 */ "dimension_query",
-    /*  25 */ "equality_expr",
-    /*  26 */ "equality_exprList",
-    /*  27 */ "equality_operator",
-    /*  28 */ "error_signal_check",
-    /*  29 */ "error_signal_checkOpt",
-    /*  30 */ "error_signal_checkOpt0",
-    /*  31 */ "error_signal_checkOpt0List",
-    /*  32 */ "error_signal_checkOpt1",
-    /*  33 */ "error_signal_checkOpt2",
-    /*  34 */ "error_signal_declaration",
-    /*  35 */ "error_signal_statement",
-    /*  36 */ "error_signal_statementList",
-    /*  37 */ "expression",
-    /*  38 */ "for_loop",
-    /*  39 */ "for_loopList",
-    /*  40 */ "function_call",
-    /*  41 */ "function_declaration",
-    /*  42 */ "function_declarationGroup",
-    /*  43 */ "function_declarationList",
-    /*  44 */ "function_declarationList0",
-    /*  45 */ "function_declarationOpt",
-    /*  46 */ "function_declarationOpt0",
-    /*  47 */ "function_declarationOpt0List",
+pub const NON_TERMINALS: &[&str; 126] = &[
+    /*   0 */ "add_minus",
+    /*   1 */ "add_operator",
+    /*   2 */ "add_plus",
+    /*   3 */ "additive_expr",
+    /*   4 */ "additive_exprList",
+    /*   5 */ "block",
+    /*   6 */ "blockList",
+    /*   7 */ "blockList0",
+    /*   8 */ "blockList1",
+    /*   9 */ "blockList2",
+    /*  10 */ "blockList3",
+    /*  11 */ "blockList4",
+    /*  12 */ "bounded_iteration",
+    /*  13 */ "bounded_iterationOpt",
+    /*  14 */ "bounded_iterationOpt0",
+    /*  15 */ "call_args",
+    /*  16 */ "call_argsOpt",
+    /*  17 */ "call_argsOptList",
+    /*  18 */ "computed_dimensions",
+    /*  19 */ "computed_dimensionsList",
+    /*  20 */ "condition",
+    /*  21 */ "constant",
+    /*  22 */ "constant_dimensions",
+    /*  23 */ "constant_dimensionsList",
+    /*  24 */ "declared_type",
+    /*  25 */ "dimension",
+    /*  26 */ "dimension_query",
+    /*  27 */ "equality_expr",
+    /*  28 */ "equality_exprList",
+    /*  29 */ "equality_operator",
+    /*  30 */ "error_signal_check",
+    /*  31 */ "error_signal_checkOpt",
+    /*  32 */ "error_signal_checkOpt0",
+    /*  33 */ "error_signal_checkOpt0List",
+    /*  34 */ "error_signal_checkOpt1",
+    /*  35 */ "error_signal_checkOpt2",
+    /*  36 */ "error_signal_declaration",
+    /*  37 */ "error_signal_statement",
+    /*  38 */ "error_signal_statementList",
+    /*  39 */ "expression",
+    /*  40 */ "for_loop",
+    /*  41 */ "for_loopList",
+    /*  42 */ "function_call",
+    /*  43 */ "function_declaration",
+    /*  44 */ "function_declarationList",
+    /*  45 */ "function_declarationList0",
+    /*  46 */ "function_declarationList1",
+    /*  47 */ "function_declarationOpt",
     /*  48 */ "ident",
     /*  49 */ "if_expression",
     /*  50 */ "if_expressionList",
@@ -229,629 +255,681 @@ pub const NON_TERMINALS: &[&str; 122] = &[
     /*  69 */ "logical_and_exprList",
     /*  70 */ "logical_or_expr",
     /*  71 */ "logical_or_exprList",
-    /*  72 */ "mul_operator",
-    /*  73 */ "multi_assignment",
-    /*  74 */ "multi_assignmentOpt",
-    /*  75 */ "multi_assignmentOptList",
-    /*  76 */ "multi_dimension_constructor",
-    /*  77 */ "multi_dimension_constructorList",
-    /*  78 */ "multiplicative_expr",
-    /*  79 */ "multiplicative_exprList",
-    /*  80 */ "name",
-    /*  81 */ "name_headed_statement",
-    /*  82 */ "name_headed_statementGroup",
-    /*  83 */ "name_headed_statementOpt",
-    /*  84 */ "neg",
-    /*  85 */ "not_expr",
-    /*  86 */ "parameter_declaration",
-    /*  87 */ "parameter_declarationGroup",
-    /*  88 */ "parenthesized_or_if",
-    /*  89 */ "parenthesized_or_ifGroup",
-    /*  90 */ "power_expr",
-    /*  91 */ "power_exprList",
-    /*  92 */ "primary",
-    /*  93 */ "quoted",
-    /*  94 */ "range_attr",
-    /*  95 */ "range_attributes",
-    /*  96 */ "range_attributesList",
-    /*  97 */ "real",
-    /*  98 */ "ref_part",
-    /*  99 */ "ref_partOpt",
-    /* 100 */ "reference",
-    /* 101 */ "reference_or_call",
-    /* 102 */ "relational_expr",
-    /* 103 */ "relational_exprList",
-    /* 104 */ "relational_operator",
-    /* 105 */ "signal_interface",
-    /* 106 */ "signal_interfaceList",
-    /* 107 */ "state_assignment",
-    /* 108 */ "state_compartment_declaration",
-    /* 109 */ "state_compartment_declarationList",
-    /* 110 */ "state_entity_declaration",
-    /* 111 */ "state_entity_declarationOpt",
-    /* 112 */ "state_entity_declarationOptGroup",
-    /* 113 */ "state_reference",
-    /* 114 */ "state_reference_tail",
-    /* 115 */ "state_reference_tailList",
-    /* 116 */ "statement",
-    /* 117 */ "statementGroup",
-    /* 118 */ "unary_expr",
-    /* 119 */ "variable_declaration",
-    /* 120 */ "variable_declarationOpt",
-    /* 121 */ "variable_declarationOpt0",
+    /*  72 */ "mul_divide",
+    /*  73 */ "mul_operator",
+    /*  74 */ "mul_times",
+    /*  75 */ "multi_assignment",
+    /*  76 */ "multi_assignmentOpt",
+    /*  77 */ "multi_assignmentOptList",
+    /*  78 */ "multi_dimension_constructor",
+    /*  79 */ "multi_dimension_constructorList",
+    /*  80 */ "multiplicative_expr",
+    /*  81 */ "multiplicative_exprList",
+    /*  82 */ "name",
+    /*  83 */ "name_headed_statement",
+    /*  84 */ "name_headed_statementGroup",
+    /*  85 */ "name_headed_statementOpt",
+    /*  86 */ "neg",
+    /*  87 */ "neg_operator",
+    /*  88 */ "not_expr",
+    /*  89 */ "parameter_declaration",
+    /*  90 */ "parameter_declarationGroup",
+    /*  91 */ "parenthesized_or_if",
+    /*  92 */ "parenthesized_or_ifGroup",
+    /*  93 */ "power_expr",
+    /*  94 */ "power_exprList",
+    /*  95 */ "power_operator",
+    /*  96 */ "primary",
+    /*  97 */ "quoted",
+    /*  98 */ "range_attr",
+    /*  99 */ "range_attributes",
+    /* 100 */ "range_attributesList",
+    /* 101 */ "real",
+    /* 102 */ "ref_part",
+    /* 103 */ "ref_partOpt",
+    /* 104 */ "reference",
+    /* 105 */ "reference_or_call",
+    /* 106 */ "relational_expr",
+    /* 107 */ "relational_exprList",
+    /* 108 */ "relational_operator",
+    /* 109 */ "signal_interface",
+    /* 110 */ "signal_interfaceList",
+    /* 111 */ "state_assignment",
+    /* 112 */ "state_compartment_declaration",
+    /* 113 */ "state_compartment_declarationList",
+    /* 114 */ "state_entity_declaration",
+    /* 115 */ "state_entity_declarationOpt",
+    /* 116 */ "state_entity_declarationOptGroup",
+    /* 117 */ "state_reference",
+    /* 118 */ "state_reference_tail",
+    /* 119 */ "state_reference_tailList",
+    /* 120 */ "statement",
+    /* 121 */ "statementGroup",
+    /* 122 */ "unary_expr",
+    /* 123 */ "variable_declaration",
+    /* 124 */ "variable_declarationOpt",
+    /* 125 */ "variable_declarationOpt0",
 ];
 
-pub const LOOKAHEAD_AUTOMATA: &[LookaheadDFA; 122] = &[
-    /* 0 - "add_operator" */
-    LookaheadDFA {
-        prod0: -1,
-        transitions: &[Trans(0, 45, 2, 198), Trans(0, 51, 1, 197)],
-        k: 1,
-    },
-    /* 1 - "additive_expr" */
-    LookaheadDFA {
-        prod0: 157,
-        transitions: &[],
-        k: 0,
-    },
-    /* 2 - "additive_exprList" */
+pub const LOOKAHEAD_AUTOMATA: &[LookaheadDFA; 126] = &[
+    /* 0 - "add_minus" */
     LookaheadDFA {
         prod0: -1,
         transitions: &[
-            Trans(0, 9, 2, 159),
-            Trans(0, 16, 2, 159),
-            Trans(0, 25, 2, 159),
-            Trans(0, 26, 2, 159),
-            Trans(0, 28, 2, 159),
-            Trans(0, 32, 2, 159),
-            Trans(0, 33, 2, 159),
-            Trans(0, 34, 2, 159),
-            Trans(0, 35, 2, 159),
-            Trans(0, 39, 2, 159),
-            Trans(0, 43, 2, 159),
-            Trans(0, 45, 1, 158),
-            Trans(0, 48, 2, 159),
-            Trans(0, 51, 1, 158),
-            Trans(0, 54, 2, 159),
-            Trans(0, 55, 2, 159),
-            Trans(0, 56, 2, 159),
-            Trans(0, 57, 2, 159),
-            Trans(0, 58, 2, 159),
-            Trans(0, 59, 2, 159),
+            Trans(0, 47, 1, 203),
+            Trans(0, 48, 3, 205),
+            Trans(0, 53, 2, 204),
+            Trans(0, 54, 4, 206),
         ],
         k: 1,
     },
-    /* 3 - "block" */
+    /* 1 - "add_operator" */
+    LookaheadDFA {
+        prod0: -1,
+        transitions: &[
+            Trans(0, 47, 2, 194),
+            Trans(0, 48, 2, 194),
+            Trans(0, 49, 1, 193),
+            Trans(0, 50, 1, 193),
+            Trans(0, 51, 1, 193),
+            Trans(0, 52, 1, 193),
+            Trans(0, 53, 2, 194),
+            Trans(0, 54, 2, 194),
+        ],
+        k: 1,
+    },
+    /* 2 - "add_plus" */
+    LookaheadDFA {
+        prod0: -1,
+        transitions: &[
+            Trans(0, 49, 1, 199),
+            Trans(0, 50, 2, 200),
+            Trans(0, 51, 3, 201),
+            Trans(0, 52, 4, 202),
+        ],
+        k: 1,
+    },
+    /* 3 - "additive_expr" */
+    LookaheadDFA {
+        prod0: 153,
+        transitions: &[],
+        k: 0,
+    },
+    /* 4 - "additive_exprList" */
+    LookaheadDFA {
+        prod0: -1,
+        transitions: &[
+            Trans(0, 9, 2, 155),
+            Trans(0, 15, 2, 155),
+            Trans(0, 24, 2, 155),
+            Trans(0, 25, 2, 155),
+            Trans(0, 27, 2, 155),
+            Trans(0, 31, 2, 155),
+            Trans(0, 32, 2, 155),
+            Trans(0, 33, 2, 155),
+            Trans(0, 34, 2, 155),
+            Trans(0, 38, 2, 155),
+            Trans(0, 41, 2, 155),
+            Trans(0, 44, 2, 155),
+            Trans(0, 47, 1, 154),
+            Trans(0, 48, 1, 154),
+            Trans(0, 49, 1, 154),
+            Trans(0, 50, 1, 154),
+            Trans(0, 51, 1, 154),
+            Trans(0, 52, 1, 154),
+            Trans(0, 53, 1, 154),
+            Trans(0, 54, 1, 154),
+            Trans(0, 67, 2, 155),
+            Trans(0, 68, 2, 155),
+            Trans(0, 69, 2, 155),
+            Trans(0, 70, 2, 155),
+            Trans(0, 71, 2, 155),
+            Trans(0, 72, 2, 155),
+        ],
+        k: 1,
+    },
+    /* 5 - "block" */
     LookaheadDFA {
         prod0: 0,
         transitions: &[],
         k: 0,
     },
-    /* 4 - "blockList" */
+    /* 6 - "blockList" */
     LookaheadDFA {
         prod0: -1,
         transitions: &[
             Trans(0, 6, 2, 12),
+            Trans(0, 16, 1, 11),
             Trans(0, 17, 1, 11),
             Trans(0, 18, 1, 11),
             Trans(0, 19, 1, 11),
             Trans(0, 20, 1, 11),
             Trans(0, 21, 1, 11),
             Trans(0, 22, 1, 11),
-            Trans(0, 23, 1, 11),
-            Trans(0, 60, 1, 11),
-            Trans(0, 61, 1, 11),
+            Trans(0, 73, 1, 11),
+            Trans(0, 74, 1, 11),
         ],
         k: 1,
     },
-    /* 5 - "blockList0" */
+    /* 7 - "blockList0" */
     LookaheadDFA {
         prod0: -1,
         transitions: &[
             Trans(0, 7, 2, 10),
             Trans(0, 10, 2, 10),
             Trans(0, 11, 1, 9),
-            Trans(0, 13, 2, 10),
-            Trans(0, 14, 2, 10),
+            Trans(0, 12, 2, 10),
+            Trans(0, 16, 2, 10),
             Trans(0, 17, 2, 10),
             Trans(0, 18, 2, 10),
             Trans(0, 19, 2, 10),
             Trans(0, 20, 2, 10),
             Trans(0, 21, 2, 10),
             Trans(0, 22, 2, 10),
-            Trans(0, 23, 2, 10),
-            Trans(0, 60, 2, 10),
-            Trans(0, 61, 2, 10),
+            Trans(0, 73, 2, 10),
+            Trans(0, 74, 2, 10),
         ],
         k: 1,
     },
-    /* 6 - "blockList1" */
+    /* 8 - "blockList1" */
     LookaheadDFA {
         prod0: -1,
         transitions: &[
             Trans(0, 7, 2, 8),
             Trans(0, 10, 2, 8),
-            Trans(0, 13, 2, 8),
-            Trans(0, 14, 2, 8),
+            Trans(0, 12, 2, 8),
+            Trans(0, 16, 1, 7),
             Trans(0, 17, 1, 7),
             Trans(0, 18, 1, 7),
             Trans(0, 19, 1, 7),
             Trans(0, 20, 1, 7),
             Trans(0, 21, 1, 7),
             Trans(0, 22, 1, 7),
-            Trans(0, 23, 1, 7),
-            Trans(0, 60, 1, 7),
-            Trans(0, 61, 1, 7),
+            Trans(0, 73, 1, 7),
+            Trans(0, 74, 1, 7),
         ],
         k: 1,
     },
-    /* 7 - "blockList2" */
+    /* 9 - "blockList2" */
     LookaheadDFA {
         prod0: -1,
-        transitions: &[
-            Trans(0, 7, 2, 6),
-            Trans(0, 10, 1, 5),
-            Trans(0, 13, 2, 6),
-            Trans(0, 14, 2, 6),
-        ],
+        transitions: &[Trans(0, 7, 2, 6), Trans(0, 10, 1, 5), Trans(0, 12, 2, 6)],
         k: 1,
     },
-    /* 8 - "blockList3" */
+    /* 10 - "blockList3" */
     LookaheadDFA {
         prod0: -1,
-        transitions: &[Trans(0, 7, 2, 4), Trans(0, 13, 1, 3), Trans(0, 14, 1, 3)],
+        transitions: &[Trans(0, 7, 2, 4), Trans(0, 12, 1, 3)],
         k: 1,
     },
-    /* 9 - "blockList4" */
+    /* 11 - "blockList4" */
     LookaheadDFA {
         prod0: -1,
-        transitions: &[Trans(0, 8, 2, 2), Trans(0, 13, 1, 1), Trans(0, 14, 1, 1)],
+        transitions: &[Trans(0, 8, 2, 2), Trans(0, 12, 1, 1)],
         k: 1,
     },
-    /* 10 - "bounded_iteration" */
+    /* 12 - "bounded_iteration" */
     LookaheadDFA {
-        prod0: 111,
+        prod0: 107,
         transitions: &[],
         k: 0,
     },
-    /* 11 - "bounded_iterationOpt" */
+    /* 13 - "bounded_iterationOpt" */
     LookaheadDFA {
         prod0: -1,
         transitions: &[
-            Trans(0, 27, 3, -1),
-            Trans(0, 37, 4, -1),
-            Trans(0, 41, 5, -1),
-            Trans(0, 45, 6, -1),
-            Trans(0, 46, 4, -1),
-            Trans(0, 47, 7, -1),
-            Trans(0, 49, 8, -1),
-            Trans(0, 50, 8, -1),
-            Trans(0, 60, 1, -1),
-            Trans(0, 61, 1, -1),
-            Trans(0, 62, 8, -1),
-            Trans(0, 63, 8, -1),
-            Trans(1, 24, 9, 115),
-            Trans(1, 26, 9, 115),
-            Trans(1, 27, 9, 115),
-            Trans(1, 35, 9, 115),
-            Trans(1, 36, 2, 114),
-            Trans(1, 43, 9, 115),
-            Trans(1, 44, 9, 115),
-            Trans(1, 45, 9, 115),
-            Trans(1, 51, 9, 115),
-            Trans(1, 52, 9, 115),
-            Trans(1, 53, 9, 115),
-            Trans(1, 54, 9, 115),
-            Trans(1, 55, 9, 115),
-            Trans(1, 56, 9, 115),
-            Trans(1, 57, 9, 115),
-            Trans(1, 58, 9, 115),
-            Trans(1, 59, 9, 115),
-            Trans(3, 27, 9, 115),
-            Trans(3, 31, 9, 115),
-            Trans(3, 37, 9, 115),
-            Trans(3, 41, 9, 115),
-            Trans(3, 45, 9, 115),
-            Trans(3, 46, 9, 115),
-            Trans(3, 47, 9, 115),
-            Trans(3, 49, 9, 115),
-            Trans(3, 50, 9, 115),
-            Trans(3, 60, 9, 115),
-            Trans(3, 61, 9, 115),
-            Trans(3, 62, 9, 115),
-            Trans(3, 63, 9, 115),
-            Trans(4, 27, 9, 115),
-            Trans(5, 42, 9, 115),
-            Trans(6, 41, 9, 115),
-            Trans(6, 60, 9, 115),
-            Trans(6, 61, 9, 115),
-            Trans(7, 27, 9, 115),
-            Trans(7, 37, 9, 115),
-            Trans(7, 41, 9, 115),
-            Trans(7, 45, 9, 115),
-            Trans(7, 46, 9, 115),
-            Trans(7, 47, 9, 115),
-            Trans(7, 49, 9, 115),
-            Trans(7, 50, 9, 115),
-            Trans(7, 60, 9, 115),
-            Trans(7, 61, 9, 115),
-            Trans(7, 62, 9, 115),
-            Trans(7, 63, 9, 115),
-            Trans(8, 26, 9, 115),
-            Trans(8, 35, 9, 115),
-            Trans(8, 43, 9, 115),
-            Trans(8, 44, 9, 115),
-            Trans(8, 45, 9, 115),
-            Trans(8, 51, 9, 115),
-            Trans(8, 52, 9, 115),
-            Trans(8, 53, 9, 115),
-            Trans(8, 54, 9, 115),
-            Trans(8, 55, 9, 115),
-            Trans(8, 56, 9, 115),
-            Trans(8, 57, 9, 115),
-            Trans(8, 58, 9, 115),
-            Trans(8, 59, 9, 115),
+            Trans(0, 5, 3, -1),
+            Trans(0, 26, 4, -1),
+            Trans(0, 36, 5, -1),
+            Trans(0, 42, 5, -1),
+            Trans(0, 43, 6, -1),
+            Trans(0, 45, 7, -1),
+            Trans(0, 46, 7, -1),
+            Trans(0, 47, 8, -1),
+            Trans(0, 48, 8, -1),
+            Trans(0, 73, 1, -1),
+            Trans(0, 74, 1, -1),
+            Trans(0, 75, 7, -1),
+            Trans(0, 76, 7, -1),
+            Trans(1, 23, 9, 111),
+            Trans(1, 25, 9, 111),
+            Trans(1, 26, 9, 111),
+            Trans(1, 34, 9, 111),
+            Trans(1, 35, 2, 110),
+            Trans(1, 41, 9, 111),
+            Trans(1, 47, 9, 111),
+            Trans(1, 48, 9, 111),
+            Trans(1, 49, 9, 111),
+            Trans(1, 50, 9, 111),
+            Trans(1, 51, 9, 111),
+            Trans(1, 52, 9, 111),
+            Trans(1, 53, 9, 111),
+            Trans(1, 54, 9, 111),
+            Trans(1, 55, 9, 111),
+            Trans(1, 56, 9, 111),
+            Trans(1, 57, 9, 111),
+            Trans(1, 58, 9, 111),
+            Trans(1, 59, 9, 111),
+            Trans(1, 60, 9, 111),
+            Trans(1, 61, 9, 111),
+            Trans(1, 62, 9, 111),
+            Trans(1, 63, 9, 111),
+            Trans(1, 64, 9, 111),
+            Trans(1, 65, 9, 111),
+            Trans(1, 66, 9, 111),
+            Trans(1, 67, 9, 111),
+            Trans(1, 68, 9, 111),
+            Trans(1, 69, 9, 111),
+            Trans(1, 70, 9, 111),
+            Trans(1, 71, 9, 111),
+            Trans(1, 72, 9, 111),
+            Trans(3, 40, 9, 111),
+            Trans(4, 5, 9, 111),
+            Trans(4, 26, 9, 111),
+            Trans(4, 30, 9, 111),
+            Trans(4, 36, 9, 111),
+            Trans(4, 42, 9, 111),
+            Trans(4, 43, 9, 111),
+            Trans(4, 45, 9, 111),
+            Trans(4, 46, 9, 111),
+            Trans(4, 47, 9, 111),
+            Trans(4, 48, 9, 111),
+            Trans(4, 73, 9, 111),
+            Trans(4, 74, 9, 111),
+            Trans(4, 75, 9, 111),
+            Trans(4, 76, 9, 111),
+            Trans(5, 26, 9, 111),
+            Trans(6, 5, 9, 111),
+            Trans(6, 26, 9, 111),
+            Trans(6, 36, 9, 111),
+            Trans(6, 42, 9, 111),
+            Trans(6, 43, 9, 111),
+            Trans(6, 45, 9, 111),
+            Trans(6, 46, 9, 111),
+            Trans(6, 47, 9, 111),
+            Trans(6, 48, 9, 111),
+            Trans(6, 73, 9, 111),
+            Trans(6, 74, 9, 111),
+            Trans(6, 75, 9, 111),
+            Trans(6, 76, 9, 111),
+            Trans(7, 25, 9, 111),
+            Trans(7, 34, 9, 111),
+            Trans(7, 41, 9, 111),
+            Trans(7, 47, 9, 111),
+            Trans(7, 48, 9, 111),
+            Trans(7, 49, 9, 111),
+            Trans(7, 50, 9, 111),
+            Trans(7, 51, 9, 111),
+            Trans(7, 52, 9, 111),
+            Trans(7, 53, 9, 111),
+            Trans(7, 54, 9, 111),
+            Trans(7, 55, 9, 111),
+            Trans(7, 56, 9, 111),
+            Trans(7, 57, 9, 111),
+            Trans(7, 58, 9, 111),
+            Trans(7, 59, 9, 111),
+            Trans(7, 60, 9, 111),
+            Trans(7, 61, 9, 111),
+            Trans(7, 62, 9, 111),
+            Trans(7, 63, 9, 111),
+            Trans(7, 64, 9, 111),
+            Trans(7, 65, 9, 111),
+            Trans(7, 66, 9, 111),
+            Trans(7, 67, 9, 111),
+            Trans(7, 68, 9, 111),
+            Trans(7, 69, 9, 111),
+            Trans(7, 70, 9, 111),
+            Trans(7, 71, 9, 111),
+            Trans(7, 72, 9, 111),
+            Trans(8, 5, 9, 111),
+            Trans(8, 73, 9, 111),
+            Trans(8, 74, 9, 111),
         ],
         k: 2,
     },
-    /* 12 - "bounded_iterationOpt0" */
+    /* 14 - "bounded_iterationOpt0" */
     LookaheadDFA {
         prod0: -1,
-        transitions: &[Trans(0, 26, 1, 112), Trans(0, 39, 2, 113)],
+        transitions: &[Trans(0, 25, 1, 108), Trans(0, 38, 2, 109)],
         k: 1,
     },
-    /* 13 - "call_args" */
-    LookaheadDFA {
-        prod0: 139,
-        transitions: &[],
-        k: 0,
-    },
-    /* 14 - "call_argsOpt" */
-    LookaheadDFA {
-        prod0: -1,
-        transitions: &[
-            Trans(0, 27, 1, 140),
-            Trans(0, 28, 2, 143),
-            Trans(0, 37, 1, 140),
-            Trans(0, 41, 1, 140),
-            Trans(0, 45, 1, 140),
-            Trans(0, 46, 1, 140),
-            Trans(0, 47, 1, 140),
-            Trans(0, 49, 1, 140),
-            Trans(0, 50, 1, 140),
-            Trans(0, 60, 1, 140),
-            Trans(0, 61, 1, 140),
-            Trans(0, 62, 1, 140),
-            Trans(0, 63, 1, 140),
-        ],
-        k: 1,
-    },
-    /* 15 - "call_argsOptList" */
-    LookaheadDFA {
-        prod0: -1,
-        transitions: &[Trans(0, 16, 1, 141), Trans(0, 28, 2, 142)],
-        k: 1,
-    },
-    /* 16 - "computed_dimensions" */
+    /* 15 - "call_args" */
     LookaheadDFA {
         prod0: 135,
         transitions: &[],
         k: 0,
     },
-    /* 17 - "computed_dimensionsList" */
-    LookaheadDFA {
-        prod0: -1,
-        transitions: &[Trans(0, 16, 1, 136), Trans(0, 25, 2, 137)],
-        k: 1,
-    },
-    /* 18 - "condition" */
+    /* 16 - "call_argsOpt" */
     LookaheadDFA {
         prod0: -1,
         transitions: &[
-            Trans(0, 10, 1, 92),
-            Trans(0, 27, 2, 93),
-            Trans(0, 37, 2, 93),
-            Trans(0, 41, 2, 93),
-            Trans(0, 45, 2, 93),
-            Trans(0, 46, 2, 93),
-            Trans(0, 47, 2, 93),
-            Trans(0, 49, 2, 93),
-            Trans(0, 50, 2, 93),
-            Trans(0, 60, 2, 93),
-            Trans(0, 61, 2, 93),
-            Trans(0, 62, 2, 93),
-            Trans(0, 63, 2, 93),
+            Trans(0, 5, 1, 136),
+            Trans(0, 26, 1, 136),
+            Trans(0, 27, 2, 139),
+            Trans(0, 36, 1, 136),
+            Trans(0, 42, 1, 136),
+            Trans(0, 43, 1, 136),
+            Trans(0, 45, 1, 136),
+            Trans(0, 46, 1, 136),
+            Trans(0, 47, 1, 136),
+            Trans(0, 48, 1, 136),
+            Trans(0, 73, 1, 136),
+            Trans(0, 74, 1, 136),
+            Trans(0, 75, 1, 136),
+            Trans(0, 76, 1, 136),
         ],
         k: 1,
     },
-    /* 19 - "constant" */
+    /* 17 - "call_argsOptList" */
     LookaheadDFA {
         prod0: -1,
-        transitions: &[
-            Trans(0, 49, 1, 193),
-            Trans(0, 50, 2, 194),
-            Trans(0, 62, 3, 195),
-            Trans(0, 63, 4, 196),
-        ],
+        transitions: &[Trans(0, 15, 1, 137), Trans(0, 27, 2, 138)],
         k: 1,
     },
-    /* 20 - "constant_dimensions" */
+    /* 18 - "computed_dimensions" */
     LookaheadDFA {
-        prod0: 53,
+        prod0: 131,
         transitions: &[],
         k: 0,
     },
-    /* 21 - "constant_dimensionsList" */
+    /* 19 - "computed_dimensionsList" */
     LookaheadDFA {
         prod0: -1,
-        transitions: &[Trans(0, 16, 1, 54), Trans(0, 25, 2, 55)],
+        transitions: &[Trans(0, 15, 1, 132), Trans(0, 24, 2, 133)],
         k: 1,
     },
-    /* 22 - "declared_type" */
-    LookaheadDFA {
-        prod0: -1,
-        transitions: &[
-            Trans(0, 21, 1, 49),
-            Trans(0, 22, 2, 50),
-            Trans(0, 23, 3, 51),
-            Trans(0, 60, 4, 52),
-            Trans(0, 61, 4, 52),
-        ],
-        k: 1,
-    },
-    /* 23 - "dimension" */
+    /* 20 - "condition" */
     LookaheadDFA {
         prod0: -1,
         transitions: &[
-            Trans(0, 26, 1, 56),
-            Trans(0, 27, 2, 57),
-            Trans(0, 37, 2, 57),
-            Trans(0, 41, 2, 57),
-            Trans(0, 45, 2, 57),
-            Trans(0, 46, 2, 57),
-            Trans(0, 47, 2, 57),
-            Trans(0, 49, 2, 57),
-            Trans(0, 50, 2, 57),
-            Trans(0, 60, 2, 57),
-            Trans(0, 61, 2, 57),
-            Trans(0, 62, 2, 57),
-            Trans(0, 63, 2, 57),
+            Trans(0, 5, 2, 89),
+            Trans(0, 10, 1, 88),
+            Trans(0, 26, 2, 89),
+            Trans(0, 36, 2, 89),
+            Trans(0, 42, 2, 89),
+            Trans(0, 43, 2, 89),
+            Trans(0, 45, 2, 89),
+            Trans(0, 46, 2, 89),
+            Trans(0, 47, 2, 89),
+            Trans(0, 48, 2, 89),
+            Trans(0, 73, 2, 89),
+            Trans(0, 74, 2, 89),
+            Trans(0, 75, 2, 89),
+            Trans(0, 76, 2, 89),
         ],
         k: 1,
     },
-    /* 24 - "dimension_query" */
+    /* 21 - "constant" */
     LookaheadDFA {
-        prod0: 183,
+        prod0: -1,
+        transitions: &[
+            Trans(0, 45, 1, 189),
+            Trans(0, 46, 2, 190),
+            Trans(0, 75, 3, 191),
+            Trans(0, 76, 4, 192),
+        ],
+        k: 1,
+    },
+    /* 22 - "constant_dimensions" */
+    LookaheadDFA {
+        prod0: 49,
         transitions: &[],
         k: 0,
     },
-    /* 25 - "equality_expr" */
+    /* 23 - "constant_dimensionsList" */
     LookaheadDFA {
-        prod0: 151,
+        prod0: -1,
+        transitions: &[Trans(0, 15, 1, 50), Trans(0, 24, 2, 51)],
+        k: 1,
+    },
+    /* 24 - "declared_type" */
+    LookaheadDFA {
+        prod0: -1,
+        transitions: &[
+            Trans(0, 20, 1, 45),
+            Trans(0, 21, 2, 46),
+            Trans(0, 22, 3, 47),
+            Trans(0, 73, 4, 48),
+            Trans(0, 74, 4, 48),
+        ],
+        k: 1,
+    },
+    /* 25 - "dimension" */
+    LookaheadDFA {
+        prod0: -1,
+        transitions: &[
+            Trans(0, 5, 2, 53),
+            Trans(0, 25, 1, 52),
+            Trans(0, 26, 2, 53),
+            Trans(0, 36, 2, 53),
+            Trans(0, 42, 2, 53),
+            Trans(0, 43, 2, 53),
+            Trans(0, 45, 2, 53),
+            Trans(0, 46, 2, 53),
+            Trans(0, 47, 2, 53),
+            Trans(0, 48, 2, 53),
+            Trans(0, 73, 2, 53),
+            Trans(0, 74, 2, 53),
+            Trans(0, 75, 2, 53),
+            Trans(0, 76, 2, 53),
+        ],
+        k: 1,
+    },
+    /* 26 - "dimension_query" */
+    LookaheadDFA {
+        prod0: 179,
         transitions: &[],
         k: 0,
     },
-    /* 26 - "equality_exprList" */
+    /* 27 - "equality_expr" */
     LookaheadDFA {
-        prod0: -1,
-        transitions: &[
-            Trans(0, 9, 2, 153),
-            Trans(0, 16, 2, 153),
-            Trans(0, 25, 2, 153),
-            Trans(0, 26, 2, 153),
-            Trans(0, 28, 2, 153),
-            Trans(0, 32, 2, 153),
-            Trans(0, 33, 2, 153),
-            Trans(0, 34, 2, 153),
-            Trans(0, 35, 2, 153),
-            Trans(0, 39, 2, 153),
-            Trans(0, 43, 2, 153),
-            Trans(0, 48, 2, 153),
-            Trans(0, 58, 1, 152),
-            Trans(0, 59, 1, 152),
-        ],
-        k: 1,
-    },
-    /* 27 - "equality_operator" */
-    LookaheadDFA {
-        prod0: -1,
-        transitions: &[Trans(0, 58, 1, 205), Trans(0, 59, 2, 206)],
-        k: 1,
-    },
-    /* 28 - "error_signal_check" */
-    LookaheadDFA {
-        prod0: 94,
+        prod0: 147,
         transitions: &[],
         k: 0,
     },
-    /* 29 - "error_signal_checkOpt" */
+    /* 28 - "equality_exprList" */
     LookaheadDFA {
         prod0: -1,
         transitions: &[
-            Trans(0, 32, 2, 104),
-            Trans(0, 35, 2, 104),
-            Trans(0, 36, 2, 104),
-            Trans(0, 37, 2, 104),
-            Trans(0, 60, 1, 103),
+            Trans(0, 9, 2, 149),
+            Trans(0, 15, 2, 149),
+            Trans(0, 24, 2, 149),
+            Trans(0, 25, 2, 149),
+            Trans(0, 27, 2, 149),
+            Trans(0, 31, 2, 149),
+            Trans(0, 32, 2, 149),
+            Trans(0, 33, 2, 149),
+            Trans(0, 34, 2, 149),
+            Trans(0, 38, 2, 149),
+            Trans(0, 41, 2, 149),
+            Trans(0, 44, 2, 149),
+            Trans(0, 71, 1, 148),
+            Trans(0, 72, 1, 148),
         ],
         k: 1,
     },
-    /* 30 - "error_signal_checkOpt0" */
+    /* 29 - "equality_operator" */
+    LookaheadDFA {
+        prod0: -1,
+        transitions: &[Trans(0, 71, 1, 223), Trans(0, 72, 2, 224)],
+        k: 1,
+    },
+    /* 30 - "error_signal_check" */
+    LookaheadDFA {
+        prod0: 90,
+        transitions: &[],
+        k: 0,
+    },
+    /* 31 - "error_signal_checkOpt" */
     LookaheadDFA {
         prod0: -1,
         transitions: &[
-            Trans(0, 32, 2, 102),
-            Trans(0, 35, 2, 102),
-            Trans(0, 36, 1, 97),
-            Trans(0, 37, 1, 97),
+            Trans(0, 31, 2, 100),
+            Trans(0, 34, 2, 100),
+            Trans(0, 35, 2, 100),
+            Trans(0, 36, 2, 100),
+            Trans(0, 73, 1, 99),
         ],
         k: 1,
     },
-    /* 31 - "error_signal_checkOpt0List" */
+    /* 32 - "error_signal_checkOpt0" */
     LookaheadDFA {
         prod0: -1,
         transitions: &[
-            Trans(0, 16, 1, 98),
-            Trans(0, 32, 2, 99),
-            Trans(0, 35, 2, 99),
+            Trans(0, 31, 2, 98),
+            Trans(0, 34, 2, 98),
+            Trans(0, 35, 1, 93),
+            Trans(0, 36, 1, 93),
         ],
         k: 1,
     },
-    /* 32 - "error_signal_checkOpt1" */
+    /* 33 - "error_signal_checkOpt0List" */
     LookaheadDFA {
         prod0: -1,
-        transitions: &[Trans(0, 32, 2, 96), Trans(0, 35, 1, 95)],
+        transitions: &[
+            Trans(0, 15, 1, 94),
+            Trans(0, 31, 2, 95),
+            Trans(0, 34, 2, 95),
+        ],
         k: 1,
     },
-    /* 33 - "error_signal_checkOpt2" */
+    /* 34 - "error_signal_checkOpt1" */
     LookaheadDFA {
         prod0: -1,
-        transitions: &[Trans(0, 36, 2, 101), Trans(0, 37, 1, 100)],
+        transitions: &[Trans(0, 31, 2, 92), Trans(0, 34, 1, 91)],
         k: 1,
     },
-    /* 34 - "error_signal_declaration" */
+    /* 35 - "error_signal_checkOpt2" */
+    LookaheadDFA {
+        prod0: -1,
+        transitions: &[Trans(0, 35, 2, 97), Trans(0, 36, 1, 96)],
+        k: 1,
+    },
+    /* 36 - "error_signal_declaration" */
     LookaheadDFA {
         prod0: 13,
         transitions: &[],
         k: 0,
     },
-    /* 35 - "error_signal_statement" */
+    /* 37 - "error_signal_statement" */
     LookaheadDFA {
-        prod0: 105,
+        prod0: 101,
         transitions: &[],
         k: 0,
     },
-    /* 36 - "error_signal_statementList" */
+    /* 38 - "error_signal_statementList" */
     LookaheadDFA {
         prod0: -1,
-        transitions: &[Trans(0, 9, 2, 107), Trans(0, 16, 1, 106)],
+        transitions: &[Trans(0, 9, 2, 103), Trans(0, 15, 1, 102)],
         k: 1,
     },
-    /* 37 - "expression" */
+    /* 39 - "expression" */
     LookaheadDFA {
-        prod0: 144,
+        prod0: 140,
         transitions: &[],
         k: 0,
     },
-    /* 38 - "for_loop" */
+    /* 40 - "for_loop" */
     LookaheadDFA {
-        prod0: 108,
+        prod0: 104,
         transitions: &[],
         k: 0,
     },
-    /* 39 - "for_loopList" */
+    /* 41 - "for_loopList" */
     LookaheadDFA {
         prod0: -1,
         transitions: &[
-            Trans(0, 8, 2, 110),
-            Trans(0, 10, 1, 109),
-            Trans(0, 27, 1, 109),
-            Trans(0, 31, 1, 109),
-            Trans(0, 38, 1, 109),
-            Trans(0, 40, 1, 109),
-            Trans(0, 41, 1, 109),
-            Trans(0, 60, 1, 109),
-            Trans(0, 61, 1, 109),
+            Trans(0, 5, 1, 105),
+            Trans(0, 8, 2, 106),
+            Trans(0, 10, 1, 105),
+            Trans(0, 26, 1, 105),
+            Trans(0, 30, 1, 105),
+            Trans(0, 37, 1, 105),
+            Trans(0, 39, 1, 105),
+            Trans(0, 73, 1, 105),
+            Trans(0, 74, 1, 105),
         ],
         k: 1,
     },
-    /* 40 - "function_call" */
+    /* 42 - "function_call" */
     LookaheadDFA {
-        prod0: 138,
+        prod0: 134,
         transitions: &[],
         k: 0,
     },
-    /* 41 - "function_declaration" */
+    /* 43 - "function_declaration" */
     LookaheadDFA {
         prod0: 17,
         transitions: &[],
         k: 0,
     },
-    /* 42 - "function_declarationGroup" */
+    /* 44 - "function_declarationList" */
     LookaheadDFA {
         prod0: -1,
-        transitions: &[Trans(0, 13, 1, 18), Trans(0, 14, 2, 19)],
+        transitions: &[Trans(0, 6, 2, 23), Trans(0, 18, 1, 22), Trans(0, 19, 1, 22)],
         k: 1,
     },
-    /* 43 - "function_declarationList" */
+    /* 45 - "function_declarationList0" */
     LookaheadDFA {
         prod0: -1,
         transitions: &[
-            Trans(0, 6, 2, 23),
-            Trans(0, 12, 2, 23),
-            Trans(0, 19, 1, 22),
-            Trans(0, 20, 1, 22),
+            Trans(0, 13, 2, 21),
+            Trans(0, 20, 1, 20),
+            Trans(0, 21, 1, 20),
+            Trans(0, 22, 1, 20),
+            Trans(0, 73, 1, 20),
+            Trans(0, 74, 1, 20),
         ],
         k: 1,
     },
-    /* 44 - "function_declarationList0" */
+    /* 46 - "function_declarationList1" */
     LookaheadDFA {
         prod0: -1,
         transitions: &[
-            Trans(0, 8, 2, 21),
-            Trans(0, 10, 1, 20),
-            Trans(0, 27, 1, 20),
-            Trans(0, 31, 1, 20),
-            Trans(0, 38, 1, 20),
-            Trans(0, 40, 1, 20),
-            Trans(0, 41, 1, 20),
-            Trans(0, 60, 1, 20),
-            Trans(0, 61, 1, 20),
+            Trans(0, 5, 1, 18),
+            Trans(0, 8, 2, 19),
+            Trans(0, 10, 1, 18),
+            Trans(0, 26, 1, 18),
+            Trans(0, 30, 1, 18),
+            Trans(0, 37, 1, 18),
+            Trans(0, 39, 1, 18),
+            Trans(0, 73, 1, 18),
+            Trans(0, 74, 1, 18),
         ],
         k: 1,
     },
-    /* 45 - "function_declarationOpt" */
+    /* 47 - "function_declarationOpt" */
     LookaheadDFA {
         prod0: -1,
         transitions: &[
-            Trans(0, 6, 2, 29),
-            Trans(0, 12, 2, 29),
-            Trans(0, 15, 1, 28),
-            Trans(0, 19, 2, 29),
-            Trans(0, 20, 2, 29),
-        ],
-        k: 1,
-    },
-    /* 46 - "function_declarationOpt0" */
-    LookaheadDFA {
-        prod0: -1,
-        transitions: &[Trans(0, 6, 1, 24), Trans(0, 12, 2, 27)],
-        k: 1,
-    },
-    /* 47 - "function_declarationOpt0List" */
-    LookaheadDFA {
-        prod0: -1,
-        transitions: &[
-            Trans(0, 12, 2, 26),
-            Trans(0, 21, 1, 25),
-            Trans(0, 22, 1, 25),
-            Trans(0, 23, 1, 25),
-            Trans(0, 60, 1, 25),
-            Trans(0, 61, 1, 25),
+            Trans(0, 6, 2, 25),
+            Trans(0, 14, 1, 24),
+            Trans(0, 18, 2, 25),
+            Trans(0, 19, 2, 25),
         ],
         k: 1,
     },
     /* 48 - "ident" */
     LookaheadDFA {
-        prod0: 209,
+        prod0: 227,
         transitions: &[],
         k: 0,
     },
     /* 49 - "if_expression" */
     LookaheadDFA {
-        prod0: 187,
+        prod0: 183,
         transitions: &[],
         k: 0,
     },
     /* 50 - "if_expressionList" */
     LookaheadDFA {
         prod0: -1,
-        transitions: &[Trans(0, 33, 1, 188), Trans(0, 34, 2, 189)],
+        transitions: &[Trans(0, 32, 1, 184), Trans(0, 33, 2, 185)],
         k: 1,
     },
     /* 51 - "if_statement" */
     LookaheadDFA {
-        prod0: 81,
+        prod0: 77,
         transitions: &[],
         k: 0,
     },
@@ -859,91 +937,91 @@ pub const LOOKAHEAD_AUTOMATA: &[LookaheadDFA; 122] = &[
     LookaheadDFA {
         prod0: -1,
         transitions: &[
-            Trans(0, 8, 2, 87),
-            Trans(0, 10, 1, 86),
-            Trans(0, 27, 1, 86),
-            Trans(0, 31, 1, 86),
-            Trans(0, 33, 2, 87),
-            Trans(0, 34, 2, 87),
-            Trans(0, 38, 1, 86),
-            Trans(0, 40, 1, 86),
-            Trans(0, 41, 1, 86),
-            Trans(0, 60, 1, 86),
-            Trans(0, 61, 1, 86),
+            Trans(0, 5, 1, 82),
+            Trans(0, 8, 2, 83),
+            Trans(0, 10, 1, 82),
+            Trans(0, 26, 1, 82),
+            Trans(0, 30, 1, 82),
+            Trans(0, 32, 2, 83),
+            Trans(0, 33, 2, 83),
+            Trans(0, 37, 1, 82),
+            Trans(0, 39, 1, 82),
+            Trans(0, 73, 1, 82),
+            Trans(0, 74, 1, 82),
         ],
         k: 1,
     },
     /* 53 - "if_statementList0" */
     LookaheadDFA {
         prod0: -1,
-        transitions: &[Trans(0, 8, 2, 85), Trans(0, 33, 1, 82), Trans(0, 34, 2, 85)],
+        transitions: &[Trans(0, 8, 2, 81), Trans(0, 32, 1, 78), Trans(0, 33, 2, 81)],
         k: 1,
     },
     /* 54 - "if_statementList0List" */
     LookaheadDFA {
         prod0: -1,
         transitions: &[
-            Trans(0, 8, 2, 84),
-            Trans(0, 10, 1, 83),
-            Trans(0, 27, 1, 83),
-            Trans(0, 31, 1, 83),
-            Trans(0, 33, 2, 84),
-            Trans(0, 34, 2, 84),
-            Trans(0, 38, 1, 83),
-            Trans(0, 40, 1, 83),
-            Trans(0, 41, 1, 83),
-            Trans(0, 60, 1, 83),
-            Trans(0, 61, 1, 83),
+            Trans(0, 5, 1, 79),
+            Trans(0, 8, 2, 80),
+            Trans(0, 10, 1, 79),
+            Trans(0, 26, 1, 79),
+            Trans(0, 30, 1, 79),
+            Trans(0, 32, 2, 80),
+            Trans(0, 33, 2, 80),
+            Trans(0, 37, 1, 79),
+            Trans(0, 39, 1, 79),
+            Trans(0, 73, 1, 79),
+            Trans(0, 74, 1, 79),
         ],
         k: 1,
     },
     /* 55 - "if_statementOpt" */
     LookaheadDFA {
         prod0: -1,
-        transitions: &[Trans(0, 8, 2, 91), Trans(0, 34, 1, 88)],
+        transitions: &[Trans(0, 8, 2, 87), Trans(0, 33, 1, 84)],
         k: 1,
     },
     /* 56 - "if_statementOptList" */
     LookaheadDFA {
         prod0: -1,
         transitions: &[
-            Trans(0, 8, 2, 90),
-            Trans(0, 10, 1, 89),
-            Trans(0, 27, 1, 89),
-            Trans(0, 31, 1, 89),
-            Trans(0, 38, 1, 89),
-            Trans(0, 40, 1, 89),
-            Trans(0, 41, 1, 89),
-            Trans(0, 60, 1, 89),
-            Trans(0, 61, 1, 89),
+            Trans(0, 5, 1, 85),
+            Trans(0, 8, 2, 86),
+            Trans(0, 10, 1, 85),
+            Trans(0, 26, 1, 85),
+            Trans(0, 30, 1, 85),
+            Trans(0, 37, 1, 85),
+            Trans(0, 39, 1, 85),
+            Trans(0, 73, 1, 85),
+            Trans(0, 74, 1, 85),
         ],
         k: 1,
     },
     /* 57 - "integer" */
     LookaheadDFA {
-        prod0: 211,
+        prod0: 229,
         transitions: &[],
         k: 0,
     },
     /* 58 - "limit_statement" */
     LookaheadDFA {
-        prod0: 116,
+        prod0: 112,
         transitions: &[],
         k: 0,
     },
     /* 59 - "limit_statementList" */
     LookaheadDFA {
         prod0: -1,
-        transitions: &[Trans(0, 9, 2, 118), Trans(0, 16, 1, 117)],
+        transitions: &[Trans(0, 9, 2, 114), Trans(0, 15, 1, 113)],
         k: 1,
     },
     /* 60 - "limit_target" */
     LookaheadDFA {
         prod0: -1,
         transitions: &[
-            Trans(0, 41, 1, 119),
-            Trans(0, 60, 2, 120),
-            Trans(0, 61, 2, 120),
+            Trans(0, 5, 1, 115),
+            Trans(0, 73, 2, 116),
+            Trans(0, 74, 2, 116),
         ],
         k: 1,
     },
@@ -951,15 +1029,15 @@ pub const LOOKAHEAD_AUTOMATA: &[LookaheadDFA; 122] = &[
     LookaheadDFA {
         prod0: -1,
         transitions: &[
-            Trans(0, 9, 2, 122),
-            Trans(0, 16, 2, 122),
-            Trans(0, 42, 1, 121),
+            Trans(0, 9, 2, 118),
+            Trans(0, 15, 2, 118),
+            Trans(0, 40, 1, 117),
         ],
         k: 1,
     },
     /* 62 - "local_ref_or_call" */
     LookaheadDFA {
-        prod0: 178,
+        prod0: 174,
         transitions: &[],
         k: 0,
     },
@@ -967,43 +1045,58 @@ pub const LOOKAHEAD_AUTOMATA: &[LookaheadDFA; 122] = &[
     LookaheadDFA {
         prod0: -1,
         transitions: &[
-            Trans(0, 9, 2, 182),
-            Trans(0, 16, 2, 182),
-            Trans(0, 24, 1, 179),
-            Trans(0, 25, 2, 182),
-            Trans(0, 26, 2, 182),
-            Trans(0, 27, 1, 179),
-            Trans(0, 28, 2, 182),
-            Trans(0, 32, 2, 182),
-            Trans(0, 33, 2, 182),
-            Trans(0, 34, 2, 182),
-            Trans(0, 35, 2, 182),
-            Trans(0, 39, 2, 182),
-            Trans(0, 43, 2, 182),
-            Trans(0, 44, 2, 182),
-            Trans(0, 45, 2, 182),
-            Trans(0, 48, 2, 182),
-            Trans(0, 51, 2, 182),
-            Trans(0, 52, 2, 182),
-            Trans(0, 53, 2, 182),
-            Trans(0, 54, 2, 182),
-            Trans(0, 55, 2, 182),
-            Trans(0, 56, 2, 182),
-            Trans(0, 57, 2, 182),
-            Trans(0, 58, 2, 182),
-            Trans(0, 59, 2, 182),
+            Trans(0, 9, 2, 178),
+            Trans(0, 15, 2, 178),
+            Trans(0, 23, 1, 175),
+            Trans(0, 24, 2, 178),
+            Trans(0, 25, 2, 178),
+            Trans(0, 26, 1, 175),
+            Trans(0, 27, 2, 178),
+            Trans(0, 31, 2, 178),
+            Trans(0, 32, 2, 178),
+            Trans(0, 33, 2, 178),
+            Trans(0, 34, 2, 178),
+            Trans(0, 38, 2, 178),
+            Trans(0, 41, 2, 178),
+            Trans(0, 44, 2, 178),
+            Trans(0, 47, 2, 178),
+            Trans(0, 48, 2, 178),
+            Trans(0, 49, 2, 178),
+            Trans(0, 50, 2, 178),
+            Trans(0, 51, 2, 178),
+            Trans(0, 52, 2, 178),
+            Trans(0, 53, 2, 178),
+            Trans(0, 54, 2, 178),
+            Trans(0, 55, 2, 178),
+            Trans(0, 56, 2, 178),
+            Trans(0, 57, 2, 178),
+            Trans(0, 58, 2, 178),
+            Trans(0, 59, 2, 178),
+            Trans(0, 60, 2, 178),
+            Trans(0, 61, 2, 178),
+            Trans(0, 62, 2, 178),
+            Trans(0, 63, 2, 178),
+            Trans(0, 64, 2, 178),
+            Trans(0, 65, 2, 178),
+            Trans(0, 66, 2, 178),
+            Trans(0, 67, 2, 178),
+            Trans(0, 68, 2, 178),
+            Trans(0, 69, 2, 178),
+            Trans(0, 70, 2, 178),
+            Trans(0, 71, 2, 178),
+            Trans(0, 72, 2, 178),
         ],
         k: 1,
     },
     /* 64 - "local_ref_or_callOptGroup" */
     LookaheadDFA {
         prod0: -1,
-        transitions: &[Trans(0, 24, 2, 181), Trans(0, 27, 1, 180)],
+        transitions: &[Trans(0, 23, 2, 177), Trans(0, 26, 1, 176)],
         k: 1,
     },
     /* 65 - "local_reference" */
     LookaheadDFA {
-        prod0: 129,
+        prod0: 125,
         transitions: &[],
         k: 0,
     },
@@ -1011,42 +1104,57 @@ pub const LOOKAHEAD_AUTOMATA: &[LookaheadDFA; 122] = &[
     LookaheadDFA {
         prod0: -1,
         transitions: &[
-            Trans(0, 9, 2, 131),
-            Trans(0, 16, 2, 131),
-            Trans(0, 24, 1, 130),
-            Trans(0, 25, 2, 131),
-            Trans(0, 26, 2, 131),
-            Trans(0, 28, 2, 131),
-            Trans(0, 32, 2, 131),
-            Trans(0, 33, 2, 131),
-            Trans(0, 34, 2, 131),
-            Trans(0, 35, 2, 131),
-            Trans(0, 39, 2, 131),
-            Trans(0, 43, 2, 131),
-            Trans(0, 44, 2, 131),
-            Trans(0, 45, 2, 131),
-            Trans(0, 48, 2, 131),
-            Trans(0, 51, 2, 131),
-            Trans(0, 52, 2, 131),
-            Trans(0, 53, 2, 131),
-            Trans(0, 54, 2, 131),
-            Trans(0, 55, 2, 131),
-            Trans(0, 56, 2, 131),
-            Trans(0, 57, 2, 131),
-            Trans(0, 58, 2, 131),
-            Trans(0, 59, 2, 131),
+            Trans(0, 9, 2, 127),
+            Trans(0, 15, 2, 127),
+            Trans(0, 23, 1, 126),
+            Trans(0, 24, 2, 127),
+            Trans(0, 25, 2, 127),
+            Trans(0, 27, 2, 127),
+            Trans(0, 31, 2, 127),
+            Trans(0, 32, 2, 127),
+            Trans(0, 33, 2, 127),
+            Trans(0, 34, 2, 127),
+            Trans(0, 38, 2, 127),
+            Trans(0, 41, 2, 127),
+            Trans(0, 44, 2, 127),
+            Trans(0, 47, 2, 127),
+            Trans(0, 48, 2, 127),
+            Trans(0, 49, 2, 127),
+            Trans(0, 50, 2, 127),
+            Trans(0, 51, 2, 127),
+            Trans(0, 52, 2, 127),
+            Trans(0, 53, 2, 127),
+            Trans(0, 54, 2, 127),
+            Trans(0, 55, 2, 127),
+            Trans(0, 56, 2, 127),
+            Trans(0, 57, 2, 127),
+            Trans(0, 58, 2, 127),
+            Trans(0, 59, 2, 127),
+            Trans(0, 60, 2, 127),
+            Trans(0, 61, 2, 127),
+            Trans(0, 62, 2, 127),
+            Trans(0, 63, 2, 127),
+            Trans(0, 64, 2, 127),
+            Trans(0, 65, 2, 127),
+            Trans(0, 66, 2, 127),
+            Trans(0, 67, 2, 127),
+            Trans(0, 68, 2, 127),
+            Trans(0, 69, 2, 127),
+            Trans(0, 70, 2, 127),
+            Trans(0, 71, 2, 127),
+            Trans(0, 72, 2, 127),
         ],
         k: 1,
     },
     /* 67 - "local_variable_declaration" */
     LookaheadDFA {
-        prod0: 43,
+        prod0: 39,
         transitions: &[],
         k: 0,
     },
     /* 68 - "logical_and_expr" */
     LookaheadDFA {
-        prod0: 148,
+        prod0: 144,
         transitions: &[],
         k: 0,
     },
@@ -1054,24 +1162,24 @@ pub const LOOKAHEAD_AUTOMATA: &[LookaheadDFA; 122] = &[
     LookaheadDFA {
         prod0: -1,
         transitions: &[
-            Trans(0, 9, 2, 150),
-            Trans(0, 16, 2, 150),
-            Trans(0, 25, 2, 150),
-            Trans(0, 26, 2, 150),
-            Trans(0, 28, 2, 150),
-            Trans(0, 32, 2, 150),
-            Trans(0, 33, 2, 150),
-            Trans(0, 34, 2, 150),
-            Trans(0, 35, 2, 150),
-            Trans(0, 39, 2, 150),
-            Trans(0, 43, 1, 149),
-            Trans(0, 48, 2, 150),
+            Trans(0, 9, 2, 146),
+            Trans(0, 15, 2, 146),
+            Trans(0, 24, 2, 146),
+            Trans(0, 25, 2, 146),
+            Trans(0, 27, 2, 146),
+            Trans(0, 31, 2, 146),
+            Trans(0, 32, 2, 146),
+            Trans(0, 33, 2, 146),
+            Trans(0, 34, 2, 146),
+            Trans(0, 38, 2, 146),
+            Trans(0, 41, 1, 145),
+            Trans(0, 44, 2, 146),
         ],
         k: 1,
     },
     /* 70 - "logical_or_expr" */
     LookaheadDFA {
-        prod0: 145,
+        prod0: 141,
         transitions: &[],
         k: 0,
     },
@@ -1079,1729 +1187,1927 @@ pub const LOOKAHEAD_AUTOMATA: &[LookaheadDFA; 122] = &[
     LookaheadDFA {
         prod0: -1,
         transitions: &[
-            Trans(0, 9, 2, 147),
-            Trans(0, 16, 2, 147),
-            Trans(0, 25, 2, 147),
-            Trans(0, 26, 2, 147),
-            Trans(0, 28, 2, 147),
-            Trans(0, 32, 2, 147),
-            Trans(0, 33, 2, 147),
-            Trans(0, 34, 2, 147),
-            Trans(0, 35, 1, 146),
-            Trans(0, 39, 2, 147),
-            Trans(0, 48, 2, 147),
+            Trans(0, 9, 2, 143),
+            Trans(0, 15, 2, 143),
+            Trans(0, 24, 2, 143),
+            Trans(0, 25, 2, 143),
+            Trans(0, 27, 2, 143),
+            Trans(0, 31, 2, 143),
+            Trans(0, 32, 2, 143),
+            Trans(0, 33, 2, 143),
+            Trans(0, 34, 1, 142),
+            Trans(0, 38, 2, 143),
+            Trans(0, 44, 2, 143),
         ],
         k: 1,
     },
-    /* 72 - "mul_operator" */
-    LookaheadDFA {
-        prod0: -1,
-        transitions: &[Trans(0, 52, 1, 199), Trans(0, 53, 2, 200)],
-        k: 1,
-    },
-    /* 73 - "multi_assignment" */
-    LookaheadDFA {
-        prod0: 76,
-        transitions: &[],
-        k: 0,
-    },
-    /* 74 - "multi_assignmentOpt" */
+    /* 72 - "mul_divide" */
     LookaheadDFA {
         prod0: -1,
         transitions: &[
-            Trans(0, 28, 2, 80),
-            Trans(0, 41, 1, 77),
-            Trans(0, 60, 1, 77),
-            Trans(0, 61, 1, 77),
+            Trans(0, 59, 1, 211),
+            Trans(0, 60, 2, 212),
+            Trans(0, 61, 3, 213),
+            Trans(0, 62, 4, 214),
         ],
         k: 1,
     },
-    /* 75 - "multi_assignmentOptList" */
-    LookaheadDFA {
-        prod0: -1,
-        transitions: &[Trans(0, 16, 1, 78), Trans(0, 28, 2, 79)],
-        k: 1,
-    },
-    /* 76 - "multi_dimension_constructor" */
-    LookaheadDFA {
-        prod0: 190,
-        transitions: &[],
-        k: 0,
-    },
-    /* 77 - "multi_dimension_constructorList" */
-    LookaheadDFA {
-        prod0: -1,
-        transitions: &[Trans(0, 16, 1, 191), Trans(0, 48, 2, 192)],
-        k: 1,
-    },
-    /* 78 - "multiplicative_expr" */
-    LookaheadDFA {
-        prod0: 160,
-        transitions: &[],
-        k: 0,
-    },
-    /* 79 - "multiplicative_exprList" */
+    /* 73 - "mul_operator" */
     LookaheadDFA {
         prod0: -1,
         transitions: &[
-            Trans(0, 9, 2, 162),
-            Trans(0, 16, 2, 162),
-            Trans(0, 25, 2, 162),
-            Trans(0, 26, 2, 162),
-            Trans(0, 28, 2, 162),
-            Trans(0, 32, 2, 162),
-            Trans(0, 33, 2, 162),
-            Trans(0, 34, 2, 162),
-            Trans(0, 35, 2, 162),
-            Trans(0, 39, 2, 162),
-            Trans(0, 43, 2, 162),
-            Trans(0, 45, 2, 162),
-            Trans(0, 48, 2, 162),
-            Trans(0, 51, 2, 162),
-            Trans(0, 52, 1, 161),
-            Trans(0, 53, 1, 161),
-            Trans(0, 54, 2, 162),
-            Trans(0, 55, 2, 162),
-            Trans(0, 56, 2, 162),
-            Trans(0, 57, 2, 162),
-            Trans(0, 58, 2, 162),
-            Trans(0, 59, 2, 162),
+            Trans(0, 55, 1, 195),
+            Trans(0, 56, 1, 195),
+            Trans(0, 57, 1, 195),
+            Trans(0, 58, 1, 195),
+            Trans(0, 59, 2, 196),
+            Trans(0, 60, 2, 196),
+            Trans(0, 61, 2, 196),
+            Trans(0, 62, 2, 196),
         ],
         k: 1,
     },
-    /* 80 - "name" */
-    LookaheadDFA {
-        prod0: -1,
-        transitions: &[Trans(0, 60, 1, 207), Trans(0, 61, 2, 208)],
-        k: 1,
-    },
-    /* 81 - "name_headed_statement" */
-    LookaheadDFA {
-        prod0: 70,
-        transitions: &[],
-        k: 0,
-    },
-    /* 82 - "name_headed_statementGroup" */
+    /* 74 - "mul_times" */
     LookaheadDFA {
         prod0: -1,
         transitions: &[
-            Trans(0, 24, 2, 72),
-            Trans(0, 27, 1, 71),
-            Trans(0, 30, 2, 72),
+            Trans(0, 55, 1, 207),
+            Trans(0, 56, 2, 208),
+            Trans(0, 57, 3, 209),
+            Trans(0, 58, 4, 210),
         ],
         k: 1,
     },
-    /* 83 - "name_headed_statementOpt" */
+    /* 75 - "multi_assignment" */
     LookaheadDFA {
-        prod0: -1,
-        transitions: &[Trans(0, 24, 1, 73), Trans(0, 30, 2, 74)],
-        k: 1,
-    },
-    /* 84 - "neg" */
-    LookaheadDFA {
-        prod0: 169,
+        prod0: 72,
         transitions: &[],
         k: 0,
     },
-    /* 85 - "not_expr" */
-    LookaheadDFA {
-        prod0: 170,
-        transitions: &[],
-        k: 0,
-    },
-    /* 86 - "parameter_declaration" */
-    LookaheadDFA {
-        prod0: 40,
-        transitions: &[],
-        k: 0,
-    },
-    /* 87 - "parameter_declarationGroup" */
-    LookaheadDFA {
-        prod0: -1,
-        transitions: &[Trans(0, 19, 1, 41), Trans(0, 20, 2, 42)],
-        k: 1,
-    },
-    /* 88 - "parenthesized_or_if" */
-    LookaheadDFA {
-        prod0: 184,
-        transitions: &[],
-        k: 0,
-    },
-    /* 89 - "parenthesized_or_ifGroup" */
+    /* 76 - "multi_assignmentOpt" */
     LookaheadDFA {
         prod0: -1,
         transitions: &[
-            Trans(0, 27, 2, 186),
-            Trans(0, 31, 1, 185),
-            Trans(0, 37, 2, 186),
-            Trans(0, 41, 2, 186),
-            Trans(0, 45, 2, 186),
-            Trans(0, 46, 2, 186),
-            Trans(0, 47, 2, 186),
-            Trans(0, 49, 2, 186),
-            Trans(0, 50, 2, 186),
-            Trans(0, 60, 2, 186),
-            Trans(0, 61, 2, 186),
-            Trans(0, 62, 2, 186),
-            Trans(0, 63, 2, 186),
+            Trans(0, 5, 1, 73),
+            Trans(0, 27, 2, 76),
+            Trans(0, 73, 1, 73),
+            Trans(0, 74, 1, 73),
         ],
         k: 1,
     },
-    /* 90 - "power_expr" */
+    /* 77 - "multi_assignmentOptList" */
     LookaheadDFA {
-        prod0: 163,
+        prod0: -1,
+        transitions: &[Trans(0, 15, 1, 74), Trans(0, 27, 2, 75)],
+        k: 1,
+    },
+    /* 78 - "multi_dimension_constructor" */
+    LookaheadDFA {
+        prod0: 186,
         transitions: &[],
         k: 0,
     },
-    /* 91 - "power_exprList" */
+    /* 79 - "multi_dimension_constructorList" */
+    LookaheadDFA {
+        prod0: -1,
+        transitions: &[Trans(0, 15, 1, 187), Trans(0, 44, 2, 188)],
+        k: 1,
+    },
+    /* 80 - "multiplicative_expr" */
+    LookaheadDFA {
+        prod0: 156,
+        transitions: &[],
+        k: 0,
+    },
+    /* 81 - "multiplicative_exprList" */
     LookaheadDFA {
         prod0: -1,
         transitions: &[
-            Trans(0, 9, 2, 165),
-            Trans(0, 16, 2, 165),
-            Trans(0, 25, 2, 165),
-            Trans(0, 26, 2, 165),
-            Trans(0, 28, 2, 165),
-            Trans(0, 32, 2, 165),
-            Trans(0, 33, 2, 165),
-            Trans(0, 34, 2, 165),
-            Trans(0, 35, 2, 165),
-            Trans(0, 39, 2, 165),
-            Trans(0, 43, 2, 165),
-            Trans(0, 44, 1, 164),
-            Trans(0, 45, 2, 165),
-            Trans(0, 48, 2, 165),
-            Trans(0, 51, 2, 165),
-            Trans(0, 52, 2, 165),
-            Trans(0, 53, 2, 165),
-            Trans(0, 54, 2, 165),
-            Trans(0, 55, 2, 165),
-            Trans(0, 56, 2, 165),
-            Trans(0, 57, 2, 165),
-            Trans(0, 58, 2, 165),
-            Trans(0, 59, 2, 165),
+            Trans(0, 9, 2, 158),
+            Trans(0, 15, 2, 158),
+            Trans(0, 24, 2, 158),
+            Trans(0, 25, 2, 158),
+            Trans(0, 27, 2, 158),
+            Trans(0, 31, 2, 158),
+            Trans(0, 32, 2, 158),
+            Trans(0, 33, 2, 158),
+            Trans(0, 34, 2, 158),
+            Trans(0, 38, 2, 158),
+            Trans(0, 41, 2, 158),
+            Trans(0, 44, 2, 158),
+            Trans(0, 47, 2, 158),
+            Trans(0, 48, 2, 158),
+            Trans(0, 49, 2, 158),
+            Trans(0, 50, 2, 158),
+            Trans(0, 51, 2, 158),
+            Trans(0, 52, 2, 158),
+            Trans(0, 53, 2, 158),
+            Trans(0, 54, 2, 158),
+            Trans(0, 55, 1, 157),
+            Trans(0, 56, 1, 157),
+            Trans(0, 57, 1, 157),
+            Trans(0, 58, 1, 157),
+            Trans(0, 59, 1, 157),
+            Trans(0, 60, 1, 157),
+            Trans(0, 61, 1, 157),
+            Trans(0, 62, 1, 157),
+            Trans(0, 67, 2, 158),
+            Trans(0, 68, 2, 158),
+            Trans(0, 69, 2, 158),
+            Trans(0, 70, 2, 158),
+            Trans(0, 71, 2, 158),
+            Trans(0, 72, 2, 158),
         ],
         k: 1,
     },
-    /* 92 - "primary" */
+    /* 82 - "name" */
+    LookaheadDFA {
+        prod0: -1,
+        transitions: &[Trans(0, 73, 1, 225), Trans(0, 74, 2, 226)],
+        k: 1,
+    },
+    /* 83 - "name_headed_statement" */
+    LookaheadDFA {
+        prod0: 66,
+        transitions: &[],
+        k: 0,
+    },
+    /* 84 - "name_headed_statementGroup" */
     LookaheadDFA {
         prod0: -1,
         transitions: &[
-            Trans(0, 27, 4, 174),
-            Trans(0, 41, 3, 173),
-            Trans(0, 46, 2, 172),
-            Trans(0, 47, 5, 175),
-            Trans(0, 49, 1, 171),
-            Trans(0, 50, 1, 171),
-            Trans(0, 60, 3, 173),
-            Trans(0, 61, 3, 173),
-            Trans(0, 62, 1, 171),
-            Trans(0, 63, 1, 171),
+            Trans(0, 23, 2, 68),
+            Trans(0, 26, 1, 67),
+            Trans(0, 29, 2, 68),
         ],
         k: 1,
     },
-    /* 93 - "quoted" */
-    LookaheadDFA {
-        prod0: 210,
-        transitions: &[],
-        k: 0,
-    },
-    /* 94 - "range_attr" */
-    LookaheadDFA {
-        prod0: 61,
-        transitions: &[],
-        k: 0,
-    },
-    /* 95 - "range_attributes" */
-    LookaheadDFA {
-        prod0: 58,
-        transitions: &[],
-        k: 0,
-    },
-    /* 96 - "range_attributesList" */
+    /* 85 - "name_headed_statementOpt" */
     LookaheadDFA {
         prod0: -1,
-        transitions: &[Trans(0, 16, 1, 59), Trans(0, 28, 2, 60)],
+        transitions: &[Trans(0, 23, 1, 69), Trans(0, 29, 2, 70)],
         k: 1,
     },
-    /* 97 - "real" */
+    /* 86 - "neg" */
     LookaheadDFA {
-        prod0: 212,
+        prod0: 165,
         transitions: &[],
         k: 0,
     },
-    /* 98 - "ref_part" */
+    /* 87 - "neg_operator" */
     LookaheadDFA {
-        prod0: 132,
+        prod0: -1,
+        transitions: &[Trans(0, 47, 1, 197), Trans(0, 48, 2, 198)],
+        k: 1,
+    },
+    /* 88 - "not_expr" */
+    LookaheadDFA {
+        prod0: 166,
         transitions: &[],
         k: 0,
     },
-    /* 99 - "ref_partOpt" */
+    /* 89 - "parameter_declaration" */
+    LookaheadDFA {
+        prod0: 36,
+        transitions: &[],
+        k: 0,
+    },
+    /* 90 - "parameter_declarationGroup" */
+    LookaheadDFA {
+        prod0: -1,
+        transitions: &[Trans(0, 18, 1, 37), Trans(0, 19, 2, 38)],
+        k: 1,
+    },
+    /* 91 - "parenthesized_or_if" */
+    LookaheadDFA {
+        prod0: 180,
+        transitions: &[],
+        k: 0,
+    },
+    /* 92 - "parenthesized_or_ifGroup" */
     LookaheadDFA {
         prod0: -1,
         transitions: &[
-            Trans(0, 9, 2, 134),
-            Trans(0, 16, 2, 134),
-            Trans(0, 24, 1, 133),
-            Trans(0, 25, 2, 134),
-            Trans(0, 26, 2, 134),
-            Trans(0, 28, 2, 134),
-            Trans(0, 30, 2, 134),
-            Trans(0, 32, 2, 134),
-            Trans(0, 33, 2, 134),
-            Trans(0, 34, 2, 134),
-            Trans(0, 35, 2, 134),
-            Trans(0, 39, 2, 134),
-            Trans(0, 42, 2, 134),
-            Trans(0, 43, 2, 134),
-            Trans(0, 44, 2, 134),
-            Trans(0, 45, 2, 134),
-            Trans(0, 48, 2, 134),
-            Trans(0, 51, 2, 134),
-            Trans(0, 52, 2, 134),
-            Trans(0, 53, 2, 134),
-            Trans(0, 54, 2, 134),
-            Trans(0, 55, 2, 134),
-            Trans(0, 56, 2, 134),
-            Trans(0, 57, 2, 134),
-            Trans(0, 58, 2, 134),
-            Trans(0, 59, 2, 134),
+            Trans(0, 5, 2, 182),
+            Trans(0, 26, 2, 182),
+            Trans(0, 30, 1, 181),
+            Trans(0, 36, 2, 182),
+            Trans(0, 42, 2, 182),
+            Trans(0, 43, 2, 182),
+            Trans(0, 45, 2, 182),
+            Trans(0, 46, 2, 182),
+            Trans(0, 47, 2, 182),
+            Trans(0, 48, 2, 182),
+            Trans(0, 73, 2, 182),
+            Trans(0, 74, 2, 182),
+            Trans(0, 75, 2, 182),
+            Trans(0, 76, 2, 182),
         ],
         k: 1,
     },
-    /* 100 - "reference" */
+    /* 93 - "power_expr" */
     LookaheadDFA {
-        prod0: -1,
-        transitions: &[
-            Trans(0, 41, 1, 123),
-            Trans(0, 60, 2, 124),
-            Trans(0, 61, 2, 124),
-        ],
-        k: 1,
-    },
-    /* 101 - "reference_or_call" */
-    LookaheadDFA {
-        prod0: -1,
-        transitions: &[
-            Trans(0, 41, 1, 176),
-            Trans(0, 60, 2, 177),
-            Trans(0, 61, 2, 177),
-        ],
-        k: 1,
-    },
-    /* 102 - "relational_expr" */
-    LookaheadDFA {
-        prod0: 154,
+        prod0: 159,
         transitions: &[],
         k: 0,
     },
-    /* 103 - "relational_exprList" */
+    /* 94 - "power_exprList" */
     LookaheadDFA {
         prod0: -1,
         transitions: &[
-            Trans(0, 9, 2, 156),
-            Trans(0, 16, 2, 156),
-            Trans(0, 25, 2, 156),
-            Trans(0, 26, 2, 156),
-            Trans(0, 28, 2, 156),
-            Trans(0, 32, 2, 156),
-            Trans(0, 33, 2, 156),
-            Trans(0, 34, 2, 156),
-            Trans(0, 35, 2, 156),
-            Trans(0, 39, 2, 156),
-            Trans(0, 43, 2, 156),
-            Trans(0, 48, 2, 156),
-            Trans(0, 54, 1, 155),
-            Trans(0, 55, 1, 155),
-            Trans(0, 56, 1, 155),
-            Trans(0, 57, 1, 155),
-            Trans(0, 58, 2, 156),
-            Trans(0, 59, 2, 156),
+            Trans(0, 9, 2, 161),
+            Trans(0, 15, 2, 161),
+            Trans(0, 24, 2, 161),
+            Trans(0, 25, 2, 161),
+            Trans(0, 27, 2, 161),
+            Trans(0, 31, 2, 161),
+            Trans(0, 32, 2, 161),
+            Trans(0, 33, 2, 161),
+            Trans(0, 34, 2, 161),
+            Trans(0, 38, 2, 161),
+            Trans(0, 41, 2, 161),
+            Trans(0, 44, 2, 161),
+            Trans(0, 47, 2, 161),
+            Trans(0, 48, 2, 161),
+            Trans(0, 49, 2, 161),
+            Trans(0, 50, 2, 161),
+            Trans(0, 51, 2, 161),
+            Trans(0, 52, 2, 161),
+            Trans(0, 53, 2, 161),
+            Trans(0, 54, 2, 161),
+            Trans(0, 55, 2, 161),
+            Trans(0, 56, 2, 161),
+            Trans(0, 57, 2, 161),
+            Trans(0, 58, 2, 161),
+            Trans(0, 59, 2, 161),
+            Trans(0, 60, 2, 161),
+            Trans(0, 61, 2, 161),
+            Trans(0, 62, 2, 161),
+            Trans(0, 63, 1, 160),
+            Trans(0, 64, 1, 160),
+            Trans(0, 65, 1, 160),
+            Trans(0, 66, 1, 160),
+            Trans(0, 67, 2, 161),
+            Trans(0, 68, 2, 161),
+            Trans(0, 69, 2, 161),
+            Trans(0, 70, 2, 161),
+            Trans(0, 71, 2, 161),
+            Trans(0, 72, 2, 161),
         ],
         k: 1,
     },
-    /* 104 - "relational_operator" */
+    /* 95 - "power_operator" */
     LookaheadDFA {
         prod0: -1,
         transitions: &[
-            Trans(0, 54, 1, 201),
-            Trans(0, 55, 2, 202),
-            Trans(0, 56, 3, 203),
-            Trans(0, 57, 4, 204),
+            Trans(0, 63, 1, 215),
+            Trans(0, 64, 2, 216),
+            Trans(0, 65, 3, 217),
+            Trans(0, 66, 4, 218),
         ],
         k: 1,
     },
-    /* 105 - "signal_interface" */
-    LookaheadDFA {
-        prod0: 30,
-        transitions: &[],
-        k: 0,
-    },
-    /* 106 - "signal_interfaceList" */
+    /* 96 - "primary" */
     LookaheadDFA {
         prod0: -1,
-        transitions: &[Trans(0, 9, 2, 32), Trans(0, 16, 1, 31)],
+        transitions: &[
+            Trans(0, 5, 3, 169),
+            Trans(0, 26, 4, 170),
+            Trans(0, 42, 2, 168),
+            Trans(0, 43, 5, 171),
+            Trans(0, 45, 1, 167),
+            Trans(0, 46, 1, 167),
+            Trans(0, 73, 3, 169),
+            Trans(0, 74, 3, 169),
+            Trans(0, 75, 1, 167),
+            Trans(0, 76, 1, 167),
+        ],
         k: 1,
     },
-    /* 107 - "state_assignment" */
+    /* 97 - "quoted" */
     LookaheadDFA {
-        prod0: 75,
+        prod0: 228,
         transitions: &[],
         k: 0,
     },
-    /* 108 - "state_compartment_declaration" */
+    /* 98 - "range_attr" */
+    LookaheadDFA {
+        prod0: 57,
+        transitions: &[],
+        k: 0,
+    },
+    /* 99 - "range_attributes" */
+    LookaheadDFA {
+        prod0: 54,
+        transitions: &[],
+        k: 0,
+    },
+    /* 100 - "range_attributesList" */
+    LookaheadDFA {
+        prod0: -1,
+        transitions: &[Trans(0, 15, 1, 55), Trans(0, 27, 2, 56)],
+        k: 1,
+    },
+    /* 101 - "real" */
+    LookaheadDFA {
+        prod0: 230,
+        transitions: &[],
+        k: 0,
+    },
+    /* 102 - "ref_part" */
+    LookaheadDFA {
+        prod0: 128,
+        transitions: &[],
+        k: 0,
+    },
+    /* 103 - "ref_partOpt" */
+    LookaheadDFA {
+        prod0: -1,
+        transitions: &[
+            Trans(0, 9, 2, 130),
+            Trans(0, 15, 2, 130),
+            Trans(0, 23, 1, 129),
+            Trans(0, 24, 2, 130),
+            Trans(0, 25, 2, 130),
+            Trans(0, 27, 2, 130),
+            Trans(0, 29, 2, 130),
+            Trans(0, 31, 2, 130),
+            Trans(0, 32, 2, 130),
+            Trans(0, 33, 2, 130),
+            Trans(0, 34, 2, 130),
+            Trans(0, 38, 2, 130),
+            Trans(0, 40, 2, 130),
+            Trans(0, 41, 2, 130),
+            Trans(0, 44, 2, 130),
+            Trans(0, 47, 2, 130),
+            Trans(0, 48, 2, 130),
+            Trans(0, 49, 2, 130),
+            Trans(0, 50, 2, 130),
+            Trans(0, 51, 2, 130),
+            Trans(0, 52, 2, 130),
+            Trans(0, 53, 2, 130),
+            Trans(0, 54, 2, 130),
+            Trans(0, 55, 2, 130),
+            Trans(0, 56, 2, 130),
+            Trans(0, 57, 2, 130),
+            Trans(0, 58, 2, 130),
+            Trans(0, 59, 2, 130),
+            Trans(0, 60, 2, 130),
+            Trans(0, 61, 2, 130),
+            Trans(0, 62, 2, 130),
+            Trans(0, 63, 2, 130),
+            Trans(0, 64, 2, 130),
+            Trans(0, 65, 2, 130),
+            Trans(0, 66, 2, 130),
+            Trans(0, 67, 2, 130),
+            Trans(0, 68, 2, 130),
+            Trans(0, 69, 2, 130),
+            Trans(0, 70, 2, 130),
+            Trans(0, 71, 2, 130),
+            Trans(0, 72, 2, 130),
+        ],
+        k: 1,
+    },
+    /* 104 - "reference" */
+    LookaheadDFA {
+        prod0: -1,
+        transitions: &[
+            Trans(0, 5, 1, 119),
+            Trans(0, 73, 2, 120),
+            Trans(0, 74, 2, 120),
+        ],
+        k: 1,
+    },
+    /* 105 - "reference_or_call" */
+    LookaheadDFA {
+        prod0: -1,
+        transitions: &[
+            Trans(0, 5, 1, 172),
+            Trans(0, 73, 2, 173),
+            Trans(0, 74, 2, 173),
+        ],
+        k: 1,
+    },
+    /* 106 - "relational_expr" */
+    LookaheadDFA {
+        prod0: 150,
+        transitions: &[],
+        k: 0,
+    },
+    /* 107 - "relational_exprList" */
+    LookaheadDFA {
+        prod0: -1,
+        transitions: &[
+            Trans(0, 9, 2, 152),
+            Trans(0, 15, 2, 152),
+            Trans(0, 24, 2, 152),
+            Trans(0, 25, 2, 152),
+            Trans(0, 27, 2, 152),
+            Trans(0, 31, 2, 152),
+            Trans(0, 32, 2, 152),
+            Trans(0, 33, 2, 152),
+            Trans(0, 34, 2, 152),
+            Trans(0, 38, 2, 152),
+            Trans(0, 41, 2, 152),
+            Trans(0, 44, 2, 152),
+            Trans(0, 67, 1, 151),
+            Trans(0, 68, 1, 151),
+            Trans(0, 69, 1, 151),
+            Trans(0, 70, 1, 151),
+            Trans(0, 71, 2, 152),
+            Trans(0, 72, 2, 152),
+        ],
+        k: 1,
+    },
+    /* 108 - "relational_operator" */
+    LookaheadDFA {
+        prod0: -1,
+        transitions: &[
+            Trans(0, 67, 1, 219),
+            Trans(0, 68, 2, 220),
+            Trans(0, 69, 3, 221),
+            Trans(0, 70, 4, 222),
+        ],
+        k: 1,
+    },
+    /* 109 - "signal_interface" */
+    LookaheadDFA {
+        prod0: 26,
+        transitions: &[],
+        k: 0,
+    },
+    /* 110 - "signal_interfaceList" */
+    LookaheadDFA {
+        prod0: -1,
+        transitions: &[Trans(0, 9, 2, 28), Trans(0, 15, 1, 27)],
+        k: 1,
+    },
+    /* 111 - "state_assignment" */
+    LookaheadDFA {
+        prod0: 71,
+        transitions: &[],
+        k: 0,
+    },
+    /* 112 - "state_compartment_declaration" */
     LookaheadDFA {
         prod0: 14,
         transitions: &[],
         k: 0,
     },
-    /* 109 - "state_compartment_declarationList" */
+    /* 113 - "state_compartment_declarationList" */
     LookaheadDFA {
         prod0: -1,
         transitions: &[
             Trans(0, 8, 2, 16),
+            Trans(0, 16, 1, 15),
             Trans(0, 17, 1, 15),
             Trans(0, 18, 1, 15),
             Trans(0, 19, 1, 15),
             Trans(0, 20, 1, 15),
             Trans(0, 21, 1, 15),
             Trans(0, 22, 1, 15),
-            Trans(0, 23, 1, 15),
-            Trans(0, 60, 1, 15),
-            Trans(0, 61, 1, 15),
+            Trans(0, 73, 1, 15),
+            Trans(0, 74, 1, 15),
         ],
         k: 1,
     },
-    /* 110 - "state_entity_declaration" */
+    /* 114 - "state_entity_declaration" */
     LookaheadDFA {
-        prod0: 33,
+        prod0: 29,
         transitions: &[],
         k: 0,
     },
-    /* 111 - "state_entity_declarationOpt" */
+    /* 115 - "state_entity_declarationOpt" */
     LookaheadDFA {
         prod0: -1,
         transitions: &[
-            Trans(0, 17, 1, 34),
-            Trans(0, 18, 1, 34),
-            Trans(0, 19, 1, 34),
-            Trans(0, 20, 1, 34),
-            Trans(0, 21, 2, 39),
-            Trans(0, 22, 2, 39),
-            Trans(0, 23, 2, 39),
-            Trans(0, 60, 2, 39),
-            Trans(0, 61, 2, 39),
+            Trans(0, 16, 1, 30),
+            Trans(0, 17, 1, 30),
+            Trans(0, 18, 1, 30),
+            Trans(0, 19, 1, 30),
+            Trans(0, 20, 2, 35),
+            Trans(0, 21, 2, 35),
+            Trans(0, 22, 2, 35),
+            Trans(0, 73, 2, 35),
+            Trans(0, 74, 2, 35),
         ],
         k: 1,
     },
-    /* 112 - "state_entity_declarationOptGroup" */
+    /* 116 - "state_entity_declarationOptGroup" */
     LookaheadDFA {
         prod0: -1,
         transitions: &[
-            Trans(0, 17, 1, 35),
-            Trans(0, 18, 2, 36),
-            Trans(0, 19, 3, 37),
-            Trans(0, 20, 4, 38),
+            Trans(0, 16, 1, 31),
+            Trans(0, 17, 2, 32),
+            Trans(0, 18, 3, 33),
+            Trans(0, 19, 4, 34),
         ],
         k: 1,
     },
-    /* 113 - "state_reference" */
+    /* 117 - "state_reference" */
     LookaheadDFA {
-        prod0: 125,
+        prod0: 121,
         transitions: &[],
         k: 0,
     },
-    /* 114 - "state_reference_tail" */
+    /* 118 - "state_reference_tail" */
     LookaheadDFA {
-        prod0: 126,
+        prod0: 122,
         transitions: &[],
         k: 0,
     },
-    /* 115 - "state_reference_tailList" */
+    /* 119 - "state_reference_tailList" */
     LookaheadDFA {
         prod0: -1,
         transitions: &[
-            Trans(0, 9, 2, 128),
-            Trans(0, 16, 2, 128),
-            Trans(0, 25, 2, 128),
-            Trans(0, 26, 2, 128),
-            Trans(0, 28, 2, 128),
-            Trans(0, 30, 2, 128),
-            Trans(0, 32, 2, 128),
-            Trans(0, 33, 2, 128),
-            Trans(0, 34, 2, 128),
-            Trans(0, 35, 2, 128),
-            Trans(0, 39, 2, 128),
-            Trans(0, 42, 1, 127),
-            Trans(0, 43, 2, 128),
-            Trans(0, 44, 2, 128),
-            Trans(0, 45, 2, 128),
-            Trans(0, 48, 2, 128),
-            Trans(0, 51, 2, 128),
-            Trans(0, 52, 2, 128),
-            Trans(0, 53, 2, 128),
-            Trans(0, 54, 2, 128),
-            Trans(0, 55, 2, 128),
-            Trans(0, 56, 2, 128),
-            Trans(0, 57, 2, 128),
-            Trans(0, 58, 2, 128),
-            Trans(0, 59, 2, 128),
+            Trans(0, 9, 2, 124),
+            Trans(0, 15, 2, 124),
+            Trans(0, 24, 2, 124),
+            Trans(0, 25, 2, 124),
+            Trans(0, 27, 2, 124),
+            Trans(0, 29, 2, 124),
+            Trans(0, 31, 2, 124),
+            Trans(0, 32, 2, 124),
+            Trans(0, 33, 2, 124),
+            Trans(0, 34, 2, 124),
+            Trans(0, 38, 2, 124),
+            Trans(0, 40, 1, 123),
+            Trans(0, 41, 2, 124),
+            Trans(0, 44, 2, 124),
+            Trans(0, 47, 2, 124),
+            Trans(0, 48, 2, 124),
+            Trans(0, 49, 2, 124),
+            Trans(0, 50, 2, 124),
+            Trans(0, 51, 2, 124),
+            Trans(0, 52, 2, 124),
+            Trans(0, 53, 2, 124),
+            Trans(0, 54, 2, 124),
+            Trans(0, 55, 2, 124),
+            Trans(0, 56, 2, 124),
+            Trans(0, 57, 2, 124),
+            Trans(0, 58, 2, 124),
+            Trans(0, 59, 2, 124),
+            Trans(0, 60, 2, 124),
+            Trans(0, 61, 2, 124),
+            Trans(0, 62, 2, 124),
+            Trans(0, 63, 2, 124),
+            Trans(0, 64, 2, 124),
+            Trans(0, 65, 2, 124),
+            Trans(0, 66, 2, 124),
+            Trans(0, 67, 2, 124),
+            Trans(0, 68, 2, 124),
+            Trans(0, 69, 2, 124),
+            Trans(0, 70, 2, 124),
+            Trans(0, 71, 2, 124),
+            Trans(0, 72, 2, 124),
         ],
         k: 1,
     },
-    /* 116 - "statement" */
+    /* 120 - "statement" */
     LookaheadDFA {
-        prod0: 62,
+        prod0: 58,
         transitions: &[],
         k: 0,
     },
-    /* 117 - "statementGroup" */
+    /* 121 - "statementGroup" */
     LookaheadDFA {
         prod0: -1,
         transitions: &[
-            Trans(0, 10, 7, 69),
-            Trans(0, 27, 3, 65),
-            Trans(0, 31, 4, 66),
-            Trans(0, 38, 5, 67),
-            Trans(0, 40, 6, 68),
-            Trans(0, 41, 2, 64),
-            Trans(0, 60, 1, 63),
-            Trans(0, 61, 1, 63),
+            Trans(0, 5, 2, 60),
+            Trans(0, 10, 7, 65),
+            Trans(0, 26, 3, 61),
+            Trans(0, 30, 4, 62),
+            Trans(0, 37, 5, 63),
+            Trans(0, 39, 6, 64),
+            Trans(0, 73, 1, 59),
+            Trans(0, 74, 1, 59),
         ],
         k: 1,
     },
-    /* 118 - "unary_expr" */
+    /* 122 - "unary_expr" */
     LookaheadDFA {
         prod0: -1,
         transitions: &[
-            Trans(0, 27, 3, 168),
-            Trans(0, 37, 2, 167),
-            Trans(0, 41, 3, 168),
-            Trans(0, 45, 1, 166),
-            Trans(0, 46, 3, 168),
-            Trans(0, 47, 3, 168),
-            Trans(0, 49, 3, 168),
-            Trans(0, 50, 3, 168),
-            Trans(0, 60, 3, 168),
-            Trans(0, 61, 3, 168),
-            Trans(0, 62, 3, 168),
-            Trans(0, 63, 3, 168),
+            Trans(0, 5, 3, 164),
+            Trans(0, 26, 3, 164),
+            Trans(0, 36, 2, 163),
+            Trans(0, 42, 3, 164),
+            Trans(0, 43, 3, 164),
+            Trans(0, 45, 3, 164),
+            Trans(0, 46, 3, 164),
+            Trans(0, 47, 1, 162),
+            Trans(0, 48, 1, 162),
+            Trans(0, 73, 3, 164),
+            Trans(0, 74, 3, 164),
+            Trans(0, 75, 3, 164),
+            Trans(0, 76, 3, 164),
         ],
         k: 1,
     },
-    /* 119 - "variable_declaration" */
+    /* 123 - "variable_declaration" */
     LookaheadDFA {
-        prod0: 44,
+        prod0: 40,
         transitions: &[],
         k: 0,
     },
-    /* 120 - "variable_declarationOpt" */
+    /* 124 - "variable_declarationOpt" */
     LookaheadDFA {
         prod0: -1,
-        transitions: &[Trans(0, 9, 2, 48), Trans(0, 24, 1, 47), Trans(0, 27, 2, 48)],
+        transitions: &[Trans(0, 9, 2, 44), Trans(0, 23, 1, 43), Trans(0, 26, 2, 44)],
         k: 1,
     },
-    /* 121 - "variable_declarationOpt0" */
+    /* 125 - "variable_declarationOpt0" */
     LookaheadDFA {
         prod0: -1,
-        transitions: &[Trans(0, 9, 2, 46), Trans(0, 27, 1, 45)],
+        transitions: &[Trans(0, 9, 2, 42), Trans(0, 26, 1, 41)],
         k: 1,
     },
 ];
 
-pub const PRODUCTIONS: &[Production; 213] = &[
+pub const PRODUCTIONS: &[Production; 231] = &[
     // 0 - block: 'block'^ /* Clipped */ name : rumoca_ir_galec::ast::Name  blockList /* Vec */ 'protected'^ /* Clipped */ blockList0 /* Vec */ blockList1 /* Vec */ blockList2 /* Vec */ blockList3 /* Vec */ 'public'^ /* Clipped */ blockList4 /* Vec */ 'end'^ /* Clipped */ name : rumoca_ir_galec::ast::Name  ';'^ /* Clipped */;
     Production {
-        lhs: 3,
+        lhs: 5,
         production: &[
             ParseType::T(9),
-            ParseType::N(80),
+            ParseType::N(82),
             ParseType::T(8),
-            ParseType::N(9),
+            ParseType::N(11),
             ParseType::T(7),
+            ParseType::N(10),
+            ParseType::N(9),
             ParseType::N(8),
             ParseType::N(7),
-            ParseType::N(6),
-            ParseType::N(5),
             ParseType::T(6),
-            ParseType::N(4),
-            ParseType::N(80),
+            ParseType::N(6),
+            ParseType::N(82),
             ParseType::T(5),
         ],
     },
     // 1 - blockList4: function_declaration blockList4;
     Production {
-        lhs: 9,
-        production: &[ParseType::N(9), ParseType::N(41)],
+        lhs: 11,
+        production: &[ParseType::N(11), ParseType::N(43)],
     },
     // 2 - blockList4: ;
     Production {
-        lhs: 9,
+        lhs: 11,
         production: &[],
     },
     // 3 - blockList3: function_declaration blockList3;
     Production {
-        lhs: 8,
-        production: &[ParseType::N(8), ParseType::N(41)],
+        lhs: 10,
+        production: &[ParseType::N(10), ParseType::N(43)],
     },
     // 4 - blockList3: ;
     Production {
-        lhs: 8,
+        lhs: 10,
         production: &[],
     },
     // 5 - blockList2: error_signal_declaration blockList2;
     Production {
-        lhs: 7,
-        production: &[ParseType::N(7), ParseType::N(34)],
+        lhs: 9,
+        production: &[ParseType::N(9), ParseType::N(36)],
     },
     // 6 - blockList2: ;
     Production {
-        lhs: 7,
+        lhs: 9,
         production: &[],
     },
     // 7 - blockList1: state_entity_declaration blockList1;
     Production {
-        lhs: 6,
-        production: &[ParseType::N(6), ParseType::N(110)],
+        lhs: 8,
+        production: &[ParseType::N(8), ParseType::N(114)],
     },
     // 8 - blockList1: ;
     Production {
-        lhs: 6,
+        lhs: 8,
         production: &[],
     },
     // 9 - blockList0: state_compartment_declaration blockList0;
     Production {
-        lhs: 5,
-        production: &[ParseType::N(5), ParseType::N(108)],
+        lhs: 7,
+        production: &[ParseType::N(7), ParseType::N(112)],
     },
     // 10 - blockList0: ;
     Production {
-        lhs: 5,
+        lhs: 7,
         production: &[],
     },
     // 11 - blockList: state_entity_declaration blockList;
     Production {
-        lhs: 4,
-        production: &[ParseType::N(4), ParseType::N(110)],
+        lhs: 6,
+        production: &[ParseType::N(6), ParseType::N(114)],
     },
     // 12 - blockList: ;
     Production {
-        lhs: 4,
+        lhs: 6,
         production: &[],
     },
     // 13 - error_signal_declaration: 'signal'^ /* Clipped */ ident ';'^ /* Clipped */;
     Production {
-        lhs: 34,
+        lhs: 36,
         production: &[ParseType::T(9), ParseType::N(48), ParseType::T(10)],
     },
     // 14 - state_compartment_declaration: 'record'^ /* Clipped */ name : rumoca_ir_galec::ast::Name  state_compartment_declarationList /* Vec */ 'end'^ /* Clipped */ name : rumoca_ir_galec::ast::Name  ';'^ /* Clipped */;
     Production {
-        lhs: 108,
+        lhs: 112,
         production: &[
             ParseType::T(9),
-            ParseType::N(80),
+            ParseType::N(82),
             ParseType::T(8),
-            ParseType::N(109),
-            ParseType::N(80),
+            ParseType::N(113),
+            ParseType::N(82),
             ParseType::T(11),
         ],
     },
     // 15 - state_compartment_declarationList: state_entity_declaration state_compartment_declarationList;
     Production {
-        lhs: 109,
-        production: &[ParseType::N(109), ParseType::N(110)],
+        lhs: 113,
+        production: &[ParseType::N(113), ParseType::N(114)],
     },
     // 16 - state_compartment_declarationList: ;
     Production {
-        lhs: 109,
+        lhs: 113,
         production: &[],
     },
-    // 17 - function_declaration: function_declarationGroup name : rumoca_ir_galec::ast::Name  function_declarationOpt /* Option */ function_declarationList /* Vec */ function_declarationOpt0 /* Option */ 'algorithm'^ /* Clipped */ function_declarationList0 /* Vec */ 'end'^ /* Clipped */ name : rumoca_ir_galec::ast::Name  ';'^ /* Clipped */;
+    // 17 - function_declaration: 'function'^ /* Clipped */ name : rumoca_ir_galec::ast::Name  function_declarationOpt /* Option */ function_declarationList /* Vec */ 'protected'^ /* Clipped */ function_declarationList0 /* Vec */ 'algorithm'^ /* Clipped */ function_declarationList1 /* Vec */ 'end'^ /* Clipped */ name : rumoca_ir_galec::ast::Name  ';'^ /* Clipped */;
     Production {
-        lhs: 41,
+        lhs: 43,
         production: &[
             ParseType::T(9),
-            ParseType::N(80),
+            ParseType::N(82),
             ParseType::T(8),
-            ParseType::N(44),
-            ParseType::T(12),
             ParseType::N(46),
-            ParseType::N(43),
+            ParseType::T(13),
             ParseType::N(45),
-            ParseType::N(80),
-            ParseType::N(42),
+            ParseType::T(6),
+            ParseType::N(44),
+            ParseType::N(47),
+            ParseType::N(82),
+            ParseType::T(12),
         ],
     },
-    // 18 - function_declarationGroup: 'function';
+    // 18 - function_declarationList1: statement : crate::parse::stmt::ParsedStatement  function_declarationList1;
     Production {
-        lhs: 42,
-        production: &[ParseType::T(13)],
+        lhs: 46,
+        production: &[ParseType::N(46), ParseType::N(120)],
     },
-    // 19 - function_declarationGroup: 'method';
+    // 19 - function_declarationList1: ;
     Production {
-        lhs: 42,
-        production: &[ParseType::T(14)],
+        lhs: 46,
+        production: &[],
     },
-    // 20 - function_declarationList0: statement : crate::parse::stmt::ParsedStatement  function_declarationList0;
+    // 20 - function_declarationList0: local_variable_declaration function_declarationList0;
     Production {
-        lhs: 44,
-        production: &[ParseType::N(44), ParseType::N(116)],
+        lhs: 45,
+        production: &[ParseType::N(45), ParseType::N(67)],
     },
     // 21 - function_declarationList0: ;
     Production {
-        lhs: 44,
+        lhs: 45,
         production: &[],
     },
     // 22 - function_declarationList: parameter_declaration function_declarationList;
     Production {
-        lhs: 43,
-        production: &[ParseType::N(43), ParseType::N(86)],
+        lhs: 44,
+        production: &[ParseType::N(44), ParseType::N(89)],
     },
     // 23 - function_declarationList: ;
     Production {
-        lhs: 43,
+        lhs: 44,
         production: &[],
     },
-    // 24 - function_declarationOpt0: 'protected'^ /* Clipped */ function_declarationOpt0List /* Vec */;
-    Production {
-        lhs: 46,
-        production: &[ParseType::N(47), ParseType::T(6)],
-    },
-    // 25 - function_declarationOpt0List: local_variable_declaration function_declarationOpt0List;
+    // 24 - function_declarationOpt: signal_interface;
     Production {
         lhs: 47,
-        production: &[ParseType::N(47), ParseType::N(67)],
+        production: &[ParseType::N(109)],
     },
-    // 26 - function_declarationOpt0List: ;
+    // 25 - function_declarationOpt: ;
     Production {
         lhs: 47,
         production: &[],
     },
-    // 27 - function_declarationOpt0: ;
+    // 26 - signal_interface: 'signals'^ /* Clipped */ ident signal_interfaceList /* Vec */ ';'^ /* Clipped */;
     Production {
-        lhs: 46,
-        production: &[],
-    },
-    // 28 - function_declarationOpt: signal_interface;
-    Production {
-        lhs: 45,
-        production: &[ParseType::N(105)],
-    },
-    // 29 - function_declarationOpt: ;
-    Production {
-        lhs: 45,
-        production: &[],
-    },
-    // 30 - signal_interface: 'signals'^ /* Clipped */ ident signal_interfaceList /* Vec */ ';'^ /* Clipped */;
-    Production {
-        lhs: 105,
+        lhs: 109,
         production: &[
             ParseType::T(9),
-            ParseType::N(106),
+            ParseType::N(110),
             ParseType::N(48),
-            ParseType::T(15),
+            ParseType::T(14),
         ],
     },
-    // 31 - signal_interfaceList: ','^ /* Clipped */ ident signal_interfaceList;
-    Production {
-        lhs: 106,
-        production: &[ParseType::N(106), ParseType::N(48), ParseType::T(16)],
-    },
-    // 32 - signal_interfaceList: ;
-    Production {
-        lhs: 106,
-        production: &[],
-    },
-    // 33 - state_entity_declaration: state_entity_declarationOpt /* Option */ variable_declaration : rumoca_ir_galec::ast::VariableDeclaration ;
+    // 27 - signal_interfaceList: ','^ /* Clipped */ ident signal_interfaceList;
     Production {
         lhs: 110,
-        production: &[ParseType::N(119), ParseType::N(111)],
+        production: &[ParseType::N(110), ParseType::N(48), ParseType::T(15)],
     },
-    // 34 - state_entity_declarationOpt: state_entity_declarationOptGroup;
+    // 28 - signal_interfaceList: ;
     Production {
-        lhs: 111,
-        production: &[ParseType::N(112)],
-    },
-    // 35 - state_entity_declarationOptGroup: 'constant';
-    Production {
-        lhs: 112,
-        production: &[ParseType::T(17)],
-    },
-    // 36 - state_entity_declarationOptGroup: 'parameter';
-    Production {
-        lhs: 112,
-        production: &[ParseType::T(18)],
-    },
-    // 37 - state_entity_declarationOptGroup: 'input';
-    Production {
-        lhs: 112,
-        production: &[ParseType::T(19)],
-    },
-    // 38 - state_entity_declarationOptGroup: 'output';
-    Production {
-        lhs: 112,
-        production: &[ParseType::T(20)],
-    },
-    // 39 - state_entity_declarationOpt: ;
-    Production {
-        lhs: 111,
+        lhs: 110,
         production: &[],
     },
-    // 40 - parameter_declaration: parameter_declarationGroup variable_declaration : rumoca_ir_galec::ast::VariableDeclaration ;
+    // 29 - state_entity_declaration: state_entity_declarationOpt /* Option */ variable_declaration : rumoca_ir_galec::ast::VariableDeclaration ;
     Production {
-        lhs: 86,
-        production: &[ParseType::N(119), ParseType::N(87)],
+        lhs: 114,
+        production: &[ParseType::N(123), ParseType::N(115)],
     },
-    // 41 - parameter_declarationGroup: 'input';
+    // 30 - state_entity_declarationOpt: state_entity_declarationOptGroup;
     Production {
-        lhs: 87,
-        production: &[ParseType::T(19)],
+        lhs: 115,
+        production: &[ParseType::N(116)],
     },
-    // 42 - parameter_declarationGroup: 'output';
-    Production {
-        lhs: 87,
-        production: &[ParseType::T(20)],
-    },
-    // 43 - local_variable_declaration: variable_declaration : rumoca_ir_galec::ast::VariableDeclaration ;
-    Production {
-        lhs: 67,
-        production: &[ParseType::N(119)],
-    },
-    // 44 - variable_declaration: declared_type name : rumoca_ir_galec::ast::Name  variable_declarationOpt /* Option */ variable_declarationOpt0 /* Option */ ';'^ /* Clipped */;
-    Production {
-        lhs: 119,
-        production: &[
-            ParseType::T(9),
-            ParseType::N(121),
-            ParseType::N(120),
-            ParseType::N(80),
-            ParseType::N(22),
-        ],
-    },
-    // 45 - variable_declarationOpt0: range_attributes : rumoca_ir_galec::ast::RangeAttributes ;
-    Production {
-        lhs: 121,
-        production: &[ParseType::N(95)],
-    },
-    // 46 - variable_declarationOpt0: ;
-    Production {
-        lhs: 121,
-        production: &[],
-    },
-    // 47 - variable_declarationOpt: constant_dimensions;
-    Production {
-        lhs: 120,
-        production: &[ParseType::N(20)],
-    },
-    // 48 - variable_declarationOpt: ;
-    Production {
-        lhs: 120,
-        production: &[],
-    },
-    // 49 - declared_type: 'Boolean';
-    Production {
-        lhs: 22,
-        production: &[ParseType::T(21)],
-    },
-    // 50 - declared_type: 'Integer';
-    Production {
-        lhs: 22,
-        production: &[ParseType::T(22)],
-    },
-    // 51 - declared_type: 'Real';
-    Production {
-        lhs: 22,
-        production: &[ParseType::T(23)],
-    },
-    // 52 - declared_type: name : rumoca_ir_galec::ast::Name ;
-    Production {
-        lhs: 22,
-        production: &[ParseType::N(80)],
-    },
-    // 53 - constant_dimensions: '['^ /* Clipped */ dimension : rumoca_ir_galec::ast::Dimension  constant_dimensionsList /* Vec */ ']'^ /* Clipped */;
-    Production {
-        lhs: 20,
-        production: &[
-            ParseType::T(25),
-            ParseType::N(21),
-            ParseType::N(23),
-            ParseType::T(24),
-        ],
-    },
-    // 54 - constant_dimensionsList: ','^ /* Clipped */ dimension : rumoca_ir_galec::ast::Dimension  constant_dimensionsList;
-    Production {
-        lhs: 21,
-        production: &[ParseType::N(21), ParseType::N(23), ParseType::T(16)],
-    },
-    // 55 - constant_dimensionsList: ;
-    Production {
-        lhs: 21,
-        production: &[],
-    },
-    // 56 - dimension: ':';
-    Production {
-        lhs: 23,
-        production: &[ParseType::T(26)],
-    },
-    // 57 - dimension: expression : rumoca_ir_galec::ast::Expression ;
-    Production {
-        lhs: 23,
-        production: &[ParseType::N(37)],
-    },
-    // 58 - range_attributes: '('^ /* Clipped */ range_attr range_attributesList /* Vec */ ')'^ /* Clipped */;
-    Production {
-        lhs: 95,
-        production: &[
-            ParseType::T(28),
-            ParseType::N(96),
-            ParseType::N(94),
-            ParseType::T(27),
-        ],
-    },
-    // 59 - range_attributesList: ','^ /* Clipped */ range_attr range_attributesList;
-    Production {
-        lhs: 96,
-        production: &[ParseType::N(96), ParseType::N(94), ParseType::T(16)],
-    },
-    // 60 - range_attributesList: ;
-    Production {
-        lhs: 96,
-        production: &[],
-    },
-    // 61 - range_attr: ident '='^ /* Clipped */ expression : rumoca_ir_galec::ast::Expression ;
-    Production {
-        lhs: 94,
-        production: &[ParseType::N(37), ParseType::T(29), ParseType::N(48)],
-    },
-    // 62 - statement: statementGroup ';';
+    // 31 - state_entity_declarationOptGroup: 'constant';
     Production {
         lhs: 116,
-        production: &[ParseType::T(9), ParseType::N(117)],
+        production: &[ParseType::T(16)],
     },
-    // 63 - statementGroup: name_headed_statement;
+    // 32 - state_entity_declarationOptGroup: 'parameter';
     Production {
-        lhs: 117,
-        production: &[ParseType::N(81)],
+        lhs: 116,
+        production: &[ParseType::T(17)],
     },
-    // 64 - statementGroup: state_assignment;
+    // 33 - state_entity_declarationOptGroup: 'input';
     Production {
-        lhs: 117,
-        production: &[ParseType::N(107)],
+        lhs: 116,
+        production: &[ParseType::T(18)],
     },
-    // 65 - statementGroup: multi_assignment;
+    // 34 - state_entity_declarationOptGroup: 'output';
     Production {
-        lhs: 117,
-        production: &[ParseType::N(73)],
+        lhs: 116,
+        production: &[ParseType::T(19)],
     },
-    // 66 - statementGroup: if_statement;
+    // 35 - state_entity_declarationOpt: ;
     Production {
-        lhs: 117,
-        production: &[ParseType::N(51)],
-    },
-    // 67 - statementGroup: for_loop;
-    Production {
-        lhs: 117,
-        production: &[ParseType::N(38)],
-    },
-    // 68 - statementGroup: limit_statement;
-    Production {
-        lhs: 117,
-        production: &[ParseType::N(58)],
-    },
-    // 69 - statementGroup: error_signal_statement;
-    Production {
-        lhs: 117,
-        production: &[ParseType::N(35)],
-    },
-    // 70 - name_headed_statement: name : rumoca_ir_galec::ast::Name  name_headed_statementGroup;
-    Production {
-        lhs: 81,
-        production: &[ParseType::N(82), ParseType::N(80)],
-    },
-    // 71 - name_headed_statementGroup: call_args;
-    Production {
-        lhs: 82,
-        production: &[ParseType::N(13)],
-    },
-    // 72 - name_headed_statementGroup: name_headed_statementOpt /* Option */ ':='^ /* Clipped */ expression : rumoca_ir_galec::ast::Expression ;
-    Production {
-        lhs: 82,
-        production: &[ParseType::N(37), ParseType::T(30), ParseType::N(83)],
-    },
-    // 73 - name_headed_statementOpt: computed_dimensions;
-    Production {
-        lhs: 83,
-        production: &[ParseType::N(16)],
-    },
-    // 74 - name_headed_statementOpt: ;
-    Production {
-        lhs: 83,
+        lhs: 115,
         production: &[],
     },
-    // 75 - state_assignment: state_reference ':='^ /* Clipped */ expression : rumoca_ir_galec::ast::Expression ;
+    // 36 - parameter_declaration: parameter_declarationGroup variable_declaration : rumoca_ir_galec::ast::VariableDeclaration ;
     Production {
-        lhs: 107,
-        production: &[ParseType::N(37), ParseType::T(30), ParseType::N(113)],
+        lhs: 89,
+        production: &[ParseType::N(123), ParseType::N(90)],
     },
-    // 76 - multi_assignment: '(' multi_assignmentOpt /* Option */ ')'^ /* Clipped */ ':='^ /* Clipped */ function_call : rumoca_ir_galec::ast::FunctionCall ;
+    // 37 - parameter_declarationGroup: 'input';
     Production {
-        lhs: 73,
+        lhs: 90,
+        production: &[ParseType::T(18)],
+    },
+    // 38 - parameter_declarationGroup: 'output';
+    Production {
+        lhs: 90,
+        production: &[ParseType::T(19)],
+    },
+    // 39 - local_variable_declaration: variable_declaration : rumoca_ir_galec::ast::VariableDeclaration ;
+    Production {
+        lhs: 67,
+        production: &[ParseType::N(123)],
+    },
+    // 40 - variable_declaration: declared_type name : rumoca_ir_galec::ast::Name  variable_declarationOpt /* Option */ variable_declarationOpt0 /* Option */ ';'^ /* Clipped */;
+    Production {
+        lhs: 123,
         production: &[
-            ParseType::N(40),
-            ParseType::T(30),
-            ParseType::T(28),
-            ParseType::N(74),
-            ParseType::T(27),
+            ParseType::T(9),
+            ParseType::N(125),
+            ParseType::N(124),
+            ParseType::N(82),
+            ParseType::N(24),
         ],
     },
-    // 77 - multi_assignmentOpt: reference : rumoca_ir_galec::ast::Reference  multi_assignmentOptList /* Vec */;
+    // 41 - variable_declarationOpt0: range_attributes : rumoca_ir_galec::ast::RangeAttributes ;
     Production {
-        lhs: 74,
-        production: &[ParseType::N(75), ParseType::N(100)],
+        lhs: 125,
+        production: &[ParseType::N(99)],
     },
-    // 78 - multi_assignmentOptList: ','^ /* Clipped */ reference : rumoca_ir_galec::ast::Reference  multi_assignmentOptList;
+    // 42 - variable_declarationOpt0: ;
     Production {
-        lhs: 75,
-        production: &[ParseType::N(75), ParseType::N(100), ParseType::T(16)],
-    },
-    // 79 - multi_assignmentOptList: ;
-    Production {
-        lhs: 75,
+        lhs: 125,
         production: &[],
     },
-    // 80 - multi_assignmentOpt: ;
+    // 43 - variable_declarationOpt: constant_dimensions;
     Production {
-        lhs: 74,
+        lhs: 124,
+        production: &[ParseType::N(22)],
+    },
+    // 44 - variable_declarationOpt: ;
+    Production {
+        lhs: 124,
         production: &[],
     },
-    // 81 - if_statement: 'if' condition : rumoca_ir_galec::ast::Condition  'then'^ /* Clipped */ if_statementList /* Vec */ if_statementList0 /* Vec */ if_statementOpt /* Option */ 'end'^ /* Clipped */ 'if'^ /* Clipped */;
+    // 45 - declared_type: 'Boolean';
+    Production {
+        lhs: 24,
+        production: &[ParseType::T(20)],
+    },
+    // 46 - declared_type: 'Integer';
+    Production {
+        lhs: 24,
+        production: &[ParseType::T(21)],
+    },
+    // 47 - declared_type: 'Real';
+    Production {
+        lhs: 24,
+        production: &[ParseType::T(22)],
+    },
+    // 48 - declared_type: name : rumoca_ir_galec::ast::Name ;
+    Production {
+        lhs: 24,
+        production: &[ParseType::N(82)],
+    },
+    // 49 - constant_dimensions: '['^ /* Clipped */ dimension : rumoca_ir_galec::ast::Dimension  constant_dimensionsList /* Vec */ ']'^ /* Clipped */;
+    Production {
+        lhs: 22,
+        production: &[
+            ParseType::T(24),
+            ParseType::N(23),
+            ParseType::N(25),
+            ParseType::T(23),
+        ],
+    },
+    // 50 - constant_dimensionsList: ','^ /* Clipped */ dimension : rumoca_ir_galec::ast::Dimension  constant_dimensionsList;
+    Production {
+        lhs: 23,
+        production: &[ParseType::N(23), ParseType::N(25), ParseType::T(15)],
+    },
+    // 51 - constant_dimensionsList: ;
+    Production {
+        lhs: 23,
+        production: &[],
+    },
+    // 52 - dimension: ':';
+    Production {
+        lhs: 25,
+        production: &[ParseType::T(25)],
+    },
+    // 53 - dimension: expression : rumoca_ir_galec::ast::Expression ;
+    Production {
+        lhs: 25,
+        production: &[ParseType::N(39)],
+    },
+    // 54 - range_attributes: '('^ /* Clipped */ range_attr range_attributesList /* Vec */ ')'^ /* Clipped */;
+    Production {
+        lhs: 99,
+        production: &[
+            ParseType::T(27),
+            ParseType::N(100),
+            ParseType::N(98),
+            ParseType::T(26),
+        ],
+    },
+    // 55 - range_attributesList: ','^ /* Clipped */ range_attr range_attributesList;
+    Production {
+        lhs: 100,
+        production: &[ParseType::N(100), ParseType::N(98), ParseType::T(15)],
+    },
+    // 56 - range_attributesList: ;
+    Production {
+        lhs: 100,
+        production: &[],
+    },
+    // 57 - range_attr: ident '='^ /* Clipped */ expression : rumoca_ir_galec::ast::Expression ;
+    Production {
+        lhs: 98,
+        production: &[ParseType::N(39), ParseType::T(28), ParseType::N(48)],
+    },
+    // 58 - statement: statementGroup ';';
+    Production {
+        lhs: 120,
+        production: &[ParseType::T(9), ParseType::N(121)],
+    },
+    // 59 - statementGroup: name_headed_statement;
+    Production {
+        lhs: 121,
+        production: &[ParseType::N(83)],
+    },
+    // 60 - statementGroup: state_assignment;
+    Production {
+        lhs: 121,
+        production: &[ParseType::N(111)],
+    },
+    // 61 - statementGroup: multi_assignment;
+    Production {
+        lhs: 121,
+        production: &[ParseType::N(75)],
+    },
+    // 62 - statementGroup: if_statement;
+    Production {
+        lhs: 121,
+        production: &[ParseType::N(51)],
+    },
+    // 63 - statementGroup: for_loop;
+    Production {
+        lhs: 121,
+        production: &[ParseType::N(40)],
+    },
+    // 64 - statementGroup: limit_statement;
+    Production {
+        lhs: 121,
+        production: &[ParseType::N(58)],
+    },
+    // 65 - statementGroup: error_signal_statement;
+    Production {
+        lhs: 121,
+        production: &[ParseType::N(37)],
+    },
+    // 66 - name_headed_statement: name : rumoca_ir_galec::ast::Name  name_headed_statementGroup;
+    Production {
+        lhs: 83,
+        production: &[ParseType::N(84), ParseType::N(82)],
+    },
+    // 67 - name_headed_statementGroup: call_args;
+    Production {
+        lhs: 84,
+        production: &[ParseType::N(15)],
+    },
+    // 68 - name_headed_statementGroup: name_headed_statementOpt /* Option */ ':='^ /* Clipped */ expression : rumoca_ir_galec::ast::Expression ;
+    Production {
+        lhs: 84,
+        production: &[ParseType::N(39), ParseType::T(29), ParseType::N(85)],
+    },
+    // 69 - name_headed_statementOpt: computed_dimensions;
+    Production {
+        lhs: 85,
+        production: &[ParseType::N(18)],
+    },
+    // 70 - name_headed_statementOpt: ;
+    Production {
+        lhs: 85,
+        production: &[],
+    },
+    // 71 - state_assignment: state_reference ':='^ /* Clipped */ expression : rumoca_ir_galec::ast::Expression ;
+    Production {
+        lhs: 111,
+        production: &[ParseType::N(39), ParseType::T(29), ParseType::N(117)],
+    },
+    // 72 - multi_assignment: '(' multi_assignmentOpt /* Option */ ')'^ /* Clipped */ ':='^ /* Clipped */ function_call : rumoca_ir_galec::ast::FunctionCall ;
+    Production {
+        lhs: 75,
+        production: &[
+            ParseType::N(42),
+            ParseType::T(29),
+            ParseType::T(27),
+            ParseType::N(76),
+            ParseType::T(26),
+        ],
+    },
+    // 73 - multi_assignmentOpt: reference : rumoca_ir_galec::ast::Reference  multi_assignmentOptList /* Vec */;
+    Production {
+        lhs: 76,
+        production: &[ParseType::N(77), ParseType::N(104)],
+    },
+    // 74 - multi_assignmentOptList: ','^ /* Clipped */ reference : rumoca_ir_galec::ast::Reference  multi_assignmentOptList;
+    Production {
+        lhs: 77,
+        production: &[ParseType::N(77), ParseType::N(104), ParseType::T(15)],
+    },
+    // 75 - multi_assignmentOptList: ;
+    Production {
+        lhs: 77,
+        production: &[],
+    },
+    // 76 - multi_assignmentOpt: ;
+    Production {
+        lhs: 76,
+        production: &[],
+    },
+    // 77 - if_statement: 'if' condition : rumoca_ir_galec::ast::Condition  'then'^ /* Clipped */ if_statementList /* Vec */ if_statementList0 /* Vec */ if_statementOpt /* Option */ 'end'^ /* Clipped */ 'if'^ /* Clipped */;
     Production {
         lhs: 51,
         production: &[
-            ParseType::T(31),
+            ParseType::T(30),
             ParseType::T(8),
             ParseType::N(55),
             ParseType::N(53),
             ParseType::N(52),
-            ParseType::T(32),
-            ParseType::N(18),
             ParseType::T(31),
+            ParseType::N(20),
+            ParseType::T(30),
         ],
     },
-    // 82 - if_statementList0: 'elseif' condition : rumoca_ir_galec::ast::Condition  'then'^ /* Clipped */ if_statementList0List /* Vec */ if_statementList0;
+    // 78 - if_statementList0: 'elseif' condition : rumoca_ir_galec::ast::Condition  'then'^ /* Clipped */ if_statementList0List /* Vec */ if_statementList0;
     Production {
         lhs: 53,
         production: &[
             ParseType::N(53),
             ParseType::N(54),
+            ParseType::T(31),
+            ParseType::N(20),
             ParseType::T(32),
-            ParseType::N(18),
-            ParseType::T(33),
         ],
     },
-    // 83 - if_statementList0List: statement : crate::parse::stmt::ParsedStatement  if_statementList0List;
+    // 79 - if_statementList0List: statement : crate::parse::stmt::ParsedStatement  if_statementList0List;
     Production {
         lhs: 54,
-        production: &[ParseType::N(54), ParseType::N(116)],
+        production: &[ParseType::N(54), ParseType::N(120)],
     },
-    // 84 - if_statementList0List: ;
+    // 80 - if_statementList0List: ;
     Production {
         lhs: 54,
         production: &[],
     },
-    // 85 - if_statementList0: ;
+    // 81 - if_statementList0: ;
     Production {
         lhs: 53,
         production: &[],
     },
-    // 86 - if_statementList: statement : crate::parse::stmt::ParsedStatement  if_statementList;
+    // 82 - if_statementList: statement : crate::parse::stmt::ParsedStatement  if_statementList;
     Production {
         lhs: 52,
-        production: &[ParseType::N(52), ParseType::N(116)],
+        production: &[ParseType::N(52), ParseType::N(120)],
     },
-    // 87 - if_statementList: ;
+    // 83 - if_statementList: ;
     Production {
         lhs: 52,
         production: &[],
     },
-    // 88 - if_statementOpt: 'else'^ /* Clipped */ if_statementOptList /* Vec */;
+    // 84 - if_statementOpt: 'else'^ /* Clipped */ if_statementOptList /* Vec */;
     Production {
         lhs: 55,
-        production: &[ParseType::N(56), ParseType::T(34)],
+        production: &[ParseType::N(56), ParseType::T(33)],
     },
-    // 89 - if_statementOptList: statement : crate::parse::stmt::ParsedStatement  if_statementOptList;
+    // 85 - if_statementOptList: statement : crate::parse::stmt::ParsedStatement  if_statementOptList;
     Production {
         lhs: 56,
-        production: &[ParseType::N(56), ParseType::N(116)],
+        production: &[ParseType::N(56), ParseType::N(120)],
     },
-    // 90 - if_statementOptList: ;
+    // 86 - if_statementOptList: ;
     Production {
         lhs: 56,
         production: &[],
     },
-    // 91 - if_statementOpt: ;
+    // 87 - if_statementOpt: ;
     Production {
         lhs: 55,
         production: &[],
     },
-    // 92 - condition: error_signal_check : rumoca_ir_galec::ast::SignalCheck ;
+    // 88 - condition: error_signal_check : rumoca_ir_galec::ast::SignalCheck ;
     Production {
-        lhs: 18,
-        production: &[ParseType::N(28)],
+        lhs: 20,
+        production: &[ParseType::N(30)],
     },
-    // 93 - condition: expression : rumoca_ir_galec::ast::Expression ;
+    // 89 - condition: expression : rumoca_ir_galec::ast::Expression ;
     Production {
-        lhs: 18,
-        production: &[ParseType::N(37)],
+        lhs: 20,
+        production: &[ParseType::N(39)],
     },
-    // 94 - error_signal_check: 'signal'^ /* Clipped */ error_signal_checkOpt /* Option */ error_signal_checkOpt0 /* Option */ error_signal_checkOpt1 /* Option */;
+    // 90 - error_signal_check: 'signal'^ /* Clipped */ error_signal_checkOpt /* Option */ error_signal_checkOpt0 /* Option */ error_signal_checkOpt1 /* Option */;
     Production {
-        lhs: 28,
+        lhs: 30,
         production: &[
+            ParseType::N(34),
             ParseType::N(32),
-            ParseType::N(30),
-            ParseType::N(29),
+            ParseType::N(31),
             ParseType::T(10),
         ],
     },
-    // 95 - error_signal_checkOpt1: 'or'^ /* Clipped */ expression : rumoca_ir_galec::ast::Expression ;
+    // 91 - error_signal_checkOpt1: 'or'^ /* Clipped */ expression : rumoca_ir_galec::ast::Expression ;
     Production {
-        lhs: 32,
-        production: &[ParseType::N(37), ParseType::T(35)],
+        lhs: 34,
+        production: &[ParseType::N(39), ParseType::T(34)],
     },
-    // 96 - error_signal_checkOpt1: ;
+    // 92 - error_signal_checkOpt1: ;
     Production {
-        lhs: 32,
+        lhs: 34,
         production: &[],
     },
-    // 97 - error_signal_checkOpt0: error_signal_checkOpt2 /* Option */ 'in'^ /* Clipped */ ident error_signal_checkOpt0List /* Vec */;
+    // 93 - error_signal_checkOpt0: error_signal_checkOpt2 /* Option */ 'in'^ /* Clipped */ ident error_signal_checkOpt0List /* Vec */;
     Production {
-        lhs: 30,
+        lhs: 32,
         production: &[
-            ParseType::N(31),
-            ParseType::N(48),
-            ParseType::T(36),
             ParseType::N(33),
+            ParseType::N(48),
+            ParseType::T(35),
+            ParseType::N(35),
         ],
     },
-    // 98 - error_signal_checkOpt0List: ','^ /* Clipped */ ident error_signal_checkOpt0List;
-    Production {
-        lhs: 31,
-        production: &[ParseType::N(31), ParseType::N(48), ParseType::T(16)],
-    },
-    // 99 - error_signal_checkOpt0List: ;
-    Production {
-        lhs: 31,
-        production: &[],
-    },
-    // 100 - error_signal_checkOpt2: 'not';
+    // 94 - error_signal_checkOpt0List: ','^ /* Clipped */ ident error_signal_checkOpt0List;
     Production {
         lhs: 33,
-        production: &[ParseType::T(37)],
+        production: &[ParseType::N(33), ParseType::N(48), ParseType::T(15)],
     },
-    // 101 - error_signal_checkOpt2: ;
+    // 95 - error_signal_checkOpt0List: ;
     Production {
         lhs: 33,
         production: &[],
     },
-    // 102 - error_signal_checkOpt0: ;
-    Production {
-        lhs: 30,
-        production: &[],
-    },
-    // 103 - error_signal_checkOpt: ident;
-    Production {
-        lhs: 29,
-        production: &[ParseType::N(48)],
-    },
-    // 104 - error_signal_checkOpt: ;
-    Production {
-        lhs: 29,
-        production: &[],
-    },
-    // 105 - error_signal_statement: 'signal' ident error_signal_statementList /* Vec */;
+    // 96 - error_signal_checkOpt2: 'not';
     Production {
         lhs: 35,
-        production: &[ParseType::N(36), ParseType::N(48), ParseType::T(10)],
+        production: &[ParseType::T(36)],
     },
-    // 106 - error_signal_statementList: ','^ /* Clipped */ ident error_signal_statementList;
+    // 97 - error_signal_checkOpt2: ;
     Production {
-        lhs: 36,
-        production: &[ParseType::N(36), ParseType::N(48), ParseType::T(16)],
-    },
-    // 107 - error_signal_statementList: ;
-    Production {
-        lhs: 36,
+        lhs: 35,
         production: &[],
     },
-    // 108 - for_loop: 'for' bounded_iteration 'loop'^ /* Clipped */ for_loopList /* Vec */ 'end'^ /* Clipped */ 'for'^ /* Clipped */;
+    // 98 - error_signal_checkOpt0: ;
     Production {
-        lhs: 38,
-        production: &[
-            ParseType::T(38),
-            ParseType::T(8),
-            ParseType::N(39),
-            ParseType::T(39),
-            ParseType::N(10),
-            ParseType::T(38),
-        ],
-    },
-    // 109 - for_loopList: statement : crate::parse::stmt::ParsedStatement  for_loopList;
-    Production {
-        lhs: 39,
-        production: &[ParseType::N(39), ParseType::N(116)],
-    },
-    // 110 - for_loopList: ;
-    Production {
-        lhs: 39,
+        lhs: 32,
         production: &[],
     },
-    // 111 - bounded_iteration: bounded_iterationOpt /* Option */ expression : rumoca_ir_galec::ast::Expression  ':'^ /* Clipped */ expression : rumoca_ir_galec::ast::Expression  bounded_iterationOpt0 /* Option */;
+    // 99 - error_signal_checkOpt: ident;
     Production {
-        lhs: 10,
-        production: &[
-            ParseType::N(12),
-            ParseType::N(37),
-            ParseType::T(26),
-            ParseType::N(37),
-            ParseType::N(11),
-        ],
+        lhs: 31,
+        production: &[ParseType::N(48)],
     },
-    // 112 - bounded_iterationOpt0: ':'^ /* Clipped */ expression : rumoca_ir_galec::ast::Expression ;
+    // 100 - error_signal_checkOpt: ;
     Production {
-        lhs: 12,
-        production: &[ParseType::N(37), ParseType::T(26)],
-    },
-    // 113 - bounded_iterationOpt0: ;
-    Production {
-        lhs: 12,
+        lhs: 31,
         production: &[],
     },
-    // 114 - bounded_iterationOpt: name : rumoca_ir_galec::ast::Name  'in'^ /* Clipped */;
-    Production {
-        lhs: 11,
-        production: &[ParseType::T(36), ParseType::N(80)],
-    },
-    // 115 - bounded_iterationOpt: ;
-    Production {
-        lhs: 11,
-        production: &[],
-    },
-    // 116 - limit_statement: 'limit' limit_target limit_statementList /* Vec */;
-    Production {
-        lhs: 58,
-        production: &[ParseType::N(59), ParseType::N(60), ParseType::T(40)],
-    },
-    // 117 - limit_statementList: ','^ /* Clipped */ limit_target limit_statementList;
-    Production {
-        lhs: 59,
-        production: &[ParseType::N(59), ParseType::N(60), ParseType::T(16)],
-    },
-    // 118 - limit_statementList: ;
-    Production {
-        lhs: 59,
-        production: &[],
-    },
-    // 119 - limit_target: 'self'^ /* Clipped */ limit_targetOpt /* Option */;
-    Production {
-        lhs: 60,
-        production: &[ParseType::N(61), ParseType::T(41)],
-    },
-    // 120 - limit_target: local_reference;
-    Production {
-        lhs: 60,
-        production: &[ParseType::N(65)],
-    },
-    // 121 - limit_targetOpt: state_reference_tail;
-    Production {
-        lhs: 61,
-        production: &[ParseType::N(114)],
-    },
-    // 122 - limit_targetOpt: ;
-    Production {
-        lhs: 61,
-        production: &[],
-    },
-    // 123 - reference: state_reference;
-    Production {
-        lhs: 100,
-        production: &[ParseType::N(113)],
-    },
-    // 124 - reference: local_reference;
-    Production {
-        lhs: 100,
-        production: &[ParseType::N(65)],
-    },
-    // 125 - state_reference: 'self' state_reference_tail;
-    Production {
-        lhs: 113,
-        production: &[ParseType::N(114), ParseType::T(41)],
-    },
-    // 126 - state_reference_tail: '.'^ /* Clipped */ ref_part : rumoca_ir_galec::ast::RefPart  state_reference_tailList /* Vec */;
-    Production {
-        lhs: 114,
-        production: &[ParseType::N(115), ParseType::N(98), ParseType::T(42)],
-    },
-    // 127 - state_reference_tailList: '.'^ /* Clipped */ ref_part : rumoca_ir_galec::ast::RefPart  state_reference_tailList;
-    Production {
-        lhs: 115,
-        production: &[ParseType::N(115), ParseType::N(98), ParseType::T(42)],
-    },
-    // 128 - state_reference_tailList: ;
-    Production {
-        lhs: 115,
-        production: &[],
-    },
-    // 129 - local_reference: name : rumoca_ir_galec::ast::Name  local_referenceOpt /* Option */;
-    Production {
-        lhs: 65,
-        production: &[ParseType::N(66), ParseType::N(80)],
-    },
-    // 130 - local_referenceOpt: computed_dimensions;
-    Production {
-        lhs: 66,
-        production: &[ParseType::N(16)],
-    },
-    // 131 - local_referenceOpt: ;
-    Production {
-        lhs: 66,
-        production: &[],
-    },
-    // 132 - ref_part: name : rumoca_ir_galec::ast::Name  ref_partOpt /* Option */;
-    Production {
-        lhs: 98,
-        production: &[ParseType::N(99), ParseType::N(80)],
-    },
-    // 133 - ref_partOpt: computed_dimensions;
-    Production {
-        lhs: 99,
-        production: &[ParseType::N(16)],
-    },
-    // 134 - ref_partOpt: ;
-    Production {
-        lhs: 99,
-        production: &[],
-    },
-    // 135 - computed_dimensions: '['^ /* Clipped */ expression : rumoca_ir_galec::ast::Expression  computed_dimensionsList /* Vec */ ']'^ /* Clipped */;
-    Production {
-        lhs: 16,
-        production: &[
-            ParseType::T(25),
-            ParseType::N(17),
-            ParseType::N(37),
-            ParseType::T(24),
-        ],
-    },
-    // 136 - computed_dimensionsList: ','^ /* Clipped */ expression : rumoca_ir_galec::ast::Expression  computed_dimensionsList;
-    Production {
-        lhs: 17,
-        production: &[ParseType::N(17), ParseType::N(37), ParseType::T(16)],
-    },
-    // 137 - computed_dimensionsList: ;
-    Production {
-        lhs: 17,
-        production: &[],
-    },
-    // 138 - function_call: name : rumoca_ir_galec::ast::Name  call_args;
-    Production {
-        lhs: 40,
-        production: &[ParseType::N(13), ParseType::N(80)],
-    },
-    // 139 - call_args: '('^ /* Clipped */ call_argsOpt /* Option */ ')'^ /* Clipped */;
-    Production {
-        lhs: 13,
-        production: &[ParseType::T(28), ParseType::N(14), ParseType::T(27)],
-    },
-    // 140 - call_argsOpt: expression : rumoca_ir_galec::ast::Expression  call_argsOptList /* Vec */;
-    Production {
-        lhs: 14,
-        production: &[ParseType::N(15), ParseType::N(37)],
-    },
-    // 141 - call_argsOptList: ','^ /* Clipped */ expression : rumoca_ir_galec::ast::Expression  call_argsOptList;
-    Production {
-        lhs: 15,
-        production: &[ParseType::N(15), ParseType::N(37), ParseType::T(16)],
-    },
-    // 142 - call_argsOptList: ;
-    Production {
-        lhs: 15,
-        production: &[],
-    },
-    // 143 - call_argsOpt: ;
-    Production {
-        lhs: 14,
-        production: &[],
-    },
-    // 144 - expression: logical_or_expr : rumoca_ir_galec::ast::Expression ;
+    // 101 - error_signal_statement: 'signal' ident error_signal_statementList /* Vec */;
     Production {
         lhs: 37,
+        production: &[ParseType::N(38), ParseType::N(48), ParseType::T(10)],
+    },
+    // 102 - error_signal_statementList: ','^ /* Clipped */ ident error_signal_statementList;
+    Production {
+        lhs: 38,
+        production: &[ParseType::N(38), ParseType::N(48), ParseType::T(15)],
+    },
+    // 103 - error_signal_statementList: ;
+    Production {
+        lhs: 38,
+        production: &[],
+    },
+    // 104 - for_loop: 'for' bounded_iteration 'loop'^ /* Clipped */ for_loopList /* Vec */ 'end'^ /* Clipped */ 'for'^ /* Clipped */;
+    Production {
+        lhs: 40,
+        production: &[
+            ParseType::T(37),
+            ParseType::T(8),
+            ParseType::N(41),
+            ParseType::T(38),
+            ParseType::N(12),
+            ParseType::T(37),
+        ],
+    },
+    // 105 - for_loopList: statement : crate::parse::stmt::ParsedStatement  for_loopList;
+    Production {
+        lhs: 41,
+        production: &[ParseType::N(41), ParseType::N(120)],
+    },
+    // 106 - for_loopList: ;
+    Production {
+        lhs: 41,
+        production: &[],
+    },
+    // 107 - bounded_iteration: bounded_iterationOpt /* Option */ expression : rumoca_ir_galec::ast::Expression  ':'^ /* Clipped */ expression : rumoca_ir_galec::ast::Expression  bounded_iterationOpt0 /* Option */;
+    Production {
+        lhs: 12,
+        production: &[
+            ParseType::N(14),
+            ParseType::N(39),
+            ParseType::T(25),
+            ParseType::N(39),
+            ParseType::N(13),
+        ],
+    },
+    // 108 - bounded_iterationOpt0: ':'^ /* Clipped */ expression : rumoca_ir_galec::ast::Expression ;
+    Production {
+        lhs: 14,
+        production: &[ParseType::N(39), ParseType::T(25)],
+    },
+    // 109 - bounded_iterationOpt0: ;
+    Production {
+        lhs: 14,
+        production: &[],
+    },
+    // 110 - bounded_iterationOpt: name : rumoca_ir_galec::ast::Name  'in'^ /* Clipped */;
+    Production {
+        lhs: 13,
+        production: &[ParseType::T(35), ParseType::N(82)],
+    },
+    // 111 - bounded_iterationOpt: ;
+    Production {
+        lhs: 13,
+        production: &[],
+    },
+    // 112 - limit_statement: 'limit' limit_target limit_statementList /* Vec */;
+    Production {
+        lhs: 58,
+        production: &[ParseType::N(59), ParseType::N(60), ParseType::T(39)],
+    },
+    // 113 - limit_statementList: ','^ /* Clipped */ limit_target limit_statementList;
+    Production {
+        lhs: 59,
+        production: &[ParseType::N(59), ParseType::N(60), ParseType::T(15)],
+    },
+    // 114 - limit_statementList: ;
+    Production {
+        lhs: 59,
+        production: &[],
+    },
+    // 115 - limit_target: 'block'^ /* Clipped */ limit_targetOpt /* Option */;
+    Production {
+        lhs: 60,
+        production: &[ParseType::N(61), ParseType::T(5)],
+    },
+    // 116 - limit_target: local_reference;
+    Production {
+        lhs: 60,
+        production: &[ParseType::N(65)],
+    },
+    // 117 - limit_targetOpt: state_reference_tail;
+    Production {
+        lhs: 61,
+        production: &[ParseType::N(118)],
+    },
+    // 118 - limit_targetOpt: ;
+    Production {
+        lhs: 61,
+        production: &[],
+    },
+    // 119 - reference: state_reference;
+    Production {
+        lhs: 104,
+        production: &[ParseType::N(117)],
+    },
+    // 120 - reference: local_reference;
+    Production {
+        lhs: 104,
+        production: &[ParseType::N(65)],
+    },
+    // 121 - state_reference: 'block' state_reference_tail;
+    Production {
+        lhs: 117,
+        production: &[ParseType::N(118), ParseType::T(5)],
+    },
+    // 122 - state_reference_tail: '.'^ /* Clipped */ ref_part : rumoca_ir_galec::ast::RefPart  state_reference_tailList /* Vec */;
+    Production {
+        lhs: 118,
+        production: &[ParseType::N(119), ParseType::N(102), ParseType::T(40)],
+    },
+    // 123 - state_reference_tailList: '.'^ /* Clipped */ ref_part : rumoca_ir_galec::ast::RefPart  state_reference_tailList;
+    Production {
+        lhs: 119,
+        production: &[ParseType::N(119), ParseType::N(102), ParseType::T(40)],
+    },
+    // 124 - state_reference_tailList: ;
+    Production {
+        lhs: 119,
+        production: &[],
+    },
+    // 125 - local_reference: name : rumoca_ir_galec::ast::Name  local_referenceOpt /* Option */;
+    Production {
+        lhs: 65,
+        production: &[ParseType::N(66), ParseType::N(82)],
+    },
+    // 126 - local_referenceOpt: computed_dimensions;
+    Production {
+        lhs: 66,
+        production: &[ParseType::N(18)],
+    },
+    // 127 - local_referenceOpt: ;
+    Production {
+        lhs: 66,
+        production: &[],
+    },
+    // 128 - ref_part: name : rumoca_ir_galec::ast::Name  ref_partOpt /* Option */;
+    Production {
+        lhs: 102,
+        production: &[ParseType::N(103), ParseType::N(82)],
+    },
+    // 129 - ref_partOpt: computed_dimensions;
+    Production {
+        lhs: 103,
+        production: &[ParseType::N(18)],
+    },
+    // 130 - ref_partOpt: ;
+    Production {
+        lhs: 103,
+        production: &[],
+    },
+    // 131 - computed_dimensions: '['^ /* Clipped */ expression : rumoca_ir_galec::ast::Expression  computed_dimensionsList /* Vec */ ']'^ /* Clipped */;
+    Production {
+        lhs: 18,
+        production: &[
+            ParseType::T(24),
+            ParseType::N(19),
+            ParseType::N(39),
+            ParseType::T(23),
+        ],
+    },
+    // 132 - computed_dimensionsList: ','^ /* Clipped */ expression : rumoca_ir_galec::ast::Expression  computed_dimensionsList;
+    Production {
+        lhs: 19,
+        production: &[ParseType::N(19), ParseType::N(39), ParseType::T(15)],
+    },
+    // 133 - computed_dimensionsList: ;
+    Production {
+        lhs: 19,
+        production: &[],
+    },
+    // 134 - function_call: name : rumoca_ir_galec::ast::Name  call_args;
+    Production {
+        lhs: 42,
+        production: &[ParseType::N(15), ParseType::N(82)],
+    },
+    // 135 - call_args: '('^ /* Clipped */ call_argsOpt /* Option */ ')'^ /* Clipped */;
+    Production {
+        lhs: 15,
+        production: &[ParseType::T(27), ParseType::N(16), ParseType::T(26)],
+    },
+    // 136 - call_argsOpt: expression : rumoca_ir_galec::ast::Expression  call_argsOptList /* Vec */;
+    Production {
+        lhs: 16,
+        production: &[ParseType::N(17), ParseType::N(39)],
+    },
+    // 137 - call_argsOptList: ','^ /* Clipped */ expression : rumoca_ir_galec::ast::Expression  call_argsOptList;
+    Production {
+        lhs: 17,
+        production: &[ParseType::N(17), ParseType::N(39), ParseType::T(15)],
+    },
+    // 138 - call_argsOptList: ;
+    Production {
+        lhs: 17,
+        production: &[],
+    },
+    // 139 - call_argsOpt: ;
+    Production {
+        lhs: 16,
+        production: &[],
+    },
+    // 140 - expression: logical_or_expr : rumoca_ir_galec::ast::Expression ;
+    Production {
+        lhs: 39,
         production: &[ParseType::N(70)],
     },
-    // 145 - logical_or_expr: logical_and_expr : rumoca_ir_galec::ast::Expression  logical_or_exprList /* Vec */;
+    // 141 - logical_or_expr: logical_and_expr : rumoca_ir_galec::ast::Expression  logical_or_exprList /* Vec */;
     Production {
         lhs: 70,
         production: &[ParseType::N(71), ParseType::N(68)],
     },
-    // 146 - logical_or_exprList: 'or'^ /* Clipped */ logical_and_expr : rumoca_ir_galec::ast::Expression  logical_or_exprList;
+    // 142 - logical_or_exprList: 'or'^ /* Clipped */ logical_and_expr : rumoca_ir_galec::ast::Expression  logical_or_exprList;
     Production {
         lhs: 71,
-        production: &[ParseType::N(71), ParseType::N(68), ParseType::T(35)],
+        production: &[ParseType::N(71), ParseType::N(68), ParseType::T(34)],
     },
-    // 147 - logical_or_exprList: ;
+    // 143 - logical_or_exprList: ;
     Production {
         lhs: 71,
         production: &[],
     },
-    // 148 - logical_and_expr: equality_expr : rumoca_ir_galec::ast::Expression  logical_and_exprList /* Vec */;
+    // 144 - logical_and_expr: equality_expr : rumoca_ir_galec::ast::Expression  logical_and_exprList /* Vec */;
     Production {
         lhs: 68,
-        production: &[ParseType::N(69), ParseType::N(25)],
+        production: &[ParseType::N(69), ParseType::N(27)],
     },
-    // 149 - logical_and_exprList: 'and'^ /* Clipped */ equality_expr : rumoca_ir_galec::ast::Expression  logical_and_exprList;
+    // 145 - logical_and_exprList: 'and'^ /* Clipped */ equality_expr : rumoca_ir_galec::ast::Expression  logical_and_exprList;
     Production {
         lhs: 69,
-        production: &[ParseType::N(69), ParseType::N(25), ParseType::T(43)],
+        production: &[ParseType::N(69), ParseType::N(27), ParseType::T(41)],
     },
-    // 150 - logical_and_exprList: ;
+    // 146 - logical_and_exprList: ;
     Production {
         lhs: 69,
         production: &[],
     },
-    // 151 - equality_expr: relational_expr : rumoca_ir_galec::ast::Expression  equality_exprList /* Vec */;
+    // 147 - equality_expr: relational_expr : rumoca_ir_galec::ast::Expression  equality_exprList /* Vec */;
     Production {
-        lhs: 25,
-        production: &[ParseType::N(26), ParseType::N(102)],
+        lhs: 27,
+        production: &[ParseType::N(28), ParseType::N(106)],
     },
-    // 152 - equality_exprList: equality_operator relational_expr : rumoca_ir_galec::ast::Expression  equality_exprList;
+    // 148 - equality_exprList: equality_operator relational_expr : rumoca_ir_galec::ast::Expression  equality_exprList;
     Production {
-        lhs: 26,
-        production: &[ParseType::N(26), ParseType::N(102), ParseType::N(27)],
+        lhs: 28,
+        production: &[ParseType::N(28), ParseType::N(106), ParseType::N(29)],
     },
-    // 153 - equality_exprList: ;
+    // 149 - equality_exprList: ;
     Production {
-        lhs: 26,
+        lhs: 28,
         production: &[],
     },
-    // 154 - relational_expr: additive_expr : rumoca_ir_galec::ast::Expression  relational_exprList /* Vec */;
+    // 150 - relational_expr: additive_expr : rumoca_ir_galec::ast::Expression  relational_exprList /* Vec */;
     Production {
-        lhs: 102,
-        production: &[ParseType::N(103), ParseType::N(1)],
+        lhs: 106,
+        production: &[ParseType::N(107), ParseType::N(3)],
     },
-    // 155 - relational_exprList: relational_operator additive_expr : rumoca_ir_galec::ast::Expression  relational_exprList;
+    // 151 - relational_exprList: relational_operator additive_expr : rumoca_ir_galec::ast::Expression  relational_exprList;
     Production {
-        lhs: 103,
-        production: &[ParseType::N(103), ParseType::N(1), ParseType::N(104)],
+        lhs: 107,
+        production: &[ParseType::N(107), ParseType::N(3), ParseType::N(108)],
     },
-    // 156 - relational_exprList: ;
+    // 152 - relational_exprList: ;
     Production {
-        lhs: 103,
+        lhs: 107,
         production: &[],
     },
-    // 157 - additive_expr: multiplicative_expr : rumoca_ir_galec::ast::Expression  additive_exprList /* Vec */;
+    // 153 - additive_expr: multiplicative_expr : rumoca_ir_galec::ast::Expression  additive_exprList /* Vec */;
     Production {
-        lhs: 1,
-        production: &[ParseType::N(2), ParseType::N(78)],
+        lhs: 3,
+        production: &[ParseType::N(4), ParseType::N(80)],
     },
-    // 158 - additive_exprList: add_operator multiplicative_expr : rumoca_ir_galec::ast::Expression  additive_exprList;
+    // 154 - additive_exprList: add_operator multiplicative_expr : rumoca_ir_galec::ast::Expression  additive_exprList;
     Production {
-        lhs: 2,
-        production: &[ParseType::N(2), ParseType::N(78), ParseType::N(0)],
+        lhs: 4,
+        production: &[ParseType::N(4), ParseType::N(80), ParseType::N(1)],
     },
-    // 159 - additive_exprList: ;
+    // 155 - additive_exprList: ;
     Production {
-        lhs: 2,
+        lhs: 4,
         production: &[],
     },
-    // 160 - multiplicative_expr: power_expr : rumoca_ir_galec::ast::Expression  multiplicative_exprList /* Vec */;
+    // 156 - multiplicative_expr: power_expr : rumoca_ir_galec::ast::Expression  multiplicative_exprList /* Vec */;
     Production {
-        lhs: 78,
-        production: &[ParseType::N(79), ParseType::N(90)],
+        lhs: 80,
+        production: &[ParseType::N(81), ParseType::N(93)],
     },
-    // 161 - multiplicative_exprList: mul_operator power_expr : rumoca_ir_galec::ast::Expression  multiplicative_exprList;
+    // 157 - multiplicative_exprList: mul_operator power_expr : rumoca_ir_galec::ast::Expression  multiplicative_exprList;
     Production {
-        lhs: 79,
-        production: &[ParseType::N(79), ParseType::N(90), ParseType::N(72)],
+        lhs: 81,
+        production: &[ParseType::N(81), ParseType::N(93), ParseType::N(73)],
     },
-    // 162 - multiplicative_exprList: ;
+    // 158 - multiplicative_exprList: ;
     Production {
-        lhs: 79,
+        lhs: 81,
         production: &[],
     },
-    // 163 - power_expr: unary_expr : rumoca_ir_galec::ast::Expression  power_exprList /* Vec */;
+    // 159 - power_expr: unary_expr : rumoca_ir_galec::ast::Expression  power_exprList /* Vec */;
     Production {
-        lhs: 90,
-        production: &[ParseType::N(91), ParseType::N(118)],
+        lhs: 93,
+        production: &[ParseType::N(94), ParseType::N(122)],
     },
-    // 164 - power_exprList: '^' unary_expr : rumoca_ir_galec::ast::Expression  power_exprList;
+    // 160 - power_exprList: power_operator unary_expr : rumoca_ir_galec::ast::Expression  power_exprList;
     Production {
-        lhs: 91,
-        production: &[ParseType::N(91), ParseType::N(118), ParseType::T(44)],
+        lhs: 94,
+        production: &[ParseType::N(94), ParseType::N(122), ParseType::N(95)],
     },
-    // 165 - power_exprList: ;
+    // 161 - power_exprList: ;
     Production {
-        lhs: 91,
+        lhs: 94,
         production: &[],
     },
-    // 166 - unary_expr: neg;
+    // 162 - unary_expr: neg;
     Production {
-        lhs: 118,
-        production: &[ParseType::N(84)],
+        lhs: 122,
+        production: &[ParseType::N(86)],
     },
-    // 167 - unary_expr: not_expr;
+    // 163 - unary_expr: not_expr;
     Production {
-        lhs: 118,
-        production: &[ParseType::N(85)],
-    },
-    // 168 - unary_expr: primary : rumoca_ir_galec::ast::Expression ;
-    Production {
-        lhs: 118,
-        production: &[ParseType::N(92)],
-    },
-    // 169 - neg: '-'^ /* Clipped */ reference : rumoca_ir_galec::ast::Reference ;
-    Production {
-        lhs: 84,
-        production: &[ParseType::N(100), ParseType::T(45)],
-    },
-    // 170 - not_expr: 'not'^ /* Clipped */ parenthesized_or_if : rumoca_ir_galec::ast::Expression ;
-    Production {
-        lhs: 85,
-        production: &[ParseType::N(88), ParseType::T(37)],
-    },
-    // 171 - primary: constant;
-    Production {
-        lhs: 92,
-        production: &[ParseType::N(19)],
-    },
-    // 172 - primary: dimension_query;
-    Production {
-        lhs: 92,
-        production: &[ParseType::N(24)],
-    },
-    // 173 - primary: reference_or_call;
-    Production {
-        lhs: 92,
-        production: &[ParseType::N(101)],
-    },
-    // 174 - primary: parenthesized_or_if : rumoca_ir_galec::ast::Expression ;
-    Production {
-        lhs: 92,
+        lhs: 122,
         production: &[ParseType::N(88)],
     },
-    // 175 - primary: multi_dimension_constructor;
+    // 164 - unary_expr: primary : rumoca_ir_galec::ast::Expression ;
     Production {
-        lhs: 92,
-        production: &[ParseType::N(76)],
+        lhs: 122,
+        production: &[ParseType::N(96)],
     },
-    // 176 - reference_or_call: state_reference;
+    // 165 - neg: neg_operator reference : rumoca_ir_galec::ast::Reference ;
     Production {
-        lhs: 101,
-        production: &[ParseType::N(113)],
+        lhs: 86,
+        production: &[ParseType::N(104), ParseType::N(87)],
     },
-    // 177 - reference_or_call: local_ref_or_call;
+    // 166 - not_expr: 'not'^ /* Clipped */ parenthesized_or_if : rumoca_ir_galec::ast::Expression ;
     Production {
-        lhs: 101,
+        lhs: 88,
+        production: &[ParseType::N(91), ParseType::T(36)],
+    },
+    // 167 - primary: constant;
+    Production {
+        lhs: 96,
+        production: &[ParseType::N(21)],
+    },
+    // 168 - primary: dimension_query;
+    Production {
+        lhs: 96,
+        production: &[ParseType::N(26)],
+    },
+    // 169 - primary: reference_or_call;
+    Production {
+        lhs: 96,
+        production: &[ParseType::N(105)],
+    },
+    // 170 - primary: parenthesized_or_if : rumoca_ir_galec::ast::Expression ;
+    Production {
+        lhs: 96,
+        production: &[ParseType::N(91)],
+    },
+    // 171 - primary: multi_dimension_constructor;
+    Production {
+        lhs: 96,
+        production: &[ParseType::N(78)],
+    },
+    // 172 - reference_or_call: state_reference;
+    Production {
+        lhs: 105,
+        production: &[ParseType::N(117)],
+    },
+    // 173 - reference_or_call: local_ref_or_call;
+    Production {
+        lhs: 105,
         production: &[ParseType::N(62)],
     },
-    // 178 - local_ref_or_call: name : rumoca_ir_galec::ast::Name  local_ref_or_callOpt /* Option */;
+    // 174 - local_ref_or_call: name : rumoca_ir_galec::ast::Name  local_ref_or_callOpt /* Option */;
     Production {
         lhs: 62,
-        production: &[ParseType::N(63), ParseType::N(80)],
+        production: &[ParseType::N(63), ParseType::N(82)],
     },
-    // 179 - local_ref_or_callOpt: local_ref_or_callOptGroup;
+    // 175 - local_ref_or_callOpt: local_ref_or_callOptGroup;
     Production {
         lhs: 63,
         production: &[ParseType::N(64)],
     },
-    // 180 - local_ref_or_callOptGroup: call_args;
+    // 176 - local_ref_or_callOptGroup: call_args;
     Production {
         lhs: 64,
-        production: &[ParseType::N(13)],
+        production: &[ParseType::N(15)],
     },
-    // 181 - local_ref_or_callOptGroup: computed_dimensions;
+    // 177 - local_ref_or_callOptGroup: computed_dimensions;
     Production {
         lhs: 64,
-        production: &[ParseType::N(16)],
+        production: &[ParseType::N(18)],
     },
-    // 182 - local_ref_or_callOpt: ;
+    // 178 - local_ref_or_callOpt: ;
     Production {
         lhs: 63,
         production: &[],
     },
-    // 183 - dimension_query: 'size'^ /* Clipped */ '('^ /* Clipped */ reference : rumoca_ir_galec::ast::Reference  ','^ /* Clipped */ expression : rumoca_ir_galec::ast::Expression  ')'^ /* Clipped */;
+    // 179 - dimension_query: 'size'^ /* Clipped */ '('^ /* Clipped */ reference : rumoca_ir_galec::ast::Reference  ','^ /* Clipped */ expression : rumoca_ir_galec::ast::Expression  ')'^ /* Clipped */;
     Production {
-        lhs: 24,
+        lhs: 26,
         production: &[
-            ParseType::T(28),
-            ParseType::N(37),
-            ParseType::T(16),
-            ParseType::N(100),
             ParseType::T(27),
-            ParseType::T(46),
+            ParseType::N(39),
+            ParseType::T(15),
+            ParseType::N(104),
+            ParseType::T(26),
+            ParseType::T(42),
         ],
     },
-    // 184 - parenthesized_or_if: '('^ /* Clipped */ parenthesized_or_ifGroup ')'^ /* Clipped */;
+    // 180 - parenthesized_or_if: '('^ /* Clipped */ parenthesized_or_ifGroup ')'^ /* Clipped */;
     Production {
-        lhs: 88,
-        production: &[ParseType::T(28), ParseType::N(89), ParseType::T(27)],
+        lhs: 91,
+        production: &[ParseType::T(27), ParseType::N(92), ParseType::T(26)],
     },
-    // 185 - parenthesized_or_ifGroup: if_expression : rumoca_ir_galec::ast::IfExpression ;
+    // 181 - parenthesized_or_ifGroup: if_expression : rumoca_ir_galec::ast::IfExpression ;
     Production {
-        lhs: 89,
+        lhs: 92,
         production: &[ParseType::N(49)],
     },
-    // 186 - parenthesized_or_ifGroup: expression : rumoca_ir_galec::ast::Expression ;
+    // 182 - parenthesized_or_ifGroup: expression : rumoca_ir_galec::ast::Expression ;
     Production {
-        lhs: 89,
-        production: &[ParseType::N(37)],
+        lhs: 92,
+        production: &[ParseType::N(39)],
     },
-    // 187 - if_expression: 'if'^ /* Clipped */ expression : rumoca_ir_galec::ast::Expression  'then'^ /* Clipped */ expression : rumoca_ir_galec::ast::Expression  if_expressionList /* Vec */ 'else'^ /* Clipped */ expression : rumoca_ir_galec::ast::Expression ;
+    // 183 - if_expression: 'if'^ /* Clipped */ expression : rumoca_ir_galec::ast::Expression  'then'^ /* Clipped */ expression : rumoca_ir_galec::ast::Expression  if_expressionList /* Vec */ 'else'^ /* Clipped */ expression : rumoca_ir_galec::ast::Expression ;
     Production {
         lhs: 49,
         production: &[
-            ParseType::N(37),
-            ParseType::T(34),
-            ParseType::N(50),
-            ParseType::N(37),
-            ParseType::T(32),
-            ParseType::N(37),
-            ParseType::T(31),
-        ],
-    },
-    // 188 - if_expressionList: 'elseif'^ /* Clipped */ expression : rumoca_ir_galec::ast::Expression  'then'^ /* Clipped */ expression : rumoca_ir_galec::ast::Expression  if_expressionList;
-    Production {
-        lhs: 50,
-        production: &[
-            ParseType::N(50),
-            ParseType::N(37),
-            ParseType::T(32),
-            ParseType::N(37),
+            ParseType::N(39),
             ParseType::T(33),
+            ParseType::N(50),
+            ParseType::N(39),
+            ParseType::T(31),
+            ParseType::N(39),
+            ParseType::T(30),
         ],
     },
-    // 189 - if_expressionList: ;
+    // 184 - if_expressionList: 'elseif'^ /* Clipped */ expression : rumoca_ir_galec::ast::Expression  'then'^ /* Clipped */ expression : rumoca_ir_galec::ast::Expression  if_expressionList;
+    Production {
+        lhs: 50,
+        production: &[
+            ParseType::N(50),
+            ParseType::N(39),
+            ParseType::T(31),
+            ParseType::N(39),
+            ParseType::T(32),
+        ],
+    },
+    // 185 - if_expressionList: ;
     Production {
         lhs: 50,
         production: &[],
     },
-    // 190 - multi_dimension_constructor: '{'^ /* Clipped */ expression : rumoca_ir_galec::ast::Expression  multi_dimension_constructorList /* Vec */ '}'^ /* Clipped */;
+    // 186 - multi_dimension_constructor: '{'^ /* Clipped */ expression : rumoca_ir_galec::ast::Expression  multi_dimension_constructorList /* Vec */ '}'^ /* Clipped */;
     Production {
-        lhs: 76,
+        lhs: 78,
         production: &[
-            ParseType::T(48),
-            ParseType::N(77),
-            ParseType::N(37),
-            ParseType::T(47),
+            ParseType::T(44),
+            ParseType::N(79),
+            ParseType::N(39),
+            ParseType::T(43),
         ],
     },
-    // 191 - multi_dimension_constructorList: ','^ /* Clipped */ expression : rumoca_ir_galec::ast::Expression  multi_dimension_constructorList;
+    // 187 - multi_dimension_constructorList: ','^ /* Clipped */ expression : rumoca_ir_galec::ast::Expression  multi_dimension_constructorList;
     Production {
-        lhs: 77,
-        production: &[ParseType::N(77), ParseType::N(37), ParseType::T(16)],
+        lhs: 79,
+        production: &[ParseType::N(79), ParseType::N(39), ParseType::T(15)],
     },
-    // 192 - multi_dimension_constructorList: ;
+    // 188 - multi_dimension_constructorList: ;
     Production {
-        lhs: 77,
+        lhs: 79,
         production: &[],
     },
-    // 193 - constant: 'true';
+    // 189 - constant: 'true';
     Production {
-        lhs: 19,
-        production: &[ParseType::T(49)],
-    },
-    // 194 - constant: 'false';
-    Production {
-        lhs: 19,
-        production: &[ParseType::T(50)],
-    },
-    // 195 - constant: integer;
-    Production {
-        lhs: 19,
-        production: &[ParseType::N(57)],
-    },
-    // 196 - constant: real;
-    Production {
-        lhs: 19,
-        production: &[ParseType::N(97)],
-    },
-    // 197 - add_operator: '+';
-    Production {
-        lhs: 0,
-        production: &[ParseType::T(51)],
-    },
-    // 198 - add_operator: '-';
-    Production {
-        lhs: 0,
+        lhs: 21,
         production: &[ParseType::T(45)],
     },
-    // 199 - mul_operator: '*';
+    // 190 - constant: 'false';
     Production {
-        lhs: 72,
+        lhs: 21,
+        production: &[ParseType::T(46)],
+    },
+    // 191 - constant: integer;
+    Production {
+        lhs: 21,
+        production: &[ParseType::N(57)],
+    },
+    // 192 - constant: real;
+    Production {
+        lhs: 21,
+        production: &[ParseType::N(101)],
+    },
+    // 193 - add_operator: add_plus;
+    Production {
+        lhs: 1,
+        production: &[ParseType::N(2)],
+    },
+    // 194 - add_operator: add_minus;
+    Production {
+        lhs: 1,
+        production: &[ParseType::N(0)],
+    },
+    // 195 - mul_operator: mul_times;
+    Production {
+        lhs: 73,
+        production: &[ParseType::N(74)],
+    },
+    // 196 - mul_operator: mul_divide;
+    Production {
+        lhs: 73,
+        production: &[ParseType::N(72)],
+    },
+    // 197 - neg_operator: '-';
+    Production {
+        lhs: 87,
+        production: &[ParseType::T(47)],
+    },
+    // 198 - neg_operator: '-.';
+    Production {
+        lhs: 87,
+        production: &[ParseType::T(48)],
+    },
+    // 199 - add_plus: '+';
+    Production {
+        lhs: 2,
+        production: &[ParseType::T(49)],
+    },
+    // 200 - add_plus: '.+';
+    Production {
+        lhs: 2,
+        production: &[ParseType::T(50)],
+    },
+    // 201 - add_plus: '+.';
+    Production {
+        lhs: 2,
+        production: &[ParseType::T(51)],
+    },
+    // 202 - add_plus: '.+.';
+    Production {
+        lhs: 2,
         production: &[ParseType::T(52)],
     },
-    // 200 - mul_operator: '/';
+    // 203 - add_minus: '-';
     Production {
-        lhs: 72,
+        lhs: 0,
+        production: &[ParseType::T(47)],
+    },
+    // 204 - add_minus: '.-';
+    Production {
+        lhs: 0,
         production: &[ParseType::T(53)],
     },
-    // 201 - relational_operator: '<=';
+    // 205 - add_minus: '-.';
     Production {
-        lhs: 104,
+        lhs: 0,
+        production: &[ParseType::T(48)],
+    },
+    // 206 - add_minus: '.-.';
+    Production {
+        lhs: 0,
         production: &[ParseType::T(54)],
     },
-    // 202 - relational_operator: '>=';
+    // 207 - mul_times: '*';
     Production {
-        lhs: 104,
+        lhs: 74,
         production: &[ParseType::T(55)],
     },
-    // 203 - relational_operator: '<';
+    // 208 - mul_times: '.*';
     Production {
-        lhs: 104,
+        lhs: 74,
         production: &[ParseType::T(56)],
     },
-    // 204 - relational_operator: '>';
+    // 209 - mul_times: '*.';
     Production {
-        lhs: 104,
+        lhs: 74,
         production: &[ParseType::T(57)],
     },
-    // 205 - equality_operator: '==';
+    // 210 - mul_times: '.*.';
     Production {
-        lhs: 27,
+        lhs: 74,
         production: &[ParseType::T(58)],
     },
-    // 206 - equality_operator: '<>';
+    // 211 - mul_divide: '/';
     Production {
-        lhs: 27,
+        lhs: 72,
         production: &[ParseType::T(59)],
     },
-    // 207 - name: ident;
+    // 212 - mul_divide: './';
     Production {
-        lhs: 80,
-        production: &[ParseType::N(48)],
-    },
-    // 208 - name: quoted;
-    Production {
-        lhs: 80,
-        production: &[ParseType::N(93)],
-    },
-    // 209 - ident: /[A-Za-z][A-Za-z0-9_]*/;
-    Production {
-        lhs: 48,
+        lhs: 72,
         production: &[ParseType::T(60)],
     },
-    // 210 - quoted: /'[^'\r\n]*'/;
+    // 213 - mul_divide: '/.';
     Production {
-        lhs: 93,
+        lhs: 72,
         production: &[ParseType::T(61)],
     },
-    // 211 - integer: /-?(0|[1-9][0-9]*)/;
+    // 214 - mul_divide: './.';
     Production {
-        lhs: 57,
+        lhs: 72,
         production: &[ParseType::T(62)],
     },
-    // 212 - real: /-?(0|[1-9][0-9]*)\.[0-9]+(e[+-][0-9]+)?/;
+    // 215 - power_operator: '^';
+    Production {
+        lhs: 95,
+        production: &[ParseType::T(63)],
+    },
+    // 216 - power_operator: '.^';
+    Production {
+        lhs: 95,
+        production: &[ParseType::T(64)],
+    },
+    // 217 - power_operator: '^.';
+    Production {
+        lhs: 95,
+        production: &[ParseType::T(65)],
+    },
+    // 218 - power_operator: '.^.';
+    Production {
+        lhs: 95,
+        production: &[ParseType::T(66)],
+    },
+    // 219 - relational_operator: '<=';
+    Production {
+        lhs: 108,
+        production: &[ParseType::T(67)],
+    },
+    // 220 - relational_operator: '>=';
+    Production {
+        lhs: 108,
+        production: &[ParseType::T(68)],
+    },
+    // 221 - relational_operator: '<';
+    Production {
+        lhs: 108,
+        production: &[ParseType::T(69)],
+    },
+    // 222 - relational_operator: '>';
+    Production {
+        lhs: 108,
+        production: &[ParseType::T(70)],
+    },
+    // 223 - equality_operator: '==';
+    Production {
+        lhs: 29,
+        production: &[ParseType::T(71)],
+    },
+    // 224 - equality_operator: '<>';
+    Production {
+        lhs: 29,
+        production: &[ParseType::T(72)],
+    },
+    // 225 - name: ident;
+    Production {
+        lhs: 82,
+        production: &[ParseType::N(48)],
+    },
+    // 226 - name: quoted;
+    Production {
+        lhs: 82,
+        production: &[ParseType::N(97)],
+    },
+    // 227 - ident: /[A-Za-z][A-Za-z0-9_]*/;
+    Production {
+        lhs: 48,
+        production: &[ParseType::T(73)],
+    },
+    // 228 - quoted: /'[^'\r\n]*'/;
     Production {
         lhs: 97,
-        production: &[ParseType::T(63)],
+        production: &[ParseType::T(74)],
+    },
+    // 229 - integer: /-?(0|[1-9][0-9]*)/;
+    Production {
+        lhs: 57,
+        production: &[ParseType::T(75)],
+    },
+    // 230 - real: /-?(0|[1-9][0-9]*)\.[0-9]+(e[+-][0-9]+)?/;
+    Production {
+        lhs: 101,
+        production: &[ParseType::T(76)],
     },
 ];
 
@@ -2833,7 +3139,7 @@ where
 {
     use galec_grammar_scanner::GalecGrammarScanner;
     let mut llk_parser = LLKParser::new(
-        3,
+        5,
         LOOKAHEAD_AUTOMATA,
         PRODUCTIONS,
         TERMINAL_NAMES,

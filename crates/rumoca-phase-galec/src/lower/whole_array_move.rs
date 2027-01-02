@@ -129,7 +129,7 @@ pub(super) fn provable_whole_array_move<'a, 'dae>(
 /// `None` means "no visible declaration proves the shape", and the caller
 /// keeps the loop — the fallback is the semantics-preserving direction, so an
 /// unresolvable name can only cost a collapse, never correctness.
-fn declared_shape<'a, 'dae>(
+pub(super) fn declared_shape<'a, 'dae>(
     lowerer: &mut ExpressionLowerer<'a, 'dae>,
     reference: &gast::Reference,
 ) -> Option<(Vec<u32>, gast::ScalarType)> {

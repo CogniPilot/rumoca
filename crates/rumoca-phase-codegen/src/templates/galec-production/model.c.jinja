@@ -1,11 +1,7 @@
 {% extends "galec-model.c.jinja" %}
-{#- See model.h.jinja: the shared GALEC-derived C body is target-agnostic and
-    each C target owns its conformance banner. This source file is part of the
-    ProductionCode/ representation of a schema-valid eFMU. -#}
 {% block conformance %}/* {{ algorithm_code.block_name | replace("*/", "* /") | replace("/*", "/ *") }}
- * eFMI Production Code representation; rung: eFMI Production Code export
+ * Experimental eFMI Production Code representation (Beta 2)
  * (SPEC_0034 GAL-021/GAL-024).
- * Conformance surface: ProductionCode/manifest.xml (LogicalData), not these
- * C names.
- * Designed for the MISRA C:2023 assurance profile in SPEC_0034 GAL-029/030.
+ * ProductionCode/manifest.xml maps the C interface. No eFMI conformance claim.
+ * Designed for the MISRA C:2025 assurance profile in SPEC_0034 GAL-029/030.
  * MISRA compliance and DO-178C compliance are not claimed. */{% endblock %}

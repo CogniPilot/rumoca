@@ -3,7 +3,7 @@
 	<xs:include schemaLocation="../efmiIdentifierType.xsd"/>
 	<xs:include schemaLocation="../efmiFloatingPointPrecision.xsd"/>
 	<xs:include schemaLocation="../efmiWildcard.xsd"/>
-
+	
 	<xs:complexType name="efmiTolerancesSetups">
 		<xs:sequence>
 			<xs:element name="TolerancesSetup" minOccurs="0" maxOccurs="unbounded">
@@ -40,7 +40,7 @@
 			</xs:element>
 		</xs:sequence>
 	</xs:complexType>
-
+	
 	<xs:attributeGroup name="efmiTolerancesAttributesBase">
 		<xs:attribute name="unitRefId" type="efmiIdentifierType" use="optional">
 			<xs:annotation>

@@ -191,8 +191,7 @@ fn rate_controller_protected() -> Vec<ProtectedEntity> {
     ]
 }
 
-/// Dependent parameter recomputation shared by `Startup` (inline) and
-/// `Recalibrate` (GAL-020).
+/// Recompute after setting tunables.
 fn dependent_gain_update() -> Spanned<Statement> {
     assign(
         state("integralGain"),
@@ -200,14 +199,9 @@ fn dependent_gain_update() -> Spanned<Statement> {
     )
 }
 
-fn rate_controller_startup() -> BlockMethod {
+fn rate_controller_initial_states() -> BlockMethod {
     BlockMethod {
         statements: vec![
-            assign(state("gain"), r(2.5)),
-            assign(state("integralTime"), r(0.5)),
-            assign(state("derivativeTime"), r(0.01)),
-            assign(state("period"), r(0.005)),
-            dependent_gain_update(),
             assign(state("integralState"), r(0.0)),
             assign(stateq("previous(trackingError)"), r(0.0)),
             assign(state("firstTick"), Expression::Bool(true)),
@@ -310,8 +304,24 @@ fn rate_controller() -> Block {
     Block {
         interface: rate_controller_interface(),
         protected: rate_controller_protected(),
-        startup: rate_controller_startup(),
-        recalibrate: BlockMethod {
+        initialize_tunable_parameters: BlockMethod {
+            statements: vec![
+                assign(state("gain"), r(2.5)),
+                assign(state("integralTime"), r(0.5)),
+                assign(state("derivativeTime"), r(0.01)),
+                assign(state("period"), r(0.005)),
+            ],
+            ..Default::default()
+        },
+        initialize_inputs: BlockMethod {
+            statements: vec![
+                assign(state("speedSetpoint"), r(0.0)),
+                assign(state("speedMeasured"), r(0.0)),
+            ],
+            ..Default::default()
+        },
+        initialize_states_and_outputs: rate_controller_initial_states(),
+        initialize_dependent_parameters: BlockMethod {
             statements: vec![dependent_gain_update()],
             ..Default::default()
         },
@@ -321,54 +331,69 @@ fn rate_controller() -> Block {
 }
 
 const RATE_CONTROLLER_ALG: &str = "block RateController
-    input Real speedSetpoint(min = -500.0, max = 500.0);
-    input Real speedMeasured(min = -500.0, max = 500.0);
-    output Real drive(min = -50.0, max = 50.0);
-    parameter Real gain(min = 0.0, max = 100.0);
-    parameter Real integralTime(min = 0.000001, max = 1000.0);
-    parameter Real derivativeTime(min = 0.0, max = 10.0);
-    parameter Real period(min = 0.000001, max = 1.0);
+    input Real speedSetpoint(min = -5.0e+2, max = 5.0e+2);
+    input Real speedMeasured(min = -5.0e+2, max = 5.0e+2);
+    output Real drive(min = -5.0e+1, max = 5.0e+1);
+    parameter Real gain(min = 0.0, max = 1.0e+2);
+    parameter Real integralTime(min = 1.0e-6, max = 1.0e+3);
+    parameter Real derivativeTime(min = 0.0, max = 1.0e+1);
+    parameter Real period(min = 1.0e-6, max = 1.0);
 protected
     parameter Real integralGain;
-    Real integralState(min = -100.0, max = 100.0);
+    Real integralState(min = -1.0e+2, max = 1.0e+2);
     Real 'previous(trackingError)';
     Boolean firstTick;
 public
-    method Startup
+    function InitializeConstants
+    protected
     algorithm
-        self.gain := 2.5;
-        self.integralTime := 0.5;
-        self.derivativeTime := 0.01;
-        self.period := 0.005;
-        self.integralGain := self.gain / self.integralTime;
-        self.integralState := 0.0;
-        self.'previous(trackingError)' := 0.0;
-        self.firstTick := true;
-        self.drive := 0.0;
-    end Startup;
-    method Recalibrate
+    end InitializeConstants;
+    function InitializeTunableParameters
+    protected
     algorithm
-        self.integralGain := self.gain / self.integralTime;
-    end Recalibrate;
-    method DoStep
+        block.gain := 2.5;
+        block.integralTime := 5.0e-1;
+        block.derivativeTime := 1.0e-2;
+        block.period := 5.0e-3;
+    end InitializeTunableParameters;
+    function InitializeDependentParameters
+    protected
+    algorithm
+        block.integralGain := block.gain / block.integralTime;
+    end InitializeDependentParameters;
+    function InitializeInputs
+    protected
+    algorithm
+        block.speedSetpoint := 0.0;
+        block.speedMeasured := 0.0;
+    end InitializeInputs;
+    function InitializeStatesAndOutputs
+    protected
+    algorithm
+        block.integralState := 0.0;
+        block.'previous(trackingError)' := 0.0;
+        block.firstTick := true;
+        block.drive := 0.0;
+    end InitializeStatesAndOutputs;
+    function DoStep
         signals NAN;
     protected
         Real trackingError;
         Real derivativeEstimate;
         Real unboundedDrive;
     algorithm
-        trackingError := self.speedSetpoint - self.speedMeasured;
-        if self.firstTick then
-            self.firstTick := false;
+        trackingError := block.speedSetpoint - block.speedMeasured;
+        if block.firstTick then
+            block.firstTick := false;
             derivativeEstimate := 0.0;
         else
-            derivativeEstimate := (trackingError - self.'previous(trackingError)') / self.period;
-            self.integralState := self.integralState + (self.integralGain * trackingError * self.period);
+            derivativeEstimate := (trackingError - block.'previous(trackingError)') / block.period;
+            block.integralState := block.integralState + (block.integralGain * trackingError * block.period);
         end if;
-        limit self.integralState;
-        unboundedDrive := (self.gain * trackingError) + self.integralState + (self.derivativeTime * derivativeEstimate);
-        self.drive := (if unboundedDrive > 50.0 then 50.0 elseif unboundedDrive < (-50.0) then -50.0 else unboundedDrive);
-        self.'previous(trackingError)' := trackingError;
+        limit block.integralState;
+        unboundedDrive := (block.gain * trackingError) + block.integralState + (block.derivativeTime * derivativeEstimate);
+        block.drive := (if unboundedDrive > 5.0e+1 then 5.0e+1 elseif unboundedDrive < (-5.0e+1) then -5.0e+1 else unboundedDrive);
+        block.'previous(trackingError)' := trackingError;
     end DoStep;
 end RateController;
 ";
@@ -384,11 +409,10 @@ fn golden_pid_shaped_block_validates() {
     rumoca_ir_galec::validate(&rate_controller()).expect("golden PID fixture must validate");
 }
 
-fn matrix_startup() -> BlockMethod {
+fn matrix_initial_states() -> BlockMethod {
     let zero_row = || Expression::Array(vec![r(0.0), r(0.0), r(0.0)]);
     BlockMethod {
         statements: vec![
-            assign(state("period"), r(0.01)),
             assign(
                 state("accumulator"),
                 Expression::Array(vec![zero_row(), zero_row()]),
@@ -470,39 +494,65 @@ fn matrix_averager() -> Block {
             dims(real_decl(n("accumulator")), &[2, 3]),
             None,
         )],
-        startup: matrix_startup(),
+        initialize_inputs: BlockMethod {
+            statements: vec![assign(
+                state("samples"),
+                Expression::Array(vec![Expression::Array(vec![r(0.0); 3]); 2]),
+            )],
+            ..Default::default()
+        },
+        initialize_tunable_parameters: BlockMethod {
+            statements: vec![assign(state("period"), r(0.01))],
+            ..Default::default()
+        },
+        initialize_states_and_outputs: matrix_initial_states(),
         do_step: matrix_do_step(),
         ..Block::new(n("MatrixAverager"))
     }
 }
 
 const MATRIX_AVERAGER_ALG: &str = "block MatrixAverager
-    input Real samples[2, 3](min = -1000.0, max = 1000.0);
+    input Real samples[2, 3](min = -1.0e+3, max = 1.0e+3);
     output Real rowMean[2];
-    parameter Real period(min = 0.001, max = 1.0);
+    parameter Real period(min = 1.0e-3, max = 1.0);
 protected
     Real accumulator[2, 3];
 public
-    method Startup
+    function InitializeConstants
+    protected
     algorithm
-        self.period := 0.01;
-        self.accumulator := {{0.0, 0.0, 0.0}, {0.0, 0.0, 0.0}};
-        self.rowMean := {0.0, 0.0};
-    end Startup;
-    method Recalibrate
+    end InitializeConstants;
+    function InitializeTunableParameters
+    protected
     algorithm
-    end Recalibrate;
-    method DoStep
+        block.period := 1.0e-2;
+    end InitializeTunableParameters;
+    function InitializeDependentParameters
+    protected
+    algorithm
+    end InitializeDependentParameters;
+    function InitializeInputs
+    protected
+    algorithm
+        block.samples := {{0.0, 0.0, 0.0}, {0.0, 0.0, 0.0}};
+    end InitializeInputs;
+    function InitializeStatesAndOutputs
+    protected
+    algorithm
+        block.accumulator := {{0.0, 0.0, 0.0}, {0.0, 0.0, 0.0}};
+        block.rowMean := {0.0, 0.0};
+    end InitializeStatesAndOutputs;
+    function DoStep
     protected
         Real total;
     algorithm
-        for i in 1:size(self.accumulator, 1) loop
+        for i in 1:size(block.accumulator, 1) loop
             total := 0.0;
-            for j in 1:size(self.accumulator, 2) loop
-                self.accumulator[i, j] := self.samples[i, j];
-                total := total + self.accumulator[i, j];
+            for j in 1:size(block.accumulator, 2) loop
+                block.accumulator[i, j] := block.samples[i, j];
+                total := total + block.accumulator[i, j];
             end for;
-            self.rowMean[i] := total / 3.0;
+            block.rowMean[i] := total / 3.0;
         end for;
     end DoStep;
 end MatrixAverager;
@@ -568,7 +618,7 @@ fn signal_guard_statements() -> Vec<Spanned<Statement>> {
     let nan_raise = IfStatement::new(
         vec![IfBranch {
             condition: Condition::Expression(Expression::Call(call(
-                "isNaN",
+                "isNan",
                 vec![Expression::Ref(local_idx("solution", 1))],
             ))),
             body: vec![Spanned::dummy(Statement::Signal(vec![id("NAN")]))],
@@ -635,25 +685,16 @@ fn signal_guard_statements() -> Vec<Spanned<Statement>> {
             local("ok"),
             Expression::Call(call("classify", vec![sref("reading")])),
         ),
-        Spanned::dummy(Statement::MultiAssignment {
-            targets: vec![local("lu"), local("pivots")],
-            call: call("luFactorize", vec![identity]),
-        }),
-        Spanned::dummy(Statement::MultiAssignment {
-            targets: vec![local("solution")],
-            call: call(
-                "luSolve",
-                vec![
-                    lref("lu"),
-                    lref("pivots"),
-                    Expression::Array(vec![sref("reading"), r(0.0)]),
-                ],
-            ),
-        }),
+        assign(
+            local("solution"),
+            Expression::Call(call(
+                "solveLinearEquations",
+                vec![identity, Expression::Array(vec![sref("reading"), r(0.0)])],
+            )),
+        ),
         Spanned::dummy(Statement::If(nan_raise)),
         Spanned::dummy(Statement::If(guard)),
         Spanned::dummy(Statement::If(final_catch)),
-        Spanned::dummy(Statement::Limit(vec![LimitTarget::SelfState])),
     ]
 }
 
@@ -673,7 +714,11 @@ fn signal_guard() -> Block {
         ],
         error_signals: vec![id("sensorFault")],
         protected_functions: vec![classify_function()],
-        startup: BlockMethod {
+        initialize_inputs: BlockMethod {
+            statements: vec![assign(state("reading"), r(0.0))],
+            ..Default::default()
+        },
+        initialize_states_and_outputs: BlockMethod {
             statements: vec![assign(state("filtered"), r(0.0))],
             ..Default::default()
         },
@@ -681,11 +726,6 @@ fn signal_guard() -> Block {
             signals: vec![PredefinedSignal::Nan],
             locals: vec![
                 VariableDeclaration::scalar(ScalarType::Boolean, n("ok")),
-                dims(real_decl(n("lu")), &[2, 2]),
-                dims(
-                    VariableDeclaration::scalar(ScalarType::Integer, n("pivots")),
-                    &[2],
-                ),
                 dims(real_decl(n("solution")), &[2]),
             ],
             statements: signal_guard_statements(),
@@ -696,7 +736,7 @@ fn signal_guard() -> Block {
 }
 
 const SIGNAL_GUARD_ALG: &str = "block SignalGuard
-    input Real reading(min = -100.0, max = 100.0);
+    input Real reading(min = -1.0e+2, max = 1.0e+2);
     output Real filtered;
 protected
     signal sensorFault;
@@ -704,8 +744,9 @@ protected
         signals sensorFault, NAN;
         input Real v;
         output Boolean ok;
+    protected
     algorithm
-        if absolute(v) > 99.0 then
+        if absolute(v) > 9.9e+1 then
             signal sensorFault;
             ok := false;
         else
@@ -713,39 +754,50 @@ protected
         end if;
     end classify;
 public
-    method Startup
+    function InitializeConstants
+    protected
     algorithm
-        self.filtered := 0.0;
-    end Startup;
-    method Recalibrate
+    end InitializeConstants;
+    function InitializeTunableParameters
+    protected
     algorithm
-    end Recalibrate;
-    method DoStep
+    end InitializeTunableParameters;
+    function InitializeDependentParameters
+    protected
+    algorithm
+    end InitializeDependentParameters;
+    function InitializeInputs
+    protected
+    algorithm
+        block.reading := 0.0;
+    end InitializeInputs;
+    function InitializeStatesAndOutputs
+    protected
+    algorithm
+        block.filtered := 0.0;
+    end InitializeStatesAndOutputs;
+    function DoStep
         signals NAN;
     protected
         Boolean ok;
-        Real lu[2, 2];
-        Integer pivots[2];
         Real solution[2];
     algorithm
-        ok := classify(self.reading);
-        (lu, pivots) := luFactorize({{2.0, 0.0}, {0.0, 4.0}});
-        (solution) := luSolve(lu, pivots, {self.reading, 0.0});
-        if isNaN(solution[1]) then
+        ok := classify(block.reading);
+        solution := solveLinearEquations({{2.0, 0.0}, {0.0, 4.0}}, {block.reading, 0.0});
+        if isNan(solution[1]) then
             signal NAN;
         end if;
         if signal s in sensorFault, SOLVE_LINEAR_EQUATIONS_FAILED or not (ok) then
-            self.filtered := 0.0;
+            block.filtered := 0.0;
         elseif signal not in sensorFault then
-            self.filtered := solution[1];
+            block.filtered := solution[1];
         else
-            self.filtered := solution[1] / 2.0;
+            block.filtered := solution[1] / 2.0;
         end if;
         if signal then
-            self.filtered := 0.0;
+            block.filtered := 0.0;
             signal NAN;
         end if;
-        limit self;
     end DoStep;
 end SignalGuard;
 ";
@@ -835,7 +887,7 @@ fn empty_signal_test_list_is_a_stable_error() {
 }
 
 #[test]
-fn compartment_entities_print_kind_prefixes() {
+fn beta_two_excludes_record_definitions() {
     let mut block = minimal_block(vec![]);
     block.compartments = vec![rumoca_ir_galec::ast::StateCompartment {
         name: n("Cfg"),
@@ -850,20 +902,15 @@ fn compartment_entities_print_kind_prefixes() {
         ],
         span: Span::DUMMY,
     }];
-    let printed = render_block(&block).expect("block must render");
-    let expected = "    record Cfg\n        parameter Real k;\n        constant Real c;\n        Real s;\n    end Cfg;\n";
-    assert!(
-        printed.contains(expected),
-        "compartment section missing in:\n{printed}"
-    );
+    assert!(render_block(&block).unwrap_err().contains("EG043"));
 }
 
 #[test]
-fn empty_recalibrate_is_still_emitted() {
+fn empty_dependent_parameter_initializer_is_still_emitted() {
     let block = minimal_block(vec![]);
     let printed = render_block(&block).expect("block must render");
     assert!(
-        printed.contains("method Recalibrate\n    algorithm\n    end Recalibrate;"),
-        "empty Recalibrate missing in:\n{printed}"
+        printed.contains("function InitializeDependentParameters\n    protected\n    algorithm\n    end InitializeDependentParameters;"),
+        "empty InitializeDependentParameters missing in:\n{printed}"
     );
 }

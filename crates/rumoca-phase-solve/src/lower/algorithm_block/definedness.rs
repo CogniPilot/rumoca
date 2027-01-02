@@ -1,4 +1,4 @@
-//! Construction proof that no read observes an unassigned local or Startup slot.
+//! Construction proof that no read observes an unassigned local or block slot.
 //!
 //! The GALEC interpreter faults on reading a local (or returning a function
 //! output) that was never assigned, and a checked package does not prove that
@@ -181,8 +181,8 @@ pub(super) fn require_defined_reads(
     statements: &[Spanned<Statement>],
 ) -> Result<(), AlgorithmBlockLowerError> {
     // Solver storage availability is not a GALEC initialization fact.
-    // Startup's inputs and tunables are supplied by the host. Other methods
-    // follow the checked Startup exit contract. Locals start unassigned.
+    // Only earlier lifecycle classes and freshly cleared status bits
+    // are defined on entry. Method locals start unassigned.
     prove(scope, statements, |_| false).map(|_| ())
 }
 
@@ -222,9 +222,9 @@ fn prove(
         guards: Vec::new(),
         loops: Vec::new(),
     };
-    if scope.method == Method::Startup {
-        for (index, variable) in scope.scope.block.iter().enumerate() {
-            if variable.startup_input() {
+    if matches!(scope.method, Method::Interface(_)) {
+        for index in 0..scope.scope.block.len() {
+            if scope.starts_initialized(VarId::Block(index)) {
                 proof.defs.always.insert(VarId::Block(index));
             }
         }
@@ -783,8 +783,8 @@ impl Proof<'_, '_> {
         for id in reads {
             let subject = match id {
                 VarId::Local(_) => "read of a possibly unassigned local",
-                VarId::Block(_) if self.scope.method == Method::Startup => {
-                    "read of block state before assignment in Startup"
+                VarId::Block(_) if matches!(self.scope.method, Method::Interface(_)) => {
+                    "read of block state before its lifecycle assignment"
                 }
                 VarId::Loop(_) | VarId::Block(_) => continue,
             };

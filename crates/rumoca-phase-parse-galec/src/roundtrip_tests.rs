@@ -30,7 +30,7 @@ use rumoca_ir_galec::ast::{
     FunctionCall, FunctionKind, Identifier, IfBranch, IfExpression, IfStatement, InterfaceKind,
     InterfaceVariable, LimitTarget, Name, Parameter, PredefinedSignal, ProtectedEntity,
     ProtectedKind, RangeAttributes, RefPart, Reference, ScalarType, SignalCheck, SignalTest,
-    Spanned, StateCompartment, Statement, TypeRef, UserFunction, VariableDeclaration,
+    Spanned, Statement, TypeRef, UserFunction, VariableDeclaration,
 };
 use rumoca_ir_galec::package::CheckedAlgorithmBlock;
 use rumoca_phase_codegen::{render_checked_algorithm_block_template_with_artifact, templates};
@@ -145,10 +145,6 @@ fn ecall(function: &str, arguments: Vec<Expression>) -> Expression {
     Expression::Call(fcall(function, arguments))
 }
 
-fn call_stmt(function: &str, arguments: Vec<Expression>) -> Spanned<Statement> {
-    Spanned::dummy(Statement::Call(fcall(function, arguments)))
-}
-
 fn in_real(name: &str) -> Parameter {
     Parameter {
         direction: Direction::Input,
@@ -256,15 +252,11 @@ fn normalize(block: &mut Block) {
         }
         norm_body(&mut function.locals, &mut function.statements);
     }
-    block.startup.span = Span::DUMMY;
-    block.recalibrate.span = Span::DUMMY;
-    block.do_step.span = Span::DUMMY;
-    norm_body(&mut block.startup.locals, &mut block.startup.statements);
-    norm_body(
-        &mut block.recalibrate.locals,
-        &mut block.recalibrate.statements,
-    );
-    norm_body(&mut block.do_step.locals, &mut block.do_step.statements);
+    for kind in rumoca_ir_galec::ast::BlockMethodKind::ALL {
+        let method = block.method_mut(kind);
+        method.span = Span::DUMMY;
+        norm_body(&mut method.locals, &mut method.statements);
+    }
 }
 
 /// Reset a [`Name`]'s span slot to [`Span::DUMMY`] in place.
@@ -472,10 +464,10 @@ fn constants_round_trip() {
 #[test]
 fn references_round_trip() {
     assert_expr_parses_as("x", &lref("x"));
-    assert_expr_parses_as("self.y", &sref("y"));
+    assert_expr_parses_as("block.y", &sref("y"));
     assert_expr_parses_as("solution[1]", &Expression::Ref(local_idx("solution", 1)));
     assert_expr_parses_as(
-        "self.shaft.gear[2]",
+        "block.shaft.gear[2]",
         &Expression::Ref(Reference::State(vec![
             RefPart::plain(n("shaft")),
             RefPart {
@@ -498,7 +490,11 @@ fn minimal_do_step(do_step: BlockMethod) -> Block {
 fn f1_scalar_assignment() {
     let block = minimal_do_step(BlockMethod {
         locals: vec![real_decl(n("k")), real_decl(n("e")), real_decl(n("x"))],
-        statements: vec![assign(local("x"), bin(BinaryOp::Mul, lref("k"), lref("e")))],
+        statements: vec![
+            assign(local("k"), r(2.0)),
+            assign(local("e"), r(1.0)),
+            assign(local("x"), bin(BinaryOp::Mul, lref("k"), lref("e"))),
+        ],
         ..Default::default()
     });
     assert_block_round_trips(&block);
@@ -513,13 +509,16 @@ fn f2_quoted_state_commit() {
             real_decl(Name::quoted("previous(trackingError)")),
             None,
         )],
-        startup: BlockMethod {
+        initialize_states_and_outputs: BlockMethod {
             statements: vec![assign(previous.clone(), r(0.0))],
             ..Default::default()
         },
         do_step: BlockMethod {
             locals: vec![real_decl(n("trackingError"))],
-            statements: vec![assign(previous, lref("trackingError"))],
+            statements: vec![
+                assign(local("trackingError"), r(1.0)),
+                assign(previous, lref("trackingError")),
+            ],
             ..Default::default()
         },
         ..Block::new(n("Minimal"))
@@ -537,7 +536,7 @@ fn f3_if_expression() {
         lref("u"),
     ));
     assert_expr_parses_as(
-        "(if u > 50.0 then 50.0 elseif u < (-50.0) then -50.0 else u)",
+        "(if u > 5.0e+1 then 5.0e+1 elseif u < (-5.0e+1) then -5.0e+1 else u)",
         &limiter,
     );
 }
@@ -546,8 +545,8 @@ fn f3_if_expression() {
 fn f4_builtin_calls() {
     assert_expr_parses_as("absolute(v)", &ecall("absolute", vec![lref("v")]));
     assert_expr_parses_as(
-        "isNaN(solution[1])",
-        &ecall("isNaN", vec![Expression::Ref(local_idx("solution", 1))]),
+        "isNan(solution[1])",
+        &ecall("isNan", vec![Expression::Ref(local_idx("solution", 1))]),
     );
     assert_expr_parses_as("sqrt(x)", &ecall("sqrt", vec![lref("x")]));
     assert_expr_parses_as("now()", &ecall("now", vec![]));
@@ -555,7 +554,7 @@ fn f4_builtin_calls() {
 
 #[test]
 fn f5_quoted_names() {
-    // self.'shaft[2].gear'[1].w — inner [2] is literal lexeme text; outer [1]
+    // block.'shaft[2].gear'[1].w — inner [2] is literal lexeme text; outer [1]
     // and .w are structural.
     let nested = Expression::Ref(Reference::State(vec![
         RefPart {
@@ -565,10 +564,10 @@ fn f5_quoted_names() {
         },
         RefPart::plain(n("w")),
     ]));
-    assert_expr_parses_as("self.'shaft[2].gear'[1].w", &nested);
+    assert_expr_parses_as("block.'shaft[2].gear'[1].w", &nested);
 
     assert_expr_parses_as(
-        "self.'previous(feedback.y)'",
+        "block.'previous(feedback.y)'",
         &Expression::Ref(Reference::state(Name::quoted("previous(feedback.y)"))),
     );
     assert_expr_parses_as(
@@ -586,7 +585,7 @@ fn f6_matrix_assignment() {
             dims(real_decl(n("accumulator")), &[2, 3]),
             None,
         )],
-        startup: BlockMethod {
+        initialize_states_and_outputs: BlockMethod {
             statements: vec![assign(
                 state("accumulator"),
                 Expression::Array(vec![zero_row(), zero_row()]),
@@ -754,11 +753,24 @@ fn pid_block() -> Block {
                 Some(Expression::Bool(true)),
             ),
         ],
-        startup: BlockMethod {
+        initialize_tunable_parameters: BlockMethod {
             statements: vec![
                 assign(state("gain"), r(2.5)),
                 assign(state("integralTime"), r(0.5)),
-                dependent_gain_update(),
+                assign(state("derivativeTime"), r(0.01)),
+                assign(state("period"), r(0.005)),
+            ],
+            ..Default::default()
+        },
+        initialize_inputs: BlockMethod {
+            statements: vec![
+                assign(state("speedSetpoint"), r(0.0)),
+                assign(state("speedMeasured"), r(0.0)),
+            ],
+            ..Default::default()
+        },
+        initialize_states_and_outputs: BlockMethod {
+            statements: vec![
                 assign(state("integralState"), r(0.0)),
                 assign(stateq("previous(trackingError)"), r(0.0)),
                 assign(state("firstTick"), Expression::Bool(true)),
@@ -766,7 +778,7 @@ fn pid_block() -> Block {
             ],
             ..Default::default()
         },
-        recalibrate: BlockMethod {
+        initialize_dependent_parameters: BlockMethod {
             statements: vec![dependent_gain_update()],
             ..Default::default()
         },
@@ -841,35 +853,29 @@ fn matrix_averager() -> Block {
                 Some(Expression::Array(vec![r(0.0), r(0.0)])),
             ),
         ],
-        compartments: vec![StateCompartment {
-            name: n("Cfg"),
-            entities: vec![
-                entity(
-                    ProtectedKind::Constant,
-                    real_decl(n("divisor")),
-                    Some(r(3.0)),
-                ),
-                entity(
-                    ProtectedKind::DependentParameter,
-                    real_decl(n("scale")),
-                    None,
-                ),
-            ],
-            span: Span::DUMMY,
-        }],
+        initialize_inputs: BlockMethod {
+            statements: vec![assign(
+                state("samples"),
+                Expression::Array(vec![Expression::Array(vec![r(0.0); 3]); 2]),
+            )],
+            ..Default::default()
+        },
         protected: vec![entity(
             ProtectedKind::State,
             dims(real_decl(n("accumulator")), &[2, 3]),
             None,
         )],
-        startup: BlockMethod {
-            statements: vec![assign(
-                state("accumulator"),
-                Expression::Array(vec![
-                    Expression::Array(vec![r(0.0), r(0.0), r(0.0)]),
-                    Expression::Array(vec![r(0.0), r(0.0), r(0.0)]),
-                ]),
-            )],
+        initialize_states_and_outputs: BlockMethod {
+            statements: vec![
+                assign(state("rowMean"), Expression::Array(vec![r(0.0); 2])),
+                assign(
+                    state("accumulator"),
+                    Expression::Array(vec![
+                        Expression::Array(vec![r(0.0), r(0.0), r(0.0)]),
+                        Expression::Array(vec![r(0.0), r(0.0), r(0.0)]),
+                    ]),
+                ),
+            ],
             ..Default::default()
         },
         do_step: matrix_do_step(),
@@ -922,7 +928,7 @@ fn signal_guard_statements() -> Vec<Spanned<Statement>> {
     let nan_raise = IfStatement::new(
         vec![IfBranch {
             condition: Condition::Expression(ecall(
-                "isNaN",
+                "isNan",
                 vec![Expression::Ref(local_idx("solution", 1))],
             )),
             body: vec![Spanned::dummy(Statement::Signal(vec![id("NAN")]))],
@@ -986,25 +992,16 @@ fn signal_guard_statements() -> Vec<Spanned<Statement>> {
     );
     vec![
         assign(local("ok"), ecall("classify", vec![sref("reading")])),
-        Spanned::dummy(Statement::MultiAssignment {
-            targets: vec![local("lu"), local("pivots")],
-            call: fcall("luFactorize", vec![identity]),
-        }),
-        Spanned::dummy(Statement::MultiAssignment {
-            targets: vec![local("solution")],
-            call: fcall(
-                "luSolve",
-                vec![
-                    lref("lu"),
-                    lref("pivots"),
-                    Expression::Array(vec![sref("reading"), r(0.0)]),
-                ],
-            ),
-        }),
+        assign(
+            local("solution"),
+            Expression::Call(fcall(
+                "solveLinearEquations",
+                vec![identity, Expression::Array(vec![sref("reading"), r(0.0)])],
+            )),
+        ),
         Spanned::dummy(Statement::If(nan_raise)),
         Spanned::dummy(Statement::If(guard)),
         Spanned::dummy(Statement::If(final_catch)),
-        Spanned::dummy(Statement::Limit(vec![LimitTarget::SelfState])),
     ]
 }
 
@@ -1024,7 +1021,11 @@ fn signal_guard() -> Block {
         ],
         error_signals: vec![id("sensorFault")],
         protected_functions: vec![classify_function()],
-        startup: BlockMethod {
+        initialize_inputs: BlockMethod {
+            statements: vec![assign(state("reading"), r(0.0))],
+            ..Default::default()
+        },
+        initialize_states_and_outputs: BlockMethod {
             statements: vec![assign(state("filtered"), r(0.0))],
             ..Default::default()
         },
@@ -1032,11 +1033,6 @@ fn signal_guard() -> Block {
             signals: vec![PredefinedSignal::Nan],
             locals: vec![
                 VariableDeclaration::scalar(ScalarType::Boolean, n("ok")),
-                dims(real_decl(n("lu")), &[2, 2]),
-                dims(
-                    VariableDeclaration::scalar(ScalarType::Integer, n("pivots")),
-                    &[2],
-                ),
                 dims(real_decl(n("solution")), &[2]),
             ],
             statements: signal_guard_statements(),
@@ -1060,13 +1056,12 @@ fn f10_real_literals_accepted() {
         "0.0",
         "-1.5",
         "3.14159",
-        "0.5",
+        "5.0e-1",
         "1.0e+5",
         "2.5e-3",
-        "-0.0",
-        "123.456e+10",
+        "1.23456e+12",
         "-7.25e-30",
-        "0.000001",
+        "1.0e-6",
     ];
     for text in accepted {
         let expected = text.parse::<f64>().expect("host f64 parse");
@@ -1082,7 +1077,10 @@ fn f10_real_literals_accepted() {
 /// host-parsed value (the lexer stops early or rejects).
 #[test]
 fn f10_real_literals_rejected() {
-    let rejected = ["1e5", "1.", "1.0e5", "01.0", "1.0E+5", "+1.0", "-.5"];
+    let rejected = [
+        "-0.0", "0.5", "10.0", "1.20", "1.0e+0", "1.0e-01", "1e5", "1.", "1.0e5", "01.0", "1.0E+5",
+        "+1.0", "-.5", "1.0e+999", "1.0e-999",
+    ];
     for text in rejected {
         let intended = Expression::Real(text.parse::<f64>().expect("host f64 parse"));
         assert_ne!(
@@ -1155,7 +1153,7 @@ fn f11_expression_micro_table() {
     );
 
     assert_expr_parses_as(
-        "size(self.table, 1)",
+        "size(block.table, 1)",
         &Expression::Size {
             array: state("table"),
             dimension: Box::new(int(1)),
@@ -1170,6 +1168,8 @@ fn canonical_minimal() -> Block {
         interface(InterfaceKind::Input, real_decl(n("u")), None),
         interface(InterfaceKind::Output, real_decl(n("y")), None),
     ];
+    block.initialize_inputs.statements = vec![assign(state("u"), r(0.0))];
+    block.initialize_states_and_outputs.statements = vec![assign(state("y"), r(0.0))];
     block
 }
 
@@ -1196,22 +1196,6 @@ fn canonical_classify() -> UserFunction {
     }
 }
 
-/// A stateful accumulator method writing block state.
-fn canonical_accumulate() -> UserFunction {
-    UserFunction {
-        kind: FunctionKind::Stateful,
-        name: n("accumulate"),
-        signals: vec![],
-        parameters: vec![in_real("w")],
-        locals: vec![],
-        statements: vec![assign(
-            state("total"),
-            bin(BinaryOp::Add, sref("total"), lref("w")),
-        )],
-        span: Span::DUMMY,
-    }
-}
-
 /// Full-featured canonical block: interface ordering, dependent parameter,
 /// state, user signal, stateless + stateful user functions, and a catching
 /// signal check.
@@ -1231,14 +1215,12 @@ fn canonical_estimator() -> Block {
         entity(ProtectedKind::State, real_decl(n("total")), None),
     ];
     block.error_signals = vec![id("probeFault")];
-    block.protected_functions = vec![canonical_classify(), canonical_accumulate()];
-    block.startup.statements = vec![
-        assign(state("gain"), r(2.0)),
-        assign(state("invGain"), r(0.5)),
-        assign(state("total"), r(0.0)),
-        assign(state("y"), r(0.0)),
-    ];
-    block.recalibrate.statements = vec![assign(
+    block.protected_functions = vec![canonical_classify()];
+    block.initialize_inputs.statements = vec![assign(state("u"), r(0.0))];
+    block.initialize_tunable_parameters.statements = vec![assign(state("gain"), r(2.0))];
+    block.initialize_states_and_outputs.statements =
+        vec![assign(state("total"), r(0.0)), assign(state("y"), r(0.0))];
+    block.initialize_dependent_parameters.statements = vec![assign(
         state("invGain"),
         bin(BinaryOp::Div, r(1.0), sref("gain")),
     )];
@@ -1260,7 +1242,7 @@ fn canonical_estimator() -> Block {
             }],
             None,
         ))),
-        call_stmt("accumulate", vec![lref("w")]),
+        assign(state("total"), bin(BinaryOp::Add, sref("total"), lref("w"))),
         assign(
             state("y"),
             bin(BinaryOp::Mul, sref("total"), sref("invGain")),
@@ -1283,13 +1265,28 @@ fn canonical_generator_estimator() {
 const OK: &str = "block M
 protected
 public
-method Startup
+function InitializeConstants
+protected
 algorithm
-end Startup;
-method Recalibrate
+end InitializeConstants;
+function InitializeTunableParameters
+protected
 algorithm
-end Recalibrate;
-method DoStep
+end InitializeTunableParameters;
+function InitializeDependentParameters
+protected
+algorithm
+end InitializeDependentParameters;
+function InitializeInputs
+protected
+algorithm
+end InitializeInputs;
+function InitializeStatesAndOutputs
+protected
+algorithm
+end InitializeStatesAndOutputs;
+function DoStep
+protected
 algorithm
 end DoStep;
 end M;
@@ -1349,8 +1346,8 @@ fn eg051_terminator_mismatch() {
 #[test]
 fn eg052_method_has_parameters() {
     let bad = OK.replace(
-        "method DoStep\nalgorithm",
-        "method DoStep\ninput Real x;\nalgorithm",
+        "function DoStep\nprotected\nalgorithm",
+        "function DoStep\ninput Real x;\nprotected\nalgorithm",
     );
     let e = err(&bad);
     assert!(
@@ -1363,7 +1360,7 @@ fn eg052_method_has_parameters() {
 /// EG053 — a block missing a mandatory method.
 #[test]
 fn eg053_missing_method() {
-    let bad = OK.replace("method DoStep\nalgorithm\nend DoStep;\n", "");
+    let bad = OK.replace("function DoStep\nprotected\nalgorithm\nend DoStep;\n", "");
     let e = err(&bad);
     assert!(
         matches!(&e, GalecSyntaxError::MissingMethod { name } if name == "DoStep"),
@@ -1376,12 +1373,12 @@ fn eg053_missing_method() {
 #[test]
 fn eg054_duplicate_method() {
     let bad = OK.replace(
-        "method Recalibrate",
-        "method Startup\nalgorithm\nend Startup;\nmethod Recalibrate",
+        "function InitializeTunableParameters",
+        "function InitializeConstants\nprotected\nalgorithm\nend InitializeConstants;\nfunction InitializeTunableParameters",
     );
     let e = err(&bad);
     assert!(
-        matches!(&e, GalecSyntaxError::DuplicateMethod { name } if name == "Startup"),
+        matches!(&e, GalecSyntaxError::DuplicateMethod { name } if name == "InitializeConstants"),
         "got {e:?}"
     );
     assert!(e.to_string().contains("[EG054]"), "{e}");
@@ -1392,8 +1389,8 @@ fn eg054_duplicate_method() {
 #[test]
 fn eg055_unknown_predefined_signal() {
     let bad = OK.replace(
-        "method DoStep\nalgorithm",
-        "method DoStep\nsignals BOGUS;\nalgorithm",
+        "function DoStep\nprotected\nalgorithm",
+        "function DoStep\nsignals BOGUS;\nprotected\nalgorithm",
     );
     let e = err(&bad);
     assert!(
@@ -1403,8 +1400,122 @@ fn eg055_unknown_predefined_signal() {
     assert!(e.to_string().contains("[EG055]"), "{e}");
 
     let good = OK.replace(
-        "method DoStep\nalgorithm",
-        "method DoStep\nsignals NAN;\nalgorithm",
+        "function DoStep\nprotected\nalgorithm",
+        "function DoStep\nsignals NAN;\nprotected\nalgorithm",
     );
     parse(&good, "roundtrip").expect("NAN is a predefined signal");
+}
+
+#[test]
+fn beta_two_rejects_legacy_or_ambiguous_syntax() {
+    for source in [
+        OK.replace("function DoStep", "method DoStep"),
+        OK.replace("InitializeConstants", "Startup"),
+        OK.replace("function DoStep\nprotected", "function DoStep"),
+        OK.replace("end DoStep;", "self.y := 1.0;\nend DoStep;"),
+        OK.replace("end DoStep;", "x := a + b * c;\nend DoStep;"),
+        OK.replace("end DoStep;", "x := -2 ^ 2;\nend DoStep;"),
+        OK.replace("end DoStep;", "(x) := f();\nend DoStep;"),
+    ] {
+        assert!(parse(&source, "legacy").is_err(), "{source}");
+    }
+}
+
+#[test]
+fn arithmetic_dots_follow_operand_dimensions() {
+    let source = |expr: &str| {
+        OK.replace("function DoStep\nprotected\nalgorithm\n", &format!(
+            "function DoStep\nprotected\nReal v[2];\nalgorithm\nv := {{1.0, 2.0}};\nv := {expr};\n"
+        ))
+    };
+    for op in ["+", "-", "*", "/", "^"] {
+        for expression in [
+            format!("v .{op}. v"),
+            format!("v .{op} 1.0"),
+            format!("v[1] {op}. v"),
+        ] {
+            crate::parse(&source(&expression), "dots").expect("array dimensions agree");
+        }
+        for expression in [
+            format!("v {op} v"),
+            format!("v[1] .{op}. v"),
+            format!("v .{op}. 1.0"),
+        ] {
+            assert!(parse(&source(&expression), "dots").is_err(), "{expression}");
+        }
+    }
+    crate::parse(&source("-.v"), "dots").unwrap();
+    assert!(parse(&source("-v"), "dots").is_err());
+    crate::parse(&source("1.0 ^. v .^ 2.0"), "dots").unwrap();
+    assert!(parse(&source("1.0 ^ v .^ 2.0"), "dots").is_err());
+}
+
+#[test]
+fn forward_function_calls_and_block_arrays_require_dots() {
+    let source = OK
+        .replace("block M\n", "block M\noutput Real y[2];\n")
+        .replace(
+            "public\n",
+            "function scaled
+output Real result[2];
+protected
+algorithm
+result := pair() .* 2.0;
+end scaled;
+function pair
+output Real result[2];
+protected
+algorithm
+result := {1.0, 2.0};
+end pair;
+public
+",
+        )
+        .replace(
+            "end InitializeStatesAndOutputs;",
+            "block.y := scaled();
+end InitializeStatesAndOutputs;",
+        )
+        .replace(
+            "end DoStep;",
+            "block.y := block.y .+. scaled();
+end DoStep;",
+        );
+    crate::parse(&source, "forward").expect("forward array result and block reference");
+    for invalid in [
+        source.replace("pair() .*", "pair() *"),
+        source.replace("block.y .+.", "block.y +."),
+        source.replace(".+. scaled()", ".+ scaled()"),
+    ] {
+        assert!(parse(&invalid, "dots").is_err(), "{invalid}");
+    }
+}
+
+#[test]
+fn negative_power_bases_need_explicit_parentheses() {
+    let source = |expression: &str| {
+        OK.replace("block M\n", "block M\noutput Real x;\n")
+            .replace(
+                "end InitializeStatesAndOutputs;",
+                "block.x := 2.0;\nend InitializeStatesAndOutputs;",
+            )
+            .replace(
+                "end DoStep;",
+                &format!("block.x := {expression};\nend DoStep;"),
+            )
+    };
+    for base in ["-block.x", "-2", "-2.0"] {
+        for prefix in ["", "2 ^ "] {
+            let bad = source(&format!("{prefix}{base} ^ 2"));
+            let good = source(&format!("{prefix}({base}) ^ 2"));
+            let error = crate::parse(&bad, "negative power").unwrap_err();
+            assert!(
+                error
+                    .to_string()
+                    .contains("parenthesize a negative power base"),
+                "{error}"
+            );
+            crate::parse(&good, "grouped power").expect("explicit power base");
+        }
+    }
 }

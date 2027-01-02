@@ -2,8 +2,8 @@
 //!
 //! The whole cascade collapses to one AST type ([`rumoca_ir_galec::ast::Expression`]): the
 //! left-associative classes fold left, `power_expr` folds right, and the target
-//! template re-parenthesizes cross-class mixes (trap T6), so a permissive
-//! cascade is safe (§3.3). Every builder is `TryFrom<&Generated> for AstType` with
+//! template re-parenthesizes cross-class mixes. Source must already carry
+//! the required parentheses (§3.6). Every builder is `TryFrom<&Generated> for AstType` with
 //! `type Error = anyhow::Error` (see [`crate::parse::refs`] for the rationale);
 //! typed rejections are bridged with `GalecSyntaxError::into_anyhow()`.
 
@@ -17,8 +17,35 @@ impl TryFrom<&g::Expression> for Expression {
     type Error = anyhow::Error;
 
     fn try_from(ast: &g::Expression) -> Result<Self, Self::Error> {
+        check_precedence(&ast.logical_or_expr)?;
         Ok(ast.logical_or_expr.clone())
     }
+}
+
+/// Each syntactic grouping has a single operator class. The grammar
+/// cascade establishes associativity but may not silently infer grouping.
+fn check_precedence(expr: &Expression) -> anyhow::Result<()> {
+    let Expression::Binary { op, lhs, rhs } = expr else {
+        return Ok(());
+    };
+    if *op == BinaryOp::Pow
+        && (matches!(lhs.as_ref(), Expression::Neg(_) | Expression::Not(_))
+            || matches!(lhs.as_ref(), Expression::Real(value) if *value < 0.0)
+            || matches!(lhs.as_ref(), Expression::Integer(value) if *value < 0))
+    {
+        return Err(GalecSyntaxError::syntax("parenthesize a negative power base").into_anyhow());
+    }
+    for child in [lhs, rhs] {
+        if let Expression::Binary { op: nested, .. } = child.as_ref()
+            && op.precedence_class() != nested.precedence_class()
+        {
+            return Err(
+                GalecSyntaxError::syntax("parenthesize mixed operator classes").into_anyhow(),
+            );
+        }
+        check_precedence(child)?;
+    }
+    Ok(())
 }
 
 /// `logical_or_expr : logical_and_expr { 'or' logical_and_expr }` — left fold.
@@ -91,8 +118,8 @@ impl TryFrom<&g::AdditiveExpr> for Expression {
         let mut acc = ast.multiplicative_expr.clone();
         for tail in &ast.additive_expr_list {
             let op = match &tail.add_operator {
-                g::AddOperator::Plus(_) => BinaryOp::Add,
-                g::AddOperator::Minus(_) => BinaryOp::Sub,
+                g::AddOperator::AddPlus(_) => BinaryOp::Add,
+                g::AddOperator::AddMinus(_) => BinaryOp::Sub,
             };
             acc = Expression::binary(op, acc, tail.multiplicative_expr.clone());
         }
@@ -108,8 +135,8 @@ impl TryFrom<&g::MultiplicativeExpr> for Expression {
         let mut acc = ast.power_expr.clone();
         for tail in &ast.multiplicative_expr_list {
             let op = match &tail.mul_operator {
-                g::MulOperator::Star(_) => BinaryOp::Mul,
-                g::MulOperator::Slash(_) => BinaryOp::Div,
+                g::MulOperator::MulTimes(_) => BinaryOp::Mul,
+                g::MulOperator::MulDivide(_) => BinaryOp::Div,
             };
             acc = Expression::binary(op, acc, tail.power_expr.clone());
         }
@@ -244,14 +271,38 @@ fn constant_to_expr(constant: &g::Constant) -> anyhow::Result<Expression> {
                 GalecSyntaxError::syntax(format!("invalid integer literal `{text}`: {err}"))
                     .into_anyhow()
             })?;
+            if text == "-0" {
+                return Err(GalecSyntaxError::syntax("negative integer zero").into_anyhow());
+            }
             Expression::Integer(value)
         }
         g::Constant::Real(c) => {
             let text = c.real.real.text();
+            let (mantissa, exponent) = text
+                .split_once('e')
+                .map_or((text, None), |(m, e)| (m, Some(e)));
+            // The lexer guarantees digits on both sides of the decimal point.
+            // Canonical nonzero values have exactly one leading digit (1–9).
+            let digits = mantissa.trim_start_matches('-').as_bytes();
+            if text != "0.0"
+                && (!matches!(digits, [b'1'..=b'9', b'.', _, ..])
+                    || (digits.len() > 3 && digits.ends_with(b"0"))
+                    || exponent.is_some_and(|e| e[1..].starts_with('0')))
+            {
+                return Err(
+                    GalecSyntaxError::syntax(format!("non-canonical Real `{text}`")).into_anyhow(),
+                );
+            }
             let value = c.real.real.as_f64().map_err(|err| {
                 GalecSyntaxError::syntax(format!("invalid real literal `{text}`: {err}"))
                     .into_anyhow()
             })?;
+            if !value.is_finite() || (value == 0.0 && text != "0.0") {
+                return Err(GalecSyntaxError::syntax(format!(
+                    "Real literal outside the finite nonzero representation range: `{text}`"
+                ))
+                .into_anyhow());
+            }
             Expression::Real(value)
         }
     })

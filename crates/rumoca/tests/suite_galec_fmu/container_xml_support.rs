@@ -12,7 +12,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// The eFMI Beta-1 schema tree a target ships (GAL-023).
+/// The eFMI Beta-2 schema tree a target ships (GAL-023).
 ///
 /// A target that declares `shared_from` on its `schemas` asset bundle keeps no
 /// tree of its own: it emits the owning target's bytes, so that is the tree its
@@ -318,4 +318,56 @@ pub(super) fn mask_attribute(text: &str, attribute: &str) -> String {
     }
     out.push_str(rest);
     out
+}
+
+/// Test §§3.4 and 4.1.3 separately from the known Beta 2 XSD defect.
+/// Never modify the vendored or shipped schema. The candidate differs
+/// only in cardinality and must accept the pristine file before negatives.
+pub(super) fn check_beta2_interface(xml: &Path, temp: &Path) -> PathBuf {
+    let root = vendored_schemas_dir("galec");
+    let ac = "AlgorithmCode/efmiAlgorithmCodeManifest.xsd";
+    let official = root.join(ac);
+    let error = validate_against_xsd(xml, &official).expect_err("revisit Beta 2 cardinality");
+    assert!(
+        error.contains("Function") && error.contains("not expected"),
+        "{error}"
+    );
+    let text = fs::read_to_string(xml).unwrap();
+    assert!(!text.contains("blockCausality=\"state\""));
+    let expected = [
+        "InitializeConstants",
+        "InitializeTunableParameters",
+        "InitializeDependentParameters",
+        "InitializeInputs",
+        "InitializeStatesAndOutputs",
+        "DoStep",
+    ];
+    let functions = text
+        .split_once("<Functions>")
+        .unwrap()
+        .1
+        .split_once("</Functions>")
+        .unwrap()
+        .0;
+    for name in expected {
+        assert_eq!(
+            functions.matches(&format!("name=\"{name}\"")).count(),
+            1,
+            "{functions}"
+        );
+    }
+    let candidate = temp.join("six-function-schemas");
+    for file in relative_file_paths(&root) {
+        let dest = candidate.join(&file);
+        fs::create_dir_all(dest.parent().unwrap()).unwrap();
+        fs::copy(root.join(&file), dest).unwrap();
+    }
+    let schema = fs::read_to_string(official).unwrap();
+    let three = r#"<xs:sequence minOccurs="3" maxOccurs="3">"#;
+    let six = r#"<xs:sequence minOccurs="6" maxOccurs="6">"#;
+    assert_eq!(schema.matches(three).count(), 1);
+    let adjusted = candidate.join(ac);
+    fs::write(&adjusted, schema.replace(three, six)).unwrap();
+    validate_against_xsd(xml, &adjusted).expect("six-function interpretation");
+    adjusted
 }

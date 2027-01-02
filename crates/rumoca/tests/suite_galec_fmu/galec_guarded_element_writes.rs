@@ -157,8 +157,18 @@ pub(super) fn step_with(source: &str, p: &[f64], check: impl FnOnce(&Evaluator<'
         .unwrap(),
     );
     oracle.startup().expect("oracle Startup");
-    eval_algorithm_method(&solve, SolveBlockMethodKind::Startup, &mut state)
-        .expect("Solve Startup");
+    for method in [
+        SolveBlockMethodKind::InitializeConstants,
+        SolveBlockMethodKind::InitializeDependentParameters,
+    ] {
+        eval_algorithm_method(&solve, method, &mut state).unwrap();
+    }
+    eval_algorithm_method(
+        &solve,
+        SolveBlockMethodKind::InitializeStatesAndOutputs,
+        &mut state,
+    )
+    .expect("Solve Startup");
     oracle.do_step().expect("oracle DoStep");
     eval_algorithm_method(&solve, SolveBlockMethodKind::DoStep, &mut state).expect("Solve DoStep");
     compare(name, "DoStep", &solve, &oracle, &state).unwrap_or_else(|error| panic!("{error}"));

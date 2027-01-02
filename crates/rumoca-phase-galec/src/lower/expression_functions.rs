@@ -1325,6 +1325,9 @@ impl<'a, 'dae> ExpressionLowerer<'a, 'dae> {
         statements: dae::FunctionStatements<'dae>,
         span: Span,
     ) -> Result<(), GalecTargetError> {
+        if !user_functions::function_loop_runs_body(self.view, fold) {
+            return Ok(());
+        }
         let fold = self
             .view
             .function_fold(fold)
@@ -1367,20 +1370,11 @@ impl<'a, 'dae> ExpressionLowerer<'a, 'dae> {
         self.loop_index_bounds.truncate(depth);
         lowered?;
 
-        let mut body = self.pending_prefix_statements.split_off(assertion_start);
-        for (binder, name) in binders.iter().zip(names).rev() {
-            body = vec![gast::Spanned::new(
-                gast::Statement::for_loop(gast::ForLoop::new(
-                    Some(name),
-                    gast::Expression::Integer(binder.lower),
-                    (binder.step != 1).then_some(gast::Expression::Integer(binder.step)),
-                    gast::Expression::Integer(binder.upper),
-                    body,
-                )),
-                span,
-            )];
-        }
-        self.pending_prefix_statements.extend(body);
+        let body = self.pending_prefix_statements.split_off(assertion_start);
+        self.pending_prefix_statements
+            .extend(user_functions::wrap_function_loops(
+                domain, names, body, span,
+            ));
         Ok(())
     }
 

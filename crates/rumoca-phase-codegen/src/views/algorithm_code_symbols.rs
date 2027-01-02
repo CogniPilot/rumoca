@@ -23,8 +23,11 @@ pub(super) fn collect(block: &ast::Block) -> Vec<&str> {
     for function in &block.protected_functions {
         collect_function(function, &mut names);
     }
-    collect_method(&block.startup, &mut names);
-    collect_method(&block.recalibrate, &mut names);
+    collect_method(&block.initialize_constants, &mut names);
+    collect_method(&block.initialize_tunable_parameters, &mut names);
+    collect_method(&block.initialize_dependent_parameters, &mut names);
+    collect_method(&block.initialize_inputs, &mut names);
+    collect_method(&block.initialize_states_and_outputs, &mut names);
     collect_method(&block.do_step, &mut names);
     for function in &block.public_functions {
         collect_function(function, &mut names);

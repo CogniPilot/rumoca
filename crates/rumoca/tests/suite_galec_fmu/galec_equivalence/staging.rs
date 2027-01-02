@@ -90,18 +90,26 @@ int main(void) {
 
 #[test]
 fn embedded_c_hoisting_a_staging_guard_keeps_the_per_tick_signal_word() {
+    check_staged_guard(STAGED_GUARD);
+}
+
+#[test]
+fn embedded_c_keeps_a_staged_array_call_lazy_in_the_fallback() {
+    let fallback = STAGED_GUARD.replace(
+        "if ticks > 2.5 then\n      y := offsetVector(if zeroGain / zeroGain > 1.0 then high else base);\n    else\n      y := pre(y);",
+        "if ticks <= 2.5 then\n      y := pre(y);\n    else\n      y := offsetVector(if zeroGain / zeroGain > 1.0 then high else base);",
+    );
+    assert_ne!(fallback, STAGED_GUARD);
+    check_staged_guard(&fallback);
+}
+
+fn check_staged_guard(source: &str) {
     let dir = tempfile::tempdir().expect("tempdir");
     let out_dir = dir.path().join("out");
     let model = "StagedGuardSmoke";
-    let fields = [
-        Field::real("ticks"),
-        Field::real("y[1]"),
-        Field::real("y[2]"),
-        Field::real("y[3]"),
-        Field::real("y[4]"),
-    ];
+    let fields = ["ticks", "y[1]", "y[2]", "y[3]", "y[4]"].map(Field::real);
 
-    let projection = project_embedded_c(dir.path(), model, STAGED_GUARD);
+    let projection = project_embedded_c(dir.path(), model, source);
     write_rendered(&out_dir, model, &projection.files);
     let c_run = run_c_ticks(&out_dir, model, STAGED_GUARD_DRIVER, fields.len());
     let oracle = oracle_ticks(&projection.package, model, &fields, 5);

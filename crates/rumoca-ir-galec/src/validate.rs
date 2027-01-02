@@ -1,23 +1,23 @@
-//! The GALEC checked-construction boundary: structural closure followed by six
-//! static analyses per SPEC_0034 "Validator Scope" (§3.2.2) and GAL-018, run
-//! over a [`Block`] with ALL findings collected (never fail-fast).
+//! GALEC checked construction runs structural closure and six static analyses.
+//! Interface and initialization proofs follow successful resolution and typing.
 //!
 //! | Analysis | Module | Codes |
 //! |----------|--------|-------|
-//! | Structural closure | `structure` | EG001, EG004–EG009 |
+//! | Structural closure | `structure` | EG001, EG004–EG009, EG045 |
 //! | Name | `names` | EG002/EG003, EG010–EG013 |
 //! | Type | `types` | EG014–EG021 |
-//! | Dimensionality | `dims` | EG022–EG025, EG040–EG042 |
-//! | Termination | `termination` | EG026–EG028 |
+//! | Dimensionality | `dims` | EG022–EG025, EG040–EG042, EG044 |
+//! | Termination | `termination` | EG026–EG027 |
+//! | Interface effects and initialization | `lifecycle` | EG043 |
 //! | Side-effect | `effects` | EG029–EG033 |
 //! | Signals | `signals` | EG034–EG039 |
 //!
 //! Some Validator-Scope rules are guaranteed by AST construction rather
-//! than checked here: exactly three parameter-free block-interface methods
-//! (`Startup`/`Recalibrate`/`DoStep` are dedicated [`Block`] fields, trap
+//! than checked here: exactly six parameter-free block-interface methods
+//! (these are dedicated [`Block`] fields, trap
 //! T1), matching `end` names (each name is stored once), the mandatory
 //! if-expression `else` (trap T12), unary minus over references only (trap
-//! T4), and methods exposing only predefined signals (§3.2.5 §1.3).
+//! T4), and methods exposing only predefined signals (§3.10 §1.3).
 //!
 //! Reporting discipline: each defect is diagnosed exactly once — the type
 //! analysis is the sole reporter of resolution failures (EG014/EG015); the
@@ -28,13 +28,10 @@
 //! proven by type analysis, so Integer and Boolean comparisons do not acquire
 //! spurious escape signals.
 
-use crate::ast::Block;
-use crate::diagnostic::GalecError;
-use std::collections::{HashMap, HashSet};
-
 mod context;
 mod dims;
 mod effects;
+mod lifecycle;
 mod locate;
 mod names;
 mod navigate;
@@ -44,10 +41,14 @@ mod structure;
 mod termination;
 mod types;
 
+use crate::ast::Block;
+use crate::diagnostic::GalecError;
+use std::collections::{HashMap, HashSet};
+
 pub use locate::span_of;
 pub use navigate::{SymbolInfo, symbol_at};
 
-/// Run all six analyses over `block`, collecting every finding.
+/// Check a block and collect findings from all applicable analyses.
 ///
 /// Returns `Ok(())` for a valid block, or ALL diagnostics found (analysis
 /// order: name, type, dimensionality, termination, side-effect, signals;
@@ -55,9 +56,15 @@ pub use navigate::{SymbolInfo, symbol_at};
 ///
 /// # Errors
 ///
-/// Returns the non-empty list of [`GalecError`] findings (codes EG001–EG042)
+/// Returns the non-empty list of [`GalecError`] findings (codes EG001–EG045)
 /// when the block violates structural closure or any semantic analysis.
 pub fn validate(block: &Block) -> Result<(), Vec<GalecError>> {
+    validate_with_tests(block).map(|_| ())
+}
+
+pub(crate) fn validate_with_tests(
+    block: &Block,
+) -> Result<Vec<crate::ast::SignalTest>, Vec<GalecError>> {
     let ctx = context::BlockContext::new(block);
     let mut diags = Vec::new();
     structure::check(&ctx, &mut diags);
@@ -66,8 +73,16 @@ pub fn validate(block: &Block) -> Result<(), Vec<GalecError>> {
     dims::check(&ctx, &mut diags);
     termination::check(&ctx, &mut diags);
     effects::check(&ctx, &mut diags);
-    signals::check(&ctx, &expression_types, &mut diags);
-    if diags.is_empty() { Ok(()) } else { Err(diags) }
+    let tests = signals::check(&ctx, &expression_types, &mut diags);
+    // Proof relies on successful name, type and acyclic call resolution.
+    if diags.is_empty() {
+        lifecycle::check(&ctx, &mut diags);
+    }
+    if diags.is_empty() {
+        Ok(tests)
+    } else {
+        Err(diags)
+    }
 }
 
 /// Close every generated signal clause before whole-block validation.
@@ -80,7 +95,7 @@ pub fn validate(block: &Block) -> Result<(), Vec<GalecError>> {
 /// unchanged, so an authored incorrect clause remains a diagnostic.
 pub(crate) fn derive_generated_signal_clauses(
     block: &mut Block,
-) -> [Vec<crate::ast::PredefinedSignal>; 3] {
+) -> [Vec<crate::ast::PredefinedSignal>; 6] {
     let expression_types = {
         let ctx = context::BlockContext::new(block);
         let mut diagnostics = Vec::new();
