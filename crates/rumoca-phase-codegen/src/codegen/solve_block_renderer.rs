@@ -27,7 +27,7 @@ use rumoca_ir_solve::{
     SolveAlgorithmBlock, SolveAlgorithmBlockDigest, SolveArithmeticProfile, SolveBlockMethodKind,
     SolveBlockWorkspace, SolvePureCallTable, SolveStorageClass, SolveValueType, TypedProgram,
 };
-use rumoca_phase_solve::RefinedAlgorithmBlock;
+use rumoca_phase_solve::{RefinedAlgorithmBlock, TerminalPlan};
 use serde::Serialize;
 
 use super::{CodegenError, render_inline};
@@ -163,12 +163,14 @@ pub(super) fn solve_block_value(
             representatives: block.shared_calls().iter().map(|entry| entry.2).collect(),
         })
     };
-    let terminal = block
-        .terminal_plan()
-        .map(serde_json::to_value)
-        .transpose()
-        .map_err(|error| CodegenError::template(format!("Solve terminal plan: {error}")))?;
-    project_block(block, sources, block.workspace(), sharing, terminal)
+    project_block(
+        block,
+        sources,
+        block.workspace(),
+        sharing,
+        block.terminal_initialization_plan(),
+        block.terminal_plan(),
+    )
 }
 
 #[cfg(test)]
@@ -179,7 +181,7 @@ fn fixture_block_value(
     let plan = block
         .workspace_layout(false)
         .map_err(CodegenError::template)?;
-    project_block(block, sources, &plan, None, None)
+    project_block(block, sources, &plan, None, None, None)
 }
 
 #[derive(Serialize)]
@@ -193,7 +195,8 @@ fn project_block(
     sources: &rumoca_core::SourceMap,
     workspace: &SolveBlockWorkspace,
     sharing: Option<Sharing>,
-    terminal: Option<serde_json::Value>,
+    initialization: Option<TerminalPlan>,
+    step: Option<TerminalPlan>,
 ) -> Result<Value, CodegenError> {
     let mut status_bits = 0..;
     let slots = block
@@ -262,8 +265,14 @@ fn project_block(
     mark_aliased_loads(&mut json);
     place_block_frames(&mut json, block, workspace)?;
     mark_region_links(&mut json);
-    if let Some(plan) = terminal {
-        json["do_step"]["terminal"] = plan;
+    for (method, issued) in [
+        ("initialize_states_and_outputs", initialization),
+        ("do_step", step),
+    ] {
+        if let Some(plan) = issued {
+            json[method]["terminal"] = serde_json::to_value(plan)
+                .map_err(|error| CodegenError::template(format!("Solve terminal plan: {error}")))?;
+        }
     }
     let digest = block
         .digest()

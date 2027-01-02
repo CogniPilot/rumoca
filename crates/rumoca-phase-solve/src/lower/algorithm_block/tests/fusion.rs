@@ -342,6 +342,9 @@ fn terminal_publication_preserves_live_signed_seeds_and_requires_permission() {
     let source = projection(repeated());
     let deployed = lower_algorithm_block(&source, binary32()).unwrap();
     let plan = deployed.terminal_plan().unwrap();
+    let init = deployed.terminal_initialization_plan().unwrap();
+    assert!(init.scratch_free && plan.scratch_free);
+    assert_eq!(init.direct, plan.direct);
     assert_eq!(plan.direct, [1, 2, 3, 4]);
     assert_eq!(plan.normal_status, 0);
     let ops = deployed.do_step().program().operations();
@@ -377,10 +380,7 @@ fn terminal_publication_preserves_live_signed_seeds_and_requires_permission() {
     let portable = source
         .clone()
         .with_emission_policy(source.emission_policy());
-    assert!(
-        lower_algorithm_block(&portable, binary32())
-            .unwrap()
-            .terminal_plan()
-            .is_none()
-    );
+    let fallback = lower_algorithm_block(&portable, binary32()).unwrap();
+    assert!(fallback.terminal_plan().is_none());
+    assert!(fallback.terminal_initialization_plan().is_none());
 }

@@ -59,10 +59,32 @@ ordered cover by in-bounds constant coordinates. The template writes the
 same scalar at its original operation ordinal, skips the redundant copies
 and publishes zero status. The caller must provide exclusive access to the
 instance during the step. This preserves the public call boundary without
-assuming finite inputs. The declared scratch reservation remains unchanged.
-Replay compares the entire plan against a fresh deployment. For the generic
+assuming finite inputs. A separate
+`terminal_initialization_plan` may apply to literal output initialization
+when the same checks exclude every rollback edge. A `scratch_free` flag
+requires an unnested ordinary frame with no private members, no surviving
+pooled register and no higher-rank input mirror. The header excludes only
+the certified method frames from the lifecycle union. Rebuild all callers
+with that header. Stack use and storage for other methods remain separate.
+
+Replay compares both plans against a fresh deployment. When the resource
+certificate is available, replay also checks method order, cell totals,
+axis bounds and the complete row-major cover at the indicated instruction
+ordinals. These checks validate the disclosed arithmetic. Reissuance still
+establishes which rows belong to the source. No formal proof credit follows. For the generic
 `MatchedAD` comparison, check both the portable and `--share-calls` reports
 and the exceptional-input corpus before accepting a change.
+
+The matched binary32 host reference evaluates the ordered product rule,
+including zero seeds, under nontrapping nearest-even arithmetic with gradual
+underflow. Beta 2 §3.10 specifies quiet NaN propagation. No unique payload
+or sign is assumed here. The host class check requires a quiet NaN at each
+expected position and exact bits elsewhere, including signed zeros. It
+rejects signaling NaNs, stale status and incorrect recovery. Keep the strict
+bitwise differential as a separate result. If an integration requires
+specific NaN encodings, exclude the opt-in schedule without evidence for
+its exact compiler, flags and target. Neither result generalizes to other
+programs, trapping arithmetic or fast-math builds.
 
 ### What the checked bounds cover
 

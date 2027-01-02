@@ -8,7 +8,9 @@ are read in place. A second compilation writes only to a fresh temporary tree.
 import argparse
 import datetime
 import hashlib
+import itertools
 import json
+import math
 import re
 import subprocess
 import tempfile
@@ -20,6 +22,18 @@ AC = "AlgorithmCode/manifest.xml"
 PC = "ProductionCode/manifest.xml"
 ROOT = "__content.xml"
 MANIFESTS = (AC, PC, ROOT)
+METHODS = (
+    "InitializeConstants",
+    "InitializeTunableParameters",
+    "InitializeDependentParameters",
+    "InitializeInputs",
+    "InitializeStatesAndOutputs",
+    "DoStep",
+)
+PLACEMENTS = {
+    "terminal_initialization_plan": "InitializeStatesAndOutputs",
+    "terminal_plan": "DoStep",
+}
 
 
 def require(condition, message):
@@ -49,7 +63,7 @@ def canonical(data):
     ).encode()
 
 
-def check_terminal_plan(plan):
+def check_terminal_plan(plan, with_scratch):
     """Check the wire shape only. Reissue the checked placement during replay."""
     if plan is None:
         return
@@ -57,9 +71,13 @@ def check_terminal_plan(plan):
     def indices(values):
         return type(values) is list and all(type(i) is int and i >= 0 for i in values)
 
+    keys = {"operations", "direct", "normal_status", "elided"}
+    if with_scratch:
+        keys.add("scratch_free")
     require(
         type(plan) is dict
-        and plan.keys() == {"operations", "direct", "normal_status", "elided"}
+        and plan.keys() == keys
+        and (not with_scratch or type(plan["scratch_free"]) is bool)
         and type(plan["operations"]) is list
         and indices(plan["direct"])
         and indices(plan["elided"])
@@ -80,6 +98,82 @@ def check_terminal_plan(plan):
             and indices(cell["indices"]),
             "invalid terminal cell",
         )
+
+
+def check_coverage(plan, count, axes):
+    """Cross-check terminal coordinates against reported Solve axes by ordinal."""
+    require(len(plan["operations"]) == count, "terminal instruction count")
+    cells = {}
+    for op, action in enumerate(plan["operations"]):
+        if type(action) is not dict:
+            continue
+        cell = action["cell"]
+        point = tuple(cell["indices"])
+        rows = axes.get(op, [])
+        require(1 <= len(point) == len(rows) <= 2, "terminal axis count")
+        shape = tuple(size for _, _, size in rows)
+        for index, (low, high, _) in zip(point, rows, strict=True):
+            require(low == high == index + 1, "terminal coordinate mismatch")
+        expected, points = cells.setdefault(cell["slot"], (shape, []))
+        require(shape == expected, "terminal shape changed")
+        points.append(point)
+    require(cells and sorted(cells) == plan["direct"], "terminal slot coverage")
+    for shape, points in cells.values():
+        # Check cardinality before constructing Cartesian pools from untrusted sizes.
+        require(math.prod(shape) == len(points), "terminal cell count")
+        expected = itertools.product(*map(range, shape))
+        require(
+            all(a == b for a, b in zip(expected, points, strict=True)),
+            "terminal cell order",
+        )
+
+
+def check_resources(record):
+    """Check arithmetic of disclosed rows. Only reissuance checks IR completeness."""
+    text = record["deployed_resource_certificate"]
+    if text is None:
+        return
+    require(type(text) is str and text.endswith("\n"), "invalid resource certificate")
+    header, *rows = text[:-1].split("\n")
+    require(
+        header
+        == f"rumoca.deployed-resources.v1 {record['logical_solve_blake3']} {record['solve_blake3']}",
+        "resource identity mismatch",
+    )
+    methods = {}
+    for row in rows:
+        fields = row.split(" ")
+        method = fields[0] == "method"
+        require(
+            len(fields) == 6 and (method or fields[0] == "axis"), "invalid resource row"
+        )
+        values = fields[2:] if method else fields[1:]
+        require(
+            all(re.fullmatch(r"0|[1-9][0-9]{0,19}", v) for v in values),
+            "invalid resource integer",
+        )
+        if method:
+            count, slots, registers, total = map(int, values)
+            require(
+                count < 2**64 and slots + registers == total < 2**64, "resource totals"
+            )
+            require(fields[1] not in methods, "duplicate resource method")
+            axes = {}
+            methods[fields[1]] = count, axes
+            previous = -1
+        else:
+            op, axis, low, high, size = map(int, values)
+            require(methods and previous <= op < count, "resource instruction ordinal")
+            dims = axes.setdefault(op, [])
+            require(axis == len(dims), "resource axis ordinal")
+            require(1 <= low <= high <= size < 2**32, "resource axis bounds")
+            dims.append((low, high, size))
+            previous = op
+    require(tuple(methods) == METHODS, "resource lifecycle")
+    for key, name in PLACEMENTS.items():
+        plan = record["schedule"].get(key)
+        if plan is not None:
+            check_coverage(plan, *methods[name])
 
 
 def check_schema(record):
@@ -112,11 +206,15 @@ def check_schema(record):
     )
     # Earlier v1 issuers had no placement field. Replay requires the exact
     # field set (including explicit null) produced by the pinned compiler.
-    check_terminal_plan(schedule.get("terminal_plan"))
+    with_scratch = "terminal_initialization_plan" in schedule
+    require(not with_scratch or "terminal_plan" in schedule, "missing terminal plan")
+    for key in PLACEMENTS:
+        check_terminal_plan(schedule.get(key), with_scratch)
     require(
         digest(canonical(schedule)) == record["schedule_sha256"],
         "schedule hash mismatch",
     )
+    check_resources(record)
 
 
 def package(path, pin=None):
@@ -244,6 +342,8 @@ def replay(args):
         compare(original, package(output / args.package.name))
     check_pin(compiler, args.compiler_sha256)
     check_pin(entry, args.entry_sha256)
+    record = original[0]
+    resources = record["deployed_resource_certificate"] is not None
     return {
         "replayed": True,
         "credit": "none",
@@ -252,8 +352,15 @@ def replay(args):
         "receipt_sha256": args.receipt_sha256,
         "source_buffers": len(sources),
         "archive_sha256": original[0]["archive_sha256"],
+        "reported_axis_bounds_and_cell_sums_checked": resources,
+        "terminal_cover_checked_against_reported_axes": [
+            name
+            for key, name in PLACEMENTS.items()
+            if resources and record["schedule"].get(key) is not None
+        ],
         "session_fields_reconstructed": ["UUIDs", "UTC timestamp", "manifest links"],
         "unverified": [
+            "finite input premise and arithmetic",
             "numeric semantics",
             "target resources and timing",
             "eFMI conformance",
