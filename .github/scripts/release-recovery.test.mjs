@@ -304,3 +304,79 @@ test('Pages stages the tested dashboard from the selected revision without chang
     }
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+const stepsForJob = name => workflow.split('\n  ' + name + ':\n')[1].split(/^  [a-z][a-z0-9-]*:\n/m)[0].split('      - name: ').slice(1);
+const deploySteps = stepsForJob('deploy');
+const qualifySteps = stepsForJob('qualify-release');
+
+test('the library and Standard Pack ship on both tag pushes and v0.12.0 recovery', () => {
+  const exporter = qualifySteps.find(step => step.startsWith('Prepare the Standard Pack glTF exporter\n'));
+  const pack = qualifySteps.find(step => step.includes('package-library.mjs'));
+  assert.ok(qualifySteps.indexOf(pack) < qualifySteps.findIndex(step => step.startsWith('Stage qualified release bundle')));
+  assert.ok(!deploySteps.some(step => step.includes('package-library.mjs')));
+  assert.match(pack, /package-library\.mjs "\$\{tag#v\}" release-assets\n/);
+  assert.match(pack, /package-library\.mjs "\$\{tag#v\}" release-assets --standard\n/);
+  for (const step of [exporter, pack]) {
+    const allowed = new Function('steps', 'return ' + step.match(/^        if: (.+)$/m)[1]);
+    for (const [name, expected] of [['v0.10.3', false], ['v0.12.0', true], ['v0.12.1', true]]) {
+      assert.equal(allowed({ tag: { outputs: { name } } }), expected);
+    }
+  }
+});
+
+test('registry publishes depend on their own setup after the bundle and stop on cancellation', () => {
+  const upload = deploySteps.findIndex(step => step.startsWith('Upload release assets'));
+  const verify = deploySteps.findIndex(step => step.startsWith('Verify qualified bundle identity'));
+  const exact = deploySteps.findIndex(step => step.startsWith('Verify exact tag qualification'));
+  const recovery = deploySteps.findIndex(step => step.startsWith('Verify pinned recovery assets'));
+  const marketplace = deploySteps.findIndex(step => step.startsWith('Set up marketplace publication tools'));
+  assert.ok(verify > 0 && exact > verify && recovery > exact && upload > recovery && marketplace > upload);
+  assert.match(deploySteps[upload], /^        id: bundle$/m);
+  const stages = deploySteps.slice(deploySteps.findIndex(step => step.startsWith('Stage Python packages')));
+  function enabled(failed, cancelled = false) {
+    const steps = { bundle: { outcome: failed === 'bundle' ? 'failure' : 'success' } };
+    const ran = [];
+    for (const step of stages) {
+      const predicate = step.match(/^        if: \$\{\{ (.+) \}\}$/m)[1];
+      const ok = new Function('steps', 'cancelled', 'return ' + predicate)(steps, () => cancelled);
+      const id = step.match(/^        id: (\w+)$/m)?.[1];
+      if (id) steps[id] = { outcome: !ok ? 'skipped' : id === failed ? 'failure' : 'success' };
+      if (ok && !id) ran.push(step.split('\n')[0]);
+    }
+    return ran;
+  }
+  const python = 'Publish Python packages to PyPI';
+  const npm = 'Publish npm package to npmjs';
+  assert.deepEqual(enabled('bundle'), []);
+  assert.deepEqual(enabled(null, true), []);
+  assert.deepEqual(enabled(null), [python, npm]);
+  assert.deepEqual(enabled('python_dist'), [npm]);
+  assert.deepEqual(enabled('npm_setup'), [python]);
+});
+
+test('musl packaging keeps static linking without modifying the tagged Cargo config', () => {
+  const step = workflow.split('      - name: Configure musl build (Linux musl)\n')[1].split('      - name: ')[0];
+  const script = step.split('        run: |\n')[1].replace(/^          /gm, '');
+  for (const target of ['x86_64-unknown-linux-musl', 'aarch64-unknown-linux-musl']) {
+    const dir = mkdtempSync(join(tmpdir(), 'release-musl-'));
+    try {
+      mkdirSync(join(dir, '.cargo'));
+      const config = join(dir, '.cargo/config.toml');
+      writeFileSync(config, '[build]\ntarget-dir="target"\n');
+      mkdirSync(join(dir, 'fixed-packaging'));
+      writeFileSync(join(dir, 'fixed-packaging/prepare-musl-libudev.sh'), 'exit 0\n');
+      const envFile = join(dir, 'environment');
+      const result = spawnSync('bash', ['-e', '-c', script.replaceAll('${{ matrix.target }}', target)], {
+        cwd: dir, encoding: 'utf8', env: { ...process.env, GITHUB_ENV: envFile, RUNNER_TEMP: dir },
+      });
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(readFileSync(config, 'utf8'), '[build]\ntarget-dir="target"\n');
+      const suffix = target.replaceAll('-', '_');
+      const key = 'CARGO_TARGET_' + suffix.toUpperCase();
+      const env = readFileSync(envFile, 'utf8').split('\n');
+      assert.ok(env.includes('CC_' + suffix + '=musl-gcc'));
+      assert.ok(env.includes(key + '_LINKER=musl-gcc'));
+      assert.ok(env.includes(key + '_RUSTFLAGS=-C link-arg=-static'));
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  }
+});
