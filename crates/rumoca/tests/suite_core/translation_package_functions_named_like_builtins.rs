@@ -47,6 +47,28 @@ model Outside
   constant Real a = abs(-2);
   Real ya = a;
 end Outside;
+
+partial package Base
+  replaceable partial function product
+    input Real x;
+    input Real y;
+    output Real z;
+  end product;
+end Base;
+partial package Middle
+  extends Base;
+end Middle;
+package Concrete
+  extends Middle;
+  redeclare function extends product
+  algorithm
+    z := x*y + 1;
+  end product;
+end Concrete;
+model SlotCheck
+  Real y = Concrete.product(2, time);
+  Real z = product({5, time});
+end SlotCheck;
 "#;
 
 /// The final value of each of `variables` in a short simulation of `model`.
@@ -91,4 +113,9 @@ fn a_folded_call_to_a_package_function_named_like_a_builtin_is_that_function() {
 #[test]
 fn outside_the_package_the_name_is_the_builtin() {
     assert_eq!(values("Outside", &["ya"]), [2.0]);
+}
+
+#[test]
+fn an_inherited_product_and_the_builtin_reduction_can_be_used_together() {
+    assert_eq!(values("SlotCheck", &["y", "z"]), [3.0, 5.0]);
 }

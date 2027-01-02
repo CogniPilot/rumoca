@@ -211,7 +211,7 @@ struct_source!(ClassDef {
     equations, initial_equations, algorithms, initial_algorithms, equation_keyword,
     initial_equation_keyword, algorithm_keyword, initial_algorithm_keyword,
     end_name_token, enum_literals, annotation, is_protected, is_final, is_inner,
-    is_outer, is_replaceable, is_redeclare, redeclare_target_def_id, constrainedby,
+    is_outer, is_replaceable, is_redeclare, is_class_extends, redeclare_target_def_id, constrainedby,
     constraining_modifications, array_subscripts, external, partial_derivative;
     omit def_id, scope_id, location
 });

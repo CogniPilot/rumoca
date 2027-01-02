@@ -103,7 +103,7 @@ fn check_class_restrictions(
     check_ambiguous_operator_overloads(class, diags);
     check_evaluate_annotations(class, diags);
     check_operator_constructor_pairing(class, def, diags);
-    check_class_extends_redeclare(class, def, ancestors, diags);
+    check_class_extends_redeclare(class, def, diags);
 
     ancestors.push(ClassContext {
         def_id: class.def_id,
