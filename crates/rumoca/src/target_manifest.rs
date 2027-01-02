@@ -30,6 +30,8 @@ use rumoca_ir_galec::package::{EmissionPolicy, InlinePolicy};
 use rumoca_phase_codegen::AlgorithmCodeTemplateRenderer;
 use rumoca_phase_galec::{GalecInput, GalecOptions, GalecTargetError};
 
+#[cfg(feature = "fmu-packaging")]
+mod efmu_evidence;
 mod embedded_schedule;
 mod product_graph;
 
@@ -530,6 +532,8 @@ fn lower_algorithm_code(
 /// planner constructs both renderers directly from the same lowering witness.
 /// Neither the template nor the public codegen API can substitute a root.
 struct AlgorithmTargetRenderer {
+    #[cfg(feature = "fmu-packaging")]
+    evidence: Option<Box<serde_json::Value>>,
     emitted: rumoca_phase_codegen::AlgorithmCodeTemplateRenderer,
     reference: Option<rumoca_phase_codegen::AlgorithmCodeTemplateRenderer>,
 }
@@ -574,6 +578,8 @@ fn algorithm_code_renderer(
     if manifest.ir != TargetTemplateIr::AlgorithmBlock {
         let package = project()?;
         return Ok(AlgorithmTargetRenderer {
+            #[cfg(feature = "fmu-packaging")]
+            evidence: None,
             emitted: AlgorithmCodeTemplateRenderer::new(&package, result.dae.source_map())?,
             reference: None,
         });
@@ -598,6 +604,8 @@ fn algorithm_code_renderer(
         let block = refine(&package)?;
         embedded_schedule::check_selection(&block, selected_digest)?;
         return Ok(AlgorithmTargetRenderer {
+            #[cfg(feature = "fmu-packaging")]
+            evidence: efmu_evidence::capture(manifest, &package, &block, &block)?,
             emitted: renderer(&package, &block)?,
             reference: None,
         });
@@ -643,6 +651,13 @@ fn algorithm_code_renderer(
         bail!("structured and executable projections have different declarations");
     }
     Ok(AlgorithmTargetRenderer {
+        #[cfg(feature = "fmu-packaging")]
+        evidence: efmu_evidence::capture(
+            manifest,
+            production,
+            &production_block,
+            &reference_block,
+        )?,
         emitted: renderer(production, &production_block)?,
         reference: Some(renderer(reference, &reference_block)?),
     })
@@ -1047,20 +1062,26 @@ fn compile_manifest_package(
         zip: archive_path.map(|archive_path| crate::packaging::ZipPackage { archive_path }),
     };
     require_package_destination_absent(out_dir, &package_root, &package)?;
+    let pending =
+        efmu_evidence::Pending::new(&renderer, bundle, result, &package, out_dir, &package_root)?;
     let render = |template_or_path: &str,
                   artifact: &crate::packaging::ArtifactRenderContext<'_>| {
         let source = bundle
             .template_source(template_or_path)
             .unwrap_or(std::borrow::Cow::Borrowed(template_or_path));
+        if let Some(pending) = &pending {
+            pending.observe(template_or_path, source.as_ref())?;
+        }
         renderer.render_with_artifact(result, source.as_ref(), model_identifier, artifact)
     };
-    crate::packaging::render_and_package(
+    crate::packaging::render_and_package_with_companion(
         &manifest.files,
         render,
         &manifest.assets,
         |asset| bundle.asset_files(asset),
         &package,
         &package_root,
+        pending.as_ref().map(efmu_evidence::Pending::companion),
     )
 }
 

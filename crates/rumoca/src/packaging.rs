@@ -205,6 +205,18 @@ pub fn topo_sort(files: &[TargetFile]) -> Result<Vec<usize>> {
     Ok(order)
 }
 
+/// A target-specific companion can inspect only the prepared entries and
+/// compiler-staged archive before publication. It never enters the archive.
+#[cfg(feature = "fmu-packaging")]
+type EncodeCompanion<'a> =
+    dyn FnOnce(&BTreeMap<PathBuf, Vec<u8>>, &mut fs::File) -> Result<Vec<u8>> + 'a;
+
+#[cfg(feature = "fmu-packaging")]
+pub(crate) struct Companion<'a> {
+    pub(crate) destination: &'a Path,
+    pub(crate) encode: Box<EncodeCompanion<'a>>,
+}
+
 /// Render every declared file in dependency order, hashing the exact bytes to
 /// be written and injecting each producer's SHA-1 into downstream contexts,
 /// then finalize the product on disk (contract §4b).
@@ -226,6 +238,19 @@ pub fn render_and_package(
     package: &PackageSpec,
     out_dir: &Path,
 ) -> Result<PublishedPackage> {
+    render_and_package_with_companion(files, render, assets, asset_source, package, out_dir, None)
+}
+
+#[cfg(feature = "fmu-packaging")]
+pub(crate) fn render_and_package_with_companion(
+    files: &[TargetFile],
+    render: impl Fn(&str, &ArtifactRenderContext<'_>) -> Result<String>,
+    assets: &[AssetBundle],
+    asset_source: impl Fn(&AssetBundle) -> Result<Vec<TargetAssetFile>>,
+    package: &PackageSpec,
+    out_dir: &Path,
+    companion: Option<Companion<'_>>,
+) -> Result<PublishedPackage> {
     let out_dir = resolve_product_root(out_dir)?;
     let required_files = resolve_required_files(&package.required_files)?;
     let rendered = render_web(files, render)?;
@@ -240,7 +265,13 @@ pub fn render_and_package(
         })
         .collect::<Result<Vec<_>>>()?;
     let prepared = prepare_product(rendered, resolved_assets, required_files)?;
-    install_prepared_files(&prepared.files, &prepared.required_files, package, &out_dir)
+    install_with_companion(
+        &prepared.files,
+        &prepared.required_files,
+        package,
+        &out_dir,
+        companion,
+    )
 }
 
 #[cfg(feature = "fmu-packaging")]
@@ -249,6 +280,17 @@ fn install_prepared_files(
     required_files: &[PathBuf],
     package: &PackageSpec,
     out_dir: &Path,
+) -> Result<PublishedPackage> {
+    install_with_companion(files, required_files, package, out_dir, None)
+}
+
+#[cfg(feature = "fmu-packaging")]
+fn install_with_companion(
+    files: &BTreeMap<PathBuf, Vec<u8>>,
+    required_files: &[PathBuf],
+    package: &PackageSpec,
+    out_dir: &Path,
+    companion: Option<Companion<'_>>,
 ) -> Result<PublishedPackage> {
     let out_dir = resolve_product_root(out_dir)?;
     let archive_path = package
@@ -272,11 +314,31 @@ fn install_prepared_files(
         .as_ref()
         .map(|archive_path| stage_archive(staged_root.path(), archive_path))
         .transpose()?;
-    install_staged_package(
+    let Some(companion) = companion else {
+        return install_staged_package(
+            &staged_root,
+            &out_dir,
+            staged_archive.as_ref().zip(archive_path.as_deref()),
+        );
+    };
+    let archive = staged_archive
+        .as_ref()
+        .context("Companion requires an archive")?;
+    let bytes = (companion.encode)(files, &mut fs::File::open(&archive.file)?)?;
+    let mut published = install_staged_package(
         &staged_root,
         &out_dir,
         staged_archive.as_ref().zip(archive_path.as_deref()),
-    )
+    )?;
+    match crate::compile_products::publish_file(companion.destination, &bytes) {
+        Ok(product) => published.products.push(product),
+        Err(error) => {
+            discard_products(&published.products)
+                .with_context(|| format!("Roll back package after companion failure: {error:#}"))?;
+            return Err(error);
+        }
+    }
+    Ok(published)
 }
 
 /// Render every declared file in dependency order, hashing the exact bytes
