@@ -6,6 +6,9 @@
 //! - Builds a spanning tree per connected component
 //! - Provides `isRoot(N)` and `rooted(N)` query results for boolean evaluation
 
+mod nodes;
+mod spanning_forest;
+
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use rumoca_ir_ast as ast;
@@ -14,9 +17,6 @@ use rumoca_ir_flat as flat;
 use crate::Context;
 use crate::FlattenError;
 use crate::path_utils::{scope_split, segments, strip_array_index};
-
-mod nodes;
-mod spanning_forest;
 
 pub(crate) use nodes::node_name;
 

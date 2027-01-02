@@ -11,12 +11,12 @@
 //! variable an occurrence materialized without synthesizing or parsing a
 //! rendered path (SPEC_0036).
 
+#[cfg(test)]
+mod tests;
+
 use rumoca_core::{CheckedExtents, DefId, InstanceId};
 use rumoca_ir_flat as flat;
 use rustc_hash::FxHashMap;
-
-#[cfg(test)]
-mod tests;
 
 /// Bound on how many nested base-class occurrences a member lookup searches.
 ///

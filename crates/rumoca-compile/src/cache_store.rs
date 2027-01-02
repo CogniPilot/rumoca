@@ -12,6 +12,9 @@
 //! - else, at most every [`CHECK_INTERVAL`], add up the shard ledgers,
 //!   rebuild a few lost ones, and start a trim when the store is over its limit.
 
+#[cfg(test)]
+mod tests;
+
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
@@ -541,6 +544,3 @@ pub(crate) fn store_total(store: &Path) -> Option<u64> {
         .map(|shard| LedgerMark::read(&shard, &lock).expect("ledger").total)
         .sum()
 }
-
-#[cfg(test)]
-mod tests;

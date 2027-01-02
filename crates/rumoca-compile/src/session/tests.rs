@@ -17,6 +17,7 @@ mod file_outline_tests;
 mod file_summary_tests;
 mod flat_model_query_tests;
 mod instantiation_query_tests;
+mod large_reductions;
 mod missing_inner_diagnostics_tests;
 mod model_closure_tests;
 mod nested_function_redeclare;
@@ -1747,5 +1748,3 @@ end Child;
         "rebuilt navigation tree must not reuse the sentinel cache entry"
     );
 }
-
-mod large_reductions;

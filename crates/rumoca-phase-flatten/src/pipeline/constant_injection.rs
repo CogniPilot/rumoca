@@ -1,15 +1,19 @@
+mod assertion_levels;
+mod component_binding_values;
+#[cfg(test)]
+mod constant_folding_tests;
+mod context;
+mod function_resolution;
+#[cfg(test)]
+mod lookup_scope_tests;
+mod parameter_inventory;
+mod record_fields;
+mod structural_asserts;
+
 use super::*;
 use crate::record_constant_arrays::try_extract_record_array_constructor_constant;
 use crate::source_spans::required_location_span;
 use rumoca_eval_flat::constant::DeclaredScalar;
-
-mod assertion_levels;
-mod component_binding_values;
-mod context;
-mod function_resolution;
-mod parameter_inventory;
-mod record_fields;
-mod structural_asserts;
 
 pub(crate) use assertion_levels::{predefined_assertion_levels, settle_assertion_levels};
 pub(crate) use component_binding_values::collect_component_binding_values;
@@ -1859,9 +1863,3 @@ pub(crate) fn collect_function_calls_from_expression(
     };
     let _ = collector.visit_expression(expr);
 }
-
-#[cfg(test)]
-mod constant_folding_tests;
-
-#[cfg(test)]
-mod lookup_scope_tests;

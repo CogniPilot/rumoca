@@ -2,6 +2,8 @@ mod cache_assertions;
 mod command_validation;
 mod provenance_assertions;
 
+use std::time::Instant;
+
 use super::*;
 
 use super::render::{
@@ -13,14 +15,13 @@ use super::render::{
 
 use command_validation::validate_workspace_target_commands;
 use provenance_assertions::{
-    compile_diagnostics_semantic_layer, diagnostics_entries_since,
-    ensure_completion_entries_have_semantic_layer, ensure_completion_entries_not_stale,
-    ensure_completion_entry_count, ensure_completion_query_fast_path,
-    ensure_completion_query_fast_path_entries, ensure_diagnostics_entry_count,
-    ensure_diagnostics_validation_entries, ensure_live_diagnostics_fast_path,
-    ensure_navigation_entry_count, ensure_navigation_query_only_entries,
-    ensure_save_diagnostics_compile_path, ensure_single_navigation_fast_path,
-    navigation_entries_since, navigation_request_entries_since,
+    compile_diagnostics_semantic_layer, ensure_completion_entries_have_semantic_layer,
+    ensure_completion_entries_not_stale, ensure_completion_entry_count,
+    ensure_completion_query_fast_path, ensure_completion_query_fast_path_entries,
+    ensure_diagnostics_entry_count, ensure_diagnostics_validation_entries,
+    ensure_live_diagnostics_fast_path, ensure_navigation_entry_count,
+    ensure_navigation_query_only_entries, ensure_save_diagnostics_compile_path,
+    ensure_single_navigation_fast_path, navigation_entries_since, navigation_request_entries_since,
 };
 
 pub(crate) fn ensure_editor_runtime_optional(
@@ -195,11 +196,7 @@ fn validate_full_msl_open_and_completion(
     ctx: &FullMslValidationContext,
     completion_timing_path: &Path,
 ) -> Result<Vec<LspApiValidationEntry>> {
-    let opened = Instant::now();
-    client.did_open(&workspace.msl_uri, &workspace.msl_source)?;
-    let diagnostics =
-        client.wait_for_publish_diagnostics(&workspace.msl_uri, DIAGNOSTICS_TIMEOUT)?;
-    let open_ms = opened.elapsed().as_millis() as u64;
+    let (open_ms, diagnostics) = client.open_and_wait(&workspace.msl_uri, &workspace.msl_source)?;
     let completion_start = read_completion_timings(completion_timing_path)?.len();
     let source_root_load_completion = client.completion(
         &workspace.msl_uri,
@@ -513,8 +510,7 @@ fn run_synthetic_lsp_validation(
     navigation_timing_path: &Path,
 ) -> Result<Vec<LspApiValidationEntry>> {
     let ctx = synthetic_validation_context();
-    client.did_open(&workspace.synthetic_uri, VALIDATION_SURFACE_SOURCE)?;
-    let _ = client.wait_for_publish_diagnostics(&workspace.synthetic_uri, DIAGNOSTICS_TIMEOUT)?;
+    client.open_and_wait(&workspace.synthetic_uri, VALIDATION_SURFACE_SOURCE)?;
     let mut entries = validate_synthetic_refactor_requests(client, workspace, &ctx)?;
     entries.extend(validate_synthetic_outline_requests(
         client, workspace, &ctx,
@@ -810,8 +806,7 @@ fn validate_mutation_rewrites(
     client: &mut LspStdioClient,
     workspace: &ValidationWorkspace,
 ) -> Result<Vec<LspApiValidationEntry>> {
-    client.did_open(&workspace.formatting_uri, VALIDATION_FORMATTING_SOURCE)?;
-    let _ = client.wait_for_publish_diagnostics(&workspace.formatting_uri, DIAGNOSTICS_TIMEOUT)?;
+    client.open_and_wait(&workspace.formatting_uri, VALIDATION_FORMATTING_SOURCE)?;
     let (format_ms, format_response) = client.request_timed(
         "textDocument/formatting",
         json!({
@@ -832,9 +827,8 @@ fn validate_mutation_rewrites(
         "formatting should return default final-newline edit"
     );
 
-    client.did_open(&workspace.broken_uri, VALIDATION_CODE_ACTION_SOURCE)?;
-    let broken_diagnostics =
-        client.wait_for_publish_diagnostics(&workspace.broken_uri, DIAGNOSTICS_TIMEOUT)?;
+    let (_, broken_diagnostics) =
+        client.open_and_wait(&workspace.broken_uri, VALIDATION_CODE_ACTION_SOURCE)?;
     let broken_items = diagnostics_from_notification(&broken_diagnostics);
     let action_range = expected_diagnostic_range(&broken_items, "EP001")
         .context("expected EP001 code-action diagnostic from synthetic broken source")?;
@@ -872,28 +866,21 @@ fn validate_mutation_save_path(
 ) -> Result<Vec<LspApiValidationEntry>> {
     client.did_close(&workspace.synthetic_uri)?;
     client.did_close(&workspace.msl_uri)?;
-    client.did_open(save_uri, VALIDATION_SAVE_SOURCE)?;
-    let _ = client.wait_for_publish_diagnostics(save_uri, DIAGNOSTICS_TIMEOUT)?;
+    client.open_and_wait(save_uri, VALIDATION_SAVE_SOURCE)?;
     let save_start = read_diagnostics_timings(diagnostics_timing_path)?.len();
-    let save_cold_started = Instant::now();
-    client.did_save(save_uri, VALIDATION_SAVE_SOURCE)?;
-    let save_cold = client.wait_for_publish_diagnostics(save_uri, DIAGNOSTICS_TIMEOUT)?;
-    let save_warm_started = Instant::now();
-    client.did_save(save_uri, VALIDATION_SAVE_SOURCE)?;
-    let _save_warm = client.wait_for_publish_diagnostics(save_uri, DIAGNOSTICS_TIMEOUT)?;
+    let (save_cold_ms, save_cold) = client.save_and_wait(save_uri, VALIDATION_SAVE_SOURCE)?;
+    let (save_warm_ms, _) = client.save_and_wait(save_uri, VALIDATION_SAVE_SOURCE)?;
     let save_timings =
         diagnostics_entries_since(diagnostics_timing_path, save_start, "save", save_key)?;
     ensure_diagnostics_validation_entries(&save_timings)?;
     client.did_close(save_uri)?;
-    client.did_open(&workspace.synthetic_uri, VALIDATION_SURFACE_SOURCE)?;
-    let _ = client.wait_for_publish_diagnostics(&workspace.synthetic_uri, DIAGNOSTICS_TIMEOUT)?;
-    client.did_open(&workspace.msl_uri, &workspace.msl_source)?;
-    let _ = client.wait_for_publish_diagnostics(&workspace.msl_uri, DIAGNOSTICS_TIMEOUT)?;
+    client.open_and_wait(&workspace.synthetic_uri, VALIDATION_SURFACE_SOURCE)?;
+    client.open_and_wait(&workspace.msl_uri, &workspace.msl_source)?;
     Ok(vec![
         ok_validation(
             "didSave:cold",
             "note",
-            Some(save_cold_started.elapsed().as_millis() as u64),
+            Some(save_cold_ms),
             format!(
                 "synthetic diag={}",
                 diagnostics_from_notification(&save_cold).len()
@@ -902,7 +889,7 @@ fn validate_mutation_save_path(
         ok_validation(
             "didSave:warm",
             "note",
-            Some(save_warm_started.elapsed().as_millis() as u64),
+            Some(save_warm_ms),
             format!("save={}ms compiled", save_timings[1].total_ms),
         ),
     ])
@@ -913,9 +900,8 @@ fn validate_mutation_change_and_close(
     workspace: &ValidationWorkspace,
     navigation_timing_path: &Path,
 ) -> Result<Vec<LspApiValidationEntry>> {
-    let change_started = Instant::now();
-    client.did_change(&workspace.synthetic_uri, 2, VALIDATION_CHANGED_SOURCE)?;
-    let _ = client.wait_for_publish_diagnostics(&workspace.synthetic_uri, DIAGNOSTICS_TIMEOUT)?;
+    let (change_ms, _) =
+        client.change_and_wait(&workspace.synthetic_uri, 2, VALIDATION_CHANGED_SOURCE)?;
     let workspace_start = read_navigation_timings(navigation_timing_path)?.len();
     let (symbol_ms, symbol_response) = client.request_timed(
         "workspace/symbol",
@@ -949,12 +935,7 @@ fn validate_mutation_change_and_close(
     );
 
     Ok(vec![
-        ok_validation(
-            "didChange",
-            "note",
-            Some(change_started.elapsed().as_millis() as u64),
-            "synthetic Shifted",
-        ),
+        ok_validation("didChange", "note", Some(change_ms), "synthetic Shifted"),
         ok_validation(
             "workspace/symbol*",
             "req",
@@ -1045,8 +1026,7 @@ fn capture_local_completion_snapshot(
         "snapshot-active.mo",
         VALIDATION_SURFACE_SOURCE,
     )?;
-    client.did_open(&uri, VALIDATION_SURFACE_SOURCE)?;
-    let _ = client.wait_for_publish_diagnostics(&uri, DIAGNOSTICS_TIMEOUT)?;
+    client.open_and_wait(&uri, VALIDATION_SURFACE_SOURCE)?;
     let prime = client.completion(&uri, ctx.completion_position, "gain")?;
     ensure!(
         prime.expected_completion_present,
@@ -1238,10 +1218,8 @@ fn capture_live_diagnostics_snapshot(
         VALIDATION_LIVE_DIAGNOSTICS_SOURCE_A,
     )?;
     let uri_key = uri_path_string(&uri)?;
-    client.did_open(&uri, VALIDATION_LIVE_DIAGNOSTICS_SOURCE_A)?;
-    let _ = client.wait_for_publish_diagnostics(&uri, DIAGNOSTICS_TIMEOUT)?;
-    client.did_change(&uri, 2, VALIDATION_LIVE_DIAGNOSTICS_SOURCE_B)?;
-    let _ = client.wait_for_publish_diagnostics(&uri, DIAGNOSTICS_TIMEOUT)?;
+    client.open_and_wait(&uri, VALIDATION_LIVE_DIAGNOSTICS_SOURCE_A)?;
+    client.change_and_wait(&uri, 2, VALIDATION_LIVE_DIAGNOSTICS_SOURCE_B)?;
 
     let start = read_diagnostics_timings(diagnostics_timing_path)?.len();
     let mut samples = Vec::with_capacity(WARM_LATENCY_SAMPLE_COUNT);
@@ -1251,10 +1229,8 @@ fn capture_live_diagnostics_snapshot(
         } else {
             VALIDATION_LIVE_DIAGNOSTICS_SOURCE_B
         };
-        let started = Instant::now();
-        client.did_change(&uri, version, source)?;
-        let _ = client.wait_for_publish_diagnostics(&uri, DIAGNOSTICS_TIMEOUT)?;
-        samples.push(started.elapsed().as_millis() as u64);
+        let (change_ms, _) = client.change_and_wait(&uri, version, source)?;
+        samples.push(change_ms);
     }
     let entries = diagnostics_entries_since(diagnostics_timing_path, start, "live", &uri_key)?;
     ensure_diagnostics_entry_count("warm live diagnostics", &entries, WARM_LATENCY_SAMPLE_COUNT)?;
@@ -1279,18 +1255,14 @@ fn capture_save_diagnostics_snapshot(
         VALIDATION_SAVE_SOURCE,
     )?;
     let uri_key = uri_path_string(&uri)?;
-    client.did_open(&uri, VALIDATION_SAVE_SOURCE)?;
-    let _ = client.wait_for_publish_diagnostics(&uri, DIAGNOSTICS_TIMEOUT)?;
-    client.did_save(&uri, VALIDATION_SAVE_SOURCE)?;
-    let _ = client.wait_for_publish_diagnostics(&uri, DIAGNOSTICS_TIMEOUT)?;
+    client.open_and_wait(&uri, VALIDATION_SAVE_SOURCE)?;
+    client.save_and_wait(&uri, VALIDATION_SAVE_SOURCE)?;
 
     let start = read_diagnostics_timings(diagnostics_timing_path)?.len();
     let mut samples = Vec::with_capacity(WARM_LATENCY_SAMPLE_COUNT);
     for _ in 0..WARM_LATENCY_SAMPLE_COUNT {
-        let started = Instant::now();
-        client.did_save(&uri, VALIDATION_SAVE_SOURCE)?;
-        let _ = client.wait_for_publish_diagnostics(&uri, DIAGNOSTICS_TIMEOUT)?;
-        samples.push(started.elapsed().as_millis() as u64);
+        let (save_ms, _) = client.save_and_wait(&uri, VALIDATION_SAVE_SOURCE)?;
+        samples.push(save_ms);
     }
     let entries = diagnostics_entries_since(diagnostics_timing_path, start, "save", &uri_key)?;
     ensure_diagnostics_entry_count("warm save diagnostics", &entries, WARM_LATENCY_SAMPLE_COUNT)?;
@@ -1331,8 +1303,7 @@ fn prepare_execute_validation_document(
     fs::write(&sim_path, sim_source)
         .with_context(|| format!("failed to write {}", sim_path.display()))?;
     let sim_uri = file_url(&sim_path)?;
-    client.did_open(&sim_uri, sim_source)?;
-    let _ = client.wait_for_publish_diagnostics(&sim_uri, DIAGNOSTICS_TIMEOUT)?;
+    client.open_and_wait(&sim_uri, sim_source)?;
     Ok(sim_uri)
 }
 

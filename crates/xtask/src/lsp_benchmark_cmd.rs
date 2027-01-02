@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tempfile::tempdir;
 
 use crate::{exe_name, run_status_quiet, vscode_cmd, wasm_smoke};
@@ -203,8 +203,7 @@ fn run_completion_probe(
         },
     )?;
     let _ = client.initialize(&workspace_uri, modelica_paths)?;
-    client.did_open(&document_uri, &source)?;
-    client.wait_for_publish_diagnostics(&document_uri, DIAGNOSTICS_TIMEOUT)?;
+    client.open_and_wait(&document_uri, &source)?;
 
     let cold_client =
         client.completion(&document_uri, position, probe.expected_completion_label)?;
@@ -212,14 +211,16 @@ fn run_completion_probe(
         client.completion(&document_uri, position, probe.expected_completion_label)?;
     let diagnostics_start = read_diagnostics_timings(&diagnostics_path)?.len();
     let edited_source = apply_probe_small_edit(&source);
-    let edit_started = Instant::now();
-    client.did_change(&document_uri, 2, &edited_source)?;
-    let _ = client.wait_for_publish_diagnostics(&document_uri, DIAGNOSTICS_TIMEOUT)?;
-    let live_edit =
-        diagnostics_entries_since(&diagnostics_path, diagnostics_start, "live", &document_uri)?
-            .into_iter()
-            .last()
-            .context("missing live diagnostics timing for edited completion probe")?;
+    let (edit_client_ms, _) = client.change_and_wait(&document_uri, 2, &edited_source)?;
+    let live_edit = diagnostics_entries_since(
+        &diagnostics_path,
+        diagnostics_start,
+        "live",
+        &uri_path_string(&document_uri)?,
+    )?
+    .into_iter()
+    .last()
+    .context("missing live diagnostics timing for edited completion probe")?;
     let edited_client =
         client.completion(&document_uri, position, probe.expected_completion_label)?;
     client.shutdown(COMPLETION_TIMEOUT)?;
@@ -242,7 +243,7 @@ fn run_completion_probe(
             cold_client,
             warm_client,
             edited_client,
-            edit_client_ms: edit_started.elapsed().as_millis() as u64,
+            edit_client_ms,
             live_edit,
             timings,
         },
@@ -725,10 +726,9 @@ fn diagnostics_entries_since(
     path: &Path,
     start: usize,
     trigger: &str,
-    uri: &Url,
+    uri: &str,
 ) -> Result<Vec<DiagnosticsTimingEntry>> {
     let entries = read_diagnostics_timings(path)?;
-    let uri = uri_path_string(uri)?;
     Ok(entries
         .into_iter()
         .skip(start)

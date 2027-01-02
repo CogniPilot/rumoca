@@ -257,6 +257,46 @@ fn a_template_cannot_read_a_stage_its_target_does_not_declare() {
 }
 
 #[test]
+fn modelica_targets_keep_causality_only_on_top_level_variables() {
+    let source = r#"
+        model Gain
+          input Real u;
+          output Real y;
+        equation
+          y = 2*u;
+        end Gain;
+        model Outer
+          input Real u;
+          output Real y;
+          Gain gain;
+        equation
+          gain.u = u;
+          y = gain.y;
+        end Outer;
+        "#;
+    let compiled = Compiler::new()
+        .model("Outer")
+        .compile_str(source, "Outer.mo")
+        .unwrap();
+    for target in ["base-modelica", "flat-modelica"] {
+        let files = render_target_files(&compiled, "Outer", target, None)
+            .unwrap_or_else(|error| panic!("{target} must render: {error:#}"));
+        let text = &files[0].content;
+        for decl in [
+            "input Real u",
+            "output Real y",
+            "Real 'gain.u'",
+            "Real 'gain.y'",
+        ] {
+            assert!(
+                text.lines().any(|line| line.trim_start().starts_with(decl)),
+                "{target} must declare {decl} with its original interface role:\n{text}"
+            );
+        }
+    }
+}
+
+#[test]
 fn quoted_top_level_dots_are_not_component_boundaries() {
     let source =
         "model Dotted input Real 'a.b'; output Real 'x.y'; equation 'x.y' = 'a.b'; end Dotted;";

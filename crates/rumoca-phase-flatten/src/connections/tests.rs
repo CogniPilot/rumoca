@@ -1,6 +1,8 @@
-// SPEC_0021 file-size exception: connection regression coverage spans scalar,
-// array, expandable, and stream connectors. split plan: move each connector
-// family into a focused test module sharing a small common fixture builder.
+//! Regression coverage for scalar, array, expandable and stream connectors.
+
+mod member_pairing_tests;
+mod path_matching_tests;
+
 use super::*;
 use rumoca_core::TypeId;
 use rumoca_ir_ast as ast;
@@ -1622,6 +1624,3 @@ fn test_validate_type_compatibility_alias_root_allowed() {
     );
     assert!(result.is_ok());
 }
-
-mod member_pairing_tests;
-mod path_matching_tests;

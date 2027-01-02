@@ -26,7 +26,7 @@ use rumoca_ir_solve::{
     SolveSlotAccess, SolveStorageClass, SolveValue, SolveValueType, TypedProgram,
 };
 
-use super::{create_environment, drop_needless_void_uses, solve_block_value};
+use super::{render_direct_fixture, solve_block_value};
 
 const MODEL: &str = "NestProbe";
 
@@ -290,24 +290,13 @@ fn seeds_elided(json: &serde_json::Value) -> bool {
     }
 }
 
-fn render(context: &Value, name: &str) -> String {
-    let template = crate::templates::builtin_template_source("embedded-c-galec", name)
-        .expect("built-in template");
-    let text = create_environment()
-        .template_from_str(template)
-        .expect("valid template")
-        .render(context.clone())
-        .expect("render direct Solve fixture");
-    drop_needless_void_uses(&text)
-}
-
 fn run(context: &Value) -> (String, String) {
-    let source = render(context, "model.c.jinja");
+    let source = render_direct_fixture(context, "model.c.jinja");
     let directory = tempfile::tempdir().expect("C fixture directory");
     fs::write(directory.path().join(format!("{MODEL}.c")), &source).expect("C source");
     fs::write(
         directory.path().join(format!("{MODEL}.h")),
-        render(context, "model.h.jinja"),
+        render_direct_fixture(context, "model.h.jinja"),
     )
     .expect("C header");
     fs::write(directory.path().join("main.c"), DRIVER).expect("driver");

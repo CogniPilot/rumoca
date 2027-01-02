@@ -206,13 +206,7 @@ mod tests {
     }
 
     fn resolved_tree(source: &str) -> ast::ClassTree {
-        let parsed =
-            rumoca_phase_parse::parse_to_ast(source, "duplicates.mo").expect("source parses");
-        let mut tree = ast::ClassTree::from_parsed(parsed);
-        tree.source_map.add("duplicates.mo", source);
-        rumoca_phase_resolve::resolve(ast::ParsedTree::new(tree))
-            .expect("source resolves")
-            .into_inner()
+        crate::tests::resolve_fixture(source, "duplicates.mo").into_inner()
     }
 
     fn merge_bases_of(source: &str, class_name: &str) -> super::super::InstantiateResult<()> {

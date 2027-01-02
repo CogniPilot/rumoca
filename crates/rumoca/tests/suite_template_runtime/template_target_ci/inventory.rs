@@ -8,6 +8,10 @@ const SUPPORT_PARTIALS: &[(&str, &str)] = &[
         "modelica-flat-functions.jinja",
     ),
     (
+        "base-modelica/variables.jinja",
+        "modelica-flat-variables.jinja",
+    ),
+    (
         "c-ode/library_functions.c.jinja",
         "c-library-functions.jinja",
     ),

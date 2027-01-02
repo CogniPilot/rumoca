@@ -3,7 +3,7 @@
 //! and must never be mistaken for execution.
 use super::AddedLines;
 use anyhow::{Context, Result, ensure};
-use proc_macro2::LineColumn;
+use proc_macro2::{Delimiter, LineColumn, TokenTree};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{collections::BTreeMap, fs, path::Path, process::Command};
@@ -408,7 +408,9 @@ impl Functions {
             start,
             signature_end: sig.span().end(),
             conditions,
-            exempt: attrs.iter().any(is_explicit_exemption),
+            exempt: attrs.iter().any(|attr| {
+                matches!(attr.style, syn::AttrStyle::Outer) && is_explicit_exemption(&attr.meta)
+            }),
             exemption_documented: attrs
                 .iter()
                 .filter_map(|attr| {
@@ -480,20 +482,55 @@ fn cfg_conditions(attrs: &[Attribute]) -> impl Iterator<Item = String> + '_ {
     })
 }
 
-fn is_explicit_exemption(attr: &Attribute) -> bool {
-    let Meta::List(list) = &attr.meta else {
+// SPEC_0025 §4 permits only this direct cfg_attr. Recursing into a
+// conditional wrapper would incorrectly grant an unconditional exemption.
+fn is_explicit_exemption(meta: &Meta) -> bool {
+    let Meta::List(list) = meta else {
         return false;
     };
-    if !list.path.is_ident("cfg_attr") {
+    if !list.path.is_ident("cfg_attr") || !matches!(list.delimiter, syn::MacroDelimiter::Paren(_)) {
         return false;
     }
-    let compact: String = list
-        .tokens
-        .to_string()
-        .chars()
-        .filter(|c| !c.is_whitespace())
-        .collect();
-    compact == "coverage_nightly,coverage(off)"
+    let Ok(args) =
+        list.parse_args_with(syn::punctuated::Punctuated::<Meta, syn::Token![,]>::parse_terminated)
+    else {
+        return false;
+    };
+    if args.len() != 2
+        || args.trailing_punct()
+        || !args[0].path().is_ident("coverage_nightly")
+        || !matches!(args[0], Meta::Path(_))
+    {
+        return false;
+    }
+    matches!(&args[1], Meta::List(marker)
+        if marker.path.is_ident("coverage")
+        && matches!(marker.delimiter, syn::MacroDelimiter::Paren(_))
+        && marker.parse_args::<syn::Ident>().is_ok_and(|id| id == "off"))
+}
+
+// A change can touch only the middle of an attribute, leaving the function
+// signature untouched. Include macro bodies and out-of-package Rust sources
+// in the report without admitting them as measured function declarations.
+fn exemption_lines(text: &str, added: &[(u64, u64)]) -> Result<Vec<usize>> {
+    if !text.contains("coverage_nightly") {
+        return Ok(Vec::new());
+    }
+    let markers =
+        crate::rust_source::matching_groups(text, Delimiter::Bracket, |prefix, group| {
+            matches!(prefix, TokenTree::Punct(p) if p.as_char() == '#')
+                && syn::parse2::<Meta>(group.stream())
+                    .is_ok_and(|meta| is_explicit_exemption(&meta))
+        })?;
+    Ok(markers
+        .into_iter()
+        .filter_map(|(start, end)| {
+            added
+                .iter()
+                .any(|&(a, b)| a <= end as u64 && start as u64 <= b)
+                .then_some(start)
+        })
+        .collect())
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -505,6 +542,19 @@ pub(super) enum State {
     OutsideConfiguredScope,
     ExplicitExemption,
     UndocumentedExemption,
+}
+
+impl State {
+    pub(super) fn lacks_evidence(&self) -> bool {
+        match self {
+            Self::Executed | Self::ExplicitExemption => false,
+            Self::Zero
+            | Self::Uninstrumented
+            | Self::ConditionalUninstrumented
+            | Self::OutsideConfiguredScope
+            | Self::UndocumentedExemption => true,
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -681,18 +731,40 @@ fn inventory_source(
         .collect())
 }
 
+#[derive(Default)]
+pub(super) struct Inspection {
+    pub(super) findings: Vec<Finding>,
+    pub(super) exemptions: Vec<String>,
+}
+
 pub(super) fn inspect(
     root: &Path,
     added: &AddedLines,
     inventory: &Inventory,
-) -> Result<Vec<Finding>> {
+) -> Result<Inspection> {
     let mut by_file: BTreeMap<&str, Vec<&Measurement>> = BTreeMap::new();
     for m in &inventory.measurements {
         by_file.entry(&m.file).or_default().push(m);
     }
-    let mut findings = Vec::new();
+    let mut inspection = Inspection::default();
     for (file, ranges) in added {
-        if !file.starts_with("crates/") || !file.ends_with(".rs") {
+        if !file.ends_with(".rs") {
+            continue;
+        }
+        ensure!(
+            Path::new(file)
+                .components()
+                .all(|part| matches!(part, std::path::Component::Normal(_))),
+            "invalid diff path {file}"
+        );
+        let text = fs::read_to_string(root.join(file))
+            .with_context(|| format!("read changed Rust source {file}"))?;
+        let lines = exemption_lines(&text, ranges)
+            .with_context(|| format!("review coverage attributes in {file}"))?;
+        inspection
+            .exemptions
+            .extend(lines.into_iter().map(|line| format!("{file}:{line}")));
+        if !file.starts_with("crates/") {
             continue;
         }
         // The actual workspace package manifest, rather than any arbitrary
@@ -706,9 +778,7 @@ pub(super) fn inspect(
         else {
             continue;
         };
-        let text = fs::read_to_string(root.join(file))
-            .with_context(|| format!("read changed Rust source {file}"))?;
-        findings.extend(inventory_source(
+        inspection.findings.extend(inventory_source(
             file,
             &text,
             ranges,
@@ -717,7 +787,7 @@ pub(super) fn inspect(
             features,
         )?);
     }
-    Ok(findings)
+    Ok(inspection)
 }
 
 #[cfg(test)]

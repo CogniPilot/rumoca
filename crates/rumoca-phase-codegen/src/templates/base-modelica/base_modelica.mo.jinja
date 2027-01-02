@@ -10,6 +10,7 @@
     - Function bodies are included where available
 -#}
 {%- from "modelica-flat-functions.jinja" import qname, functions -%}
+{%- from "modelica-flat-variables.jinja" import var_prefix, var_type, dims, fixed_value, binding, var_desc -%}
 {%- set cfg = {
   "power": "^",
   "and_op": "and",
@@ -52,14 +53,6 @@
 {#- Macro: one attribute modifier. Base Modelica has no `each`, so one value for
     every element of an array variable is written as `fill(value, dims)`. -#}
 {%- macro attribute_mod(var, key, value, each) -%}{{ key ~ " = " ~ (("fill(" ~ value ~ ", " ~ (var.dims | join(", ")) ~ ")") if each and var.dims | length > 0 else value) }}{%- endmacro -%}
-{#- fixed holds one value for every element, or one value per element. -#}
-{%- macro fixed_value(var) -%}
-{%- if false not in var.fixed -%}true
-{%- elif true not in var.fixed -%}false
-{%- elif var.dims | length == 1 -%}{{ "{" }}{%- for f in var.fixed -%}{{ "true" if f else "false" }}{{ ", " if not loop.last }}{%- endfor -%}{{ "}" }}
-{%- else -%}{{ fail("unsupported-feature:fixed.per-element-of-matrix") }}
-{%- endif -%}
-{%- endmacro -%}
 {%- macro var_attrs(name, var) -%}
 {%- set ns = namespace(parts="") -%}
 {#- The attributes whose value is a scalar: one value for every element. The
@@ -79,36 +72,6 @@
 {%- if var.nominal is not none -%}{%- set ns.parts = ns.parts ~ (", " if ns.parts else "") ~ attribute_mod(var, "nominal", render_expr(var.nominal, cfg), "nominal" in each) -%}{%- endif -%}
 {%- if ns.parts %}({{ ns.parts }}){% endif -%}
 {%- endmacro %}
-
-{%- macro var_desc(var) -%}
-{%- if var.description %} {{ var.description | modelica_string }}{% endif -%}
-{%- endmacro %}
-
-{%- macro dims(var) -%}
-{%- if var.dims | length > 0 %}[{{ var.dims | join(", ") }}]{% endif -%}
-{%- endmacro %}
-
-{%- macro var_prefix(flat, name, var) -%}
-{%- if flat.variable_final_flags[name] | default(false) %}final {% endif -%}
-{%- if var.variability is mapping and var.variability.Parameter is defined %}parameter {% endif -%}
-{%- if var.variability is mapping and var.variability.Constant is defined %}constant {% endif -%}
-{%- if var.variability is mapping and var.variability.Discrete is defined %}discrete {% endif -%}
-{#- Causality survives flattening only at the top level: a sub-component's
-    input (`rover.throttle`) is bound by its parent, not by the host. -#}
-{%- if var.causality is mapping and var.causality.Input is defined and name is modelica_top_level %}input {% endif -%}
-{%- if var.causality is mapping and var.causality.Output is defined and name is modelica_top_level %}output {% endif -%}
-{%- endmacro %}
-
-{%- macro binding(var) -%}
-{%- set is_pc = var.variability is mapping and (var.variability.Parameter is defined or var.variability.Constant is defined) -%}
-{%- if var.binding is not none %} = {{ render_expr(var.binding, cfg) }}{% elif is_pc and var.start is not none and (var.fixed is none or false not in var.fixed) %} = {{ render_expr(var.start, cfg) }}{% endif -%}
-{%- endmacro %}
-
-{%- macro var_type(flat, name) -%}
-{{ flat_type_names[name] | default(flat.variable_type_names[name] | default("Real")) }}
-{%- endmacro %}
-
-{#- Macro: one component of a function, with its sizes and its default or start value -#}
 
 {%- macro render_assert_eq(a) -%}
 assert({{ render_expr(a.condition, cfg) }}, {{ render_expr(a.message, cfg) }}{% if a.level is not none %}, {{ render_expr(a.level, cfg) }}{% endif %})
@@ -130,7 +93,7 @@ package '{{ model_name }}'
 
   // --- variable declarations ---
 {%- for name, var in flat.variables | items %}
-  {{ var_prefix(flat, name, var) }}{{ var_type(flat, name) | trim }} {{ qname(name) }}{{ dims(var) }}{{ var_attrs(name, var) }}{{ binding(var) }}{{ var_desc(var) }};
+  {{ var_prefix(flat, name, var) }}{{ var_type(flat, name, flat_type_names) | trim }} {{ qname(name) }}{{ dims(var) }}{{ var_attrs(name, var) }}{{ binding(var, cfg) }}{{ var_desc(var) }};
 {%- endfor %}
 
 equation

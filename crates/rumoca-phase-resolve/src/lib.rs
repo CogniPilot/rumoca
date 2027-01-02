@@ -31,6 +31,8 @@ mod lookup;
 mod path_utils;
 mod registration;
 pub mod semantic_checks;
+#[cfg(test)]
+mod tests;
 mod traversal_adapter;
 pub mod validation;
 
@@ -938,6 +940,3 @@ mod missing_source_context_tests {
         );
     }
 }
-
-#[cfg(test)]
-mod tests;

@@ -6,6 +6,9 @@
 //! Those indexes retain candidate sets and report ambiguity; they never select
 //! one component because its rendered name happened to be inserted first.
 
+mod binding_values;
+mod constant_array;
+
 use rumoca_core::{ComponentPath, DefId, InstanceId, TypeId};
 use rumoca_eval_ast::eval::VariabilityLevel;
 use rumoca_ir_ast::{
@@ -96,8 +99,6 @@ impl Borrow<str> for UnresolvedMemberSegment {
     }
 }
 
-mod binding_values;
-mod constant_array;
 pub(crate) use constant_array::{ConstantArray, Element, ungroup};
 
 /// Identity-backed semantic metadata for the currently checked instance tree.

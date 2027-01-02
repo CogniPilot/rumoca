@@ -6,6 +6,18 @@
 //! MLS support status is owned by the `rumoca-contracts` registry rather than
 //! duplicated in implementation comments.
 
+mod constraining;
+mod duplicate_identity;
+mod eval_components;
+mod extends_redeclarations;
+mod function_interfaces;
+mod in_place;
+mod nested_modifications;
+mod redeclaration;
+mod short_class_modifiers;
+#[cfg(test)]
+mod tests;
+
 use crate::path_utils;
 use indexmap::IndexSet;
 use rumoca_core::{DefId, Span};
@@ -20,18 +32,9 @@ use rumoca_ir_ast::{
     components_are_semantically_compatible as components_are_compatible,
 };
 
-mod constraining;
-mod duplicate_identity;
-mod eval_components;
-mod extends_redeclarations;
 pub use eval_components::resolve_effective_components_for_eval;
 pub(crate) use eval_components::with_eval_components;
-mod in_place;
 use in_place::{InPlace, Place};
-mod function_interfaces;
-mod nested_modifications;
-mod redeclaration;
-mod short_class_modifiers;
 use short_class_modifiers::adopt_short_class_modifiers;
 pub(crate) use short_class_modifiers::{
     drop_replaced_short_class_modifiers, refuse_redeclared_short_class_reads,
@@ -473,12 +476,6 @@ pub fn is_type_subtype_cached(
     supertype: &str,
     cache: &mut SubtypeCache,
 ) -> bool {
-    // Exact match is always a subtype
-    if subtype == supertype {
-        return true;
-    }
-
-    // Check if the types match when considering short vs qualified names
     if type_names_match(tree, subtype, supertype) {
         return true;
     }
@@ -573,7 +570,7 @@ fn types_share_common_base(
         for extend_b in &type_b.extends {
             let base_b_name = extend_b.base_name.to_string();
 
-            if base_a_name == base_b_name || type_names_match(tree, &base_a_name, &base_b_name) {
+            if type_names_match(tree, &base_a_name, &base_b_name) {
                 return true;
             }
 
@@ -608,7 +605,7 @@ fn class_extends_builtin(tree: &ast::ClassTree, class: &ast::ClassDef, builtin: 
         let Some(cls) = current else { return false };
         for extend in &cls.extends {
             let base_name = extend.base_name.to_string();
-            if base_name == builtin || type_names_match(tree, &base_name, builtin) {
+            if type_names_match(tree, &base_name, builtin) {
                 return true;
             }
         }
@@ -1786,6 +1783,3 @@ pub fn get_effective_equations_with_cache(
     inherited.equations.extend(class.equations.clone());
     Ok(inherited.equations)
 }
-
-#[cfg(test)]
-mod tests;

@@ -1,9 +1,5 @@
 //! Type checking phase for the Rumoca compiler.
 //!
-//! SPEC_0021 file-size exception: this facade still owns late type inference,
-//! modifier validation, and scoped instance assembly. split plan: move those
-//! concerns behind focused modules as follow-up compiler hardening work.
-//!
 //! This phase has two entry points. `typecheck` walks a resolved `ClassTree`
 //! and returns a `TypedTree`. The production compiled-model pipeline uses
 //! `typecheck_instanced` after instantiation so modifier-dependent dimensions
@@ -40,6 +36,8 @@ mod modifier_targets;
 mod path_utils;
 mod record_interfaces;
 mod semantic_scope;
+#[cfg(test)]
+mod tests;
 mod typechecker;
 pub mod unit_syntax;
 
@@ -1303,6 +1301,3 @@ impl Default for TypeChecker {
         Self::new()
     }
 }
-
-#[cfg(test)]
-mod tests;

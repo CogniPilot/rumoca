@@ -124,8 +124,6 @@ use source_scope::{
     expression_source_scope, register_zero_sized_array_component,
 };
 use templates::get_or_compute_template;
-#[cfg(test)]
-use type_lookup::is_type_compatible;
 use type_lookup::{
     TypeInfo, is_type_compatible_with_def_id, lookup_type_info, resolve_primitive_type_id,
 };

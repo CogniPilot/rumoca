@@ -3,7 +3,7 @@
 use minijinja::Value;
 use rumoca_ir_galec::package::AlgorithmCodePackage;
 
-use super::{CodegenError, create_environment};
+use super::{CodegenError, render_inline};
 use rumoca_phase_solve::AlgorithmBlockRefinement;
 
 /// One immutable Algorithm Code template context, shared by every artifact in
@@ -144,14 +144,13 @@ impl AlgorithmCodeTemplateRenderer {
     }
 
     fn render_context(&self, template: &str, context: Value) -> Result<String, CodegenError> {
-        let mut env = create_environment();
-        env.add_template("inline", template)?;
-        let tmpl = env.get_template("inline")?;
-        let text = tmpl.render(context)?;
-        Ok(if self.solve_c {
-            super::solve_block_renderer::drop_needless_void_uses(&text)
-        } else {
-            text
+        render_inline(template, |tmpl| {
+            let text = tmpl.render(context)?;
+            Ok(if self.solve_c {
+                super::solve_block_renderer::drop_needless_void_uses(&text)
+            } else {
+                text
+            })
         })
     }
 }

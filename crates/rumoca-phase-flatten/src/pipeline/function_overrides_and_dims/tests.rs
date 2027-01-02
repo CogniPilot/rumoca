@@ -1,14 +1,6 @@
 //! Shared fixtures for the override rewriting tests; each submodule covers
 //! one seam of the module.
 
-use super::*;
-use rumoca_core::{ClassType, ComponentPath, DefId, Span, Token};
-use rumoca_ir_ast::{
-    ClassDef, ClassInstanceData, ClassTree, Component, ComponentRefPart, ComponentReference,
-    Extend, Name, QualifiedName, ScopeKind,
-};
-use std::sync::Arc;
-
 mod component_override_map;
 mod exact_call_selection;
 mod function_modifier_actuals;
@@ -19,6 +11,14 @@ mod redeclare_modifier_actuals;
 mod redeclared_slot_selection;
 mod reference_capture_guards;
 mod selection_diagnostics;
+
+use super::*;
+use rumoca_core::{ClassType, ComponentPath, DefId, Span, Token};
+use rumoca_ir_ast::{
+    ClassDef, ClassInstanceData, ClassTree, Component, ComponentRefPart, ComponentReference,
+    Extend, Name, QualifiedName, ScopeKind,
+};
+use std::sync::Arc;
 
 fn token(text: &str) -> Token {
     Token {

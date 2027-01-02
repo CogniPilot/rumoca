@@ -2,10 +2,8 @@
 
 use super::*;
 
-fn render(template: &str, context: Value) -> Result<String, minijinja::Error> {
-    let mut env = create_environment();
-    env.add_template("inline", template)?;
-    env.get_template("inline")?.render(context)
+fn render(template: &str, context: Value) -> Result<String, CodegenError> {
+    render_inline(template, |tmpl| Ok(tmpl.render(context)?))
 }
 
 fn var(name: &str) -> rumoca_core::Expression {
@@ -79,5 +77,25 @@ fn event_indicators_render_relations_as_signed_residuals() {
     assert!(
         !sum.starts_with("(("),
         "a non-relational expression renders as itself: {sum}"
+    );
+}
+
+#[test]
+fn public_templates_keep_the_inline_root_local_to_one_render() {
+    let model = flat::Model::new();
+    let input = CodegenInput::Flat(&model, None);
+    // A nested include resolves the current root with its own model and local state.
+    let first = r#"{% if nested is defined %}{{ model_name }}{% else %}{% set nested = true %}{% include "inline" %}{% endif %}"#;
+    let second = r#"{% if nested is defined %}{{ ir_kind }}{% else %}{% set nested = true %}{% include "inline" %}{% endif %}"#;
+    assert_eq!(
+        render_flat_template_with_name(&model, first, "Decay").unwrap(),
+        "Decay"
+    );
+    assert_eq!(render_template_for_input(input, second).unwrap(), "flat");
+    let error = render_template_for_input(input, "{{ model_name }}").unwrap_err();
+    assert!(error.to_string().contains("undefined"), "{error}");
+    assert_eq!(
+        render_flat_template_with_name(&model, first, "Tensor").unwrap(),
+        "Tensor"
     );
 }

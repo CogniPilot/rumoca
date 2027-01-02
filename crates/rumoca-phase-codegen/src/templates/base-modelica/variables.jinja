@@ -1,0 +1,34 @@
+{#- Both source targets read the same Flat declarations. The caller places
+    dimensions and chooses its own attribute syntax and section layout. -#}
+{#- fixed holds one value for every element, or one value per element. -#}
+{%- macro fixed_value(var) -%}
+{%- if false not in var.fixed -%}true
+{%- elif true not in var.fixed -%}false
+{%- elif var.dims | length == 1 -%}{{ "{" }}{%- for f in var.fixed -%}{{ "true" if f else "false" }}{{ ", " if not loop.last }}{%- endfor -%}{{ "}" }}
+{%- else -%}{{ fail("unsupported-feature:fixed.per-element-of-matrix") }}
+{%- endif -%}
+{%- endmacro -%}
+{%- macro var_desc(var) -%}
+{%- if var.description %} {{ var.description | modelica_string }}{% endif -%}
+{%- endmacro -%}
+{%- macro dims(var) -%}
+{%- if var.dims | length > 0 %}[{{ var.dims | join(", ") }}]{% endif -%}
+{%- endmacro -%}
+{%- macro var_prefix(flat, name, var) -%}
+{%- if flat.variable_final_flags[name] | default(false) %}final {% endif -%}
+{%- if var.variability is mapping and var.variability.Parameter is defined %}parameter {% endif -%}
+{%- if var.variability is mapping and var.variability.Constant is defined %}constant {% endif -%}
+{%- if var.variability is mapping and var.variability.Discrete is defined %}discrete {% endif -%}
+{#- Causality survives flattening only at the top level: a sub-component's
+    input is bound by its parent. -#}
+{%- if var.causality is mapping and var.causality.Input is defined and name is modelica_top_level %}input {% endif -%}
+{%- if var.causality is mapping and var.causality.Output is defined and name is modelica_top_level %}output {% endif -%}
+{%- endmacro -%}
+{%- macro binding(var, cfg) -%}
+{# MLS §4.4.4: parameter/constant default value falls back to start when fixed=true. #}
+{%- set is_param_or_const = var.variability is mapping and (var.variability.Parameter is defined or var.variability.Constant is defined) -%}
+{%- if var.binding is not none %} = {{ render_expr(var.binding, cfg) }}{% elif is_param_or_const and var.start is not none and (var.fixed is none or false not in var.fixed) %} = {{ render_expr(var.start, cfg) }}{% endif -%}
+{%- endmacro -%}
+{%- macro var_type(flat, name, flat_type_names) -%}
+{{ flat_type_names[name] | default(flat.variable_type_names[name] | default("Real")) }}
+{%- endmacro -%}

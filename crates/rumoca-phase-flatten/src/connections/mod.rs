@@ -82,6 +82,24 @@
 //! is not judged for lack of evidence — and the scope of the `EF027`/`EF028`
 //! rejections it raises.
 
+mod active;
+#[cfg(test)]
+mod endpoint_subscript_tests;
+mod endpoint_subscripts;
+mod equation_generation;
+#[cfg(test)]
+mod family_view_tests;
+mod member_matching;
+mod member_pairing;
+mod path_index;
+#[cfg(test)]
+mod scalar_count_tests;
+#[cfg(test)]
+mod stream_mixing_tests;
+mod stream_operators;
+#[cfg(test)]
+mod tests;
+
 use rumoca_core::{ProvenanceSpan, Span, TypeId};
 use rumoca_ir_ast as ast;
 use rumoca_ir_ast::AstIndexMap as IndexMap;
@@ -91,13 +109,6 @@ use rustc_hash::FxHashMap;
 use crate::errors::FlattenError;
 use crate::path_utils::{segments as path_segments_of, strip_array_index};
 
-mod active;
-mod endpoint_subscripts;
-mod equation_generation;
-mod member_matching;
-mod member_pairing;
-mod path_index;
-mod stream_operators;
 pub(crate) use active::active_connections;
 use endpoint_subscripts::*;
 #[cfg(test)]
@@ -1976,14 +1987,3 @@ fn create_sum(
 
     result
 }
-
-#[cfg(test)]
-mod endpoint_subscript_tests;
-#[cfg(test)]
-mod family_view_tests;
-#[cfg(test)]
-mod scalar_count_tests;
-#[cfg(test)]
-mod stream_mixing_tests;
-#[cfg(test)]
-mod tests;

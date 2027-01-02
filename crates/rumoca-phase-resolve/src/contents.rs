@@ -3,6 +3,8 @@
 //! This phase resolves component references in equations, algorithms, and
 //! component start/modification expressions.
 
+mod derivative_annotations;
+
 use crate::Resolver;
 use crate::traversal_adapter::{
     ResolveTraversalCallbacks, walk_equations, walk_expression, walk_expressions, walk_statements,
@@ -10,8 +12,6 @@ use crate::traversal_adapter::{
 };
 use rumoca_core::{ComponentPath, DefId, Diagnostic, PrimaryLabel, ScopeId};
 use rumoca_ir_ast as ast;
-
-mod derivative_annotations;
 
 type ClassDef = ast::ClassDef;
 type ComponentReference = ast::ComponentReference;

@@ -6,16 +6,6 @@
 //! - Enum comparisons for parameter-based conditions
 //! - StateSelect parsing from annotations
 
-use crate::ast_scalar::{self, AstScalarContext};
-use rumoca_core::{
-    IntegerBinaryOperator, eval_integer_binary as eval_common_integer_binary,
-    eval_integer_div_builtin,
-};
-use rumoca_ir_ast as ast;
-use rumoca_ir_ast::AstIndexMap as IndexMap;
-use rustc_hash::FxHashMap;
-use std::borrow::Cow;
-
 mod array_indices;
 mod boolean_attribute;
 mod class_lookup;
@@ -27,6 +17,16 @@ mod record_integers;
 mod scoped_condition;
 #[cfg(test)]
 mod short_function_name_tests;
+
+use crate::ast_scalar::{self, AstScalarContext};
+use rumoca_core::{
+    IntegerBinaryOperator, eval_integer_binary as eval_common_integer_binary,
+    eval_integer_div_builtin,
+};
+use rumoca_ir_ast as ast;
+use rumoca_ir_ast::AstIndexMap as IndexMap;
+use rustc_hash::FxHashMap;
+use std::borrow::Cow;
 
 pub use array_indices::{ArrayIndexTuples, array_index_tuples, generate_array_indices};
 pub use boolean_attribute::{eval_boolean_attribute_values, try_eval_uniform_boolean_attribute};

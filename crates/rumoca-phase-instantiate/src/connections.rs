@@ -3,6 +3,8 @@
 //! This module extracts connect() statements from equations and converts
 //! them to ast::InstanceConnection structs.
 
+mod range_family;
+
 use rumoca_core::{ComponentPath, SourceMap, Span, scoped_component_path_candidates};
 use rumoca_ir_ast as ast;
 
@@ -25,7 +27,6 @@ impl ConnectionParams {
     }
 }
 
-mod range_family;
 #[cfg(test)]
 use range_family::range_connection_endpoint_template;
 use range_family::try_compact_range_subscript_connection;

@@ -27,7 +27,7 @@ use rumoca_ir_solve::{
 };
 use serde::Serialize;
 
-use super::{CodegenError, create_environment};
+use super::{CodegenError, render_inline};
 
 /// One block slot: its checked name, storage and type, and for a signal
 /// status slot its bit in the eFMI `ErrorSignalStatus` word.
@@ -91,16 +91,27 @@ impl SolveBlockTemplateRenderer {
         template: &str,
         model_name: &str,
     ) -> Result<String, CodegenError> {
-        let mut env = create_environment();
-        env.add_template("inline", template)?;
-        let tmpl = env.get_template("inline")?;
-        Ok(drop_needless_void_uses(&tmpl.render(
-            minijinja::context! {
-                model_name => model_name,
-                ..self.context.clone()
-            },
-        )?))
+        render_inline(template, |tmpl| {
+            Ok(drop_needless_void_uses(&tmpl.render(
+                minijinja::context! {
+                    model_name => model_name,
+                    ..self.context.clone()
+                },
+            )?))
+        })
     }
+}
+
+#[cfg(test)]
+fn render_direct_fixture(context: &Value, name: &str) -> String {
+    let template = crate::templates::builtin_template_source("embedded-c-galec", name)
+        .expect("built-in template");
+    let text = super::TEMPLATE_ENVIRONMENT
+        .template_from_str(template)
+        .expect("valid template")
+        .render(context.clone())
+        .expect("render direct Solve fixture");
+    drop_needless_void_uses(&text)
 }
 
 /// The template view of a refined Solve block, with the Modelica trace of

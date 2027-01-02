@@ -6,7 +6,6 @@ use super::inheritance;
 use super::type_overrides::resolve_redeclare_value_def_id;
 use super::{
     InstantiateError, InstantiateResult, find_class_in_tree, is_type_subtype, location_to_span,
-    type_names_match,
 };
 
 /// Type information for a component, resolved from the class tree.
@@ -207,21 +206,6 @@ pub(super) fn is_type_compatible_with_def_id(
         return true;
     }
 
-    if type_names_match(tree, outer_type, inner_type) {
-        return true;
-    }
-
-    is_type_subtype(tree, inner_type, outer_type)
-}
-
-/// Check if inner type is compatible with outer type (for tests and simple cases).
-/// Inner must be a subtype of outer for compatibility.
-#[cfg(test)]
-pub(super) fn is_type_compatible(
-    tree: &ast::ClassTree,
-    outer_type: &str,
-    inner_type: &str,
-) -> bool {
     is_type_subtype(tree, inner_type, outer_type)
 }
 

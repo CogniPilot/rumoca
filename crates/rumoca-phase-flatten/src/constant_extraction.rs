@@ -1,10 +1,11 @@
+#[cfg(test)]
+mod declared_writers_tests;
+mod extends_modifications;
+
 use super::*;
 use crate::pipeline::DeclaredType;
 use rumoca_eval_flat::constant::DeclaredScalar;
 
-#[cfg(test)]
-mod declared_writers_tests;
-mod extends_modifications;
 pub(crate) use extends_modifications::*;
 
 pub(super) fn resolve_constants_from_tree(

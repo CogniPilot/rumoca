@@ -58,9 +58,7 @@ use crate::main_helpers::{completion_script, discover_workspace_root_for_model_f
 use crate::sim_bench;
 use crate::target_manifest;
 use crate::targets_cmd;
-#[cfg(feature = "scheduled-sim")]
-use anyhow::Context;
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use clap::{ArgAction, Args, Parser, Subcommand, ValueEnum};
 use miette::{LabeledSpan, MietteDiagnostic, NamedSource, Report, Severity};
 
@@ -898,7 +896,6 @@ pub fn run(cli: Cli) -> Result<()> {
     }
 }
 
-#[cfg(feature = "scheduled-sim")]
 pub(crate) fn resolve_path(base: &Path, rel: &str) -> std::path::PathBuf {
     let p = Path::new(rel);
     if p.is_absolute() {
@@ -908,7 +905,6 @@ pub(crate) fn resolve_path(base: &Path, rel: &str) -> std::path::PathBuf {
     }
 }
 
-#[cfg(feature = "scheduled-sim")]
 pub(crate) fn configured_model_name(
     cli_model: Option<&str>,
     config_model: Option<&rumoca_sim::scenario_config::ModelConfig>,
@@ -926,7 +922,6 @@ pub(crate) fn configured_model_name(
         .unwrap_or_else(|| "Model".to_string())
 }
 
-#[cfg(feature = "scheduled-sim")]
 /// Resolve the viewer scene script (read from `[transport.http].scene`) and the
 /// directory served at `/assets/...`. The asset dir defaults to the scene
 /// script's parent, overridden by an explicit `[transport.http].asset_dir`
@@ -1051,7 +1046,6 @@ fn configured_solver_label(
     }
 }
 
-#[cfg(feature = "scheduled-sim")]
 fn run_config_check(args: SimCheckArgs) -> Result<()> {
     let config_path = args.config_path()?;
     let _config = scenario_launch::load(config_path)?;
@@ -1059,7 +1053,6 @@ fn run_config_check(args: SimCheckArgs) -> Result<()> {
     Ok(())
 }
 
-#[cfg(feature = "scheduled-sim")]
 fn run_config_init() -> Result<()> {
     print!("{}", rumoca_sim::scenario_config::CONFIG_TEMPLATE);
     Ok(())
@@ -1406,34 +1399,14 @@ fn render_ir_as_modelica(
 
 fn run_sim(args: SimCommandArgs) -> Result<()> {
     match args.command {
-        #[cfg(feature = "scheduled-sim")]
         Some(SimSubcommand::Check(check_args)) => run_config_check(check_args),
-        #[cfg(feature = "scheduled-sim")]
         Some(SimSubcommand::Init) => run_config_init(),
         Some(SimSubcommand::Compose(args)) => scene::run(args),
         Some(SimSubcommand::Prepare(args)) => interactive::prepare(args),
         Some(SimSubcommand::Serve { image }) => interactive::open(&image),
         Some(SimSubcommand::Bench(bench_args)) => sim_bench::run_sim_bench(bench_args),
         Some(SimSubcommand::Hardware(args)) => hardware::run(args),
-        #[cfg(not(feature = "scheduled-sim"))]
-        Some(_) => bail!(
-            "this rumoca binary was built without scheduled scheduled simulation support; \
-             rebuild with --features=scheduled-sim"
-        ),
-        None if args.config.is_some() => {
-            #[cfg(feature = "scheduled-sim")]
-            {
-                run_configured_simulation(args)
-            }
-            #[cfg(not(feature = "scheduled-sim"))]
-            {
-                let _ = args;
-                bail!(
-                    "this rumoca binary was built without scheduled scheduled simulation support; \
-                     rebuild with --features=scheduled-sim"
-                )
-            }
-        }
+        None if args.config.is_some() => run_configured_simulation(args),
         None => run_direct_simulation(args),
     }
 }

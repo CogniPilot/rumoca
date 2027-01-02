@@ -8,6 +8,7 @@ use rumoca_ir_dae as dae;
 use rumoca_ir_flat as flat;
 use rumoca_ir_solve as solve;
 use serde::Serialize;
+use std::sync::LazyLock;
 
 mod algorithm_code_renderer;
 #[cfg(test)]
@@ -180,10 +181,6 @@ pub enum CodegenInput<'a> {
     /// With the DAE built from the model, whose checked types a template may read.
     Flat(&'a flat::Model, Option<&'a dae::Dae>),
     Ast(&'a ast::ClassTree),
-}
-
-fn dae_template_json_for_solve_context(dae: &dae::Dae) -> Result<serde_json::Value, CodegenError> {
-    dae_template_json(dae)
 }
 
 pub fn dae_template_json(dae: &dae::Dae) -> Result<serde_json::Value, CodegenError> {
@@ -656,10 +653,9 @@ pub fn render_template_for_input(
     input: CodegenInput<'_>,
     template: &str,
 ) -> Result<String, CodegenError> {
-    let mut env = create_environment();
-    env.add_template("inline", template)?;
-    let tmpl = env.get_template("inline")?;
-    render_with_input_context(&tmpl, input, None)
+    render_inline(template, |tmpl| {
+        render_with_input_context(tmpl, input, None)
+    })
 }
 
 /// Render any supported IR using a template string, with model name.
@@ -668,10 +664,9 @@ pub fn render_template_with_name_for_input(
     template: &str,
     model_name: &str,
 ) -> Result<String, CodegenError> {
-    let mut env = create_environment();
-    env.add_template("inline", template)?;
-    let tmpl = env.get_template("inline")?;
-    render_with_input_context(&tmpl, input, Some(model_name))
+    render_inline(template, |tmpl| {
+        render_with_input_context(tmpl, input, Some(model_name))
+    })
 }
 
 /// Render a checked Algorithm Code package with immutable, caller-owned
@@ -730,17 +725,16 @@ pub fn render_checked_algorithm_block_template_with_sources<T: Serialize>(
     template: &str,
     model_name: &str,
 ) -> Result<String, CodegenError> {
-    let mut env = create_environment();
-    env.add_template("inline", template)?;
-    let tmpl = env.get_template("inline")?;
-    let view = crate::views::algorithm_code::CheckedAlgorithmBlockView::new(block, sources)
-        .map_err(CodegenError::template)?;
-    Ok(tmpl.render(minijinja::context! {
-        algorithm_code => Value::from_serialize(view),
-        artifact => Value::from_serialize(artifact),
-        ir_kind => "algorithm_code",
-        model_name,
-    })?)
+    render_inline(template, |tmpl| {
+        let view = crate::views::algorithm_code::CheckedAlgorithmBlockView::new(block, sources)
+            .map_err(CodegenError::template)?;
+        Ok(tmpl.render(minijinja::context! {
+            algorithm_code => Value::from_serialize(view),
+            artifact => Value::from_serialize(artifact),
+            ir_kind => "algorithm_code",
+            model_name,
+        })?)
+    })
 }
 
 /// As [`render_checked_algorithm_block_template_with_sources`] for a C target:
@@ -793,20 +787,19 @@ fn render_bound_block<T: Serialize>(
     template: &str,
     model_name: &str,
 ) -> Result<String, CodegenError> {
-    let mut env = create_environment();
-    env.add_template("inline", template)?;
-    let tmpl = env.get_template("inline")?;
-    let view = crate::views::algorithm_code::CheckedAlgorithmBlockView::new(block, sources)
-        .map_err(CodegenError::template)?;
-    Ok(solve_block_renderer::drop_needless_void_uses(
-        &tmpl.render(minijinja::context! {
-            algorithm_code => Value::from_serialize(view),
-            solve_block => solve_block_renderer::solve_block_value(refined, sources)?,
-            artifact => Value::from_serialize(artifact),
-            ir_kind => "algorithm_code",
-            model_name,
-        })?,
-    ))
+    render_inline(template, |tmpl| {
+        let view = crate::views::algorithm_code::CheckedAlgorithmBlockView::new(block, sources)
+            .map_err(CodegenError::template)?;
+        Ok(solve_block_renderer::drop_needless_void_uses(
+            &tmpl.render(minijinja::context! {
+                algorithm_code => Value::from_serialize(view),
+                solve_block => solve_block_renderer::solve_block_value(refined, sources)?,
+                artifact => Value::from_serialize(artifact),
+                ir_kind => "algorithm_code",
+                model_name,
+            })?,
+        ))
+    })
 }
 
 /// Render a DAE using a template string.
@@ -950,14 +943,30 @@ fn c_hex_real(bits: u64, binary32: bool) -> String {
     format!("{sign}0x{leading}.{fraction:0precision$x}p{exponent}{suffix}")
 }
 
-/// Create a minijinja environment with all custom filters and functions.
-pub(super) fn create_environment() -> Environment<'static> {
+// Only manifest-declared templates and compiler-wide functions live here.
+// Models, artifact facts and user template text belong to one invocation.
+pub(super) static TEMPLATE_ENVIRONMENT: LazyLock<Environment<'static>> = LazyLock::new(|| {
     let mut env = Environment::new();
     configure_environment(&mut env);
     register_filters_and_symbols(&mut env);
     register_render_functions(&mut env);
     dae_diagnostics::register(&mut env);
     env
+});
+
+fn create_environment() -> Environment<'static> {
+    TEMPLATE_ENVIRONMENT.clone()
+}
+
+// Register the root locally so even an include of "inline" resolves to this
+// invocation. Cloning shares compiled partials without sharing the new root.
+fn render_inline(
+    source: &str,
+    render: impl FnOnce(&minijinja::Template<'_, '_>) -> Result<String, CodegenError>,
+) -> Result<String, CodegenError> {
+    let mut env = create_environment();
+    env.add_template("inline", source)?;
+    render(&env.get_template("inline")?)
 }
 
 /// The environment's settings, its build-wide globals, and the shared

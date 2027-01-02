@@ -97,25 +97,12 @@ end ComponentClassModification;
 ";
 
 fn resolved_component_redeclare_tree() -> ast::ClassTree {
-    let file_name = "<component_redeclare_test>";
-    let stored = rumoca_phase_parse::parse_to_ast(COMPONENT_REDECLARE_SOURCE, file_name)
-        .expect("component redeclare fixture should parse");
-    let mut tree = ast::ClassTree::from_parsed(stored);
-    tree.source_map.add(file_name, COMPONENT_REDECLARE_SOURCE);
-    rumoca_phase_resolve::resolve(ast::ParsedTree::new(tree))
-        .expect("component redeclare fixture should resolve")
+    crate::tests::resolve_fixture(COMPONENT_REDECLARE_SOURCE, "<component_redeclare_test>")
         .into_inner()
 }
 
 fn resolved_tree(source: &str) -> ast::ClassTree {
-    let file_name = "<dynamic_type_identity_test>";
-    let stored = rumoca_phase_parse::parse_to_ast(source, file_name)
-        .expect("dynamic type identity fixture should parse");
-    let mut tree = ast::ClassTree::from_parsed(stored);
-    tree.source_map.add(file_name, source);
-    rumoca_phase_resolve::resolve(ast::ParsedTree::new(tree))
-        .expect("dynamic type identity fixture should resolve")
-        .into_inner()
+    crate::tests::resolve_fixture(source, "<dynamic_type_identity_test>").into_inner()
 }
 
 #[test]

@@ -53,7 +53,7 @@ new file mode 100644
 
 #[test]
 fn added_lines_come_from_new_side_hunks_only() {
-    let added = parse_changed_code(TWO_FILE_DIFF).added;
+    let added = parse_changed_code(TWO_FILE_DIFF);
     assert_eq!(
         added,
         AddedLines::from([
@@ -65,25 +65,7 @@ fn added_lines_come_from_new_side_hunks_only() {
         ]),
         "a deletion-only hunk, a deleted file, and an added line reading `++ b/...` add nothing"
     );
-    assert_eq!(
-        parse_changed_code(TWO_FILE_DIFF).exemptions,
-        ["crates/beta/src/new.rs:2"],
-        "an added exemption is located by its new-side line; a deleted one is not listed"
-    );
-    assert_eq!(parse_changed_code(""), ChangedCode::default());
-    // Mentions in documentation, string literals, and fixture text are not
-    // the attribute; only a line that starts with it is.
-    let mentions = "diff --git a/x b/x\n+++ b/crates/alpha/src/lib.rs\n@@ -0,0 +1,6 @@\n\
-        +/// The exemption, `#[cfg_attr(coverage_nightly, coverage(off))]`.\n\
-        +const MARKER: &str = \"coverage(off)\";\n\
-        ++#[cfg_attr(coverage_nightly, coverage(off))]\n\
-        +    let text = \"#[cfg_attr(coverage_nightly, coverage(off))]\";\n\
-        +    #[cfg_attr( coverage_nightly , coverage(off) )]\n\
-        +#![cfg_attr(coverage_nightly, feature(coverage_attribute))]\n";
-    assert_eq!(
-        parse_changed_code(mentions).exemptions,
-        ["crates/alpha/src/lib.rs:5"]
-    );
+    assert_eq!(parse_changed_code(""), AddedLines::new());
     assert_eq!(added_range("-1,2 +7,0 @@"), None);
     assert_eq!(
         added_range("-1,2 +0,0 @@"),
@@ -117,8 +99,7 @@ fn only_new_named_functions_without_executions_fail() {
         function("crates/alpha/src/lib.rs", 4, "alpha::added"),
         function("crates/gamma/src/lib.rs", 4, "gamma::elsewhere"),
     ];
-    let untested =
-        new_functions_without_executions(&functions, &parse_changed_code(TWO_FILE_DIFF).added);
+    let untested = new_functions_without_executions(&functions, &parse_changed_code(TWO_FILE_DIFF));
     assert_eq!(
         untested,
         [&functions[3], &functions[2]],
@@ -295,6 +276,58 @@ const CANDIDATES: &str = r#"{"candidates": [
 fn run_with_diff(dir: &Path, diff: &str) -> Result<()> {
     fs::write(dir.join("change.diff"), diff).unwrap();
     run(dir, &parse(&["--changed-diff", "change.diff"]).unwrap())
+}
+
+#[test]
+fn coverage_report_uses_source_spans_even_when_only_an_attribute_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    coverage_fixture(root, r#"{"candidates":[]}"#, 80.0);
+    let source = r##"#![cfg_attr(coverage_nightly, feature(coverage_attribute))]
+/// The exemption, `#[cfg_attr(coverage_nightly, coverage(off))]`.
+const MARKER: &str = "coverage(off)";
+const RAW: &str = r#"
++#[cfg_attr(coverage_nightly, coverage(off))]
+#[cfg_attr(coverage_nightly, coverage(off))]
+"#;
+const TEXT: &str = "#[cfg_attr(coverage_nightly, coverage(off))]";
+#[inline] #[cfg_attr(
+    coverage_nightly,
+    coverage(off)
+)]
+fn kept() {}
+#[cfg_attr(unix, cfg_attr(coverage_nightly, coverage(off)))]
+fn conditional() {}
+macro_rules! m { () => {
+    #[cfg_attr( coverage_nightly , coverage(off) )]
+    fn generated() {}
+} }
+"##;
+    fs::write(root.join("crates/alpha/src/lib.rs"), source).unwrap();
+    let diff = "diff --git a/x b/x\n+++ b/crates/alpha/src/lib.rs\n@@ -1 +1,8 @@\n@@ -10 +10,2 @@\n@@ -14 +14 @@\n@@ -17 +17 @@\n";
+    run_with_diff(root, diff).unwrap();
+    let report = fs::read_to_string(root.join(DEFAULT_REPORT_FILE_REL)).unwrap();
+    let expected = render_exemptions(&[
+        "crates/alpha/src/lib.rs:9".into(),
+        "crates/alpha/src/lib.rs:17".into(),
+    ]);
+    assert!(report.contains(&expected), "{report}");
+}
+
+#[test]
+fn nested_cfg_attr_cannot_exempt_a_new_unmeasured_function() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    coverage_fixture(root, CANDIDATES, 80.0);
+    fs::write(root.join("crates/alpha/src/lib.rs"),
+        "/// Coverage exemption: host effect, fixture test job.\n#[cfg_attr(unix, cfg_attr(coverage_nightly, coverage(off)))]\nfn conditional() {}\n"
+    ).unwrap();
+    let diff = "diff --git a/x b/x\n+++ b/crates/alpha/src/lib.rs\n@@ -0,0 +1,3 @@\n";
+    let error = run_with_diff(root, diff).expect_err("conditional marker grants no exemption");
+    assert!(error.to_string().contains("lack execution evidence"));
+    let report = fs::read_to_string(root.join(DEFAULT_REPORT_FILE_REL)).unwrap();
+    assert!(report.contains("ConditionalUninstrumented"));
+    assert!(report.contains(&render_exemptions(&[])));
 }
 
 #[test]
@@ -562,7 +595,7 @@ fn changed_since_diffs_the_rust_sources_from_the_merge_base() {
     let diff = changed_code_diff(repo, "base", "HEAD").unwrap();
     assert!(!diff.contains("notes.txt"), "{diff}");
     assert_eq!(
-        parse_changed_code(&diff).added,
+        parse_changed_code(&diff),
         AddedLines::from([("crates/alpha/src/lib.rs".to_string(), vec![(2, 3)])])
     );
     let candidates = r#"{"candidates": [

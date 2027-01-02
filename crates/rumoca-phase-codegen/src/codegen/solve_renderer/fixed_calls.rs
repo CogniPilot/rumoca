@@ -1,6 +1,6 @@
 //! Standalone scalar plans with checked, allocation-free typed calls.
 use super::{
-    CodegenError, SolveTemplateRenderer, checked_dae_template_value, dae, solve,
+    CodegenError, SolveTemplateRenderer, dae, dae_template_value, solve,
     solve_render_context_value_with_handles,
 };
 use crate::codegen::{pure_call_families::fixed_scalar_owner, solve_lazy::SolveRenderHandle};
@@ -17,7 +17,7 @@ impl SolveTemplateRenderer {
         calls: solve::SolvePureCallTable,
         dae: Option<&dae::Dae>,
     ) -> Result<Self, CodegenError> {
-        let dae_entry = dae.map(checked_dae_template_value).transpose()?;
+        let dae_entry = dae.map(dae_template_value).transpose()?;
         let problem = Arc::new(problem);
         let calls = Arc::new(calls);
         let handle = SolveRenderHandle::standalone_with_calls(

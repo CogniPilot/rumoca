@@ -1,6 +1,7 @@
-// SPEC_0021 file-size exception: conditional equation flattening still owns
-// expansion, guarded evaluation, and regression coverage. split plan: split
-// constant evaluation and branch expansion into focused modules.
+//! Branch expansion and guarded evaluation for conditional equations.
+
+#[cfg(test)]
+mod tests;
 
 use super::*;
 
@@ -1625,6 +1626,3 @@ fn try_eval_with_rumoca_eval_const(
     crate::maybe_record_eval_fallback_timing(fallback_start);
     result
 }
-
-#[cfg(test)]
-mod tests;

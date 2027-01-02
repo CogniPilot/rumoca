@@ -15,7 +15,7 @@ use rumoca_ir_solve::{
     SolveScalarType, SolveSlotAccess, SolveStorageClass, SolveValue, SolveValueType,
 };
 
-use super::{create_environment, drop_needless_void_uses, solve_block_value};
+use super::{render_direct_fixture, solve_block_value};
 
 const MODEL: &str = "NanPayloadProbe";
 const PAYLOAD: u32 = 0x7fc0_1234;
@@ -75,24 +75,12 @@ fn context(block: &SolveAlgorithmBlock) -> Value {
     }
 }
 
-fn render(context: &Value, name: &str) -> String {
-    let template = crate::templates::builtin_template_source("embedded-c-galec", name)
-        .expect("built-in template");
-    let env = create_environment();
-    let text = env
-        .template_from_str(template)
-        .expect("valid template")
-        .render(context.clone())
-        .expect("render direct Solve fixture");
-    drop_needless_void_uses(&text)
-}
-
 #[test]
 fn called_real32_helper_preserves_a_nondefault_nan_payload() {
     // This target admits only binary32 blocks, and the typed program builder
     // refuses real64 constants under that profile before rendering.
     let context = context(&nan_block());
-    let source = render(&context, "model.c.jinja");
+    let source = render_direct_fixture(&context, "model.c.jinja");
     assert_eq!(
         source.matches("rumoca_galec_real32(").count(),
         2,
@@ -103,7 +91,7 @@ fn called_real32_helper_preserves_a_nondefault_nan_payload() {
     fs::write(directory.path().join(format!("{MODEL}.c")), &source).expect("C source");
     fs::write(
         directory.path().join(format!("{MODEL}.h")),
-        render(&context, "model.h.jinja"),
+        render_direct_fixture(&context, "model.h.jinja"),
     )
     .expect("C header");
     fs::write(directory.path().join("main.c"), DRIVER).expect("exact-bits driver");

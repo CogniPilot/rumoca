@@ -17,6 +17,9 @@
 //! an identically named array — `left.pin[1]` next to a family rooted at
 //! `right.pin` — out of the rewrite.
 
+#[cfg(test)]
+mod tests;
+
 use rumoca_core::{AffineForm, ComponentPath, ComponentReference, Subscript};
 use rumoca_ir_ast as ast;
 
@@ -319,6 +322,3 @@ fn reindex_connection(connection: &mut ast::InstanceConnection, reindex: &Family
         family.b = reindex.connection_endpoint(&family.b);
     }
 }
-
-#[cfg(test)]
-mod tests;

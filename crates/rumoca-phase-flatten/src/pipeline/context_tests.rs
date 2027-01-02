@@ -2,6 +2,9 @@ use super::*;
 
 #[cfg(test)]
 mod tests {
+    mod enum_and_overrides;
+    mod scalar_inventory;
+
     use super::*;
     use rumoca_core::InstanceId;
     use rumoca_core::{ClassType, DefId};
@@ -1931,8 +1934,4 @@ mod tests {
             "constant injection must refuse the component, not read another scope"
         );
     }
-
-    mod enum_and_overrides;
-
-    mod scalar_inventory;
 }

@@ -1,12 +1,12 @@
+#[cfg(test)]
+mod provenance_tests;
+
 use std::borrow::Cow;
 
 use rumoca_ir_ast as ast;
 use rumoca_ir_flat as flat;
 
 use crate::errors::FlattenError;
-
-#[cfg(test)]
-mod provenance_tests;
 
 pub(super) struct SourceStructuredIteration {
     pub(super) index_values: Vec<i64>,

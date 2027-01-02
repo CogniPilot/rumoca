@@ -3,11 +3,17 @@
 //! This crate provides parsing of Modelica source code using a parol-generated
 //! LL(k) parser. The parser produces an AST that represents the Modelica source.
 
+#[cfg(test)]
+mod argument_target_tests;
+#[cfg(test)]
+mod class_source_span_tests;
 mod components;
 mod definitions;
 mod elements;
 mod equations;
 pub mod errors;
+#[cfg(test)]
+mod expression_source_span_tests;
 mod expressions;
 pub mod generated;
 mod grammar;
@@ -395,45 +401,6 @@ pub fn parse_to_ast_with_string_escape_policy(
     file_name: &str,
     policy: StringEscapePolicy,
 ) -> std::result::Result<(ast::StoredDefinition, Vec<StringEscapeWarning>), Vec<ParseError>> {
-    parse_once_to_ast_with_string_escape_policy(source, file_name, policy)
-}
-
-/// Parse a Modelica source string into a recoverable syntax artifact.
-///
-/// Architecture note, following rust-analyzer's syntax-layer rule: parsing at
-/// the syntax boundary never fails. Failures are carried in the returned value,
-/// alongside a best-effort recovered tree for editor-facing queries.
-pub fn parse_to_syntax(source: &str, file_name: &str) -> SyntaxFile {
-    match parse_once_to_ast(source, file_name) {
-        Ok(parsed) => SyntaxFile::from_parsed(parsed),
-        Err(initial_errors) => {
-            let parse_errors = collect_recovered_parse_errors(source, file_name, initial_errors);
-            let parse_error = Some(format_parse_errors(&parse_errors, file_name, source));
-            SyntaxFile::from_recovered(
-                parse_to_recovered_ast(source, file_name),
-                parse_errors,
-                parse_error,
-                None,
-            )
-        }
-    }
-}
-
-const MAX_SEMICOLON_RECOVERY_PASSES: usize = 32;
-
-fn parse_once_to_ast(
-    source: &str,
-    file_name: &str,
-) -> std::result::Result<ast::StoredDefinition, Vec<ParseError>> {
-    parse_once_to_ast_with_string_escape_policy(source, file_name, StringEscapePolicy::Strict)
-        .map(|(parsed, _)| parsed)
-}
-
-fn parse_once_to_ast_with_string_escape_policy(
-    source: &str,
-    file_name: &str,
-    policy: StringEscapePolicy,
-) -> std::result::Result<(ast::StoredDefinition, Vec<StringEscapeWarning>), Vec<ParseError>> {
     let parse_source = ParserSourceContext::new(file_name);
     let mut grammar = ModelicaGrammar::new_with_string_escape_policy(file_name, policy);
     let parse_result = generated::modelica_parser::parse(source, file_name, &mut grammar);
@@ -452,6 +419,36 @@ fn parse_once_to_ast_with_string_escape_policy(
     }
 }
 
+/// Parse a Modelica source string into a recoverable syntax artifact.
+///
+/// Architecture note, following rust-analyzer's syntax-layer rule: parsing at
+/// the syntax boundary never fails. Failures are carried in the returned value,
+/// alongside a best-effort recovered tree for editor-facing queries.
+pub fn parse_to_syntax(source: &str, file_name: &str) -> SyntaxFile {
+    match parse_to_ast_with_errors(source, file_name) {
+        Ok(parsed) => SyntaxFile::from_parsed(parsed),
+        Err(parse_errors) => {
+            let parse_error = Some(format_parse_errors(&parse_errors, file_name, source));
+            SyntaxFile::from_recovered(
+                parse_to_recovered_ast(source, file_name),
+                parse_errors,
+                parse_error,
+                None,
+            )
+        }
+    }
+}
+
+const MAX_SEMICOLON_RECOVERY_PASSES: usize = 32;
+
+fn parse_once_to_ast(
+    source: &str,
+    file_name: &str,
+) -> std::result::Result<ast::StoredDefinition, Vec<ParseError>> {
+    parse_to_ast_with_string_escape_policy(source, file_name, StringEscapePolicy::Strict)
+        .map(|(parsed, _)| parsed)
+}
+
 fn collect_recovered_parse_errors(
     source: &str,
     file_name: &str,
@@ -461,24 +458,23 @@ fn collect_recovered_parse_errors(
     let mut seen = HashSet::new();
 
     let mut current_errors = initial_errors;
-    let mut patched_source = source.to_string();
+    let mut patched_source = std::borrow::Cow::Borrowed(source);
     let mut inserted_positions: Vec<usize> = Vec::new();
 
     for _ in 0..MAX_SEMICOLON_RECOVERY_PASSES {
-        append_unique_mapped_errors(
-            &mut all_errors,
-            &mut seen,
-            &current_errors,
-            &inserted_positions,
-        );
+        // Repairs address the patched text. Only published diagnostics use original offsets.
+        let next = next_missing_semicolon_recovery_pos(&current_errors, &inserted_positions);
+        for mut error in current_errors {
+            if let ParseError::SyntaxError { span, .. } = &mut error {
+                *span = map_span_to_original(*span, &inserted_positions);
+            }
+            if seen.insert(parse_error_key(&error)) {
+                all_errors.push(error);
+            }
+        }
 
-        let Some(insert_pos) =
-            next_missing_semicolon_recovery_pos(&current_errors, &inserted_positions)
-        else {
-            break;
-        };
-
-        if !insert_semicolon(&mut patched_source, &mut inserted_positions, insert_pos) {
+        let Some(insert_pos) = next else { break };
+        if !insert_semicolon(patched_source.to_mut(), &mut inserted_positions, insert_pos) {
             break;
         }
 
@@ -489,47 +485,6 @@ fn collect_recovered_parse_errors(
     }
 
     all_errors
-}
-
-fn append_unique_mapped_errors(
-    all_errors: &mut Vec<ParseError>,
-    seen: &mut HashSet<String>,
-    errors: &[ParseError],
-    inserted_positions: &[usize],
-) {
-    for error in errors {
-        let mapped = map_parse_error_to_original(error, inserted_positions);
-        let key = parse_error_key(&mapped);
-        if seen.insert(key) {
-            all_errors.push(mapped);
-        }
-    }
-}
-
-fn map_parse_error_to_original(error: &ParseError, inserted_positions: &[usize]) -> ParseError {
-    match error {
-        ParseError::SyntaxError {
-            message,
-            expected,
-            unexpected,
-            span,
-        } => ParseError::SyntaxError {
-            message: message.clone(),
-            expected: expected.clone(),
-            unexpected: unexpected.clone(),
-            span: map_span_to_original(*span, inserted_positions),
-        },
-        ParseError::NoAstProduced { span } => ParseError::NoAstProduced { span: *span },
-        ParseError::IoError {
-            path,
-            message,
-            span,
-        } => ParseError::IoError {
-            path: path.clone(),
-            message: message.clone(),
-            span: *span,
-        },
-    }
 }
 
 fn map_span_to_original(span: Span, inserted_positions: &[usize]) -> Span {
@@ -648,14 +603,6 @@ fn parse_error_key(error: &ParseError) -> String {
         } => format!("io:{}:{}:{}", span.source.0, path, message),
     }
 }
-
-#[cfg(test)]
-mod argument_target_tests;
-#[cfg(test)]
-mod expression_source_span_tests;
-
-#[cfg(test)]
-mod class_source_span_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1750,6 +1697,18 @@ end Broken
             "expected multiple syntax errors, got {}",
             errors.len()
         );
+
+        let syntax = parse_to_syntax(source, "test.mo");
+        assert!(syntax.recovered().is_some());
+        assert!(
+            syntax
+                .parse_errors()
+                .iter()
+                .map(ParseError::span)
+                .eq(errors.iter().map(ParseError::span))
+        );
+        let formatted = format_parse_errors(&errors, "test.mo", source);
+        assert_eq!(syntax.parse_error(), Some(formatted.as_str()));
     }
 
     #[test]

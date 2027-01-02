@@ -7,6 +7,9 @@
 //! and keyed by DefId, rather than bloating the core AST types with
 //! optional instance fields.
 
+#[cfg(test)]
+mod tests;
+
 use crate::AstIndexMap as IndexMap;
 use indexmap::IndexSet;
 use rumoca_core::{
@@ -1246,6 +1249,3 @@ pub struct RecordConstructorInput {
     /// The field has a declared binding, which an omitted argument takes.
     pub has_default: bool,
 }
-
-#[cfg(test)]
-mod tests;

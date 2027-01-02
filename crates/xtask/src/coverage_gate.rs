@@ -92,22 +92,6 @@ struct ZeroExecutionFunction {
 /// `(first, last)` ranges.
 type AddedLines = BTreeMap<String, Vec<(u64, u64)>>;
 
-/// The one coverage exemption attribute (SPEC_0025 §4), whitespace removed:
-/// an exempt function has no coverage record, so the gate never sees it, and
-/// the report lists every exemption a change adds.
-const EXEMPTION_ATTRIBUTE: &str = "#[cfg_attr(coverage_nightly,coverage(off))]";
-
-/// Whether an added source line is the exemption attribute itself. Only a
-/// line that starts with the attribute counts, so a mention in a comment, a
-/// string literal, or a test fixture's text is never one.
-fn is_exemption_attribute(text: &str) -> bool {
-    let compact = text
-        .chars()
-        .filter(|ch| !ch.is_whitespace())
-        .collect::<String>();
-    compact.starts_with(EXEMPTION_ATTRIBUTE)
-}
-
 pub(crate) fn run(root: &Path, args: &CoverageGateArgs) -> Result<()> {
     let candidates_path = resolve_path(
         root,
@@ -139,8 +123,8 @@ pub(crate) fn run(root: &Path, args: &CoverageGateArgs) -> Result<()> {
     };
     let functions = load_zero_execution_functions(&candidates_path)?;
     let (diff, change) = changed_code(root, args)?;
-    let changed = parse_changed_code(&diff);
-    let untested = new_functions_without_executions(&functions, &changed.added);
+    let added = parse_changed_code(&diff);
+    let untested = new_functions_without_executions(&functions, &added);
     let evidence = source_inventory::read_inventory(
         root,
         &candidates_path
@@ -148,20 +132,12 @@ pub(crate) fn run(root: &Path, args: &CoverageGateArgs) -> Result<()> {
             .context("candidate directory missing")?
             .join("coverage-instrumentation.json"),
     )?;
-    let source_findings = source_inventory::inspect(root, &changed.added, &evidence)?;
-    let absent = source_findings
+    let inspection = source_inventory::inspect(root, &added, &evidence)?;
+    let absent = inspection
+        .findings
         .iter()
-        .filter(|f| {
-            matches!(
-                f.state,
-                source_inventory::State::Uninstrumented
-                    | source_inventory::State::ConditionalUninstrumented
-                    | source_inventory::State::OutsideConfiguredScope
-                    | source_inventory::State::Zero
-                    | source_inventory::State::UndocumentedExemption
-            )
-        })
-        .collect::<Vec<_>>();
+        .filter(|f| f.state.lacks_evidence())
+        .count();
 
     let allowed_drop = args.allowed_workspace_line_coverage_drop;
     ensure!(
@@ -183,9 +159,9 @@ pub(crate) fn run(root: &Path, args: &CoverageGateArgs) -> Result<()> {
         allowed_drop,
     ));
     report.push_str(&render_new_functions(&untested));
-    report.push_str(&render_exemptions(&changed.exemptions));
+    report.push_str(&render_exemptions(&inspection.exemptions));
     report.push_str("\n## Source declarations joined to actual instrumentation\n\n");
-    for finding in &source_findings {
+    for finding in &inspection.findings {
         report.push_str(&format!(
             "- `{}:{} {}`: {:?} ({})\n",
             finding.file,
@@ -198,15 +174,15 @@ pub(crate) fn run(root: &Path, args: &CoverageGateArgs) -> Result<()> {
 
     report.push_str(&render_package_counts(&functions));
     write_text_file(&report_path, &report)?;
-    for exemption in &changed.exemptions {
+    for exemption in &inspection.exemptions {
         println!("Coverage gate: the change adds a coverage exemption at {exemption}");
     }
     // Preserve the older zero-candidate check for macro-generated functions
     // while treating source-declaration absence as a separate proof failure.
-    if !absent.is_empty() && untested.is_empty() && line_failure.is_none() {
+    if absent != 0 && untested.is_empty() && line_failure.is_none() {
         bail!(
             "coverage gate failed; {} named source declaration(s) lack execution evidence; report: {}",
-            absent.len(),
+            absent,
             report_path.display()
         );
     }
@@ -299,22 +275,13 @@ pub(crate) fn changed_code_diff(repo: &Path, base: &str, head: &str) -> Result<S
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
-/// What a change adds: the new-side line ranges of each file's hunks, and the
-/// `file:line` of every added line carrying the coverage exemption.
-#[derive(Debug, Default, PartialEq)]
-struct ChangedCode {
-    added: AddedLines,
-    exemptions: Vec<String>,
-}
-
 /// Parse a `git diff -U0`. File headers are read only between `diff --git` and
 /// the first hunk, so an added line whose text starts with `++ b/` is never
 /// taken for one.
-fn parse_changed_code(diff: &str) -> ChangedCode {
-    let mut change = ChangedCode::default();
+fn parse_changed_code(diff: &str) -> AddedLines {
+    let mut added = AddedLines::new();
     let mut file: Option<String> = None;
     let mut in_header = false;
-    let mut next_line = 0;
     for line in diff.lines() {
         if line.starts_with("diff --git ") {
             in_header = true;
@@ -325,17 +292,11 @@ fn parse_changed_code(diff: &str) -> ChangedCode {
         } else if let Some(header) = line.strip_prefix("@@ ") {
             in_header = false;
             if let (Some(file), Some(range)) = (&file, added_range(header)) {
-                change.added.entry(file.clone()).or_default().push(range);
-                next_line = range.0;
+                added.entry(file.clone()).or_default().push(range);
             }
-        } else if let (Some(file), Some(text)) = (&file, line.strip_prefix('+')) {
-            if is_exemption_attribute(text) {
-                change.exemptions.push(format!("{file}:{next_line}"));
-            }
-            next_line += 1;
         }
     }
-    change
+    added
 }
 
 /// The inclusive new-side range of a hunk header `-a,b +c,d @@ ...`, or `None`

@@ -16,8 +16,9 @@ use lsp_types::Url;
 use serde_json::{Value, json};
 
 use super::{
-    COMPLETION_TIMEOUT, CompletionResponseMetrics, LspTimingPaths, ProbePosition, SHUTDOWN_TIMEOUT,
-    extract_completion_metrics, read_completion_progress, short_bool_label,
+    COMPLETION_TIMEOUT, CompletionResponseMetrics, DIAGNOSTICS_TIMEOUT, LspTimingPaths,
+    ProbePosition, SHUTDOWN_TIMEOUT, extract_completion_metrics, read_completion_progress,
+    short_bool_label,
 };
 
 #[derive(Debug)]
@@ -113,9 +114,29 @@ impl LspStdioClient {
         Ok(response)
     }
 
-    pub(super) fn did_open(&mut self, document_uri: &Url, text: &str) -> Result<()> {
-        self.notify(
-            "textDocument/didOpen",
+    /// A notification has no response ID. Send only one mutation at a time and
+    /// stop its clock at the matching diagnostics, before any follow-up work.
+    fn notify_for_diagnostics(
+        &mut self,
+        document_uri: &Url,
+        method: &str,
+        params: impl FnOnce() -> Value,
+    ) -> Result<(u64, Value)> {
+        let started = Instant::now();
+        self.notify(method, params())?;
+        let diagnostics = self.recv_matching(DIAGNOSTICS_TIMEOUT, |message| {
+            message.get("method").and_then(Value::as_str) == Some("textDocument/publishDiagnostics")
+                && message
+                    .get("params")
+                    .and_then(|params| params.get("uri"))
+                    .and_then(Value::as_str)
+                    == Some(document_uri.as_str())
+        })?;
+        Ok((started.elapsed().as_millis() as u64, diagnostics))
+    }
+
+    pub(super) fn open_and_wait(&mut self, document_uri: &Url, text: &str) -> Result<(u64, Value)> {
+        self.notify_for_diagnostics(document_uri, "textDocument/didOpen", || {
             json!({
                 "textDocument": {
                     "uri": document_uri,
@@ -123,53 +144,34 @@ impl LspStdioClient {
                     "version": 1,
                     "text": text,
                 }
-            }),
-        )
-    }
-
-    pub(super) fn wait_for_publish_diagnostics(
-        &mut self,
-        document_uri: &Url,
-        timeout: Duration,
-    ) -> Result<Value> {
-        self.recv_matching(timeout, |message| {
-            message.get("method").and_then(Value::as_str) == Some("textDocument/publishDiagnostics")
-                && message
-                    .get("params")
-                    .and_then(|params| params.get("uri"))
-                    .and_then(Value::as_str)
-                    == Some(document_uri.as_str())
+            })
         })
     }
 
-    pub(super) fn did_change(
+    pub(super) fn change_and_wait(
         &mut self,
         document_uri: &Url,
         version: i32,
         text: &str,
-    ) -> Result<()> {
-        self.notify(
-            "textDocument/didChange",
+    ) -> Result<(u64, Value)> {
+        self.notify_for_diagnostics(document_uri, "textDocument/didChange", || {
             json!({
                 "textDocument": {
                     "uri": document_uri,
                     "version": version,
                 },
-                "contentChanges": [{
-                    "text": text,
-                }],
-            }),
-        )
+                "contentChanges": [{ "text": text }],
+            })
+        })
     }
 
-    pub(super) fn did_save(&mut self, document_uri: &Url, text: &str) -> Result<()> {
-        self.notify(
-            "textDocument/didSave",
+    pub(super) fn save_and_wait(&mut self, document_uri: &Url, text: &str) -> Result<(u64, Value)> {
+        self.notify_for_diagnostics(document_uri, "textDocument/didSave", || {
             json!({
                 "textDocument": { "uri": document_uri },
                 "text": text,
-            }),
-        )
+            })
+        })
     }
 
     pub(super) fn did_close(&mut self, document_uri: &Url) -> Result<()> {

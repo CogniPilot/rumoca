@@ -58,11 +58,10 @@ pub struct SimBenchArgs {
     #[arg(long)]
     pub(crate) rtol: Option<f64>,
 
-    /// Solver mode. Hot benchmarking uses the prepared BDF path or the
-    /// reusable rk-like session, depending on this selection. Direct runs
-    /// default to the model's `experiment(Solver)`, as `rumoca sim` does.
+    /// Solver mode. As in `rumoca sim`, this overrides the scenario's
+    /// `sim.solver` or the direct model's `experiment(Solver)`.
     #[arg(long, value_enum)]
-    pub(crate) solver: Option<BenchSolverMode>,
+    pub(crate) solver: Option<SimulateSolverMode>,
 
     /// Emit a JSON benchmark report instead of human-readable text.
     #[arg(long)]
@@ -75,33 +74,6 @@ pub struct SimBenchArgs {
 
     #[command(flatten)]
     pub(crate) diagnostics: DiagnosticsArgs,
-}
-
-/// Solver modes offered by `sim bench`. The reusable prepared hot path measured
-/// here is BDF-only, so `rk-like` is intentionally not selectable (it
-/// would always be rejected); see [`SimBenchArgs::solver`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
-pub(crate) enum BenchSolverMode {
-    Auto,
-    Bdf,
-    #[value(name = "rk-like")]
-    RkLike,
-    #[value(name = "velimplicit")]
-    VelImplicit,
-    #[value(name = "fixed-step")]
-    FixedStep,
-}
-
-impl From<BenchSolverMode> for SimulateSolverMode {
-    fn from(value: BenchSolverMode) -> Self {
-        match value {
-            BenchSolverMode::Auto => SimulateSolverMode::Auto,
-            BenchSolverMode::Bdf => SimulateSolverMode::Bdf,
-            BenchSolverMode::RkLike => SimulateSolverMode::RkLike,
-            BenchSolverMode::VelImplicit => SimulateSolverMode::VelImplicit,
-            BenchSolverMode::FixedStep => SimulateSolverMode::FixedStep,
-        }
-    }
 }
 
 struct BenchInput {
@@ -423,11 +395,10 @@ fn resolve_bench_input(args: &SimBenchArgs) -> Result<BenchInput> {
         dt: args.dt,
         atol: args.atol,
         rtol: args.rtol,
-        solver: BenchSolver::Experiment(args.solver.map(Into::into)),
+        solver: BenchSolver::Experiment(args.solver),
     })
 }
 
-#[cfg(feature = "scheduled-sim")]
 fn resolve_config_bench_input(args: &SimBenchArgs, config_path: &str) -> Result<BenchInput> {
     let selected = crate::cli::scenario_input::Selection {
         model_file: args.model_file.as_deref(),
@@ -436,7 +407,7 @@ fn resolve_config_bench_input(args: &SimBenchArgs, config_path: &str) -> Result<
         dt: args.dt,
         atol: args.atol,
         rtol: args.rtol,
-        solver: args.solver.map(Into::into),
+        solver: args.solver,
     }
     .resolve(config_path)?;
     let (input, param_overrides) = selected.batch_input();
@@ -453,14 +424,6 @@ fn resolve_config_bench_input(args: &SimBenchArgs, config_path: &str) -> Result<
             label: selected.solver_label,
         },
     })
-}
-
-#[cfg(not(feature = "scheduled-sim"))]
-fn resolve_config_bench_input(_args: &SimBenchArgs, _config_path: &str) -> Result<BenchInput> {
-    bail!(
-        "this rumoca binary was built without simulation config support; \
-         rebuild with --features=scheduled-sim"
-    );
 }
 
 fn duration_secs(duration: Duration) -> f64 {

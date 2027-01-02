@@ -1,5 +1,6 @@
 {# Flat Modelica output template — renders Model for OMC comparison. #}
 {%- from "modelica-flat-functions.jinja" import qname, functions -%}
+{%- from "modelica-flat-variables.jinja" import var_prefix, var_type, dims, fixed_value, binding, var_desc -%}
 {%- set cfg = {
   "power": "^",
   "and_op": "and",
@@ -24,15 +25,7 @@
 {%- elif expr is mapping and "VarRef" in expr and not expr.VarRef.subscripts and expr.VarRef.name.name in flat.variables and flat.variables[expr.VarRef.name.name].dims | length > 0 -%}yes{%- endif -%}
 {%- endmacro -%}
 {%- macro scalar_mod(var, key, value, expr=none) -%}{{ ("each " if var.dims | length > 0 and value[:1] not in ["{", "["] and not array_value(expr) else "") ~ key ~ " = " ~ value }}{%- endmacro -%}
-{#- fixed holds one value for every element, or one value per element. -#}
-{%- macro fixed_value(var) -%}
-{%- if false not in var.fixed -%}true
-{%- elif true not in var.fixed -%}false
-{%- elif var.dims | length == 1 -%}{{ "{" }}{%- for f in var.fixed -%}{{ "true" if f else "false" }}{{ ", " if not loop.last }}{%- endfor -%}{{ "}" }}
-{%- else -%}{{ fail("unsupported-feature:fixed.per-element-of-matrix") }}
-{%- endif -%}
-{%- endmacro -%}
-{#- Macro: variable attributes (unit, min, max, start, fixed, nominal, stateSelect) -#}
+{#- Variable attributes use each for a scalar modifier of an array. -#}
 {%- macro var_attrs(var) -%}
 {%- set ns = namespace(parts="") -%}
 {%- if var.quantity -%}
@@ -64,35 +57,6 @@
 {%- endif -%}
 {%- if ns.parts %}({{ ns.parts }}){% endif -%}
 {%- endmacro -%}
-{#- Macro: optional declaration description string -#}
-{%- macro var_desc(var) -%}
-{%- if var.description %} {{ var.description | modelica_string }}{% endif -%}
-{%- endmacro -%}
-{#- Macro: array dimensions -#}
-{%- macro dims(var) -%}
-{%- if var.dims | length > 0 %}[{{ var.dims | join(", ") }}]{% endif -%}
-{%- endmacro -%}
-{#- Macro: Modelica prefix from variability/causality -#}
-{%- macro var_prefix(flat, name, var) -%}
-{%- if flat.variable_final_flags[name] | default(false) %}final {% endif -%}
-{%- if var.variability is mapping and var.variability.Parameter is defined %}parameter {% endif -%}
-{%- if var.variability is mapping and var.variability.Constant is defined %}constant {% endif -%}
-{%- if var.variability is mapping and var.variability.Discrete is defined %}discrete {% endif -%}
-{#- Causality survives flattening only at the top level: a sub-component's
-    input (`rover.throttle`) is bound by its parent, not by the host. -#}
-{%- if var.causality is mapping and var.causality.Input is defined and name is modelica_top_level %}input {% endif -%}
-{%- if var.causality is mapping and var.causality.Output is defined and name is modelica_top_level %}output {% endif -%}
-{%- endmacro -%}
-{#- Macro: binding expression -#}
-{%- macro binding(var) -%}
-{# MLS §4.4.4: parameter/constant default value falls back to start when fixed=true. #}
-{%- set is_param_or_const = var.variability is mapping and (var.variability.Parameter is defined or var.variability.Constant is defined) -%}
-{%- if var.binding is not none %} = {{ render_expr(var.binding, cfg) }}{% elif is_param_or_const and var.start is not none and (var.fixed is none or false not in var.fixed) %} = {{ render_expr(var.start, cfg) }}{% endif -%}
-{%- endmacro -%}
-{#- Macro: declared type name with fallback -#}
-{%- macro var_type(flat, name) -%}
-{{ flat_type_names[name] | default(flat.variable_type_names[name] | default("Real")) }}
-{%- endmacro -%}
 {#- Macro: one equation partition, each unmaterialized `for` family as a loop -#}
 {%- macro equation_rows(rows) -%}
 {%- for row in rows %}
@@ -120,7 +84,7 @@ class {{ model_name }}{% if flat.model_description %} {{ flat.model_description 
 {{ functions(flat, protected_section=true) | indent(2) }}
 {%- for name, var in flat.variables | items %}
 {%- if not var.is_protected %}
-  {{ var_prefix(flat, name, var) }}{{ var_type(flat, name) }}{{ dims(var) }} {{ qname(name) }}{{ var_attrs(var) }}{{ binding(var) }}{{ var_desc(var) }};
+  {{ var_prefix(flat, name, var) }}{{ var_type(flat, name, flat_type_names) }}{{ dims(var) }} {{ qname(name) }}{{ var_attrs(var) }}{{ binding(var, cfg) }}{{ var_desc(var) }};
 {%- endif %}
 {%- endfor %}
 {%- set ns = namespace(has_protected=false) -%}
@@ -133,7 +97,7 @@ class {{ model_name }}{% if flat.model_description %} {{ flat.model_description 
 protected
 {%- for name, var in flat.variables | items %}
 {%- if var.is_protected %}
-  {{ var_prefix(flat, name, var) }}{{ var_type(flat, name) }}{{ dims(var) }} {{ qname(name) }}{{ var_attrs(var) }}{{ binding(var) }}{{ var_desc(var) }};
+  {{ var_prefix(flat, name, var) }}{{ var_type(flat, name, flat_type_names) }}{{ dims(var) }} {{ qname(name) }}{{ var_attrs(var) }}{{ binding(var, cfg) }}{{ var_desc(var) }};
 {%- endif %}
 {%- endfor %}
 {%- endif %}

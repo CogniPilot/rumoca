@@ -62,7 +62,7 @@ pub fn render_library_functions(
         library.workspace(symbol, storage, &mut symbols)?;
     }
     let context = minijinja::context! { library_functions => &library.functions };
-    Ok(crate::codegen::create_environment().render_named_str(
+    Ok(crate::codegen::TEMPLATE_ENVIRONMENT.render_named_str(
         "library-functions",
         template,
         context,

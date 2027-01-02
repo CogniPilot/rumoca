@@ -11,11 +11,11 @@
 //! of another record class passes each field with the identity its own record
 //! gives it (MLS §12.4.1: the argument's elements are matched by name).
 
-use rumoca_core::{ClassType, DefId, Expression, Function, FunctionInstanceId, Reference};
-use std::collections::{HashMap, hash_map::Entry};
-
 #[cfg(test)]
 mod tests;
+
+use rumoca_core::{ClassType, DefId, Expression, Function, FunctionInstanceId, Reference};
+use std::collections::{HashMap, hash_map::Entry};
 
 /// One field a constructor fills: its name, its declaration and its default.
 #[derive(Clone)]

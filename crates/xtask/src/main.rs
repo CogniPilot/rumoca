@@ -26,6 +26,7 @@ mod repo_cli_cmd;
 mod resource_budget;
 mod review_packet_cmd;
 mod review_scan_cmd;
+mod rust_source;
 mod static_server;
 mod test_cmd;
 mod util;

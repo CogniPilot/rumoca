@@ -28,20 +28,6 @@ pub(super) fn navigation_request_entries_since(
         .collect())
 }
 
-pub(super) fn diagnostics_entries_since(
-    path: &Path,
-    start: usize,
-    trigger: &str,
-    uri: &str,
-) -> Result<Vec<DiagnosticsTimingEntry>> {
-    let entries = read_diagnostics_timings(path)?;
-    Ok(entries
-        .into_iter()
-        .skip(start)
-        .filter(|entry| entry.trigger == trigger && entry.uri == uri)
-        .collect())
-}
-
 pub(super) fn ensure_navigation_entry_count(
     request: &str,
     entries: &[NavigationTimingEntry],

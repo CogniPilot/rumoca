@@ -12,13 +12,13 @@
 //! that reference expands here into an array expression over the element
 //! variables — before, and independently of, any name shortening.
 
-use super::*;
-use derivatives::derivative_of_collapsed;
-use rumoca_core::{ExpressionRewriter, StatementRewriter};
-
 mod aggregate_projection;
 mod derivatives;
 mod equation_shapes;
+
+use super::*;
+use derivatives::derivative_of_collapsed;
+use rumoca_core::{ExpressionRewriter, StatementRewriter};
 
 pub(crate) fn collapse_index_refs_to_known_varrefs(
     flat: &mut flat::Model,

@@ -1,6 +1,14 @@
 use super::*;
 use rumoca_ir_ast as ast;
 
+#[track_caller]
+pub(crate) fn resolve_fixture(source: &str, file_name: &str) -> ResolvedTree {
+    let parsed = rumoca_phase_parse::parse_to_ast(source, file_name).expect("source should parse");
+    let mut tree = ast::ClassTree::from_parsed(parsed);
+    tree.source_map.add(file_name, source);
+    rumoca_phase_resolve::resolve(ast::ParsedTree::new(tree)).expect("source should resolve")
+}
+
 /// Helper to create a token with text for testing.
 fn make_token(text: &str) -> rumoca_core::Token {
     rumoca_core::Token {
@@ -801,12 +809,7 @@ package P
   end Winding;
 end P;
 "#;
-    let file_name = "transitive_condition.mo";
-    let parsed = rumoca_phase_parse::parse_to_ast(source, file_name).expect("source should parse");
-    let mut tree = ast::ClassTree::from_parsed(parsed);
-    tree.source_map.add(file_name, source);
-    let resolved =
-        rumoca_phase_resolve::resolve(ast::ParsedTree::new(tree)).expect("source should resolve");
+    let resolved = resolve_fixture(source, "transitive_condition.mo");
 
     let winding = resolved
         .get_class_by_qualified_name("P.Winding")
@@ -862,12 +865,7 @@ package P
   end Brake;
 end P;
 "#;
-    let file_name = "record_scoped_condition.mo";
-    let parsed = rumoca_phase_parse::parse_to_ast(source, file_name).expect("source should parse");
-    let mut tree = ast::ClassTree::from_parsed(parsed);
-    tree.source_map.add(file_name, source);
-    let resolved =
-        rumoca_phase_resolve::resolve(ast::ParsedTree::new(tree)).expect("source should resolve");
+    let resolved = resolve_fixture(source, "record_scoped_condition.mo");
 
     let instanced = instantiate(resolved, "P.Brake")
         .expect("the record parameter expression should decide the component");
@@ -908,12 +906,7 @@ package P
   end Root;
 end P;
 "#;
-    let file_name = "forwarded_enum_condition.mo";
-    let parsed = rumoca_phase_parse::parse_to_ast(source, file_name).expect("source should parse");
-    let mut tree = ast::ClassTree::from_parsed(parsed);
-    tree.source_map.add(file_name, source);
-    let resolved =
-        rumoca_phase_resolve::resolve(ast::ParsedTree::new(tree)).expect("source should resolve");
+    let resolved = resolve_fixture(source, "forwarded_enum_condition.mo");
 
     let instanced = instantiate(resolved, "P.Root")
         .expect("forwarded enum modifiers should decide the component");
@@ -1367,83 +1360,62 @@ fn test_late_inner_declaration_resolves_pending_outer_without_synthesis() {
 
 #[test]
 fn test_type_compatible_exact_match() {
-    // Exact type name match is always compatible
     let tree = ast::ClassTree::default();
-    assert!(is_type_compatible(&tree, "Real", "Real"));
-    assert!(is_type_compatible(&tree, "MyConnector", "MyConnector"));
+    for name in ["Real", "MyConnector"] {
+        assert!(is_type_compatible_with_def_id(
+            &tree, name, None, name, None
+        ));
+    }
 }
 
 #[test]
 fn test_type_compatible_builtin_mismatch() {
-    // Built-in types must match exactly
     let tree = ast::ClassTree::default();
-    assert!(!is_type_compatible(&tree, "Real", "Integer"));
-    assert!(!is_type_compatible(&tree, "Boolean", "String"));
-    assert!(!is_type_compatible(&tree, "Real", "Boolean"));
+    for (outer, inner) in [
+        ("Real", "Integer"),
+        ("Boolean", "String"),
+        ("Real", "Boolean"),
+    ] {
+        assert!(!is_type_compatible_with_def_id(
+            &tree, outer, None, inner, None
+        ));
+    }
 }
 
 #[test]
 fn test_type_compatible_class_inheritance() {
-    // Test that a derived class is compatible with its base
-    // Create a simple class hierarchy: DerivedConnector extends BaseConnector
-    let mut tree = ast::ClassTree::default();
-    let base_def_id = rumoca_core::DefId::new(300);
-    let derived_def_id = rumoca_core::DefId::new(301);
-    tree.scope_tree.add_predefined_member(
-        rumoca_core::ComponentPath::from_flat_path("ExternalObject"),
-        rumoca_core::DefId::new(u64::from(u32::MAX)),
+    let tree = resolve_fixture(
+        "package P
+           model Base parameter Real k = 2; end Base;
+           model Derived extends Base; parameter Real j = 3; end Derived;
+         end P;",
+        "inner_outer.mo",
     );
+    let base = tree.name_map["P.Base"];
+    let derived = tree.name_map["P.Derived"];
 
-    // Base class
-    let base = ast::ClassDef {
-        name: make_token("BaseConnector"),
-        def_id: Some(base_def_id),
-        ..Default::default()
-    };
-
-    // Derived class that extends Base
-    let derived = ast::ClassDef {
-        name: make_token("DerivedConnector"),
-        def_id: Some(derived_def_id),
-        extends: vec![ast::Extend {
-            base_name: ast::Name {
-                resolved_path: Vec::new(),
-                absolute: false,
-                name: vec![make_token("BaseConnector")],
-                def_id: Some(base_def_id),
-            },
-            base_def_id: Some(base_def_id),
-            ..Default::default()
-        }],
-        ..Default::default()
-    };
-
-    tree.definitions
-        .classes
-        .insert("BaseConnector".to_string(), base);
-    tree.definitions
-        .classes
-        .insert("DerivedConnector".to_string(), derived);
-    for (name, def_id) in [
-        ("BaseConnector", base_def_id),
-        ("DerivedConnector", derived_def_id),
-    ] {
-        tree.name_map.insert(name.to_string(), def_id);
-        tree.def_map.insert(def_id, name.to_string());
-    }
-
-    // DerivedConnector should be compatible with BaseConnector (subtype)
-    assert!(is_type_compatible(
+    // MLS §5.4 requires the inner to be a subtype of the outer.
+    assert!(is_type_compatible_with_def_id(
         &tree,
-        "BaseConnector",
-        "DerivedConnector"
+        "P.Base",
+        Some(base),
+        "P.Derived",
+        Some(derived)
     ));
-
-    // BaseConnector is NOT compatible with DerivedConnector (not a subtype)
-    assert!(!is_type_compatible(
+    assert!(!is_type_compatible_with_def_id(
         &tree,
-        "DerivedConnector",
-        "BaseConnector"
+        "P.Derived",
+        Some(derived),
+        "P.Base",
+        Some(base)
+    ));
+    // Relative and qualified spellings can designate the same declaration.
+    assert!(is_type_compatible_with_def_id(
+        &tree,
+        "Base",
+        Some(base),
+        "P.Base",
+        Some(base)
     ));
 }
 
@@ -1709,15 +1681,8 @@ package P
   end Data;
 end P;
 "#;
-    let resolve = |file_name: &str| {
-        let parsed =
-            rumoca_phase_parse::parse_to_ast(source, file_name).expect("source should parse");
-        let mut tree = ast::ClassTree::from_parsed(parsed);
-        tree.source_map.add(file_name, source);
-        rumoca_phase_resolve::resolve(ast::ParsedTree::new(tree)).expect("source should resolve")
-    };
-    let resolved = resolve("kept_components.mo");
-    let other = resolve("other_components.mo");
+    let resolved = resolve_fixture(source, "kept_components.mo");
+    let other = resolve_fixture(source, "other_components.mo");
     let data = resolved
         .get_class_by_qualified_name("P.Data")
         .expect("resolved record");
@@ -1813,12 +1778,7 @@ package P
   end M;
 end P;
 "#;
-    let file_name = "attribute_scopes.mo";
-    let parsed = rumoca_phase_parse::parse_to_ast(source, file_name).expect("source should parse");
-    let mut tree = ast::ClassTree::from_parsed(parsed);
-    tree.source_map.add(file_name, source);
-    let resolved =
-        rumoca_phase_resolve::resolve(ast::ParsedTree::new(tree)).expect("source should resolve");
+    let resolved = resolve_fixture(source, "attribute_scopes.mo");
     let instanced = instantiate(resolved, "P.M").expect("P.M should instantiate");
     let scope_paths = ast::InstanceScopePaths::new(&instanced.tree, &instanced.overlay);
     let attribute_scope = |path: &str, attribute: &str| {
