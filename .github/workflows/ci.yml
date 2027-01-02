@@ -1585,10 +1585,31 @@ jobs:
           packages: libudev-dev libxml2-utils clang-18 llvm-18 mlir-18-tools
 
       - name: Install Rust
+        shell: bash
         run: |
-          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain "$(awk -F'"' '/^channel/ { print $2 }' rust-toolchain.toml)"
-          echo "$HOME/.cargo/bin" >> $GITHUB_PATH
-          rustup component add llvm-tools-preview
+          set -euo pipefail
+          toolchain="$(awk -F'"' '/^channel/ { print $2 }' rust-toolchain.toml)"
+          test -n "$toolchain"
+          # Reuse the pinned nightly when present. --no-update skips all
+          # component changes on an existing install, so require LLVM separately.
+          install_coverage_rust() {
+            rustup toolchain install "$toolchain" --profile default --no-self-update --no-update --default &&
+              rustup component add llvm-tools-preview --toolchain "$toolchain"
+          }
+          for delay in 5 15 0; do
+            if log=$(install_coverage_rust 2>&1); then
+              printf '%s\n' "$log"
+              break
+            else
+              status=$?
+            fi
+            printf '%s\n' "$log" >&2
+            if [[ $delay == 0 || "$log" != *"error: could not download file from"* || "$log" != *"Connection timed out (os error 110)"* ]]; then
+              exit "$status"
+            fi
+            echo "::warning::Rust download timed out. Retrying in ${delay}s."
+            sleep "$delay"
+          done
 
       # The registry only: the instrumented crates are in sccache (next step).
       - *cargo-registry
