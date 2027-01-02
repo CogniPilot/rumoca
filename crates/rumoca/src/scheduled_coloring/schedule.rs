@@ -78,14 +78,26 @@ impl ForwardRecovery<'_> {
         // evaluator storage and allocator overhead are additional obligations.
         let work = (rows + columns) * 8;
         let result = rows * columns * 8;
+        // The colored run borrows these three disjoint payloads. The
+        // shape guard bounds the total without relying on pointer width.
+        let retained = std::mem::size_of_val(self.scatter()) as u64
+            + std::mem::size_of_val(self.groups()) as u64
+            + columns * 4;
         if trials.iter().any(|t| {
+            let extra = if t.strategy == Strategy::ColumnColors {
+                retained
+            } else {
+                0
+            };
             t.footprint.scratch < work
                 || t.footprint
                     .nonstack_ram
                     .checked_sub(t.footprint.scratch)
-                    .is_none_or(|rest| rest < result)
+                    .is_none_or(|rest| rest < result + extra)
         }) {
-            return Err("trial omits live f64 seed, response or result storage".into());
+            return Err(
+                "trial omits live f64 seed, response result or retained recovery storage".into(),
+            );
         }
         problem.select(trials, limits)
     }
@@ -105,8 +117,8 @@ impl ForwardRecovery<'_> {
         self.candidate(profile, receipt.strategy)
     }
 
-    /// Materialize an admitted implementation for measurement. Sorting the
-    /// immutable scatter once permits linear recovery on every invocation.
+    /// Materialize an admitted implementation for measurement. The grouped
+    /// run borrows the scatter without introducing a second live table.
     pub fn candidate(
         &self,
         profile: [u8; 32],
@@ -118,8 +130,11 @@ impl ForwardRecovery<'_> {
             Strategy::ColumnColors if problem.colors.is_some() => Some(self.groups()),
             _ => return Err("strategy unavailable for this derivative".into()),
         };
-        let mut scatter = groups.map_or_else(Vec::new, |_| self.scatter().to_vec());
-        scatter.sort_unstable_by_key(|p| p.color);
+        let scatter = if groups.is_some() {
+            self.scatter()
+        } else {
+            &[]
+        };
         Ok(ForwardRun {
             source: self.source(),
             problem,
@@ -137,7 +152,7 @@ pub struct ForwardRun<'a> {
     source: &'a ScalarProgramBlock,
     problem: Problem,
     groups: Option<&'a [Box<[u32]>]>,
-    scatter: Vec<Placement>,
+    scatter: &'a [Placement],
 }
 
 impl ForwardRun<'_> {
@@ -151,32 +166,40 @@ impl ForwardRun<'_> {
         let mut values = vec![0.; m];
         let mut result = vec![0.; m * n];
         if let Some(groups) = self.groups {
-            let mut remaining = self.scatter.as_slice();
+            let mut remaining = self.scatter;
             for (color, group) in groups.iter().enumerate() {
-                for &col in group {
-                    seed[col as usize] = 1.;
-                }
+                set_group(&mut seed, group, 1.0);
                 sweep(self.source, &seed, &mut values)?;
                 let count = remaining.partition_point(|p| p.color as usize == color);
                 let (here, next) = remaining.split_at(count);
-                for p in here {
-                    result[p.row as usize * n + p.column as usize] = values[p.row as usize];
-                }
+                scatter_rows(&mut result, n, here, &values);
                 remaining = next;
-                for &col in group {
-                    seed[col as usize] = 0.;
-                }
+                set_group(&mut seed, group, 0.0);
             }
         } else {
             for col in 0..n {
                 seed[col] = 1.;
                 sweep(self.source, &seed, &mut values)?;
-                for (row, &value) in values.iter().enumerate() {
-                    result[row * n + col] = value;
-                }
+                write_column(&mut result, n, col, &values);
                 seed[col] = 0.;
             }
         }
         Ok(result)
+    }
+}
+
+fn set_group(seed: &mut [f64], group: &[u32], value: f64) {
+    for &col in group {
+        seed[col as usize] = value;
+    }
+}
+fn scatter_rows(result: &mut [f64], n: usize, here: &[Placement], values: &[f64]) {
+    for p in here {
+        result[p.row as usize * n + p.column as usize] = values[p.row as usize];
+    }
+}
+fn write_column(result: &mut [f64], n: usize, col: usize, values: &[f64]) {
+    for (row, &value) in values.iter().enumerate() {
+        result[row * n + col] = value;
     }
 }

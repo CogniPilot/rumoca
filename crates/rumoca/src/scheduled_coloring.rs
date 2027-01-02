@@ -156,5 +156,6 @@ fn placements(
     if scatter.is_empty() {
         return Err(RecoveryError::Empty);
     }
+    scatter.sort_unstable_by_key(|p| (p.color, p.row));
     Ok(scatter)
 }

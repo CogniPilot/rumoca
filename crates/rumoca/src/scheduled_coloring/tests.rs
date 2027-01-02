@@ -52,7 +52,7 @@ fn separated_pairs_scatter_each_column_to_its_own_row() {
     assert_eq!(plan.sweeps(), 2);
     let groups: &[Box<[u32]>] = &[Box::from([0, 2]), Box::from([1, 3])];
     assert_eq!(plan.groups(), groups);
-    let expected = [(0, 0, 0), (1, 0, 1), (0, 1, 2), (1, 1, 3)]
+    let expected = [(0, 0, 0), (0, 1, 2), (1, 0, 1), (1, 1, 3)]
         .map(|(color, row, column)| Placement { color, row, column });
     assert_eq!(plan.scatter(), &expected);
 }
@@ -233,6 +233,8 @@ fn replay_refuses_forged_winner_and_underreported_storage() {
     rows[1].footprint.scratch = 47;
     assert!(a.select(BUILD, &rows, CAPS).is_err());
     rows[1].footprint.scratch = 48;
+    rows[1].footprint.nonstack_ram = 112;
+    assert!(a.select(BUILD, &rows[1..], CAPS).is_err());
     rows[1].footprint.nonstack_ram = 111;
     assert!(a.select(BUILD, &rows, CAPS).is_err());
 }
@@ -265,4 +267,24 @@ fn timed_host_replay_has_no_speed_threshold() {
         runs[0].evaluate(sweep).unwrap()
     );
     println!("Host evaluator timing with synthetic resource controls: {receipt:?}");
+}
+
+#[test]
+fn dense_tie_break_preserves_original_measurement_indices() {
+    let source = checked(vec![sum(0, 1), sum(2, 3)]);
+    let a = ForwardRecovery::derive(&source, 2, 4, 8).unwrap();
+    let mut rows = [
+        trial(&a, Strategy::ColumnColors, 5),
+        trial(&a, Strategy::Basis, 5),
+    ];
+    for index in [1, 0] {
+        let receipt = a.select(BUILD, &rows, CAPS).unwrap();
+        assert_eq!(receipt.strategy, Strategy::Basis);
+        assert_eq!(receipt.search.choices, vec![index]);
+        assert_eq!(receipt.sweeps, 4);
+        rows.reverse();
+    }
+    rows[1].footprint.flash = CAPS.flash + 1;
+    let best = a.select(BUILD, &rows, CAPS).unwrap();
+    assert_eq!((best.strategy, best.sweeps), (Strategy::ColumnColors, 2));
 }

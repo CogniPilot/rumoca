@@ -52,17 +52,22 @@ impl Problem {
         if self.identity == [0; 32]
             || self.rows == 0
             || self.columns == 0
-            || self.colors.is_some_and(|c| c == 0 || c > self.columns)
+            || self.colors.is_some_and(|c| c == 0 || c >= self.columns)
         {
             return Err("invalid Jacobian dimensions, identity or coloring".into());
         }
         if trials.is_empty() || trials.len() > 4 {
             return Err("expected one measured row per available Jacobian strategy".into());
         }
+        // Prefer uncompressed forward on equal prices, independent of the
+        // order of measurements. The receipt still indexes the original rows.
+        let mut order: Vec<_> = (0..trials.len()).collect();
+        order.sort_unstable_by_key(|&i| trials[i].strategy);
         let mut variants = Vec::new();
         let mut linked = Vec::new();
         let mut sweeps = Vec::new();
-        for (i, t) in trials.iter().enumerate() {
+        for (position, &i) in order.iter().enumerate() {
+            let t = &trials[i];
             if t.identity != self.identity || trials[..i].iter().any(|v| v.strategy == t.strategy) {
                 return Err(format!("stale or duplicate Jacobian trial {i}"));
             }
@@ -79,7 +84,7 @@ impl Problem {
                 conversions: Default::default(),
             });
             linked.push(measured::Linked {
-                choices: vec![i],
+                choices: vec![position],
                 footprint: t.footprint,
             });
         }
@@ -88,11 +93,13 @@ impl Problem {
             variants,
         }];
         // At most four local transitions and four linked assignment checks.
-        let search = measured::choose(&graph, 16, limits, &linked)?;
-        let index = search.choices[0];
+        let mut search = measured::choose(&graph, 16, limits, &linked)?;
+        let position = search.choices[0];
+        let index = order[position];
+        search.choices[0] = index;
         Ok(Decision {
             strategy: trials[index].strategy,
-            sweeps: sweeps[index],
+            sweeps: sweeps[position],
             search,
             limits,
             problem: self,
@@ -126,33 +133,33 @@ mod tests {
             Strategy::ReverseBasis,
             Strategy::RetainedJacobian,
         ];
-        for fastest in 0..4 {
-            for allowed in 0..16 {
-                let mut rows = Vec::new();
-                for (i, strategy) in strategies.into_iter().enumerate() {
-                    rows.push(Trial {
-                        identity: problem.identity,
-                        strategy,
-                        elapsed_ns: vec![1 + ((i + 4 - fastest) % 4) as u64],
-                        footprint: Footprint {
-                            flash: if allowed & (1 << i) != 0 { 100 } else { 101 },
-                            nonstack_ram: 20,
-                            scratch: 10,
-                            stack_bound: Some(10),
-                        },
-                    });
-                }
-                let expected = (0..4)
-                    .filter(|i| allowed & (1 << i) != 0)
-                    .min_by_key(|i| rows[*i].elapsed_ns[0]);
-                let selected = problem.select(&rows, limits);
-                assert_eq!(
-                    selected.as_ref().ok().map(|s| s.search.choices[0]),
-                    expected
-                );
-                if let Some(i) = expected {
-                    assert_eq!(selected.unwrap().sweeps, [10, 3, 5, 0][i]);
-                }
+        for permutation in 0..64 {
+            let fastest = permutation / 16;
+            let allowed = permutation % 16;
+            let mut rows = Vec::new();
+            for (i, strategy) in strategies.into_iter().enumerate() {
+                rows.push(Trial {
+                    identity: problem.identity,
+                    strategy,
+                    elapsed_ns: vec![1 + ((i + 4 - fastest) % 4) as u64],
+                    footprint: Footprint {
+                        flash: 100 + u64::from(allowed & (1 << i) == 0),
+                        nonstack_ram: 20,
+                        scratch: 10,
+                        stack_bound: Some(10),
+                    },
+                });
+            }
+            let expected = (0..4)
+                .filter(|i| allowed & (1 << i) != 0)
+                .min_by_key(|i| rows[*i].elapsed_ns[0]);
+            let selected = problem.select(&rows, limits);
+            assert_eq!(
+                selected.as_ref().ok().map(|s| s.search.choices[0]),
+                expected
+            );
+            if let Some(i) = expected {
+                assert_eq!(selected.unwrap().sweeps, [10, 3, 5, 0][i]);
             }
         }
     }
