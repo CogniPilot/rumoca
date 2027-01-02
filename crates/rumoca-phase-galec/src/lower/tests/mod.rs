@@ -1,7 +1,3 @@
-use rumoca_core::{SourceMap, Span, VarName};
-
-use super::*;
-
 mod affine_contraction;
 mod bounded_reductions;
 mod conditional_records;
@@ -14,6 +10,10 @@ mod integer_division_domain;
 mod scoped_function_branches;
 mod slice_value_bounds;
 mod static_call_permission;
+
+use rumoca_core::{SourceMap, Span, VarName};
+
+use super::*;
 
 #[test]
 fn identity_element_is_integer_and_diagonal_by_index_equality() {

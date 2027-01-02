@@ -1,3 +1,8 @@
+#[cfg(feature = "fmu-packaging")]
+mod efmu_evidence;
+mod embedded_schedule;
+mod product_graph;
+
 use std::path::Path;
 #[cfg(any(feature = "scheduled-sim", feature = "fmu-packaging"))]
 use std::path::PathBuf;
@@ -29,11 +34,6 @@ use rumoca_core::PhaseError;
 use rumoca_ir_galec::package::{EmissionPolicy, InlinePolicy};
 use rumoca_phase_codegen::AlgorithmCodeTemplateRenderer;
 use rumoca_phase_galec::{GalecInput, GalecOptions, GalecTargetError};
-
-#[cfg(feature = "fmu-packaging")]
-mod efmu_evidence;
-mod embedded_schedule;
-mod product_graph;
 
 struct TargetModelIdentity<'a> {
     semantic_name: &'a str,

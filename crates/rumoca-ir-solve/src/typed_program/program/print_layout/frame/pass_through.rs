@@ -1,6 +1,10 @@
 //! Scalar conditional results that keep the same value on both paths.
 //! Issued alongside the owner's pooled registers, outside the serialized
 //! program and its identity.
+
+#[cfg(test)]
+mod tests;
+
 use super::super::super::{SolveOperation, SolveProgramRegion, TypedProgram};
 use super::super::storage::Homed;
 use super::SolvePooledProgram;
@@ -125,6 +129,3 @@ fn arm(region: &SolveProgramRegion) -> Result<Vec<Option<(usize, usize)>>, Strin
     }
     Ok(found)
 }
-
-#[cfg(test)]
-mod tests;

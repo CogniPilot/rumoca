@@ -28,10 +28,6 @@
 //! proven by type analysis, so Integer and Boolean comparisons do not acquire
 //! spurious escape signals.
 
-use crate::ast::Block;
-use crate::diagnostic::GalecError;
-use std::collections::{HashMap, HashSet};
-
 mod context;
 mod dims;
 mod effects;
@@ -44,6 +40,10 @@ mod spans;
 mod structure;
 mod termination;
 mod types;
+
+use crate::ast::Block;
+use crate::diagnostic::GalecError;
+use std::collections::{HashMap, HashSet};
 
 pub use locate::span_of;
 pub use navigate::{SymbolInfo, symbol_at};

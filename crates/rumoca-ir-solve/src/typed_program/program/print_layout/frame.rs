@@ -8,15 +8,15 @@
 //! nested program's registers are placed among those of every program of
 //! the same owner.
 
-use serde::Serialize;
-
-use super::super::TypedProgram;
-use crate::SolveScalarType;
-
 mod compact;
 mod members;
 mod pass_through;
 mod pools;
+
+use serde::Serialize;
+
+use super::super::TypedProgram;
+use crate::SolveScalarType;
 
 pub use members::{SolveFrameMember, SolveFrameMemberKind};
 

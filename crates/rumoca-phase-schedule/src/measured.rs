@@ -7,11 +7,11 @@
 //! the producer's storage is usable directly. A different layout requires a
 //! priced conversion and space for its shared copy in the linked deployment.
 
-use crate::{calibration, embedded, layout};
-use std::collections::BTreeSet;
-
 #[cfg(test)]
 mod tests;
+
+use crate::{calibration, embedded, layout};
+use std::collections::BTreeSet;
 
 /// Resource evidence for one complete assignment in region order. Linked code
 /// and peak storage can depend on several choices together.

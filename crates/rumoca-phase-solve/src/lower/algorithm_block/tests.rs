@@ -1,3 +1,6 @@
+mod guarded_faults;
+mod refusals;
+
 mod bounded_selection;
 mod bounded_store;
 mod coverage_regressions;
@@ -1953,6 +1956,3 @@ fn user_function_calls_match_the_galec_evaluator() {
         );
     }
 }
-
-mod guarded_faults;
-mod refusals;
