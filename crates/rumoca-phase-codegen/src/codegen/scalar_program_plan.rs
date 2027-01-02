@@ -4,6 +4,9 @@
 //! references. It validates and attaches each `StoreOutput` to its checked
 //! output slot, but deliberately contains no target-language text.
 
+mod regions;
+mod tensors;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroUsize;
 use std::ops::Range;
@@ -767,70 +770,61 @@ pub(super) fn op_field(
     if key == "output_indices" && output_arity(op) > 0 {
         return output_targets.map(Value::from_serialize);
     }
-    load_field(op, key)
-        .or_else(|| match op {
-            solve::LinearOp::PureCallObservation {
-                input_starts, site, ..
-            } => match key {
-                "input_starts" => Some(Value::from_serialize(input_starts)),
-                "owner" => Some(Value::from(site.value_site().owner().index())),
-                "predicate_outputs" => Some(Value::from_serialize(site.predicate_outputs())),
-                _ => None,
-            },
-            solve::LinearOp::PureCall {
-                input_starts, site, ..
-            } => match key {
-                "input_starts" => Some(Value::from_serialize(input_starts)),
-                "owner" => Some(Value::from(site.owner().index())),
-                _ => None,
-            },
-            solve::LinearOp::PureCallDirectional {
-                input_starts, site, ..
-            } => match key {
-                "input_starts" => Some(Value::from_serialize(input_starts)),
-                "owner" => Some(Value::from(site.owner().index())),
-                _ => None,
-            },
-            _ => None,
-        })
-        .or_else(|| stateful_field(op, key))
-        .or_else(|| {
-            if let solve::LinearOp::LoadFunctionConditionalCaptureRange {
-                index_start, count, ..
-            } = op
-            {
-                return match key {
-                    "index_start" => Some(Value::from(*index_start)),
-                    "count" => Some(Value::from(*count)),
-                    _ => None,
-                };
-            }
-            if let solve::LinearOp::StoreOutputRange {
-                start,
-                count,
-                stride,
-            } = op
-            {
-                return match key {
-                    "start" => Some(Value::from(*start as usize)),
-                    "count" => Some(Value::from(*count)),
-                    "stride" => Some(Value::from(*stride)),
-                    "output_indices" => output_targets.map(Value::from_serialize),
-                    _ => None,
-                };
-            }
-            arithmetic_field(
-                op,
-                output_targets.and_then(|targets| targets.first().copied()),
-                key,
-            )
-        })
+    match schema(op).0 {
+        FieldFamily::Load => load_field(op, key),
+        FieldFamily::Call => call_field(op, key),
+        FieldFamily::Stateful => stateful_field(op, key),
+        FieldFamily::Arithmetic => arithmetic_field(op, output_targets, key),
+        FieldFamily::Region => regions::field(op, key),
+        FieldFamily::Product => tensors::product_field(op, key),
+        FieldFamily::Layout => tensors::layout_field(op, key),
+    }
 }
 
-// SPEC_0021: Exception - exhaustive LinearOp field dispatch keeps the template
-// object schema auditable beside the equally exhaustive key catalog below.
-// SPEC_0021: Exception - cohesive exhaustive flow stays contiguous so ordering remains auditable.
-#[allow(clippy::too_many_lines)]
+fn call_field(op: &solve::LinearOp, key: &str) -> Option<Value> {
+    match op {
+        solve::LinearOp::PureCallObservation {
+            input_starts, site, ..
+        } => match key {
+            "input_starts" => Some(Value::from_serialize(input_starts)),
+            "owner" => Some(Value::from(site.value_site().owner().index())),
+            "predicate_outputs" => Some(Value::from_serialize(site.predicate_outputs())),
+            _ => None,
+        },
+        solve::LinearOp::PureCall {
+            input_starts, site, ..
+        } => match key {
+            "input_starts" => Some(Value::from_serialize(input_starts)),
+            "owner" => Some(Value::from(site.owner().index())),
+            _ => None,
+        },
+        solve::LinearOp::PureCallDirectional {
+            input_starts, site, ..
+        } => match key {
+            "input_starts" => Some(Value::from_serialize(input_starts)),
+            "owner" => Some(Value::from(site.owner().index())),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn indexed_load_field(
+    base: usize,
+    stride: usize,
+    dimensions: &[u32],
+    indices: &[solve::TensorIndex],
+    key: &str,
+) -> Option<Value> {
+    match key {
+        "base" => Some(Value::from(base)),
+        "stride" => Some(Value::from(stride)),
+        "dimensions" => Some(Value::from_serialize(dimensions)),
+        "indices" => Some(Value::from_serialize(indices)),
+        _ => None,
+    }
+}
+
 fn load_field(op: &solve::LinearOp, key: &str) -> Option<Value> {
     use solve::LinearOp;
     match *op {
@@ -861,19 +855,20 @@ fn load_field(op: &solve::LinearOp, key: &str) -> Option<Value> {
             "index_ref" => Some(Value::from(index as usize)),
             _ => None,
         },
+        LinearOp::LoadFunctionConditionalCaptureRange {
+            index_start, count, ..
+        } => match key {
+            "index_start" => Some(Value::from(index_start)),
+            "count" => Some(Value::from(count)),
+            _ => None,
+        },
         LinearOp::LoadIndexedRegister {
             base,
             stride,
             ref dimensions,
             ref indices,
             ..
-        } => match key {
-            "base" => Some(Value::from(base)),
-            "stride" => Some(Value::from(stride)),
-            "dimensions" => Some(Value::from_serialize(dimensions)),
-            "indices" => Some(Value::from_serialize(indices)),
-            _ => None,
-        },
+        } => indexed_load_field(base as usize, stride, dimensions, indices, key),
         LinearOp::LoadIndexedFoldCarried {
             base,
             stride,
@@ -887,284 +882,11 @@ fn load_field(op: &solve::LinearOp, key: &str) -> Option<Value> {
             ref dimensions,
             ref indices,
             ..
-        } => match key {
-            "base" => Some(Value::from(base)),
-            "stride" => Some(Value::from(stride)),
-            "dimensions" => Some(Value::from_serialize(dimensions)),
-            "indices" => Some(Value::from_serialize(indices)),
-            _ => None,
-        },
+        } => indexed_load_field(base, stride, dimensions, indices, key),
         LinearOp::Move { src, .. } if key == "src" => Some(Value::from(src as usize)),
         LinearOp::LoadFoldIndex { dimension, .. } if key == "dimension" => {
             Some(Value::from(dimension))
         }
-        LinearOp::FunctionFold {
-            initial_start,
-            capture_start,
-            ref program,
-            ..
-        } => match key {
-            "initial_start" => Some(Value::from(initial_start as usize)),
-            "capture_start" => Some(Value::from(capture_start as usize)),
-            "carried_count" => Some(Value::from(program.carried_count)),
-            "capture_count" => Some(Value::from(program.capture_count)),
-            "register_count" => Some(Value::from(program.register_count)),
-            "domain" => Some(Value::from_serialize(&program.domain)),
-            "update" => Some(super::scalar_region_plan::fold_update_value(program)),
-            "continuation" => Some(super::scalar_region_plan::fold_continuation_value(program)),
-            _ => None,
-        },
-        LinearOp::GuardedFunctionFold {
-            initial_start,
-            capture_start,
-            activation,
-            ref program,
-            ..
-        } => match key {
-            "initial_start" => Some(Value::from(initial_start as usize)),
-            "capture_start" => Some(Value::from(capture_start as usize)),
-            "activation" => Some(Value::from(activation as usize)),
-            "carried_count" => Some(Value::from(program.carried_count)),
-            "capture_count" => Some(Value::from(program.capture_count)),
-            "register_count" => Some(Value::from(program.register_count)),
-            "domain" => Some(Value::from_serialize(&program.domain)),
-            "update" => Some(super::scalar_region_plan::fold_update_value(program)),
-            "continuation" => Some(super::scalar_region_plan::fold_continuation_value(program)),
-            _ => None,
-        },
-        LinearOp::FunctionConditional {
-            capture_start,
-            ref program,
-            ..
-        } => match key {
-            "capture_start" => Some(Value::from(capture_start as usize)),
-            "capture_count" => Some(Value::from(program.capture_count)),
-            "conditional_region" => Some(Value::from_object(
-                super::event_conditional_regions::ConditionalOccurrence(Arc::clone(program)),
-            )),
-            "target_widths" => Some(Value::from_serialize(&program.target_widths)),
-            "result_count" => Some(Value::from(program.result_count)),
-            "result_extent" => Some(Value::from(program.result_count.max(1))),
-            "arms" => Some(Value::from_object(
-                super::scalar_region_plan::PlanArmsValue {
-                    program: Arc::clone(program),
-                },
-            )),
-            "fallback_register_count" => Some(Value::from(program.fallback_register_count)),
-            "fallback" => Some(super::scalar_region_plan::region_value(
-                program,
-                super::scalar_region_plan::RegionPart::Fallback,
-            )),
-            _ => None,
-        },
-        LinearOp::StoreOutputFoldTensorUpdate(ref store) => match key {
-            "source_base" => Some(Value::from(store.source_base)),
-            "source_stride" => Some(Value::from(store.source_stride)),
-            "dimensions" => Some(Value::from_serialize(&store.dimensions)),
-            "updates" => Some(Value::from_serialize(&store.updates)),
-            "nodes" => Some(Value::from_serialize(&store.nodes)),
-            "result" => Some(Value::from(store.result as usize)),
-            "lanes" => Some(Value::from(store.lanes)),
-            _ => None,
-        },
-        LinearOp::StoreOutputFunctionFold {
-            ref initial,
-            capture_start,
-            ref program,
-            result_base,
-            count,
-            condition,
-            nested_when_true,
-        } => match key {
-            "initial" => Some(Value::from_serialize(initial)),
-            "capture_start" => Some(Value::from(capture_start as usize)),
-            "carried_count" => Some(Value::from(program.carried_count)),
-            "capture_count" => Some(Value::from(program.capture_count)),
-            "register_count" => Some(Value::from(program.register_count)),
-            "domain" => Some(Value::from_serialize(&program.domain)),
-            "update" => Some(super::scalar_region_plan::fold_update_value(program)),
-            "continuation" => Some(super::scalar_region_plan::fold_continuation_value(program)),
-            "result_base" => Some(Value::from(result_base)),
-            "count" => Some(Value::from(count)),
-            "condition" => condition.map(|condition| Value::from(condition as usize)),
-            "nested_when_true" => Some(Value::from(nested_when_true)),
-            _ => None,
-        },
-        LinearOp::LinearSolveComponent {
-            matrix_start,
-            rhs_start,
-            n,
-            component,
-            ..
-        } => match key {
-            "matrix_start" => Some(Value::from(matrix_start as usize)),
-            "rhs_start" => Some(Value::from(rhs_start as usize)),
-            "n" => Some(Value::from(n)),
-            "component" => Some(Value::from(component)),
-            _ => None,
-        },
-        LinearOp::DotProduct {
-            lhs_start,
-            rhs_start,
-            count,
-            lhs_stride,
-            rhs_stride,
-            ..
-        } => match key {
-            "lhs_start" => Some(Value::from(lhs_start as usize)),
-            "rhs_start" => Some(Value::from(rhs_start as usize)),
-            "count" => Some(Value::from(count)),
-            "lhs_stride" => Some(Value::from(lhs_stride)),
-            "rhs_stride" => Some(Value::from(rhs_stride)),
-            _ => None,
-        },
-        LinearOp::MatrixMultiply {
-            lhs_start,
-            rhs_start,
-            rows,
-            inner,
-            columns,
-            lanes,
-            ..
-        } => match key {
-            "lhs_start" => Some(Value::from(lhs_start as usize)),
-            "rhs_start" => Some(Value::from(rhs_start as usize)),
-            "rows" => Some(Value::from(rows)),
-            "inner" => Some(Value::from(inner)),
-            "columns" => Some(Value::from(columns)),
-            "lanes" => Some(Value::from(lanes)),
-            _ => None,
-        },
-        LinearOp::TensorBinary {
-            op,
-            lhs_start,
-            rhs_start,
-            count,
-            lhs_stride,
-            rhs_stride,
-            lanes,
-            ..
-        } => match key {
-            "operator" => Some(Value::from(op.kind_name())),
-            "lhs_start" => Some(Value::from(lhs_start as usize)),
-            "rhs_start" => Some(Value::from(rhs_start as usize)),
-            "count" => Some(Value::from(count)),
-            "lhs_stride" => Some(Value::from(lhs_stride)),
-            "rhs_stride" => Some(Value::from(rhs_stride)),
-            "lanes" => Some(Value::from(lanes)),
-            _ => None,
-        },
-        LinearOp::TensorIntegerPower {
-            src_start,
-            count,
-            power,
-            lanes,
-            ..
-        } => match key {
-            "src_start" => Some(Value::from(src_start as usize)),
-            "count" => Some(Value::from(count)),
-            "exponent" => Some(Value::from(power.exponent())),
-            "reciprocal" => Some(Value::from(power.reciprocal())),
-            // The plan's steps in order: `Seed` (`result = base`), `Multiply`
-            // (`result = result * base`) and `Square` (`base = base * base`).
-            "steps" => Some(Value::from(
-                power
-                    .steps()
-                    .map(|step| match step {
-                        solve::IntegerPowerStep::Seed => "Seed",
-                        solve::IntegerPowerStep::Multiply => "Multiply",
-                        solve::IntegerPowerStep::Square => "Square",
-                    })
-                    .collect::<Vec<_>>(),
-            )),
-            "lanes" => Some(Value::from(lanes)),
-            _ => None,
-        },
-        LinearOp::TensorCross {
-            lhs_start,
-            rhs_start,
-            lanes,
-            ..
-        } => match key {
-            "lhs_start" => Some(Value::from(lhs_start as usize)),
-            "rhs_start" => Some(Value::from(rhs_start as usize)),
-            "lanes" => Some(Value::from(lanes)),
-            _ => None,
-        },
-        LinearOp::TensorTranspose {
-            src_start,
-            rows,
-            columns,
-            element_width,
-            lanes,
-            ..
-        } => match key {
-            "src_start" => Some(Value::from(src_start as usize)),
-            "rows" => Some(Value::from(rows)),
-            "columns" => Some(Value::from(columns)),
-            "element_width" => Some(Value::from(element_width)),
-            "lanes" => Some(Value::from(lanes)),
-            _ => None,
-        },
-        LinearOp::TensorConcatenate {
-            ref sources,
-            ref dimensions,
-            axis,
-            lanes,
-            ..
-        } => match key {
-            "sources" => Some(Value::from_serialize(sources)),
-            "dimensions" => Some(Value::from_serialize(dimensions)),
-            "axis" => Some(Value::from(axis)),
-            "lanes" => Some(Value::from(lanes)),
-            _ => None,
-        },
-        LinearOp::TensorUpdate {
-            base_start,
-            value_start,
-            ref dimensions,
-            ref subscripts,
-            lanes,
-            ..
-        } => match key {
-            "base_start" => Some(Value::from(base_start as usize)),
-            "value_start" => Some(Value::from(value_start as usize)),
-            "dimensions" => Some(Value::from_serialize(dimensions)),
-            "subscripts" => Some(Value::from_serialize(subscripts)),
-            "lanes" => Some(Value::from(lanes)),
-            _ => None,
-        },
-        LinearOp::TensorFill {
-            value_start,
-            count,
-            lanes,
-            ..
-        } => match key {
-            "value_start" => Some(Value::from(value_start as usize)),
-            "count" => Some(Value::from(count)),
-            "lanes" => Some(Value::from(lanes)),
-            _ => None,
-        },
-        LinearOp::TensorIdentity { size, lanes, .. } => match key {
-            "size" => Some(Value::from(size)),
-            "lanes" => Some(Value::from(lanes)),
-            _ => None,
-        },
-        LinearOp::TensorLoad {
-            input,
-            input_start,
-            count,
-            seed_start,
-            lanes,
-            ..
-        } => match key {
-            "input" => Some(Value::from_serialize(input)),
-            "input_start" => Some(Value::from(input_start)),
-            "count" => Some(Value::from(count)),
-            "seed_start" => seed_start.map(Value::from),
-            "lanes" => Some(Value::from(lanes)),
-            _ => None,
-        },
         _ => None,
     }
 }
@@ -1282,7 +1004,7 @@ fn stateful_field(op: &solve::LinearOp, key: &str) -> Option<Value> {
 
 fn arithmetic_field(
     op: &solve::LinearOp,
-    output_target: Option<usize>,
+    output_targets: Option<&[usize]>,
     key: &str,
 ) -> Option<Value> {
     use solve::LinearOp;
@@ -1315,238 +1037,158 @@ fn arithmetic_field(
             "if_false" => Some(Value::from(if_false as usize)),
             _ => None,
         },
+        LinearOp::StoreOutputRange {
+            start,
+            count,
+            stride,
+        } => match key {
+            "start" => Some(Value::from(start as usize)),
+            "count" => Some(Value::from(count)),
+            "stride" => Some(Value::from(stride)),
+            "output_indices" => output_targets.map(Value::from_serialize),
+            _ => None,
+        },
         LinearOp::StoreOutput { src } => match key {
             "src" => Some(Value::from(src as usize)),
-            "output_index" => output_target.map(Value::from),
+            "output_index" => output_targets
+                .and_then(|targets| targets.first().copied())
+                .map(Value::from),
             _ => None,
         },
         _ => None,
     }
 }
 
-// SPEC_0021: Exception - exhaustive LinearOp key dispatch is the single catalog
-// used to enumerate every field exposed by the typed template object.
-// SPEC_0021: Exception - cohesive exhaustive flow stays contiguous so ordering remains auditable.
-#[allow(clippy::too_many_lines)]
-pub(super) fn op_keys(op: &solve::LinearOp) -> &'static [&'static str] {
+type OpKeys = &'static [&'static str];
+
+enum FieldFamily {
+    Load,
+    Call,
+    Arithmetic,
+    Region,
+    Product,
+    Layout,
+    Stateful,
+}
+
+pub(super) fn op_keys(op: &solve::LinearOp) -> OpKeys {
+    schema(op).1
+}
+
+/// Blocks and nested regions use the same ordered keys and field reader.
+/// Keep this exhaustive so a new instruction must choose both together.
+fn schema(op: &solve::LinearOp) -> (FieldFamily, OpKeys) {
+    use FieldFamily::{Arithmetic, Call, Layout, Load, Product, Region, Stateful};
     use solve::LinearOp;
     match op {
-        LinearOp::Const { .. } => &["kind", "dst", "value", "value_class", "bits"],
-        LinearOp::LoadTime { .. } => &["kind", "dst"],
-        LinearOp::LoadY { .. } | LinearOp::LoadP { .. } | LinearOp::LoadSeed { .. } => {
-            &["kind", "dst", "index"]
-        }
-        LinearOp::LoadFoldCarried { .. } => &["kind", "dst", "index"],
-        LinearOp::LoadFoldIndex { .. } => &["kind", "dst", "dimension"],
-        LinearOp::LoadFoldCapture { .. } => &["kind", "dst", "index"],
-        LinearOp::LoadFunctionConditionalCapture { .. } => &["kind", "dst", "index"],
+        LinearOp::Const { .. } => (Load, &["kind", "dst", "value", "value_class", "bits"]),
+        LinearOp::LoadTime { .. } => (Load, &["kind", "dst"]),
+        LinearOp::LoadY { .. }
+        | LinearOp::LoadP { .. }
+        | LinearOp::LoadSeed { .. }
+        | LinearOp::LoadFoldCarried { .. }
+        | LinearOp::LoadFoldCapture { .. }
+        | LinearOp::LoadFunctionConditionalCapture { .. } => (Load, &["kind", "dst", "index"]),
+        LinearOp::LoadFoldIndex { .. } => (Load, &["kind", "dst", "dimension"]),
         LinearOp::LoadFunctionConditionalCaptureRange { .. } => {
-            &["kind", "dst", "index_start", "count"]
+            (Load, &["kind", "dst", "index_start", "count"])
         }
         LinearOp::LoadIndexedP { .. } | LinearOp::LoadIndexedSeed { .. } => {
-            &["kind", "dst", "base", "count", "index_ref"]
+            (Load, &["kind", "dst", "base", "count", "index_ref"])
         }
         LinearOp::LoadIndexedRegister { .. }
         | LinearOp::LoadIndexedFoldCarried { .. }
-        | LinearOp::LoadIndexedFoldCapture { .. } => {
-            &["kind", "dst", "base", "stride", "dimensions", "indices"]
+        | LinearOp::LoadIndexedFoldCapture { .. } => (Load, INDEXED_ADDRESS),
+        LinearOp::Move { .. } => (Load, &["kind", "dst", "src"]),
+        LinearOp::LinearSolveComponent { .. } => (Product, tensors::LINEAR_SOLVE_COMPONENT),
+        LinearOp::DotProduct { .. } => (Product, tensors::DOT_PRODUCT),
+        LinearOp::MatrixMultiply { .. } => (Product, tensors::MATRIX_MULTIPLY),
+        LinearOp::TensorBinary { .. } => (Product, tensors::TENSOR_BINARY),
+        LinearOp::TensorIntegerPower { .. } => (Product, tensors::TENSOR_INTEGER_POWER),
+        LinearOp::TensorCross { .. } => {
+            (Product, &["kind", "dst", "lhs_start", "rhs_start", "lanes"])
         }
-        LinearOp::Move { .. } => &["kind", "dst", "src"],
-        LinearOp::LinearSolveComponent { .. } => {
-            &["kind", "dst", "matrix_start", "rhs_start", "n", "component"]
-        }
-        LinearOp::DotProduct { .. } => &[
-            "kind",
-            "dst",
-            "lhs_start",
-            "rhs_start",
-            "count",
-            "lhs_stride",
-            "rhs_stride",
-        ],
-        LinearOp::MatrixMultiply { .. } => &[
-            "kind",
-            "dst",
-            "lhs_start",
-            "rhs_start",
-            "rows",
-            "inner",
-            "columns",
-            "lanes",
-        ],
-        LinearOp::TensorBinary { .. } => &[
-            "kind",
-            "dst",
-            "operator",
-            "lhs_start",
-            "rhs_start",
-            "count",
-            "lhs_stride",
-            "rhs_stride",
-            "lanes",
-        ],
-        LinearOp::TensorIntegerPower { .. } => &[
-            "kind",
-            "dst",
-            "src_start",
-            "count",
-            "exponent",
-            "reciprocal",
-            "steps",
-            "lanes",
-        ],
-        LinearOp::TensorCross { .. } => &["kind", "dst", "lhs_start", "rhs_start", "lanes"],
-        LinearOp::TensorTranspose { .. } => &[
-            "kind",
-            "dst",
-            "src_start",
-            "rows",
-            "columns",
-            "element_width",
-            "lanes",
-        ],
-        LinearOp::TensorConcatenate { .. } => {
-            &["kind", "dst", "sources", "dimensions", "axis", "lanes"]
-        }
-        LinearOp::TensorUpdate { .. } => &[
-            "kind",
-            "dst",
-            "base_start",
-            "value_start",
-            "dimensions",
-            "subscripts",
-            "lanes",
-        ],
-        LinearOp::TensorFill { .. } => &["kind", "dst", "value_start", "count", "lanes"],
-        LinearOp::TensorIdentity { .. } => &["kind", "dst", "size", "lanes"],
-        LinearOp::TensorLoad { .. } => &[
-            "kind",
-            "dst",
-            "input",
-            "input_start",
-            "count",
-            "seed_start",
-            "lanes",
-        ],
-        LinearOp::Unary { .. } => &["kind", "dst", "operator", "arg"],
+        LinearOp::TensorTranspose { .. } => (Layout, tensors::TENSOR_TRANSPOSE),
+        LinearOp::TensorConcatenate { .. } => (Layout, tensors::TENSOR_CONCATENATE),
+        LinearOp::TensorUpdate { .. } => (Layout, tensors::TENSOR_UPDATE),
+        LinearOp::TensorFill { .. } => (Layout, &["kind", "dst", "value_start", "count", "lanes"]),
+        LinearOp::TensorIdentity { .. } => (Layout, &["kind", "dst", "size", "lanes"]),
+        LinearOp::TensorLoad { .. } => (Layout, tensors::TENSOR_LOAD),
+        LinearOp::Unary { .. } => (Arithmetic, &["kind", "dst", "operator", "arg"]),
         LinearOp::Binary { .. } | LinearOp::Compare { .. } => {
-            &["kind", "dst", "operator", "lhs", "rhs"]
+            (Arithmetic, &["kind", "dst", "operator", "lhs", "rhs"])
         }
-        LinearOp::Select { .. } => &["kind", "dst", "cond", "if_true", "if_false"],
-        LinearOp::StoreOutput { .. } => &["kind", "src", "output_index"],
-        LinearOp::StoreOutputRange { .. } => &[
-            "kind",
-            "start",
-            "count",
-            "stride",
-            "output_indices",
-            "output_span",
-        ],
-        LinearOp::TableBounds { .. } => &["kind", "dst", "table_id", "max"],
-        LinearOp::TableLookup { clock: Some(_), .. } => &[
-            "kind", "dst", "table_id", "column", "input", "start", "shift",
-        ],
-        LinearOp::TableNextEvent { clock: Some(_), .. } => {
-            &["kind", "dst", "table_id", "time", "start", "shift"]
-        }
-        LinearOp::TableLookup { .. } => &["kind", "dst", "table_id", "column", "input"],
-        LinearOp::TableNextEvent { .. } => &["kind", "dst", "table_id", "time"],
-        LinearOp::RandomInitialState { .. } => &[
-            "kind",
-            "dst",
-            "generator",
-            "local_seed",
-            "global_seed",
-            "state_len",
-            "state_index",
-        ],
-        LinearOp::RandomResult { .. } => &["kind", "dst", "generator", "state_start", "state_len"],
-        LinearOp::RandomState { .. } => &[
-            "kind",
-            "dst",
-            "generator",
-            "state_start",
-            "state_len",
-            "state_index",
-        ],
-        LinearOp::ImpureRandomInit { .. } => &["kind", "dst", "seed"],
-        LinearOp::ImpureRandom { .. } => &["kind", "dst", "id", "call_site"],
-        LinearOp::ImpureRandomInteger { .. } => &["kind", "dst", "id", "imin", "imax", "call_site"],
-        LinearOp::FunctionFold { .. } => &[
-            "kind",
-            "dst",
-            "initial_start",
-            "capture_start",
-            "carried_count",
-            "capture_count",
-            "register_count",
-            "domain",
-            "update",
-            "continuation",
-        ],
-        LinearOp::GuardedFunctionFold { .. } => &[
-            "kind",
-            "dst",
-            "initial_start",
-            "capture_start",
-            "activation",
-            "carried_count",
-            "capture_count",
-            "register_count",
-            "domain",
-            "update",
-            "continuation",
-        ],
-        LinearOp::FunctionConditional { .. } => &[
-            "kind",
-            "dst",
-            "capture_start",
-            "capture_count",
-            "conditional_region",
-            "target_widths",
-            "result_count",
-            "result_extent",
-            "arms",
-            "fallback_register_count",
-            "fallback",
-        ],
-        LinearOp::PureCallObservation { .. } => {
-            &["kind", "dst", "input_starts", "owner", "predicate_outputs"]
-        }
+        LinearOp::Select { .. } => (Arithmetic, &["kind", "dst", "cond", "if_true", "if_false"]),
+        LinearOp::StoreOutput { .. } => (Arithmetic, &["kind", "src", "output_index"]),
+        LinearOp::StoreOutputRange { .. } => (Arithmetic, STORE_OUTPUT_RANGE),
+        LinearOp::TableBounds { .. } => (Stateful, &["kind", "dst", "table_id", "max"]),
+        LinearOp::TableLookup { clock: Some(_), .. } => (Stateful, CLOCKED_TABLE_LOOKUP),
+        LinearOp::TableNextEvent { clock: Some(_), .. } => (Stateful, CLOCKED_TABLE_NEXT_EVENT),
+        LinearOp::TableLookup { .. } => (Stateful, &["kind", "dst", "table_id", "column", "input"]),
+        LinearOp::TableNextEvent { .. } => (Stateful, &["kind", "dst", "table_id", "time"]),
+        LinearOp::RandomInitialState { .. } => (Stateful, RANDOM_INITIAL_STATE),
+        LinearOp::RandomResult { .. } => (
+            Stateful,
+            &["kind", "dst", "generator", "state_start", "state_len"],
+        ),
+        LinearOp::RandomState { .. } => (Stateful, RANDOM_STATE),
+        LinearOp::ImpureRandomInit { .. } => (Stateful, &["kind", "dst", "seed"]),
+        LinearOp::ImpureRandom { .. } => (Stateful, &["kind", "dst", "id", "call_site"]),
+        LinearOp::ImpureRandomInteger { .. } => (Stateful, IMPURE_RANDOM_INTEGER),
+        LinearOp::FunctionFold { .. } => (Region, regions::FUNCTION_FOLD),
+        LinearOp::GuardedFunctionFold { .. } => (Region, regions::GUARDED_FUNCTION_FOLD),
+        LinearOp::FunctionConditional { .. } => (Region, regions::FUNCTION_CONDITIONAL),
+        LinearOp::PureCallObservation { .. } => (
+            Call,
+            &["kind", "dst", "input_starts", "owner", "predicate_outputs"],
+        ),
         LinearOp::PureCall { .. } | LinearOp::PureCallDirectional { .. } => {
-            &["kind", "dst", "input_starts", "owner"]
+            (Call, &["kind", "dst", "input_starts", "owner"])
         }
-        LinearOp::StoreOutputFoldTensorUpdate(_) => &[
-            "kind",
-            "output_start",
-            "source_base",
-            "source_stride",
-            "dimensions",
-            "updates",
-            "nodes",
-            "result",
-            "lanes",
-            "output_indices",
-        ],
-        LinearOp::StoreOutputFunctionFold { .. } => &[
-            "kind",
-            "output_start",
-            "initial",
-            "capture_start",
-            "carried_count",
-            "capture_count",
-            "register_count",
-            "domain",
-            "update",
-            "continuation",
-            "result_base",
-            "count",
-            "condition",
-            "nested_when_true",
-            "output_indices",
-        ],
+        LinearOp::StoreOutputFoldTensorUpdate(_) => {
+            (Region, regions::STORE_OUTPUT_FOLD_TENSOR_UPDATE)
+        }
+        LinearOp::StoreOutputFunctionFold { .. } => (Region, regions::STORE_OUTPUT_FUNCTION_FOLD),
     }
 }
+
+const INDEXED_ADDRESS: OpKeys = &["kind", "dst", "base", "stride", "dimensions", "indices"];
+
+const STORE_OUTPUT_RANGE: OpKeys = &[
+    "kind",
+    "start",
+    "count",
+    "stride",
+    "output_indices",
+    "output_span",
+];
+
+const CLOCKED_TABLE_LOOKUP: OpKeys = &[
+    "kind", "dst", "table_id", "column", "input", "start", "shift",
+];
+
+const CLOCKED_TABLE_NEXT_EVENT: OpKeys = &["kind", "dst", "table_id", "time", "start", "shift"];
+
+const RANDOM_INITIAL_STATE: OpKeys = &[
+    "kind",
+    "dst",
+    "generator",
+    "local_seed",
+    "global_seed",
+    "state_len",
+    "state_index",
+];
+
+const RANDOM_STATE: OpKeys = &[
+    "kind",
+    "dst",
+    "generator",
+    "state_start",
+    "state_len",
+    "state_index",
+];
+
+const IMPURE_RANDOM_INTEGER: OpKeys = &["kind", "dst", "id", "imin", "imax", "call_site"];
 
 fn random_generator_tag(generator: solve::RandomGenerator) -> &'static str {
     match generator {

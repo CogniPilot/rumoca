@@ -3,6 +3,9 @@
 
 //! Each acquired cell is committed by atomic rename only after its evidence passes validation.
 
+#[cfg(test)]
+mod tests;
+
 use super::{Args, Case, Context, Engine, Method, Plan, Robot, Sample};
 use crate::benchmark_cmd::microduck_cuda::hash;
 use anyhow::{Context as _, Result, ensure};
@@ -16,9 +19,6 @@ use std::{
     process::{Command, ExitStatus},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
-
-#[cfg(test)]
-mod tests;
 
 pub(super) const FORMAT: u32 = 3;
 

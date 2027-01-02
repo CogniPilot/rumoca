@@ -1,3 +1,6 @@
+#[cfg(test)]
+mod tests;
+
 use super::*;
 use serde_json::Value;
 
@@ -116,6 +119,3 @@ pub(super) fn selected_promoted_baseline(
     );
     Ok(derived)
 }
-
-#[cfg(test)]
-mod tests;

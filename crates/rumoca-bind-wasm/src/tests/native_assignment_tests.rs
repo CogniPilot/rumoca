@@ -1,3 +1,4 @@
+use super::native_execution::NativeExecution;
 use super::*;
 
 // Every loop covers its target in two halves, so no loop is one compact
@@ -25,8 +26,6 @@ end NativeImage;
 "#;
 
 #[test]
-// SPEC_0021: Exception - one fixture checks issued order, portable execution, changing inputs, and result bits.
-#[allow(clippy::too_many_lines)]
 fn prepare_native_assignments_uses_issued_two_stage_modelica_values() {
     let _lock = session_test_guard();
     let text =
@@ -45,92 +44,12 @@ fn prepare_native_assignments_uses_issued_two_stage_modelica_values() {
     .unwrap();
     assert_ne!(changed["source_sha256"], artifact["source_sha256"]);
     assert_ne!(stage_modules(&changed), stage_modules(&artifact));
-    let engine = wasmi::Engine::default();
-    let mut store = wasmi::Store::new(&engine, ());
-    let memory = wasmi::Memory::new(
-        &mut store,
-        wasmi::MemoryType::new(
-            artifact["abi"]["memory_pages"].as_u64().unwrap() as u32,
-            None,
-        ),
-    )
-    .unwrap();
-    let mut linker = wasmi::Linker::new(&engine);
-    linker.define("env", "memory", memory).unwrap();
-    let pointers = ["y_offset", "p_offset", "seed_offset", "output_offset"]
-        .map(|name| artifact["abi"][name].as_i64().unwrap() as i32);
-    let stages = artifact["stages"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|stage| {
-            let bytes = stage["module_bytes"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|value| value.as_u64().unwrap() as u8)
-                .collect::<Vec<_>>();
-            let module = wasmi::Module::new(&engine, &bytes[..]).unwrap();
-            let instance = linker
-                .instantiate(&mut store, &module)
-                .unwrap()
-                .start(&mut store)
-                .unwrap();
-            (
-                instance
-                    .get_typed_func::<(i32, i32, f64, i32, i32), ()>(&store, "eval_residual")
-                    .unwrap(),
-                stage["target_start"].as_u64().unwrap() as usize,
-                stage["target_count"].as_u64().unwrap() as usize,
-            )
-        })
-        .collect::<Vec<_>>();
-    let write =
-        |memory: wasmi::Memory, store: &mut wasmi::Store<()>, offset: usize, values: &[f64]| {
-            let bytes = values
-                .iter()
-                .flat_map(|value| value.to_le_bytes())
-                .collect::<Vec<_>>();
-            memory.write(store, offset, &bytes).unwrap();
-        };
+    let mut execution = NativeExecution::new(&artifact);
     for frame in 0..8 {
         let rgb = (0..48)
             .map(|index| ((index * 7 + frame * 13) % 255) as f64 / 255.0)
             .collect::<Vec<_>>();
-        write(memory, &mut store, pointers[0] as usize, &[f64::NAN; 32]);
-        write(memory, &mut store, pointers[1] as usize, &rgb);
-        for (kernel, target, count) in &stages {
-            kernel
-                .call(
-                    &mut store,
-                    (
-                        pointers[0],
-                        pointers[1],
-                        frame as f64,
-                        pointers[2],
-                        pointers[3],
-                    ),
-                )
-                .unwrap();
-            let mut bytes = vec![0; count * 8];
-            memory
-                .read(&store, pointers[3] as usize, &mut bytes)
-                .unwrap();
-            memory
-                .write(&mut store, pointers[0] as usize + target * 8, &bytes)
-                .unwrap();
-        }
-        let mut bytes = vec![0; 32 * 8];
-        memory
-            .read(&store, pointers[0] as usize, &mut bytes)
-            .unwrap();
-        let values = bytes
-            .as_chunks::<8>()
-            .0
-            .iter()
-            .copied()
-            .map(f64::from_le_bytes)
-            .collect::<Vec<_>>();
+        let values = execution.evaluate(&rgb, frame as f64);
         let layout = &artifact["var_layout"]["bindings"];
         let gray_start = layout["gray"]["Y"]["index"].as_u64().unwrap() as usize;
         let score_start = layout["score"]["Y"]["index"].as_u64().unwrap() as usize;

@@ -57,98 +57,55 @@ struct ReviewAudit {
 struct ReviewRule {
     id: &'static str,
     severity: &'static str,
-    needles: fn() -> Vec<String>,
+    needles: &'static [&'static str],
 }
 
 const REVIEW_RULES: &[ReviewRule] = &[
     ReviewRule {
         id: "silent-default",
         severity: "high",
-        needles: silent_default_needles,
+        needles: &["unwrap_or(0.0)", "unwrap_or_default()", "Value::UNDEFINED"],
     },
     ReviewRule {
         id: "source-provenance",
         severity: "high",
-        needles: source_provenance_needles,
+        needles: &["SourceId(0)", "Span::DUMMY"],
     },
     ReviewRule {
         id: "panic-discipline",
         severity: "medium",
-        needles: panic_discipline_needles,
+        needles: &[
+            concat!("panic", "!("),
+            concat!("todo", "!("),
+            concat!("unimplemented", "!("),
+        ],
     },
     ReviewRule {
         id: "unsafe-added",
         severity: "high",
-        needles: unsafe_needles,
+        needles: &[concat!("unsafe", " {")],
     },
     ReviewRule {
         id: "expect-audit",
         severity: "medium",
-        needles: expect_needles,
+        needles: &[".expect("],
     },
     ReviewRule {
         id: "unordered-collection-audit",
         severity: "low",
-        needles: unordered_collection_needles,
+        needles: &[
+            "HashMap<",
+            "HashSet<",
+            "std::collections::HashMap",
+            "std::collections::HashSet",
+        ],
     },
     ReviewRule {
         id: "float-epsilon-audit",
         severity: "low",
-        needles: float_epsilon_needles,
+        needles: &["f64::EPSILON"],
     },
 ];
-
-fn silent_default_needles() -> Vec<String> {
-    ["unwrap_or(0.0)", "unwrap_or_default()", "Value::UNDEFINED"]
-        .into_iter()
-        .map(str::to_string)
-        .collect()
-}
-
-fn source_provenance_needles() -> Vec<String> {
-    ["SourceId(0)", "Span::DUMMY"]
-        .into_iter()
-        .map(str::to_string)
-        .collect()
-}
-
-fn panic_discipline_needles() -> Vec<String> {
-    [
-        concat!("panic", "!("),
-        concat!("todo", "!("),
-        concat!("unimplemented", "!("),
-    ]
-    .into_iter()
-    .map(str::to_string)
-    .collect()
-}
-
-fn unsafe_needles() -> Vec<String> {
-    [concat!("unsafe", " {")]
-        .into_iter()
-        .map(str::to_string)
-        .collect()
-}
-
-fn expect_needles() -> Vec<String> {
-    [".expect("].into_iter().map(str::to_string).collect()
-}
-
-fn unordered_collection_needles() -> Vec<String> {
-    [
-        "HashMap<",
-        "HashSet<",
-        "std::collections::HashMap",
-        "std::collections::HashSet",
-    ]
-    .into_iter()
-    .map(str::to_string)
-    .collect()
-}
-
-fn float_epsilon_needles() -> Vec<String> {
-    ["f64::EPSILON"].into_iter().map(str::to_string).collect()
-}
 
 pub(crate) fn run(args: ReviewScanArgs, repo_root: &Path) -> Result<()> {
     let files = changed_rust_files(repo_root, &args.base, &args.head)?;
@@ -244,13 +201,18 @@ fn build_repo_audit(repo_root: &Path) -> Result<ReviewAudit> {
     Ok(audit)
 }
 
+// Number before filtering so both reports refer to the original source.
+fn review_lines(content: &str) -> impl Iterator<Item = (usize, &str)> {
+    content
+        .lines()
+        .enumerate()
+        .filter(|(_, line)| !line.trim_start().starts_with("//"))
+        .map(|(index, line)| (index + 1, line))
+}
+
 fn audit_metrics_for_content(content: &str) -> AuditMetrics {
     let mut metrics = AuditMetrics::default();
-    for line in content.lines() {
-        let trimmed = line.trim_start();
-        if trimmed.starts_with("//") {
-            continue;
-        }
+    for (_, line) in review_lines(content) {
         metrics.expect_calls += line.matches(".expect(").count();
         metrics.hashmap_mentions += line.matches("HashMap").count();
         metrics.hashset_mentions += line.matches("HashSet").count();
@@ -352,58 +314,32 @@ fn scan_files(
 
 fn scan_content(path: &str, content: &str) -> Vec<ReviewFinding> {
     let mut findings = Vec::new();
-    for (line_idx, line) in content.lines().enumerate() {
-        let trimmed = line.trim_start();
-        if trimmed.starts_with("//") {
-            continue;
-        }
+    for (number, line) in review_lines(content) {
+        let mut report = |severity, rule| {
+            findings.push(ReviewFinding {
+                severity,
+                rule,
+                path: path.to_string(),
+                line: number,
+                excerpt: line.trim().to_string(),
+            });
+        };
         for rule in REVIEW_RULES {
-            let needles = (rule.needles)();
-            if needles.iter().any(|needle| line.contains(needle)) {
-                findings.push(ReviewFinding {
-                    severity: rule.severity,
-                    rule: rule.id,
-                    path: path.to_string(),
-                    line: line_idx + 1,
-                    excerpt: line.trim().to_string(),
-                });
+            if rule.needles.iter().any(|needle| line.contains(needle)) {
+                report(rule.severity, rule.id);
             }
         }
         if line_trips_target_encoder_boundary(path, line) {
-            findings.push(ReviewFinding {
-                severity: "high",
-                rule: "boundary-target-encoder",
-                path: path.to_string(),
-                line: line_idx + 1,
-                excerpt: line.trim().to_string(),
-            });
+            report("high", "boundary-target-encoder");
         }
         if line_trips_eval_dae_backend_boundary(path, line) {
-            findings.push(ReviewFinding {
-                severity: "high",
-                rule: "boundary-eval-dae-backend",
-                path: path.to_string(),
-                line: line_idx + 1,
-                excerpt: line.trim().to_string(),
-            });
+            report("high", "boundary-eval-dae-backend");
         }
         if line_trips_facade_export_boundary(path, line) {
-            findings.push(ReviewFinding {
-                severity: "medium",
-                rule: "boundary-facade-export",
-                path: path.to_string(),
-                line: line_idx + 1,
-                excerpt: line.trim().to_string(),
-            });
+            report("medium", "boundary-facade-export");
         }
         if line_trips_ir_behavior_boundary(path, line) {
-            findings.push(ReviewFinding {
-                severity: "high",
-                rule: "boundary-ir-behavior",
-                path: path.to_string(),
-                line: line_idx + 1,
-                excerpt: line.trim().to_string(),
-            });
+            report("high", "boundary-ir-behavior");
         }
     }
     findings
@@ -524,6 +460,23 @@ fn g() {
         assert_eq!(findings[0].rule, "silent-default");
         assert_eq!(findings[0].line, 3);
         assert_eq!(findings[1].rule, "panic-discipline");
+    }
+
+    #[test]
+    fn changed_lines_report_each_rule_once_but_audit_counts_occurrences() {
+        let line = "a.expect(\"one\"); b.expect(\"two\"); f64::EPSILON;";
+        let source = format!("  // {line}\r\n\r\n  {line}  ");
+        let findings = scan_content("crates/example/src/lib.rs", &source);
+        assert_eq!(findings.len(), 2);
+        assert_eq!(findings[0].rule, "expect-audit");
+        assert_eq!(findings[1].rule, "float-epsilon-audit");
+        for finding in findings {
+            assert_eq!(finding.line, 3);
+            assert_eq!(finding.excerpt, line);
+        }
+        let metrics = audit_metrics_for_content(&source);
+        assert_eq!(metrics.expect_calls, 2);
+        assert_eq!(metrics.f64_epsilon_mentions, 1);
     }
 
     #[test]

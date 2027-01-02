@@ -1,7 +1,8 @@
-use super::*;
-
 #[cfg(unix)]
 mod offline;
+
+use super::*;
+
 use clap::Parser;
 use serde_json::{Value, json};
 

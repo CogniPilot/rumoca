@@ -2,12 +2,6 @@
 // source sync, compile, and LSP behaviors. split plan: move each behavior
 // family into dedicated test modules under src/tests/.
 
-use super::*;
-use rumoca_compile::compile::{reset_session_cache_stats, session_cache_stats};
-use std::time::{SystemTime, UNIX_EPOCH};
-
-use crate::source_root_api::sync_workspace_sources_with_cache_root_for_tests;
-
 mod compile_wire_tests;
 #[cfg(any(feature = "sim-wasm", feature = "sim-bdf", feature = "sim-rk45"))]
 mod compiled_model_tests;
@@ -20,6 +14,8 @@ mod input_event_tests;
 mod lsp_diagnostics_tests;
 #[cfg(all(not(target_arch = "wasm32"), feature = "native-assignments"))]
 mod native_assignment_tests;
+#[cfg(all(not(target_arch = "wasm32"), feature = "native-assignments"))]
+mod native_execution;
 #[cfg(all(not(target_arch = "wasm32"), feature = "native-assignments"))]
 mod native_mixed_assignment_tests;
 #[cfg(feature = "sim-rk45")]
@@ -49,6 +45,12 @@ mod user_guide_scenario_tests;
 mod user_guide_sources;
 mod wasm_cache_tests;
 mod workspace_config_api_tests;
+
+use super::*;
+use rumoca_compile::compile::{reset_session_cache_stats, session_cache_stats};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use crate::source_root_api::sync_workspace_sources_with_cache_root_for_tests;
 
 static SESSION_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 

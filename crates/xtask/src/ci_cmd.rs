@@ -1,5 +1,8 @@
 //! `cargo xtask ci`: read-only views of the hosted CI through the `gh` CLI.
 
+#[cfg(test)]
+mod tests;
+
 use anyhow::{Context, Result, bail};
 use clap::{Args, Subcommand};
 use serde_json::Value;
@@ -164,6 +167,3 @@ fn report(runs: &[CiRun], gh: &mut GhRunner<'_>) -> Result<()> {
     }
     Ok(())
 }
-
-#[cfg(test)]
-mod tests;

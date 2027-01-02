@@ -1,18 +1,18 @@
 //! The OpenModelica nightly roster is independent of Rumoca's MSL baseline.
 //! Resolve targets before any compilation and keep even absent jobs visible.
-use anyhow::{Context, Result, ensure};
-use clap::Subcommand;
-use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
-use std::fs;
-use std::path::{Path, PathBuf};
-
 mod local;
 mod plan;
 mod report;
 mod stage;
 #[cfg(test)]
 mod tests;
+
+use anyhow::{Context, Result, ensure};
+use clap::Subcommand;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::fs;
+use std::path::{Path, PathBuf};
 
 const CONFIG: &str = "https://raw.githubusercontent.com/OpenModelica/OpenModelicaLibraryTesting/master/configs/conf.json";
 const INDEX: &str = "https://libraries.openmodelica.org/index/v1/index.json";

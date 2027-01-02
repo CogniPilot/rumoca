@@ -4,7 +4,9 @@
 //! a shared scanning-helper module plus test modules grouped by logical unit.
 //! Every child uses the normal `size_and_validation/` module hierarchy.
 
+mod attributes;
 mod helpers;
+mod module_layout;
 
 mod span_debt;
 

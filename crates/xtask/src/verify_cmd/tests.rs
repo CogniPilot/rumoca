@@ -1,3 +1,5 @@
+pub(crate) mod cargo_target_directory;
+
 use super::{
     LocalMslRunPlan, MSL_FULL_TEST_FEATURE, MslCargoSetupTimingStep, MslCiEnvironment,
     MslHotspotModelResult, MslHotspotSummary, ParityConfigLock, VERIFY_SUITE_STEPS,
@@ -11,8 +13,6 @@ use std::path::PathBuf;
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
-
-pub(crate) mod cargo_target_directory;
 
 fn step_argvs(suite: VerifySuite) -> Vec<Vec<&'static str>> {
     VERIFY_SUITE_STEPS

@@ -12,6 +12,10 @@
 //! information only: they drift between runs and say nothing about the change
 //! under review.
 
+pub(crate) mod source_inventory;
+#[cfg(test)]
+mod tests;
+
 use anyhow::{Context, Result, bail, ensure};
 use clap::Args as ClapArgs;
 use serde::{Deserialize, Serialize};
@@ -20,8 +24,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-
-pub(crate) mod source_inventory;
 
 const DEFAULT_BASELINE_FILE_REL: &str = "crates/xtask/coverage/line-coverage-baseline.json";
 const DEFAULT_CANDIDATES_FILE_REL: &str = "target/llvm-cov/trim-candidates.json";
@@ -740,6 +742,3 @@ fn unix_timestamp_seconds() -> u64 {
         .map(|duration| duration.as_secs())
         .unwrap_or(0)
 }
-
-#[cfg(test)]
-mod tests;

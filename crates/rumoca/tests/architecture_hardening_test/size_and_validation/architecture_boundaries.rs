@@ -1,55 +1,16 @@
 //! Crate/module architecture boundary gates.
 
 use super::super::*;
+use super::module_layout;
 use proc_macro2::{TokenStream, TokenTree};
-use syn::Meta;
-use syn::punctuated::Punctuated;
-use syn::token::Comma;
-use syn::visit::Visit;
 
-#[derive(Default)]
-struct ModuleSourcePathAttributeVisitor {
-    found: bool,
-}
-
-impl<'ast> Visit<'ast> for ModuleSourcePathAttributeVisitor {
-    fn visit_attribute(&mut self, attribute: &'ast syn::Attribute) {
-        self.found |= meta_contains_module_source_path(&attribute.meta);
-        syn::visit::visit_attribute(self, attribute);
-    }
-}
-
-fn meta_contains_module_source_path(meta: &Meta) -> bool {
-    match meta {
-        Meta::NameValue(name_value) => name_value.path.is_ident("path"),
-        Meta::List(list) if list.path.is_ident("cfg_attr") => list
-            .parse_args_with(Punctuated::<Meta, Comma>::parse_terminated)
-            .is_ok_and(|nested| nested.iter().any(meta_contains_module_source_path)),
-        Meta::Path(_) | Meta::List(_) => false,
-    }
-}
-
-fn source_has_module_source_path_attribute(source: &str) -> Result<bool, syn::Error> {
-    let file = syn::parse_file(source)?;
-    let mut visitor = ModuleSourcePathAttributeVisitor::default();
-    visitor.visit_file(&file);
-    Ok(visitor.found)
+fn source_has_module_source_path_attribute(source: &str) -> syn::Result<bool> {
+    module_layout::has_path_override(&syn::parse_file(source)?)
 }
 
 #[test]
 fn test_all_rust_modules_use_content_based_paths() {
-    let root = workspace_root();
-    let mut sources = Vec::new();
-    collect_rs_files(&root.join("crates"), &mut sources);
-    let mut offenders = Vec::new();
-    for path in sources {
-        let source = fs::read_to_string(&path).expect("read Rust source");
-        let has_override = source_has_module_source_path_attribute(&source)
-            .unwrap_or_else(|error| panic!("parse {} as Rust source: {error}", path.display()));
-        if has_override {
-            offenders.push(path.display().to_string());
-        }
-    }
+    let offenders = &module_layout::workspace().overrides;
     assert!(
         offenders.is_empty(),
         "all modules must use Rust's content-based source layout; module source-path \
@@ -61,6 +22,7 @@ attributes are architecture violations: {offenders:#?}"
 fn module_source_path_gate_catches_direct_and_conditional_attributes() {
     for source in [
         r#"#[path = "alternate.rs"] mod child;"#,
+        r#"#[r#cfg_attr(true, cfg_attr(all(), r#path = "alternate.rs"))] mod child;"#,
         r#"#[cfg_attr(unix, path = "alternate.rs")] mod child;"#,
         r#"#[cfg_attr(any(unix, windows), cfg_attr(test, path = "alternate.rs"))] mod child;"#,
     ] {
@@ -200,7 +162,7 @@ fn test_production_sources_do_not_use_non_generated_includes() {
 
 #[test]
 fn test_content_split_module_roots_declare_submodules_before_imports() {
-    let root = workspace_root();
+    let layout = module_layout::workspace();
     let module_roots = [
         "crates/rumoca/src/cli.rs",
         "crates/rumoca-eval-dae/src/numeric.rs",
@@ -223,29 +185,20 @@ fn test_content_split_module_roots_declare_submodules_before_imports() {
         "crates/xtask/src/verify_cmd/msl_quality_baseline.rs",
     ];
     for relative in module_roots {
-        let source = fs::read_to_string(root.join(relative)).expect("read module root");
-        let first_import = source
-            .lines()
-            .position(|line| line.trim_start().starts_with("use "))
-            .expect("content-split module root has imports");
-        let lines = source.lines().collect::<Vec<_>>();
-        let misplaced = lines.iter().enumerate().find(|(line_index, line)| {
-            *line_index > first_import && external_module_declaration(line)
-        });
+        assert!(
+            layout.importing.contains(Path::new(relative)),
+            "content-split module root {relative} must exist and have imports"
+        );
+        let prefix = format!("{relative}:");
+        let misplaced = layout
+            .misplaced
+            .iter()
+            .find(|line| line.starts_with(&prefix));
         assert!(
             misplaced.is_none(),
             "{relative} must declare external submodules before imports: {misplaced:?}"
         );
     }
-}
-
-fn external_module_declaration(line: &str) -> bool {
-    let trimmed = line.trim_start();
-    let Some(mod_index) = trimmed.find("mod ") else {
-        return false;
-    };
-    let prefix = &trimmed[..mod_index];
-    (prefix.is_empty() || prefix.starts_with("pub")) && trimmed.ends_with(';')
 }
 
 #[test]
