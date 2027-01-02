@@ -28,12 +28,12 @@ mod expressions;
 mod faults;
 mod functions;
 mod fusion;
-pub use fusion::{Action, TerminalPlan};
 mod row_contraction;
 
 #[cfg(test)]
 mod tests;
 
+pub use fusion::{Action, TerminalPlan};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;

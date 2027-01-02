@@ -8,6 +8,16 @@ from ad import compare_ad, oracle
 
 
 class DerivativeTests(unittest.TestCase):
+    def test_terminal_projection_requires_plan_and_emitted_stores(self):
+        compare_ad.check_destinations(None, "", False)
+        with self.assertRaises(ValueError):
+            compare_ad.check_destinations(None, "", True)
+        plan = {"direct": [3, 4, 5, 6], "normal_status": 0, "operations": []}
+        with self.assertRaises(ValueError):
+            compare_ad.check_destinations(plan, "", False)
+        with self.assertRaisesRegex(ValueError, "coverage"):
+            compare_ad.check_destinations(plan, "", True)
+
     def test_every_output_is_checked(self):
         data = bytearray().join(
             struct.pack("<13f", *oracle.reference(row)) for row in oracle.inputs()

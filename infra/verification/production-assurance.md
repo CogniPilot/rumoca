@@ -50,6 +50,20 @@ configuration. Keep the entry pin even if no source buffers survived.
 The companion supplies artifact identities to the project evidence index.
 Measurements, requirements coverage and project approvals stay separate.
 
+The schedule binds the optional DoStep `terminal_plan`. A null plan keeps
+the original stores and status packing. For the shared straight-line
+subset, Solve checks that every input read precedes publication, all six
+signal slots receive false, and no later operation can signal or fault.
+Each projected aggregate requires one disjoint output field and a complete
+ordered cover by in-bounds constant coordinates. The template writes the
+same scalar at its original operation ordinal, skips the redundant copies
+and publishes zero status. The caller must provide exclusive access to the
+instance during the step. This preserves the public call boundary without
+assuming finite inputs. The declared scratch reservation remains unchanged.
+Replay compares the entire plan against a fresh deployment. For the generic
+`MatchedAD` comparison, check both the portable and `--share-calls` reports
+and the exceptional-input corpus before accepting a change.
+
 ### What the checked bounds cover
 
 The optional `rumoca.deployed-resources.v1` receipt is limited to a

@@ -30,6 +30,8 @@ int main(void) {
         memcpy(state.x, input, sizeof state.x);
         memcpy(state.direction, input + 3, sizeof state.direction);
         memcpy(state.seed, input + 6, sizeof state.seed);
+        /* A stale nonzero public mask must never survive a successful call. */
+        state.rumoca_galec_error_signal_status = UINT32_MAX;
         MatchedAD_dostep(&state);
         uint32_t output[14];
         memcpy(output, state.y, sizeof state.y);

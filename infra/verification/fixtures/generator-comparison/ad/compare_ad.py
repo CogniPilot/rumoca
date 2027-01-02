@@ -1,6 +1,7 @@
 """Compile and check a combined binary32 primal, Jacobian, JVP and VJP."""
 
 import argparse
+import itertools
 import json
 import math
 import os
@@ -15,9 +16,11 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
+sys.path.insert(0, str(HERE.parents[2]))
 
 import compare
 import metrics
+import replay_efmu
 from ad import generators, oracle, rotation
 from compare import ARM, COMMON, digest, run
 
@@ -34,6 +37,35 @@ LIMITS = {
     "symforce": (400, 0, 168, 264),
 }
 AXES = ("flash", "scratch", "stack", "peak_ram")
+
+
+def check_destinations(plan, source, shared):
+    """Pin the four MatchedAD output slots and row-major DoStep stores."""
+    if not shared:
+        if plan is not None:
+            raise ValueError("portable MatchedAD unexpectedly uses a terminal plan")
+        return
+    if not plan or plan["direct"] != [3, 4, 5, 6] or plan["normal_status"] != 0:
+        raise ValueError("missing MatchedAD direct outputs or wrong terminal status")
+    outputs = [("y", (2,)), ("J", (2, 3)), ("tangent", (2,)), ("pullback", (3,))]
+    expected, stores = [], []
+    for slot, (name, shape) in enumerate(outputs, 3):
+        for indices in itertools.product(*map(range, shape)):
+            expected.append({"slot": slot, "indices": list(indices)})
+            stores.append(name + "".join(f"[{i}]" for i in indices))
+    cells = [a["cell"] for a in plan["operations"] if isinstance(a, dict)]
+    if cells != expected:
+        raise ValueError("wrong MatchedAD terminal cell order or coverage")
+    body = source.partition("void MatchedAD_dostep(")[2].partition("\n}")[0]
+    body = re.sub(r"/\*.*?\*/", "", body, flags=re.DOTALL)
+    if (
+        re.findall(r"self->(\w+(?:\[\d+\])+)\s*=", body) != stores
+        or re.findall(r"self->rumoca_galec_error_signal_status\s*=\s*([^;]+);", body)
+        != ["0u"]
+        or "ctx->" in body
+        or "memcpy(" in body
+    ):
+        raise ValueError("MatchedAD DoStep did not render the terminal plan")
 
 
 def margins(generator, arm):
@@ -354,6 +386,8 @@ def main():
                 HERE.parent / "requirements.txt",
                 HERE.parent / "compare.py",
                 HERE.parent / "metrics.py",
+                Path(replay_efmu.__file__),
+                Path(replay_efmu.__file__),
                 *sorted(HERE.glob("*.*")),
             ]
             if p.is_file()
@@ -366,7 +400,18 @@ def main():
             os.chdir(folder)
             result = measure(generator, args)
             if generator == "rumoca":
-                source = next(Path("product").rglob("MatchedAD.c")).read_text()
+                archive = Path("product/MatchedAD.efmu")
+                receipt, files = replay_efmu.package(archive)
+                if receipt["solve_blake3"] != result["solve_blake3"]:
+                    raise ValueError("MatchedAD receipt and C Solve digests differ")
+                source = files["ProductionCode/MatchedAD.c"].decode()
+                check_destinations(
+                    receipt["schedule"]["terminal_plan"], source, args.share_calls
+                )
+                result["schedule_sha256"] = receipt["schedule_sha256"]
+                result["receipt_sha256"] = digest(
+                    archive.with_suffix(".efmu.evidence.json")
+                )
                 marker = re.search(r"static call representatives: ([0-9,]+)", source)
                 entries = [int(v) for v in marker[1].split(",")] if marker else []
                 expected = [0, 1, 2, 3, 4, 5, 6, 7, 2, 3, 4] if args.share_calls else []
