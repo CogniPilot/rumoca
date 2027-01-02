@@ -1096,54 +1096,6 @@ impl TypeChecker {
         ctx.function_names = std::sync::Arc::new(function_names_by_declaration(tree));
     }
 
-    /// Collect the enclosing class and all its ancestors via extends chains.
-    ///
-    /// Tracks resolution context so that relative extends names are resolved
-    /// relative to the package where the parent class was found.
-    fn collect_ancestor_classes<'a>(tree: &'a ClassTree, class_name: &str) -> Vec<&'a ClassDef> {
-        let mut result = Vec::new();
-        // Queue entries: (extends_name, resolution_context)
-        let mut queue: Vec<(String, String)> =
-            vec![(class_name.to_string(), class_name.to_string())];
-        let mut visited = std::collections::HashSet::new();
-        while let Some((name, context)) = queue.pop() {
-            if !visited.insert(name.clone()) {
-                continue;
-            }
-            let (class_def, resolved_qname) =
-                Self::resolve_class_name_with_qname(tree, &name, &context);
-            let Some(class_def) = class_def else { continue };
-            let qname = resolved_qname.unwrap_or_else(|| name.clone());
-            for ext in &class_def.extends {
-                queue.push((ext.base_name.to_string(), qname.clone()));
-            }
-            result.push(class_def);
-        }
-        result
-    }
-
-    /// Resolve a potentially relative class name using scope-based lookup.
-    /// Returns the class definition and the resolved qualified name.
-    fn resolve_class_name_with_qname<'a>(
-        tree: &'a ClassTree,
-        name: &str,
-        context: &str,
-    ) -> (Option<&'a ClassDef>, Option<String>) {
-        // Try fully qualified first
-        if let Some(cls) = tree.get_class_by_qualified_name(name) {
-            return (Some(cls), Some(name.to_string()));
-        }
-        // Try prepending the context class and its enclosing classes,
-        // walked through the scope tree.
-        for scope in std::iter::once(context).chain(tree.enclosing_class_names_of(context)) {
-            let qualified = format!("{scope}.{name}");
-            if let Some(cls) = tree.get_class_by_qualified_name(&qualified) {
-                return (Some(cls), Some(qualified));
-            }
-        }
-        (None, None)
-    }
-
     /// Multi-pass dimension evaluation for all dimension types (MLS §10.1).
     ///
     /// Iterates until no progress is made, handling dependencies between:

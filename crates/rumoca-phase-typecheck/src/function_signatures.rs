@@ -306,12 +306,11 @@ fn nested_type_specializations(
 }
 
 pub(crate) fn class_hierarchy(tree: &ClassTree, root_def_id: DefId) -> Vec<DefId> {
-    const MAX_DEPTH: usize = 64;
     let mut hierarchy = Vec::new();
-    let mut pending = vec![(root_def_id, 0usize)];
+    let mut pending = vec![root_def_id];
     let mut visited = HashSet::new();
-    while let Some((def_id, depth)) = pending.pop() {
-        if depth > MAX_DEPTH || !visited.insert(def_id) {
+    while let Some(def_id) = pending.pop() {
+        if !visited.insert(def_id) {
             continue;
         }
         hierarchy.push(def_id);
@@ -323,8 +322,7 @@ pub(crate) fn class_hierarchy(tree: &ClassTree, root_def_id: DefId) -> Vec<DefId
                 .extends
                 .iter()
                 .filter_map(|extend| extend.base_def_id)
-                .rev()
-                .map(|base_def_id| (base_def_id, depth + 1)),
+                .rev(),
         );
     }
     hierarchy

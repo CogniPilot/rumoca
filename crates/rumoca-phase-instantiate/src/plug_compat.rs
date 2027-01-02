@@ -16,8 +16,6 @@ use rustc_hash::FxHashSet;
 /// - expandable connectors (TYPE-016)
 /// - purity: an impure replacement needs an impure constraint (TYPE-021)
 /// - finality: a final constraint requires a final replacement (TYPE-026)
-/// - transitively non-replaceable constraints require a transitively
-///   non-replaceable replacement (TYPE-022)
 pub(crate) fn class_flags_compatible(
     tree: &ast::ClassTree,
     subtype: &ast::ClassDef,
@@ -26,7 +24,15 @@ pub(crate) fn class_flags_compatible(
     let Some(supertype) = supertype else {
         return true;
     };
-    if subtype.class_type != supertype.class_type {
+    use rumoca_core::ClassType::{Block, Model, Record, Type};
+    // MLS §6.4 groups Model with Block, and Type with Record. The
+    // remaining interface requirements still apply within each group.
+    if subtype.class_type != supertype.class_type
+        && !matches!(
+            (&subtype.class_type, &supertype.class_type),
+            (Model | Block, Model | Block) | (Type | Record, Type | Record)
+        )
+    {
         return false;
     }
     if !enumeration_constraints_compatible(
@@ -54,11 +60,6 @@ pub(crate) fn class_flags_compatible(
         return false;
     }
     if supertype.is_final && !subtype.is_final {
-        return false;
-    }
-    // The `replaceable` prefix on the subtype's own declaration describes its
-    // slot, not its interface, so only its elements are compared (MLS §7.3).
-    if is_transitively_non_replaceable(supertype) && has_replaceable_elements(subtype) {
         return false;
     }
     true
@@ -106,28 +107,6 @@ fn effective_enumeration<'a>(
     }
 }
 
-fn has_replaceable_elements(class: &ast::ClassDef) -> bool {
-    class.components.values().any(|comp| comp.is_replaceable)
-        || class.classes.values().any(|nested| nested.is_replaceable)
-}
-
-/// MLS §6.4: a class is transitively non-replaceable when neither it nor any
-/// of its elements are replaceable (shallow walk over local elements; extends
-/// targets are not followed because the resolved tree is not available here —
-/// this is the conservative direction for a constraint check).
-fn is_transitively_non_replaceable(class: &ast::ClassDef) -> bool {
-    if class.is_replaceable {
-        return false;
-    }
-    if class.components.iter().any(|(_, comp)| comp.is_replaceable) {
-        return false;
-    }
-    !class
-        .classes
-        .iter()
-        .any(|(_, nested)| nested.is_replaceable)
-}
-
 /// MLS §6.5 plug compatibility for sibling-based acceptance: every public
 /// component of the constraining type must exist in the replacement with the
 /// same compatible interface. Type spelling alone is not compared because
@@ -146,14 +125,22 @@ pub(crate) fn members_plug_compatible(
 /// Traverse reachable member obligations once per ordered declaration pair.
 /// Repeated and recursive type pairs do not grow the Rust call stack.
 #[derive(Default)]
-struct InterfaceProof {
+struct InterfaceProof<'tree> {
+    // All pending member pairs share this tree. Build its index only for a
+    // fixed member whose type path differs from the required path.
+    classes: std::cell::OnceCell<ast::ClassDefIndex<'tree>>,
     pending: Vec<(DefId, DefId)>,
     seen: FxHashSet<(DefId, DefId)>,
     inherited: crate::inheritance::InheritanceCache,
 }
 
-impl InterfaceProof {
-    fn classes(&mut self, tree: &ast::ClassTree, a: &ast::ClassDef, b: &ast::ClassDef) -> bool {
+impl<'tree> InterfaceProof<'tree> {
+    fn classes(
+        &mut self,
+        tree: &'tree ast::ClassTree,
+        a: &ast::ClassDef,
+        b: &ast::ClassDef,
+    ) -> bool {
         let mut public = |class: &ast::ClassDef| {
             let mut members = crate::inheritance::get_effective_components_with_cache(
                 tree,
@@ -170,7 +157,7 @@ impl InterfaceProof {
         self.members(tree, &sub, &sup, &b.class_type)
     }
 
-    fn finish(mut self, tree: &ast::ClassTree) -> bool {
+    fn finish(mut self, tree: &'tree ast::ClassTree) -> bool {
         while let Some(pair) = self.pending.pop() {
             if pair.0 == pair.1 || !self.seen.insert(pair) {
                 continue;
@@ -200,10 +187,10 @@ pub(crate) fn public_members_plug_compatible<S: std::hash::BuildHasher>(
     proof.members(tree, sub_members, super_members, class_type) && proof.finish(tree)
 }
 
-impl InterfaceProof {
+impl<'tree> InterfaceProof<'tree> {
     fn members<S: std::hash::BuildHasher>(
         &mut self,
-        tree: &ast::ClassTree,
+        tree: &'tree ast::ClassTree,
         sub_members: &indexmap::IndexMap<String, ast::Component, S>,
         super_members: &indexmap::IndexMap<String, ast::Component, S>,
         class_type: &rumoca_core::ClassType,
@@ -224,7 +211,9 @@ impl InterfaceProof {
             {
                 self.pending.push(pair);
             }
-            if !component_interfaces_compatible(tree, a_comp, b_comp) {
+            if !component_interfaces_compatible(tree, a_comp, b_comp)
+                || !member_replaceability_compatible(tree, &self.classes, a_comp, b_comp)
+            {
                 return false;
             }
             if std::mem::discriminant(&a_comp.causality)
@@ -380,6 +369,32 @@ fn equivalent_condition(
         }
         _ => false,
     }
+}
+
+/// MLS §§6.3.1, 6.4. Compare the two occurrences of a required member.
+/// A replacement may introduce its own slots. Those slots say nothing
+/// about whether the class reference naming the replacement is fixed.
+fn member_replaceability_compatible<'tree>(
+    tree: &'tree ast::ClassTree,
+    classes: &std::cell::OnceCell<ast::ClassDefIndex<'tree>>,
+    replacement: &ast::Component,
+    constraint: &ast::Component,
+) -> bool {
+    if constraint.is_replaceable {
+        return true;
+    }
+    if replacement.is_replaceable {
+        return false;
+    }
+    let Some((a, b)) = replacement.type_def_id.zip(constraint.type_def_id) else {
+        return true;
+    };
+    if a == b {
+        return true;
+    }
+    let index = classes.get_or_init(|| ast::ClassDefIndex::from_tree(tree));
+    !index.proves_transitively_non_replaceable_path([b])
+        || index.proves_transitively_non_replaceable_path([a])
 }
 
 /// Compare only interface properties whose incompatibility is provable from
@@ -1135,5 +1150,108 @@ end P;
         let function = class(rumoca_core::ClassType::Function, Vec::new());
 
         assert!(!class_flags_compatible(&tree, &function, Some(&package)));
+    }
+
+    #[test]
+    fn a_model_can_implement_a_partial_block_constraint() {
+        let source = r#"
+        partial block Interface
+          input Real u;
+          output Real y;
+        end Interface;
+        model Coil
+          extends Interface;
+        equation
+          y=2*u;
+        end Coil;
+        partial model Base
+          replaceable Interface coil;
+          Real x(start=0,fixed=true);
+        equation
+          coil.u=time;
+          der(x)=coil.y;
+        end Base;
+        model Plant
+          extends Base(redeclare Coil coil);
+        end Plant;
+        "#;
+        let file = "block_interface.mo";
+        let stored = rumoca_phase_parse::parse_to_ast(source, file).unwrap();
+        let mut tree = ast::ClassTree::from_parsed(stored);
+        tree.source_map.add(file, source);
+        let tree = rumoca_phase_resolve::resolve(ast::ParsedTree::new(tree))
+            .unwrap()
+            .into_inner();
+        crate::instantiate_model(&tree, "Plant").expect("Coil extends the full block interface");
+    }
+
+    #[test]
+    fn a_replaceable_component_accepts_a_connector_with_a_new_replaceable_package() {
+        let source = r#"
+        connector Base end Base;
+        package Phase
+            constant Integer n = 1;
+        end Phase;
+        connector Pin
+            extends Base;
+            replaceable package System = Phase;
+            Real v[System.n];
+            flow Real i[System.n];
+        end Pin;
+        model Port
+            replaceable Base p;
+        end Port;
+        model Device
+            extends Port(redeclare replaceable Pin p);
+        end Device;
+        "#;
+        let file = "connector_constraint.mo";
+        let stored = rumoca_phase_parse::parse_to_ast(source, file).unwrap();
+        let mut tree = ast::ClassTree::from_parsed(stored);
+        tree.source_map.add(file, source);
+        let tree = rumoca_phase_resolve::resolve(ast::ParsedTree::new(tree))
+            .unwrap()
+            .into_inner();
+        crate::instantiate_model(&tree, "Device")
+            .expect("the connector retains every constrained member");
+    }
+
+    #[test]
+    fn a_replacement_must_not_make_an_existing_fixed_member_replaceable() {
+        let tree = ast::ClassTree::new();
+        let fixed = component("x", "Real", continuous(), rumoca_core::Causality::Empty);
+        let mut replaceable = fixed.clone();
+        replaceable.is_replaceable = true;
+        let constraint = class(rumoca_core::ClassType::Model, vec![fixed]);
+        let replacement = class(rumoca_core::ClassType::Model, vec![replaceable]);
+        assert!(!members_plug_compatible(&tree, &replacement, &constraint));
+        assert!(members_plug_compatible(&tree, &constraint, &replacement));
+    }
+
+    #[test]
+    fn compare_member_type_paths_through_aliases() {
+        let source = r#"
+        model Cell end Cell;
+        model Selected
+            replaceable model Item = Cell;
+        end Selected;
+        model Alias = Selected.Item;
+        model Base
+            Cell x;
+        end Base;
+        model Other
+            Alias x;
+        end Other;
+        "#;
+        let file = "slot_type.mo";
+        let stored = rumoca_phase_parse::parse_to_ast(source, file).unwrap();
+        let mut tree = ast::ClassTree::from_parsed(stored);
+        tree.source_map.add(file, source);
+        let tree = rumoca_phase_resolve::resolve(ast::ParsedTree::new(tree))
+            .unwrap()
+            .into_inner();
+        let base = &tree.definitions.classes["Base"];
+        let other = &tree.definitions.classes["Other"];
+        assert!(!members_plug_compatible(&tree, other, base));
     }
 }

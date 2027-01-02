@@ -23,7 +23,7 @@ impl TypeChecker {
             return;
         };
 
-        let override_roots = Self::collect_redeclare_override_roots(tree, model_name, model_class);
+        let override_roots = Self::collect_redeclare_override_roots(tree, model_class);
         if override_roots.is_empty() {
             return;
         }
@@ -67,7 +67,6 @@ impl TypeChecker {
     /// Collect `(alias, def_id)` pairs from direct model extends redeclare modifiers.
     fn collect_redeclare_override_roots(
         tree: &ClassTree,
-        model_name: &str,
         model_class: &ClassDef,
     ) -> Vec<(String, DefId)> {
         let mut roots = Vec::new();
@@ -78,9 +77,7 @@ impl TypeChecker {
             .iter()
             .flat_map(|ext| ext.modifications.iter())
         {
-            let Some((alias, def_id)) =
-                Self::extract_redeclare_override_root(tree, model_name, ext_mod)
-            else {
+            let Some((alias, def_id)) = Self::extract_redeclare_override_root(tree, ext_mod) else {
                 continue;
             };
             if seen.insert((alias.clone(), def_id)) {
@@ -94,7 +91,6 @@ impl TypeChecker {
     /// Resolve one extends redeclare modifier to `(target alias, replacement def_id)`.
     fn extract_redeclare_override_root(
         tree: &ClassTree,
-        model_name: &str,
         ext_mod: &rumoca_ir_ast::ExtendModification,
     ) -> Option<(String, DefId)> {
         if !ext_mod.redeclare {
@@ -105,45 +101,21 @@ impl TypeChecker {
             return None;
         };
         let alias = target.parts.first()?.ident.text.to_string();
-        let def_id = Self::resolve_redeclare_target_def_id(tree, value, model_name)?;
+        let def_id = Self::resolve_redeclare_target_def_id(tree, value)?;
         Some((alias, def_id))
     }
 
     /// Resolve the replacement class/package def id from a redeclare value expression.
-    fn resolve_redeclare_target_def_id(
-        tree: &ClassTree,
-        value: &Expression,
-        resolve_context: &str,
-    ) -> Option<DefId> {
+    fn resolve_redeclare_target_def_id(tree: &ClassTree, value: &Expression) -> Option<DefId> {
         let cref = match value {
             Expression::ComponentReference(cref) => cref,
             Expression::ClassModification { target, .. } => target,
             _ => return None,
         };
-
-        let target_name = cref.to_string();
-        // MLS §7.3: redeclare values may be multi-part class references
-        // (e.g. `Modelica.Media.Incompressible.Examples.Essotherm650`).
-        // Parser metadata can attach def_id to the first segment only, so
-        // resolve the full path before falling back to cref.root_def_id().
-        if let Some(def_id) = tree.name_map.get(&target_name).copied() {
-            return Some(def_id);
-        }
-        if let Some(class) = tree.get_class_by_qualified_name(&target_name)
-            && let Some(def_id) = class.def_id
-        {
-            return Some(def_id);
-        }
-        if let Some(def_id) = cref.root_def_id() {
-            return Some(def_id);
-        }
-
-        let (class, resolved_qname) =
-            Self::resolve_class_name_with_qname(tree, &target_name, resolve_context);
-        class.and_then(|c| {
-            c.def_id
-                .or_else(|| resolved_qname.and_then(|q| tree.name_map.get(&q).copied()))
-        })
+        // A qualified replacement can be relative. Its first segment is
+        // the enclosing package, while its last segment denotes the class.
+        cref.target_def_id()
+            .filter(|id| tree.get_class_by_def_id(*id).is_some())
     }
 
     /// Extract constants for one resolved redeclare override root.
@@ -176,24 +148,8 @@ impl TypeChecker {
             return;
         };
 
-        Self::extract_class_constants(alias, class, ctx);
+        Self::extract_inherited_constants(tree, alias, class, ctx);
         Self::extract_nested_class_constants_for_import(tree, alias, class, ctx);
-
-        let resolve_context = tree
-            .def_map
-            .get(&def_id)
-            .map(String::as_str)
-            .unwrap_or(alias);
-        for ext in &class.extends {
-            Self::extract_extends_modification_constants(alias, ext, ctx);
-            Self::extract_class_constants_from_extends(
-                tree,
-                alias,
-                &ext.base_name.to_string(),
-                resolve_context,
-                ctx,
-            );
-        }
     }
 
     /// Return lookup prefixes for imported classes/packages used in constant extraction.
@@ -240,7 +196,7 @@ impl TypeChecker {
         out
     }
 
-    /// Recursively extract constants from nested classes of an imported class.
+    /// Extract constants from nested classes of an imported class.
     fn extract_nested_class_constants_for_import(
         tree: &ClassTree,
         prefix: &str,
@@ -249,34 +205,7 @@ impl TypeChecker {
     ) {
         for (nested_name, nested_class) in &class.classes {
             let qualified = format!("{}.{}", prefix, nested_name);
-            Self::extract_class_constants(&qualified, nested_class, ctx);
-            // Follow extends chains of nested classes
-            for ext in &nested_class.extends {
-                Self::extract_extends_modification_constants(&qualified, ext, ctx);
-                Self::extract_import_extends_constants(
-                    tree,
-                    &qualified,
-                    &ext.base_name.to_string(),
-                    ctx,
-                );
-            }
-        }
-    }
-
-    /// Extract constants from an extends chain for imported classes.
-    fn extract_import_extends_constants(
-        tree: &ClassTree,
-        alias: &str,
-        base_name: &str,
-        ctx: &mut rumoca_eval_ast::eval::TypeCheckEvalContext,
-    ) {
-        let Some(base_class) = tree.get_class_by_qualified_name(base_name) else {
-            return;
-        };
-        Self::extract_class_constants(alias, base_class, ctx);
-        for ext in &base_class.extends {
-            Self::extract_extends_modification_constants(alias, ext, ctx);
-            Self::extract_import_extends_constants(tree, alias, &ext.base_name.to_string(), ctx);
+            Self::extract_inherited_constants(tree, &qualified, nested_class, ctx);
         }
     }
 
@@ -314,12 +243,10 @@ impl TypeChecker {
             if comp_scope.is_root() {
                 continue;
             }
-            let type_name = instance_data.type_name.as_str();
-            if type_name.is_empty() {
+            let Some(id) = instance_data.type_def_id else {
                 continue;
-            }
-
-            for ancestor in Self::collect_ancestor_classes(tree, type_name) {
+            };
+            for ancestor in Self::constant_hierarchy(tree, id).rev() {
                 progress |= Self::reevaluate_class_extends_modification_constants_for_scope(
                     &comp_scope,
                     ancestor,
@@ -533,11 +460,13 @@ impl TypeChecker {
         model_name: &str,
         ctx: &mut rumoca_eval_ast::eval::TypeCheckEvalContext,
     ) {
-        // Get all ancestors of the model (including itself) via extends chains
-        let ancestors = Self::collect_ancestor_classes(tree, model_name);
-        if ancestors.is_empty() {
+        let Some(id) = tree
+            .get_class_by_qualified_name(model_name)
+            .and_then(|model| model.def_id)
+        else {
             return;
-        }
+        };
+        let ancestors: Vec<_> = Self::constant_hierarchy(tree, id).rev().collect();
         const MAX_PASSES: usize = 5;
         for _pass in 0..MAX_PASSES {
             let prev_count = ctx.integers.len() + ctx.dimensions.len() + ctx.reals.len();
@@ -561,20 +490,8 @@ impl TypeChecker {
         // Walk nested class declarations (e.g., `package Medium = SomeMedium`)
         for (nested_name, nested_class) in &class_def.classes {
             let qualified_name = format!("{model_name}.{nested_name}");
-            Self::extract_nested_class_alias_constants(
-                tree,
-                nested_name,
-                nested_class,
-                model_name,
-                ctx,
-            );
-            Self::extract_nested_class_alias_constants(
-                tree,
-                &qualified_name,
-                nested_class,
-                model_name,
-                ctx,
-            );
+            Self::extract_nested_class_alias_constants(tree, nested_name, nested_class, ctx);
+            Self::extract_nested_class_alias_constants(tree, &qualified_name, nested_class, ctx);
         }
     }
 
@@ -582,23 +499,14 @@ impl TypeChecker {
         tree: &ClassTree,
         alias: &str,
         nested_class: &ClassDef,
-        model_name: &str,
         ctx: &mut rumoca_eval_ast::eval::TypeCheckEvalContext,
     ) {
         // MLS §5.3: local nested class/package names shadow imported aliases.
         // Clear stale alias-prefixed values before seeding this class scope.
         Self::clear_alias_scope_values(ctx, alias);
-        Self::extract_class_constants(alias, nested_class, ctx);
+        Self::extract_inherited_constants(tree, alias, nested_class, ctx);
         for ext in &nested_class.extends {
-            Self::extract_extends_modification_constants(alias, ext, ctx);
-            Self::extract_nested_extends_redeclare_constants(tree, alias, model_name, ext, ctx);
-            Self::extract_class_constants_from_extends(
-                tree,
-                alias,
-                &ext.base_name.to_string(),
-                model_name,
-                ctx,
-            );
+            Self::extract_nested_extends_redeclare_constants(tree, alias, ext, ctx);
         }
     }
 
@@ -633,27 +541,12 @@ impl TypeChecker {
         if comp_scope.is_empty() {
             return;
         }
-        let type_name = instance_data.type_name.as_str();
-        if type_name.is_empty() {
+        let Some(id) = instance_data.type_def_id else {
             return;
-        }
-
-        let ancestors = Self::collect_ancestor_classes(tree, type_name);
-        for ancestor in ancestors {
-            Self::extract_class_extends_constants_for_scope(
-                tree,
-                ancestor,
-                &comp_scope,
-                type_name,
-                ctx,
-            );
-            Self::extract_nested_class_constants_from_scoped(
-                tree,
-                ancestor,
-                &comp_scope,
-                type_name,
-                ctx,
-            );
+        };
+        for ancestor in Self::constant_hierarchy(tree, id).rev() {
+            Self::extract_class_extends_constants_for_scope(tree, ancestor, &comp_scope, ctx);
+            Self::extract_nested_class_constants_from_scoped(tree, ancestor, &comp_scope, ctx);
         }
     }
 
@@ -667,18 +560,11 @@ impl TypeChecker {
         tree: &ClassTree,
         class_def: &ClassDef,
         comp_scope: &str,
-        resolve_context: &str,
         ctx: &mut rumoca_eval_ast::eval::TypeCheckEvalContext,
     ) {
         for ext in &class_def.extends {
             Self::extract_extends_modification_constants(comp_scope, ext, ctx);
-            Self::extract_nested_extends_redeclare_constants(
-                tree,
-                comp_scope,
-                resolve_context,
-                ext,
-                ctx,
-            );
+            Self::extract_nested_extends_redeclare_constants(tree, comp_scope, ext, ctx);
         }
     }
 
@@ -690,28 +576,13 @@ impl TypeChecker {
         tree: &ClassTree,
         class_def: &ClassDef,
         base_scope: &str,
-        resolve_context: &str,
         ctx: &mut rumoca_eval_ast::eval::TypeCheckEvalContext,
     ) {
         for (nested_name, nested_class) in &class_def.classes {
             let nested_alias = format!("{base_scope}.{nested_name}");
-            Self::extract_class_constants(&nested_alias, nested_class, ctx);
+            Self::extract_inherited_constants(tree, &nested_alias, nested_class, ctx);
             for ext in &nested_class.extends {
-                Self::extract_extends_modification_constants(&nested_alias, ext, ctx);
-                Self::extract_nested_extends_redeclare_constants(
-                    tree,
-                    &nested_alias,
-                    resolve_context,
-                    ext,
-                    ctx,
-                );
-                Self::extract_class_constants_from_extends(
-                    tree,
-                    &nested_alias,
-                    &ext.base_name.to_string(),
-                    resolve_context,
-                    ctx,
-                );
+                Self::extract_nested_extends_redeclare_constants(tree, &nested_alias, ext, ctx);
             }
         }
     }
@@ -725,7 +596,6 @@ impl TypeChecker {
     fn extract_nested_extends_redeclare_constants(
         tree: &ClassTree,
         nested_alias: &str,
-        resolve_context: &str,
         ext: &rumoca_ir_ast::Extend,
         ctx: &mut rumoca_eval_ast::eval::TypeCheckEvalContext,
     ) {
@@ -740,8 +610,7 @@ impl TypeChecker {
             if !ext_mod.redeclare && !looks_like_class_or_package_rebind {
                 continue;
             }
-            let Some(def_id) = Self::resolve_redeclare_target_def_id(tree, value, resolve_context)
-            else {
+            let Some(def_id) = Self::resolve_redeclare_target_def_id(tree, value) else {
                 continue;
             };
             let alias_scope = format!("{nested_alias}.{target}");
@@ -749,33 +618,37 @@ impl TypeChecker {
         }
     }
 
-    /// Extract constants from a class reached via an extends chain.
-    /// Recursively follows extends to extract from all ancestor classes.
-    /// Uses scope-based resolution for relative extends names.
-    fn extract_class_constants_from_extends(
+    fn constant_hierarchy(
+        tree: &ClassTree,
+        id: DefId,
+    ) -> impl DoubleEndedIterator<Item = &ClassDef> {
+        function_signatures::class_hierarchy(tree, id)
+            .into_iter()
+            .filter_map(|id| tree.get_class_by_def_id(id))
+    }
+
+    /// Resolve uses the inherited slot for a class-extends declaration.
+    /// Looking up its short spelling in the derived class would select the
+    /// redeclaration itself. Walk those resolved edges once and apply the
+    /// most derived modifiers before evaluating dependent defaults (MLS §7).
+    fn extract_inherited_constants(
         tree: &ClassTree,
         alias: &str,
-        base_name: &str,
-        resolve_context: &str,
+        class: &ClassDef,
         ctx: &mut rumoca_eval_ast::eval::TypeCheckEvalContext,
     ) {
-        let (base_class, resolved_qname) =
-            Self::resolve_class_name_with_qname(tree, base_name, resolve_context);
-        let Some(base_class) = base_class else {
+        let Some(id) = class.def_id.filter(|_| !class.extends.is_empty()) else {
+            Self::extract_class_constants(alias, class, ctx);
             return;
         };
-        let qname = resolved_qname.unwrap_or_else(|| base_name.to_string());
-        Self::extract_class_constants(alias, base_class, ctx);
-        // Recursively follow extends using resolved name as context
-        for ext in &base_class.extends {
-            Self::extract_extends_modification_constants(alias, ext, ctx);
-            Self::extract_class_constants_from_extends(
-                tree,
-                alias,
-                &ext.base_name.to_string(),
-                &qname,
-                ctx,
-            );
+        let hierarchy: Vec<_> = Self::constant_hierarchy(tree, id).rev().collect();
+        for owner in &hierarchy {
+            for ext in &owner.extends {
+                Self::extract_extends_modification_constants(alias, ext, ctx);
+            }
+        }
+        for owner in hierarchy {
+            Self::extract_class_constants(alias, owner, ctx);
         }
     }
 }
