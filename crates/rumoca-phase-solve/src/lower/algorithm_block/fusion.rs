@@ -142,7 +142,7 @@ fn coordinate_body(scope: &MethodScope<'_>, f: &ForLoop) -> Option<()> {
                 {
                     Some(())
                 }
-                Expression::Ref(r) if scope.resolve(r).ok()? != out => Some(()),
+                Expression::Ref(r) if scope.resolve_place(r).ok()?.0 != out => Some(()),
                 _ => None,
             }
         }

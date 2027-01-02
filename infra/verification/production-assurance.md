@@ -7,6 +7,89 @@ Production manifests omit `guidelines`. **No compliance claim is supported.**
 Normal generation, public CI and release builds require no per-output
 MISRA checker. A successful build does not close a generator obligation.
 
+## Reproduce an eFMU and check the evidence
+
+The normal `galec-production` CLI export writes a directory, the eFMU and
+a sibling `<model>.efmu.evidence.json`. The companion stays outside the
+standard container. Save the three outputs and trusted pins from the build
+together. For example, run from the repository root in Bash.
+
+```bash
+cargo build --locked -p rumoca --bin rumoca --features fmu-packaging
+cli=target/debug/rumoca
+entry=examples/models/GalecCounter.mo
+out=$(mktemp -d)
+"$cli" compile "$entry" --model GalecCounter --target galec-production \
+  --cache-dir "$out/cache" -o "$out/product"
+package="$out/product/GalecCounter.efmu"
+sha() { sha256sum "$1" | cut -d' ' -f1; }
+pins=(--compiler "$cli" --compiler-sha256 "$(sha "$cli")"
+      --entry "$entry" --entry-sha256 "$(sha "$entry")"
+      --model GalecCounter --target galec-production --package "$package"
+      --receipt-sha256 "$(sha "$package.evidence.json")")
+python3 -B infra/verification/replay_efmu.py "${pins[@]}"
+python3 -B infra/verification/test_replay_efmu.py "${pins[@]}"
+```
+
+For later review obtain the pins and invocation from a controlled build
+record. Recomputing trusted pins from untrusted files defeats the identity
+check. Preserve the path spelling and target configuration. For static
+sharing pass `--inline-policy all` to generation and replay. The verifier
+uses only the supplied local compiler and fresh cache. It checks the
+original ZIP and directory byte for byte, reissues the checked program,
+then reconstructs only the session UUIDs, UTC time and dependent manifest
+links. Session fields change between exports. The original archive digest
+is specific to one export. Use this replay for built-in, single-entry
+models. It does not establish independent semantics or tool qualification.
+
+The `rumoca.efmu-evidence.v1` record binds nonempty source buffers where
+available, render inputs, representation files and archive by SHA-256.
+It includes BLAKE3 identities for the structured reference, logical and
+deployed Solve programs, ordered sharing representatives and schedule
+configuration. Keep the entry pin even if no source buffers survived.
+The companion supplies artifact identities to the project evidence index.
+Measurements, requirements coverage and project approvals stay separate.
+
+### What the checked bounds cover
+
+The optional `rumoca.deployed-resources.v1` receipt is limited to a
+straight-line, statically shared deployment. Every one of six methods must
+qualify. Method rows count Solve instructions, slot cells, register cells
+and their sum. Axis rows record instruction, dimension, inclusive one-based
+bounds and extent. A bulk instruction counts once. These figures cannot
+substitute for linked flash, target bytes, stack bounds, or WCET. Replay
+recomputes the facts from checked Solve, sharing its interval analysis.
+
+For Beta 2 §3.8 the source validator checks the call graph, static
+dimensions and decidable bounds. The sharing pass admits only bounded
+coordinate loops and resolves every selected cell. General interprocedural
+bounds and source-level operation counts remain open. The published HTML
+has a heading without detailed text for §3.8 item 4. The released XSD
+discrepancy is documented in [the checker guide](efmi-beta2.md).
+
+`RefinedAlgorithmBlock::finite_step_certificate(Some(k))` checks a
+conditional magnitude bound for the admitted shared Real graph. Every
+input must already be finite with magnitude at most 2^k. For each ordered
+addition or subtraction the upper exponent is one above the larger
+operand bound. Multiplication adds the exponents. The checker requires
+representable endpoints in the selected binary32 or binary64 profile.
+Under nearest-even rounding this excludes overflow, invalid arithmetic,
+NaN and infinity for those operations. Inexact and tiny results remain
+possible. Division, transcendental functions, unrestricted state, opaque
+calls and unproved effects cannot use this argument. The CLI presumes no
+input contract and records no such certificate. No guard is removed on
+this basis. Check the premise separately before using the Rust replay API.
+
+Run `cargo test --locked -p rumoca-phase-solve --lib lower::algorithm_block`
+for mutation tests and the Cartesian read/update oracle over ranks one
+and two, extents 1 through 8 and constant indices −1 through 9. This is
+SPEC_0037 L1 differential evidence. There is no new Kani or Lean proof.
+
+The direct allocator check for Dir 4.12 and Rule 21.3 constrains six
+spellings in the shared kernel templates and fixed wrappers under the
+documented substitution assumptions. Preprocessing, indirect calls,
+other substitutions and integration remain open.
+
 ## What must hold for every admitted program
 
 Quantify over checked GALEC packages with the corresponding checked Solve
@@ -27,7 +110,7 @@ this assessment. Reopen the scope before reusing evidence there.
 | Target | Verify the exact C implementation, ABI, object size limits, binary32 semantics and compiler configuration in the integration review below. | Host results do not cover target-specific branches or floating-point modes. |
 | Manual and process | Record applicability, reviewer, enforcement limits, project evidence and controlled deviations. | A document hash establishes identity only. Review its truth, adequacy and authority independently. |
 
-[Source arguments](misra_generator.py) link ten partial analyses to actual
+[Source arguments](misra_generator.py) link partial analyses to actual
 constructs, checks and remaining gaps. Every active guideline starts open.
 Other rows have no supplied argument. The [ledger](misra_assessment.py)
 separates reviewed records, partial evidence and unknowns. It binds a source

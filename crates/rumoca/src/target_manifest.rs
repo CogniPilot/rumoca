@@ -643,12 +643,8 @@ fn algorithm_code_renderer(
     embedded_schedule::check_selection(&production_block, selected_digest)?;
     let production = pair.production();
     let reference = pair.reference();
-    if production.block().name != reference.block().name
-        || production.block().interface != reference.block().interface
-        || production.block().protected != reference.block().protected
-        || production.clock_variable_ordinal() != reference.clock_variable_ordinal()
-    {
-        bail!("structured and executable projections have different declarations");
+    if !pair.same_interface() || production_block.arithmetic() != reference_block.arithmetic() {
+        bail!("structured and executable projections have different declarations or arithmetic");
     }
     Ok(AlgorithmTargetRenderer {
         #[cfg(feature = "fmu-packaging")]
