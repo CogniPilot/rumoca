@@ -1067,10 +1067,7 @@ fn type_020_sibling_function_extra_input_with_default_accepted() {
 // non-replaceable
 // =============================================================================
 
-#[test]
-fn type_022_replacement_with_replaceable_member_rejected() {
-    expect_failure_in_phase_with_code(
-        r#"
+const TYPE_022_REPLACEMENT: &str = r#"
         model M
             block Common
                 Real y = 1;
@@ -1090,11 +1087,18 @@ fn type_022_replacement_with_replaceable_member_rejected() {
             end Use;
             Use u;
         end M;
-    "#,
-        "M",
-        FailedPhase::Instantiate,
-        "EI027",
-    );
+    "#;
+
+#[test]
+fn type_022_an_extra_replaceable_member_leaves_the_reference_fixed() {
+    // The new component has a binding and does not replace a required field.
+    expect_balanced(TYPE_022_REPLACEMENT, "M");
+}
+
+#[test]
+fn type_022_replacement_with_replaceable_member_rejected() {
+    let changed = TYPE_022_REPLACEMENT.replace("block Base", "block Base Real extra = 1;");
+    expect_failure_in_phase_with_code(&changed, "M", FailedPhase::Instantiate, "EI027");
 }
 
 // =============================================================================
