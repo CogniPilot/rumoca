@@ -169,15 +169,61 @@ pub(super) fn require_fault_visible_state(
         locals: local_ranges(scope, statements, &BTreeMap::new()),
         ..Ctx::default()
     };
+    let check_seeds = matches!(scope.method, Method::Interface(kind)
+        if !matches!(kind, SolveBlockMethodKind::InitializeStatesAndOutputs | SolveBlockMethodKind::DoStep));
+    let mut seeds = InitializerSeeds::default();
     for statement in statements {
-        if statement_summary(scope, &mut ctx, &statement.node).lost {
+        let summary = statement_summary(scope, &mut ctx, &statement.node);
+        if summary.lost {
             return Err(unsupported(
                 "statement that can fault after a block-visible effect inside one region",
                 statement.span,
             ));
         }
+        if check_seeds {
+            seeds.observe(scope, statement, summary)?;
+        }
     }
     Ok(())
+}
+
+/// Own-class slots cannot be loaded on entry. A split guard can publish a
+/// synthetic seed even when its assignment is skipped. A partial store can
+/// publish seed elements too. A non-atomic fault would expose those values
+/// before the initializer's final coverage proof takes effect.
+#[derive(Default)]
+struct InitializerSeeds {
+    whole: BTreeSet<VarId>,
+    exposed: BTreeSet<VarId>,
+}
+
+impl InitializerSeeds {
+    fn observe(
+        &mut self,
+        scope: &MethodScope<'_>,
+        statement: &Spanned<Statement>,
+        summary: Summary,
+    ) -> Result<(), AlgorithmBlockLowerError> {
+        let one = std::slice::from_ref(statement);
+        let mut assigned = BTreeSet::new();
+        statement_effects(scope, one, &mut assigned, &mut BTreeSet::new());
+        let complete = definite_writes(scope, one);
+        // A direct whole store evaluates its RHS before publishing. A split
+        // conditional publishes individual writes before the arms rejoin.
+        let split = matches!(statement.node, Statement::If(_));
+        self.exposed.extend(assigned.into_iter().filter(|id| {
+            scope.initializes(*id) && !self.whole.contains(id) && (split || !complete.contains(id))
+        }));
+        if summary.faults && !self.exposed.is_empty() {
+            return Err(unsupported(
+                "fault may expose a synthetic initializer seed",
+                statement.span,
+            ));
+        }
+        self.whole.extend(complete);
+        self.exposed.retain(|id| !self.whole.contains(id));
+        Ok(())
+    }
 }
 
 /// What a call contributes, and which top-level `if` statements lower split.

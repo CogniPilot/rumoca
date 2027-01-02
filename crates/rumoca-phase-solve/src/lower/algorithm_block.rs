@@ -758,6 +758,13 @@ fn block_scope(
     // status bits take the block's first exact span.
     let provenance = block_provenance(block)
         .ok_or_else(|| unsupported("block without source provenance", block.span))?;
+    // Synthetic status slots are accessible only by their issued indices.
+    // A quoted user identifier can have exactly the same display spelling.
+    let by_name = variables
+        .iter()
+        .enumerate()
+        .map(|(index, variable)| (variable.name.clone(), index))
+        .collect();
     let mut status = [0; 6];
     for (index, (_, name)) in SIGNALS.iter().enumerate() {
         status[index] = variables.len();
@@ -772,11 +779,6 @@ fn block_scope(
             span: provenance,
         });
     }
-    let by_name = variables
-        .iter()
-        .enumerate()
-        .map(|(index, variable)| (variable.name.clone(), index))
-        .collect();
     Ok(BlockScope {
         arithmetic,
         block: variables,

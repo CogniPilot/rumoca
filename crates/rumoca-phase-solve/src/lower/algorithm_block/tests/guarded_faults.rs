@@ -121,3 +121,143 @@ fn an_if_body_publishes_each_statement_and_a_loop_that_could_lose_one_is_refused
     assert_eq!(error.code(), EL007_UNSUPPORTED_ALGORITHM_CODE);
     assert!(error.to_string().contains("fault after"), "{error}");
 }
+
+fn recalibration(shape: &[i64], statements: Vec<Spanned<Statement>>) -> Block {
+    let mut block = Block::new(n("Calibration"));
+    block.interface = vec![
+        InterfaceVariable {
+            kind: InterfaceKind::TunableParameter,
+            decl: decl(ScalarType::Boolean, "flag", 1),
+            start: Some(Expression::Bool(true)),
+        },
+        InterfaceVariable {
+            kind: InterfaceKind::TunableParameter,
+            decl: decl(ScalarType::Integer, "i", 2),
+            start: Some(Expression::Integer(6)),
+        },
+    ];
+    block.protected.push(ProtectedEntity {
+        kind: ProtectedKind::DependentParameter,
+        decl: dims(decl(ScalarType::Integer, "p", 3), shape),
+        start: None,
+    });
+    block.initialize_dependent_parameters.statements = statements;
+    respan(&mut block);
+    block
+}
+
+fn increment() -> Expression {
+    bin(BinaryOp::Add, sref("i"), Expression::Integer(1))
+}
+
+fn guarded_initializer(otherwise: Expression) -> Spanned<Statement> {
+    Spanned::dummy(Statement::If(IfStatement::new(
+        vec![IfBranch {
+            condition: Condition::Expression(sref("flag")),
+            body: vec![plain(state("p"), Expression::Integer(3))],
+            span: Span::DUMMY,
+        }],
+        Some(vec![plain(state("p"), otherwise)]),
+    )))
+}
+
+fn reject_exposed_seed(
+    block: Block,
+    before: rumoca_eval_galec::Value,
+    after: rumoca_eval_galec::Value,
+) {
+    use rumoca_eval_galec::{EvaluationError, Evaluator, IntegerDomain, Value};
+    let package = package(block);
+    let mut oracle = Evaluator::new(package.checked_block(), IntegerDomain::signed_32()).unwrap();
+    oracle.startup().unwrap();
+    assert_eq!(oracle.state("p"), Ok(&before));
+    oracle.set_state("flag", Value::Boolean(false)).unwrap();
+    oracle
+        .set_state("i", Value::Integer(i32::MAX.into()))
+        .unwrap();
+    assert_eq!(oracle.recalibrate(), Err(EvaluationError::IntegerOverflow));
+    assert_eq!(oracle.state("p"), Ok(&after));
+    let error = lower_algorithm_block(&package, binary64()).unwrap_err();
+    assert_eq!(error.code(), EL007_UNSUPPORTED_ALGORITHM_CODE);
+    assert!(
+        error.to_string().contains("synthetic initializer seed"),
+        "{error}"
+    );
+    assert_eq!(
+        error.source_span(),
+        package
+            .block()
+            .initialize_dependent_parameters
+            .statements
+            .last()
+            .map(|s| s.span)
+    );
+}
+
+#[test]
+fn non_atomic_initializer_cannot_publish_an_untaken_assignment_before_overflow() {
+    use rumoca_eval_galec::Value::Integer;
+    reject_exposed_seed(
+        recalibration(&[], vec![guarded_initializer(increment())]),
+        Integer(3),
+        Integer(3),
+    );
+
+    let safe = recalibration(&[], vec![guarded_initializer(Expression::Integer(4))]);
+    lower_algorithm_block(&package(safe), binary64()).expect("both arms complete without a fault");
+}
+
+#[test]
+fn non_atomic_initializer_cannot_publish_untouched_elements_before_overflow() {
+    use rumoca_eval_galec::Value::{Array, Integer};
+    use rumoca_ir_galec::ast::ForLoop;
+    let partial = plain(
+        element("p", vec![Expression::Integer(1)]),
+        Expression::Integer(3),
+    );
+    let looped = Spanned::dummy(Statement::for_loop(ForLoop::new(
+        Some(n("j")),
+        Expression::Integer(1),
+        None,
+        Expression::Integer(2),
+        vec![partial.clone()],
+    )));
+    for write in [partial, looped] {
+        let whole = plain(
+            state("p"),
+            Expression::Array(vec![increment(), Expression::Integer(9)]),
+        );
+        reject_exposed_seed(
+            recalibration(&[2], vec![write, whole]),
+            Array(vec![Integer(7), Integer(9)]),
+            Array(vec![Integer(3), Integer(9)]),
+        );
+    }
+}
+
+#[test]
+fn non_atomic_initializer_keeps_a_prior_whole_store_on_fault() {
+    use rumoca_eval_solve::eval_algorithm_method;
+    let block = recalibration(
+        &[],
+        vec![
+            plain(state("p"), Expression::Integer(8)),
+            guarded_initializer(increment()),
+        ],
+    );
+    let solve = lower_algorithm_block(&package(block), binary64()).unwrap();
+    let mut slots = initialized_constants(&solve);
+    let kind = SolveBlockMethodKind::InitializeDependentParameters;
+    eval_algorithm_method(
+        &solve,
+        SolveBlockMethodKind::InitializeTunableParameters,
+        &mut slots,
+    )
+    .unwrap();
+    eval_algorithm_method(&solve, kind, &mut slots).unwrap();
+    assert_eq!(solve_bits(slots[2].as_ref()), Bits::Integer(3));
+    slots[0] = Some(boolean(false));
+    slots[1] = Some(int32(i32::MAX.into()));
+    assert!(eval_algorithm_method(&solve, kind, &mut slots).is_err());
+    assert_eq!(solve_bits(slots[2].as_ref()), Bits::Integer(8));
+}

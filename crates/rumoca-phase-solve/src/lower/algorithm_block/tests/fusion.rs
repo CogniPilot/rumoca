@@ -298,3 +298,40 @@ fn deployed_resources_cover_all_methods_and_only_the_deployed_slice() {
     assert!(!nested.shared_calls().is_empty());
     assert!(nested.deployed_resource_certificate().is_none());
 }
+
+#[test]
+fn quoted_status_names_bind_the_output_and_never_the_implicit_bit() {
+    let mut block = Block::new(n("StatusNames"));
+    for (index, (_, name)) in SIGNALS.iter().enumerate() {
+        let label = format!("ErrorSignalStatus.{name}");
+        let mut variable = decl(ScalarType::Boolean, "outputValue", 100 + index);
+        variable.name = Name::quoted(&label);
+        block.interface.push(InterfaceVariable {
+            kind: InterfaceKind::Output,
+            decl: variable,
+            start: None,
+        });
+        block.initialize_states_and_outputs.statements.push(assign(
+            stateq(&label),
+            Expression::Bool(false),
+            200 + index,
+        ));
+        block
+            .do_step
+            .statements
+            .push(assign(stateq(&label), Expression::Bool(true), 300 + index));
+    }
+    respan(&mut block);
+    let solve = lower_algorithm_block(&package(block), binary32()).unwrap();
+    let mut slots = vec![None; solve.slots().len()];
+    for method in SolveBlockMethodKind::ALL {
+        eval_algorithm_method(&solve, method, &mut slots).unwrap();
+    }
+    for (d, x) in solve.slots().iter().zip(slots) {
+        match d.storage() {
+            SolveStorageClass::Output => assert_eq!(x, Some(boolean(true))),
+            SolveStorageClass::SignalStatus => assert_eq!(x, Some(boolean(false))),
+            _ => {}
+        }
+    }
+}
