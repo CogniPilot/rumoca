@@ -58,6 +58,14 @@ package TreeConstraints "Constraint-space solves using a prepared tree inertia"
       multiplier := Inertia.solveScaled(lower,residual,inverseDiagonal,inverseScale,start,column);
       corrected := free+motion*multiplier;
     end if;
+    annotation(Documentation(info="<html>
+<p>Pass the desired row values minus the free response <code>J*free</code>. For example,
+a row that should end at zero with a free velocity of 2 m/s needs a residual of −2
+m/s. Use machine epsilon for the evaluation precision.</p>
+<p>If <code>ok</code> is false the solver found dependent rows.
+<a href=\"modelica://Rumoca.MultiBodyLie.TreeConstraints.projectRedundant\">projectRedundant</a>
+reports the rank and unsatisfied residuals.</p>
+</html>"));
   end projectBilateral;
 
   function projectRedundant "Reuse the bilateral solver after a rank-revealing pivot selection"
@@ -108,5 +116,21 @@ package TreeConstraints "Constraint-space solves using a prepared tree inertia"
       impulse := zeros(size(motion,2));
     end if;
     velocity := free+motion*impulse;
+    annotation(Documentation(info="<html>
+<p>Provide the pre-impact generalized velocity and its projection into the contact
+frames. Keep each group of three response columns in normal, first tangent, second
+tangent order. Supply one friction coefficient per group.</p>
+<p>Inspect <code>converged</code> before using the post-impact velocity. The second
+result contains impulses, so interpreting it as a force requires a time interval.</p>
+</html>"));
   end frictionalImpact;
+  annotation(Documentation(info="<html>
+<p><a href=\"modelica://Rumoca.MultiBodyLie.TreeConstraints.response\">response</a>
+computes the response columns M⁻¹Jᵀ and their projection J M⁻¹Jᵀ from a factored tree
+mass matrix and constraint rows. Reuse these blocks for
+<a href=\"modelica://Rumoca.MultiBodyLie.TreeConstraints.projectBilateral\">projectBilateral</a>
+or
+<a href=\"modelica://Rumoca.MultiBodyLie.TreeConstraints.frictionalImpact\">frictionalImpact</a>
+while the mass matrix and rows stay fixed.</p>
+</html>"));
 end TreeConstraints;

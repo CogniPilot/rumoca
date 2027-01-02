@@ -1,14 +1,5 @@
 //! Build standalone, pinned CUDA deployments of the Modelica scatter operators.
 
-use super::cuda_builds::{checked, stage_compiler};
-use anyhow::{Context, Result, ensure};
-use std::{
-    fs,
-    path::{Path, PathBuf},
-    process::Command,
-};
-use toml::{Table, Value};
-
 mod action_targets;
 pub(crate) mod binned;
 mod contact;
@@ -18,7 +9,6 @@ mod g1;
 mod g1_carry;
 mod g1_deployment;
 mod g1_hoi;
-pub(super) use g1_hoi::assess_carry;
 mod g1_ppo;
 mod g1_pullback;
 mod machine_code;
@@ -27,12 +17,23 @@ mod microduck_policy;
 mod mjlab_policy;
 mod newton_init;
 mod policy_actor;
-pub(super) use policy_actor::submit_walking;
 mod policy_fixture;
 mod policy_update;
-pub(super) use policy_fixture::{median_ns, stage_policy_draws};
 pub(super) mod resident_sources;
 mod sonic_inertia;
+
+use super::cuda_builds::{checked, stage_compiler};
+use anyhow::{Context, Result, ensure};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+};
+use toml::{Table, Value};
+
+pub(super) use g1_hoi::assess_carry;
+pub(super) use policy_actor::submit_walking;
+pub(super) use policy_fixture::{median_ns, stage_policy_draws};
 
 pub(super) const NEWTON_TEMPLATES: &str = "crates/rumoca-exec-cuda/templates/newton";
 

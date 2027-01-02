@@ -54,4 +54,6 @@
 /// 112 records a settled matrix output and its checked value program.
 /// 113 binds ordered initialization matrix writes to their Boolean receivers.
 /// 114 carries explicit timing operands on table lookup and event queries.
-pub const SOLVE_SCHEMA_VERSION: u16 = 114;
+/// 115 requires canonical nonzero decimal FunctionConditionalOwnerId on JSON wire.
+/// 116 derives matrix operand sparsity from the canonical node program; no pattern claim is serialized.
+pub const SOLVE_SCHEMA_VERSION: u16 = 116;

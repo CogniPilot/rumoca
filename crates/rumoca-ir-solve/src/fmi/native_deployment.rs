@@ -199,6 +199,10 @@ impl FmiNativeDeploymentView {
             &super::metadata_projection::SerializedFmiVariables::borrowing(self.variables()),
         )?;
         entries.serialize_entry("enumerations", &self.root.metadata().enumerations())?;
+        entries.serialize_entry(
+            "unit_definitions",
+            &super::metadata_projection::unit_definitions(self.variables()),
+        )?;
         entries.serialize_entry("event_indicator_roots", &[] as &[usize])?;
         entries.serialize_entry("accepted_assertions", &false)?;
         entries.serialize_entry("terminals", &self.terminals)?;

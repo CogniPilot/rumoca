@@ -56,4 +56,10 @@ package WaterGridTests "Wave field samples in a world and aboard a vessel"
     assert(abs(disabled.column)+abs(disabled.row)<1e-12,
       "A disabled field should retain a finite sample location");
   end Suite;
+  annotation(Documentation(info="<html>
+<p>The straight channel isolates current from wind.
+<a href=\"modelica://Rumoca.Tests.WaterGridTests.Suite\">Suite</a> compares field elevation
+with the packed vessel tile and checks periodic interpolation. A sample one period away must
+return the first corner value.</p>
+</html>"));
 end WaterGridTests;

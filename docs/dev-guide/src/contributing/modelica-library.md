@@ -52,12 +52,15 @@ This library follows the conventions used by the Modelica Standard Library
 
 - Start at the [Modelica tooling index](https://github.com/CogniPilot/rumoca/blob/main/infra/modelica_models/tools/README.md) for automation and
   estimator comparison entry points.
-- Give every public class a one-line description. Add `Documentation(info=...)`
-  when frame conventions, equations, initialization, timing, or limitations
-  cannot be understood from the declaration alone.
-- Keep the library reference in that HTML documentation, with `modelica://`
-  links between classes. Put workflows in the User Guide and qualification
-  procedures and compiler details in the Developer Guide.
+- Give each public class a short description. For the reference browser,
+  write a `Documentation(info=...)` annotation with an HTML body. Explain
+  when to use the class, units, defaults, assumptions and any limits.
+  Link related classes with `modelica://`. Escape double quotes inside
+  the Modelica string and use HTML entities for literal comparison signs.
+  The [reference workflow](../tooling/docs-and-pages.md#modelica-library-reference)
+  explains where readers see the result.
+- Keep step-by-step workflows in the User Guide and qualification procedures
+  and compiler details in the Developer Guide.
 - Put temporary notes and reports in ignored `dev/`. Keep temporary builds,
   downloads and caches in a task-specific directory under `/tmp`. Preserve unique
   source and needed results before scratch cleanup.
@@ -68,13 +71,17 @@ This library follows the conventions used by the Modelica Standard Library
 
 ## What belongs in `modelica/`
 
-`modelica/` is a `MODELICAPATH` root that holds the library directory `Rumoca/`, the content packs
-in `packs/` and a `README.md`, and nothing else; the architecture gate checks it. The rules are in
-`spec/SPEC_0055_NUMERICS_LIBRARY.md`.
+Keep only `Rumoca/`, `packs/` and `README.md` in the `modelica/` library root.
+For packs, first follow the
+[assembly instructions](https://github.com/CogniPilot/rumoca/blob/main/modelica/packs/RumPakStd/README.md#build-from-the-checkout).
+[SPEC_0055](https://github.com/CogniPilot/rumoca/blob/main/spec/SPEC_0055_NUMERICS_LIBRARY.md)
+proposes moving numerical methods into Modelica in stages while keeping
+model transformations in Rust (NUM-010 to NUM-012). The existing
+[layering tests](https://github.com/CogniPilot/rumoca/blob/main/crates/rumoca/tests/suite_gates/modelica_layering_test.rs)
+check the directory layout, package descriptions and dependency boundaries.
 
-- Run-time numerical methods live in the numerics packages (`LinearAlgebra`,
-  `MathUtilities`, `Optimization`, `Polynomials`) and nowhere else; no numerical method
-  that lives there has a Rust copy.
+- The [embedded numerics list](https://github.com/CogniPilot/rumoca/blob/main/crates/rumoca-compile/numerics/packages.txt)
+  determines which packages the CLI makes available with `--numerics`.
 - A numerics package imports only numerics packages, and so do `Geodesy` and
   `LieGroups`; library code never imports `Tests`; the imports between packages form
   no cycle. `modelica/Rumoca/README.md` has one row per package, in the words of its
@@ -93,7 +100,7 @@ in `packs/` and a `README.md`, and nothing else; the architecture gate checks it
 
 ## Complete systems and visualization
 
-Author complete platforms in `modelica/packs/RumPakStd/Entities/<Platform>/` and worlds in `modelica/packs/RumPakStd/Worlds/`. Keep the plant, controller and platform-specific components together. Put optional model geometry, textures and viewer adapters in `Resources/Visualization/` inside the platform directory. Only Modelica classes and constants belong in `package.order`. The assembled library uses `RumPakStd.Entities.<Platform>` and supports resource URIs such as `modelica://RumPakStd.Entities.Hobie16/Resources/Visualization/hobie-rigged.glb`. Viewer modules are loaded explicitly by the application. Put tests that need an authored world or entity in `modelica/packs/RumPakStd/Tests/`. [Content assembly](https://github.com/CogniPilot/rumoca/blob/main/modelica/packs/RumPakStd/README.md#assemble-modelica-sources)
+Author complete platforms in `modelica/packs/RumPakStd/Entities/<Platform>/` and worlds in `modelica/packs/RumPakStd/Worlds/`. Keep the plant, controller and platform-specific components together. Put optional model geometry, textures and viewer adapters in `Resources/Visualization/` inside the platform directory. Only Modelica classes and constants belong in `package.order`. The assembled library uses `RumPakStd.Entities.<Platform>` and supports resource URIs such as `modelica://RumPakStd.Entities.Hobie16/Resources/Visualization/hobie-rigged.glb`. Viewer modules are loaded explicitly by the application. Put tests that need an authored world or entity in `modelica/packs/RumPakStd/Tests/`. [Content assembly](https://github.com/CogniPilot/rumoca/blob/main/modelica/packs/RumPakStd/README.md#build-from-the-checkout)
 
 Write descriptions and component comments in Modelica, and use
 `annotation(Documentation(info=...))` for examples, assumptions, and links

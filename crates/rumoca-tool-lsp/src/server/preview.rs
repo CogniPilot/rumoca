@@ -40,9 +40,8 @@ pub(super) fn class_target_definition(
     fallback_uri: &Url,
     target_source: Option<&str>,
 ) -> Option<GotoDefinitionResponse> {
-    let target_uri = Url::from_file_path(target_uri)
-        .ok()
-        .unwrap_or_else(|| fallback_uri.clone());
+    let target_uri =
+        crate::helpers::session_document_url(target_uri).unwrap_or_else(|| fallback_uri.clone());
     Some(GotoDefinitionResponse::Scalar(Location {
         uri: target_uri,
         range: location_to_range_in_optional_source(target_source, declaration_location),

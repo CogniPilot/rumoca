@@ -1189,7 +1189,7 @@ fn simulate_rum_scenario_can_use_closed_model_file() {
 }
 
 #[test]
-fn scenario_config_defaults_input_scenarios_to_embedded_viewer() {
+fn scenario_config_viewer_inference_distinguishes_http_from_input() {
     run_async_test(async {
         let temp = new_temp_dir("scenario-embedded-input-viewer");
         let scenario_path = temp.join("rumoca-scenario.toml");
@@ -1240,7 +1240,7 @@ fn scenario_config_defaults_input_scenarios_to_embedded_viewer() {
             response
                 .get("viewerMode")
                 .and_then(serde_json::Value::as_str),
-            Some("results_panel")
+            Some("external_web")
         );
         assert_eq!(
             response.get("simMode").and_then(serde_json::Value::as_str),
@@ -1262,6 +1262,24 @@ fn scenario_config_defaults_input_scenarios_to_embedded_viewer() {
                 .and_then(serde_json::Value::as_bool),
             Some(true)
         );
+
+        // SPEC_0018: routing alone stays in the panel. An explicit panel also
+        // wins over HTTP inference, including in live editor source.
+        let (input_only, _) = scenario.split_once("[transport.http]").unwrap();
+        let explicit_panel = format!("{scenario}\n[viewer]\nmode = 'results_panel'\n");
+        for (source, port) in [(input_only, None), (explicit_panel.as_str(), Some(8080))] {
+            let live = server
+                .execute_get_scenario_config(Some(serde_json::json!({
+                    "uri": Url::from_file_path(&scenario_path).unwrap(),
+                    "source": source,
+                })))
+                .await
+                .expect("live scenario response");
+            assert_eq!(live["ok"], true, "{live}");
+            assert_eq!(live["inputEnabled"], true, "{live}");
+            assert_eq!(live["viewerMode"], "results_panel", "{live}");
+            assert_eq!(live["httpPort"].as_i64(), port, "{live}");
+        }
     });
 }
 
@@ -1576,6 +1594,8 @@ fn prepare_simulation_models_populates_cache_for_each_requested_model() {
                     solver: "auto".to_string(),
                     t_end: 10.0,
                     dt: None,
+                    atol: None,
+                    rtol: None,
                     source_root_paths: Vec::new(),
                     parameter_overrides: Vec::new(),
                 },
@@ -1826,6 +1846,8 @@ fn prepare_simulation_models_request_returns_stale_error_after_revision_bump() {
                             solver: "auto".to_string(),
                             t_end: 10.0,
                             dt: None,
+                            atol: None,
+                            rtol: None,
                             source_root_paths: Vec::new(),
                             parameter_overrides: Vec::new(),
                         },

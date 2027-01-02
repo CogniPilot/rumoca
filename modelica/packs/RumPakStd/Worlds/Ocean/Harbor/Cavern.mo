@@ -119,4 +119,12 @@ package Cavern "One surveyed shell supplies acoustic returns, ceiling contact an
   equation
     visible=noEvent(if z< -10 and (x+32)^2+(y+30)^2+(z+45)^2<44^2 then 1 else 0);
   end Visibility;
+  annotation(Documentation(info="<html>
+<p><a href=\"modelica://RumPakStd.Worlds.Ocean.Harbor.Cavern.Survey\">Survey</a> defines
+geometry in local east, north and up metres.
+<a href=\"modelica://RumPakStd.Worlds.Ocean.Harbor.Cavern.Shell\">Shell</a> samples both
+faces of an arch. For vertical clearance, use the interior triangles and read
+<a href=\"modelica://RumPakStd.Worlds.Ocean.Harbor.Cavern.Ceiling\">Ceiling</a>'s height
+only when the ray hits.</p>
+</html>"));
 end Cavern;

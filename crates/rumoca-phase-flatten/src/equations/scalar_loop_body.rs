@@ -3,14 +3,14 @@
 //! This only derives the same materialized scalar views. Family/domain ownership,
 //! loop range evaluation, and nested-loop expansion stay with `expand_for_equation`.
 
+#[cfg(test)]
+mod tests;
+
 use rumoca_core::{
     Expression, ExpressionRewriter, Literal, OpBinary, OpUnary, Reference, Subscript,
 };
 
 use super::*;
-
-#[cfg(test)]
-mod tests;
 
 #[cfg(test)]
 thread_local! {

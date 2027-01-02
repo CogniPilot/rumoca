@@ -53,12 +53,24 @@ impl SolveExecutionSource {
         Ok(
             match self.model.resolved_periodic_schedules_at(start_time)? {
                 std::borrow::Cow::Borrowed(_) => self.clone(),
-                std::borrow::Cow::Owned(model) => Self::new(model),
+                // The checked clock specialization retains immutable model
+                // values and artifact source owners, and only resolves the
+                // original issued clock lattice at the requested instant.
+                std::borrow::Cow::Owned(model) => Self::from_shared(Arc::new(model)),
             },
         )
     }
-    pub fn new(model: SolveModel) -> Self {
-        Self::from_shared(Arc::new(model))
+    /// Standalone execution cannot mint a capability from an unchecked raw
+    /// model. The same owned root construction used by FMI admits the values,
+    /// canonical problem and existing exact source bindings before publication.
+    pub fn new(model: SolveModel) -> Result<Self, crate::SolveProblemShapeContractError> {
+        crate::ValidatedSolveModel::new(model).map(Self::from_validated)
+    }
+
+    /// Transfer the exact already-admitted root without another validation or
+    /// scalar copy. No mutable model is ever exposed by this capability.
+    pub fn from_validated(model: crate::ValidatedSolveModel) -> Self {
+        Self::from_shared(Arc::new(model.into_model()))
     }
     pub fn model(&self) -> &SolveModel {
         &self.model

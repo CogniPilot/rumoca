@@ -79,6 +79,8 @@ fn source() -> s::SolveExecutionSource {
         ..Default::default()
     };
     model.problem.layout = s::VarLayout::from_parts(Default::default(), 2, 0);
+    model.initial_y = s::SolveInitialValues::repeat(0., 2).unwrap();
+    model.solver_nominals = vec![1.; 2];
     model.problem.events.action_conditions =
         s::ScalarProgramBlock::with_program_spans(vec![program], vec![span(100)]).unwrap();
     model.problem.events.actions = vec![s::SolveEventAction {
@@ -91,7 +93,7 @@ fn source() -> s::SolveExecutionSource {
             parts: vec![s::SolveEventMessagePart::Text("authored warning".into())],
         },
     }];
-    s::SolveExecutionSource::new(model)
+    s::SolveExecutionSource::new(model).unwrap()
 }
 
 fn compile() -> CompiledRetainedEventWasm {
@@ -113,7 +115,10 @@ fn an_observation_free_event_can_emit_code_from_its_original_source() {
         vec![span(101)],
     )
     .unwrap();
-    let source = s::SolveExecutionSource::new(model);
+    model.problem.events.root_relation_memory_targets = vec![None];
+    model.problem.events.root_zero_domains = vec![s::RootZeroDomain::Previous];
+    model.problem.events.root_relation_refresh_roles = vec![s::RootRelationRefreshRole::Frozen];
+    let source = s::SolveExecutionSource::new(model).unwrap();
     let event = || {
         source
             .event_program(s::RetainedAssertionSource::RootConditions, 0)

@@ -10,4 +10,8 @@ algorithm
         and abs(values[row, column]) < Estimation.StrapdownINS.ESKF.FiniteMagnitudeLimit;
     end for;
   end for;
+  annotation(Documentation(info="<html>
+<p>Apply the estimator’s strict magnitude bound to every matrix entry. A NaN fails the
+self-comparison. Even a finite entry can fail if its absolute value reaches the bound.</p>
+</html>"));
 end isFiniteMatrix;

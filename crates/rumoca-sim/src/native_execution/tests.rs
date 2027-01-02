@@ -870,7 +870,7 @@ end NativeMessageFault;
         &rumoca_solver::SimOptions::default(),
     )
     .unwrap();
-    let source = solve::SolveExecutionSource::new(lowered.model().clone());
+    let source = solve::SolveExecutionSource::new(lowered.model().clone()).unwrap();
     let model = source.model();
     let calls = rumoca_exec_cranelift::compile_pure_call_table(&model.pure_calls).unwrap();
     let mut checked = 0;

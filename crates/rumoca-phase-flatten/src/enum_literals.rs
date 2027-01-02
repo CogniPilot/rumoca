@@ -18,15 +18,14 @@ pub(crate) fn declared_enumerations(
         let Some(class_def) = tree.get_class_by_def_id(*def_id) else {
             continue;
         };
-        if class_def.enum_literals.is_empty() {
+        let Some(literals) = class_def.concrete_enum_literals() else {
             continue;
-        }
+        };
         declarations.insert(
             *def_id,
             rumoca_core::EnumerationDeclaration {
                 name: qualified_name.clone(),
-                literals: class_def
-                    .enum_literals
+                literals: literals
                     .iter()
                     .map(|literal| literal.ident.text.to_string())
                     .collect(),
@@ -167,10 +166,10 @@ impl EnumLiteralIndex {
             let Some(class_def) = tree.get_class_by_def_id(*def_id) else {
                 continue;
             };
-            if class_def.enum_literals.is_empty() {
+            if class_def.enum_literals().is_empty() {
                 continue;
             }
-            for literal in &class_def.enum_literals {
+            for literal in class_def.enum_literals() {
                 let literal_name = literal.ident.text.as_ref();
                 index.record_identity(
                     *def_id,
@@ -206,7 +205,7 @@ impl EnumLiteralIndex {
             return;
         };
         if !class_def
-            .enum_literals
+            .enum_literals()
             .iter()
             .any(|literal| literal.ident.text.as_ref() == literal_name)
         {
@@ -564,7 +563,13 @@ mod tests {
             def_id: Some(def_id),
             ..Default::default()
         };
-        enum_class.enum_literals.push(ast::EnumLiteral {
+        enum_class
+            .enumeration
+            .get_or_insert_with(|| ast::EnumDefinition::Explicit(Vec::new()));
+        let Some(ast::EnumDefinition::Explicit(literals)) = &mut enum_class.enumeration else {
+            unreachable!()
+        };
+        literals.push(ast::EnumLiteral {
             ident: rumoca_core::Token {
                 text: literal.into(),
                 ..Default::default()

@@ -53,7 +53,7 @@ impl SweepLock {
 
 /// A row that reached `high` with no channel deviation.
 pub(crate) fn strict_high(row: &Value) -> bool {
-    row["band"] == "high" && row["channel_deviation_count"].as_u64().unwrap_or(0) == 0
+    row["band"] == "high" && row["channel_deviation_count"].as_u64() == Some(0)
 }
 
 /// Models of a band table that missed `high` because a wall budget ran out,
@@ -87,9 +87,13 @@ pub(crate) fn merge_reruns(table: &Value, reruns: &[Value]) -> Value {
         row["rerun_alone"] = Value::Bool(true);
         by_model.insert(model_name(&row).to_string(), row);
     }
-    let mut merged = table.clone();
-    merged["rows"] = Value::Array(by_model.into_values().collect());
-    merged
+    // This is a mixed-run exploratory ledger, never a re-issued BandTable.
+    // Do not retain stale digest, source, cohort scope or aggregate counts.
+    serde_json::json!({
+        "schema": "msl_exploratory_rerun_ledger",
+        "run_scope": "exploratory",
+        "rows": by_model.into_values().collect::<Vec<_>>(),
+    })
 }
 
 /// The strict-high summary of `table` and, against `reference`, the rows lost,
@@ -98,7 +102,7 @@ pub(crate) fn diff_report(table: &Value, reference: &Value) -> String {
     let count = |table: &Value| rows(table).filter(|row| strict_high(row)).count();
     let total = |table: &Value| rows(table).count();
     let mut report = format!(
-        "strict-high {} / {} rows\nreference strict-high {} / {}\n",
+        "exploratory strict-high {} / {} rows (not cohort certification)\nreference strict-high {} / {}\n",
         count(table),
         total(table),
         count(reference),
@@ -267,7 +271,7 @@ pub(crate) fn write_merged_table(results: &Path, models: &[String]) -> Result<()
     fs::write(&path, serde_json::to_string_pretty(&merged)?)?;
     let strict = rows(&merged).filter(|row| strict_high(row)).count();
     println!(
-        "strict-high {strict} / {} rows ({} rerun alone): {}",
+        "exploratory strict-high {strict} / {} rows ({} rerun alone; not cohort certification): {}",
         rows(&merged).count(),
         reruns.len(),
         path.display()

@@ -271,4 +271,15 @@ package IslandContact "Local obstacle packets and tangent planes for walking on 
     z=az+t*(bz-az)+(height-4*sag*t*(1-t));
     radius=.018;
   end Rope;
+  annotation(Documentation(info="<html>
+<p><a href=\"modelica://RumPakStd.Worlds.Ocean.Harbor.IslandContact.Cell\">Cell</a> maps an
+east, north, up position to the centre of a 0.35 m cell.
+<a href=\"modelica://RumPakStd.Worlds.Ocean.Harbor.IslandContact.Nearby\">Nearby</a>
+measures the squared distance from that centre to an obstacle's bounds. A distance
+below 0.8 m selects a candidate for a closer test.</p>
+<p>When changing the local origin,
+<a href=\"modelica://RumPakStd.Worlds.Ocean.Harbor.IslandContact.Relative\">Relative</a>
+translates both capsule endpoints. For a box only the centre moves because its half
+extents describe lengths.</p>
+</html>"));
 end IslandContact;

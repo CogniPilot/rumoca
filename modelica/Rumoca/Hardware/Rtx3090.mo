@@ -8,4 +8,10 @@ model Rtx3090 "Legacy grid estimator with the GeForce RTX 3090 profile"
     dramBytesPerNs=device.dramBytesPerNs, cacheBytes=device.cacheBytes);
 protected
   Rumoca.Compute.Hardware.Rtx3090 device;
+  annotation(Documentation(info="<html>
+<p>This specialization binds the grid limits to
+<a href=\"modelica://Rumoca.Compute.Hardware.Rtx3090\">Rtx3090</a>. The caller still supplies
+the workload, occupancy limit and calibrated time floors. Read <code>estimatedNs</code> as
+predicted device time in nanoseconds.</p>
+</html>"));
 end Rtx3090;

@@ -27,6 +27,8 @@ pub(super) const TEMPLATE_RUNTIME_GROUPS: &[TemplateRuntimeTestGroup] = &[
         filters: &[
             "dae_template_context_",
             "event_pass_refresh_lists::",
+            // The common Python metadata test reads both renderings as ASTs.
+            "backend_template_runtime_regression::symbolic_metadata_names::",
             "explicit_rhs_targets_reject_implicit_algebraic_models",
         ],
     },

@@ -91,4 +91,9 @@ package RiverCrossing "Surveyed river surface and pedestrian crossing"
     deckHeight = top+treadOffset+treadDepth/2;
     deckDepth = noEvent(if i<1.5 and material>0 then deckHeight-(top+z-height/2) else 0);
   end Member;
+  annotation(Documentation(info="<html>
+<p><code>Channel</code> sets the water height to the datum plus slope times the north
+coordinate. It keeps the bed at least 0.18 m below that surface even where the terrain sample
+is higher.</p>
+</html>"));
 end RiverCrossing;

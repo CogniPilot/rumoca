@@ -1,6 +1,7 @@
 //! Compact bit-preserving first-two-axis transpose and checked tensor views.
 use super::TypedCallCompileError;
 use super::TypedCallFaultKind;
+use super::cells::target_geometry;
 use super::emit::{CELL, Emitter};
 use super::layout::CellRange;
 use rumoca_ir_solve as solve;
@@ -81,7 +82,7 @@ impl Emitter<'_> {
             );
             e.push(I::I64Load(CELL));
             e.push(I::I64Store(CELL));
-        });
+        })?;
         Ok(())
     }
 
@@ -94,7 +95,7 @@ impl Emitter<'_> {
         axes: &[solve::SolveTensorViewAxis],
     ) -> Result<(), TypedCallCompileError> {
         let shape = self.program.register_types()[aggregate.index()].dimensions();
-        let strides = row_major_strides(shape)?;
+        let (strides, _) = target_geometry(shape)?;
         let bounds = shape.to_vec();
         let status = axes.iter().any(|axis| axis.register().is_some()).then(|| {
             self.fault(
@@ -113,7 +114,7 @@ impl Emitter<'_> {
             e.view_cell(source, origin, &spans);
             e.push(I::I64Load(CELL));
             e.push(I::I64Store(CELL));
-        });
+        })?;
         Ok(())
     }
 
@@ -160,7 +161,7 @@ impl Emitter<'_> {
         let bounds = self.program.register_types()[aggregate.index()]
             .dimensions()
             .to_vec();
-        let strides = row_major_strides(&bounds)?;
+        let (strides, _) = target_geometry(&bounds)?;
         let status = axes.iter().any(|axis| axis.register().is_some()).then(|| {
             self.fault(
                 Some(index),
@@ -182,7 +183,7 @@ impl Emitter<'_> {
             e.view_cell(destination, origin, &spans);
             e.load_cell(value, false);
             e.push(I::I64Store(CELL));
-        });
+        })?;
         Ok(())
     }
 
@@ -274,18 +275,6 @@ impl Emitter<'_> {
         }
         None
     }
-}
-
-fn row_major_strides(shape: &[u32]) -> Result<Vec<u32>, TypedCallCompileError> {
-    let mut result = vec![1; shape.len()];
-    let mut stride = 1u32;
-    for (index, extent) in shape.iter().enumerate().rev() {
-        result[index] = stride;
-        stride = stride
-            .checked_mul(*extent)
-            .ok_or(TypedCallCompileError::SizeLimit)?;
-    }
-    Ok(result)
 }
 
 /// The extent and source stride of each retained (span) axis of a view.

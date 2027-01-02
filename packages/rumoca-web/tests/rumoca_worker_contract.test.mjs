@@ -15,7 +15,7 @@ test("BDF simulations sync workspace sources before the bdf runtime path", () =>
   assert.match(startSimulation, /simulate_model_with_workspace_sources/);
   assert.match(startSimulation, /solver === 'bdf'/);
   assert.match(startSimulation, /syncWorkspaceSources\(payload\.workspaceSources\)/);
-  assert.match(startSimulation, /load_source_roots\(payload\.sourceRoots\)/);
+  assert.match(startSimulation, /syncExplicitSourceRoots\(payload\.sourceRoots\)/);
   assert.match(startSimulation, /simulateModelWithRuntime/);
 
   const bdfBranch = startSimulation.slice(
@@ -49,12 +49,12 @@ test("parameter metadata loads source roots before compiling full workspace sour
     workerSource.indexOf("case 'rumoca.scenario.renderDaeText':"),
   );
   assert.match(parameterMetadata, /hasSourceRoots\(payload\.sourceRoots\)/);
-  assert.match(parameterMetadata, /load_source_roots\(payload\.sourceRoots\)/);
+  assert.match(parameterMetadata, /syncExplicitSourceRoots\(payload\.sourceRoots\)/);
   assert.match(parameterMetadata, /hasWorkspaceSources\(payload\.workspaceSources\)/);
   assert.match(parameterMetadata, /model_parameter_metadata_with_workspace_sources/);
   assert.match(parameterMetadata, /model_parameter_metadata_with_source_roots/);
 
-  const sourceRootLoad = parameterMetadata.indexOf("load_source_roots(payload.sourceRoots)");
+  const sourceRootLoad = parameterMetadata.indexOf("syncExplicitSourceRoots(payload.sourceRoots)");
   const workspaceCompile = parameterMetadata.indexOf("model_parameter_metadata_with_workspace_sources");
   const sourceRootOnlyCompile = parameterMetadata.indexOf("model_parameter_metadata_with_source_roots");
   assert(sourceRootLoad >= 0, "expected source roots to be loaded into the session");
@@ -63,4 +63,12 @@ test("parameter metadata loads source roots before compiling full workspace sour
     workspaceCompile < sourceRootOnlyCompile,
     "expected full workspace sources to take precedence over source-root-only metadata",
   );
+});
+
+test("semantic worker routes share complete source plan and serialize singleton mutation", () => {
+  assert.match(workerSource, /case 'rumoca\.workspace\.sourcePlan':/);
+  assert.match(workerSource, /applyScopedSources\(payload\)/);
+  assert.match(workerSource, /requestQueue = requestQueue\.then/);
+  assert.match(workerSource, /sourceRoots === currentExplicitRoots/);
+  assert.match(workerSource, /workspaceSources === currentWorkspaceSources/);
 });

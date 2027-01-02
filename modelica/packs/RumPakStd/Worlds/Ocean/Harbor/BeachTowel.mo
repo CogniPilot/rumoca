@@ -95,4 +95,12 @@ package BeachTowel "Deformed cloth shared by the visible boardwalk towel and whe
     sx=slopeX+(cos(yaw)*gx-sin(yaw)*gy);
     sy=slopeY+(sin(yaw)*gx+cos(yaw)*gy);
   end Contact;
+  annotation(Documentation(info="<html>
+<p>The cloth spans 1.38 by 0.64 m.
+<a href=\"modelica://RumPakStd.Worlds.Ocean.Harbor.BeachTowel.Vertex\">Vertex</a> gives
+the deformed position of each sample, including the raised corner. Use
+<a href=\"modelica://RumPakStd.Worlds.Ocean.Harbor.BeachTowel.Contact\">Contact</a> to
+add the local crease to the deck, retaining the deck slopes. Check the
+<code>inside</code> output before using the cloth height.</p>
+</html>"));
 end BeachTowel;

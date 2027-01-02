@@ -10,6 +10,11 @@ package PolicyWindow "Continuous policy inputs and local pullbacks during a roll
   algorithm
     pair[1] := min(max(signal,-limit),limit);
     pair[2] := if abs(signal) < limit then 1.0 else if abs(signal) == limit then 0.5 else 0.0;
+    annotation(Documentation(info="<html>
+<p>The first entry clips the signal to ±limit. The second is the chosen derivative, one
+inside, zero outside and 0.5 exactly at either boundary. For example,
+<code>bounded(2,2)</code> gives <code>{2,0.5}</code>.</p>
+</html>"));
   end bounded;
 
   function normalize "One channel of a frozen running observation normalizer"
@@ -25,6 +30,11 @@ package PolicyWindow "Continuous policy inputs and local pullbacks during a roll
     deviation := sqrt(variance+epsilon);
     pair := bounded((signal-mean)/deviation,limit);
     pair[2] := pair[2]/deviation;
+    annotation(Documentation(info="<html>
+<p>Keep the mean and variance fixed over the rollout. Require a positive sum of variance and
+epsilon. The second result includes the inverse standard deviation and the slope of the
+clipping operation.</p>
+</html>"));
   end normalize;
 
   function explore "Reparameterized independent Gaussian exploration"
@@ -34,6 +44,10 @@ package PolicyWindow "Continuous policy inputs and local pullbacks during a roll
     output Real action;
   algorithm
     action := nominal+deviation*draw;
+    annotation(Documentation(info="<html>
+<p>Supply a standard normal draw. The action is the nominal value plus the draw times the
+standard deviation. Reuse the draw to compare two policies under the same perturbation.</p>
+</html>"));
   end explore;
 
   function pull "Accumulate the contribution of one input channel along a shared history"
@@ -42,6 +56,10 @@ package PolicyWindow "Continuous policy inputs and local pullbacks during a roll
     output Real total;
   algorithm
     total := previous+linearization[1]*linearization[2];
+    annotation(Documentation(info="<html>
+<p>Multiply the incoming loss derivative by the local slope and add it to the previous total.
+Accumulate once for each use of a shared observation in the history window.</p>
+</html>"));
   end pull;
 
 
@@ -52,6 +70,10 @@ package PolicyWindow "Continuous policy inputs and local pullbacks during a roll
     output Real averaged;
   algorithm
     averaged := decay*previous+(1-decay)*current;
+    annotation(Documentation(info="<html>
+<p>The decay weights the old parameter. With previous value 2, current value 6 and decay 0.75,
+the moving average is 3.</p>
+</html>"));
   end average;
 
   annotation(Documentation(info="<html>

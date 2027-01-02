@@ -12,4 +12,9 @@ model FitStep "Advance a regularized predictor by one measured sample"
   output Boolean accepted;
 equation
   (fitted,posterior,accepted) = observe(x,measuredNs,baseNs,prior,covariance);
+  annotation(Documentation(info="<html>
+<p>Supply 32 feature values, 32 prior coefficients and their 32 by 32 covariance. One call
+processes one timing sample. Check the acceptance flag before counting the sample in a
+calibration.</p>
+</html>"));
 end FitStep;

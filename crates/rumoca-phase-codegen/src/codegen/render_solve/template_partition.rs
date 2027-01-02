@@ -728,10 +728,6 @@ pub(in crate::codegen) fn template_partition(
     Ok(partition)
 }
 
-// SPEC_0021: Exception - native-family partitioning handles every ComputeNode
-// variant in one place so scalar fallback cursor movement is auditable.
-// SPEC_0021: Exception - cohesive exhaustive flow stays contiguous so ordering remains auditable.
-#[allow(clippy::too_many_lines)]
 fn partition_node_for_template(
     partition: &mut NativeFamilyTemplatePartition,
     node: &solve::ComputeNode,
@@ -820,35 +816,11 @@ fn partition_node_for_template(
                     span,
                 },
             )?;
-            let native_dense = mlir_native_dense_node_supported(node);
-            if native_dense {
-                push_native_dense_node(partition, node, *output_cursor, span)?;
-            }
-            push_multi_output_tensor_fallback_program(
-                partition,
-                output_cursor,
-                node,
-                count,
-                native_dense,
-                dense_fallback,
-                span,
-            )?;
+            partition_dense_node(partition, output_cursor, node, count, dense_fallback, span)?;
         }
         solve::ComputeNode::LinSolve { n, span, .. } => {
             let span = required_compute_node_span(*span, "linsolve scalar fallback")?;
-            let native_dense = mlir_native_dense_node_supported(node);
-            if native_dense {
-                push_native_dense_node(partition, node, *output_cursor, span)?;
-            }
-            push_multi_output_tensor_fallback_program(
-                partition,
-                output_cursor,
-                node,
-                *n,
-                native_dense,
-                dense_fallback,
-                span,
-            )?;
+            partition_dense_node(partition, output_cursor, node, *n, dense_fallback, span)?;
         }
     }
     Ok(())
@@ -972,15 +944,20 @@ fn render_domain_scalar_count(
         })
 }
 
-fn push_multi_output_tensor_fallback_program(
+/// The native entry and any scalar rows must agree on the same output
+/// offset. Even a skipped fallback consumes the entire dense result.
+fn partition_dense_node(
     partition: &mut NativeFamilyTemplatePartition,
     output_cursor: &mut usize,
     node: &solve::ComputeNode,
     count: usize,
-    native_dense: bool,
     dense_fallback: DenseFallback,
     span: rumoca_core::Span,
 ) -> Result<(), rumoca_eval_solve::ScalarizeError> {
+    let native_dense = mlir_native_dense_node_supported(node);
+    if native_dense {
+        push_native_dense_node(partition, node, *output_cursor, span)?;
+    }
     let next_output_cursor = rumoca_eval_solve::checked_contiguous_output_count(
         *output_cursor,
         count,

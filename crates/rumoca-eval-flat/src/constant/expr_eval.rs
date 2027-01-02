@@ -81,7 +81,10 @@ pub fn eval_expr_with_span(
             eval_flat_array(elements, rumoca_core::ArrayConstructor::Array, ctx, span)
         }
         Expression::FieldAccess { .. } => eval_held(expr, ctx, span)?.present(span),
-        Expression::Empty { .. } => Ok(Value::Integer(0)),
+        Expression::Empty { .. } => Err(EvalError::UnsupportedExpression {
+            kind: "empty expression".to_string(),
+            span,
+        }),
         // MLS §7.2.3: the shared call's result, evaluated from its one entry.
         Expression::CallResult { id, .. } => match ctx.call_result(*id) {
             Some(call) => eval_expr_with_span(call, ctx, span),

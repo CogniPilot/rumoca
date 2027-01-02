@@ -427,4 +427,11 @@ public
       end if;
     end if;
   end direction;
+  annotation(Documentation(info="<html>
+<p>Use <a href=\"modelica://Rumoca.LinearAlgebra.ThinSVD.factor\">factor</a> to retain the
+smaller of the row and column counts as the number of singular directions. Check
+<code>accepted</code> and keep each singular value paired with its columns of U and V.
+<a href=\"modelica://Rumoca.LinearAlgebra.ThinSVD.solve\">solve</a> uses only values
+strictly above the supplied cutoff for the minimum-norm correction.</p>
+</html>"));
 end ThinSVD;

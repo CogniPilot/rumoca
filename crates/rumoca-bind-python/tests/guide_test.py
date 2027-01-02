@@ -47,6 +47,8 @@ def assert_live_exports(namespace):
         assert exported.state_names == ["x"] and exported.parameter_names == ["k"]
         assert exported.default_states == [1.0] and exported.default_parameters == [0.5]
     exported = namespace["jax_model"]
+    # The guide's checked call uses the initial state and parameter of SympyDecay.
+    np.testing.assert_array_equal(namespace["xdot"], [-0.5])
     for state, rate in [(1.0, 0.5), (3.0, 2.0)]:
         inputs = (0.0, jnp.array([state]), jnp.zeros(0), jnp.array([rate]))
         assert float(jax.jit(exported.rhs)(*inputs)[0]) == -rate * state
@@ -71,7 +73,7 @@ def test_guide_python_fences():
     matplotlib.use("Agg")
     text = GUIDE.read_text(encoding="utf-8")
     fences = re.findall(r"```python\n(.*?)\n```", text, flags=re.DOTALL)
-    assert len(fences) == 12, "update the guide inventory when its contexts change"
+    assert len(fences) == 13, "update the guide inventory when its contexts change"
     namespace = {"__name__": "rumoca_python_guide"}
     with TemporaryDirectory(prefix="rumoca-python-guide-") as temporary:
         workspace = Path(temporary)
@@ -115,7 +117,7 @@ def test_guide_python_fences():
             assert namespace["invalid"] and all(
                 isinstance(item, rm.Diagnostic) for item in namespace["invalid"]
             )
-    print("guide_test: 12 exact Python fences, analytic traces, metadata, JAX/CasADi AD, files OK")
+    print("guide_test: 13 exact Python fences, analytic traces, metadata, JAX/CasADi AD, files OK")
 
 
 def test_guide_notebook_cell():

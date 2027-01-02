@@ -8,6 +8,8 @@ repository.workspace = true
 homepage.workspace = true
 
 [features]
+# Only trajectory admission consumes the phase-issued opaque proof; BDF/native runtime is phase-free.
+trajectory-sensitivity = ["dep:rumoca-phase-solve"]
 native-wasm = ["dep:rumoca-exec-wasm"]
 # Test-only audit of the input write paths; enabled only as a dev-dependency
 # feature, never by a production build.
@@ -18,6 +20,7 @@ indexmap = { workspace = true }
 rumoca-core = { workspace = true }
 rumoca-eval-solve = { workspace = true }
 rumoca-ir-solve = { workspace = true }
+rumoca-phase-solve = { workspace = true, optional = true }
 rumoca-mat = { workspace = true }
 rumoca-exec-wasm = { workspace = true, optional = true }
 rustc-hash = { workspace = true }

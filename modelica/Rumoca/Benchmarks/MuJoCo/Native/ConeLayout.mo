@@ -81,4 +81,13 @@ package ConeLayout "Checked row order and four-contact batches for the native so
       blockValues[axis] := rows[startRow + axis - 1];
     end for;
   end gather;
+  annotation(Documentation(info="<html>
+<p>Describe each elliptic contact by its width on the normal row and zeros on the
+following rows.
+<a href=\"modelica://Rumoca.Benchmarks.MuJoCo.Native.ConeLayout.organize\">organize</a>
+checks for widths of 3, 4 or 6, overlap and the active row limit. The cone must start
+after the scalar prefix.</p>
+<p>For one scalar row and one three-row cone use widths <code>{0,3,0,0}</code>, four
+active rows and a scalar prefix of one.</p>
+</html>"));
 end ConeLayout;

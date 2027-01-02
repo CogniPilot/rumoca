@@ -2,7 +2,7 @@ within Rumoca.Vision.Features;
 // Deprecated: FastFrameScores scores with FastIntegerCircleScore; kept for one release.
 // Ordered FAST-9 score from the sixteen circle-minus-center differences.
 // Strict comparisons retain the second operand on ties, including signed zero.
-function FastCircleScore
+function FastCircleScore "Legacy FAST-9 score from sixteen intensity differences"
   import FastCircleStencil = Rumoca.Vision.Features.FastCircleStencil;
 
   input Real differences[FastCircleStencil.sampleCount];
@@ -46,4 +46,11 @@ algorithm
     response := if noEvent(bright > dark) then bright else dark;
     score := if noEvent(score > response) then score else response;
   end for;
+  annotation(Documentation(info="<html>
+<p>This older FAST-9 scorer expects 16 circle-minus-centre differences in
+<a href=\"modelica://Rumoca.Vision.Features.FastCircleStencil\">FastCircleStencil</a> order.
+The current frame scorer uses
+<a href=\"modelica://Rumoca.Vision.Features.FastIntegerCircleScore\">FastIntegerCircleScore</a>.
+Keep the input scale consistent when comparing scores.</p>
+</html>"));
 end FastCircleScore;

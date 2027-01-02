@@ -149,4 +149,11 @@ package FreeBodyImplicit "Velocity derivative of the bias of a free body in mixe
       load[k] := fma(step*mass,torque[k],moment[k]);
     end for;
   end gyroLoad;
+  annotation(Documentation(info="<html>
+<p><a href=\"modelica://Rumoca.MultiBodyLie.FreeBodyImplicit.systemMatrix\">systemMatrix</a>
+builds a six-dimensional linear system for a velocity update. Supply the 21
+lower-triangle entries of the symmetric mass and damping block. The velocity-dependent
+term uses the body's angular velocity, centre offset and inertia. Keep the full
+returned matrix when solving the system.</p>
+</html>"));
 end FreeBodyImplicit;

@@ -64,6 +64,7 @@ pub fn rhs_mse_value_and_gradient(
     trainables: &TrainableSet,
     mode: GradientMode,
 ) -> Result<GradientReport, OptError> {
+    trainables.require_model(model)?;
     let rhs = model.eval_rhs(objective.t)?;
     validate_target_len(&rhs, objective)?;
     let residual = residual(&rhs, &objective.target_derivatives);
@@ -193,7 +194,9 @@ fn gradient_for_slot(
     slot: usize,
 ) -> Result<f64, OptError> {
     let Some(&column) = columns.get(&slot) else {
-        return Ok(0.0);
+        return Err(OptError::Runtime(format!(
+            "missing parameter Jacobian column for slot {slot}"
+        )));
     };
     let value = cotangents
         .iter()

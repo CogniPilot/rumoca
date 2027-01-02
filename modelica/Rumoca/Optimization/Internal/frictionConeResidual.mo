@@ -16,4 +16,9 @@ algorithm
       residual := max(residual, abs(f[3 * (c - 1) + k] - step[k]));
     end for;
   end for;
+  annotation(Documentation(info="<html>
+<p>The function tests all contacts against a single candidate and returns the largest
+absolute component change in the units of the candidate. This differs from the change
+over a sweep because a sweep uses newly updated neighbours.</p>
+</html>"));
 end frictionConeResidual;

@@ -4,22 +4,37 @@ package SPK "Read DAF/SPK segment summaries and little- or big-endian type 2 rec
   constant Integer summaryBytes=1024;
   constant Integer wordBytes=8;
 
-  record Header
+  record Header "DAF byte order, summary links and file size"
     Boolean littleEndian;
     Integer firstSummary,lastSummary,fileBytes;
+    annotation(Documentation(info="<html>
+<p>Retain the file byte order when decoding summaries and coefficients. The summary links
+identify records in the DAF file, whereas <code>fileBytes</code> is its total length in
+octets.</p>
+</html>"));
   end Header;
 
-  record Segment
+  record Segment "SPK time coverage, object identifiers and word addresses"
     Real firstEpoch,lastEpoch "TDB seconds from J2000";
     Integer target,center,frame,dataType;
     Integer firstWord,lastWord "One-based inclusive DAF word addresses";
+    annotation(Documentation(info="<html>
+<p>The start and end epochs are in TDB seconds from J2000. Word addresses are one-based and
+inclusive. Each DAF word holds eight bytes, so the first byte offset is eight times the first
+word address minus eight.</p>
+</html>"));
   end Segment;
 
   constant Segment emptySegment=Segment(0,0,0,0,0,0,0,0);
 
-  record Directory
+  record Directory "Epoch spacing and record layout for a type 2 segment"
     Real startEpoch,interval "First record epoch and fixed interval, in TDB seconds";
     Integer wordsPerRecord,recordCount;
+    annotation(Documentation(info="<html>
+<p>Type 2 records cover equal intervals in TDB seconds. Use the starting epoch, interval and
+record count to select the record for a requested time. The length of each record is in
+eight-byte words.</p>
+</html>"));
   end Directory;
 
   function header "Decode the DAF file record"
@@ -40,6 +55,11 @@ package SPK "Read DAF/SPK segment summaries and little- or big-endian type 2 rec
     value.fileBytes:=fileBytes;
     assert(value.firstSummary>=2 and value.firstSummary<=value.lastSummary and
       value.lastSummary<div(fileBytes,summaryBytes),"Invalid DAF summary bounds");
+    annotation(Documentation(info="<html>
+<p>Pass the first 1024 bytes and the full file size. The reader checks the DAF/SPK signature
+and byte order, then identifies the summary chain. Use the returned byte order for later
+records.</p>
+</html>"));
   end header;
 
   function summaries "Read the links and all segment descriptions from one summary record"
@@ -67,6 +87,11 @@ package SPK "Read DAF/SPK segment summaries and little- or big-endian type 2 rec
         descriptors[i,5]<=descriptors[i,6] and descriptors[i,6]<=div(file.fileBytes,wordBytes),
         "Invalid SPK segment bounds");
     end for;
+    annotation(Documentation(info="<html>
+<p>Supply one 1024-byte summary record and the decoded header. Each pair of TDB epochs
+corresponds to one six-column descriptor row. The next and previous links identify adjacent
+summary records.</p>
+</html>"));
   end summaries;
 
   function type2Directory "Decode the four directory words at the end of a type 2 segment"
@@ -83,6 +108,10 @@ package SPK "Read DAF/SPK segment summaries and little- or big-endian type 2 rec
     assert(value.interval>0 and value.recordCount>0 and value.wordsPerRecord>=5 and
       mod(value.wordsPerRecord-2,3)==0 and mod(payload,value.wordsPerRecord)==0 and
       div(payload,value.wordsPerRecord)==value.recordCount,"Invalid type 2 SPK directory");
+    annotation(Documentation(info="<html>
+<p>Decode the last 32 bytes of a type 2 segment using the file byte order. The four words give
+the start time, interval, record size and count. A nonpositive interval is rejected.</p>
+</html>"));
   end type2Directory;
 
   function recordRange "Locate the only type 2 record needed at this epoch"
@@ -102,6 +131,11 @@ package SPK "Read DAF/SPK segment summaries and little- or big-endian type 2 rec
     recordIndex:=min(directory.recordCount-1,integer(index));
     offset:=wordBytes*(segment.firstWord-1+recordIndex*directory.wordsPerRecord);
     length:=wordBytes*directory.wordsPerRecord;
+    annotation(Documentation(info="<html>
+<p>For a time in TDB seconds, return the zero-based file offset and byte count of the required
+record. Use these values directly with the file adapter. Add one to the offset for an
+in-memory Modelica vector.</p>
+</html>"));
   end recordRange;
 
   function type2Coefficients "Decode one position record in Cartesian axis and increasing degree order"
@@ -123,6 +157,11 @@ package SPK "Read DAF/SPK segment summaries and little- or big-endian type 2 rec
         coefficients[axis,degree]:=B.real64(bytes,1+wordBytes*(1+(axis-1)*count+degree),littleEndian);
       end for;
     end for;
+    annotation(Documentation(info="<html>
+<p>Supply one complete type 2 record and its byte order. Rows represent x, y and z. Columns
+run from constant to highest polynomial degree. Use the returned midpoint and radius to
+normalize the evaluation time.</p>
+</html>"));
   end type2Coefficients;
 
   impure function readIndex "Read the file and summary records, skipping all coefficient data"
@@ -149,6 +188,11 @@ package SPK "Read DAF/SPK segment summaries and little- or big-endian type 2 rec
       previous:=current;
       current:=next;
     end while;
+    annotation(Documentation(info="<html>
+<p>Return one row per segment in each table. The two epoch columns give coverage in TDB
+seconds and the six descriptor columns identify the objects, frame, type and word range.
+Coefficient records are read separately.</p>
+</html>"));
   end readIndex;
 
   function lookup "Find the last matching segment, respecting SPK segment precedence"
@@ -169,9 +213,14 @@ package SPK "Read DAF/SPK segment summaries and little- or big-endian type 2 rec
     end for;
     assert(false,"No SPK segment covers the requested target, centre, frame and epoch");
     segment:=emptySegment;
+    annotation(Documentation(info="<html>
+<p>Pass the two tables from <a href=\"modelica://Rumoca.IO.SPK.readIndex\">readIndex</a> in
+their original order. The last matching segment takes precedence for an overlapping epoch. The
+frame identifier defaults to 1.</p>
+</html>"));
   end lookup;
 
-  impure function readType2Directory
+  impure function readType2Directory "Read the record layout from a type 2 segment"
     input String path;
     input Header file;
     input Segment segment;
@@ -182,9 +231,13 @@ package SPK "Read DAF/SPK segment summaries and little- or big-endian type 2 rec
       "Invalid type 2 SPK segment extent");
     directory:=type2Directory(B.readRange(path,wordBytes*(segment.lastWord-4),4*wordBytes),
       file.littleEndian,segment);
+    annotation(Documentation(info="<html>
+<p>Pass a segment selected from the same file as the header. Retain the resulting directory
+across time queries within this segment to avoid rereading its four trailing words.</p>
+</html>"));
   end readType2Directory;
 
-  impure function readType2
+  impure function readType2 "Read a Cartesian coefficient record for a given epoch"
     input String path;
     input Header file;
     input Segment segment;
@@ -199,6 +252,11 @@ package SPK "Read DAF/SPK segment summaries and little- or big-endian type 2 rec
     assert(offset>=0 and length>=0 and offset<=file.fileBytes-length,"Type 2 SPK record exceeds file bounds");
     (midpoint,radius,coefficients):=type2Coefficients(B.readRange(path,offset,length),
       file.littleEndian,directory.wordsPerRecord);
+    annotation(Documentation(info="<html>
+<p>Supply TDB seconds from J2000 within the selected segment. The three coefficient rows
+correspond to Cartesian axes. The midpoint and positive radius define the normalized time
+coordinate for polynomial evaluation.</p>
+</html>"));
   end readType2;
 
 protected
@@ -220,4 +278,11 @@ protected
   algorithm
     value:=integer(if raw>=2147483648.0 then raw-4294967296.0 else raw);
   end signed32;
+  annotation(Documentation(info="<html>
+<p>Use <a href=\"modelica://Rumoca.IO.SPK.readIndex\">readIndex</a> and
+<a href=\"modelica://Rumoca.IO.SPK.lookup\">lookup</a> to select a segment by object, centre,
+reference frame and epoch. For type 2 segments, read the directory and then the polynomial
+coefficients. Times use TDB seconds from J2000. Decoding a record does not evaluate the
+polynomial.</p>
+</html>"));
 end SPK;

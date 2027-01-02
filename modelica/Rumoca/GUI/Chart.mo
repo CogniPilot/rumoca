@@ -7,6 +7,11 @@ package Chart "North-up chart in local east/north metres, with logical pixels me
     fitTracks = noEvent(if base>0 or follow>0 then 0 else 1);
     fitSurvey = noEvent(if showSpawns>0 or trackCount<=0 then fitTracks else 0);
     tagCount = noEvent(if showSpawns>0 then spawnCount else 0);
+    annotation(Documentation(info="<html>
+<p>With no fixed base or follow mode, the chart can fit live tracks. Showing spawn points or
+losing the last track also selects the survey bounds. The tag count falls to zero when spawn
+points are hidden.</p>
+</html>"));
   end MapScope;
 
   model MapBounds "Include one surveyed or live point in the fitted area"
@@ -17,6 +22,10 @@ package Chart "North-up chart in local east/north metres, with logical pixels me
     bottom=min(south,n);
     right=max(east,e);
     top=max(north,n);
+    annotation(Documentation(info="<html>
+<p>Extend the existing bounds by one point in the same units. A point east of the current
+rectangle increases the right edge. An interior point leaves all four edges unchanged.</p>
+</html>"));
   end MapBounds;
 
   model MapFrame "A fixed anchor supersedes follow and survey fit until reset"
@@ -32,6 +41,11 @@ package Chart "North-up chart in local east/north metres, with logical pixels me
     centerEast=noEvent(if base>0 or follow>0 then focusEast else (west+east)/2);
     centerNorth=noEvent(if base>0 or follow>0 then focusNorth else (south+north)/2);
     scale=fitted/(2.0^steps);
+    annotation(Documentation(info="<html>
+<p>The scale is metres per logical pixel. A positive base scale fixes the anchor at the focus.
+Otherwise the model follows the focus or fits the rectangle. Increasing steps by one halves
+the returned scale.</p>
+</html>"));
   end MapFrame;
 
   model MapScreen "Local position to a point on the chart"
@@ -388,4 +402,10 @@ package Chart "North-up chart in local east/north metres, with logical pixels me
     height for obscuring a symbol and one width plus one height for covering an earlier name.
     A strictly smaller cost replaces the current site so tied positions stay stable.</p></html>"));
   end MapScore;
+  annotation(Documentation(info="<html>
+<p>Map east and north in metres to a north-up display whose pixel origin is at the upper left.
+<a href=\"modelica://Rumoca.GUI.Chart.MapBounds\">MapBounds</a> expands the data rectangle and
+<a href=\"modelica://Rumoca.GUI.Chart.MapFrame\">MapFrame</a> selects the centre and
+scale.</p>
+</html>"));
 end Chart;

@@ -21,4 +21,9 @@ partial model Gpu "SIMT resource limits per device, SM and scheduler"
   parameter Real fp32Slots(min=1) "FP32 instructions per scheduler cycle across all lanes";
   parameter Real int32Slots(min=1) "FP32 slots per scheduler also able to issue INT32";
   parameter Real fp64SlotsPerSm(min=1) "FP64 instructions per SM cycle across all lanes";
+  annotation(Documentation(info="<html>
+<p>Keep limits at their declared scope. Registers count 32-bit slots per multiprocessor,
+shared storage uses bytes and operation rates apply to the whole device. Extend this partial
+model with a concrete profile before using it in a timing estimate.</p>
+</html>"));
 end Gpu;

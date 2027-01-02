@@ -73,4 +73,13 @@ package FishView "Fish finder calibration and the fitted three-sphere contact mo
     x=east+offset*cos(yaw);
     y=north+offset*sin(yaw);
   end Sphere;
+  annotation(Documentation(info="<html>
+<p>For one fish-finder sample,
+<a href=\"modelica://RumPakStd.Worlds.Ocean.Harbor.FishView.Echo\">Echo</a> takes slant
+range in metres and bearing and inclination in radians. The plan view uses bearing for
+lateral displacement. The elevation view uses inclination instead.</p>
+<p><a href=\"modelica://RumPakStd.Worlds.Ocean.Harbor.FishView.Scope\">Scope</a> places the
+outer arc at 114 pixels for 15 m. An echo straight ahead at 7.5 m with zero
+inclination therefore projects 57 pixels forward in either view.</p>
+</html>"));
 end FishView;

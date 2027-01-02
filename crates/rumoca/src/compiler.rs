@@ -44,9 +44,8 @@ use rumoca_compile::codegen::{
     render_dae_template_with_name, render_flat_template_with_dae,
 };
 use rumoca_compile::compile::{
-    Dae, DaeCompilationResult as CompileDaeCompilationResult, FlatModel, ParsedSourceRootLoad,
-    SemanticDiagnosticsMode, Session, SessionConfig, SourceRootKind, StrictCompilation,
-    StrictCompileFailure, VariableRole,
+    Dae, DaeCompilationResult, FlatModel, ParsedSourceRootLoad, SemanticDiagnosticsMode, Session,
+    SessionConfig, SourceRootKind, StrictCompilation, StrictCompileFailure, VariableRole,
 };
 use rumoca_compile::parsing::StoredDefinition;
 use rumoca_compile::source_roots::{
@@ -129,9 +128,6 @@ fn dae_counts(model: &Dae) -> DaeCounts {
         counts
     })
 }
-
-/// Lean result of a successful DAE-only compilation.
-pub type DaeCompilationResult = CompileDaeCompilationResult;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TemplateIr {

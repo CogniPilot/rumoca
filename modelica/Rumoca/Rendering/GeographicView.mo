@@ -103,4 +103,8 @@ package GeographicView "WGS84 navigation, view-frame transformations and local t
   equation
     altitude=noEvent(if measured>0 then origin-clearance else datum);
   end Ground;
+  annotation(Documentation(info="<html>
+<p><code>Site</code> converts the input latitude and longitude from degrees to radians before
+adding drag offsets. Pass those offsets in radians to avoid applying the conversion twice.</p>
+</html>"));
 end GeographicView;

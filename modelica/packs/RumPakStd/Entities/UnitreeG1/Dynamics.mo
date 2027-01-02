@@ -128,4 +128,9 @@ package Dynamics "Fixed-step dynamics in the G1 training coordinates"
     nextVelocity := v+Rig.stepSize*acceleration;
     nextPosition := Tree.Integration.floatingPositionStep(q,nextVelocity,Rig.stepSize);
   end advance;
+  annotation(Documentation(info="<html>
+<p>Use <code>advance</code> for a 5 ms step with desired joint angles in radians.
+<code>poses</code> provides the same geometry to contact queries and display, which helps
+compare a visible foot placement with the computed support.</p>
+</html>"));
 end Dynamics;

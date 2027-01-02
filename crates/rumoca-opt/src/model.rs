@@ -41,15 +41,22 @@ pub struct TrainableParameter {
 }
 
 /// Selected trainable parameters for an optimization pass.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub struct TrainableSet {
+    source: solve::SolveExecutionSource,
     entries: Vec<TrainableParameter>,
+}
+
+impl PartialEq for TrainableSet {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::eq(self.source.model(), other.source.model()) && self.entries == other.entries
+    }
 }
 
 impl TrainableSet {
     /// Select every model parameter exposed by the differentiable model.
     pub fn all(model: &DifferentiableModel) -> Result<Self, OptError> {
-        Self::from_entries(model.parameter_slots().to_vec())
+        Self::from_entries(model, model.parameter_slots().to_vec())
     }
 
     /// Select trainables by exact lowered parameter names.
@@ -58,7 +65,18 @@ impl TrainableSet {
             .iter()
             .map(|name| model.parameter_by_name(name))
             .collect::<Result<Vec<_>, _>>()?;
-        Self::from_entries(entries)
+        Self::from_entries(model, entries)
+    }
+
+    pub(crate) fn require_model(&self, model: &DifferentiableModel) -> Result<(), OptError> {
+        if std::ptr::eq(
+            self.source.model(),
+            model.runtime.sensitivity_source().model(),
+        ) {
+            Ok(())
+        } else {
+            Err(OptError::ForeignModel)
+        }
     }
 
     /// Selected scalar parameters in deterministic slot order.
@@ -76,19 +94,29 @@ impl TrainableSet {
         self.entries.is_empty()
     }
 
-    fn from_entries(mut entries: Vec<TrainableParameter>) -> Result<Self, OptError> {
+    fn from_entries(
+        model: &DifferentiableModel,
+        mut entries: Vec<TrainableParameter>,
+    ) -> Result<Self, OptError> {
         entries.sort_by_key(|entry| entry.slot);
-        entries.dedup_by_key(|entry| entry.slot);
+        if let Some(pair) = entries.windows(2).find(|pair| pair[0].slot == pair[1].slot) {
+            return Err(OptError::DuplicateTrainable(pair[1].name.clone()));
+        }
         if entries.is_empty() {
             return Err(OptError::EmptyTrainableSet);
         }
-        Ok(Self { entries })
+        Ok(Self {
+            source: model.runtime.sensitivity_source(),
+            entries,
+        })
     }
 }
 
 /// A compiled, lowered, differentiable model with mutable parameter values.
 pub struct DifferentiableModel {
     runtime: rumoca_solver::SolveRuntime,
+    dae_digest: blake3::Hash,
+    lowering_options: SimOptions,
     state: Vec<f64>,
     params: Vec<f64>,
     parameters: Vec<TrainableParameter>,
@@ -111,11 +139,32 @@ impl DifferentiableModel {
         let runtime = rumoca_solver::SolveRuntime::new(&solve_model)?;
         Ok(Self {
             runtime,
+            dae_digest: dae_digest(dae_model)?,
+            lowering_options: sim_options.clone(),
             state,
             params,
             parameters,
             options: opt_options,
         })
+    }
+
+    /// A trajectory fit must use the same DAE and lowering inputs; time
+    /// window, tolerance and output sampling may be chosen independently.
+    pub(crate) fn require_fit_source(
+        &self,
+        dae_model: &dae::Dae,
+        options: &SimOptions,
+    ) -> Result<(), OptError> {
+        let base = &self.lowering_options;
+        if dae_digest(dae_model)? != self.dae_digest
+            || base.scalarize != options.scalarize
+            || base.param_overrides != options.param_overrides
+            || base.start_overrides != options.start_overrides
+            || base.initial_inputs != options.initial_inputs
+        {
+            return Err(OptError::ForeignModel);
+        }
+        Ok(())
     }
 
     /// Lower a DAE model with default optimization options.
@@ -264,7 +313,11 @@ fn collect_model_parameter_slots(
 ) -> Vec<TrainableParameter> {
     let mut seen_slots = IndexSet::new();
     let mut parameters = Vec::new();
-    for name in rumoca_sim::independent_tunable_parameters(dae_model) {
+    for name in rumoca_sim::select_sensitivity_parameters(dae_model, &model.problem)
+        .selected()
+        .iter()
+        .cloned()
+    {
         if let Some(solve::ScalarSlot::P { index, .. }) = model.problem.layout.binding(&name)
             && seen_slots.insert(index)
         {
@@ -273,4 +326,11 @@ fn collect_model_parameter_slots(
     }
     parameters.sort_by_key(|parameter| parameter.slot);
     parameters
+}
+
+fn dae_digest(model: &dae::Dae) -> Result<blake3::Hash, OptError> {
+    let mut hasher = blake3::Hasher::new();
+    bincode::serialize_into(&mut hasher, model)
+        .map_err(|error| OptError::Lowering(error.to_string()))?;
+    Ok(hasher.finalize())
 }

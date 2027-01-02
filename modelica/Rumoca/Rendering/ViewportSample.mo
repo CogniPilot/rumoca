@@ -41,4 +41,9 @@ package ViewportSample "Shadow maps, diagnostic overlays and texture reconstruct
     u = (1 + clipX)/2;
     v = (1 - clipY)/2;
   end MipCorner;
+  annotation(Documentation(info="<html>
+<p>When chaining homogeneous transforms with <code>ProjectPoint</code>, convert depth only on
+the last projection. Applying that conversion twice changes the depth used to compare a
+surface with the shadow map.</p>
+</html>"));
 end ViewportSample;

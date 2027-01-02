@@ -52,4 +52,15 @@ package HarborGrid "Hex mesh coordinates shared by the live harbor and its offli
     end for;
     success:=true;
   end writeGrid;
+  annotation(Documentation(info="<html>
+<p><a href=\"modelica://RumPakStd.Worlds.Ocean.ShipwreckFlow.HarborGrid.axisStrip\">axisStrip</a>
+builds face coordinates for one axis. A positive count of n cells yields n + 1 faces.
+Each strip starts on a uniform grid before
+<a href=\"modelica://Rumoca.Meshing.stretchFarField\">stretchFarField</a> stretches its
+outer region.</p>
+<p><a href=\"modelica://RumPakStd.Worlds.Ocean.ShipwreckFlow.HarborGrid.writeGrid\">writeGrid</a>
+uses the Modelica Standard Library's output streams. Give it a fresh path. A single
+call writes 75 east, 69 north and 27 up coordinates, counting shared boundaries only
+once.</p>
+</html>"));
 end HarborGrid;

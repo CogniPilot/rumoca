@@ -15,4 +15,5 @@ equation
   (displacement, rotation, moment) = Rumoca.FEA.cantilever(
     fill(span/elements,elements), fill(young*bendingInertia,elements),
     zeros(elements), tipForce);
+  annotation(Documentation(info="<html><p>Use Rumoca.FEA to compute the static deflection of a clamped beam. With the default 0.1 N load at the end of the 2 m span, the root moment is 0.2 N·m. The zero shear compliance leaves bending as the only source of deflection.</p></html>"));
 end ACA01;

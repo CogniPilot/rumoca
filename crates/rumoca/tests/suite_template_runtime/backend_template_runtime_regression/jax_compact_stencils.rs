@@ -33,11 +33,19 @@ fn heat_rhs(count: usize) -> String {
         .expect("actual generated JAX module");
     // Exclude state-name/initial-value metadata: the contract concerns rhs
     // expansion, not the unavoidable storage inventory for N states.
+    // Heat has the array ABI. Measure the entire implementation behind
+    // its public alias, including the checked adapter and eager entry.
+    assert!(file.content.contains(r#"RHS_ABI = "array-v1""#));
+    assert!(
+        file.content
+            .contains("rhs = rhs_checked if RHS_REQUIRES_STATUS else rhs_unchecked_math")
+    );
     let (_, body) = file
         .content
-        .split_once("def rhs(t, x, u, p):")
-        .expect("public rhs signature");
+        .split_once("def rhs_unchecked_math(t, x, u, p):")
+        .expect("array RHS implementation");
     let body = body.split("if __name__").next().expect("rhs section");
+    assert!(body.contains("rhs_checked = checkify.checkify(rhs_unchecked_math)"));
     assert!(body.contains("return"), "nonempty emitted RHS");
     body.to_owned()
 }

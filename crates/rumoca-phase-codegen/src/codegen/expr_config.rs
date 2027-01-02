@@ -56,6 +56,8 @@ pub(crate) struct ExprConfig {
     pub(crate) float_literals: bool,
     /// Optional source-reference to emitted-symbol map provided by a template.
     pub(crate) symbols: Option<Value>,
+    /// Exact spellings for unsubscripted literals when no exhaustive symbol table is in use.
+    pub(crate) literal_symbols: Option<Value>,
     /// Optional aliases from Appendix-B condition memory (`c[i]`) to live
     /// relation expressions for backends that do not run event iteration.
     pub(crate) condition_aliases: Option<Value>,
@@ -100,6 +102,7 @@ impl Default for ExprConfig {
             sum_fn: "sum1".to_string(),
             float_literals: false,
             symbols: None,
+            literal_symbols: None,
             condition_aliases: None,
             substitutions: Vec::new(),
         }
@@ -205,6 +208,8 @@ impl ExprConfig {
         }
         if let Some(val) = get_present_attr(v, "symbols") {
             cfg.symbols = Some(val);
+        } else {
+            cfg.literal_symbols = get_present_attr(v, "literal_symbols");
         }
         if let Some(val) = get_present_attr(v, "condition_aliases") {
             cfg.condition_aliases = Some(val);

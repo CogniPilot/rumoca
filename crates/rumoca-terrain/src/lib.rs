@@ -12,6 +12,7 @@ mod patch;
 mod rules;
 mod streets;
 // Only generated Rust from the compiler is included in this module.
+// SPEC_0021: Exception - only compiler-generated Rust is included; template complexity is governed at its emitter.
 #[allow(
     dead_code,
     unexpected_cfgs,

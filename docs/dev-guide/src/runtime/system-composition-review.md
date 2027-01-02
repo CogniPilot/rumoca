@@ -10,7 +10,7 @@ FMI determine what those ideas mean for a coupled physical simulation.
 This review compares the official engine contracts and the modeling standards
 with Rumoca's source. The performance literature offers hypotheses to measure
 in Rumoca. The proposed rules are in
-[SPEC_0058](../../../../spec/SPEC_0058_SIMULATION_SYSTEM_COMPOSITION.md).
+[SPEC_0058](https://github.com/CogniPilot/rumoca/blob/main/spec/SPEC_0058_SIMULATION_SYSTEM_COMPOSITION.md).
 
 ## Where Rumoca stands
 
@@ -21,10 +21,10 @@ water, surface, and terrain functions. Its `PartialSystem` binds an entity
 adapter to the enclosing world and exposes sampling sites and collision
 inputs. `Render`, `Altimetry`, and `Collision` operate on parameter-sized
 connector arrays. The composition is explicit in the Modelica scenario.
-[Core source](../../../../modelica/Rumoca/Simulation/Core/package.mo),
-[Earth world and robotics ports](../../../../modelica/Rumoca/Simulation/Robotics/package.mo),
-[Entity adapter interface](../../../../modelica/Rumoca/Simulation/Robotics/PartialSystem.mo),
-[Reusable systems](../../../../modelica/Rumoca/Simulation/Systems/).
+[Core source](https://github.com/CogniPilot/rumoca/blob/main/modelica/Rumoca/Simulation/Core/package.mo),
+[Earth world and robotics ports](https://github.com/CogniPilot/rumoca/blob/main/modelica/Rumoca/Simulation/Robotics/package.mo),
+[Entity adapter interface](https://github.com/CogniPilot/rumoca/blob/main/modelica/Rumoca/Simulation/Robotics/PartialSystem.mo),
+[Reusable systems](https://github.com/CogniPilot/rumoca/tree/main/modelica/Rumoca/Simulation/Systems).
 
 The main gap is discoverability. A model author can see the package and
 connections. A launcher needs a simpler answer about which world, entities,
@@ -36,8 +36,8 @@ resolve it, with actual runtime validation for requirements that depend on input
 values. Likewise, the existing render arrays do much of the work already.
 Their export needs to carry sufficient instance and mesh-binding metadata
 for either viewer to consume it with the same interpretation.
-[World field sentinels](../../../../modelica/Rumoca/Simulation/Robotics/package.mo),
-[Render outputs](../../../../modelica/Rumoca/Simulation/Systems/Render.mo).
+[World field sentinels](https://github.com/CogniPilot/rumoca/blob/main/modelica/Rumoca/Simulation/Robotics/package.mo),
+[Render outputs](https://github.com/CogniPilot/rumoca/blob/main/modelica/Rumoca/Simulation/Systems/Render.mo).
 
 ## Gazebo Sim and scoped attachment
 

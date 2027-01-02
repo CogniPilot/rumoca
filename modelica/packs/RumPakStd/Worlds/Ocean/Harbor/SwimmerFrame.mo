@@ -165,4 +165,15 @@ package SwimmerFrame "World-space dual of Rumoca.Marine.Wildlife.skinFrames"
     lo=min(x,y)-radius;
     hi=max(x,y)+radius;
   end Sweep;
+  annotation(Documentation(info="<html>
+<p><a href=\"modelica://RumPakStd.Worlds.Ocean.Harbor.SwimmerFrame.Joint\">Joint</a>
+interprets the survey's zero-based joints. Tail angles are absolute while fin
+rotations follow the trunk. Use
+<a href=\"modelica://RumPakStd.Worlds.Ocean.Harbor.SwimmerFrame.Bounds\">Bounds</a> to
+project an oriented box onto a world axis.</p>
+<p>When comparing wake samples, check
+<a href=\"modelica://RumPakStd.Worlds.Ocean.Harbor.SwimmerFrame.WakeFrame\">WakeFrame</a>
+for a restart. It discards history after an animal change, a nonincreasing timestamp
+or a gap longer than 0.6 s.</p>
+</html>"));
 end SwimmerFrame;

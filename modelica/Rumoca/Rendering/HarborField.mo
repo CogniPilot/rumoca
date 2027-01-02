@@ -507,4 +507,9 @@ package HarborField "Harbor illumination, sediment transport, and fauna presenta
     relief=(1-shore)*h+shore*(sand*sh+bedrock*(0.058*fracture+0.061*stratum));
     roughness=rough+a*(0.27+0.66*dry-rough);
   end ShoreBlend;
+  annotation(Documentation(info="<html>
+<p>For terrain sampling, <code>SurveyCell</code> distinguishes a north-first harbor grid from
+an east-first island grid. Check the ordering before computing slopes with
+<code>SurveyFacet</code>. Swapping axes rotates the visible surface normal.</p>
+</html>"));
 end HarborField;

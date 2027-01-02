@@ -67,4 +67,9 @@ package ReflectionBudget "Planar water capture policy at presentation time"
     lateFrames = noEvent(if clearWindow>0 then 0 else late);
     overBudgetDraws = noEvent(if clearWindow>0 then 0 else over);
   end Frame;
+  annotation(Documentation(info="<html>
+<p>The level codes are 0 for full, 1 for reduced, 2 for mirror and 3 for sky.
+<code>Tier</code> uses the larger of the requested and minimum codes. Mirror disables
+refraction and sky skips the planar capture.</p>
+</html>"));
 end ReflectionBudget;

@@ -1,6 +1,7 @@
+mod record_calls;
+
 use super::*;
 
-mod record_calls;
 use rumoca_core::DefId;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -603,7 +604,7 @@ fn component_record_type_matches(
         .and_then(|def_id| tree.def_map.get(&def_id))
         .cloned()
         .unwrap_or_else(|| target_record.name.text.to_string());
-    component_type == target_name || is_type_subtype(tree, &component_type, &target_name)
+    is_type_subtype(tree, &component_type, &target_name)
 }
 
 fn is_default_record_constructor_call(

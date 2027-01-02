@@ -1,7 +1,7 @@
+mod init_xml;
+
 use super::*;
 use std::collections::BTreeMap;
-
-mod init_xml;
 
 const OMC_INIT_XML: &[u8] =
     br#"<ModelVariables><ScalarVariable name="x" classType="rSta"/></ModelVariables>"#;

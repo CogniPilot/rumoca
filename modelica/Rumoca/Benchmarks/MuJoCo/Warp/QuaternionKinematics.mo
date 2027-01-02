@@ -347,4 +347,12 @@ protected
       rotated[component] := fusedMultiplyAdd(w + w, axisCross[component], base);
     end for;
   end rotateVector;
+  annotation(Documentation(info="<html>
+<p>For a scalar-first body quaternion,
+<a href=\"modelica://Rumoca.Benchmarks.MuJoCo.Warp.QuaternionKinematics.transformDirection\">transformDirection</a>
+rotates a local vector into world axes.
+<a href=\"modelica://Rumoca.Benchmarks.MuJoCo.Warp.QuaternionKinematics.transformPoint\">transformPoint</a>
+also adds the body position. With identity orientation a local zero point maps to the
+body position, while a zero direction stays zero.</p>
+</html>"));
 end QuaternionKinematics;

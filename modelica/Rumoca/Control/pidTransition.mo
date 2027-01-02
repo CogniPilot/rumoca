@@ -43,4 +43,9 @@ algorithm
       + saturationCorrection,
     -params.integralLimit,
     params.integralLimit);
+  annotation(Documentation(info="<html>
+<p>Call once per sample with the last applied command. The current output uses the previous
+integral contribution. The next integral includes a tracking correction even when the current
+command lies inside its limits. Feed the returned state into the following call.</p>
+</html>"));
 end pidTransition;

@@ -5,8 +5,8 @@ package CruiserRig "Visible hardware and inflow driven by the twin sterndrive an
     input Real x,y,starboard,port;
     output Real panel,flood,intensity,range_m;
   equation
-    panel=(if noEvent(x< -1.4) then 0 else if noEvent(x<.95) then 1 else 2)
-      +(if noEvent(y>0) then 0 else 3);
+    panel=(if noEvent(x< -1.4) then 0.0 else if noEvent(x<.95) then 1.0 else 2.0)
+      +(if noEvent(y>0) then 0.0 else 3.0);
     flood=if noEvent(y>0) then port else starboard;
     intensity=62+60*flood;
     range_m=11+11*flood;
@@ -97,4 +97,9 @@ package CruiserRig "Visible hardware and inflow driven by the twin sterndrive an
     y=side*(width-.68*u);
     z=originZ+.05*u*sin(index*8.2)-.47*u*u;
   end Inflow;
+  annotation(Documentation(info="<html>
+<p><code>Downlight</code> chooses the port setting for positive lateral coordinates and
+starboard otherwise. Compare fittings at the same longitudinal station with different side
+settings to check the two light groups.</p>
+</html>"));
 end CruiserRig;

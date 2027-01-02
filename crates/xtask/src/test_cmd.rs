@@ -9,20 +9,10 @@ pub(crate) fn run_workspace_fmt_check(root: &Path) -> Result<()> {
     run_cargo(root, &["fmt", "--all", "--", "--check"])
 }
 
-/// Fast, deterministic architecture/policy/budget gates, grouped so they can run
-/// in `verify quick` without the full integration-test sweep. Covers the existing
-/// hardening/policy test targets in the `rumoca` crate:
-/// - `architecture_hardening_test` — crate layering, file-size, and the
-///   RUMOCA_* env-var registry (a regression here means a new unregistered env
-///   var: remove it or route debug output through `--trace`).
-/// - `suite_gates` — the umbrella binary holding `spec_budget_test` (SPEC set
-///   size / per-spec budgets), `code_size_budget_test` (SPEC_0021 source size
-///   guard), and `history_policy_test` (git-history policy).
-///
-/// Both targets link no `rumoca` library, which is what keeps this gate fast.
-/// Add new architecture/policy checks as members of `tests/suite_gates/main.rs` so
-/// they're grouped in one fast gate rather than only discovered by the full
-/// workspace test run.
+/// Keep repository policy checks independent of a compiler link so that
+/// contributors can run them in isolation. New source-only checks belong
+/// in `tests/suite_gates/main.rs`. The architecture target also checks
+/// reachable commit messages and therefore needs a full Git history.
 pub(crate) fn run_architecture_gates(root: &Path) -> Result<()> {
     run_cargo(
         root,

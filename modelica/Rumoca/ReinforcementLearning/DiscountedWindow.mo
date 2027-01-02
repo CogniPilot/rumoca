@@ -33,6 +33,11 @@ package DiscountedWindow "Finite-horizon return, episode boundaries and backward
     else
       next := {accrued,discount,previous[3]};
     end if;
+    annotation(Documentation(info="<html>
+<p>Start an empty window at <code>{0,1,0}</code>. A timeout can bootstrap the last
+observation, while a true termination gives it zero weight. If the final step also resets,
+<code>includeRestartValue</code> defaults to true.</p>
+</html>"));
   end advance;
 
   annotation(Documentation(info="<html>

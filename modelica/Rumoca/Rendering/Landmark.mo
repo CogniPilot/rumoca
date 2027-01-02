@@ -47,4 +47,9 @@ package Landmark "Stable landmark registration, independent of language and disp
                      elseif requested>=3 and fine>0.5 then 3
                      elseif coarse>0.5 then 2 else 0);
   end Level;
+  annotation(Documentation(info="<html>
+<p>The six catalog columns contain the Wikidata number, encoded OpenStreetMap area, longitude,
+latitude, tolerance in metres and provider. Pass candidate centroids in EPSG:3857 metres to
+<code>Match</code>. A conflicting supplied Wikidata identifier rejects the match.</p>
+</html>"));
 end Landmark;

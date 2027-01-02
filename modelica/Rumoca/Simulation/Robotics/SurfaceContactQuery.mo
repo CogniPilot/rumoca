@@ -42,5 +42,16 @@ package SurfaceContactQuery "Evaluate scene witnesses from a supplied articulate
       offset,margin,size(externalPoint,1),minimumReportedGap,geometry.packedVertices,geometry.vertexStart);
     normal := fill(planeNormal,size(externalPoint,1));
     other := fill(0,size(externalPoint,1));
+    annotation(Documentation(info="<html>
+<p>The default plane is horizontal at zero height with upward normal <code>{0,0,1}</code> and
+a 0.003 m margin. The row count of <code>externalPoint</code> still sets the output capacity
+even though the plane supplies the contact geometry.</p>
+</html>"));
   end usePlane;
+  annotation(Documentation(info="<html>
+<p>Choose <code>useExternalInputs</code> for an existing list of contacts or
+<a href=\"modelica://Rumoca.Simulation.Robotics.SurfaceContactQuery.usePlane\">usePlane</a>
+for a local ground test. In either case, <code>count</code> tells you how many rows of the
+point, normal and gap arrays to read.</p>
+</html>"));
 end SurfaceContactQuery;

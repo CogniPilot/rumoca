@@ -1,0 +1,4 @@
+namespace demo.unsupported;
+table Sample { value:string; }
+root_type Sample;
+file_identifier "UNSP";

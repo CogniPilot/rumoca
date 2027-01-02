@@ -6,15 +6,25 @@ within Rumoca.LinearAlgebra;
 package ColumnCholesky "Cholesky with successive fused column updates and reciprocal pivots"
   import fma = Rumoca.MathUtilities.fusedMultiplyAdd;
 
-  function inverseSquareRoot
+  function inverseSquareRoot "Reciprocal square root of a positive diagonal entry"
     input Real x;
     output Real y;
   algorithm
     y := 1/sqrt(x);
+    annotation(Documentation(info="<html>
+<p>Supply a positive scalar. For a diagonal value of 4 the result is 0.5. The caller
+<a href=\"modelica://Rumoca.LinearAlgebra.ColumnCholesky.pivot\">pivot</a> floors the
+diagonal before taking this estimate. A direct call has no such floor.</p>
+</html>"));
   end inverseSquareRoot;
 
   function pivot "Return the factor diagonal and the refined inverse"
-    replaceable function estimate = inverseSquareRoot;
+    replaceable function estimate = inverseSquareRoot
+      "Initial reciprocal square root for pivot refinement"
+      annotation(Documentation(info="<html>
+<p>The pivot routine calls this estimate on the floored diagonal before one refinement.
+A replacement takes a positive scalar and returns an estimate of its reciprocal square root.</p>
+</html>"));
     input Real x[1];
     output Real y[2];
   protected
@@ -24,6 +34,12 @@ package ColumnCholesky "Cholesky with successive fused column updates and recipr
     s := estimate(diagonal);
     y[2] := s*fma(-0.5*diagonal*s,s,1.5);
     y[1] := diagonal*y[2];
+    annotation(Documentation(info="<html>
+<p>The input is a one-entry vector. After flooring its entry at 1e-30, the function
+refines an estimate of the reciprocal square root and returns the factor diagonal
+followed by its reciprocal. For input {4}, expect {2,0.5}. A finite result alone does
+not establish that the original matrix was positive definite.</p>
+</html>"));
   end pivot;
 
   function reciprocal "When reusing a factor the reciprocal must be computed from its rounded diagonal"
@@ -99,11 +115,29 @@ package ColumnCholesky "Cholesky with successive fused column updates and recipr
       end for;
     end for;
     solution := backSubstitute(factor,solution,inverse,true);
+    annotation(Documentation(info="<html>
+<p>Pass the second output of
+<a href=\"modelica://Rumoca.LinearAlgebra.ColumnCholesky.solve\">solve</a> and a new
+right-hand side of the same length. The two triangular solves use the stored lower
+factor and its transpose. For the example matrix <code>[4,2;2,5]</code>, the new
+right-hand side <code>{4,2}</code> gives <code>{1,0}</code>. Recompute the factor if
+the matrix changes.</p>
+</html>"));
   end solveFactored;
 
   function solve "Factor a positive definite matrix and solve for a single right-hand side"
-    replaceable function inverseRoot = inverseSquareRoot;
-    function diagonalPair = pivot(redeclare function estimate = inverseRoot);
+    replaceable function inverseRoot = inverseSquareRoot
+      "Reciprocal square root used to start each diagonal update"
+      annotation(Documentation(info="<html>
+<p>Changing this function selects the initial estimate for the solve. The default
+computes one divided by the square root of the supplied positive scalar.</p>
+</html>"));
+    function diagonalPair = pivot(redeclare function estimate = inverseRoot)
+      "Factor diagonal and reciprocal using the selected estimate"
+      annotation(Documentation(info="<html>
+<p>For each factor column this specialization passes the chosen inverse root estimator
+to the pivot routine. Its two entries are the diagonal followed by its reciprocal.</p>
+</html>"));
     input Real matrix[:,:];
     input Real rhs[size(matrix,1)];
     output Real solution[size(matrix,1)];
@@ -139,5 +173,24 @@ package ColumnCholesky "Cholesky with successive fused column updates and recipr
       solution[i] := inverse[i]*projected;
     end for;
     solution := backSubstitute(factor,solution,inverse);
+    annotation(Documentation(info="<html>
+<p>Give a symmetric positive-definite matrix and one right-hand side. For
+<code>[4,2;2,5]</code> and <code>{8,12}</code> the solution is <code>{1,2}</code>. The
+lower triangle of the second output holds the factor with rows <code>{2}</code> and
+<code>{1,2}</code>.</p>
+<p>The strict upper triangle retains its original values. Reuse the full returned array
+with
+<a href=\"modelica://Rumoca.LinearAlgebra.ColumnCholesky.solveFactored\">solveFactored</a>
+for another right-hand side.</p>
+</html>"));
   end solve;
+  annotation(Documentation(info="<html>
+<p>For a positive-definite system,
+<a href=\"modelica://Rumoca.LinearAlgebra.ColumnCholesky.solve\">solve</a> returns the
+solution and a reusable factor. Only the lower triangle holds the Cholesky factor. The
+upper triangle above the diagonal retains the original entries. Pass this storage
+directly to
+<a href=\"modelica://Rumoca.LinearAlgebra.ColumnCholesky.solveFactored\">solveFactored</a>
+for a new right-hand side.</p>
+</html>"));
 end ColumnCholesky;

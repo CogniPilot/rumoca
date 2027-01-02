@@ -133,4 +133,11 @@ package TimeGrid "Output coordinates and periodic event windows"
   algorithm
     cap := if T.finite(requested) then min(1.0e-3,max(1.0e-9,abs(requested))) else 1.0e-3;
   end eventStepCap;
+  annotation(Documentation(info="<html>
+<p>Use <a href=\"modelica://Rumoca.DifferentialEquations.TimeGrid.tickTime\">tickTime</a>
+for scheduled samples and
+<a href=\"modelica://Rumoca.DifferentialEquations.TimeGrid.leftProbe\">leftProbe</a> for
+an observation just before an event. A rounded time close to an event can still count
+as coincident, so use the schedule tolerance when distinguishing the two.</p>
+</html>"));
 end TimeGrid;

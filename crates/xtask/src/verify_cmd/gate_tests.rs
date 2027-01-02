@@ -1,8 +1,8 @@
 use super::VerifyCommand;
 use super::gate::{
-    GateStep, VerifyGateArgs, blocking_template_failures, changed_packages, create_coverage_output,
-    extract_snapshot, gate_steps, link_shared_caches, lock_host, resolve_rev, run, run_steps,
-    upstream_main, write_changed_code_diff,
+    GateStep, VerifyGateArgs, changed_packages, create_coverage_output, extract_snapshot,
+    gate_steps, link_shared_caches, lock_host, resolve_rev, run, run_steps, upstream_main,
+    write_changed_code_diff,
 };
 use clap::Parser;
 use std::path::Path;
@@ -136,13 +136,12 @@ fn changed_packages_are_the_snapshot_workspace_members_a_revision_touches() {
     }
 }
 
-fn step(name: &'static str, args: &[&str], template_runtime: bool) -> GateStep {
+fn step(name: &'static str, args: &[&str]) -> GateStep {
     GateStep {
         name,
         program: "git",
         args: args.iter().map(|arg| (*arg).to_string()).collect(),
         env: vec![("GATE_FIXTURE", "1")],
-        template_runtime,
         host_lock: false,
     }
 }
@@ -152,10 +151,10 @@ fn steps_run_in_order_and_stop_at_the_first_failure() {
     let work = tempfile::tempdir().unwrap();
     let mut log = std::fs::File::create(work.path().join("gate.log")).unwrap();
     let steps = [
-        step("version", &["--version"], false),
-        step("template", &["--version"], true),
-        step("broken", &["no-such-subcommand"], false),
-        step("never", &["--version"], false),
+        step("version", &["--version"]),
+        step("template", &["--version"]),
+        step("broken", &["no-such-subcommand"]),
+        step("never", &["--version"]),
     ];
     let failed = run_steps(&steps, work.path(), &work.path().join("target"), &mut log).unwrap();
     assert_eq!(failed, Some("broken"));
@@ -273,7 +272,7 @@ fn gate_steps_follow_the_blocking_list_in_order() {
     assert!(steps[4].env.is_empty());
     assert!(steps[4].args.iter().any(|item| item == "msl-full-test"));
     assert_eq!(steps[5].env, [("RUSTDOCFLAGS", "-D warnings")]);
-    assert!(steps[6].template_runtime);
+    assert_eq!(steps[6].name, "template-runtime");
     // No changed crate: the workspace tests still run, but no docs.
     let unchanged = names(&gate_steps(&[], false));
     assert!(unchanged.contains(&"workspace-tests"));
@@ -342,13 +341,27 @@ fn a_missing_base_cannot_silently_skip_the_doc_step() {
     assert!(error.to_string().contains("fetch main first"));
 }
 
+#[cfg(unix)]
 #[test]
-fn only_required_template_targets_block_the_gate() {
-    let output = "test fmi::export ... ok\ntest casadi::ode ... FAILED\ntest jax::ode ... FAILED\ntest fmi3::runtime ... FAILED\ntest result: FAILED.";
-    assert_eq!(
-        blocking_template_failures(output),
-        ["test fmi3::runtime ... FAILED"]
-    );
+fn any_failed_template_or_incomplete_runtime_is_blocking() {
+    for name in ["jax::ode", "casadi::ode", "c::ode"] {
+        let work = tempfile::tempdir().unwrap();
+        let mut log = std::fs::File::create(work.path().join("gate.log")).unwrap();
+        let step = GateStep {
+            name: "template-runtime",
+            program: "sh",
+            args: vec![
+                "-c".into(),
+                format!("printf 'test {name} ... FAILED\\ntest result: FAILED.\\n'; exit 101"),
+            ],
+            env: vec![],
+            host_lock: false,
+        };
+        assert_eq!(
+            run_steps(&[step], work.path(), work.path(), &mut log).unwrap(),
+            Some("template-runtime"),
+        );
+    }
 }
 
 #[test]
@@ -382,4 +395,26 @@ fn the_host_lock_excludes_a_second_holder_until_released() {
         }
     });
     assert!(released, "the lock is released with its file");
+}
+
+#[test]
+fn repeated_revision_owns_distinct_snapshots_and_logs() {
+    let source = tempfile::tempdir().unwrap();
+    let rev = fixture_repository(source.path());
+    let runs = tempfile::tempdir().unwrap();
+    let first = super::gate::reserve_run(runs.path(), &rev).unwrap();
+    let second = super::gate::reserve_run(runs.path(), &rev).unwrap();
+    assert_ne!(first.path(), second.path());
+    for (run, message) in [(&first, "first"), (&second, "second")] {
+        extract_snapshot(source.path(), &rev, &run.path().join("snap")).unwrap();
+        write(&run.path().join("snap/live"), message);
+        write(&run.path().join("gate.log"), message);
+    }
+    drop(second);
+    for file in ["snap/live", "gate.log"] {
+        assert_eq!(
+            std::fs::read_to_string(first.path().join(file)).unwrap(),
+            "first"
+        );
+    }
 }

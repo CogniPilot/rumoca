@@ -11,6 +11,23 @@ use std::thread;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+pub(super) const MSL_RESULTS_FILE: &str = "msl_results.json";
+pub(super) const TRACE_COMPARISON_FILE: &str = "sim_trace_comparison.json";
+
+/// Shards partition the models and a remeasurement replaces its row. A results
+/// file is one snapshot, so row order cannot choose a model's final attempt.
+#[derive(Default)]
+pub(super) struct ModelResultNames<'a>(HashSet<&'a str>);
+
+impl<'a> ModelResultNames<'a> {
+    pub(super) fn record(&mut self, name: &'a str) -> Result<()> {
+        if !self.0.insert(name) {
+            bail!("duplicate MSL result `{name}` in model_results");
+        }
+        Ok(())
+    }
+}
+
 pub const MSL_VERSION: &str = "4.1.0";
 // Keep OMC simulation isolated per model with a strict timeout budget.
 pub const BATCH_SIZE_OMC_SIMULATION_DEFAULT: usize = 1;
@@ -710,6 +727,30 @@ fn parse_retired_by(
     }
 }
 
+pub(super) fn resolve_path(repo_root: &Path, path: PathBuf) -> PathBuf {
+    if path.is_absolute() {
+        path
+    } else {
+        repo_root.join(path)
+    }
+}
+
+pub(super) fn read_required_json(path: &Path) -> Result<Value> {
+    if !path.is_file() {
+        bail!("missing input file '{}'", path.display());
+    }
+    let raw = std::fs::read_to_string(path)
+        .with_context(|| format!("failed to read {}", path.display()))?;
+    serde_json::from_str(&raw).with_context(|| format!("invalid JSON {}", path.display()))
+}
+
+pub(super) fn read_optional_json(path: &Path) -> Result<Option<Value>> {
+    if !path.is_file() {
+        return Ok(None);
+    }
+    read_required_json(path).map(Some)
+}
+
 pub fn write_pretty_json<T: Serialize>(path: &Path, value: &T) -> Result<()> {
     write_json(path, value, serde_json::ser::PrettyFormatter::new())
 }
@@ -791,6 +832,21 @@ fn truncate_utf8(text: &str, max_bytes: usize) -> &str {
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn optional_report_input_distinguishes_absence_from_invalid_data() -> Result<()> {
+        let root = tempfile::tempdir().expect("report directory");
+        let path = root.path().join(MSL_RESULTS_FILE);
+        assert_eq!(read_optional_json(&path)?, None);
+        assert!(read_required_json(&path).is_err());
+
+        fs::write(&path, "null").expect("present JSON null");
+        assert_eq!(read_optional_json(&path)?, Some(Value::Null));
+
+        fs::write(&path, "{").expect("incomplete report");
+        assert!(read_optional_json(&path).is_err());
+        Ok(())
+    }
 
     fn test_paths(msl_dir: PathBuf) -> MslPaths {
         MslPaths {

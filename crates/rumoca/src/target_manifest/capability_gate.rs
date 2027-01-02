@@ -116,6 +116,9 @@ fn validate_requirements(
                     "unsupported-feature:call_precision: this Solve target renders typed calls in Binary64 only"
                 );
             }
+            if casadi && manifest.fixed_scalar_calls() {
+                anyhow::bail!("fixed_scalar_calls requires the standalone scalar printer");
+            }
             if initializes_lanes || casadi {
                 validated.solve_renderer = Some(validate_lowered_solve_export(
                     result,
@@ -272,6 +275,18 @@ fn validate_standard_solve_export(
     let artifacts = solve
         .executable_artifacts()
         .context("Prepare Solve artifacts")?;
+    if manifest.fixed_scalar_calls() {
+        return rumoca_phase_codegen::SolveTemplateRenderer::new_owned_with_fixed_scalar_calls(
+            solve.problem,
+            artifacts,
+            solve.pure_calls,
+            manifest
+                .reads(TargetStage::Dae)
+                .then_some(result.dae.as_ref()),
+        )
+        .map(Some)
+        .map_err(|error| crate::CompilerError::TemplateError(error).into());
+    }
     let renderer = crate::compiler::solve_renderer_from_lowered_package(
         solve.problem,
         artifacts,

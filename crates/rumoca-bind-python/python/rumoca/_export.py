@@ -6,6 +6,7 @@ dependencies are imported by those modules only when an export is requested.
 
 from __future__ import annotations
 
+import json
 import types
 
 
@@ -25,6 +26,12 @@ class SolveExport:
         self.name = name
         self.target = target
         self.rhs = module.rhs
+        if target == "jax-ode":
+            self.rhs_checked = module.rhs_checked
+            self.rhs_unchecked_math = module.rhs_unchecked_math
+            self.rhs_eager = module.rhs_eager
+            self.rhs_requires_status = module.RHS_REQUIRES_STATUS
+            self.rhs_abi = module.RHS_ABI
         self.state_names = list(module.STATE_NAMES)
         self.input_names = list(module.INPUT_NAMES)
         self.parameter_names = list(module.PARAM_NAMES)
@@ -46,6 +53,15 @@ def build_casadi(content: str, name: str, _form: str) -> SolveExport:
     return SolveExport(module, name, "casadi-ode")
 
 
-def build_jax(content: str, name: str, _form: str) -> SolveExport:
+def build_jax(content: str, name: str, _form: str, abi_receipt: str) -> SolveExport:
     module = _exec_module(content, f"{name}_jax")
+    receipt = json.loads(abi_receipt)
+    if (
+        receipt.get("schema_version") != 1
+        or receipt.get("target") != "jax-ode"
+        or receipt.get("rhs_abi") not in ("array-v1", "checked-status-v1")
+        or receipt["rhs_abi"] != module.RHS_ABI
+        or receipt.get("requires_error_consumption") != module.RHS_REQUIRES_STATUS
+    ):
+        raise ValueError("JAX module and checked calling-convention receipt disagree")
     return SolveExport(module, name, "jax-ode")

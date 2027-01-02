@@ -21,11 +21,18 @@ package FusedProducts "Vector products and reductions with a defined fused round
     result := fma(a[3],b[3],fma(a[1],b[1],a[2]*b[2]));
   end dot3;
 
-  function dot4
+  function dot4 "Four-component inner product with a fixed accumulation order"
     input Real a[4], b[4];
     output Real value;
   algorithm
     value := fma(a[4],b[4],dot3(a[1:3],b[1:3]));
+    annotation(Documentation(info="<html>
+<p>The second pair supplies the initial product. The function adds the first and third
+products through <a href=\"modelica://Rumoca.LinearAlgebra.FusedProducts.dot3\">dot3</a>
+and then the fourth with
+<a href=\"modelica://Rumoca.MathUtilities.fusedMultiplyAdd\">fusedMultiplyAdd</a>. With
+{1,2,3,4} and {1,0,-1,2} the inner product is 6.</p>
+</html>"));
   end dot4;
 
   function combine "Addition and subtraction of one pair"
@@ -124,4 +131,11 @@ package FusedProducts "Vector products and reductions with a defined fused round
   algorithm
     result := {rowProduct(M,v,i) for i in 1:size(M,1)};
   end matvec;
+  annotation(Documentation(info="<html>
+<p>For a dot product with a specified order, use
+<a href=\"modelica://Rumoca.LinearAlgebra.FusedProducts.dot3\">dot3</a> or
+<a href=\"modelica://Rumoca.LinearAlgebra.FusedProducts.dot4\">dot4</a>. Both start with
+the second pair of components. Keep that order when comparing near-cancelling products
+because rounding can change the result.</p>
+</html>"));
 end FusedProducts;

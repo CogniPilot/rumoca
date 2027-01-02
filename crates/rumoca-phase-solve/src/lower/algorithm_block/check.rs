@@ -370,32 +370,17 @@ pub(super) fn loop_range(scope: &MethodScope<'_>, for_loop: &ForLoop) -> Option<
 /// An Integer known at construction: literals, `size` of a declared array
 /// axis, and their sums, differences and products.
 pub(super) fn static_int(scope: &MethodScope<'_>, expression: &Expression) -> Option<i64> {
-    match expression {
-        Expression::Integer(value) => Some(*value),
-        Expression::Paren(inner) => static_int(scope, inner),
-        Expression::Size { array, dimension } => {
-            let id = scope.resolve(array).ok()?;
-            if matches!(id, VarId::Loop(_)) {
-                return None;
-            }
-            let axis = usize::try_from(static_int(scope, dimension)?.checked_sub(1)?).ok()?;
-            scope
-                .variable(id)
-                .dims
-                .get(axis)
-                .map(|&extent| i64::from(extent))
+    rumoca_ir_galec::static_integer::evaluate(expression, &|array, axis| {
+        let id = scope.resolve(array).ok()?;
+        if matches!(id, VarId::Loop(_)) {
+            return None;
         }
-        Expression::Binary { op, lhs, rhs } => {
-            let (lhs, rhs) = (static_int(scope, lhs)?, static_int(scope, rhs)?);
-            match op {
-                BinaryOp::Add => lhs.checked_add(rhs),
-                BinaryOp::Sub => lhs.checked_sub(rhs),
-                BinaryOp::Mul => lhs.checked_mul(rhs),
-                _ => None,
-            }
-        }
-        _ => None,
-    }
+        scope
+            .variable(id)
+            .dims
+            .get(axis)
+            .map(|&extent| i64::from(extent))
+    })
 }
 
 /// Whether evaluating `expression` can fault. An if-expression lowers to an

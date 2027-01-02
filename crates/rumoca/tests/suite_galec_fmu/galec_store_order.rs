@@ -7,7 +7,7 @@
 //! while each remaining value still finds the content it was stated against.
 //! `lower::user_functions::update_aliasing` discharges the obligation by
 //! choosing an emission order, and
-//! [`galec_equivalence::embedded_c_expands_a_substituted_scratch_where_the_storage_it_reads_still_holds_it`]
+//! [`galec_equivalence::row_dependencies::embedded_c_expands_a_substituted_scratch_where_the_storage_it_reads_still_holds_it`]
 //! pins the shapes an order does serve.
 //!
 //! A group whose slots each carried an expansion over the storage the other

@@ -332,7 +332,8 @@ if ({{ dst }} != 0 && (({{ dst }} < 0) != ({{ b }} < 0))) {
 {%- set used_helpers = helpers -%}
 {%- set value = op.value.kind -%}
 {%- set literal = value.kind ~ ":" ~ value.bits -%}
-{% if literal in solve_block.literals %}{{ solve_block.literals[literal] }}{% elif value.kind == "real32" %}{% set used_helpers.real32 = true %}rumoca_galec_real32(UINT32_C({{ value.bits }})){% elif value.kind == "real64" %}{% set used_helpers.real64 = true %}rumoca_galec_real64(UINT64_C({{ value.bits }})){% elif value.kind == "integer" %}{{ int64(value.bits) }}{% elif value.kind == "boolean" %}{{ "true" if value.bits else "false" }}{% else %}{{ fail("unsupported-feature:embedded-c-solve:constant") }}{% endif %}
+{%- set real = solve_block.literals[literal] | default(none) -%}
+{% if real and real.class == "finite" %}{{ real.decimal }}{{ "f" if value.kind == "real32" else "" }}{% elif real and real.class == "infinity" %}({{ "-" if real.negative else "" }}HUGE_VAL{{ "F" if value.kind == "real32" else "" }}){% elif real and real.class == "nan" and value.kind == "real32" %}{% set used_helpers.real32 = true %}rumoca_galec_real32(UINT32_C({{ value.bits }})){% elif real and real.class == "nan" and value.kind == "real64" %}{% set used_helpers.real64 = true %}rumoca_galec_real64(UINT64_C({{ value.bits }})){% elif value.kind == "integer" %}{{ int64(value.bits) }}{% elif value.kind == "boolean" %}{{ "true" if value.bits else "false" }}{% else %}{{ fail("unsupported-feature:embedded-c-solve:constant") }}{% endif %}
 {%- endmacro -%}
 
 {#- An operand's C value. A register the view inlines (`inline_of`: a

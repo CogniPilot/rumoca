@@ -7,4 +7,10 @@ package Trampoline "Hobie deck and rail supports in the hull frame, metres"
   constant Integer northEdges[5,2]=[1,2;3,4;3,4;5,4;3,6];
   constant Real deckHeight[5]={.425,.470,.481,.446,.446}
     "Cloth, aft and forward beams, port and starboard rails";
+  annotation(Documentation(info="<html>
+<p>Reconstruct the five deck supports in hull coordinates using the paired indices in
+<code>eastEdges</code> and <code>northEdges</code> to look up bounds in metres. Read
+<code>deckHeight</code> in the same order, starting with the cloth, followed by aft
+and forward beams, then port and starboard rails.</p>
+</html>"));
 end Trampoline;

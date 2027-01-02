@@ -303,4 +303,9 @@ package SeaFilm "Wind streaks, sun highlights and foam coverage at the free surf
     green=(1-haze)*bodyG+haze*skyG;
     blue=(1-haze)*bodyB+haze*skyB;
   end FoamLight;
+  annotation(Documentation(info="<html>
+<p>Use <code>CrestSample</code> to carry froth along the moving lip and sample across it.
+Evaluate <code>CrestCurl</code> in the same local frame so the foam follows the breaker as it
+turns.</p>
+</html>"));
 end SeaFilm;

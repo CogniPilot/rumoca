@@ -451,4 +451,9 @@ public
       end for;
     end for;
   end substitute;
+  annotation(Documentation(info="<html>
+<p>Panel factorization can run out of storage before all columns are complete. Check both
+<code>ok</code> and <code>retry</code>. A positive retry index indicates where to
+resume with more slots. A zero index can indicate either completion or singularity.</p>
+</html>"));
 end Panels;

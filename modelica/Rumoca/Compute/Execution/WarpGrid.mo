@@ -130,4 +130,10 @@ equation
   fullTime = max(max(passNs,perWave),waveCapacity*groupsPerBlock*bytesNs);
   tailTime = max(max(passNs,tail),(groups-fullWaves*waveCapacity*groupsPerBlock)*bytesNs);
   estimatedNs = if noEvent(resident>0) then dispatchNs+fullWaves*fullTime+tailTime else -1;
+  annotation(Documentation(info="<html>
+<p>Bind Device to a concrete profile. Supply compiler register counts, shared bytes per block
+and a measured clock in GHz. Inspect <code>resident</code> before comparing times. Zero
+resident blocks indicate an unschedulable request and an estimate of −1 signals invalid
+geometry.</p>
+</html>"));
 end WarpGrid;

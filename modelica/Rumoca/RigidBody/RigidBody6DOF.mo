@@ -68,4 +68,12 @@ equation
   der(v_b) = bodyVelocityRate;
   der(q) = attitudeRate;
   der(omega) = bodyAngularVelocityRate;
+  annotation(Documentation(info="<html>
+<p>Extend this partial model and supply <code>F_b</code> in newtons and <code>M_b</code>
+in newton metres in body coordinates. Gravity acts separately. With the default level
+orientation, 1 kg mass and zero motion, a body force of {0,0,9.8} N and zero moment
+balance gravity.</p>
+<p>Position is in world coordinates. Rotate the body velocity by <code>R</code> to obtain
+the world velocity. The attitude quaternion is scalar first and maps body to world.</p>
+</html>"));
 end RigidBody6DOF;

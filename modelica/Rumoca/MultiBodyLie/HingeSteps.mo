@@ -192,4 +192,13 @@ package HingeSteps "Independent row operations on a floating-base tree"
     w := weights[1]+weights[2];
     result[1] := if pyramid then fma(friction*friction,w,w)*2*friction*friction else w;
   end inverseWeight;
+  annotation(Documentation(info="<html>
+<p>Use <a href=\"modelica://Rumoca.MultiBodyLie.HingeSteps.place\">place</a> to compose a
+parent pose with a joint mount and hinge rotation. The result includes the hinge axis
+in world coordinates. Supply scalar-first quaternions.</p>
+<p>The drive calculation
+<a href=\"modelica://Rumoca.MultiBodyLie.HingeSteps.pdDemand\">pdDemand</a> evaluates a
+proportional position error minus a speed term. Its affine option changes the order of
+operations, which can affect rounding even with identical gains.</p>
+</html>"));
 end HingeSteps;

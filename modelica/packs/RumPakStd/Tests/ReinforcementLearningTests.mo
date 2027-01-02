@@ -235,4 +235,9 @@ package ReinforcementLearningTests "Tests for native policy training"
     assert(emptyCount == 0 and max(abs(inactive-ones(2,2))) < 1e-12,
       "An entirely masked batch must not move");
   end ActionTargetCheck;
+  annotation(Documentation(info="<html>
+<p>Use <code>ValueRegression</code> to check that a return stops at reset.
+<code>GradientSmoke</code> compares the PPO reverse derivative with a central directional
+difference. These checks address numerical behavior independently of policy performance.</p>
+</html>"));
 end ReinforcementLearningTests;

@@ -216,4 +216,10 @@ package MarkContact "Paired contact of sails, hulls and moored marks"
       end if;
     end for;
   end markContacts;
+  annotation(Documentation(info="<html>
+<p><a href=\"modelica://Rumoca.Marine.Sailing.MarkContact.markContacts\">markContacts</a>
+samples moored marks together. Use a common row order for east and north locations,
+pose, planar velocity and angular rates. Each mark has a row of 12 load components.
+The function initializes the array to zero before evaluating the active marks.</p>
+</html>"));
 end MarkContact;

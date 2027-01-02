@@ -217,3 +217,41 @@ for point, slope in [(-1.0,-0.5),(1.0,0.5)]:
     np.testing.assert_allclose(jax.jacrev(f)(x), slope, rtol=1e-12, atol=1e-12)
     np.testing.assert_allclose(jax.grad(lambda x: jnp.sum(f(x)))(x), slope, rtol=1e-12, atol=1e-12)
 "#;
+
+#[test]
+fn casadi_row_conditional_binds_direct_model_reads_lazily() {
+    let source = r#"model Row
+  input Real u;
+  parameter Real k = 3;
+  Real x(start = 1, fixed = true);
+equation
+  der(x) = if noEvent(x >= 0) then sqrt(x) + k*time else sqrt(-x) + u;
+end Row;
+"#;
+    let compiled = Compiler::new()
+        .model("Row")
+        .compile_str(source, "Row.mo")
+        .expect("compile direct state, parameter, input and time reads");
+    let files = rumoca::render_target_files(&compiled, "Row", "casadi-ode", None)
+        .expect("render row conditional");
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("Row_casadi_ode.py");
+    fs::write(&path, &files[0].content).unwrap();
+    run_checked(
+        Command::new("python").args(["-c", ROW_DRIVER]).arg(path),
+        "execute CasADi conditional with direct model reads",
+    );
+}
+
+const ROW_DRIVER: &str = r#"
+import runpy, sys, numpy as np
+import casadi as ca
+module = runpy.run_path(sys.argv[1])
+for rhs in (module['rhs'], ca.Function.deserialize(module['rhs'].serialize())):
+    z = ca.MX.sym('z', 4)
+    value = rhs(z[0], z[1], z[2], z[3])
+    f = ca.Function('row', [z], [value, ca.jacobian(value, z)])
+    for x, expected in [(4., [8., 3., .25, 0., 2.]), (-4., [7., 0., -.25, 1., 0.])]:
+        v, jac = f([2., x, 5., 3.])
+        np.testing.assert_allclose([float(v), *np.asarray(jac).ravel()], expected, atol=1e-12, rtol=1e-12)
+"#;

@@ -2,7 +2,7 @@ version = 1
 ir = "solve"
 reads = ["dae", "solve"]
 name = "jax-ode"
-description = "JAX explicit ODE rhs(t, x, u, p) from the solve IR"
+description = "JAX explicit ODE RHS; checked status or array ABI issued from Solve IR and recorded in the ABI receipt"
 readiness_level = 1
 execution_mode = "symbolic"
 deployment_class = "symbolic"
@@ -44,3 +44,8 @@ dtypes = ["f64"]
 [[files]]
 path = "{{ model_name }}_jax_ode.py"
 template = "jax_ode.py.jinja"
+
+
+[[files]]
+path = "{{ model_name }}_jax_abi.json"
+template = "jax_abi.json.jinja"

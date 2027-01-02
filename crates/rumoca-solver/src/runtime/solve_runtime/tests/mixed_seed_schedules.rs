@@ -79,9 +79,12 @@ fn model_with_blocks(rows: Vec<Vec<L>>, blocks: Vec<Vec<usize>>) -> solve::Solve
     let state_jvp = solve_eval::ad::lower_scalar_program_block_ad(primal.programs()).unwrap();
     model.problem.continuous.implicit_rhs = solve::ComputeBlock::from_scalar_program_block(primal);
     model.artifacts.continuous.implicit_jacobian_v_scalar = jvp;
-    model.artifacts.continuous.implicit_jacobian_v = solve::ComputeBlock::from_scalar_program_block(
-        spanned_block(state_jvp, "mixed_state_jvp.mo"),
-    );
+    model.artifacts.continuous.implicit_jacobian_v =
+        solve::ComputeBlock::from_scalar_program_block(spanned_block(
+            state_jvp,
+            "mixed_state_jvp.mo",
+        ))
+        .into();
     model.problem.continuous.implicit_row_targets = (0..4)
         .map(|i| Some(solve::scalar_slot_y(i)))
         .collect::<Vec<_>>()

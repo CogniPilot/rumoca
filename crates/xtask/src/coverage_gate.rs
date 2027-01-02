@@ -12,6 +12,10 @@
 //! information only: they drift between runs and say nothing about the change
 //! under review.
 
+pub(crate) mod source_inventory;
+#[cfg(test)]
+mod tests;
+
 use anyhow::{Context, Result, bail, ensure};
 use clap::Args as ClapArgs;
 use serde::{Deserialize, Serialize};
@@ -25,6 +29,7 @@ const DEFAULT_BASELINE_FILE_REL: &str = "crates/xtask/coverage/line-coverage-bas
 const DEFAULT_CANDIDATES_FILE_REL: &str = "target/llvm-cov/trim-candidates.json";
 const DEFAULT_REPORT_FILE_REL: &str = "target/llvm-cov/coverage-gate.md";
 const DEFAULT_SUMMARY_FILE_NAME: &str = "workspace-summary.json";
+const MAX_DROP: f64 = 0.25;
 const GENERATED_BY: &str = "cargo xtask coverage gate";
 
 #[derive(Debug, Clone, ClapArgs)]
@@ -49,7 +54,7 @@ pub(crate) struct CoverageGateArgs {
     #[arg(long)]
     changed_diff: Option<PathBuf>,
     /// Allowed drop in workspace line coverage percentage from baseline.
-    #[arg(long, default_value_t = 0.25)]
+    #[arg(long, default_value_t = MAX_DROP)]
     allowed_workspace_line_coverage_drop: f64,
     /// Write the current workspace line coverage to the baseline instead of gating.
     #[arg(long, conflicts_with_all = ["changed_since", "changed_diff"])]
@@ -87,22 +92,6 @@ struct ZeroExecutionFunction {
 /// `(first, last)` ranges.
 type AddedLines = BTreeMap<String, Vec<(u64, u64)>>;
 
-/// The one coverage exemption attribute (SPEC_0025 §4), whitespace removed:
-/// an exempt function has no coverage record, so the gate never sees it, and
-/// the report lists every exemption a change adds.
-const EXEMPTION_ATTRIBUTE: &str = "#[cfg_attr(coverage_nightly,coverage(off))]";
-
-/// Whether an added source line is the exemption attribute itself. Only a
-/// line that starts with the attribute counts, so a mention in a comment, a
-/// string literal, or a test fixture's text is never one.
-fn is_exemption_attribute(text: &str) -> bool {
-    let compact = text
-        .chars()
-        .filter(|ch| !ch.is_whitespace())
-        .collect::<String>();
-    compact.starts_with(EXEMPTION_ATTRIBUTE)
-}
-
 pub(crate) fn run(root: &Path, args: &CoverageGateArgs) -> Result<()> {
     let candidates_path = resolve_path(
         root,
@@ -116,18 +105,15 @@ pub(crate) fn run(root: &Path, args: &CoverageGateArgs) -> Result<()> {
     );
     let baseline_path = resolve_path(root, args.baseline_file.as_ref(), DEFAULT_BASELINE_FILE_REL);
     let current_workspace = load_workspace_line_coverage(&candidates_path);
-
     if args.promote_baseline {
-        let Some(current) = current_workspace else {
-            bail!(
-                "cannot promote baseline: no workspace line coverage beside '{}'",
-                candidates_path.display()
-            );
-        };
-        promote_baseline(&baseline_path, &candidates_path, current)?;
-        println!("Coverage baseline updated: {}", baseline_path.display());
-        return Ok(());
+        return promote_verified_baseline(
+            root,
+            &baseline_path,
+            &candidates_path,
+            current_workspace,
+        );
     }
+    clear_previous_receipt(&candidates_path)?;
 
     let baseline = load_baseline(&baseline_path)?;
     let baseline_workspace = WorkspaceLineCoverage {
@@ -137,9 +123,27 @@ pub(crate) fn run(root: &Path, args: &CoverageGateArgs) -> Result<()> {
     };
     let functions = load_zero_execution_functions(&candidates_path)?;
     let (diff, change) = changed_code(root, args)?;
-    let changed = parse_changed_code(&diff);
-    let untested = new_functions_without_executions(&functions, &changed.added);
+    let added = parse_changed_code(&diff);
+    let untested = new_functions_without_executions(&functions, &added);
+    let evidence = source_inventory::read_inventory(
+        root,
+        &candidates_path
+            .parent()
+            .context("candidate directory missing")?
+            .join("coverage-instrumentation.json"),
+    )?;
+    let inspection = source_inventory::inspect(root, &added, &evidence)?;
+    let absent = inspection
+        .findings
+        .iter()
+        .filter(|f| f.state.lacks_evidence())
+        .count();
+
     let allowed_drop = args.allowed_workspace_line_coverage_drop;
+    ensure!(
+        allowed_drop.is_finite() && allowed_drop <= MAX_DROP,
+        "coverage margin exceeds SPEC_0025"
+    );
     let line_failure =
         compare_workspace_line_coverage(baseline_workspace, current_workspace, allowed_drop);
 
@@ -155,13 +159,73 @@ pub(crate) fn run(root: &Path, args: &CoverageGateArgs) -> Result<()> {
         allowed_drop,
     ));
     report.push_str(&render_new_functions(&untested));
-    report.push_str(&render_exemptions(&changed.exemptions));
+    report.push_str(&render_exemptions(&inspection.exemptions));
+    report.push_str("\n## Source declarations joined to actual instrumentation\n\n");
+    for finding in &inspection.findings {
+        report.push_str(&format!(
+            "- `{}:{} {}`: {:?} ({})\n",
+            finding.file,
+            finding.line,
+            finding.name,
+            finding.state,
+            finding.conditions.join(", ")
+        ));
+    }
+
     report.push_str(&render_package_counts(&functions));
     write_text_file(&report_path, &report)?;
-    for exemption in &changed.exemptions {
+    for exemption in &inspection.exemptions {
         println!("Coverage gate: the change adds a coverage exemption at {exemption}");
     }
-    gate_verdict(&report_path, &untested, line_failure)
+    // Preserve the older zero-candidate check for macro-generated functions
+    // while treating source-declaration absence as a separate proof failure.
+    if absent != 0 && untested.is_empty() && line_failure.is_none() {
+        bail!(
+            "coverage gate failed; {} named source declaration(s) lack execution evidence; report: {}",
+            absent,
+            report_path.display()
+        );
+    }
+    gate_verdict(&report_path, &untested, line_failure)?;
+    write_ci_receipt(root, &candidates_path, &evidence)?;
+    Ok(())
+}
+
+fn clear_previous_receipt(candidates: &Path) -> Result<()> {
+    let receipt = candidates
+        .parent()
+        .context("coverage directory missing")?
+        .join("coverage-ci-receipt.json");
+    match fs::remove_file(receipt) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error.into()),
+    }
+}
+
+fn promote_verified_baseline(
+    root: &Path,
+    baseline: &Path,
+    candidates: &Path,
+    measurement: Option<WorkspaceLineCoverage>,
+) -> Result<()> {
+    let current = measurement.with_context(|| {
+        format!(
+            "cannot promote baseline: no workspace line coverage beside '{}'",
+            candidates.display()
+        )
+    })?;
+    verify_ci_promotion_receipt(root, candidates, current)?;
+    if baseline.exists() {
+        let previous = load_baseline(baseline)?;
+        ensure!(
+            current.percent >= previous.workspace_line_coverage_percent - MAX_DROP,
+            "promotion would exceed the permitted coverage regression"
+        );
+    }
+    promote_baseline(baseline, candidates, current)?;
+    println!("Coverage baseline updated: {}", baseline.display());
+    Ok(())
 }
 
 fn resolve_path(root: &Path, user_path: Option<&PathBuf>, default_rel: &str) -> PathBuf {
@@ -211,22 +275,13 @@ pub(crate) fn changed_code_diff(repo: &Path, base: &str, head: &str) -> Result<S
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
-/// What a change adds: the new-side line ranges of each file's hunks, and the
-/// `file:line` of every added line carrying the coverage exemption.
-#[derive(Debug, Default, PartialEq)]
-struct ChangedCode {
-    added: AddedLines,
-    exemptions: Vec<String>,
-}
-
 /// Parse a `git diff -U0`. File headers are read only between `diff --git` and
 /// the first hunk, so an added line whose text starts with `++ b/` is never
 /// taken for one.
-fn parse_changed_code(diff: &str) -> ChangedCode {
-    let mut change = ChangedCode::default();
+fn parse_changed_code(diff: &str) -> AddedLines {
+    let mut added = AddedLines::new();
     let mut file: Option<String> = None;
     let mut in_header = false;
-    let mut next_line = 0;
     for line in diff.lines() {
         if line.starts_with("diff --git ") {
             in_header = true;
@@ -237,17 +292,11 @@ fn parse_changed_code(diff: &str) -> ChangedCode {
         } else if let Some(header) = line.strip_prefix("@@ ") {
             in_header = false;
             if let (Some(file), Some(range)) = (&file, added_range(header)) {
-                change.added.entry(file.clone()).or_default().push(range);
-                next_line = range.0;
+                added.entry(file.clone()).or_default().push(range);
             }
-        } else if let (Some(file), Some(text)) = (&file, line.strip_prefix('+')) {
-            if is_exemption_attribute(text) {
-                change.exemptions.push(format!("{file}:{next_line}"));
-            }
-            next_line += 1;
         }
     }
-    change
+    added
 }
 
 /// The inclusive new-side range of a hunk header `-a,b +c,d @@ ...`, or `None`
@@ -332,6 +381,124 @@ fn read_json(path: &Path) -> Result<Value> {
     serde_json::from_str(&raw).with_context(|| format!("failed to parse JSON '{}'", path.display()))
 }
 
+/// A receipt accompanies successful CI measurements; a local summary or a
+/// partial measurement is not a promotable workspace baseline.
+fn write_ci_receipt(
+    root: &Path,
+    candidates: &Path,
+    inventory: &source_inventory::Inventory,
+) -> Result<()> {
+    if std::env::var_os("GITHUB_ACTIONS").is_none() {
+        return Ok(());
+    }
+    let mut git = xtask::git_at(root);
+    git.args(["rev-parse", "HEAD"]);
+    let commit = crate::run_capture(git)?.trim().to_string();
+    ensure!(
+        inventory.scope.source_commit.as_deref() == Some(commit.as_str())
+            && std::env::var("CI_SOURCE_SHA").ok().as_deref() == Some(commit.as_str()),
+        "coverage CI receipt requires exact measured source revision"
+    );
+    let path = candidates.parent().context("coverage directory missing")?;
+    source_inventory::verify_qualified_profile(root, candidates, inventory, &commit)?;
+    let receipt = serde_json::json!({
+        "schema": 1, "source_commit": commit, "run_id": std::env::var("GITHUB_RUN_ID")?,
+        "run_attempt": std::env::var("GITHUB_RUN_ATTEMPT")?,
+        "event": std::env::var("GITHUB_EVENT_NAME")?, "ref": std::env::var("GITHUB_REF")?,
+        "success": true, "full_workspace": inventory.scope.full_workspace,
+        "candidate_sha256": source_inventory::digest(candidates)?,
+        "summary_sha256": source_inventory::digest(&path.join(DEFAULT_SUMMARY_FILE_NAME))?,
+        "instrumentation_sha256": source_inventory::digest(&path.join("coverage-instrumentation.json"))?,
+    });
+    write_text_file(
+        &path.join("coverage-ci-receipt.json"),
+        &serde_json::to_string_pretty(&receipt)?,
+    )
+}
+
+fn verify_ci_promotion_receipt(
+    root: &Path,
+    candidates: &Path,
+    current: WorkspaceLineCoverage,
+) -> Result<()> {
+    let directory = candidates.parent().context("coverage directory missing")?;
+    let receipt = read_json(&directory.join("coverage-ci-receipt.json"))
+        .context("promotion requires a successful full main CI coverage receipt")?;
+    ensure!(
+        receipt["schema"] == 1
+            && receipt["success"] == true
+            && receipt["full_workspace"] == true
+            && receipt["event"] == "push"
+            && receipt["ref"] == "refs/heads/main",
+        "coverage promotion requires a successful full main CI measurement"
+    );
+    for field in ["run_id", "run_attempt"] {
+        ensure!(
+            receipt[field]
+                .as_str()
+                .and_then(|v| v.parse::<u64>().ok())
+                .is_some_and(|n| n > 0),
+            "coverage CI receipt missing valid {field}"
+        );
+    }
+    let commit = receipt["source_commit"]
+        .as_str()
+        .context("coverage source revision missing")?;
+    ensure!(
+        commit.len() == 40
+            && commit.bytes().any(|b| b != b'0')
+            && commit.bytes().all(|b| b.is_ascii_hexdigit()),
+        "invalid coverage source revision"
+    );
+    for (key, file) in [
+        ("candidate_sha256", candidates.to_path_buf()),
+        ("summary_sha256", directory.join(DEFAULT_SUMMARY_FILE_NAME)),
+        (
+            "instrumentation_sha256",
+            directory.join("coverage-instrumentation.json"),
+        ),
+    ] {
+        ensure!(
+            receipt[key] == source_inventory::digest(&file)?,
+            "CI coverage receipt digest mismatch for {key}"
+        );
+    }
+    verify_measurement(root, candidates, commit, current)
+}
+
+/// Release and promotion have different event policies but share the same measurement.
+pub(crate) fn verify_profile(root: &Path, directory: &Path, commit: &str) -> Result<()> {
+    let candidates = directory.join("trim-candidates.json");
+    let current =
+        load_workspace_line_coverage(&candidates).context("missing workspace line coverage")?;
+    verify_measurement(root, &candidates, commit, current)
+}
+
+fn verify_measurement(
+    root: &Path,
+    candidates: &Path,
+    commit: &str,
+    current: WorkspaceLineCoverage,
+) -> Result<()> {
+    let directory = candidates.parent().context("coverage directory missing")?;
+    let inventory =
+        source_inventory::read_inventory(root, &directory.join("coverage-instrumentation.json"))?;
+    ensure!(
+        inventory.scope.source_commit.as_deref() == Some(commit),
+        "coverage instrumentation source mismatch"
+    );
+    ensure!(
+        current.total > 0
+            && current.covered > 0
+            && current.covered <= current.total
+            && current.percent.is_finite()
+            && (100.0 * current.covered as f64 / current.total as f64 - current.percent).abs()
+                <= 1e-6,
+        "invalid workspace coverage measurement counts"
+    );
+    source_inventory::verify_qualified_profile(root, candidates, &inventory, commit)
+}
+
 fn promote_baseline(
     baseline_path: &Path,
     candidates_path: &Path,
@@ -347,7 +514,16 @@ fn promote_baseline(
     };
     let payload =
         serde_json::to_string_pretty(&baseline).context("failed to serialize baseline JSON")?;
-    write_text_file(baseline_path, &format!("{payload}\n"))
+    use std::io::Write;
+    let parent = baseline_path
+        .parent()
+        .context("missing baseline directory")?;
+    fs::create_dir_all(parent)?;
+    let mut file = tempfile::NamedTempFile::new_in(parent)?;
+    writeln!(file, "{payload}")?;
+    file.as_file().sync_all()?;
+    file.persist(baseline_path)?;
+    Ok(())
 }
 
 fn load_workspace_line_coverage(candidates_path: &Path) -> Option<WorkspaceLineCoverage> {
@@ -527,6 +703,3 @@ fn unix_timestamp_seconds() -> u64 {
         .map(|duration| duration.as_secs())
         .unwrap_or(0)
 }
-
-#[cfg(test)]
-mod tests;

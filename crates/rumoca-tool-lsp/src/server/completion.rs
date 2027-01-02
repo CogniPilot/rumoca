@@ -287,8 +287,6 @@ impl ModelicaLanguageServer {
         progress: CompletionProgressContext<'_>,
     ) -> CompletionSourceRootPreparation {
         let mut source_roots = CompletionSourceRootPreparation::default();
-        let completion_prefix = extract_namespace_completion_prefix(source, pos);
-
         progress.log("source_root_load", "start", None, None, None);
         let source_root_load_started = Instant::now();
         let source_root_paths = self.source_root_paths.read().await.clone();
@@ -299,24 +297,23 @@ impl ModelicaLanguageServer {
         progress.log("source_root_load", "end", None, None, None);
         if self.completion_request_is_stale(request_edit_epoch) {
             source_roots.request_was_stale = true;
-            source_roots.completion_prefix = completion_prefix;
+            source_roots.completion_prefix = extract_namespace_completion_prefix(source, pos);
             return source_roots;
         }
 
         progress.log("completion_source_root_load", "start", None, None, None);
         let completion_source_root_load_started = Instant::now();
-        self.ensure_completion_source_roots(source, pos, progress.uri_path)
+        source_roots.completion_prefix = self
+            .ensure_completion_source_roots(source, pos, progress.uri_path)
             .await;
         source_roots.timings.completion_source_root_load_ms =
             completion_source_root_load_started.elapsed().as_millis() as u64;
         progress.log("completion_source_root_load", "end", None, None, None);
         if self.completion_request_is_stale(request_edit_epoch) {
             source_roots.request_was_stale = true;
-            source_roots.completion_prefix = completion_prefix;
             return source_roots;
         }
 
-        source_roots.completion_prefix = completion_prefix;
         progress.log(
             "namespace_completion_prime",
             "start",

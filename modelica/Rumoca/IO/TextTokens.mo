@@ -8,30 +8,46 @@ encapsulated package TextTokens "Text and numeric tokens in one-based octet rang
     output Integer code;
   algorithm
     code:=if i>=1 and i<=endIndex and i<=size(bytes,1) then bytes[i] else -1;
+    annotation(Documentation(info="<html>
+<p>Supply an inclusive upper bound. A position before 1, after that bound or past the vector
+returns −1, distinct from every valid octet including zero.</p>
+</html>"));
   end at;
 
-  function isDigit
+  function isDigit "Recognize an ASCII decimal digit"
     input Integer c;
     output Boolean yes;
   algorithm
     yes:=c>=48 and c<=57;
+    annotation(Documentation(info="<html>
+<p>The ASCII range 48 through 57 denotes a decimal digit. Pass the byte code, so 53 represents
+the digit 5. The numeric value 5 itself is a control code.</p>
+</html>"));
   end isDigit;
 
-  function isSign
+  function isSign "Recognize an ASCII plus or minus sign"
     input Integer c;
     output Boolean yes;
   algorithm
     yes:=c==43 or c==45;
+    annotation(Documentation(info="<html>
+<p>Only ASCII plus and minus, codes 43 and 45, count as signs. A negative sentinel from
+<a href=\"modelica://Rumoca.IO.TextTokens.at\">at</a> cannot start a signed token.</p>
+</html>"));
   end isSign;
 
-  function isExponent
+  function isExponent "Recognize a decimal exponent marker"
     input Integer c;
     output Boolean yes;
   algorithm
     yes:=c==69 or c==101;
+    annotation(Documentation(info="<html>
+<p>The scanner recognizes ASCII E and e as exponent markers. This test classifies a single
+byte. A complete exponent still needs decimal digits.</p>
+</html>"));
   end isExponent;
 
-  function pastDigits
+  function pastDigits "Locate the first byte after a run of digits"
     input Integer bytes[:];
     input Integer first,endIndex;
     output Integer pos;
@@ -43,6 +59,11 @@ encapsulated package TextTokens "Text and numeric tokens in one-based octet rang
         pos:=i+1;
       end for;
     end if;
+    annotation(Documentation(info="<html>
+<p>Start at the first candidate digit. The returned position is just after the last
+consecutive digit, or first when no digit is present. Subtract first to obtain the digit
+count.</p>
+</html>"));
   end pastDigits;
 
   function skipWhiteSpace "Skip ASCII space and the five whitespace control characters"
@@ -60,6 +81,12 @@ encapsulated package TextTokens "Text and numeric tokens in one-based octet rang
         nextIndex:=i+1;
       end for;
     end if;
+    annotation(Documentation(info="<html>
+<p>Scan bytes 9 through 13 and 32 up to the inclusive bound. An invalid range leaves the
+starting position unchanged. The wrapper
+<a href=\"modelica://Rumoca.IO.Text.skipWhiteSpace\">skipWhiteSpace</a> checks bounds before
+scanning.</p>
+</html>"));
   end skipWhiteSpace;
 
   function natural "Read an exact range of digits up to the specified magnitude"
@@ -83,6 +110,10 @@ encapsulated package TextTokens "Text and numeric tokens in one-based octet rang
         value:=10*value+digit;
       end for;
     end if;
+    annotation(Documentation(info="<html>
+<p>Supply a magnitude limit and exact inclusive digit range. The function checks the bound
+before accumulating another digit. Invalid input returns zero with a false validity flag.</p>
+</html>"));
   end natural;
 
   function scanInteger "Keep the original index for a missing token and distinguish overflow"
@@ -113,6 +144,11 @@ encapsulated package TextTokens "Text and numeric tokens in one-based octet rang
         nextIndex:=finish;
       end if;
     end if;
+    annotation(Documentation(info="<html>
+<p>The third result distinguishes a magnitude beyond the supplied limit from a missing
+integer. Either failure restores the initial index. Use the original byte range when retrying
+as a Real.</p>
+</html>"));
   end scanInteger;
 
   function scanIdentifier "Locate a simple identifier starting with an ASCII letter"
@@ -136,6 +172,11 @@ encapsulated package TextTokens "Text and numeric tokens in one-based octet rang
       end for;
       length:=nextIndex-first;
     end if;
+    annotation(Documentation(info="<html>
+<p>The first and length results identify a contiguous slice after any leading whitespace.
+Delimiters remain available at the returned next index. The scan cannot extend beyond the
+inclusive bound.</p>
+</html>"));
   end scanIdentifier;
 
   function scanString "Locate the contents of a nonempty quoted string, preserving escapes"
@@ -159,6 +200,11 @@ encapsulated package TextTokens "Text and numeric tokens in one-based octet rang
         end if;
       end for;
     end if;
+    annotation(Documentation(info="<html>
+<p>The opening and closing quotes must fit inside the supplied range. Escapes occupy their
+original bytes. Use the returned slice before converting to text so byte positions remain
+meaningful.</p>
+</html>"));
   end scanString;
 
   function scanReal "Read a finite decimal Real with an optional point and exponent"
@@ -193,6 +239,11 @@ encapsulated package TextTokens "Text and numeric tokens in one-based octet rang
         number:=if sign==45 then -magnitude else magnitude;
       end if;
     end if;
+    annotation(Documentation(info="<html>
+<p>The decimal scanner operates on bytes without first converting a whole file to a string.
+Use unsigned to disallow signed input. A successful scan advances past the token even when the
+rounded value is zero.</p>
+</html>"));
   end scanReal;
 
 protected
@@ -361,4 +412,9 @@ protected
     end for;
     ok:=borrow==0;
   end difference;
+  annotation(Documentation(info="<html>
+<p>These scanners work on inclusive, one-based byte ranges. Use
+<a href=\"modelica://Rumoca.IO.Text\">Text</a> for the public scanning functions with default
+bounds. The numeric token length limit of 100 is exclusive and includes any sign.</p>
+</html>"));
 end TextTokens;

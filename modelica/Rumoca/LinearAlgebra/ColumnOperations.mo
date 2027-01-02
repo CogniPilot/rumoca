@@ -147,4 +147,12 @@ public
       result[i] := T.eliminate(result[i],factor,direction[i]);
     end for;
   end subtractMultiple;
+  annotation(Documentation(info="<html>
+<p>Use
+<a href=\"modelica://Rumoca.LinearAlgebra.ColumnOperations.orderedDot\">orderedDot</a>
+for a scalar inner product in increasing index order.
+<a href=\"modelica://Rumoca.LinearAlgebra.ColumnOperations.orderedRowDot\">orderedRowDot</a>
+follows the same order across a matrix row without forming a separate vector. Rounding
+may differ from a reduction that groups terms in parallel.</p>
+</html>"));
 end ColumnOperations;

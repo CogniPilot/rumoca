@@ -140,4 +140,11 @@ package FloatingGeometryTests "Differentials and geometric integration of floati
     assert(reversalError < 1e-11,"The symmetric step must be reversible");
     annotation(experiment(StartTime=0,StopTime=0.01,Interval=0.01));
   end TorqueFree;
+  annotation(Documentation(info="<html>
+<p>Use
+<a href=\"modelica://Rumoca.Tests.FloatingGeometryTests.PositionSensitivity\">PositionSensitivity</a>
+to compare forward and reverse derivatives. For integration error, inspect energy and world
+angular momentum during
+<a href=\"modelica://Rumoca.Tests.FloatingGeometryTests.TorqueFree\">TorqueFree</a>.</p>
+</html>"));
 end FloatingGeometryTests;

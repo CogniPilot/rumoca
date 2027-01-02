@@ -243,4 +243,9 @@ package TrampolineView "Hobie catamaran cloth, lacing and sheet contact at displ
     endLead=-3*v*u*u*reach;
     rise=16*lift*u*u*v*v;
   end TailPoint;
+  annotation(Documentation(info="<html>
+<p>For a view of the catamaran deck, <code>Weave</code> resolves openings in the cloth and
+<code>Traveler</code> locates the raised hardware. Use the sailing plant for the physical
+loading of the sheet.</p>
+</html>"));
 end TrampolineView;

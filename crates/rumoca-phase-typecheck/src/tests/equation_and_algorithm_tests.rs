@@ -160,12 +160,12 @@ fn test_equation_shape_mismatch_detection() {
 fn test_user_defined_equation_mismatch_detection() {
     let source = r#"
         type ModeA = enumeration(Off, On);
-        type ModeB = enumeration(Off, On);
+        type ModeB = enumeration(On, Off);
         record PayloadA
             Real x;
         end PayloadA;
         record PayloadB
-            Real x;
+            Boolean x;
         end PayloadB;
 
         model Test
@@ -196,4 +196,13 @@ fn test_user_defined_equation_mismatch_detection() {
         et002_count >= 2,
         "expected ET002 diagnostics for enum and record equation mismatch"
     );
+}
+
+#[test]
+fn distinct_enumerations_with_identical_ordered_literals_are_compatible() {
+    let source = "type A=enumeration(Off,On); type B=enumeration(Off,On);
+        model Test A a; B b; equation a=b; b=B.On; end Test;";
+    let resolved = resolve(parse(source)).unwrap();
+    typecheck(resolved)
+        .expect("MLS §6.7 uses the ordered list, independent of declaration identity");
 }

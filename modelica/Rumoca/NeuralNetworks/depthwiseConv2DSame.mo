@@ -39,4 +39,11 @@ algorithm
       end for;
     end for;
   end for;
+  annotation(Documentation(info="<html>
+<p>Supply one spatial filter per channel in a rank-three kernel. Each output uses only the
+corresponding input channel and its bias (zero by default). Both image dimensions round up
+after division by the stride. Any uneven padding goes on the bottom or right. To mix channels
+afterwards, apply a 1 by 1
+<a href=\"modelica://Rumoca.NeuralNetworks.conv2DSame\">conv2DSame</a>.</p>
+</html>"));
 end depthwiseConv2DSame;

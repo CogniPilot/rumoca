@@ -79,7 +79,7 @@ fn resolve_type_root_from<'a>(
         let Some(class) = find_class_by_def_id(def, def_id) else {
             return builtin_type_root_name(&current_name).map(ResolvedTypeRoot::Builtin);
         };
-        if class.class_type != ClassType::Type || !class.enum_literals.is_empty() {
+        if class.class_type != ClassType::Type || class.is_enumeration() {
             return Some(ResolvedTypeRoot::Class(class));
         }
 

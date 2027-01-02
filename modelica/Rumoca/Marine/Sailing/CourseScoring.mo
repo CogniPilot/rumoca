@@ -297,4 +297,10 @@ equation
     lastEast=east;
     lastNorth=north;
   end when;
+  annotation(Documentation(info="<html>
+<p>Supply one row per leg. The first entry selects port rounding (1), starboard rounding
+(-1) or a gate (2). The remaining entries identify marks using one-based indices. The
+default scoring period is 0.05 s. With rolling starts enabled, another start is
+offered every five minutes.</p>
+</html>"));
 end CourseScoring;

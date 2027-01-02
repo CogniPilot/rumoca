@@ -1,9 +1,8 @@
 # Checked DAE Report Target
 
-This worked custom-target example renders the canonical checked DAE template
-projection as a readable report. It consumes typed variable identities,
-attributes, expression counts, and every semantic system without simulating or
-inventing a second runtime interface.
+Use this target to inspect the differential-algebraic equations (DAE)
+before choosing a numerical solver. From the repository root, with the
+repository Rust toolchain, run the command below.
 
 ```bash
 cargo run -p rumoca -- \
@@ -13,6 +12,8 @@ cargo run -p rumoca -- \
   --output examples/codegen/gen/sympy_decay_checked_dae_report
 ```
 
-Browser-native simulation belongs on the planned FMI 3/Wasm execution path;
-this target is deliberately an inspection/code-generation example rather than
-an independent JavaScript solver.
+Open `examples/codegen/gen/sympy_decay_checked_dae_report/SympyDecay_checked_dae.txt`.
+Expect two scalar variables, state `x` and parameter `k`.
+`continuous_owners 1` represents the single rate equation `der(x) = -k*x`.
+The report describes the equations. For a time trace or derivatives in
+Python, use the [decay walkthrough](../README.md).

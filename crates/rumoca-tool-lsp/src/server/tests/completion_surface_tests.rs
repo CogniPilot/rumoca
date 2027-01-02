@@ -23,26 +23,16 @@ equation
 end Sim;
 "#;
 
-async fn assert_two_completion_calls_contain_label<F>(
-    server: &ModelicaLanguageServer,
-    mut request: F,
-    label: &str,
-) where
-    F: FnMut() -> CompletionParams,
-{
-    for response in [request(), request()] {
-        let response = server
-            .completion(response)
-            .await
-            .expect("completion should succeed");
-        let Some(CompletionResponse::Array(items)) = response else {
-            panic!("expected array completion response");
-        };
-        assert!(
-            items.iter().any(|item| item.label == label),
-            "completion should include {label}"
-        );
-    }
+fn assert_file_item_counts(entry: &LoggedCompletionTimingSummary) {
+    let delta = &entry.session_cache_delta;
+    assert_eq!(
+        entry.file_item_index_query_hits,
+        delta.file_item_index_query_hits
+    );
+    assert_eq!(
+        entry.file_item_index_query_misses,
+        delta.file_item_index_query_misses
+    );
 }
 
 fn assert_warm_namespace_completion_timings(
@@ -92,13 +82,7 @@ fn assert_query_backed_member_completion_timing(
         !entry.request_was_stale,
         "{phase} member completion should not be marked stale"
     );
-    assert!(
-        entry
-            .file_item_index_query_hits
-            .saturating_add(entry.file_item_index_query_misses)
-            >= entry.file_item_index_query_hits,
-        "file-item query counters should be consistent for {phase} member completion"
-    );
+    assert_file_item_counts(entry);
     assert!(
         !entry.built_resolved_tree,
         "{phase} member completion should stay on the query fast path"
@@ -163,13 +147,7 @@ fn completion_timing_summary_reports_query_backed_local_alias_completion() {
         !entry.request_was_stale,
         "single local completion request should not be marked stale"
     );
-    assert!(
-        entry
-            .file_item_index_query_hits
-            .saturating_add(entry.file_item_index_query_misses)
-            >= entry.file_item_index_query_hits,
-        "file-item query counters should be consistent"
-    );
+    assert_file_item_counts(entry);
     assert!(
         !entry.built_resolved_tree,
         "local alias completion should stay on the query-backed path"
@@ -227,7 +205,9 @@ fn completion_timing_summary_reports_query_backed_member_reuse() {
             context: None,
         };
 
-        assert_two_completion_calls_contain_label(server, request, "x").await;
+        for _ in 0..2 {
+            assert_completion_contains_label(server, request(), "x").await;
+        }
     });
 
     let entries: Vec<LoggedCompletionTimingSummary> = read_jsonl(&timing_path);
@@ -352,20 +332,9 @@ fn assert_namespace_cache_reuse(
 ) {
     assert_eq!(cold.semantic_layer, "package_def_map");
     assert_eq!(warm.semantic_layer, "package_def_map");
-    assert!(
-        cold.file_item_index_query_hits
-            .saturating_add(cold.file_item_index_query_misses)
-            >= cold.file_item_index_query_hits,
-        "file-item query counters should be consistent for cold namespace completion"
-    );
-    assert!(
-        warm.file_item_index_query_hits
-            .saturating_add(warm.file_item_index_query_misses)
-            >= warm.file_item_index_query_hits,
-        "file-item query counters should be consistent for warm namespace completion"
-    );
+    assert_file_item_counts(cold);
+    assert_file_item_counts(warm);
     assert_warm_namespace_completion_timings(cold, warm);
-    assert_eq!(cold.uri, warm.uri);
     assert!(
         !cold.built_resolved_tree,
         "namespace completion should not build a resolved tree"

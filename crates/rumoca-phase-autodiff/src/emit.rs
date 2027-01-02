@@ -12,6 +12,7 @@ use crate::engine::{TANGENT_FUNCTION_SUFFIX, TangentBuilder};
 use crate::model::{Dimension, FunctionModel, Port, PortRole, ValueKind};
 use crate::refusal::{Refusable, Refusal, Rule, Site};
 use crate::scope::FunctionScope;
+use rumoca_core::escape_modelica_string;
 
 /// The output name of a generated Jacobian wrapper.
 pub(crate) const JACOBIAN_OUTPUT: &str = "J_ad";
@@ -30,17 +31,6 @@ pub(crate) struct Generated {
 /// The generated name of a function's tangent.
 pub(crate) fn tangent_name(function: &str) -> String {
     format!("{function}{TANGENT_FUNCTION_SUFFIX}")
-}
-
-/// Escape a provenance string for embedding in a Modelica string literal.
-///
-/// The provenance carries the raw source text of the differentiated call, which
-/// can contain a String literal argument whose quotes would otherwise close the
-/// description string early and produce unparseable output. Modelica string
-/// literals escape a backslash as `\\` and a double quote as `\"`; the backslash
-/// pass runs first so an escaped quote is not doubly escaped.
-fn escape_modelica_string(text: &str) -> String {
-    text.replace('\\', "\\\\").replace('"', "\\\"")
 }
 
 /// The generated name of a Jacobian wrapper.

@@ -600,4 +600,9 @@ package Data "Unitree G1 flat-ground training parameters"
     162.12108833512994,186.85337223639465,21.219393015080193,25.70345172391727,
     54.189503635838435,60.91473249854961,251.77879018909235,162.12239841630503,
     186.85325792003522};
+  annotation(Documentation(info="<html>
+<p>The 36 home coordinates start with world position and a scalar-first body-to-world
+quaternion, followed by 29 joint angles. The step is 0.005 s, so 200 physics steps span one
+second.</p>
+</html>"));
 end Data;

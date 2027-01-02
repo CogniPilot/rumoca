@@ -462,7 +462,11 @@ fn derive_structured_matching(
     let point_count = extents
         .iter()
         .try_fold(1usize, |count, extent| count.checked_mul(*extent as usize))?;
-    let cell_strides = row_major_strides(extents)?;
+    let dimensions = extents
+        .iter()
+        .map(|&extent| usize::try_from(extent).ok())
+        .collect::<Option<Vec<_>>>()?;
+    let cell_strides = rumoca_core::row_major_strides(&dimensions)?;
     let base_unknowns = (0..per_point)
         .map(|position| matched_unknown(first.checked_add(position)?))
         .collect::<Option<Vec<_>>>()?;
@@ -506,14 +510,6 @@ fn derive_structured_matching(
 fn singleton_builder_row(rows: &IncidenceRowsBuilder, row: usize) -> Option<usize> {
     let values = rows.row(row)?;
     (values.len() == 1).then(|| values[0])
-}
-
-fn row_major_strides(extents: &[u32]) -> Option<Vec<usize>> {
-    let mut strides = vec![1usize; extents.len()];
-    for index in (0..extents.len().saturating_sub(1)).rev() {
-        strides[index] = strides[index + 1].checked_mul(extents[index + 1] as usize)?;
-    }
-    Some(strides)
 }
 
 fn cell_coordinate(point: usize, stride: usize, extent: usize) -> usize {

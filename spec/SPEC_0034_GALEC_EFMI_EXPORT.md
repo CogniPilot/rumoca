@@ -3,19 +3,16 @@
 ## Status
 DRAFT
 
-Design contract; `--target galec` (Algorithm Code) and `--target galec-production`
-(Production Code) landed as schema-valid eFMU containers, and GALEC language
-conformance is **Earned** (round-trip through `rumoca-phase-parse-galec`, plus
-the `.alg` language server).
+Schema-valid Algorithm/Production Code containers and GALEC structural round-trip
+are earned. Full language conformance remains open: definite Startup initialization
+and static bounds lack complete construction proofs. Production C separately
+requires its checked executable refinement.
 
 ## Summary
-Rumoca exports eFMI Algorithm Code from checked GALEC and Production Code from
-its checked `SolveAlgorithmBlock` executable refinement (pending: 2026-08-08
-plan, M3-4 — the refinement is not built yet, so Production C/H is still
-rendered from the Algorithm Code view). This target-specific path is
-DAE → GALEC → Solve; it does not interpose GALEC on numerical `SolveProblem`
-construction. GALEC is never a canonical Modelica IR stage and MiniJinja never
-performs semantic lowering.
+The target path DAE → GALEC → `SolveAlgorithmBlock` is separate from canonical
+numerical `SolveProblem` construction. MiniJinja performs no semantic lowering.
+
+## Specification
 
 ## Pipeline Placement
 
@@ -101,13 +98,13 @@ Reopening one requires amending this spec.
 |-------|-----------------------------|--------|
 | "GALEC-derived text export" | `.alg` + `manifest.xml` render; honest self-description only | Earned (`galec`; `embedded-c-galec` is the honest non-eFMI track) |
 | "eFMI Algorithm Code export" | Schema-valid eFMU: `__content.xml` + `schemas/` + Algorithm Code container; correct SHA-1s, UUID/ids, strict UTC timestamps | Earned (`galec`) |
-| "GALEC language conformance" | Above + round-trip parse of emitted `.alg`: render∘parse∘render idempotence | Earned (`galec`; `rumoca-phase-parse-galec` round-trip integration tests) |
-| "eFMI Production Code export" | Schema-valid co-emitted AC/PC; complete LogicalData/method mapping; exact manifest reference and recomputed checksum web | Earned (`galec-production`): co-emitted AC/PC container, LogicalData/method mapping, and checksum web are machine-checked. The C body renders the checked `SolveAlgorithmBlock` (the GAL-008/GAL-024 refinement), through the GALEC C body it shares with `embedded-c-galec` |
+| "GALEC syntax/structural round-trip" | Above + round-trip parse of emitted `.alg`: render∘parse∘render idempotence | Earned (`galec`; `rumoca-phase-parse-galec` round-trip integration tests) |
+| "GALEC language conformance" | Above + enforce every checked-construction language obligation (including GAL-017 definite Startup initialization and statically evaluated bounds) | Not yet earned; Production Code's executable refinement separately refuses unproved programs |
+| "eFMI Production Code export" | Schema-valid co-emitted AC/PC; complete LogicalData/method mapping; exact manifest reference and recomputed checksum web | Earned (`galec-production`): machine-checked container, mapping and checksums; checked `SolveAlgorithmBlock` C rendering shared with `embedded-c-galec` (GAL-008/024) |
 
 ### Variable Classification and Checked Construction Scope
 
-The Modelica-to-GALEC declaration/causality table and the per-analysis checks
-whole-block construction runs are lookup tables:
+Declaration classification and whole-block analyses:
 [SPEC_0042 §5](SPEC_0042_GALEC_LANGUAGE_CATALOG.md#5-variable-classification-and-checked-construction-scope).
 GAL-020 and GAL-017 own the governing rules; both tables are normative by
 reference from them.

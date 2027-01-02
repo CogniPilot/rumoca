@@ -1,14 +1,14 @@
 within Rumoca.SLAM.Mapping;
 // Collision-safe bounded spatial lookup. Storage and all search mathematics are
 // Modelica-owned. Rebuild after pruning; inserted points keep their anchor.
-package RGBDSpatialIndex
+package RGBDSpatialIndex "Find nearby points in a bounded voxel index"
   constant Integer defaultBucketCount = 32768;
   constant Integer maximumBucketCount = 65536;
   constant Integer maximumSlotCount = 1000000;
   constant Real coordinateLimit = 1e6;
   constant Integer maximumIndexedRadius = 4;
 
-  function Cell
+  function Cell "Map a three-coordinate point to integer voxel indices"
     input Real point[3];
     input Real voxelWidth;
     output Integer cell[3];
@@ -24,6 +24,11 @@ package RGBDSpatialIndex
         cell[axis] := integer(floor(point[axis]/voxelWidth));
       end for;
     end if;
+    annotation(Documentation(info="<html>
+<p>Coordinates are divided by the voxel width and rounded down. For example,
+<code>{-0.1,0,0.5}</code> at width 0.25 gives <code>{-1,0,2}</code>. Check <code>valid</code>,
+since invalid inputs and a point in the origin cell both yield three zeros.</p>
+</html>"));
   end Cell;
 
   function Bucket
@@ -205,4 +210,9 @@ package RGBDSpatialIndex
       duplicate := 0;
     end if;
   end Find;
+  annotation(Documentation(info="<html>
+<p><code>Build</code> takes an array with three columns and one occupancy value per row.
+Rebuild after pruning points and use the same voxel width for <code>Find</code>. A shared
+bucket does not imply that points occupy the same cell.</p>
+</html>"));
 end RGBDSpatialIndex;

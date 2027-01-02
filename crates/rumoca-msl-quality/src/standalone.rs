@@ -1,11 +1,11 @@
 //! Standalone example selection is independent of simulation and trace outcomes.
 
+#[cfg(test)]
+mod tests;
+
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
-
-#[cfg(test)]
-mod tests;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

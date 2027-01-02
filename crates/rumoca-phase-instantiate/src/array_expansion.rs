@@ -1,3 +1,10 @@
+mod family_replication;
+mod homogeneity;
+mod modifier_shape;
+mod selection_projection;
+#[cfg(test)]
+mod tests;
+
 use super::inheritance::resolve_effective_components_for_eval;
 use super::source_scope::component_declaration_source_scope;
 use super::type_overrides::TypeOverrideMap;
@@ -12,14 +19,7 @@ use rumoca_ir_ast::AstIndexMap as IndexMap;
 use rumoca_ir_ast::ExpressionTransformer;
 use std::sync::Arc;
 
-mod family_replication;
-mod homogeneity;
-mod modifier_shape;
-mod selection_projection;
 use selection_projection::project_array_selection_for_element;
-
-#[cfg(test)]
-mod tests;
 
 /// Expand an array component into individual indexed instances.
 ///

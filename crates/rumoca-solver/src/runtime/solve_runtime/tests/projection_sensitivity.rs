@@ -310,7 +310,7 @@ fn parameter_projection_model() -> solve::SolveModel {
     };
     model.artifacts.continuous.implicit_jacobian_v_scalar = parameter_projection_jvp(true);
     model.artifacts.continuous.implicit_jacobian_v =
-        solve::ComputeBlock::from_scalar_program_block(parameter_projection_jvp(false));
+        solve::ComputeBlock::from_scalar_program_block(parameter_projection_jvp(false)).into();
     model.initial_y = vec![0.0, 0.0].into();
     derive_test_structural_artifacts(&mut model);
     model

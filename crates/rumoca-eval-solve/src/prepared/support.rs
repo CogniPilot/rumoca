@@ -78,6 +78,29 @@ pub(super) fn eval_matmul_with_policy(
             span: None,
         })?;
     validate_output_len(out, output_len)?;
+    // Sparse structure proves an operand's omitted cells are exact zero. It
+    // does not prove the other operand is finite. IEEE 0*Inf and 0*NaN are
+    // observably different from an omitted multiplication, so retain the
+    // ordinary dense arithmetic if the actual numeric operands are nonfinite.
+    // This numeric-domain preflight is independent of structural authority.
+    let kernel = match kernel {
+        MatMulKernel::DiagonalLeft
+        | MatMulKernel::DiagonalRight
+        | MatMulKernel::SparseCandidate => {
+            let lhs_finite = regs[lhs_start..lhs_start + m * k]
+                .iter()
+                .all(|x| x.is_finite());
+            let rhs_finite = regs[rhs_start..rhs_start + k * n]
+                .iter()
+                .all(|x| x.is_finite());
+            if lhs_finite && rhs_finite {
+                kernel
+            } else {
+                MatMulKernel::Dense
+            }
+        }
+        _ => kernel,
+    };
     match kernel {
         MatMulKernel::DiagonalLeft => {
             return eval_left_diagonal_matmul(regs, lhs_start, rhs_start, m, n, out);
@@ -173,7 +196,7 @@ pub(super) fn eval_left_diagonal_matmul(
     for row in 0..m {
         let scale = regs[lhs_start + row * m + row];
         for col in 0..n {
-            out[row * n + col] = scale * regs[rhs_start + row * n + col];
+            out[row * n + col] = 0.0 + scale * regs[rhs_start + row * n + col];
         }
     }
     Ok(())
@@ -189,7 +212,8 @@ pub(super) fn eval_right_diagonal_matmul(
 ) -> Result<(), EvalSolveError> {
     for row in 0..m {
         for col in 0..k {
-            out[row * k + col] = regs[lhs_start + row * k + col] * regs[rhs_start + col * k + col];
+            out[row * k + col] =
+                0.0 + regs[lhs_start + row * k + col] * regs[rhs_start + col * k + col];
         }
     }
     Ok(())

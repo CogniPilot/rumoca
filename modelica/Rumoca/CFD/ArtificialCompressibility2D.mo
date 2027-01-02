@@ -14,4 +14,11 @@ package ArtificialCompressibility2D "Nondimensional Cartesian velocity-pressure 
   algorithm
     rate:=-betaSquared*(uEast-uWest+vNorth-vSouth)/(2*h)+nu*(west+east+south+north-4*q)/h^2;
   end pressureRate;
+  annotation(Documentation(info="<html>
+<p>These functions return nondimensional rates at one interior grid point. Use
+<a href=\"modelica://Rumoca.CFD.ArtificialCompressibility2D.transport\">transport</a>
+once per velocity component, with the pressure difference taken along that component's
+axis. Supply positive grid spacing, neighbouring values and boundary treatment in the
+calling scheme. A uniform field with zero damping has zero transport rate.</p>
+</html>"));
 end ArtificialCompressibility2D;

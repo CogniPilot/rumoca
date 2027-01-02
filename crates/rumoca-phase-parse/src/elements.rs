@@ -477,6 +477,7 @@ fn process_single_component(
     ctx: &ComponentContext,
     type_spec: &modelica_grammar_trait::TypeSpecifier,
 ) -> anyhow::Result<()> {
+    crate::definitions::validate_declared_name(&c.declaration.ident)?;
     let annotation = extract_annotation(&c.description)?;
     let comp_location = type_spec
         .name
@@ -586,7 +587,7 @@ fn process_component_clause(
         variability: extract_variability(type_prefix),
         causality: extract_causality(type_prefix),
         connection: extract_connection(type_prefix),
-        type_name: clause.component_clause.type_specifier.name.clone(),
+        type_name: crate::references::type_specifier_name(&clause.component_clause.type_specifier),
         type_level_shape: extract_type_level_shape(&clause.component_clause.component_clause_opt).0,
         type_level_shape_expr: extract_type_level_shape(
             &clause.component_clause.component_clause_opt,
@@ -616,10 +617,9 @@ fn process_replaceable_element(
     is_redeclare: bool,
     bounds: &rumoca_core::Location,
 ) -> anyhow::Result<()> {
-    let constrainedby = repl
-        .element_definition_opt3
-        .as_ref()
-        .map(|opt3| opt3.constraining_clause.type_specifier.name.clone());
+    let constrainedby = repl.element_definition_opt3.as_ref().map(|opt3| {
+        crate::references::type_specifier_name(&opt3.constraining_clause.type_specifier)
+    });
     let constrainedby_mods = repl
         .element_definition_opt3
         .as_ref()
@@ -647,7 +647,9 @@ fn process_replaceable_element(
                 variability: extract_variability(type_prefix),
                 causality: extract_causality(type_prefix),
                 connection: extract_connection(type_prefix),
-                type_name: clause.component_clause.type_specifier.name.clone(),
+                type_name: crate::references::type_specifier_name(
+                    &clause.component_clause.type_specifier,
+                ),
                 type_level_shape,
                 type_level_shape_expr,
                 is_final,
@@ -861,7 +863,7 @@ fn process_extends_clause(
     let annotation = extract_extends_annotation(&clause.extends_clause)?;
 
     def.extends.push(rumoca_ir_ast::Extend {
-        base_name: clause.extends_clause.type_specifier.name.clone(),
+        base_name: crate::references::type_specifier_name(&clause.extends_clause.type_specifier),
         base_def_id: None,
         location: extend_location,
         modifications,
@@ -900,8 +902,11 @@ fn process_element(
             process_element_definition(def, edef, delimiter)?;
         }
         modelica_grammar_trait::Element::ImportClause(import_elem) => {
-            def.imports
-                .push(process_import_clause(&import_elem.import_clause));
+            let import = process_import_clause(&import_elem.import_clause);
+            if let rumoca_ir_ast::Import::Renamed { alias, .. } = &import {
+                crate::definitions::validate_declared_name(alias)?;
+            }
+            def.imports.push(import);
         }
         modelica_grammar_trait::Element::ExtendsClause(clause) => {
             process_extends_clause(def, clause)?;

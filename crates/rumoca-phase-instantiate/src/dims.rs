@@ -474,6 +474,8 @@ mod tests {
 
     fn make_name(text: &str) -> ast::Name {
         ast::Name {
+            resolved_path: Vec::new(),
+            absolute: false,
             name: vec![make_token(text)],
             def_id: None,
         }

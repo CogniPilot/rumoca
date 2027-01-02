@@ -2,7 +2,7 @@ within Rumoca.SLAM.PoseGraph;
 // Full-capacity selected covariance of the FINAL undamped pose-graph linearization.
 // Exact-real variational/tree bound; ordinary floating evaluation is explicitly
 // not an outward-rounded certificate. No optimizer damping is statistical noise.
-package ModelicaPoseGraphCovariance
+package ModelicaPoseGraphCovariance "Estimate uncertainty for two selected graph poses"
   import PGCholesky = Rumoca.SLAM.PoseGraph.PGCholesky;
   import PGDot = Rumoca.SLAM.PoseGraph.PGDot;
   import PGEdge = Rumoca.SLAM.PoseGraph.PGEdge;
@@ -588,4 +588,9 @@ package ModelicaPoseGraphCovariance
       end if;
     end if;
   end Select;
+  annotation(Documentation(info="<html>
+<p><code>Select</code> uses the final undamped linearization. Treating optimizer damping as
+measurement information would change the uncertainty estimate. The numerical bound uses
+ordinary floating-point arithmetic without outward rounding.</p>
+</html>"));
 end ModelicaPoseGraphCovariance;

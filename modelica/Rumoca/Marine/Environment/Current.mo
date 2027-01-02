@@ -19,6 +19,13 @@ package Current "Residual, tidal and wind-driven water velocity"
         return;
       end if;
     end for;
+    annotation(Documentation(info="<html>
+<p>Give at least one row, with strictly increasing depths in metres followed by east and
+north velocity in m/s. The function interpolates both components linearly and holds
+the nearest endpoint outside the sampled range.</p>
+<p>With the supplied <code>profile</code>, a depth of 4 m gives
+<code>{0.225,0.055}</code> m/s and a depth of 20 m gives <code>{0.08,0.02}</code> m/s.</p>
+</html>"));
   end residualAtDepth;
 
   function shelterAt
@@ -34,5 +41,23 @@ package Current "Residual, tidal and wind-driven water velocity"
   algorithm
     velocity:=shelter*({residual[1]+tidalEast,residual[2],0}+
       .014*wind*exp(min(0,z-tide)/2.2)*{cos(bearing),sin(bearing),0});
+    annotation(Documentation(info="<html>
+<p>The wind contribution points along the bearing in radians measured from east toward
+north. Its surface speed is 1.4% of the wind speed and decays exponentially with depth
+on a 2.2 m scale. The shelter factor multiplies the entire horizontal current. The
+vertical component is zero.</p>
+<p>At the surface with no tide-driven or residual flow, wind 10 m/s, bearing zero and
+shelter 1, the result is <code>{0.14,0,0}</code> m/s.</p>
+</html>"));
   end meanVelocity;
+  annotation(Documentation(info="<html>
+<p>Build a mean current from a depth profile, an eastward tidal component and a wind
+contribution.
+<a href=\"modelica://Rumoca.Marine.Environment.Current.residualAtDepth\">residualAtDepth</a>
+takes depth positive down.
+<a href=\"modelica://Rumoca.Marine.Environment.Current.meanVelocity\">meanVelocity</a>
+takes elevation positive up and a separate tide level.</p>
+<p>For example, 4 m below a tide level of 1 m corresponds to depth 4 m and elevation −3
+m.</p>
+</html>"));
 end Current;

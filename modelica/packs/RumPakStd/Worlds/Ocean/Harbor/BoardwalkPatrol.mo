@@ -136,4 +136,13 @@ package BoardwalkPatrol "Closed boardwalk trail, chorus positions and walking or
     surge=noEvent(if rollers>0 then max(-0.5,min(0.6,3.2*(speed-nextForward))) else speed);
     yaw=noEvent(if rollers>0 then max(-0.3,min(0.3,0.82*error-0.22*nextRate)) else steering);
   end WalkDrive;
+  annotation(Documentation(info="<html>
+<p><a href=\"modelica://RumPakStd.Worlds.Ocean.Harbor.BoardwalkPatrol.WalkOffset\">WalkOffset</a>
+wraps distance along a closed trail of positive length. For a 20 m loop, progress of
+−1 m gives the same position along the trail as 19 m.</p>
+<p>Pass the distance to
+<a href=\"modelica://RumPakStd.Worlds.Ocean.Harbor.BoardwalkPatrol.WalkPoint\">WalkPoint</a>
+for the containing edge. Give a nonzero edge length. A positive lane offset moves the
+point left as seen by a walker facing along the edge.</p>
+</html>"));
 end BoardwalkPatrol;

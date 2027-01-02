@@ -145,31 +145,8 @@ fn private_runtime_surfaces() -> BTreeSet<String> {
     let solver_root = workspace_root().join("crates/rumoca-solver/src/lib.rs");
     let source = fs::read_to_string(&solver_root)
         .unwrap_or_else(|error| panic!("read {}: {error}", solver_root.display()));
-    let mut surfaces = BTreeSet::new();
-    let mut remaining = source.as_str();
-    while let Some(start) = remaining.find("pub use runtime::") {
-        let tail = &remaining[start..];
-        let end = tail
-            .find(';')
-            .expect("every runtime re-export declaration terminates");
-        let declaration = &tail[..end];
-        let open = declaration
-            .find('{')
-            .expect("runtime re-exports use an explicit name list");
-        let close = declaration
-            .rfind('}')
-            .expect("runtime re-export name list closes");
-        for item in declaration[open + 1..close].split(',') {
-            let public_name = item
-                .split_once(" as ")
-                .map_or(item, |(_, alias)| alias)
-                .trim();
-            if !public_name.is_empty() {
-                surfaces.insert(public_name.to_string());
-            }
-        }
-        remaining = &tail[end + 1..];
-    }
+    let mut surfaces = super::syntax_policy::runtime_exports(&source)
+        .expect("enumerate solver runtime re-exports");
     assert!(
         !surfaces.is_empty(),
         "the runtime re-export inventory must not pass vacuously"

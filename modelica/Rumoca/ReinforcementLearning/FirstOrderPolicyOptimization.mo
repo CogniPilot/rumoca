@@ -7,6 +7,12 @@ package FirstOrderPolicyOptimization "Pathwise gradients through a finite simula
     input Real observation[:];
     input Integer actionCount;
     output Real action[actionCount];
+    annotation(Documentation(info="<html>
+<p>Map one observation vector and a flat parameter vector to exactly <code>actionCount</code>
+values. Keep the output order consistent with the action scales.
+<a href=\"modelica://Rumoca.ReinforcementLearning.FirstOrderPolicyOptimization.affine\">affine</a>
+is a minimal implementation.</p>
+</html>"));
   end Actor;
 
   partial function ActorPullback "Transpose derivative of Actor applied to actionSeed"
@@ -15,6 +21,11 @@ package FirstOrderPolicyOptimization "Pathwise gradients through a finite simula
     input Real actionSeed[:];
     output Real weightGradient[size(weights,1)];
     output Real observationGradient[size(observation,1)];
+    annotation(Documentation(info="<html>
+<p>Supply one sensitivity per action. The two results have the lengths of the weights and
+observations. The observation contribution carries a later decision’s effect back through an
+earlier environment step.</p>
+</html>"));
   end ActorPullback;
 
   partial function StepPullback "Transpose derivative of Step on the recorded transition"
@@ -45,6 +56,11 @@ A terminal step still earns its reward. Reset is independent of the policy.</p>
         action[i] := action[i]+weights[(i-1)*stride+j]*observation[j];
       end for;
     end for;
+    annotation(Documentation(info="<html>
+<p>For n observations and m actions supply m successive groups of n weights and a bias. With
+one action, weights {2,1} and observation {3} give {7}. The function checks the total
+parameter count.</p>
+</html>"));
   end affine;
 
   function affinePullback "Reverse derivative of the affine policy"
@@ -62,6 +78,12 @@ A terminal step still earns its reward. Reset is independent of the policy.</p>
         observationGradient[j] := observationGradient[j]+actionSeed[i]*weights[(i-1)*stride+j];
       end for;
     end for;
+    annotation(Documentation(info="<html>
+<p>Use the same flat order as
+<a href=\"modelica://Rumoca.ReinforcementLearning.FirstOrderPolicyOptimization.affine\">affine</a>.
+With weights {2,1}, observation {3} and action seed {1}, the weight gradient is {3,1} and the
+observation gradient is {2}.</p>
+</html>"));
   end affinePullback;
 
   function reverseWindow "Differentiate a weighted sum of rewards in one world"
@@ -97,6 +119,12 @@ A terminal step still earns its reward. Reset is independent of the policy.</p>
       (contribution,observationSeed) := reverseActor(weights,observation[t,:],actionSeed);
       gradient := gradient+contribution;
     end for;
+    annotation(Documentation(info="<html>
+<p>Supply one row per decision in time order. Reverse accumulation clears sensitivities from
+later states and observations at terminal rows while retaining the terminal reward. The first
+output sums weight derivatives across decisions and the second keeps a row per action
+vector.</p>
+</html>"));
   end reverseWindow;
 
   function regressionGradient "Gradient of mean half squared error on fixed action targets"
@@ -122,6 +150,11 @@ A terminal step still earns its reward. Reset is independent of the policy.</p>
       end if;
     end for;
     gradient := gradient/max(1,liveCount);
+    annotation(Documentation(info="<html>
+<p>Pair each observation row with a fixed action target. Rows whose ascent vector is zero are
+skipped. Set <code>liveCount</code> to the number of contributing rows to average the
+gradient. The denominator has a floor of one.</p>
+</html>"));
   end regressionGradient;
 
   function train "Train on independent worlds using truncated backpropagation through time"
@@ -248,6 +281,14 @@ A terminal step still earns its reward. Reset is independent of the policy.</p>
         end if;
       end for;
     end for;
+    annotation(Documentation(info="<html>
+<p>Choose the number of independent environments, steps per window and updates. The action
+scales convert policy outputs to physical units. The default uses direct ascent with discount
+1 and seed 42. Positive <code>regressionSteps</code> selects repeated fitting to fixed
+targets. See
+<a href=\"modelica://Rumoca.ReinforcementLearning.Examples.FirstOrderPoint\">FirstOrderPoint</a>
+for a two-parameter case.</p>
+</html>"));
   end train;
 
   annotation(Documentation(info="<html>

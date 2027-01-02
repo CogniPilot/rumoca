@@ -498,6 +498,13 @@ impl ScalarExecutionView<'_> {
                 &mut project_algebraics,
             )?;
             if !resumed {
+                // A retained relation side is not a proof that all typed
+                // discrete coordinates agree with pre at the event boundary.
+                if !event_iteration_plan_settled(&self.model, y, p)? {
+                    return Err(RuntimeSolveError::solve_ir(format!(
+                        "relation cycle at t={t} has not settled the typed event iteration plan"
+                    )));
+                }
                 return self.converge_event(y, p, &action_pre_p, t, row_filter, &mut messages);
             }
             history.clear();
@@ -740,6 +747,7 @@ impl ScalarExecutionView<'_> {
             return Ok(ModeSearch::Incomplete { roots, limit });
         }
         let (base_y, base_p) = (input.y.to_vec(), input.p.to_vec());
+        let mut unproved_mode = None;
         for mode in 0..attempts {
             let sides = mode_sides(mode, candidates.len());
             // The overrides that hold this mode while it is tested are the
@@ -751,15 +759,31 @@ impl ScalarExecutionView<'_> {
                 overrides: held.clone(),
                 pass,
             };
-            if self.mode_is_consistent(mode, input, project_algebraics)? {
+            let result = self.mode_is_consistent(mode, input, project_algebraics);
+            if matches!(result, Ok(true)) {
                 *root_relation_overrides = held;
                 return Ok(ModeSearch::Found);
             }
             input.y.copy_from_slice(&base_y);
             input.p.copy_from_slice(&base_p);
+            match result {
+                Err(error @ RuntimeSolveError::CompiledExecution { .. }) => return Err(error),
+                Err(error) => {
+                    unproved_mode.get_or_insert(error);
+                }
+                Ok(false) => {}
+                Ok(true) => unreachable!("consistent mode already retained"),
+            }
         }
-        // A failed first candidate alone proves nothing about the other
-        // modes. Only exhaustive failure authorizes a surface settle.
+        // A failed projection or actual source fault is not a witness that
+        // a successfully evaluated mode was inconsistent. If no mode was
+        // proved, preserve the original diagnostic instead of settling a
+        // relation surface on unproved trials.
+        if let Some(error) = unproved_mode {
+            return Err(error);
+        }
+        // Only exhaustive, successfully evaluated inconsistent modes
+        // authorize a surface settle.
         if attempts == 1 {
             return Ok(ModeSearch::Incomplete { roots, limit });
         }
@@ -974,11 +998,7 @@ impl ScalarExecutionView<'_> {
         for ((_, index), side) in candidates.iter().zip(sides) {
             input.p[*index] = *side;
         }
-        match self.project_mode(pass, input, &mut overrides, project_algebraics) {
-            Err(error @ RuntimeSolveError::CompiledExecution { .. }) => return Err(error),
-            Err(_) => return Ok(false),
-            Ok(()) => {}
-        }
+        self.project_mode(pass, input, &mut overrides, project_algebraics)?;
         let roots = self.eval_root_conditions_from_solver_y(input.t, input.y, input.p)?;
         let domains = &self.model.problem.events.root_zero_domains;
         Ok(candidates.iter().zip(sides).all(|((root, _), side)| {

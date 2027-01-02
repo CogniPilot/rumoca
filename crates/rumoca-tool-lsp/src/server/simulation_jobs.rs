@@ -55,7 +55,7 @@ fn stable_u64_from_hash(hash: blake3::Hash) -> u64 {
 fn simulation_models_from_scenario_config_source(
     source: &str,
 ) -> std::result::Result<Vec<String>, String> {
-    let config = toml::from_str::<ScenarioConfigFile>(source)
+    let config = rumoca_compile::scenario::parse_scenario_config_file(source)
         .map_err(|error| format!("failed to parse simulation config TOML: {error}"))?;
     let Some(model) = config.model.name.as_deref().map(str::trim) else {
         return Err("simulation config TOML is missing [model] name".to_string());
@@ -713,6 +713,137 @@ impl ModelicaLanguageServer {
         Ok(())
     }
 
+    async fn selected_simulation(
+        &self,
+        uri: &Url,
+        model: &str,
+        expected: Option<&Value>,
+    ) -> std::result::Result<Option<(rumoca_compile::scenario::ScenarioConfigFile, String)>, String>
+    {
+        if !is_scenario_config_uri(uri) {
+            return Ok(None);
+        }
+        let source = self.open_document_source_for_uri(uri).await?;
+        if expected.is_some_and(|text| text.as_str() != Some(source.as_str())) {
+            return Err("scenario changed since settings were selected".into());
+        }
+        let path = uri
+            .to_file_path()
+            .map_err(|_| "expected scenario file URI")?;
+        let config = rumoca_compile::scenario::ScenarioConfigFile::parse_selected_simulation(
+            &path, &source, model,
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(Some((config, source)))
+    }
+
+    pub(super) async fn execute_simulate_model(
+        &self,
+        params: Option<Value>,
+        request_token: Option<AnalysisRequestToken>,
+    ) -> Option<Value> {
+        let mut request_token = request_token.unwrap_or(self.begin_analysis_request().await);
+        let params_value = params?;
+        let obj = params_value.as_object()?;
+        let uri = obj.get("uri").and_then(Value::as_str)?;
+        let uri = Url::parse(uri).ok()?;
+        let model = obj.get("model").and_then(Value::as_str)?.trim().to_string();
+        if model.is_empty() {
+            return Some(Self::simulation_error_value("model is required"));
+        }
+        let Some(mut settings) = parse_simulation_request_settings(obj.get("settings")) else {
+            return Some(Self::simulation_error_value(
+                "invalid simulation settings payload",
+            ));
+        };
+        let focus = match self
+            .selected_simulation(&uri, &model, obj.get("expectedContent"))
+            .await
+        {
+            Ok(Some((config, _))) => {
+                for (name, value) in &config.parameters {
+                    if !settings
+                        .parameter_overrides
+                        .iter()
+                        .any(|(key, _)| key == name)
+                    {
+                        settings.parameter_overrides.push((name.clone(), *value));
+                    }
+                }
+                self.simulation_focus_for_config(&uri, &config).await
+            }
+            Ok(None) => self.simulation_focus_for_uri(&uri).await,
+            Err(error) => return Some(Self::simulation_error_value(error)),
+        };
+        let (focus_uri, uri_path, source) = match focus {
+            Ok(focus) => focus,
+            Err(error) => return Some(Self::simulation_error_value(error)),
+        };
+
+        if self
+            .wait_for_simulation_prewarm_if_current(&model, &uri_path)
+            .await
+        {
+            request_token = self.refresh_analysis_request_revision(request_token).await;
+        }
+
+        request_token = self
+            .ensure_simulation_source_roots_loaded(&source, &uri_path, &settings, request_token)
+            .await;
+        if let Some(response) = self.stale_simulation_response(request_token).await {
+            return Some(response);
+        }
+
+        let _strict_lane = self.work_lanes.strict.lock().await;
+        let compile_start = std::time::Instant::now();
+        let compile_before = compile_phase_timing_stats();
+        let stats_before = session_cache_stats();
+        let compiled = match self.compile_model_for_simulation(&model, &uri_path).await {
+            Ok(result) => result,
+            Err(error) => {
+                return Some(
+                    self.simulation_compile_failure_response(&focus_uri, &source, &uri_path, error)
+                        .await,
+                );
+            }
+        };
+        if let Some(response) = self.stale_simulation_response(request_token).await {
+            return Some(response);
+        }
+        let compile_after = compile_phase_timing_stats();
+        let stats_after = session_cache_stats();
+        let stats_delta = stats_after.delta_since(stats_before);
+        let compile_elapsed = compile_start.elapsed().as_secs_f64();
+
+        let opts = match Self::simulation_options_from_settings(&settings, &compiled.compiled) {
+            Ok(opts) => opts,
+            Err(response) => return Some(response),
+        };
+        let (sim, sim_elapsed) =
+            match Self::simulate_compiled_result(&compiled, &opts, &settings.parameter_overrides)
+                .await
+            {
+                Ok(result) => result,
+                Err(response) => return Some(response),
+            };
+        if let Some(response) = self.stale_simulation_response(request_token).await {
+            return Some(response);
+        }
+        let mut metrics = Self::simulation_metrics(
+            &compiled,
+            compile_elapsed,
+            compile_before,
+            compile_after,
+            stats_delta,
+        );
+        metrics.sim_elapsed = sim_elapsed;
+        let report_request = Self::simulation_request_summary(&settings, &opts);
+        let report_metrics = Self::simulation_report_metrics(metrics);
+        let payload = build_simulation_payload(&sim, &report_request, &report_metrics);
+        let metrics_value = build_simulation_metrics_value(&sim, &report_metrics);
+        Some(Self::simulation_success_value(payload, metrics_value))
+    }
+
     pub(super) async fn execute_start_simulation(&self, params: Option<Value>) -> Option<Value> {
         let params_value = params?;
         let obj = params_value.as_object()?;
@@ -722,31 +853,26 @@ impl ModelicaLanguageServer {
         if model.is_empty() {
             return Some(Self::simulation_error_value("model is required"));
         }
-        let Some(settings) = parse_simulation_request_settings(obj.get("settings")) else {
+        if parse_simulation_request_settings(obj.get("settings")).is_none() {
             return Some(Self::simulation_error_value(
                 "invalid simulation settings payload",
             ));
+        }
+        let selected = match self
+            .selected_simulation(&uri, &model, obj.get("expectedContent"))
+            .await
+        {
+            Ok(selected) => selected,
+            Err(error) => return Some(Self::simulation_error_value(error)),
         };
-        self.open_document_source_for_uri(&uri).await.ok()?;
-
+        let mut request_payload = params_value;
+        if let Some((_, source)) = selected {
+            request_payload["expectedContent"] = Value::String(source);
+        } else {
+            self.open_document_source_for_uri(&uri).await.ok()?;
+        }
         let request_id = self.next_background_request_id("simulate");
         let request_token = self.begin_analysis_request().await;
-        let parameter_overrides = settings
-            .parameter_overrides
-            .iter()
-            .map(|(name, value)| (name.clone(), json!(value)))
-            .collect::<serde_json::Map<_, _>>();
-        let request_payload = json!({
-            "uri": uri,
-            "model": model,
-            "settings": {
-                "solver": settings.solver,
-                "tEnd": settings.t_end,
-                "dt": settings.dt,
-                "sourceRootPaths": settings.source_root_paths,
-                "parameterOverrides": parameter_overrides,
-            },
-        });
         let server = self.clone();
         let notify_request_id = request_id.clone();
         tokio::spawn(async move {
@@ -808,7 +934,7 @@ impl ModelicaLanguageServer {
             Err(error) => return (Vec::new(), Vec::new(), Some(error)),
         };
         let uri_path = session_document_uri_key(&uri);
-        let loaded_source_roots = if settings.source_root_paths.is_empty() {
+        let loaded_source_roots = if self.is_source_view || settings.source_root_paths.is_empty() {
             let source_root_paths = self.source_root_paths.read().await.clone();
             self.ensure_source_roots_loaded_with_paths(&source, &uri_path, &source_root_paths)
                 .await

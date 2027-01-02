@@ -15,6 +15,12 @@ package Bathymetry "Triangulated harbor bed shared with the rendered terrain"
     (a,c):=BedGrid.adjacent(i,j);(b,d):=BedGrid.adjacent(i+1,j);
     (z,gx,gy):=BedGrid.facet(a,b,c,d,x/BedGrid.spacing,y/BedGrid.spacing,BedGrid.spacing,BedGrid.spacing,1);
     n:={-gx,-gy,1};
+    annotation(Documentation(info="<html>
+<p>Use the first result as elevation in the local east, north, up frame. The fallback is
+a horizontal plane at <code>BedGrid.datum</code>, including inside the circular patch
+of radius 27 m centred at (10,0). A flat return alone does not establish that a point
+lies on a surveyed facet.</p>
+</html>"));
   end plane;
 
   function intersectFacet
@@ -78,4 +84,10 @@ package Bathymetry "Triangulated harbor bed shared with the rendered terrain"
     (entry,leave):=Rumoca.Collision.slabInterval(o,d,{BedGrid.low,BedGrid.low,-49.0},{BedGrid.high,BedGrid.high,BedGrid.datum},1e-12);
     if max(.08,entry)<=min(leave,distance) then distance:=traceGrid(o,d,max(.08,entry),min(leave,distance),distance);end if;
   end range;
+  annotation(Documentation(info="<html>
+<p>The bed consists of planar facets.
+<a href=\"modelica://Rumoca.Marine.Harbor.Bathymetry.plane\">plane</a> returns an
+unnormalised normal, so divide by its length before using it as a unit direction. At
+and beyond the grid limits the query falls back to the datum and a vertical normal.</p>
+</html>"));
 end Bathymetry;

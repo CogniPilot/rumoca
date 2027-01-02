@@ -1,7 +1,12 @@
 within Rumoca.IO;
 package JSON "Index JSON object fields and array elements by their UTF-8 byte ranges"
-  record Document
+  record Document "JSON token ranges and original octets"
     Integer data[:], first[:],last[:],after[:];
+    annotation(Documentation(info="<html>
+<p>Keep the original octets with the token index. The inclusive <code>first</code> and
+<code>last</code> positions refer to bytes. The <code>after</code> entry is the token
+following the whole value, including any nested children.</p>
+</html>"));
   end Document;
 
   function parse "Tokenize a JSON document, retaining UTF-8 strings as byte ranges"
@@ -54,6 +59,13 @@ package JSON "Index JSON object fields and array elements by their UTF-8 byte ra
     end while;
     assert(top==0 and t>=1 and after[1]==t+1,"Incomplete JSON document");
     doc:=Document(data,first[1:t],last[1:t],after[1:t]);
+    annotation(Documentation(info="<html>
+<p>Supply the UTF-8 bytes of a JSON document. The result retains string spelling and indexes
+nested values without converting every number. Use
+<a href=\"modelica://Rumoca.IO.JSON.field\">field</a> or
+<a href=\"modelica://Rumoca.IO.JSON.item\">item</a> before decoding a scalar. Tokenization
+alone does not validate all separators.</p>
+</html>"));
   end parse;
 
   function field "Find a named ASCII object field, returning token zero when absent"
@@ -72,6 +84,11 @@ package JSON "Index JSON object fields and array elements by their UTF-8 byte ra
       end if;
       i:=doc.after[i+1];
     end while;
+    annotation(Documentation(info="<html>
+<p>Given an object token and an ASCII key, return its value token. An absent key gives zero.
+Use <a href=\"modelica://Rumoca.IO.JSON.member\">member</a> for a path through several nested
+objects.</p>
+</html>"));
   end field;
   function item "One-based element of a JSON array"
     input Document doc;
@@ -84,6 +101,11 @@ package JSON "Index JSON object fields and array elements by their UTF-8 byte ra
       token:=doc.after[token];
     end for;
     assert(token<doc.after[arrayToken],"Array index out of bounds");
+    annotation(Documentation(info="<html>
+<p>Pass the token of an array and a one-based element index. The result is another token,
+suitable for a typed reader. Check <a href=\"modelica://Rumoca.IO.JSON.count\">count</a>
+before indexing an optional array.</p>
+</html>"));
   end item;
   function natural "Nonnegative integer metadata with an optional default for absent fields"
     input Document doc;
@@ -95,6 +117,10 @@ package JSON "Index JSON object fields and array elements by their UTF-8 byte ra
     if token==0 then return; end if;
     (value,valid):=Text.natural(doc.data,doc.first[token],doc.last[token]);
     assert(valid,"Invalid JSON unsigned integer");
+    annotation(Documentation(info="<html>
+<p>Read a nonnegative integer such as a dimension. A missing token yields the fallback, which
+defaults to zero. Use a distinct fallback when zero is itself a valid dimension.</p>
+</html>"));
   end natural;
   function member "Optional object field, traversing nested names separated by dots"
     import S=Modelica.Utilities.Strings;
@@ -111,6 +137,11 @@ package JSON "Index JSON object fields and array elements by their UTF-8 byte ra
       token:=field(doc,token,S.substring(path,i,dot-1));
       i:=dot+1;
     end while;
+    annotation(Documentation(info="<html>
+<p>Separate nested object keys with dots. For example, <code>camera.width</code> looks under
+camera for width. To read a single key containing a literal dot, use
+<a href=\"modelica://Rumoca.IO.JSON.field\">field</a>.</p>
+</html>"));
   end member;
 
   function count "Number of array elements, zero for an absent optional array"
@@ -126,6 +157,11 @@ package JSON "Index JSON object fields and array elements by their UTF-8 byte ra
       n:=n+1;
       p:=doc.after[p];
     end while;
+    annotation(Documentation(info="<html>
+<p>Count immediate array elements. Nested arrays each contribute one element. An absent
+optional array gives zero, so retain the original token if absence and an empty array must be
+distinguished.</p>
+</html>"));
   end count;
 
   function realValue "Read a decimal, including exponent notation"
@@ -139,6 +175,10 @@ package JSON "Index JSON object fields and array elements by their UTF-8 byte ra
     if token==0 then return; end if;
     (pos,value):=Text.scanReal(doc.data,doc.first[token]);
     assert(pos==doc.last[token]+1,"Invalid JSON number");
+    annotation(Documentation(info="<html>
+<p>Decode a decimal or an exponent such as 1.5e2, which gives 150. An absent token gives the
+supplied fallback, zero by default.</p>
+</html>"));
   end realValue;
 
   function stringValue "Printable ASCII metadata, preserving the spelling of escapes"
@@ -150,9 +190,14 @@ package JSON "Index JSON object fields and array elements by their UTF-8 byte ra
     if token==0 then return; end if;
     assert(doc.data[doc.first[token]]==34,"Expected JSON string");
     value:=Bytes.ascii(doc.data,doc.first[token]+1,doc.last[token]-doc.first[token]-1);
+    annotation(Documentation(info="<html>
+<p>Use for printable ASCII metadata. Escape sequences retain their spelling. An absent token
+gives the fallback, an empty string by default. For other text, retain the original byte
+range.</p>
+</html>"));
   end stringValue;
 
-  function booleanValue
+  function booleanValue "Read a Boolean with a default for a missing field"
     input Document doc;
     input Integer token;
     input Boolean fallback=false;
@@ -164,5 +209,16 @@ package JSON "Index JSON object fields and array elements by their UTF-8 byte ra
     word:=Bytes.ascii(doc.data,doc.first[token],doc.last[token]-doc.first[token]+1);
     assert(word=="true" or word=="false","Expected JSON Boolean");
     value:=word=="true";
+    annotation(Documentation(info="<html>
+<p>Read a Boolean token with an optional fallback for token zero. The default fallback is
+false. Check the token first if you need to distinguish an absent field from an explicit
+false.</p>
+</html>"));
   end booleanValue;
+  annotation(Documentation(info="<html>
+<p>Start with <a href=\"modelica://Rumoca.IO.JSON.parse\">parse</a> to index an octet buffer.
+Token 1 is the root of a nonempty document. Look up fields by name or elements by one-based
+index, then read a typed value. The tokenizer indexes ranges and does not enforce the full
+JSON grammar.</p>
+</html>"));
 end JSON;

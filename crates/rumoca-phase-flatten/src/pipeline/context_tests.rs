@@ -2,6 +2,9 @@ use super::*;
 
 #[cfg(test)]
 mod tests {
+    mod enum_and_overrides;
+    mod scalar_inventory;
+
     use super::*;
     use rumoca_core::InstanceId;
     use rumoca_core::{ClassType, DefId};
@@ -1219,7 +1222,13 @@ mod tests {
             ..Default::default()
         };
         for literal in ["U", "X", "0", "1", "Z", "W", "L", "H", "-"] {
-            logic.enum_literals.push(ast::EnumLiteral {
+            logic
+                .enumeration
+                .get_or_insert_with(|| ast::EnumDefinition::Explicit(Vec::new()));
+            let Some(ast::EnumDefinition::Explicit(literals)) = &mut logic.enumeration else {
+                unreachable!()
+            };
+            literals.push(ast::EnumLiteral {
                 ident: token(literal),
                 description: Vec::new(),
             });
@@ -1308,7 +1317,13 @@ mod tests {
             ..Default::default()
         };
         for literal in ["U", "X", "0", "1", "Z", "W", "L", "H", "-"] {
-            logic.enum_literals.push(ast::EnumLiteral {
+            logic
+                .enumeration
+                .get_or_insert_with(|| ast::EnumDefinition::Explicit(Vec::new()));
+            let Some(ast::EnumDefinition::Explicit(literals)) = &mut logic.enumeration else {
+                unreachable!()
+            };
+            literals.push(ast::EnumLiteral {
                 ident: token(literal),
                 description: Vec::new(),
             });
@@ -1919,8 +1934,4 @@ mod tests {
             "constant injection must refuse the component, not read another scope"
         );
     }
-
-    mod enum_and_overrides;
-
-    mod scalar_inventory;
 }

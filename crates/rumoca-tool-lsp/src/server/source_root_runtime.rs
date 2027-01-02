@@ -1,5 +1,309 @@
 use super::*;
 
+/// Roots and ordinary-overlay selection together identify a semantic
+/// workspace. The explicit focus/model exception cannot share a mutable view
+/// with a different profile that excludes that same source.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct SourceViewKey {
+    roots: Vec<String>,
+    exclusions: Vec<String>,
+    explicit_paths: Vec<String>,
+    workspace_base: Option<PathBuf>,
+}
+
+struct FocusSourceSelection {
+    preset_only: bool,
+    roots: Vec<String>,
+    declared: Vec<String>,
+    model_path: Option<String>,
+    workspace_base: Option<PathBuf>,
+}
+
+/// One independent incremental semantic session for an ordered root identity.
+pub(super) struct ScopedSourceView {
+    server: ModelicaLanguageServer,
+    overlays: std::collections::BTreeMap<String, Arc<str>>,
+    last_access: Instant,
+}
+
+impl ModelicaLanguageServer {
+    pub(super) async fn source_view_for_uri(
+        &self,
+        uri: &Url,
+    ) -> std::result::Result<Option<Self>, String> {
+        self.source_view_for_request(uri, None).await
+    }
+
+    pub(super) async fn source_view_for_request(
+        &self,
+        uri: &Url,
+        lens_model: Option<&str>,
+    ) -> std::result::Result<Option<Self>, String> {
+        if self.is_source_view
+            || (self.workspace_root.read().await.is_none() && !is_scenario_config_uri(uri))
+        {
+            return Ok(None);
+        }
+        let focus = session_document_uri_key(uri);
+        let selection = self.source_roots_for_focus(uri, &focus, lens_model).await?;
+        let roots = selection.roots;
+        let base = self.source_root_paths.read().await.clone();
+        let mut known_roots = base.clone();
+        known_roots.extend(selection.declared);
+        known_roots.extend(roots.iter().cloned());
+        if let Some(config) = self.scenario_config.read().await.as_ref() {
+            // Catalogue is an overlay exclusion, never a load union.
+            known_roots.extend(config.workspace_declarations().iter().cloned());
+            known_roots.extend(config.resolve_all_source_root_paths());
+        }
+        known_roots.sort();
+        known_roots.dedup();
+        let excluded_roots: Vec<_> = known_roots
+            .into_iter()
+            .filter(|root| !roots.contains(root))
+            .collect();
+        if !is_scenario_config_uri(uri)
+            && excluded_roots.is_empty()
+            && overlay_is_in_scope(
+                &focus,
+                &roots,
+                &excluded_roots,
+                selection.workspace_base.as_deref(),
+            )
+        {
+            if roots == base && self.primary_lens_roots.get().is_none() {
+                return Ok(None);
+            }
+            if selection.preset_only
+                && base.is_empty()
+                && let Some(owner) = self.primary_lens_view(&focus, &roots).await
+            {
+                return Ok(Some(owner));
+            }
+        }
+        let mut explicit_paths: Vec<_> = std::iter::once(focus)
+            .chain(selection.model_path)
+            .filter(|path| {
+                !overlay_is_in_scope(
+                    path,
+                    &roots,
+                    &excluded_roots,
+                    selection.workspace_base.as_deref(),
+                )
+            })
+            .collect();
+        explicit_paths.sort();
+        explicit_paths.dedup();
+        let key = SourceViewKey {
+            roots,
+            exclusions: excluded_roots,
+            explicit_paths,
+            workspace_base: selection.workspace_base,
+        };
+        Ok(Some(self.cached_source_view(key).await))
+    }
+
+    async fn cached_source_view(&self, key: SourceViewKey) -> Self {
+        let mut views = self.scoped_source_views.lock().await;
+        let overlays = self.scope_overlays(&key).await;
+        const MAX_CACHED_SOURCE_VIEWS: usize = 8;
+        if views.len() >= MAX_CACHED_SOURCE_VIEWS && !views.contains_key(&key) {
+            let oldest = views
+                .iter()
+                .min_by(|(key_a, a), (key_b, b)| {
+                    a.last_access
+                        .cmp(&b.last_access)
+                        .then_with(|| key_a.cmp(key_b))
+                })
+                .map(|(key, _)| key.clone());
+            if let Some(oldest) = oldest {
+                views.remove(&oldest);
+            }
+        }
+        let view = match views.entry(key.clone()) {
+            std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
+            std::collections::btree_map::Entry::Vacant(entry) => {
+                let mut server = self.clone();
+                server.is_source_view = true;
+                server.session =
+                    Arc::new(RwLock::new(Session::new(Self::default_session_config())));
+                server.source_root_paths = Arc::new(RwLock::new(key.roots));
+                server.scoped_source_views = Default::default();
+                server.work_lanes = Default::default();
+                server.simulation_compile_cache = Default::default();
+                server.hover_preview_cache = Default::default();
+                server.simulation_prewarm_state = Default::default();
+                server.source_root_load_diagnostics = Default::default();
+                server.source_root_load_diagnostic_uris = Default::default();
+                server.source_root_read_prewarm_finished = Arc::new(tokio::sync::Notify::new());
+                entry.insert(ScopedSourceView {
+                    server,
+                    overlays: Default::default(),
+                    last_access: Instant::now(),
+                })
+            }
+        };
+        view.sync_overlays(overlays).await;
+        view.last_access = Instant::now();
+        view.server.clone()
+    }
+
+    // A standalone model can use the document owner's session only when no
+    // workspace scope, excluded root or unrelated document would come along.
+    // Keep that ordered identity immutable. Other profiles use the view cache.
+    async fn primary_lens_view(&self, focus: &str, roots: &[String]) -> Option<Self> {
+        let session = self.session.read().await;
+        if session
+            .document_uris()
+            .into_iter()
+            .any(|uri| uri != focus && !session.is_source_root_backed_document(uri))
+            || self.primary_lens_roots.get_or_init(|| roots.to_vec()) != roots
+        {
+            return None;
+        }
+        let mut owner = self.clone();
+        owner.source_root_paths = Arc::new(RwLock::new(roots.to_vec()));
+        owner.is_source_view = true;
+        Some(owner)
+    }
+
+    async fn lens_source_roots(
+        &self,
+        workspace: &Path,
+        model: &str,
+        focus: &Path,
+    ) -> std::result::Result<Vec<String>, String> {
+        // Initialization normally populates the catalogue. An editor may
+        // request analysis before the first config refresh has completed.
+        if self.scenario_config.read().await.is_none() {
+            let mut catalogue = self.scenario_config.write().await;
+            if catalogue.is_none() {
+                *catalogue =
+                    Some(ScenarioConfig::load_for_editor(workspace).map_err(|e| e.to_string())?);
+            }
+        }
+        let catalogue = self.scenario_config.read().await;
+        let Some(config) = catalogue.as_ref() else {
+            return Ok(Vec::new());
+        };
+        config
+            .simulation_roots_for_document(model, focus)
+            .map_err(|e| e.to_string())
+    }
+
+    async fn source_roots_for_focus(
+        &self,
+        uri: &Url,
+        focus: &str,
+        lens_model: Option<&str>,
+    ) -> std::result::Result<FocusSourceSelection, String> {
+        let mut roots = Vec::new();
+        let mut declared = Vec::new();
+        let mut model_path = None;
+        let mut preset_only = false;
+        let path = Path::new(focus);
+        let workspace_root = self.workspace_root.read().await.clone();
+        if let Some(workspace_root) = &workspace_root {
+            let config =
+                WorkspaceConfig::load(workspace_root, path).map_err(|error| error.to_string())?;
+            roots = config.effective_source_roots_for(path);
+            declared = config.declared_source_root_paths();
+            if let Some(model) = lens_model {
+                let selected = self.lens_source_roots(workspace_root, model, path).await?;
+                preset_only = !selected.is_empty() && roots.is_empty() && declared.is_empty();
+                roots = merge_source_root_paths(&roots, &selected);
+            }
+        }
+        if is_scenario_config_uri(uri) {
+            let text = self.open_document_source_for_uri(uri).await?;
+            let config = rumoca_compile::scenario::parse_scenario_config_file(&text)
+                .map_err(|error| error.to_string())?;
+            let scenario_roots =
+                rumoca_compile::scenario::scenario_source_root_paths_for_file(path, &config);
+            roots = merge_source_root_paths(&roots, &scenario_roots);
+            model_path = config
+                .model
+                .file
+                .as_deref()
+                .map(|file| path.parent().unwrap_or(Path::new(".")).join(file))
+                .map(|file| canonical_path_key(&file.to_string_lossy()));
+        }
+        let initial = self.initial_source_root_paths.read().await;
+        roots = merge_source_root_paths(&roots, &initial);
+        Ok(FocusSourceSelection {
+            preset_only: preset_only && initial.is_empty(),
+            roots,
+            declared,
+            model_path,
+            workspace_base: workspace_root.or_else(|| path.parent().map(Path::to_path_buf)),
+        })
+    }
+
+    async fn scope_overlays(
+        &self,
+        key: &SourceViewKey,
+    ) -> std::collections::BTreeMap<String, Arc<str>> {
+        let versions = self.document_versions.read().await;
+        let session = self.session.read().await;
+        session
+            .document_uris()
+            .into_iter()
+            .filter_map(|uri| {
+                let document = session.get_document(uri)?;
+                if document.content.is_empty() && !versions.contains_key(uri) {
+                    return None;
+                }
+                if !key.explicit_paths.iter().any(|path| path == uri)
+                    && !overlay_is_in_scope(
+                        uri,
+                        &key.roots,
+                        &key.exclusions,
+                        key.workspace_base.as_deref(),
+                    )
+                {
+                    return None;
+                }
+                Some((uri.to_string(), document.content.clone()))
+            })
+            .collect()
+    }
+}
+
+fn overlay_is_in_scope(
+    uri: &str,
+    roots: &[String],
+    excluded: &[String],
+    workspace: Option<&Path>,
+) -> bool {
+    let path = Path::new(uri);
+    let in_root = |root: &String| path.starts_with(Path::new(root));
+    if roots.iter().any(in_root) {
+        return true;
+    }
+    !excluded.iter().any(in_root) && workspace.is_some_and(|workspace| path.starts_with(workspace))
+}
+
+impl ScopedSourceView {
+    async fn sync_overlays(&mut self, overlays: std::collections::BTreeMap<String, Arc<str>>) {
+        let mut change = SessionChange::default();
+        for (uri, text) in &overlays {
+            if self.overlays.get(uri) != Some(text) {
+                change.set_file_text(uri.clone(), text.to_string());
+            }
+        }
+        for uri in self.overlays.keys() {
+            if !overlays.contains_key(uri) {
+                change.remove_file(uri.clone());
+            }
+        }
+        if !change.is_empty() {
+            self.server.session.write().await.apply_change(change);
+            self.server.clear_simulation_compile_cache().await;
+        }
+        self.overlays = overlays;
+    }
+}
+
 impl ModelicaLanguageServer {
     async fn parse_source_root_on_indexing_lane(
         &self,
@@ -406,24 +710,6 @@ impl ModelicaLanguageServer {
         let _ = self.reload_scenario_config_with_timing().await;
     }
 
-    async fn workspace_config_focus_paths(&self, workspace_root: &Path) -> Vec<PathBuf> {
-        let mut paths = self
-            .session
-            .read()
-            .await
-            .document_uris()
-            .into_iter()
-            .map(PathBuf::from)
-            .filter(|path| path.starts_with(workspace_root))
-            .collect::<Vec<_>>();
-        if paths.is_empty() {
-            paths.push(workspace_root.to_path_buf());
-        }
-        paths.sort();
-        paths.dedup();
-        paths
-    }
-
     pub(super) async fn reload_scenario_config_with_timing(&self) -> ScenarioReloadTiming {
         let reload_started = Instant::now();
         let previous_paths = self.source_root_paths.read().await.clone();
@@ -436,7 +722,7 @@ impl ModelicaLanguageServer {
         let should_reset = source_root_paths_changed(&previous_paths, &next_paths);
         timing.source_root_paths_changed = should_reset;
         *self.source_root_paths.write().await = next_paths;
-        if should_reset {
+        if should_reset || self.primary_lens_roots.get().is_some() {
             self.apply_source_root_reload(&previous_paths, &mut timing)
                 .await;
         }
@@ -457,48 +743,32 @@ impl ModelicaLanguageServer {
             return next_paths;
         };
 
-        let scenario_paths = self
-            .discover_scenario_source_root_paths(&workspace_root, timing)
+        self.discover_scenario_config_for_reload(&workspace_root, timing)
             .await;
         let resolve_started = Instant::now();
         let workspace_paths = self
-            .discover_workspace_source_root_paths(&workspace_root)
+            .workspace_source_roots_for_focus(&workspace_root, &workspace_root)
             .await;
-        let workspace_and_scenario_paths =
-            merge_source_root_paths(&workspace_paths, &scenario_paths);
-        let next_paths =
-            merge_source_root_paths(&workspace_and_scenario_paths, initial_source_root_paths);
+        let next_paths = merge_source_root_paths(&workspace_paths, initial_source_root_paths);
         timing.resolve_source_root_paths_ms = resolve_started.elapsed().as_millis() as u64;
         next_paths
     }
 
-    async fn discover_scenario_source_root_paths(
+    async fn discover_scenario_config_for_reload(
         &self,
         workspace_root: &Path,
         timing: &mut ScenarioReloadTiming,
-    ) -> Vec<String> {
+    ) {
         let discover_started = Instant::now();
-        let config = self.discover_scenario_config(workspace_root).await;
-        *self.scenario_config.write().await = config;
+        *self.scenario_config.write().await = self.discover_scenario_config(workspace_root).await;
         timing.scenario_discover_ms = discover_started.elapsed().as_millis() as u64;
-        self.scenario_config
-            .read()
-            .await
-            .as_ref()
-            .map(|cfg| cfg.resolve_all_source_root_paths())
-            .unwrap_or_default()
     }
 
     async fn discover_scenario_config(&self, workspace_root: &Path) -> Option<ScenarioConfig> {
-        match ScenarioConfig::discover(workspace_root) {
+        match ScenarioConfig::load_for_editor(workspace_root) {
             Ok(config) => {
-                self.log_scenario_diagnostics(
-                    config
-                        .as_ref()
-                        .map_or(&[], |cfg| cfg.diagnostics.as_slice()),
-                )
-                .await;
-                config
+                self.log_scenario_diagnostics(&config.diagnostics).await;
+                Some(config)
             }
             Err(error) => {
                 self.client
@@ -510,17 +780,6 @@ impl ModelicaLanguageServer {
                 None
             }
         }
-    }
-
-    async fn discover_workspace_source_root_paths(&self, workspace_root: &Path) -> Vec<String> {
-        let mut workspace_paths = Vec::new();
-        for workspace_focus_path in self.workspace_config_focus_paths(workspace_root).await {
-            let focus_paths = self
-                .workspace_source_roots_for_focus(workspace_root, &workspace_focus_path)
-                .await;
-            workspace_paths = merge_source_root_paths(&workspace_paths, &focus_paths);
-        }
-        workspace_paths
     }
 
     async fn workspace_source_roots_for_focus(

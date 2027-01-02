@@ -11,6 +11,10 @@ pub enum OptError {
     Trajectory(String),
     #[error("unknown trainable parameter `{name}`; available trainables: {available}")]
     UnknownTrainable { name: String, available: String },
+    #[error("optimization request belongs to a different model or lowering options")]
+    ForeignModel,
+    #[error("trainable parameter `{0}` is requested twice")]
+    DuplicateTrainable(String),
     #[error("no trainable parameters selected")]
     EmptyTrainableSet,
     #[error("{what} length mismatch: got {got}, expected {expected}")]

@@ -677,3 +677,108 @@ fn lint_succeeds_for_clean_model() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("errors=0"));
 }
+
+#[test]
+fn lint_reporting_cap_never_changes_failure_status() {
+    let dir = tempdir().expect("tempdir");
+    let file = dir.path().join("bad.mo");
+    write_model(&file, "model Bad Real x end Bad;");
+    for cap in ["0", "1"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_rumoca"))
+            .args(["lint", "--max-messages", cap])
+            .arg(&file)
+            .output()
+            .expect("run lint");
+        assert!(!output.status.success());
+        assert!(String::from_utf8_lossy(&output.stderr).contains("errors=1"));
+    }
+    fs::write(dir.path().join(".rumoca_lint.toml"), "max_messages = 0").expect("write config");
+    let output = Command::new(env!("CARGO_BIN_EXE_rumoca"))
+        .arg("lint")
+        .arg(&file)
+        .output()
+        .expect("run lint");
+    assert!(!output.status.success());
+}
+
+#[test]
+fn scenario_marker_and_parameters_are_authoritative_for_native_runs() {
+    let dir = tempdir().expect("tempdir");
+    write_model(
+        &dir.path().join("M.mo"),
+        "model M parameter Real p=1; Real x(start=0,fixed=true); equation der(x)=p; end M;",
+    );
+    let config = dir.path().join("rumoca-scenario.toml");
+    let model_and_sim = "\n[model]\nfile=\"M.mo\"\nname=\"M\"\n[sim]\nsolver=\"rk-like\"\nt_end=1.0\ndt=0.1\n[parameters]\np=3.0\n";
+    for marker in [
+        "",
+        "[rumoca]\nversion=\"1\"",
+        "[rumoca]\nversion=\"999\"\ntask=\"simulate\"",
+        "[rumoca]\nversion=\"1\"\ntask=\"codegen\"",
+        "[rumoca]\nversion=\"1\"\ntask=\"unknown\"",
+    ] {
+        fs::write(&config, format!("{marker}{model_and_sim}")).unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_rumoca"))
+            .args(["sim", "check", "-c"])
+            .arg(&config)
+            .output()
+            .unwrap();
+        assert!(!output.status.success(), "{marker}");
+    }
+    fs::write(
+        &config,
+        format!("[rumoca]\nversion=\"1\"\ntask=\"simulate\"{model_and_sim}"),
+    )
+    .unwrap();
+    let csv = dir.path().join("trace.csv");
+    let output = Command::new(env!("CARGO_BIN_EXE_rumoca"))
+        .args(["sim", "-c"])
+        .arg(&config)
+        .arg("-o")
+        .arg(&csv)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let text = fs::read_to_string(csv).unwrap();
+    let final_value = text
+        .lines()
+        .last()
+        .unwrap()
+        .split(',')
+        .nth(1)
+        .unwrap()
+        .parse::<f64>()
+        .unwrap();
+    assert!((final_value - 3.0).abs() < 1e-8, "{text}");
+}
+
+#[test]
+fn tool_config_lookup_relative_file_uses_ancestor_project_config() {
+    let dir = tempdir().unwrap();
+    let nested = dir.path().join("src/nested");
+    fs::create_dir_all(&nested).unwrap();
+    fs::write(
+        dir.path().join(".rumoca_lint.toml"),
+        "disabled_rules = [\"naming-convention\"]",
+    )
+    .unwrap();
+    let model = nested.join("lower.mo");
+    write_model(&model, "model lower Real x; equation x=1; end lower;");
+    for arg in [std::path::Path::new("lower.mo"), model.as_path()] {
+        let output = Command::new(env!("CARGO_BIN_EXE_rumoca"))
+            .current_dir(&nested)
+            .args(["lint", "--warnings-as-errors"])
+            .arg(arg)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}

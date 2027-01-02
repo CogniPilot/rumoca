@@ -70,3 +70,41 @@ pub(super) fn builtin(
         _ => IntegerInterval::UNBOUNDED,
     }
 }
+
+/// MLS §10.6. Each scalar subscript selects one element on its axis.
+/// An interval can include indices the binder will never visit. Taking
+/// the hull over every candidate remains sound even for unordered tables.
+pub(super) fn indexed(
+    shapes: &ShapeEnvironment,
+    base: &Expression,
+    subscripts: &[Subscript],
+) -> Option<IntegerInterval> {
+    let ranges = subscripts
+        .iter()
+        .map(|index| shapes.proven_index_range(index))
+        .collect::<Option<Vec<_>>>()?;
+    selected_interval(shapes, base, &ranges)
+}
+
+fn selected_interval(
+    shapes: &ShapeEnvironment,
+    base: &Expression,
+    ranges: &[std::ops::Range<usize>],
+) -> Option<IntegerInterval> {
+    let Some((range, tail)) = ranges.split_first() else {
+        return Some(shapes.proven_integer_interval(base));
+    };
+    let Expression::Array {
+        elements,
+        kind: rumoca_core::ArrayConstructor::Array,
+        ..
+    } = base
+    else {
+        return None;
+    };
+    let (first, rest) = elements.get(range.clone())?.split_first()?;
+    let initial = selected_interval(shapes, first, tail)?;
+    rest.iter().try_fold(initial, |bounds, element| {
+        Some(bounds.hull(selected_interval(shapes, element, tail)?))
+    })
+}

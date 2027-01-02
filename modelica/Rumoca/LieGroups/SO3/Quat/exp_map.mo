@@ -23,4 +23,15 @@ algorithm
   q[2] := A * v[1];
   q[3] := A * v[2];
   q[4] := A * v[3];
+  annotation(Documentation(info="<html>
+<p>Give a rotation vector whose direction is the rotation axis and whose length is the
+angle in radians. The returned quaternion places the scalar first. A zero vector gives
+<code>{1,0,0,0}</code>. For a quarter turn about z, pass
+<code>{0,0,Modelica.Constants.pi/2}</code>. The first and last entries should each be
+about 0.707107.</p>
+<p>Use <a href=\"modelica://Rumoca.LieGroups.SO3.Quat.rotate\">rotate</a> to apply the
+rotation to a vector and
+<a href=\"modelica://Rumoca.LieGroups.SO3.Quat.log_map\">log_map</a> to recover a
+shortest rotation vector.</p>
+</html>"));
 end exp_map;

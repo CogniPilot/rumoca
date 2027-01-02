@@ -396,3 +396,85 @@ fn table_column_range_overlay(tree: &ClassTree) -> InstanceOverlay {
     );
     overlay
 }
+
+fn instance_dimensions(source: &str, name: &str) -> Vec<i64> {
+    let tree = resolve(parse(source)).expect("resolve").into_inner();
+    let mut overlay =
+        rumoca_phase_instantiate::instantiate_model(&tree, "Plant").expect("instantiate");
+    typecheck_instanced(&tree, &mut overlay, "Plant").expect("typecheck");
+    overlay
+        .components
+        .values()
+        .find(|data| data.qualified_name.to_flat_string() == name)
+        .expect("member")
+        .dims
+        .clone()
+}
+
+#[test]
+fn nested_redeclaration_uses_the_selected_package_not_its_root() {
+    let source = r"
+    package Network
+      package Systems
+        partial package Partial
+          constant Integer n;
+        end Partial;
+        package Single
+          extends Partial(n=2);
+        end Single;
+      end Systems;
+      partial model Base
+        replaceable package System = Network.Systems.Partial constrainedby Network.Systems.Partial;
+        Real v[System.n] = fill(1.0,System.n);
+      end Base;
+      package AC
+        model Load
+          extends Network.Base(redeclare package System = Systems.Single);
+        end Load;
+      end AC;
+    end Network;
+    model Plant
+      Network.AC.Load load;
+    end Plant;
+    ";
+    assert_eq!(instance_dimensions(source, "load.v"), vec![2]);
+}
+
+#[test]
+fn constants_of_a_class_extends_use_the_inherited_declaration() {
+    let source = r"
+    model Base
+      replaceable model Cell
+        constant Integer n=2;
+        Real x[n]=fill(2.0,n);
+      end Cell;
+      Cell cell;
+    end Base;
+    model Plant
+      extends Base;
+      redeclare model extends Cell
+        Real y[n]=x;
+      end Cell;
+    end Plant;
+    ";
+    assert_eq!(instance_dimensions(source, "cell.y"), vec![2]);
+}
+
+#[test]
+fn selected_constant_survives_a_deep_chain_of_package_extensions() {
+    let mut source =
+        String::from("package P0 constant Integer n=1; constant Integer m=n+1; end P0;\n");
+    for i in 1..=72 {
+        let modifier = match i {
+            1 => "(n=2)",
+            72 => "(n=5)",
+            _ => "",
+        };
+        source.push_str(&format!(
+            "package P{i} extends P{}{modifier}; end P{i};\n",
+            i - 1
+        ));
+    }
+    source.push_str("model Plant package Selected = P72; Real v[Selected.m]; end Plant;");
+    assert_eq!(instance_dimensions(&source, "v"), vec![6]);
+}

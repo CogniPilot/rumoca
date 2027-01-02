@@ -36,30 +36,18 @@ partial block PartialTranscription
     "Half squared residual norm at the last linearization point";
 
   annotation(Documentation(info="<html>
-    <p>Every transcription re-solves its optimal control problem once per
-    <code>ocp.samplePeriod</code> tick from the sampled
-    <code>currentState</code>, warm-started from its previous solution, and
-    exposes the first optimized control as <code>command</code>.</p>
-    <p>The prediction model enters through the linearization ports: the
-    transcription publishes the horizon points it will linearize around
-    (<code>linearizationStates</code>, <code>linearizationControls</code>,
-    both functions of previous-tick values only), and the consumer feeds
-    back the model evaluations and Jacobians there, normally with one
-    equation calling a finite-difference linearization function built on
-    its <code>PartialDynamics</code> implementation (see
-    <code>Control.Mpc.Test.doubleIntegratorLinearization</code> for the
-    reference pattern). This port indirection
-    exists because the compiler currently ignores <code>redeclare</code> of
-    functions and packages (it validates the constraint, then silently
-    resolves calls to the declared default), so a replaceable prediction
-    function inside the transcription cannot be selected yet. When function
-    redeclaration lands, a <code>replaceable PartialDynamics</code> slot
-    should replace these ports and the per-application linearization
-    functions.</p>
-    <p><code>NlpSolver</code> is that intended pattern, declared today: the
-    executed solver under the current compiler is always the declared
-    default (<code>gaussNewtonSqpStep</code>); the redeclare line is honored
-    by OpenModelica and becomes selectable here once the compiler bug is
-    fixed.</p>
-  </html>"));
+<p>Supply the measured state and a reference with one entry per state. The first control in
+the updated sequence becomes <code>command</code> and stays fixed until the next sample. Check
+<code>accepted</code> at each tick.</p>
+<p>For N intervals, n states and m inputs, evaluate the prediction model at the N rows of
+<code>linearizationStates</code> and <code>linearizationControls</code>. Return one predicted
+state per row of <code>nominalNodes</code>. Stack the n by n state Jacobians and n by m input
+Jacobians vertically in interval order.</p>
+<p>See
+<a href=\"modelica://Rumoca.Control.Mpc.Test.doubleIntegratorLinearization\">doubleIntegratorLinearization</a>
+for a finite-difference implementation. These ports keep the prediction model explicit even on
+compilers that resolve a redeclared function to its default. The separate solver interface
+defaults to
+<a href=\"modelica://Rumoca.Control.Mpc.gaussNewtonSqpStep\">gaussNewtonSqpStep</a>.</p>
+</html>"));
 end PartialTranscription;

@@ -14,6 +14,11 @@ package CrossEntropy "Diagonal cross-entropy search over neural policy weights"
       (noise,nextSeeds[i]) := Random.normal(seeds[i]);
       weights[i] := mean[i]+deviation[i]*noise;
     end for;
+    annotation(Documentation(info="<html>
+<p>Supply one positive random seed per weight along with equally sized vectors of means and
+standard deviations. Save the returned seeds for the next draw. Repeating the initial seeds
+reproduces the same perturbations.</p>
+</html>"));
   end candidate;
 
   function retain "Replace only the worst elite when this episode is better"
@@ -40,6 +45,10 @@ package CrossEntropy "Diagonal cross-entropy search over neural policy weights"
       end for;
       updatedScores[worst] := score;
     end if;
+    annotation(Documentation(info="<html>
+<p>Each row is a policy and each score belongs to the corresponding row. Supply at least one
+row. A score equal to the lowest retained score leaves the entire table unchanged.</p>
+</html>"));
   end retain;
 
   function fit "Refit each weight's Gaussian from the retained elite policies"
@@ -61,6 +70,11 @@ package CrossEntropy "Diagonal cross-entropy search over neural policy weights"
       end for;
       deviation[j] := max(minimumDeviation,sqrt(variance));
     end for;
+    annotation(Documentation(info="<html>
+<p>Each column holds one parameter across a nonempty set of policies. The standard deviation
+uses the population divisor. The default floor of 1 keeps sampling active even if all policies
+have identical weights.</p>
+</html>"));
   end fit;
 
   model Learner "Episode-level search, separate from the fast plant/controller clock"

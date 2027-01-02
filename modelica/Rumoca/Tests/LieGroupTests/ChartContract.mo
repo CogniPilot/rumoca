@@ -1,7 +1,10 @@
 within Rumoca.Tests.LieGroupTests;
 model ChartContract "Contract checks every SO(3) chart must pass; instantiate with a redeclared Chart"
-  replaceable package Chart = LieGroups.SO3.Charts.Exp
-    constrainedby LieGroups.SO3.Charts.PartialChart;
+  replaceable package Chart = LieGroups.SO3.Charts.Exp "Rotation chart selected for the contract checks" annotation(Documentation(info="<html>
+<p>The contract defaults to an exponential chart. When substituting another chart, choose a
+test vector <code>delta</code> inside its domain and leave room for the central difference of
+1e-5 in either direction.</p>
+</html>")) constrainedby LieGroups.SO3.Charts.PartialChart;
   constant Real tolerance = 1.0e-12;
   constant Real fdTolerance = 1.0e-7 "Central difference with step 1e-5";
   constant Real fdStep = 1.0e-5;

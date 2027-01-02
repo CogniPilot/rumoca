@@ -130,7 +130,7 @@ impl ReducedChartRuntimes {
         let state_sources = transfer.sources().collect();
         let state_nominals = transfer
             .nominal_sources()
-            .map(|source| self.primary.model().solver_variable_scale(source))
+            .map(|source| self.primary.model().solver_variable_nominal(source))
             .collect();
         Ok(chart.built.get_or_init(|| BuiltChart {
             runtime,

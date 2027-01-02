@@ -348,4 +348,9 @@ package UnitreeG1Tests "Unitree G1 physics checks"
     end when;
     annotation(experiment(StopTime=0.01,Interval=0.005));
   end SceneStep;
+  annotation(Documentation(info="<html>
+<p><code>SlidingSoles</code> starts 2 mm below the home pose with a horizontal speed of 0.1
+m/s. <code>FootFriction</code> isolates which contact rows respond when the floor friction
+changes.</p>
+</html>"));
 end UnitreeG1Tests;

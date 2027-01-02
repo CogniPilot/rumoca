@@ -109,4 +109,9 @@ package WaterView "Ocean mesh placement and shading shared by the native and web
     blue=through*baseB+bubbles.opacity*bubbles.blue;
     opacity=through*baseAlpha+bubbles.opacity;
   end WaterWash;
+  annotation(Documentation(info="<html>
+<p><code>WaterMesh</code> places a finite six-kilometre source plane. Compare its far edge
+with <code>WaterHorizon</code> at the same solar elevation when checking the transition to
+distant water.</p>
+</html>"));
 end WaterView;

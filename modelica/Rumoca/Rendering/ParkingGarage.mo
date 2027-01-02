@@ -284,4 +284,8 @@ package ParkingGarage "Open parking structures with a continuous circulation ais
     ground=noEvent(if approach>0 then min(terrain,-x*road/entryLength-0.12)
       elseif inside>0 then min(terrain,-0.12) else terrain);
   end Footing;
+  annotation(Documentation(info="<html>
+<p><code>Fit</code> enables an open structure only when length reaches 48 m, span reaches 26 m
+and height reaches 5.9 m. The inferred level count is limited to three through eight.</p>
+</html>"));
 end ParkingGarage;

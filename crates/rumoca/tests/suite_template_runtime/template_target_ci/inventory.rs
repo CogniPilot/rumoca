@@ -4,8 +4,16 @@
 // alias together so the render sweep and namespace check review the same files.
 const SUPPORT_PARTIALS: &[(&str, &str)] = &[
     (
+        "base-modelica/enumerations.jinja",
+        "modelica-flat-enumerations.jinja",
+    ),
+    (
         "base-modelica/functions.jinja",
         "modelica-flat-functions.jinja",
+    ),
+    (
+        "base-modelica/variables.jinja",
+        "modelica-flat-variables.jinja",
     ),
     (
         "c-ode/library_functions.c.jinja",

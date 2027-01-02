@@ -49,14 +49,7 @@
 {%- endif -%}
 {%- endmacro %}
 
-{#- A scalar register as the checked value of an owner input of type `ty`:
-    an Integer input must be integral and in range, a Boolean input 0 or 1,
-    as the C target's typed functions check them. -#}
-{%- macro scalar_input(expr, ty) -%}
-{%- if ty.scalar.kind == "real" %}{{ expr }}
-{%- elif ty.scalar.kind == "integer" %}{ let x = {{ expr }}; if x.trunc() != x || !(x >= -9223372036854775808.0 && x < 9223372036854775808.0) { return Err(SolveError::FunctionFault); } x as i64 }
-{%- else %}{ let x = {{ expr }}; if x != 0.0 && x != 1.0 { return Err(SolveError::FunctionFault); } x != 0.0 }{% endif -%}
-{%- endmacro %}
+{%- from "rust-typed-owners.jinja" import scalar_input %}
 
 {#- A scalar `PureCall`: the typed owner the C target calls, its demand
     variant when one is emitted, with each input taken from consecutive
@@ -341,7 +334,11 @@ fn rumoca_refresh_{{ name }}(time: f64, y: &mut [f64], p: &[f64]) -> Result<(), 
 {%- set plan = (solve_blocks.continuous.derivative_rhs_scalar or solve_blocks.continuous.derivative_rhs).scalar_plan %}
 {%- set alg = solve_blocks.continuous.algebraic_assignments %}
 {%- set alg_plan = alg.scalar_plan if alg else none %}
-{%- if plan.uses_linear_solve_component or (alg_plan and alg_plan.uses_linear_solve_component) %}
+{%- set pinit = solve_blocks.parameter_initialization %}
+{%- set sinit = solve_blocks.state_initialization %}
+{%- set checks_p = pinit and pinit.output_count > 0 and pinit.scalar_plan.uses_linear_solve_component %}
+{%- set checks_y = sinit and sinit.output_count > 0 and sinit.scalar_plan.uses_linear_solve_component %}
+{%- if plan.uses_linear_solve_component or (alg_plan and alg_plan.uses_linear_solve_component) or checks_p or checks_y %}
 fn rumoca_solve_linear_component(
     matrix: &[f64],
     rhs: &[f64],
@@ -353,6 +350,11 @@ fn rumoca_solve_linear_component(
         return Err(SolveError::InvalidLinearSystem);
     }
 
+    // Non-finite entries can evade pivot comparisons. Check all live
+    // operands, and return no component until the whole solve succeeds.
+    if matrix[..matrix_len].iter().chain(&rhs[..n]).any(|v| !v.is_finite()) {
+        return Err(SolveError::NonFinite);
+    }
     let mut a = matrix[..matrix_len].to_vec();
     let mut b = rhs[..n].to_vec();
     for pivot in 0..n {
@@ -380,8 +382,14 @@ fn rumoca_solve_linear_component(
             a[row * n + pivot] = 0.0;
             for col in pivot + 1..n {
                 a[row * n + col] -= factor * a[pivot * n + col];
+                if !a[row * n + col].is_finite() {
+                    return Err(SolveError::NonFinite);
+                }
             }
             b[row] -= factor * b[pivot];
+            if !b[row].is_finite() {
+                return Err(SolveError::NonFinite);
+            }
         }
     }
 
@@ -396,6 +404,9 @@ fn rumoca_solve_linear_component(
             return Err(SolveError::SingularLinearSystem);
         }
         x[row] = sum / diag;
+        if !x[row].is_finite() {
+            return Err(SolveError::NonFinite);
+        }
     }
     Ok(x[component])
 }
@@ -427,7 +438,11 @@ pub fn {{ role | lower }}_slot(name: &str) -> Option<usize> {
 /// `p`. Call after changing any parameter, before `derivative_rhs`.
 pub fn init_params(p: &mut [f64]) -> Result<(), SolveError> {
     let _ = &p;
-{%- set pinit = solve_blocks.parameter_initialization %}
+{%- if checks_p %}
+    let caller = p;
+    let mut pending = caller.to_vec();
+    let p = pending.as_mut_slice();
+{%- endif %}
 {%- if pinit and pinit.output_count > 0 %}
 {%- for program in pinit.scalar_plan.programs %}
     {
@@ -436,6 +451,9 @@ pub fn init_params(p: &mut [f64]) -> Result<(), SolveError> {
 {%- endfor %}
     }
 {%- endfor %}
+{%- endif %}
+{%- if checks_p %}
+    caller.copy_from_slice(p);
 {%- endif %}
     Ok(())
 }
@@ -446,7 +464,11 @@ pub fn init_params(p: &mut [f64]) -> Result<(), SolveError> {
 /// as given. Call after `init_params`.
 pub fn init_state(p: &[f64], y: &mut [f64]) -> Result<(), SolveError> {
     let _ = (&p, &y);
-{%- set sinit = solve_blocks.state_initialization %}
+{%- if checks_y %}
+    let caller = y;
+    let mut pending = caller.to_vec();
+    let y = pending.as_mut_slice();
+{%- endif %}
 {%- if sinit and sinit.output_count > 0 %}
 {%- for program in sinit.scalar_plan.programs %}
     {
@@ -455,6 +477,9 @@ pub fn init_state(p: &[f64], y: &mut [f64]) -> Result<(), SolveError> {
 {%- endfor %}
     }
 {%- endfor %}
+{%- endif %}
+{%- if checks_y %}
+    caller.copy_from_slice(y);
 {%- endif %}
     Ok(())
 }

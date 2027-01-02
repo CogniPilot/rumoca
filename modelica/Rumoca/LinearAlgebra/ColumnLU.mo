@@ -65,6 +65,15 @@ package ColumnLU "Partial pivoting with ordered updates down contiguous columns"
         end if;
       end for;
     end for;
+    annotation(Documentation(info="<html>
+<p>For a square system, check <code>accepted</code> before reusing the result. A zero
+pivot or nonfinite active column can stop factorization early. The strict lower
+triangle stores the multipliers of L, whose diagonal is implicitly one. U occupies the
+diagonal and upper triangle.</p>
+<p>Each pivot entry specifies the row exchanged with the current row at that step. Pass
+the full sequence and packed matrix to
+<a href=\"modelica://Rumoca.LinearAlgebra.ColumnLU.solve\">solve</a>.</p>
+</html>"));
   end factor;
 
   function permute "Apply row exchanges in factorization order"
@@ -106,6 +115,37 @@ package ColumnLU "Partial pivoting with ordered updates down contiguous columns"
         x[i] := T.eliminate(x[i],value,LU[i,k]);
       end for;
     end for;
+    annotation(Documentation(info="<html>
+<p>Use the matrix and pivot sequence from an accepted
+<a href=\"modelica://Rumoca.LinearAlgebra.ColumnLU.factor\">factor</a> call. Pass the
+right-hand side in its original row order. The solve applies the row exchanges
+internally.</p>
+<p>For this example, keep both calls in the algorithm of a local function. Calling
+them directly in the model can fail in Rumoca. The function checks that factorization
+succeeded before solving the system.</p>
+<pre>model LUWrapped
+function solveTwo
+ input Real A[2,2];
+ input Real b[2];
+ output Real x[2];
+protected
+ Real LU[2,2];
+ Integer p[2];
+ Boolean ok;
+algorithm
+ (LU,p,ok) := Rumoca.LinearAlgebra.ColumnLU.factor(A);
+ assert(ok,&quot;Expected nonsingular system&quot;);
+ x := Rumoca.LinearAlgebra.ColumnLU.solve(LU,p,b);
+end solveTwo;
+Real x[2];
+equation
+ x = solveTwo([0,1;2,3],{2,8});
+end LUWrapped;
+</pre>
+<p>Simulate <code>LUWrapped</code> at time zero. Expect <code>x = {1,2}</code>.
+The first pivot exchanges the two rows. Multiplying the original matrix by
+<code>x</code> recovers <code>{2,8}</code>.</p>
+</html>"));
   end solve;
 
   function pattern "Index the strict lower and upper triangles in solve order"

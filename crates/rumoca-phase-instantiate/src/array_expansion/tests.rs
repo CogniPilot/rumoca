@@ -1,6 +1,9 @@
 //! Unit tests for array component expansion.
 
+mod homogeneity_tests;
+mod homogeneous_family_tests;
 mod record_bound_dimensions;
+mod vector_subscript_tests;
 
 use super::{
     ArrayExpansionScope, array_element_binding_modification,
@@ -13,10 +16,6 @@ use rumoca_core::DefId;
 use rumoca_ir_ast as ast;
 use rumoca_ir_ast::AstIndexMap as IndexMap;
 use std::sync::Arc;
-
-mod homogeneity_tests;
-mod homogeneous_family_tests;
-mod vector_subscript_tests;
 
 fn make_token(text: &str) -> rumoca_core::Token {
     rumoca_core::Token {
@@ -598,6 +597,8 @@ fn test_index_binding_for_element_indexes_nested_array_part_via_type_walk() {
         ast::Component {
             name: "stackData".to_string(),
             type_name: ast::Name {
+                resolved_path: Vec::new(),
+                absolute: false,
                 name: vec![make_token("StackData")],
                 def_id: Some(stack_data_id),
             },

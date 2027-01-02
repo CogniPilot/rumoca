@@ -40,13 +40,19 @@ and then `RumPakStd/package.mo`.
 
 ## Build from the checkout
 
+Run either assembly command from the repository root with Node.js. Each
+destination must be new and its parent must exist. The first Node command stages
+the core without its test package. The second stages both packages and their tests.
+
 ```sh
-node infra/modelica_models/assemble-library.mjs /tmp/rumoca-core
-node infra/modelica_models/assemble-library.mjs /tmp/rumoca-library --builtin
+mkdir -p target
+node infra/modelica_models/assemble-library.mjs target/rumoca-core
+node infra/modelica_models/assemble-library.mjs target/rumoca-library --builtin
 ```
 
-Pass the staged directory as the compiler's `--source-root`. The core
-assembly contains only the reusable package. `--builtin` stages
+For the standard pack, check for `Rumoca/package.mo` and
+`RumPakStd/package.mo` under `target/rumoca-library/`. Pass
+`--source-root target/rumoca-library` to the compiler. `--builtin` stages
 `RumPakStd`, including [Coastal Drive](Worlds/CoastalDrive/README.md).
 Tools that open packages directly can load both `package.mo` files.
 

@@ -151,4 +151,9 @@ package BodyContactTests "Contact between a Defender and other vehicles' body ro
     end when;
     annotation(experiment(StopTime=4.5));
   end WallAndBody;
+  annotation(Documentation(info="<html>
+<p>The empty-row case checks that zero extents contribute no contact. The equal-share case
+divides overlap equally. The shared-identifier case deliberately exercises an assertion, so
+treat it separately from ordinary passing examples.</p>
+</html>"));
 end BodyContactTests;

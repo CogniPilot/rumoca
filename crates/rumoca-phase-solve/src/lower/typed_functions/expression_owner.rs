@@ -232,10 +232,37 @@ fn forwards_assigned_states<'dae>(
     forwards
 }
 
-fn needs_integer_owner<'dae>(view: dae::DaeView<'dae>, node: dae::ExpressionView<'dae>) -> bool {
+pub(super) fn needs_integer_owner<'dae>(
+    view: dae::DaeView<'dae>,
+    node: dae::ExpressionView<'dae>,
+) -> bool {
     match node.operation() {
+        dae::ExpressionOperation::Unary {
+            operator: dae::UnaryOperator::Negate,
+            ..
+        }
+        | dae::ExpressionOperation::Binary {
+            operator:
+                dae::BinaryOperator::Add
+                | dae::BinaryOperator::Subtract
+                | dae::BinaryOperator::Multiply
+                | dae::BinaryOperator::ElementwiseAdd
+                | dae::BinaryOperator::ElementwiseSubtract
+                | dae::BinaryOperator::ElementwiseMultiply,
+            ..
+        } => node.value_type().scalar_type() == dae::ScalarType::Integer,
         dae::ExpressionOperation::Builtin {
-            builtin: dae::PureBuiltin::Div | dae::PureBuiltin::Mod | dae::PureBuiltin::Rem,
+            builtin:
+                dae::PureBuiltin::Div
+                | dae::PureBuiltin::Mod
+                | dae::PureBuiltin::Rem
+                | dae::PureBuiltin::Abs
+                | dae::PureBuiltin::Sign
+                | dae::PureBuiltin::Sum
+                | dae::PureBuiltin::Product
+                | dae::PureBuiltin::Min
+                | dae::PureBuiltin::Max
+                | dae::PureBuiltin::Integer,
             ..
         } => node.value_type().scalar_type() == dae::ScalarType::Integer,
         dae::ExpressionOperation::Binary {

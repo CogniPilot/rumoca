@@ -7,4 +7,9 @@ record De440s "JPL DE440 short planetary and lunar ephemeris"
   final parameter Real lastTdb_s = 4735368000 "Seconds from J2000 TDB";
   final parameter Integer targets[14] = {1,2,3,4,5,6,7,8,9,10,301,399,199,299};
   final parameter Integer centres[14] = {0,0,0,0,0,0,0,0,0,0,3,3,1,2};
+  annotation(Documentation(info="<html>
+<p>Read the coverage bounds as TDB seconds from J2000. Match each target identifier with the
+centre at the same index. The record identifies the ephemeris file.
+<a href=\"modelica://Rumoca.IO.SPK\">SPK</a> provides readers for its binary format.</p>
+</html>"));
 end De440s;

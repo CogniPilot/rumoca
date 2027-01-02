@@ -1,7 +1,7 @@
 within Rumoca.SLAM.PoseGraph;
 // Numerical first-order adapter. ContextFromLedger binds capture identities to
 // their durable owner; anchor-bound provenance remains an explicit input.
-package RGBDGraphSelectedGauge
+package RGBDGraphSelectedGauge "Select pose uncertainty relative to a graph anchor"
   import GraphGaugeUncertainty = Rumoca.SLAM.PoseGraph.GraphGaugeUncertainty;
   import ModelicaPoseGraphCovariance = Rumoca.SLAM.PoseGraph.ModelicaPoseGraphCovariance;
   import RGBDGraphAnchorBound = Rumoca.SLAM.PoseGraph.RGBDGraphAnchorBound;
@@ -236,4 +236,9 @@ package RGBDGraphSelectedGauge
       end if;
     end if;
   end SelectAndTransport;
+  annotation(Documentation(info="<html>
+<p>Build the capture context from the ledger and supply the anchor bound separately. Check
+acceptance before using the result of <code>SelectAndTransport</code>, since the capture
+context can be stale.</p>
+</html>"));
 end RGBDGraphSelectedGauge;

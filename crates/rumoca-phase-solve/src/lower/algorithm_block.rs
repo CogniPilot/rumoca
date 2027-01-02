@@ -238,6 +238,16 @@ struct Variable {
 }
 
 impl Variable {
+    /// Values available to a source-level read on entry to Startup.
+    fn startup_input(&self) -> bool {
+        matches!(
+            self.storage,
+            SolveStorageClass::Input
+                | SolveStorageClass::TunableParameter
+                | SolveStorageClass::SignalStatus
+        )
+    }
+
     /// Whether the slot holds a value before any store: the builder starts
     /// outputs and method locals uninitialized.
     fn starts_initialized(&self) -> bool {
@@ -462,9 +472,57 @@ pub fn lower_algorithm_block(
     package: &AlgorithmCodePackage,
     arithmetic: SolveArithmeticProfile,
 ) -> Result<SolveAlgorithmBlock, AlgorithmBlockLowerError> {
-    let block = package.block();
+    Ok(AlgorithmBlockRefinement::issue(package, arithmetic)?.root)
+}
+
+/// Source and target profile travel with the result of lowering. There is
+/// deliberately no constructor accepting a separately supplied Solve root.
+pub struct AlgorithmBlockRefinement<'source> {
+    package: &'source AlgorithmCodePackage,
+    root: SolveAlgorithmBlock,
+}
+
+impl<'source> AlgorithmBlockRefinement<'source> {
+    pub fn issue(
+        package: &'source AlgorithmCodePackage,
+        arithmetic: SolveArithmeticProfile,
+    ) -> Result<Self, AlgorithmBlockLowerError> {
+        let root = lower_checked(package.checked_block(), arithmetic)?;
+        Ok(Self { package, root })
+    }
+
+    pub fn package(&self) -> &'source AlgorithmCodePackage {
+        self.package
+    }
+    pub fn root(&self) -> &SolveAlgorithmBlock {
+        &self.root
+    }
+
+    /// Compatibility boundary for callers holding detached checked IR.
+    /// Reconstruct the actual executable product and compare every field.
+    /// Only the fresh root is used. Digests are for traceability alone.
+    pub fn verify_detached(
+        source: &CheckedAlgorithmBlock,
+        claimed: &SolveAlgorithmBlock,
+    ) -> Result<SolveAlgorithmBlock, AlgorithmBlockLowerError> {
+        let issued = lower_checked(source, claimed.arithmetic())?;
+        if &issued != claimed {
+            return Err(unsupported(
+                "Solve refinement does not match its checked source",
+                source.block().span,
+            ));
+        }
+        Ok(issued)
+    }
+}
+
+fn lower_checked(
+    source: &CheckedAlgorithmBlock,
+    arithmetic: SolveArithmeticProfile,
+) -> Result<SolveAlgorithmBlock, AlgorithmBlockLowerError> {
+    let block = source.block();
     require_supported_block(block)?;
-    let scope = block_scope(package.checked_block(), arithmetic)?;
+    let scope = block_scope(source, arithmetic)?;
     // Refuse every unsupported construct before any program is built, so the
     // builder closures below meet only construction errors.
     let checked = |method, body: &BlockMethod| {
@@ -475,7 +533,10 @@ pub fn lower_algorithm_block(
     let startup = checked(Method::Startup, &block.startup)?;
     let recalibrate = checked(Method::Recalibrate, &block.recalibrate)?;
     let do_step = checked(Method::DoStep, &block.do_step)?;
-    require_startup_defines_state(&startup, &block.startup.statements)?;
+    let _startup_proof = rumoca_ir_galec::startup_initialization::StartupInitialization::construct(
+        source,
+    )
+    .map_err(|error| unsupported("block state not definitely assigned by Startup", error.span))?;
     let slots = scope
         .block
         .iter()
@@ -564,36 +625,6 @@ fn require_supported_block(block: &Block) -> Result<(), AlgorithmBlockLowerError
         return Err(unsupported("user error signal", block.span));
     }
     Ok(())
-}
-
-/// Recalibrate and DoStep assume every block slot initialized, so a
-/// successful Startup must define every slot the caller does not: inputs and
-/// tunables are external, and each method clears its own status bits.
-fn require_startup_defines_state(
-    startup: &MethodScope<'_>,
-    statements: &[Spanned<Statement>],
-) -> Result<(), AlgorithmBlockLowerError> {
-    let written = definite_writes(startup, statements);
-    let undefined = startup
-        .scope
-        .block
-        .iter()
-        .enumerate()
-        .find(|(index, variable)| {
-            !matches!(
-                variable.storage,
-                SolveStorageClass::Input
-                    | SolveStorageClass::TunableParameter
-                    | SolveStorageClass::SignalStatus
-            ) && !written.contains(&VarId::Block(*index))
-        });
-    match undefined {
-        Some((_, variable)) => Err(unsupported(
-            "block state not definitely assigned by Startup",
-            variable.span,
-        )),
-        None => Ok(()),
-    }
 }
 
 /// The block's own span, else the first exact span inside it.
@@ -929,9 +960,6 @@ struct Env<'p> {
     /// The method's slots, at a method's top level only: block slots then
     /// locals. A region has none and reads only captured values.
     slots: Option<Vec<ProgramSlot<'p>>>,
-    /// Variables definitely written on every path so far (Startup's
-    /// boundary saturation reads this).
-    definite: BTreeSet<VarId>,
 }
 
 impl<'p> Env<'p> {
@@ -944,9 +972,14 @@ impl<'p> Env<'p> {
         })
     }
 
-    /// Whether `id` has a value here: a register, or an initialized slot.
+    /// Whether a value can be carried here. Even an unassigned Startup
+    /// output must be carried out of its first loop or conditional. The
+    /// separate read proof prevents observing a synthetic seed.
     fn available(&self, scope: &MethodScope<'_>, id: VarId) -> bool {
-        self.values.contains_key(&id) || (self.slots.is_some() && scope.starts_initialized(id))
+        self.values.contains_key(&id)
+            || (self.slots.is_some()
+                && (scope.starts_initialized(id)
+                    || (scope.method == Method::Startup && matches!(id, VarId::Block(_)))))
     }
 
     fn read(
@@ -962,7 +995,16 @@ impl<'p> Env<'p> {
         let slot = self
             .slot(scope, id)
             .ok_or(SolveProgramConstructionError::UninitializedSlot { provenance: span })?;
-        let value = builder.load(slot, span)?;
+        // Never fetch uninitialized caller storage for a fold seed,
+        // branch capture or the original tensor of an element store.
+        let value = if scope.method == Method::Startup
+            && matches!(id, VarId::Block(_))
+            && !scope.variable(id).startup_input()
+        {
+            zero_filled(builder, scope.scope.arithmetic, &scope.value_type(id), span)?
+        } else {
+            builder.load(slot, span)?
+        };
         self.values.insert(id, value);
         Ok(value)
     }
@@ -979,7 +1021,6 @@ impl<'p> Env<'p> {
             builder.store(slot, value, span)?;
         }
         self.values.insert(id, value);
-        self.definite.insert(id);
         Ok(())
     }
 }
@@ -1015,7 +1056,6 @@ fn lower_method<'p>(
     let mut env = Env {
         values: BTreeMap::new(),
         slots: Some(slots),
-        definite: BTreeSet::new(),
     };
     // The error-signal status is cleared exactly once on entry.
     let clear = builder.constant(SolveValue::boolean(false), method_span)?;
@@ -1029,7 +1069,6 @@ fn lower_method<'p>(
         (0..scope.locals.len()).map(VarId::Local),
         method_span,
     )?;
-    let status_definite = env.definite.clone();
     // Recalibrate and DoStep also saturate on entry, after the clear: the
     // caller may have written an out-of-range input or parameter since the
     // last return (`rumoca-eval-galec` `invoke`, `limit_at_entry`).
@@ -1043,29 +1082,17 @@ fn lower_method<'p>(
         )?;
     }
     lower_statements(builder, scope, &mut env, &body.statements)?;
-    // Implicit `limit self` at the method's return.
-    let limited = (0..scope.scope.block.len())
-        .map(VarId::Block)
-        .filter(|&id| {
-            let variable = scope.variable(id);
-            // The interpreter is the reference. At Startup's
-            // return it saturates every initialized slot: the inputs and
-            // tunable parameters the caller set before Startup, and what
-            // Startup itself definitely wrote.
-            let written = scope.method != Method::Startup
-                || matches!(
-                    variable.storage,
-                    SolveStorageClass::Input | SolveStorageClass::TunableParameter
-                )
-                || (env.definite.contains(&id) && !status_definite.contains(&id));
-            (variable.low.is_some() || variable.high.is_some())
-                && written
-                && env.available(scope, id)
-        })
-        .collect::<Vec<_>>();
-    for id in limited {
-        saturate(builder, scope, &mut env, id, method_span)?;
-    }
+    // StartupInitialization already proves coverage of all outputs and
+    // protected slots at exit, including writes in nonempty folds. Use
+    // that same contract for boundary saturation, without re-deriving a
+    // weaker statement-level set of writes.
+    lower_limit_target(
+        builder,
+        scope,
+        &mut env,
+        &LimitTarget::SelfState,
+        method_span,
+    )?;
     Ok(sources)
 }
 
@@ -1380,7 +1407,6 @@ fn lower_for<'p>(
                 let mut body_env = Env {
                     values: BTreeMap::new(),
                     slots: None,
-                    definite: BTreeSet::new(),
                 };
                 for (&id, &slot) in carried.iter().zip(carried_slots) {
                     body_env.values.insert(id, region.load(slot, span)?);

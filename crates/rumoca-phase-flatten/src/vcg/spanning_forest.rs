@@ -7,6 +7,9 @@
 //! orientation reported by `rooted` and the generated equations describe the
 //! same tree.
 
+#[cfg(test)]
+mod tests;
+
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use rumoca_ir_flat as flat;
@@ -279,6 +282,3 @@ pub(crate) fn test_equation_forest(
         super::build_vcg(&data, optional_edges, &required).spanning_forest,
     )
 }
-
-#[cfg(test)]
-mod tests;

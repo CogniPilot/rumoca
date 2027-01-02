@@ -6,6 +6,11 @@
 //! - shape inference before flattening produces Expression forms
 
 mod declaration_dimensions;
+mod dimension_inference;
+mod eval_lookup_impl;
+#[cfg(test)]
+mod function_eval_tests;
+mod late_inference;
 
 pub use declaration_dimensions::DeclaredDimensions;
 
@@ -1090,9 +1095,14 @@ fn eval_real_func_with_scope(
     ctx: &TypeCheckEvalContext,
     scope: &str,
 ) -> Option<f64> {
+    if let [arg] = args
+        && let Some(function) = rumoca_core::BuiltinFunction::from_name(func_name)
+        && crate::real_domain::RealDomain::of(function).is_some()
+    {
+        return crate::real_domain::fold_unary(function, eval_real_with_scope(arg, ctx, scope)?);
+    }
     match func_name {
         "abs" if args.len() == 1 => eval_real_with_scope(&args[0], ctx, scope).map(|v| v.abs()),
-        "sqrt" if args.len() == 1 => eval_real_with_scope(&args[0], ctx, scope).map(|v| v.sqrt()),
         "floor" if args.len() == 1 => eval_real_with_scope(&args[0], ctx, scope).map(|v| v.floor()),
         "ceil" if args.len() == 1 => eval_real_with_scope(&args[0], ctx, scope).map(|v| v.ceil()),
         "max" if args.len() == 2 => {
@@ -1580,14 +1590,7 @@ fn infer_range_len_numeric(
     let st = step.map(|x| ctx.eval_real(x, scope)).unwrap_or(Some(1.0))?;
     Some(compute_range_len_real(s, st, e))
 }
-mod dimension_inference;
 
-mod eval_lookup_impl;
-
-#[cfg(test)]
-mod function_eval_tests;
-
-mod late_inference;
 pub(crate) use late_inference::all_branches_consistent_with_scope;
 pub use late_inference::{
     VariabilityLevel, collect_constants, collect_subscript_refs, collect_variable_refs,

@@ -13,4 +13,12 @@ equation
   (px,vx)=spkType2Axis(x,radius,coefficients,1);
   (py,vy)=spkType2Axis(x,radius,coefficients,2);
   (pz,vz)=spkType2Axis(x,radius,coefficients,3);
+  annotation(Documentation(info="<html>
+<p>Bind one decoded coefficient table in kilometres as a parameter. The default table
+contains only zeros. Drive <code>tdb</code> in TDB seconds from J2000 within one
+positive <code>radius</code> of the midpoint. The caller must select a new record
+outside that interval.</p>
+<p>For a function call that checks the time bounds and returns position and velocity
+vectors, see <a href=\"modelica://Rumoca.Astronomy.spkType2State\">spkType2State</a>.</p>
+</html>"));
 end Type2StateQuery;

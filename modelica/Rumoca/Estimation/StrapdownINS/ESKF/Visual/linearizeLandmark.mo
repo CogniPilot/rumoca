@@ -53,4 +53,9 @@ algorithm
     landmarkJacobian := projectionJacobian * transpose(rotationBodyCamera)
       * transpose(rotationWorldBody);
   end if;
+  annotation(Documentation(info="<html>
+<p>Pass focal lengths and principal point as <code>{fx, fy, cx, cy}</code> in pixels. Check
+<code>valid</code> before using the 3 by 15 state and 3 by 3 landmark Jacobians. A point
+closer than the default 0.1 m depth threshold fails this check.</p>
+</html>"));
 end linearizeLandmark;

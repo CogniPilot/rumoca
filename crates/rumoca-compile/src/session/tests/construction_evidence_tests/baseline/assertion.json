@@ -1,8 +1,16 @@
 {
   "dae": {
-    "schema_version": 69,
+    "schema_version": 70,
     "external_tables": [],
-    "partial_root": null,
+    "root_kind": {
+      "Complete": {
+        "span": {
+          "source": "1249943056337021614",
+          "start": 170,
+          "end": 179
+        }
+      }
+    },
     "source_map": {
       "files": [
         [

@@ -188,4 +188,9 @@ package HoistView "Carrier and suspended vehicle frames for the port davit"
     y=nz*fx-nx*fz;
     z=nx*fy-ny*fx;
   end Port;
+  annotation(Documentation(info="<html>
+<p>Use the carrier datum for all elevations in <code>Layout</code>. The mount and rail
+positions come from the port lift geometry. Apply the carrier motion once when placing the
+suspended frame in world coordinates.</p>
+</html>"));
 end HoistView;

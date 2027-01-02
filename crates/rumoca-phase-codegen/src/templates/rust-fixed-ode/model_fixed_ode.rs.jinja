@@ -48,6 +48,10 @@
 {%- endif -%}
 {%- endmacro %}
 
+{%- set fixed_scalar_fault = true %}
+{%- set emitted = namespace(ids=[]) %}
+{%- from "rust-typed-owners.jinja" import owner_fn, scalar_input with context %}
+
 {%- macro scalar_op(op, y="y", out="out") %}
 {%- if op.kind == "Const" %}
     let __r{{ op.dst }}: f64 = {{ scalar_const(op) }};
@@ -76,6 +80,18 @@
 {%- for column in range(op.columns) %}
     let __r{{ op.dst + row * op.columns + column }}: f64 = {% if op.inner == 0 %}0.0{% else %}{% for inner in range(op.inner) %}__r{{ op.lhs_start + row * op.inner + inner }} * __r{{ op.rhs_start + inner * op.columns + column }}{{ " + " if not loop.last else "" }}{% endfor %}{% endif %};
 {%- endfor %}
+{%- endfor %}
+{%- elif op.kind == "PureCall" %}
+{%- set owner = fixed_scalar_owners[op.owner] %}
+{%- if not owner %}{{ fail("unsupported-feature:scalar.op.PureCall.owner") }}{% endif %}
+{%- if owner.id not in emitted.ids %}{% set emitted.ids = emitted.ids + [owner.id] %}{% endif %}
+    let __call_{{ op.dst }} = pure_{{ owner.id }}({% for ty in owner.inputs %}{{ scalar_input("__r" ~ op.input_starts[loop.index0], ty) }}, {% endfor %})?;
+{%- for output in owner.outputs %}
+{%- if output.value_type.scalar.kind == "integer" %}
+    let __integer = __call_{{ op.dst }}.{{ loop.index0 }};
+    if __integer as f64 as i128 != __integer as i128 { return Err(SolveError); }
+{%- endif %}
+    let __r{{ op.dst + loop.index0 }}: f64 = __call_{{ op.dst }}.{{ loop.index0 }}{% if output.value_type.scalar.kind != "real" %} as i64 as f64{% endif %};
 {%- endfor %}
 {%- elif op.kind == "LinearSolveComponent" %}
 {{ fail("unsupported-feature:tensor.linsolve: rust-fixed-ode does not support scalar-fallback LinSolve") }}
@@ -264,13 +280,14 @@ pub fn derivative_rhs_into(
     let y: &State = &__y;
 {%- endif %}
     let _ = y;
-    out.fill(0.0);
+    let mut __next: Derivative = [0.0; DERIVATIVE_LEN];
 {%- set plan = (solve_blocks.continuous.derivative_rhs_scalar or solve_blocks.continuous.derivative_rhs).scalar_plan %}
 {%- for program in plan.programs %}
 {%- for op in program.ops %}
-{{ scalar_op(op) }}
+{{ scalar_op(op, out="__next") }}
 {%- endfor %}
 {%- endfor %}
+    *out = __next;
     Ok(())
 }
 
@@ -682,5 +699,8 @@ pub mod typed {
         }
     }
 }
+{% for id in emitted.ids %}
+{{ owner_fn(fixed_scalar_owners[id]) }}
+{% endfor %}
 {%- endset %}{{ real_extremum_prelude("rust") }}{{ printed_body }}
 {%- endif %}

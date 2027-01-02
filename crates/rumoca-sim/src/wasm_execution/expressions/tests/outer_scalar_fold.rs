@@ -167,7 +167,7 @@ fn outer_source(second_passes: bool) -> solve::SolveExecutionSource {
     model.problem.events.action_conditions =
         solve::ScalarProgramBlock::with_program_spans(vec![program], vec![outer_span()]).unwrap();
     model.problem.events.actions = vec![outer_action(site)];
-    solve::SolveExecutionSource::new(model)
+    solve::SolveExecutionSource::new(model).unwrap()
 }
 
 /// Reference execution uses the unchanged checked typed semantic owner.

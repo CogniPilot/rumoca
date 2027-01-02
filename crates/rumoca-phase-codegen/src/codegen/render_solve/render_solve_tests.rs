@@ -682,6 +682,79 @@ fn unsupported_typed_op_error_reports_op_kind() {
 }
 
 #[test]
+fn typed_slice_update_preserves_base_and_visits_candidates_in_source_order() {
+    use solve::{LinearOp, TensorUpdateSubscript};
+
+    let cfg = SolveRowCConfig::from_value(&Value::from_serialize(()));
+    let extrema = PrintedExtrema::default();
+    let mut regs = ["base_a", "base_b", "first", "second", "i", "j"]
+        .map(String::from)
+        .to_vec();
+    let update = LinearOp::TensorUpdate {
+        dst_start: 6,
+        base_start: 0,
+        value_start: 2,
+        dimensions: vec![2].into(),
+        subscripts: vec![TensorUpdateSubscript::Slice {
+            start: 4,
+            dimensions: vec![2].into(),
+        }]
+        .into(),
+        lanes: 1,
+    };
+    let render = |regs: &mut Vec<String>| {
+        render_solve_op_typed(&update, &cfg, SolveRowDialect::Wgsl(&extrema), regs, None)
+    };
+    assert!(render(&mut regs).expect("slice update").is_none());
+    for (slot, base, coordinate) in [(6, "base_a", 1), (7, "base_b", 2)] {
+        let guard = |name| format!("select(0.0, 1.0, ({name}) == ({coordinate}.0))");
+        let tail = format!("select(({base}), (second), ({}) != 0.0)", guard("j"));
+        assert_eq!(
+            regs[slot],
+            format!("select(({tail}), (first), ({}) != 0.0)", guard("i"))
+        );
+    }
+
+    regs.truncate(5);
+    let err = render(&mut regs).expect_err("a missing second index has no default");
+    assert!(err.to_string().contains("unset register 5"), "{err}");
+}
+
+#[test]
+fn typed_dot_preserves_empty_and_left_associated_sums() {
+    let cfg = SolveRowCConfig::from_value(&Value::from_serialize(()));
+    let render = |count| {
+        let mut regs = ["a", "b", "c", "d", "e", "f"].map(String::from).to_vec();
+        let dot = solve::LinearOp::DotProduct {
+            dst: 6,
+            lhs_start: 0,
+            rhs_start: 1,
+            count,
+            lhs_stride: 2,
+            rhs_stride: 2,
+        };
+        render_solve_op_typed(
+            &dot,
+            &cfg,
+            SolveRowDialect::Wgsl(&PrintedExtrema::default()),
+            &mut regs,
+            None,
+        )?;
+        Ok::<_, minijinja::Error>(regs.pop().expect("destination register"))
+    };
+
+    assert_eq!(render(0).expect("empty dot"), "0.0");
+    assert_eq!(render(1).expect("single term"), "((a) * (b))");
+    let first_two = "((((a) * (b))) + (((c) * (d))))";
+    assert_eq!(
+        render(3).expect("three terms"),
+        format!("(({first_two}) + (((e) * (f))))")
+    );
+    let error = render(4).expect_err("the destination is not an input");
+    assert!(error.to_string().contains("unset register 6"), "{error}");
+}
+
+#[test]
 fn rendered_matrix_products_start_each_output_from_its_first_term() {
     // A 1x2 by 2x1 product renders exactly as the first-term DotProduct over
     // the same registers, with no `0.0` start (which would erase a `-0.0`

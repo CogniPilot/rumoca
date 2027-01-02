@@ -860,8 +860,21 @@ fn convert_function_call_with_context(
     call_span: Span,
     context: LoweringContext<'_>,
 ) -> LowerResult<rumoca_core::Expression> {
-    if is_get_instance_name_call(comp) {
+    if context
+        .predefined_intrinsics
+        .is_instance_name(comp.target_def_id())
+    {
         return lower_get_instance_name_call(args, context, call_span);
+    }
+
+    if let Some(intrinsic) = context.predefined_intrinsics.resolve(comp.target_def_id()) {
+        return Ok(builtin_call(
+            intrinsic,
+            args.iter()
+                .map(|argument| expression_from_ast_with_context(argument, context))
+                .collect::<LowerResult<Vec<_>>>()?,
+            call_span,
+        ));
     }
 
     if comp.parts.len() == 1 {
@@ -879,15 +892,6 @@ fn convert_function_call_with_context(
             && context.predefined_string_declaration.is_some()
         {
             return lower_string_conversion(comp, args, call_span, context);
-        }
-        if let Some(intrinsic) = context.predefined_intrinsics.resolve(comp.target_def_id()) {
-            return Ok(builtin_call(
-                intrinsic,
-                args.iter()
-                    .map(|argument| expression_from_ast_with_context(argument, context))
-                    .collect::<LowerResult<Vec<_>>>()?,
-                call_span,
-            ));
         }
         if let Some(builtin) = rumoca_core::BuiltinFunction::from_name(func_name) {
             if builtin.requires_predefined_identity()
@@ -1110,10 +1114,6 @@ fn lower_string_conversion(
     })
 }
 
-fn is_get_instance_name_call(comp: &ast::ComponentReference) -> bool {
-    comp.parts.len() == 1 && comp.parts[0].ident.text.as_ref() == "getInstanceName"
-}
-
 fn lower_get_instance_name_call(
     args: &[ast::Expression],
     context: LoweringContext<'_>,
@@ -1158,12 +1158,15 @@ fn convert_terminal(
         ast::TerminalType::Bool => Ok(rumoca_core::Literal::Boolean(
             token.text.eq_ignore_ascii_case("true"),
         )),
-        ast::TerminalType::String => Ok(rumoca_core::Literal::String(strip_quotes(&token.text))),
+        ast::TerminalType::String => Ok(rumoca_core::Literal::String(token.text.to_string())),
         ast::TerminalType::End => Err(FlattenError::unsupported_equation(
             "`end` is only valid inside an array subscript with a known base dimension",
             span,
         )),
-        ast::TerminalType::Empty => Ok(rumoca_core::Literal::Integer(0)),
+        ast::TerminalType::Empty => Err(FlattenError::unsupported_equation(
+            "an omitted expression is not a numeric literal",
+            span,
+        )),
     }
 }
 
@@ -1296,12 +1299,4 @@ fn convert_class_modification_with_context(
         is_constructor: true,
         span: target_span,
     })
-}
-
-fn strip_quotes(text: &str) -> String {
-    if text.starts_with('"') && text.ends_with('"') && text.len() >= 2 {
-        text[1..text.len() - 1].to_string()
-    } else {
-        text.to_string()
-    }
 }

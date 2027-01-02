@@ -47,8 +47,11 @@ algorithm
     finite-difference perturbations of it. The perturbed points are written
     as explicit array constructors because chaining a second helper call
     inside this loop currently exceeds the compiler's function
-    scalar-projection recursion limit. Once the compiler honors function redeclaration this whole
-    function collapses into a <code>redeclare</code> of the prediction
-    model inside the transcription.</p>
-  </html>"));
+    scalar-projection recursion limit.</p>
+  <p>For n rows of position and velocity, supply n rows of one acceleration each and a nonzero
+perturbation. Each pair of output rows approximates the derivatives of
+<a href=\"modelica://Rumoca.Control.Mpc.Test.doubleIntegratorStep\">doubleIntegratorStep</a>.
+For sample period h, the state matrix is <code>[1,h;0,1]</code> and the input column is
+<code>[h*h/2;h]</code>.</p>
+</html>"));
 end doubleIntegratorLinearization;

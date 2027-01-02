@@ -7,4 +7,11 @@ package CruiserGeometry "Survey in the cabin cruiser's forward, port and up fram
 
   constant Real section[8,2]=[0,1;1,1;.972,.65;.85,.23;0,0;-.85,.23;-.972,.65;-1,1]
     "Closed collision section, signed beam fraction and height fraction";
+  annotation(Documentation(info="<html>
+<p>The 12 station rows describe a hull in forward, port and up coordinates. Each row
+gives longitudinal position, half beam, deck height and keel height in metres. To
+reconstruct a cross section, multiply the signed transverse fraction in
+<code>section</code> by half beam and interpolate from keel to deck using the height
+fraction.</p>
+</html>"));
 end CruiserGeometry;

@@ -154,4 +154,14 @@ package LoopClosure "Constraints between two frames in a revolute tree"
     assert(max(abs(remaining))<1e-7*(1+max(abs(target))),"Inconsistent or singular loop constraints");
     annotation(Inline=false);
   end project;
+  annotation(Documentation(info="<html>
+<p>Specify the attachment pairs and locked directions in
+<a href=\"modelica://Rumoca.MultiBodyLie.LoopClosure.Attachments\">Attachments</a>. Use
+<a href=\"modelica://Rumoca.MultiBodyLie.LoopClosure.residual\">residual</a> to inspect
+mismatch, then
+<a href=\"modelica://Rumoca.MultiBodyLie.LoopClosure.project\">project</a> to correct
+free acceleration. The stabilization frequency is an angular frequency in rad/s.</p>
+<p>Compare <code>independentRows</code> with the requested constraint count to detect
+redundant directions in the current configuration.</p>
+</html>"));
 end LoopClosure;

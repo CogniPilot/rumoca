@@ -223,10 +223,81 @@ prepared Solve-IR rows through the Tier 3 evaluator"
         SOLVER_CONTRACT_BANNED_DEPENDENCIES
             .iter()
             .filter(|banned| declared.iter().any(|name| name == *banned))
+            .filter(|banned| {
+                **banned != "rumoca-phase-solve" || !solver_trajectory_phase_edge(manifest)
+            })
             .map(|banned| format!("depends on `{banned}`")),
     );
 
     offences
+}
+
+/// The only sanctioned source-preparation edge is the opt-in opaque
+/// trajectory admission type. No default/other feature or alternate target
+/// dependency may activate this edge.
+fn solver_trajectory_phase_edge(content: &str) -> bool {
+    let manifest: toml::Value = content.parse().expect("solver manifest parses");
+    let dependency = "rumoca-phase-solve";
+    let feature = "trajectory-sensitivity";
+    let declarations = production_dependency_names(content);
+    let exact_dependency = declarations
+        .iter()
+        .filter(|name| name.as_str() == dependency)
+        .count()
+        == 1
+        && manifest
+            .get("dependencies")
+            .and_then(|deps| deps.get(dependency))
+            .and_then(|decl| decl.get("optional"))
+            .and_then(toml::Value::as_bool)
+            == Some(true);
+    let Some(features) = manifest.get("features").and_then(toml::Value::as_table) else {
+        return false;
+    };
+    let exact_feature = features
+        .get(feature)
+        .and_then(toml::Value::as_array)
+        .is_some_and(|members| {
+            members.len() == 1 && members[0].as_str() == Some("dep:rumoca-phase-solve")
+        });
+    let other_activator = features
+        .iter()
+        .filter(|(name, _)| name.as_str() != feature)
+        .flat_map(|(_, value)| value.as_array().into_iter().flatten())
+        .filter_map(toml::Value::as_str)
+        .any(|member| {
+            member == feature
+                || member == dependency
+                || member == "dep:rumoca-phase-solve"
+                || member.starts_with("rumoca-phase-solve/")
+                || member.starts_with("rumoca-phase-solve?/")
+        });
+    exact_dependency && exact_feature && !other_activator
+}
+
+#[test]
+fn test_solver_trajectory_phase_edge_is_opt_in_only() {
+    let valid = r#"
+[dependencies]
+rumoca-eval-solve={ workspace=true }
+rumoca-phase-solve={ workspace=true, optional=true }
+[features]
+trajectory-sensitivity=["dep:rumoca-phase-solve"]
+"#;
+    assert!(solver_contract_offences(valid).is_empty());
+    for invalid in [
+        valid.replace("optional=true", "optional=false"),
+        format!(r#"{valid}default=["trajectory-sensitivity"]"#),
+        format!(r#"{valid}native=["dep:rumoca-phase-solve"]"#),
+        valid.replace("trajectory-sensitivity=", "other="),
+    ] {
+        assert!(
+            solver_contract_offences(&invalid)
+                .iter()
+                .any(|fault| fault.contains("rumoca-phase-solve")),
+            "{invalid}"
+        );
+    }
 }
 
 #[test]

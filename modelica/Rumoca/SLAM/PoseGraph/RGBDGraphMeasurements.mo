@@ -2,7 +2,7 @@ within Rumoca.SLAM.PoseGraph;
 // The keyframe catalog owns nodes. This owner retains measured body edges,
 // never poses inferred from them. All results are proposals for an outer
 // estimator/reference/catalog/map transaction; callers must publish together.
-package RGBDGraphMeasurements
+package RGBDGraphMeasurements "Keep relative pose measurements for a keyframe graph"
   import RGBDKeyframeRetrieval = Rumoca.SLAM.LoopClosure.RGBDKeyframeRetrieval;
   import RGBDKeyframes = Rumoca.SLAM.LoopClosure.RGBDKeyframes;
   import RGBDLoopVerification = Rumoca.SLAM.LoopClosure.RGBDLoopVerification;
@@ -512,4 +512,9 @@ package RGBDGraphMeasurements
       result.accepted := true;
     end if;
   end PrepareProblem;
+  annotation(Documentation(info="<html>
+<p>The catalog supplies up to 128 nodes. This state stores up to 256 measured edges separately
+from the poses inferred by optimization. Use <code>PrepareProblem</code> to assemble the
+solver inputs.</p>
+</html>"));
 end RGBDGraphMeasurements;

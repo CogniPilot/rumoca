@@ -699,4 +699,9 @@ package Components "Editable component defaults for the Microduck assembly"
       mu=0.8
     );
   end BodyContact;
+  annotation(Documentation(info="<html>
+<p>Start with <code>Trunk</code> for the root body and follow each hip link into its leg. Link
+dimensions use metres. A mass or centre change belongs to the affected link, so check both
+sides when testing a symmetric assembly.</p>
+</html>"));
 end Components;

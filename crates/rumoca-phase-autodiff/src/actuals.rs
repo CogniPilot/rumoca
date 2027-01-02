@@ -124,12 +124,20 @@ fn rank(chain: &[&ast::ClassDef], expression: &ast::Expression) -> Option<usize>
         ast::Expression::Parenthesized { inner, .. } => rank(chain, inner),
         ast::Expression::Unary { rhs, .. } => rank(chain, rhs),
         ast::Expression::ComponentReference(comp) => reference_rank(chain, comp),
-        ast::Expression::Array { elements, .. } => {
+        ast::Expression::Array { elements, kind, .. } => {
             let held = rank(chain, elements.first()?)?;
-            elements
-                .iter()
-                .all(|element| rank(chain, element) == Some(held))
-                .then_some(held + 1)
+            if *kind == rumoca_core::ArrayConstructor::Array {
+                elements
+                    .iter()
+                    .all(|element| rank(chain, element) == Some(held))
+                    .then_some(held + 1)
+            } else {
+                let promoted = held.max(2);
+                elements
+                    .iter()
+                    .all(|element| rank(chain, element).map(|rank| rank.max(2)) == Some(promoted))
+                    .then_some(promoted)
+            }
         }
         _ => None,
     }

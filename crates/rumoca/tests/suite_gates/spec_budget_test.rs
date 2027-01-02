@@ -401,3 +401,50 @@ fn test_specs_have_required_status_marker() {
         "specs missing a Status marker (## Status + value, or **Status:** value): {missing:?}",
     );
 }
+
+/// Contract IDs identify rows, not prose mentions. Keep annexes unambiguous
+/// even when the owning draft is not yet a release admission contract.
+fn duplicate_contract_ids(text: &str, prefixes: &[&str]) -> Vec<String> {
+    let mut first = BTreeMap::new();
+    let mut duplicates = Vec::new();
+    for (index, line) in text.lines().enumerate() {
+        let Some(cell) = line.strip_prefix('|') else {
+            continue;
+        };
+        let id = cell
+            .trim_start()
+            .split(|c: char| c.is_whitespace() || c == ':' || c == '|')
+            .next()
+            .unwrap_or("");
+        if !prefixes.iter().any(|prefix| id.starts_with(prefix)) {
+            continue;
+        }
+        if let Some(previous) = first.insert(id, index + 1) {
+            duplicates.push(format!("{id}: rows {previous} and {}", index + 1));
+        }
+    }
+    duplicates
+}
+
+#[test]
+fn annex_contract_ids_are_unique() {
+    let spec = workspace_root().join("spec");
+    for (name, prefixes) in [
+        (
+            "SPEC_0040_IR_STAGE_CONTRACT_CATALOG.md",
+            &["DAE-C", "SOLVE-C"][..],
+        ),
+        ("SPEC_0044_FMI_EXECUTION_CATALOG.md", &["ME-LSW-"][..]),
+    ] {
+        let text = fs::read_to_string(spec.join(name)).expect("read annex");
+        let duplicates = duplicate_contract_ids(&text, prefixes);
+        assert!(duplicates.is_empty(), "{name}: {duplicates:?}");
+    }
+    assert_eq!(
+        duplicate_contract_ids(
+            "| SOLVE-C01: first | X |\n| SOLVE-C01a | distinct |\n| SOLVE-C01 | duplicate |",
+            &["SOLVE-C"],
+        ),
+        ["SOLVE-C01: rows 1 and 3"],
+    );
+}

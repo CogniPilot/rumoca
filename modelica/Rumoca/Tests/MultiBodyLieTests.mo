@@ -600,4 +600,10 @@ package MultiBodyLieTests "Gravity field, orientation residue, tree dynamics and
     BoxPoseDirections boxPoseDirections;
     annotation(experiment(StartTime=0,StopTime=0.01,Interval=0.01,Tolerance=1e-8));
   end NumericalSuite;
+  annotation(Documentation(info="<html>
+<p>Compare <a href=\"modelica://Rumoca.Tests.MultiBodyLieTests.FreeFall\">FreeFall</a> with
+the imposed gravitational acceleration.
+<a href=\"modelica://Rumoca.Tests.MultiBodyLieTests.ShapeAppearance\">ShapeAppearance</a>
+isolates a different issue, whether shapes on one body retain distinct visual properties.</p>
+</html>"));
 end MultiBodyLieTests;

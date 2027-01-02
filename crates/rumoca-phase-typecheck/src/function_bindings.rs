@@ -10,14 +10,16 @@ impl TypeCheckTraversalCallbacks for FunctionCalls<'_> {
         &mut self,
         reference: &rumoca_ir_ast::ComponentReference,
         context: rumoca_ir_ast::ComponentReferenceContext,
+        _value_required: bool,
         _types: &TypeTable,
-    ) {
+    ) -> Vec<TypeId> {
         if matches!(
             context,
             rumoca_ir_ast::ComponentReferenceContext::Expression
         ) {
             self.0.queue_constant_binding(reference);
         }
+        Vec::new()
     }
 
     fn push_iterator(&mut self, index: &rumoca_ir_ast::ForIndex, types: &TypeTable) {
@@ -33,6 +35,7 @@ impl TypeCheckTraversalCallbacks for FunctionCalls<'_> {
         call: &rumoca_ir_ast::ComponentReference,
         _args: &[Expression],
         _types: &TypeTable,
+        _value_required: bool,
     ) {
         self.0.queue_function_bindings(call);
     }

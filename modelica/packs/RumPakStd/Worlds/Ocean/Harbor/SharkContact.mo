@@ -205,4 +205,14 @@ package SharkContact "Contact between articulated triangle meshes and harbor geo
     end for;
     annotation(Inline=false);
   end wrecks;
+  annotation(Documentation(info="<html>
+<p><a href=\"modelica://RumPakStd.Worlds.Ocean.Harbor.SharkContact.floorPatch\">floorPatch</a>
+compares one convex piece of an articulated swimmer with a terrain triangle. Supply
+the vertices in world metres. Order the three distinct, noncollinear terrain corners
+so their cross product gives the outward normal.</p>
+<p>The first result entry is penetration. For positive penetration the next three entries
+are the unit normal and the last three locate the contact point. For the surrounding
+terrain use
+<a href=\"modelica://RumPakStd.Worlds.Ocean.Harbor.SharkContact.seabed\">seabed</a>.</p>
+</html>"));
 end SharkContact;

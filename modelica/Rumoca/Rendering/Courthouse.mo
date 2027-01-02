@@ -232,4 +232,9 @@ package Courthouse "Limestone civic cross with a drum, clock tower and lantern"
       elseif kind<3.5 then .125 elseif kind<4.5 then .108 elseif kind<5.5 then .012 elseif kind<6.5 then .023 else .73);
     glass=noEvent(if kind>3.5 and kind<4.5 then 1 else 0);
   end Finish;
+  annotation(Documentation(info="<html>
+<p><code>Survey</code> classifies samples in bands of distance relative to the building span.
+The separate crown fit helps retain a narrow clock tower when the main roof occupies most of
+the measured area.</p>
+</html>"));
 end Courthouse;

@@ -83,4 +83,14 @@ damped inertia must be positive definite.</p>
 </html>"));
   end floatingEuler;
 
+  annotation(Documentation(info="<html>
+<p>For a single orientation update,
+<a href=\"modelica://Rumoca.Benchmarks.MuJoCo.Native.Integration.angularStep\">angularStep</a>
+takes a scalar-first quaternion, body angular velocity in rad/s and a step in seconds.
+<a href=\"modelica://Rumoca.Benchmarks.MuJoCo.Native.Integration.floatingEuler\">floatingEuler</a>
+also advances translation and scalar joints.</p>
+<p>The free root uses seven position entries and six velocities. Translation rates are in
+world axes. Supply the packed lower triangle in native row order, with each diagonal
+last and indices starting at one.</p>
+</html>"));
 end Integration;

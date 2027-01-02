@@ -249,4 +249,11 @@ package ContactDynamics "Surface and self contact for the coupled-joint floating
       mass,jacobian,diagonal,target,fallback,total,compactCapacity=64,
       frictionLimit=forceLimit,scaledTolerance=1e-13);
   end acceleration;
+  annotation(Documentation(info="<html>
+<p>Use
+<a href=\"modelica://Rumoca.Simulation.Robotics.ContactDynamics.acceleration\">acceleration</a>
+to combine free motion, friction and unilateral supports in independent joint coordinates. The
+contact margin is a signed distance in metres. Supply a positive step in seconds for a
+discrete velocity update.</p>
+</html>"));
 end ContactDynamics;

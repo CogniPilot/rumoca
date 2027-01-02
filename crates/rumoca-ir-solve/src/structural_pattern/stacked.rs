@@ -304,8 +304,8 @@ impl StructuralPattern {
     /// derivations over the node that owns it: an affine tensor node by
     /// [`StructuralPattern::derive_from_affine_jvp`] over its compact domain,
     /// placed through its output map, a scalar-program node by the
-    /// register-dependency walk, and a matrix product or linear solve
-    /// conservatively as `Full` over its rows.
+    /// register-dependency walk, and matrix products/linear solves by the same
+    /// exact operand register dependency walk.
     pub fn derive_from_compute_jvp(
         block: &ComputeBlock,
         rows: usize,
@@ -402,14 +402,22 @@ fn node_segment(
             let rows = affine_rows(domain, output_map, owner)?;
             Ok((Some(PatternSegment { rows, pattern }), next))
         }
-        ComputeNode::MatMul { m, n, span, .. } => dense_node_segment(
-            cursor,
-            m.checked_mul(*n),
-            columns,
-            source_span(*span, owner_span),
-        ),
-        ComputeNode::LinSolve { n, span, .. } => {
-            dense_node_segment(cursor, Some(*n), columns, source_span(*span, owner_span))
+        ComputeNode::MatMul { span, .. } | ComputeNode::LinSolve { span, .. } => {
+            let owner = source_span(*span, owner_span);
+            let pattern = StructuralPattern::derive_matrix_jvp(node, columns, owner)?;
+            let rows = pattern.rows() as usize;
+            let next = cursor
+                .checked_add(rows)
+                .ok_or_else(|| dependency_error("matrix JVP output range overflow", Some(owner)))?;
+            Ok((
+                Some(PatternSegment {
+                    rows: SegmentRows::Contiguous {
+                        start: checked_dimension(cursor)?,
+                    },
+                    pattern,
+                }),
+                next,
+            ))
         }
     }
 }
@@ -523,28 +531,4 @@ fn affine_rows(
 /// `span` when it is source-backed, else the block owner's.
 fn source_span(span: Span, owner_span: Span) -> Span {
     if span.is_dummy() { owner_span } else { span }
-}
-
-/// A matrix product or linear solve: every output row may read every column
-/// (SPEC_0039 conservative `Full`), over the rows it appends at `cursor`.
-fn dense_node_segment(
-    cursor: usize,
-    count: Option<usize>,
-    columns: usize,
-    span: Span,
-) -> Result<(Option<PatternSegment>, usize), StructuralPatternError> {
-    let overflow = || dependency_error("dense node output count overflows", Some(span));
-    let count = count.ok_or_else(overflow)?;
-    let next = cursor.checked_add(count).ok_or_else(overflow)?;
-    if count == 0 {
-        return Ok((None, next));
-    }
-    let provenance = PatternProvenance::derived(PatternDerivation::ConservativeFull, span)?;
-    let segment = PatternSegment {
-        rows: SegmentRows::Contiguous {
-            start: checked_dimension(cursor)?,
-        },
-        pattern: StructuralPattern::full(count, columns, provenance)?,
-    };
-    Ok((Some(segment), next))
 }

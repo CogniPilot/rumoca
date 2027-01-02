@@ -11,11 +11,12 @@ record OcpSpec "Fixed-horizon quadratic tracking optimal control problem"
   Real regularization(min=0.0) = 1.0e-9
     "Diagonal damping the step solver may add to its normal matrix";
   annotation(Documentation(info="<html>
-    <p>The tracking weight diagonals belong to this problem description as
-    well, but the compiler currently rejects record components whose
-    dimensions depend on sibling record members, so the weights live as
-    parameters of <code>PartialTranscription</code>, sized there by
-    <code>stateCount</code> and <code>inputCount</code>. Fold them back into
-    this record once dependent record dimensions are supported.</p>
-  </html>"));
+<p>Set the dimensions of one state and control, the number of intervals and the sample period
+in seconds. Multiplying <code>horizonLength</code> by <code>samplePeriod</code> gives the
+prediction duration. The default diagonal damping of 1e-9 acts on the step solve.</p>
+<p>The weight vectors live on
+<a href=\"modelica://Rumoca.Control.Mpc.PartialTranscription\">PartialTranscription</a> to
+avoid sizing record fields from sibling fields. Supply one running and one terminal weight per
+state, and one effort weight per input.</p>
+</html>"));
 end OcpSpec;

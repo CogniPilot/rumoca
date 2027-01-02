@@ -158,9 +158,8 @@ fn embedded_index_endpoints_consume_one_dimension_per_subscript() {
     );
 }
 
-/// When the subscripts select every declared dimension away — or the collapsed
-/// declaration lost its dimensions, which this phase cannot tell apart — the
-/// member denotes one scalar, exactly as before.
+/// Selection of every declared dimension denotes one scalar. A declaration
+/// without a matching extent cannot prove that same selection.
 #[test]
 fn embedded_index_endpoints_denote_a_scalar_once_every_dimension_is_selected() {
     let mut flat = flat::Model::new();
@@ -179,7 +178,7 @@ fn embedded_index_endpoints_denote_a_scalar_once_every_dimension_is_selected() {
     );
     assert_eq!(
         resolve_var_scalar_count(&flat, &rumoca_core::VarName::new("b[1].e")),
-        Some(1)
+        None
     );
 }
 
@@ -244,4 +243,26 @@ fn flow_generation_rejects_multiple_array_sizes() {
 
     assert!(error.to_string().contains("incompatible connector types"));
     assert!(flat.equations.is_empty());
+}
+
+#[test]
+fn missing_or_out_of_range_connection_shapes_do_not_fabricate_equations() {
+    let mut flat = flat::Model::new();
+    let rhs = rumoca_core::VarName::new("b.i");
+    flat.add_variable(rhs.clone(), array_variable(vec![2], true));
+    for name in ["missing.i", "b.i[3]", "b[3].i", "b.i[1,1]"] {
+        let lhs = rumoca_core::VarName::new(name);
+        assert!(resolve_var_scalar_count(&flat, &lhs).is_none());
+        assert!(
+            generate_flow_equation(
+                &mut flat,
+                &[lhs, rhs.clone()],
+                "",
+                &IndexMap::default(),
+                test_span()
+            )
+            .is_err()
+        );
+        assert!(flat.equations.is_empty());
+    }
 }

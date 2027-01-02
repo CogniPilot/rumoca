@@ -1,15 +1,3 @@
-use super::*;
-use futures_util::StreamExt;
-use rumoca_compile::compile::{
-    ParsedSourceRootLoad, reset_session_cache_stats, session_cache_stats,
-};
-use serde::Deserialize;
-use std::collections::HashSet;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::Ordering;
-use std::time::{SystemTime, UNIX_EPOCH};
-use tower_lsp::LspService;
-
 mod code_lens_tests;
 mod compile_unit_source_tests;
 mod completion_surface_tests;
@@ -18,6 +6,7 @@ mod editor_surface_session_tests;
 mod editor_surface_tests;
 mod hover_definition_timing_tests;
 mod hover_preview_tests;
+mod lens_scope_tests;
 mod multi_source_root_completion_tests;
 mod open_and_nested_model_tests;
 mod render_target_tests;
@@ -32,6 +21,18 @@ mod tool_config_tests;
 mod utf16_range_tests;
 mod workshop_codegen_tests;
 mod workspace_query_tests;
+
+use super::*;
+use futures_util::StreamExt;
+use rumoca_compile::compile::{
+    ParsedSourceRootLoad, reset_session_cache_stats, session_cache_stats,
+};
+use serde::Deserialize;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
+use std::time::{SystemTime, UNIX_EPOCH};
+use tower_lsp::LspService;
 
 static SESSION_STATS_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 static ASYNC_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -567,6 +568,24 @@ fn work_lanes_keep_indexing_off_interactive_and_strict_paths() {
             "strict lane should not wait on indexing lane"
         );
     });
+}
+
+async fn assert_completion_contains_label(
+    server: &ModelicaLanguageServer,
+    request: CompletionParams,
+    label: &str,
+) {
+    let response = server
+        .completion(request)
+        .await
+        .expect("completion should succeed");
+    let Some(CompletionResponse::Array(items)) = response else {
+        panic!("expected array completion response");
+    };
+    assert!(
+        items.iter().any(|item| item.label == label),
+        "completion should include {label}"
+    );
 }
 
 fn write_test_source_root(root: &Path, package_name: &str) -> PathBuf {

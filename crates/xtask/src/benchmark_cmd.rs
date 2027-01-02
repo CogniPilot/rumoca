@@ -1,7 +1,3 @@
-use anyhow::{Context, Result, ensure};
-use serde::Deserialize;
-use std::{collections::BTreeMap, fs, path::Path, process::Command, time::Instant};
-
 pub(crate) mod agibot_speed;
 pub(crate) mod agibot_warp_replay;
 pub(crate) mod compute;
@@ -29,6 +25,10 @@ pub(crate) mod robot_study;
 pub(crate) mod solvers;
 pub(crate) mod training_drift;
 pub(crate) mod training_samples;
+
+use anyhow::{Context, Result, ensure};
+use serde::Deserialize;
+use std::{collections::BTreeMap, fs, path::Path, process::Command, time::Instant};
 
 fn compile_cuda_scene(
     scene: &str,

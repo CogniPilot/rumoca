@@ -6,6 +6,7 @@ description = "Fixed-size Rust explicit-ODE right-hand-side evaluator for no-all
 execution_mode = "compiled"
 deployment_class = "cpu"
 readiness_level = 2
+fixed_scalar_calls = true
 completion_message = """Fixed-size Rust ODE right-hand-side source written to: {{ out_dir }}
 Compile: rustc --crate-type lib {{ out_dir }}/{{ model_name }}_fixed_ode.rs"""
 

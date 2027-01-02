@@ -85,4 +85,9 @@ package Training "Open-water cruise policy shared by rollouts and live animals"
   model Score
     extends RumPakStd.Training.SwimScore(turnGain=.3,effortGain=.03,referencePower=420000);
   end Score;
+  annotation(Documentation(info="<html>
+<p><code>Settings</code> lists the 13 feature names in policy order and defaults to 28 ticks
+per decision. For replay, match that cadence and the input ordering before comparing cruise
+speeds.</p>
+</html>"));
 end Training;

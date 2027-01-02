@@ -592,6 +592,12 @@ impl SolveMeKernel {
             && self.advance_state_to_event_right_limit == state.advance_state_to_event_right_limit
             && self.state_time_coincidence == state.state_time_coincidence
             && self.initial_event_pending == state.initial_event_pending
+            && self.frozen_indicator_positive == state.frozen_indicator_positive
+            && tests::event_entry_left_bit_eq(&self.event_entry_left, &state.event_entry_left)
+            && tests::pending_basis_change_bit_eq(
+                &self.pending_basis_change,
+                &state.pending_basis_change,
+            )
             && root_crossings_bit_eq(&self.pending_root_crossings, &state.pending_root_crossings)
             && option_float_vec_bit_eq(&self.pending_event_pre_y, &state.pending_event_pre_y)
             && option_float_vec_bit_eq(&self.pending_event_pre_p, &state.pending_event_pre_p)

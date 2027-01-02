@@ -127,7 +127,7 @@ function setupJavaScriptLanguageService(monaco) {
     }
 }
 
-export function setupMonacoWorkspace({ monaco, sendLanguageCommand, layoutAllEditors }) {
+export function setupMonacoWorkspace({ monaco, sendLanguageCommand, layoutAllEditors, focusPathForModel = () => undefined }) {
     let editor;
     let activeThemeId = 'navy';
     const monacoThemeById = {
@@ -487,6 +487,7 @@ monaco.languages.registerHoverProvider('modelica', {
             const source = model.getValue();
             const json = await sendLanguageCommand('rumoca.language.hover', {
                 source,
+                focusPath: focusPathForModel(model),
                 line: position.lineNumber - 1,
                 character: position.column - 1
             });
@@ -509,6 +510,7 @@ monaco.languages.registerCompletionItemProvider('modelica', {
             const source = model.getValue();
             const json = await sendLanguageCommand('rumoca.language.completion', {
                 source,
+                focusPath: focusPathForModel(model),
                 line: position.lineNumber - 1,
                 character: position.column - 1
             });
@@ -695,6 +697,7 @@ monaco.languages.registerDefinitionProvider('modelica', {
             const source = model.getValue();
             const json = await sendLanguageCommand('rumoca.language.definition', {
                 source,
+                focusPath: focusPathForModel(model),
                 line: position.lineNumber - 1,
                 character: position.column - 1
             });

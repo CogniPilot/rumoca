@@ -50,14 +50,17 @@ impl GradientDescent {
             let previous = steps
                 .last()
                 .expect("initial step report was pushed before optimization");
-            apply_gradient_step(model, trainables, &previous.gradient, self.learning_rate)?;
-            steps.push(step_report(
-                index,
-                model,
-                objective,
-                trainables,
-                self.gradient_mode,
-            )?);
+            let rollback =
+                apply_gradient_step(model, trainables, &previous.gradient, self.learning_rate)?;
+            match step_report(index, model, objective, trainables, self.gradient_mode) {
+                Ok(step) => steps.push(step),
+                Err(error) => {
+                    for (slot, value) in rollback {
+                        model.params_mut()[slot] = value;
+                    }
+                    return Err(error);
+                }
+            }
         }
         Ok(OptimizationReport { steps })
     }
@@ -120,7 +123,7 @@ fn apply_gradient_step(
     trainables: &TrainableSet,
     report: &GradientReport,
     learning_rate: f64,
-) -> Result<(), OptError> {
+) -> Result<Vec<(usize, f64)>, OptError> {
     if report.gradients.len() != trainables.len() {
         return Err(OptError::LengthMismatch {
             what: "gradient",
@@ -128,9 +131,32 @@ fn apply_gradient_step(
             expected: trainables.len(),
         });
     }
-    for (trainable, gradient) in trainables.entries().iter().zip(&report.gradients) {
-        let slot = trainable.slot;
-        model.params_mut()[slot] -= learning_rate * gradient;
+    trainables.require_model(model)?;
+    let next = trainables
+        .entries()
+        .iter()
+        .zip(&report.gradients)
+        .map(|(entry, gradient)| {
+            (
+                entry.slot,
+                model.parameters()[entry.slot] - learning_rate * gradient,
+            )
+        })
+        .collect::<Vec<_>>();
+    for (_, value) in &next {
+        if !value.is_finite() {
+            return Err(OptError::NonFinite {
+                what: "parameter update",
+                value: *value,
+            });
+        }
     }
-    Ok(())
+    let rollback = next
+        .iter()
+        .map(|(slot, _)| (*slot, model.parameters()[*slot]))
+        .collect();
+    for (slot, value) in next {
+        model.params_mut()[slot] = value;
+    }
+    Ok(rollback)
 }

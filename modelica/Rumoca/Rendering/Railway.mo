@@ -39,4 +39,8 @@ package Railway "Track and passenger facilities from mapped railway ways and are
     letterBand = min(height*0.16,1.05);
     post = min(0.31,width*0.074);
   end Station;
+  annotation(Documentation(info="<html>
+<p>Pass track gauge to <code>Section</code> in millimetres. Values from 500 through 2200 are
+converted to metres. Outside that range the section uses a 1.435 m gauge.</p>
+</html>"));
 end Railway;

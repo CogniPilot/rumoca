@@ -81,6 +81,11 @@ package Software "Reference image formation kernels"
         end if;
       end if;
     end for;
+    annotation(Documentation(info="<html>
+<p>Give a unit direction in east, north and up axes and an origin in the same frame as the
+links. The default parent array contains zeros, so no segments join the primitives. The result
+is one RGB triplet.</p>
+</html>"));
   end pixel;
 
   function image "Evaluate the camera once per frame"
@@ -103,6 +108,10 @@ package Software "Reference image formation kernels"
           ray,linkPose,radius,color,planeHeight,parent);
       end for;
     end for;
+    annotation(Documentation(info="<html>
+<p>Supply width before height. A 32 by 24 image has output shape <code>[24,32,3]</code>. Keep
+parent indices in the same order as the rows of link poses, using zero for roots.</p>
+</html>"));
   end image;
 
   partial model Camera "Orthographic reference camera in world ENU coordinates"
@@ -133,4 +142,10 @@ Set <code>parent</code> to draw a segment from a link to its parent, or leave it
 <a href=\"modelica://Rumoca.Rendering.Examples.Frame\">Examples.Frame</a> for the same image calculation using the ECS Render system.</p>
 </html>"));
   end Frame;
+  annotation(Documentation(info="<html>
+<p>For an orthographic image, supply one seven-component pose, radius, RGB triplet and parent
+index per link. <a href=\"modelica://Rumoca.Rendering.Software.image\">image</a> returns an
+array indexed by row, column and color channel. Use
+<a href=\"modelica://Rumoca.Rendering.Software.pixel\">pixel</a> to inspect a single ray.</p>
+</html>"));
 end Software;

@@ -66,7 +66,9 @@ source_root_overrides = ["libs/custom"]
         output_dir: String::new(),
         source_root_paths: vec!["fallback".to_string()],
     };
-    let effective = config.effective_for_model("Examples.Ball", &fallback);
+    let effective = config
+        .effective_for_model("Examples.Ball", &fallback)
+        .unwrap();
 
     assert_eq!(effective.solver, "bdf");
     assert_eq!(effective.t_end, 12.0);
@@ -508,8 +510,9 @@ t_end = 7.0
     ];
 
     let config = ScenarioConfig::from_files(Path::new(""), files);
-    let effective =
-        config.effective_for_model("Examples.Ball", &EffectiveSimulationConfig::default());
+    let effective = config
+        .effective_for_model("Examples.Ball", &EffectiveSimulationConfig::default())
+        .unwrap();
     assert_eq!(effective.solver, "bdf");
     assert_eq!(effective.t_end, 7.0);
 }
@@ -523,13 +526,15 @@ fn from_files_colocates_new_config_next_to_model_source() {
         "model Ball end Ball;".to_string(),
     )];
     let mut config = ScenarioConfig::from_files(Path::new(""), files);
-    config.set_model_simulation_preset(
-        "Ball",
-        SimulationModelOverride {
-            solver: Some("bdf".to_string()),
-            ..SimulationModelOverride::default()
-        },
-    );
+    config
+        .set_model_simulation_preset(
+            "Ball",
+            SimulationModelOverride {
+                solver: Some("bdf".to_string()),
+                ..SimulationModelOverride::default()
+            },
+        )
+        .unwrap();
     let (path, text) = config
         .compute_write_for_model("Ball")
         .expect("write exists")
@@ -537,4 +542,120 @@ fn from_files_colocates_new_config_next_to_model_source() {
     assert_eq!(path, PathBuf::from("models/rumoca-scenario.ball.toml"));
     assert!(text.contains("solver = \"bdf\""));
     assert!(text.contains("[rumoca]"));
+}
+
+#[test]
+fn codegen_default_owner_preserves_selected_profile_identity() {
+    let a = Path::new("models/rumoca-scenario.a-b.toml");
+    let b = Path::new("models/rumoca-scenario.a_b.toml");
+    let text = "[rumoca]\nversion=\"1\"\ntask=\"codegen\"\n[model]\nfile=\"M.mo\"\nname=\"M\"\n[codegen]\ntarget=\"c-ode\"";
+    let config = parse_scenario_config_file(text).unwrap();
+    assert_eq!(
+        scenario_codegen_output_path(a, &config).unwrap(),
+        Path::new("models/rumoca-scenario.a-b_out")
+    );
+    assert_eq!(
+        scenario_codegen_output_path(b, &config).unwrap(),
+        Path::new("models/rumoca-scenario.a_b_out")
+    );
+    let descriptor = scenario_config_response_for_path(text, a);
+    assert_eq!(descriptor["defaultOutputDir"], "rumoca-scenario.a-b_out");
+}
+
+#[test]
+fn scenario_marker_round_trips_both_tasks_without_inventing_authored_fields() {
+    use serde_json::json;
+    let workspace = ScenarioConfig::from_files(Path::new(""), Vec::new());
+    for (task, name) in [
+        (ScenarioTask::Simulate, "simulate"),
+        (ScenarioTask::Codegen, "codegen"),
+    ] {
+        let (_, text) = workspace
+            .default_scenario_config_for_task("M", task)
+            .unwrap();
+        let mut config = scenario_config_full_to_json(&text)["config"].clone();
+        assert_eq!(config["rumoca"], json!({"version":"1","task":name}));
+        config["rumoca"]["extension"] = json!("keep");
+        let written = scenario_config_text_from_json(&config).unwrap();
+        assert_eq!(
+            parse_scenario_config_file(&written).unwrap().rumoca.task,
+            task
+        );
+        assert_eq!(
+            scenario_config_full_to_json(&written)["config"]["rumoca"],
+            config["rumoca"]
+        );
+    }
+    for document in [
+        json!({}),
+        json!({"rumoca":null}),
+        json!({"rumoca":["1","simulate"]}),
+        json!({"rumoca":{"version":"1"}}),
+        json!({"rumoca":{"task":"simulate"}}),
+        json!({"rumoca":{"version":1,"task":"simulate"}}),
+        json!({"rumoca":{"version":"2","task":"simulate"}}),
+        json!({"rumoca":{"version":"1","task":"typo"}}),
+    ] {
+        assert!(
+            scenario_config_text_from_json(&document).is_err(),
+            "{document}"
+        );
+        if let Ok(toml) = toml::to_string(&document) {
+            assert!(parse_scenario_config_file(&toml).is_err(), "{toml}");
+        }
+    }
+}
+
+#[test]
+fn virtual_creation_preserves_an_unindexed_scenario() {
+    let path = PathBuf::from("rumoca-scenario.m.toml");
+    for text in [
+        "[broken",
+        "[rumoca]\nversion='2'\ntask='simulate'\n[model]\nname='M'",
+    ] {
+        let mut workspace =
+            ScenarioConfig::from_files(Path::new(""), vec![(path.clone(), text.into())]);
+        assert!(
+            workspace
+                .set_model_simulation_preset("M", SimulationModelOverride::default())
+                .is_err()
+        );
+        assert!(workspace.compute_write_for_model("M").is_none());
+    }
+}
+
+#[test]
+fn editor_preserves_raw_toml_when_numbers_would_be_lost() {
+    for value in [
+        "inf",
+        "-inf",
+        "nan",
+        "9007199254740993",
+        "-9007199254740993",
+    ] {
+        let response = scenario_config_full_to_json(&format!("[extra]\nk=[{value}]"));
+        assert_eq!(response["ok"], false);
+        assert!(response.get("config").is_none());
+    }
+    let response = scenario_config_full_to_json("[extra]\nk=[9007199254740991]");
+    assert_eq!(response["config"]["extra"]["k"][0], 9007199254740991_i64);
+}
+
+#[test]
+fn invalid_preset_fields_and_root_entries_are_not_omitted() {
+    use serde_json::json;
+    for bad in [
+        json!({"dt":"typo"}),
+        json!({"solver":1}),
+        json!({"sourceRootOverrides":["a",3]}),
+    ] {
+        assert!(simulation_override_from_json(&bad).is_none());
+    }
+    assert!(source_roots_from_json(&json!({"sourceRootPaths":[42]})).is_none());
+    let preset = simulation_override_from_json(&json!({"tEnd":2,"dt":null})).unwrap();
+    assert_eq!(preset.t_end, Some(2.0));
+    assert_eq!(preset.dt, None);
+    let base = "[rumoca]\nversion='1'\ntask='simulate'\n[sim]\nsolver=";
+    assert!(parse_scenario_config_file(&format!("{base}'RK_Like'")).is_ok());
+    assert!(parse_scenario_config_file(&format!("{base}'rk-typo'")).is_err());
 }

@@ -154,6 +154,31 @@ pub(super) fn package_selections(
     selections
 }
 
+/// A derived class may select an inherited package member in its own
+/// extends clause. Preserve the selection on that edge even when the class
+/// is later instantiated through a local name. Multiple bases do not imply
+/// a unique package for the entire occurrence.
+fn inherited_type_package(index: &ast::ClassDefIndex<'_>, mut ty: DefId) -> Option<DefId> {
+    let mut seen = FxHashSet::default();
+    loop {
+        let [base] = index.get(ty)?.extends.as_slice() else {
+            return None;
+        };
+        let target = base.base_def_id?;
+        if let [.., package, member] = base.base_name.resolved_path.as_slice()
+            && *member == target
+            && index.get(*package)?.class_type == ClassType::Package
+            && exposes(index, *package, target)
+        {
+            return relative_package(index, *package, None).map(|(id, _)| id);
+        }
+        if !seen.insert(ty) {
+            return None;
+        }
+        ty = target;
+    }
+}
+
 pub(super) fn component_type_packages(
     overlay: &ast::InstanceOverlay,
     index: &ast::ClassDefIndex<'_>,
@@ -233,6 +258,25 @@ pub(super) fn component_type_packages(
         }
     }
     resolve_members(index, &mut packages, members);
+    // Do not overwrite an explicit occurrence or redeclared slot. Memoize
+    // definition-only routes across arrays of the same component type.
+    let mut inherited = FxHashMap::default();
+    for component in overlay.components.values() {
+        let Some(ty) = component.type_def_id else {
+            continue;
+        };
+        if packages.contains_key(&component.instance_id)
+            || component.type_reference_root_def_id.is_some()
+        {
+            continue;
+        }
+        if let Some(package) = *inherited
+            .entry(ty)
+            .or_insert_with(|| inherited_type_package(index, ty))
+        {
+            packages.insert(component.instance_id, TypePackage::named(package));
+        }
+    }
     Ok(packages)
 }
 

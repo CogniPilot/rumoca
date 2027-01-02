@@ -2,12 +2,12 @@ within Rumoca.Vision.Matching;
 // Staged photometric primitive: no production caller or source-manifest entry.
 // Forward-additive translation only; no depth, correspondence independence,
 // full-image forward/backward check, or uncertainty certificate is implied.
-package RGBDPatchTracking
+package RGBDPatchTracking "Experimental translation tracking for grayscale patches"
   constant Integer patchWidth = 7;
   constant Integer patchSize = patchWidth*patchWidth;
   constant Integer pixelDimension = 2;
 
-  record Settings
+  record Settings "Search, interpolation and acceptance limits"
     Integer maximumIterations = 20;
     Integer maximumBacktracks = 8;
     Real searchRadius = 4.0 "Maximum distance from supplied seed, in pixels";
@@ -18,6 +18,11 @@ package RGBDPatchTracking
     Real minimumEigenvalueRatio = 0.001;
     Real maximumSsd = 0.04 "Sum of squared unit-normalized descriptor residuals";
     Integer interpolationMethod = 0 "0 bilinear; 1 C1 Catmull-Rom with complete4x4 raw support";
+    annotation(Documentation(info="<html>
+<p>The default search stays within four pixels of the seed with at most 20 iterations.
+Interpolation mode 0 uses bilinear samples and mode 1 needs complete 4 by 4 support. Contrast
+is a raw grayscale standard deviation here.</p>
+</html>"));
   end Settings;
 
   record Diagnostics
@@ -44,7 +49,7 @@ package RGBDPatchTracking
     Real lastGradient[pixelDimension] = zeros(pixelDimension);
   end Diagnostics;
 
-  function SmoothBinomial
+  function SmoothBinomial "Filter grayscale samples and report valid support"
     input Real gray[:,:];
     output Real filtered[size(gray,1),size(gray,2)] "-1 where complete valid support is unavailable";
     output Boolean valid[size(gray,1),size(gray,2)];
@@ -82,9 +87,13 @@ package RGBDPatchTracking
         end if;
       end for;
     end for;
+    annotation(Documentation(info="<html>
+<p>The output image retains the input shape. A value of −1 marks missing or invalid support.
+Use the accompanying Boolean matrix to distinguish those positions from valid dark pixels.</p>
+</html>"));
   end SmoothBinomial;
 
-  function CatmullRomWeights
+  function CatmullRomWeights "Cubic interpolation weights and their derivatives"
     input Real fraction "Admitted sample fraction in [0,1)";
     output Real weights[4];
     output Real derivative[4];
@@ -96,6 +105,11 @@ package RGBDPatchTracking
       0.5*fraction+2*squared-1.5*cubed,-0.5*squared+0.5*cubed};
     derivative := {-0.5+2*fraction-1.5*squared,-5*fraction+4.5*squared,
       0.5+4*fraction-4.5*squared,-fraction+1.5*squared};
+    annotation(Documentation(info="<html>
+<p>Supply the fractional position within a cell from zero up to but excluding one. The two
+four-element outputs give the interpolation weights and their derivatives with respect to the
+same fraction.</p>
+</html>"));
   end CatmullRomWeights;
 
   function Sample
@@ -368,4 +382,9 @@ package RGBDPatchTracking
       iterations[slot] := slotIterations; ssd[slot] := slotSsd; minimumEigenvalue[slot] := slotEigenvalue;
     end for;
   end TrackSet;
+  annotation(Documentation(info="<html>
+<p>This experimental translation model compares 7 by 7 grayscale patches. It uses zero-based
+pixel coordinates. The search is local to a supplied seed and does not establish depth or
+independent correspondence quality.</p>
+</html>"));
 end RGBDPatchTracking;

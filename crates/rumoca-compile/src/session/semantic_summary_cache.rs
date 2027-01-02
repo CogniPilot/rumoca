@@ -12,14 +12,14 @@ use indexmap::IndexMap;
 use rumoca_ir_ast as ast;
 use serde::{Deserialize, Serialize};
 use std::fs::File;
-use std::io::{BufReader, Read, Write};
+use std::io::{BufReader, BufWriter, Read, Write};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 
 use crate::cache_store::{CacheFamily, FamilyDir, discard_cache_entry, publish_cache_entry};
 use crate::source_root_cache::source_root_cache_compiler_version;
 
-const SEMANTIC_SUMMARY_CACHE_SCHEMA_VERSION: u32 = 12;
+const SEMANTIC_SUMMARY_CACHE_SCHEMA_VERSION: u32 = 15;
 const SEMANTIC_SUMMARY_CACHE_MAGIC: &[u8] = b"rumoca-semantic-summary-v1";
 const MAX_SEMANTIC_SUMMARY_CACHE_BYTES: u64 = 512 * 1024 * 1024;
 
@@ -191,14 +191,17 @@ pub(crate) fn source_root_semantic_cache_key(
     source_root_id: &str,
     docs: &[(String, ast::StoredDefinition)],
 ) -> String {
-    let summary_fingerprints_by_uri = docs
-        .iter()
-        .map(|(uri, definition)| (uri.clone(), file_summary::summary_fingerprint(definition)))
-        .collect::<IndexMap<_, _>>();
+    // The payload also restores the resolved dependency graph. Declaration
+    // summaries alone cannot distinguish equation edits such as A.k -> B.k.
+    let mut inputs = docs.iter().collect::<Vec<_>>();
+    inputs.sort_unstable_by_key(|(uri, _)| uri);
     let mut hasher = blake3::Hasher::new();
-    hasher.update(b"rumoca-source-root-semantic-summary-v1");
-    hasher.update(source_root_id.as_bytes());
-    hasher.update(&source_root_fingerprint(&summary_fingerprints_by_uri));
+    hasher.update(b"rumoca-source-root-semantic-summary-v2");
+    let mut writer = BufWriter::new(&mut hasher);
+    bincode::serialize_into(&mut writer, &(source_root_id, inputs))
+        .expect("serializable parsed source root");
+    writer.flush().expect("in-memory fingerprint writer");
+    drop(writer);
     hasher.finalize().to_hex().to_string()
 }
 

@@ -73,6 +73,9 @@ impl ShapeEnvironment {
                 else_branch,
                 ..
             } => operations::conditional(self, branches, else_branch),
+            Expression::Index {
+                base, subscripts, ..
+            } => operations::indexed(self, base, subscripts).unwrap_or(IntegerInterval::UNBOUNDED),
             Expression::Unary { op, rhs, .. } => match op {
                 OpUnary::Plus => self.proven_integer_interval(rhs),
                 OpUnary::Minus => self.proven_integer_interval(rhs).negate(),
@@ -93,6 +96,18 @@ impl ShapeEnvironment {
             }
             _ => IntegerInterval::UNBOUNDED,
         }
+    }
+
+    /// Convert one-based inclusive bounds to a candidate slice. The caller
+    /// must check the entire range against the selected array dimension.
+    pub(super) fn proven_index_range(&self, index: &Subscript) -> Option<std::ops::Range<usize>> {
+        let (lo, hi) = match index {
+            Subscript::Index { value, .. } => (*value, *value),
+            Subscript::Expr { expr, .. } => self.proven_integer_bounds(expr)?,
+            Subscript::Colon { .. } => return None,
+        };
+        let start = usize::try_from(lo.checked_sub(1)?).ok()?;
+        Some(start..usize::try_from(hi).ok()?)
     }
 
     /// Bounds of the values produced by one ascending or descending Integer

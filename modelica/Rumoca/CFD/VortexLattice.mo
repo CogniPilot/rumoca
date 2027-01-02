@@ -213,4 +213,13 @@ package VortexLattice "Steady horseshoe vortices on coupled lifting surfaces"
       force[i,:]:=density*circulation[i]*cross(centerAir,tip[i,:]-root[i,:]);
     end for;
   end solve;
+  annotation(Documentation(info="<html>
+<p>For steady attached flow, pass panel corners in a common frame to
+<a href=\"modelica://Rumoca.CFD.VortexLattice.solve\">solve</a> along with relative
+velocities in m/s and a downstream wake direction. The output gives inviscid forces in
+newtons and signed circulation in m²/s per panel.</p>
+<p>A zero circulation vector may also indicate rejection of a small pivot in
+<a href=\"modelica://Rumoca.CFD.VortexLattice.solveCirculation\">solveCirculation</a>.
+Check the panel geometry before interpreting zero loads.</p>
+</html>"));
 end VortexLattice;

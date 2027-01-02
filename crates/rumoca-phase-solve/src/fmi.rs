@@ -85,7 +85,7 @@ pub fn finish_fmi_component(
 /// aggregate retains. A model without a DAE mode still gives its component,
 /// which then carries the reason.
 pub fn finish_fmi_component_with_dae_mode(
-    lowered: crate::LoweredSolveModel<'_>,
+    mut lowered: crate::LoweredSolveModel<'_>,
 ) -> Result<FmiComponent, FmiLoweringError> {
     let dae_mode = lowered.fmi_dae_mode();
     finish_fmi_component(lowered).map(|component| component.with_dae_mode(dae_mode))

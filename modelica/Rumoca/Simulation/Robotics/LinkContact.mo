@@ -22,7 +22,12 @@ package LinkContact "Power-conjugate motion and load at floating-tree link origi
       twist[i,1:3]:=velocity[1:3]+cross(omega,p[b,:]-p[1,:])+linear[b,:];
       twist[i,4:6]:=omega+angular[b,:];
     end for;
-    annotation(Inline=false);
+    annotation(Inline=false,
+      Documentation(info="<html>
+<p>The output has one row per requested link. Columns 1 to 3 hold linear velocity in m/s and
+columns 4 to 6 hold angular velocity in rad/s, both in world axes. The base angular velocity
+input uses base axes.</p>
+</html>"));
   end motion;
 
   function effort "Accumulate world wrenches once from the leaves to the root"
@@ -51,6 +56,17 @@ package LinkContact "Power-conjugate motion and load at floating-tree link origi
     end for;
     load[1:3]:=net[1,1:3];
     load[4:6]:=transpose(baseRotation)*net[1,4:6];
-    annotation(Inline=false);
+    annotation(Inline=false,
+      Documentation(info="<html>
+<p>Supply six world components per link, force followed by torque at the link origin. Repeated
+link indices add their loads. The result starts with world force and base-frame torque,
+followed by independent joint torques.</p>
+</html>"));
   end effort;
+  annotation(Documentation(info="<html>
+<p>Use <a href=\"modelica://Rumoca.Simulation.Robotics.LinkContact.motion\">motion</a> and
+<a href=\"modelica://Rumoca.Simulation.Robotics.LinkContact.effort\">effort</a> with the same
+link order. A row of world velocity and spin pairs with a row of force and torque at the same
+origin. Their dot product is the power delivered to that link.</p>
+</html>"));
 end LinkContact;

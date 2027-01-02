@@ -75,4 +75,9 @@ package WaterQuality "Draw budgets for a water viewport"
     radius=noEvent(if overview>0 then min(64,max(18,anchorDistance*.66))
       else deck+anchor*(close-deck));
   end ShadowFocus;
+  annotation(Documentation(info="<html>
+<p>Use <code>Buffer</code> to adjust scene sampling independently of interface resolution. On
+mobile the area budget is at most 420,000 pixels below detail level 2 and 900,000 otherwise,
+before the final scale factor.</p>
+</html>"));
 end WaterQuality;

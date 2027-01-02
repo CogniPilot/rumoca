@@ -1,8 +1,15 @@
 // SPEC_0021 file-size exception - split plan: split the derivation walk by construction owner (scalar-JVP derivation into structural_pattern/scalar_jvp.rs, seed/output dependency derivation into structural_pattern/dependency.rs, wire records into structural_pattern/wire.rs), leaving construction + provenance here; tracked as the pattern-authority follow-up slice (SPEC_0021 follow-up).
+mod compute_operand;
 mod execution_reads;
 #[cfg(test)]
 pub(crate) mod execution_reads_tests;
 mod initial_jacobian;
+mod matrix_operand;
+mod source_authority;
+mod wire;
+pub(crate) use matrix_operand::final_exact_zero_registers;
+use source_authority::PatternAuthority;
+use wire::StructuralPatternWire;
 mod jacobian_product;
 pub use jacobian_product::{
     StateJacobianCompactConstruction, StateJacobianCompactInput, StateJacobianProduct,
@@ -41,7 +48,7 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use rumoca_core::{Span, StructuredIndexDomain};
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Serialize};
 
 use crate::{
     AffineStencilLoadStride, BinaryOp, IndexIntervals, LinearOp, Reg, ScalarProgramBlock,
@@ -83,17 +90,11 @@ pub enum PatternDerivation {
 /// an already-certified pattern. No caller can hand either of them a dependency
 /// row.
 ///
-/// EXACT REMAINING SCOPE (SOLVE-C17, not closed here): decoding is a second
-/// entry point, and this module cannot certify it alone. `Deserialize` for
-/// [`StructuralPattern`] replays a caller-supplied representation through the
-/// checked local constructors, so a forged wire may still assert a *sparse*
-/// relation that omits a true edge; local replay proves shape and CSR
-/// integrity only. The semantic owner of those patterns is the containing
-/// [`crate::ComputeNode`] operand program (`lhs_ops`/`rhs_ops`/`setup_ops`),
-/// which is not visible from here, so the durable fix belongs to that
-/// container: drop the pattern fields from the node wire and rederive them
-/// from the decoded operand owner. Until that lands, treat a decoded pattern
-/// as untrusted evidence, not as a certificate.
+/// Tensor node replay derives its pattern from the same actual ordered operand
+/// program. Pattern fields are absent from canonical node wire. A standalone
+/// pattern decoder may only issue a conservative Full relation; no raw sparse
+/// wire claim becomes a certificate. In-process callers must still attach
+/// derived artifacts to the exact checked owner from which they derive.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub struct PatternProvenance {
     derivation: PatternDerivation,
@@ -177,6 +178,8 @@ struct StructuralPatternOwner {
     representation: PatternRepresentation,
     provenance: PatternProvenance,
     #[serde(skip)]
+    authority: PatternAuthority,
+    #[serde(skip)]
     coloring: std::sync::OnceLock<Arc<ColumnColoring>>,
     #[cfg(test)]
     #[serde(skip)]
@@ -224,7 +227,7 @@ impl ColoredStructuralPattern {
     }
 }
 
-/// SPEC_0039: wire data decodes through [`PatternRepresentationWire`] via the
+/// SPEC_0039: wire data decodes through `PatternRepresentationWire` via the
 /// checked pattern constructors, which validate shape and local integrity.
 /// For every pattern reachable by an in-process caller, semantic truth of a
 /// *sparse* relation is established at construction by the exhaustive
@@ -563,6 +566,7 @@ impl StructuralPattern {
                 columns,
                 representation,
                 provenance,
+                authority: PatternAuthority::Unbound,
                 coloring: std::sync::OnceLock::new(),
                 #[cfg(test)]
                 coloring_derivations: std::sync::atomic::AtomicUsize::new(0),
@@ -948,6 +952,7 @@ impl StructuralPattern {
         let provenance =
             PatternProvenance::derived(PatternDerivation::DependencyPropagation, owner_span)?;
         Self::from_checked_row_dependencies(rows, columns, &row_dependencies, provenance)
+            .map(|pattern| pattern.with_authority(PatternAuthority::Scalar(block.clone())))
     }
 
     /// Restrict this certified relation to a sub-block of rows and columns.
@@ -982,6 +987,13 @@ impl StructuralPattern {
             &dependencies,
             self.owner.provenance,
         )
+        .map(|pattern| {
+            pattern.with_authority(PatternAuthority::Projection {
+                source: self.clone(),
+                rows: rows.into(),
+                columns: columns.into(),
+            })
+        })
     }
 
     /// Exact seed dependencies of the sole output of one checked scalar row.
@@ -1070,6 +1082,15 @@ impl StructuralPattern {
             .into_iter()
             .map(|dependencies| Ok(dependencies.into_set()))
             .collect()
+    }
+
+    /// AD seed dependencies in output order, preserving shared intervals for
+    /// checked directional-source admission without a dense incidence table.
+    pub(crate) fn derive_output_seed_dependency_ranges(
+        program: &[LinearOp],
+        span: Option<Span>,
+    ) -> Result<Vec<Arc<IndexIntervals>>, StructuralPatternError> {
+        output_dependency_ranges(program, span, DependencySource::Seed)
     }
 
     /// Whether each output of one checked scalar program depends on time.
@@ -3845,127 +3866,6 @@ fn visit_tensor_concatenate<E>(
     Ok(())
 }
 
-/// Current-wire mirror of [`PatternProvenance`]. Decoding a value of this type
-/// proves nothing on its own; [`PatternProvenanceWire::checked`] is the single
-/// bridge back to a certified provenance.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct PatternProvenanceWire {
-    derivation: PatternDerivation,
-    span: Span,
-}
-
-impl PatternProvenanceWire {
-    fn checked(self) -> Result<PatternProvenance, StructuralPatternError> {
-        PatternProvenance::derived(self.derivation, self.span)
-    }
-}
-
-/// Current-wire mirror of [`PatternRepresentation`]. Its serialized form is
-/// identical, but a decoded value is only a representation *claim* until one of
-/// the checked [`StructuralPattern`] constructors accepts it.
-#[derive(Deserialize)]
-#[serde(rename_all = "snake_case", deny_unknown_fields)]
-enum PatternRepresentationWire {
-    Empty,
-    Full,
-    Diagonal,
-    Banded {
-        lower_bandwidth: u32,
-        upper_bandwidth: u32,
-    },
-    Csr {
-        row_offsets: Box<[u32]>,
-        column_indices: Box<[u32]>,
-    },
-    Affine {
-        domain: StructuredIndexDomain,
-        row_start: u32,
-        column_maps: Box<[AffineColumnMap]>,
-    },
-    Stacked {
-        segments: Box<[stacked::PatternSegmentWire]>,
-    },
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct StructuralPatternWire {
-    rows: u32,
-    columns: u32,
-    representation: PatternRepresentationWire,
-    provenance: PatternProvenanceWire,
-}
-
-impl StructuralPatternWire {
-    /// Rebuild a pattern from wire claims through the checked local
-    /// constructors.
-    ///
-    /// SOLVE-C17 scope: this proves shape, bandwidth, and CSR integrity, and it
-    /// refuses a dummy-span provenance. It does *not* prove that a sparse claim
-    /// matches the relation its owner computes — no owner is reachable from
-    /// here. See the remaining-scope paragraph on [`PatternProvenance`].
-    fn replay(self) -> Result<StructuralPattern, StructuralPatternError> {
-        let provenance = self.provenance.checked()?;
-        let rows = self.rows as usize;
-        let columns = self.columns as usize;
-        match self.representation {
-            PatternRepresentationWire::Empty => StructuralPattern::empty(rows, columns, provenance),
-            PatternRepresentationWire::Full => StructuralPattern::full(rows, columns, provenance),
-            PatternRepresentationWire::Diagonal => {
-                StructuralPattern::diagonal(rows, columns, provenance)
-            }
-            PatternRepresentationWire::Banded {
-                lower_bandwidth,
-                upper_bandwidth,
-            } => StructuralPattern::banded(
-                rows,
-                columns,
-                lower_bandwidth,
-                upper_bandwidth,
-                provenance,
-            ),
-            PatternRepresentationWire::Csr {
-                row_offsets,
-                column_indices,
-            } => StructuralPattern::csr(rows, columns, row_offsets, column_indices, provenance),
-            PatternRepresentationWire::Affine {
-                domain,
-                row_start,
-                column_maps,
-            } => StructuralPattern::checked_affine(
-                rows,
-                columns,
-                domain,
-                row_start,
-                column_maps,
-                provenance,
-            ),
-            PatternRepresentationWire::Stacked { segments } => StructuralPattern::checked_stacked(
-                rows,
-                columns,
-                segments
-                    .into_vec()
-                    .into_iter()
-                    .map(stacked::PatternSegmentWire::replay)
-                    .collect::<Result<_, _>>()?,
-                provenance,
-            ),
-        }
-    }
-}
-
-impl<'de> Deserialize<'de> for StructuralPattern {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        StructuralPatternWire::deserialize(deserializer)?
-            .replay()
-            .map_err(serde::de::Error::custom)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3995,13 +3895,17 @@ mod tests {
     }
 
     #[test]
-    fn checked_pattern_round_trip_preserves_membership() {
+    fn standalone_sparse_pattern_cannot_decode_without_owner() {
         let pattern = StructuralPattern::csr(3, 4, [0, 2, 3, 3], [0, 3, 2], provenance()).unwrap();
         let json = serde_json::to_string(&pattern).unwrap();
-        let decoded: StructuralPattern = serde_json::from_str(&json).unwrap();
+        assert!(serde_json::from_str::<StructuralPattern>(&json).is_err());
+        // Private representation replay is checked for its own storage
+        // integrity, but not exported as a semantic certificate.
+        let decoded = serde_json::from_str::<StructuralPatternWire>(&json)
+            .unwrap()
+            .replay()
+            .unwrap();
         assert_eq!(decoded, pattern);
-        assert!(decoded.contains(0, 3));
-        assert!(!decoded.contains(2, 0));
     }
 
     #[test]

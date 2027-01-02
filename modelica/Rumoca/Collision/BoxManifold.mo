@@ -92,6 +92,14 @@ package BoxManifold "World-frame contact between two finite oriented boxes"
       gap[1]:=hit[1];
       count:=1;
     end if;
+    annotation(Documentation(info="<html>
+<p>Supply the centre of A relative to B, with each box's world axes as matrix rows. Use
+half lengths for the dimensions and the same length unit for the margin. The normal
+points from B toward A. Add B's centre to each returned midpoint to obtain a world
+position.</p>
+<p>Only the first <code>count</code> rows are meaningful. A positive margin can include a
+small positive gap, so check the gap before interpreting a point as penetration.</p>
+</html>"));
   end contacts;
 
   function wrenches "Evaluate the material law at each shared contact midpoint"
@@ -121,4 +129,11 @@ package BoxManifold "World-frame contact between two finite oriented boxes"
       forceB:=forceB+coverage*fb; torqueB:=torqueB+coverage*tb;
     end for;
   end wrenches;
+  annotation(Documentation(info="<html>
+<p>Use <a href=\"modelica://Rumoca.Collision.BoxManifold.contacts\">contacts</a> to
+distinguish a face patch from an edge contact between oriented boxes. A face can
+return up to four midpoints, while an edge pair returns one. Use <code>count</code> to
+test for contact. The coverage factor can remain one even when the boxes are
+separated.</p>
+</html>"));
 end BoxManifold;

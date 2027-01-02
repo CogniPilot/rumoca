@@ -68,13 +68,15 @@ fn tree_with_enumeration(package_name: &str, enum_name: &str, literals: &[&str])
     let enum_class = ast::ClassDef {
         name: token(enum_name),
         class_type: rumoca_core::ClassType::Type,
-        enum_literals: literals
-            .iter()
-            .map(|literal| ast::EnumLiteral {
-                ident: token(literal),
-                description: Vec::new(),
-            })
-            .collect(),
+        enumeration: Some(ast::EnumDefinition::Explicit(
+            literals
+                .iter()
+                .map(|literal| ast::EnumLiteral {
+                    ident: token(literal),
+                    description: Vec::new(),
+                })
+                .collect(),
+        )),
         ..Default::default()
     };
     let mut package = ast::ClassDef {
@@ -127,9 +129,26 @@ fn lt_expr(lhs: ast::Expression, rhs: ast::Expression) -> ast::Expression {
     }
 }
 
+fn intrinsic_tree() -> ast::ClassTree {
+    let mut tree = ast::ClassTree::new();
+    for (name, id) in [("integer", 901), ("div", 902), ("mod", 903)] {
+        tree.scope_tree.add_predefined_member(
+            rumoca_core::ComponentPath::from_flat_path(name),
+            rumoca_core::DefId::new(id),
+        );
+    }
+    tree
+}
+
 fn func_call(path: &str, args: Vec<ast::Expression>) -> ast::Expression {
+    let mut comp = cref(path);
+    comp.set_target_def_id(
+        intrinsic_tree()
+            .scope_tree
+            .predefined_member(&rumoca_core::ComponentPath::from_flat_path(path)),
+    );
     ast::Expression::FunctionCall {
-        comp: cref(path),
+        comp,
         args,
         is_partial_application: false,
         span: rumoca_core::Span::DUMMY,
@@ -268,7 +287,7 @@ fn msl_math_tree() -> ast::ClassTree {
     };
     modelica.classes.insert("Math".to_string(), math);
 
-    let mut tree = ast::ClassTree::new();
+    let mut tree = intrinsic_tree();
     tree.definitions
         .classes
         .insert("Modelica".to_string(), modelica);
@@ -385,14 +404,9 @@ fn integer_div_operator_requires_exact_quotient() {
 
 #[test]
 fn integer_div_builtin_remains_truncating() {
-    let expr = ast::Expression::FunctionCall {
-        comp: cref("div"),
-        args: vec![int_expr(7), int_expr(2)],
-        is_partial_application: false,
-        span: rumoca_core::Span::DUMMY,
-    };
+    let expr = func_call("div", vec![int_expr(7), int_expr(2)]);
     let ctx = InstantiateEvalCtx {
-        tree: &ast::ClassTree::new(),
+        tree: &intrinsic_tree(),
         mod_env: &ast::ModificationEnvironment::new(),
         effective_components: &IndexMap::default(),
         resolvers: crate::eval_instantiate::Resolvers::new(
@@ -413,7 +427,7 @@ fn integer_builtin_floors_negative_real_during_instantiation() {
     };
     let expr = func_call("integer", vec![negative_fraction]);
     let ctx = InstantiateEvalCtx {
-        tree: &ast::ClassTree::new(),
+        tree: &intrinsic_tree(),
         mod_env: &ast::ModificationEnvironment::new(),
         effective_components: &IndexMap::default(),
         resolvers: crate::eval_instantiate::Resolvers::new(
@@ -1129,6 +1143,8 @@ fn predefined_real_id() -> rumoca_core::DefId {
 
 fn type_name(spelling: &str) -> ast::Name {
     ast::Name {
+        resolved_path: Vec::new(),
+        absolute: false,
         name: vec![token(spelling)],
         def_id: None,
     }
@@ -1137,6 +1153,8 @@ fn type_name(spelling: &str) -> ast::Name {
 /// A type reference carrying the registered predefined `Real` identity.
 fn real_type_name() -> ast::Name {
     ast::Name {
+        resolved_path: Vec::new(),
+        absolute: false,
         name: vec![token("Real")],
         def_id: Some(predefined_real_id()),
     }

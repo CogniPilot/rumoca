@@ -285,22 +285,28 @@ pub(crate) fn construct_with_evidence(
     let (external_tables, table_bindings) =
         native_tables::build_external_tables(flat, &analysis.constants)?;
 
-    let dae = dae::Dae::construct(source_map, |construction| {
-        build_checked(
-            flat,
-            &analysis,
-            &variable_plan,
-            &table_bindings,
-            construction,
-        )
-    })
-    .map_err(ToDaeError::from)?;
+    let root_kind = if flat.is_partial {
+        dae::DaeRootKind::Partial(dae::PartialRoot {
+            span: flat.root_class_span,
+        })
+    } else {
+        dae::DaeRootKind::Complete {
+            span: flat.root_class_span,
+        }
+    };
+    let dae =
+        dae::Dae::construct_with_metadata(source_map, root_kind, external_tables, |construction| {
+            build_checked(
+                flat,
+                &analysis,
+                &variable_plan,
+                &table_bindings,
+                construction,
+            )
+        })
+        .map_err(ToDaeError::from)?;
     Ok(crate::DaeConstructionResult {
-        dae: dae.with_external_tables(external_tables).with_partial_root(
-            flat.is_partial.then_some(dae::PartialRoot {
-                span: flat.root_class_span,
-            }),
-        ),
+        dae,
         balance_detail: analysis.balance,
         structural_selections: analysis.structural_selections,
         unevaluated_calls: analysis.unevaluated_calls,

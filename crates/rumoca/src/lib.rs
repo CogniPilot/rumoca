@@ -48,7 +48,7 @@ pub mod cli;
 #[cfg(feature = "scheduled-sim")]
 pub(crate) mod cache_cmd;
 #[cfg(any(feature = "scheduled-sim", feature = "fmu-packaging"))]
-mod compile_products;
+use rumoca_compile::compile_products;
 #[cfg(all(not(target_arch = "wasm32"), feature = "component-build"))]
 mod component_delivery;
 #[cfg(all(feature = "scheduled-sim", not(target_arch = "wasm32")))]
@@ -71,7 +71,7 @@ pub(crate) mod target_manifest;
 pub(crate) mod targets_cmd;
 
 pub use compiler::scene::{SceneContract, SceneManifest, SceneParticipant};
-pub use compiler::{CompilationResult, Compiler, DaeCompilationResult, TemplateIr};
+pub use compiler::{CompilationResult, Compiler, TemplateIr};
 pub use error::CompilerError;
 // In-memory twin of `compile --target`; public so template-target CI renders
 // through the exact CLI path (capability gates + name-dispatched renderers).

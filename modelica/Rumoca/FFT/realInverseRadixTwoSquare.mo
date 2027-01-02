@@ -37,4 +37,10 @@ algorithm
       {signIm[i]*rowsI[folded[i],col]+rowsR[folded[i],col+1] for i in 1:n},cosine,sine,order);
     z[:,col]:=lineR/(n*n);z[:,col+1]:=lineI/(n*n);
   end for;
+  annotation(Documentation(info="<html>
+<p>Pass the full complex spectrum as two square arrays of the same power-of-two side
+length. The inverse includes normalization and returns only the real part. Use
+<a href=\"modelica://Rumoca.FFT.radixTwoSquare\">radixTwoSquare</a> with <code>inverse =
+true</code> to inspect any imaginary component.</p>
+</html>"));
 end realInverseRadixTwoSquare;

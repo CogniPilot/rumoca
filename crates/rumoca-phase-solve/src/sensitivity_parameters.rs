@@ -122,9 +122,8 @@ fn classify(model: &dae::Dae) -> ParameterClassification {
             .filter(|(_, variable)| variable.role() == dae::VariableRole::Parameter)
         {
             let reason = exclusion(id, variable, &participants);
-            for name in (0..variable.scalar_count())
-                .filter_map(|scalar| variable.scalar_name(scalar))
-                .filter(|name| !name.starts_with("__"))
+            for name in
+                (0..variable.scalar_count()).filter_map(|scalar| variable.scalar_name(scalar))
             {
                 match reason {
                     Some(reason) => excluded.push(ExcludedParameter { name, reason }),

@@ -199,7 +199,8 @@ fn runtime(backend: Rc<Backend>) -> SolveRuntime {
                 StoreOutput { src: 3 },
             ]],
             "native_manifold_directional.mo",
-        ));
+        ))
+        .into();
     model.problem.continuous.manifold_projection_plan = solve::AlgebraicProjectionPlan {
         blocks: (vec![solve::AlgebraicProjectionBlock {
             rows: vec![0],
@@ -316,7 +317,7 @@ fn independent_runtime(backend: Rc<Backend>) -> SolveRuntime {
     model.problem.continuous.manifold_residual =
         solve::ComputeBlock::from_scalar_program_block(programs(false));
     model.artifacts.continuous.manifold_jacobian_v =
-        solve::ComputeBlock::from_scalar_program_block(programs(true));
+        solve::ComputeBlock::from_scalar_program_block(programs(true)).into();
     model.problem.continuous.manifold_projection_plan = solve::AlgebraicProjectionPlan {
         blocks: (vec![
             solve::AlgebraicProjectionBlock {

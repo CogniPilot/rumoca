@@ -18,6 +18,7 @@
 //! cargo test -p rumoca --features rdd2-metric-gates --test suite_gates
 //! ```
 
+mod clippy_policy;
 mod code_size_budget_test;
 mod dae_loc_trigger_test;
 mod diagnostic_code_registry_test;
@@ -32,6 +33,7 @@ mod rdd2_gate_environment;
 
 #[cfg(feature = "rdd2-metric-gates")]
 mod galec_review_surface;
+mod ir_assurance_registry_test;
 mod mls_formalization_manifest_test;
 mod modelica_layering_test;
 #[cfg(feature = "rdd2-metric-gates")]

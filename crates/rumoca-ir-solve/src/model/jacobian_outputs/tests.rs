@@ -430,3 +430,48 @@ fn projection_kernel_requires_one_source_and_one_destination_per_requested_row()
             .is_none()
     );
 }
+
+#[test]
+fn detached_false_negative_pattern_cannot_issue_projection_application() {
+    let directional = ScalarProgramBlock::with_source_span(
+        vec![vec![
+            LinearOp::LoadSeed { dst: 0, index: 0 },
+            LinearOp::LoadSeed { dst: 1, index: 1 },
+            LinearOp::Binary {
+                dst: 2,
+                op: BinaryOp::Add,
+                lhs: 0,
+                rhs: 1,
+            },
+            LinearOp::StoreOutput { src: 2 },
+        ]],
+        span().require_provenance("projection fixture").unwrap(),
+    )
+    .unwrap();
+    let plan = AlgebraicProjectionPlan {
+        blocks: vec![AlgebraicProjectionBlock {
+            rows: vec![0],
+            y_indices: vec![0, 1],
+            ..Default::default()
+        }]
+        .into(),
+    };
+    let provenance =
+        PatternProvenance::derived(PatternDerivation::DependencyPropagation, span()).unwrap();
+    let forged = StructuralPattern::from_row_dependencies(1, 2, &[vec![0]], provenance).unwrap();
+    let correct = StructuralPattern::derive_from_scalar_jvp(&directional, 1, 2, span()).unwrap();
+    let issue = |pattern| {
+        ContinuousStructuralArtifacts::derived(None, vec![pattern], vec![false], None, vec![], None)
+            .with_algebraic_output_evaluations(&plan, &directional, &directional, &directional)
+    };
+    assert!(
+        issue(forged).algebraic_projection()[0]
+            .jacobian_application()
+            .is_none()
+    );
+    assert!(
+        issue(correct).algebraic_projection()[0]
+            .jacobian_application()
+            .is_some()
+    );
+}

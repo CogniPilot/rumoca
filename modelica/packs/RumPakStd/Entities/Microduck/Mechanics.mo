@@ -136,4 +136,9 @@ package Mechanics "Drive, mass-property and rest-pose helpers for the Microduck 
     end for;
     height := -minimum+0.001;
   end initialHeight;
+  annotation(Documentation(info="<html>
+<p>For <code>tensor</code>, pass the three diagonal entries followed by xy, xz and yz in
+kg·m². The drive takes a commanded torque in N·m. The joint armature accounts for the
+reflected rotor inertia.</p>
+</html>"));
 end Mechanics;

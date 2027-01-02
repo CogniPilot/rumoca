@@ -216,4 +216,13 @@ positions can combine <code>dampedVelocity</code> and <code>bodyAngularStep</cod
     positionNext[8:size(position, 1)] := position[8:size(position, 1)]
       + step * velocity[7:size(velocity, 1)];
   end floatingPositionStep;
+  annotation(Documentation(info="<html>
+<p>Use <a href=\"modelica://Rumoca.MultiBodyLie.Integration.dampedEuler\">dampedEuler</a>
+when each position has a corresponding scalar velocity. Its input force already
+includes damping and constraint forces. The nonnegative damping coefficients specify
+the implicit part of the velocity update.</p>
+<p>For a free root stored with a quaternion, use
+<a href=\"modelica://Rumoca.MultiBodyLie.Integration.floatingPositionStep\">floatingPositionStep</a>.
+The position vector has one more entry than the velocity vector.</p>
+</html>"));
 end Integration;

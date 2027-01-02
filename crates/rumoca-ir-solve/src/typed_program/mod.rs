@@ -91,8 +91,8 @@ pub use runtime_tensor::{
 };
 pub use types::{
     SolveArithmeticProfile, SolveConstantOverflow, SolveIntegerDomain, SolveRealFormat,
-    SolveScalarType, SolveSubnormals, SolveTypeConstructionError, SolveValue, SolveValueKind,
-    SolveValueType,
+    SolveRealLiteralFacts, SolveScalarType, SolveSubnormals, SolveTypeConstructionError,
+    SolveValue, SolveValueKind, SolveValueType,
 };
 
 pub use host_forks::SolveHostForks;

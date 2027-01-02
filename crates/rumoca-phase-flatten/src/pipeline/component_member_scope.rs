@@ -364,11 +364,8 @@ impl Context {
     /// When every package that is not partial agrees on the value, that value
     /// answers: a partial interface's value is a placeholder its extensions
     /// override (`PartialMedium.substanceNames = {"unusablePartialMedium"}`),
-    /// never a value a model means. Otherwise the last exposure recorded
-    /// answers, deterministic because the exposing scopes are visited in
-    /// sorted order; refusing instead left references unresolved that main
-    /// resolves (`nS`, `dryair.R_s`). When concrete packages disagree, the
-    /// read is recorded for a warning (WF001).
+    /// never a value a model means. When concrete packages disagree, the read
+    /// is refused and recorded for a typed diagnostic before Flat publication.
     pub(crate) fn declaration_constant_value(
         &self,
         read: &rumoca_core::Reference,
@@ -382,19 +379,22 @@ impl Context {
         {
             return Some(agreed);
         }
-        let value = self.constant_values_by_def_id.get(&declaration)?;
-        if concrete.len() > 1
-            && !self
+        if concrete.len() > 1 {
+            if !self
                 .package_constant_ambiguities
                 .borrow()
                 .contains_key(&declaration)
-        {
-            let ambiguity = self.package_constant_ambiguity(read, declaration, &concrete, value);
-            self.package_constant_ambiguities
-                .borrow_mut()
-                .insert(declaration, ambiguity);
+            {
+                let ambiguity = self.package_constant_ambiguity(read, &concrete);
+                self.package_constant_ambiguities
+                    .borrow_mut()
+                    .insert(declaration, ambiguity);
+            }
+            return None;
         }
-        Some(value)
+        self.constant_values_by_declaration
+            .get(&declaration)
+            .and_then(Option::as_ref)
     }
 
     /// The values packages that are not partial expose for `declaration`, in
@@ -417,11 +417,8 @@ impl Context {
             .collect()
     }
 
-    /// The recorded ambiguities, sorted so the warnings do not depend on the
-    /// order the reads were answered in.
-    pub(crate) fn take_package_constant_ambiguities(
-        &self,
-    ) -> Vec<rumoca_ir_flat::PackageConstantAmbiguity> {
+    /// The recorded ambiguities, sorted so diagnostics do not depend on read order.
+    pub(crate) fn take_package_constant_ambiguities(&self) -> Vec<crate::PackageConstantAmbiguity> {
         let mut ambiguities: Vec<_> = self
             .package_constant_ambiguities
             .take()
@@ -435,38 +432,19 @@ impl Context {
         ambiguities
     }
 
-    /// The ambiguity of answering `read` with `used` while the `concrete`
-    /// packages disagree on the value of `declaration`.
+    /// The ambiguity of a read whose concrete exposures disagree.
     fn package_constant_ambiguity(
         &self,
         read: &rumoca_core::Reference,
-        declaration: rumoca_core::DefId,
         concrete: &[(&String, &rumoca_core::Expression)],
-        used: &rumoca_core::Expression,
-    ) -> rumoca_ir_flat::PackageConstantAmbiguity {
-        // The value used is the last exposure recorded, which may be a scope
-        // that is not one of the concrete packages; name it either way.
-        let used_package = self
-            .constant_exposing_scopes
-            .get(&declaration)
-            .into_iter()
-            .flatten()
-            .rev()
-            .find(|scope| {
-                self.constant_values_by_scope
-                    .get(&((*scope).clone(), declaration))
-                    .is_some_and(|value| value.semantically_eq_ignoring_spans(used))
-            })
-            .cloned()
-            .unwrap_or_else(|| "its declaration".to_string());
+    ) -> crate::PackageConstantAmbiguity {
         let mut packages: Vec<String> =
             concrete.iter().map(|(scope, _)| (*scope).clone()).collect();
         packages.sort_unstable();
         packages.dedup();
-        rumoca_ir_flat::PackageConstantAmbiguity {
+        crate::PackageConstantAmbiguity {
             constant: read.to_string(),
             packages,
-            used: used_package,
             span: read.span(),
         }
     }

@@ -75,4 +75,9 @@ package HullView "Section frames and edge offsets for hydrostatic overlays"
     starboardA=offset-beam*first;
     starboardB=offset-beam*last;
   end Edge;
+  annotation(Documentation(info="<html>
+<p>The surface grid uses zero-based linear indices. At the last column <code>across</code> is
+−1, which marks a missing neighbour. Skip that edge to avoid joining one row to the start of
+the next.</p>
+</html>"));
 end HullView;

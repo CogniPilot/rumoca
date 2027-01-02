@@ -76,22 +76,30 @@ pub(super) struct ToolConfigEntry {
     options: Arc<EditorToolOptions>,
     fmt_config: Option<ConfigStamp>,
     lint_config: Option<ConfigStamp>,
+    format_error: Option<ToolConfigError>,
+    lint_error: Option<ToolConfigError>,
 }
 
 impl ToolConfigEntry {
-    /// Whether the config files this entry was built from are unchanged.
-    fn is_current_for(&self, dir: &Path) -> std::result::Result<bool, ToolConfigError> {
-        let fmt_config = config_stamp(rumoca_tool_fmt::find_config(dir), "formatter")?;
-        let lint_config = config_stamp(rumoca_tool_lint::find_config(dir), "linter")?;
-        Ok(self.fmt_config == fmt_config && self.lint_config == lint_config)
+    /// Formatting revalidates its own config only. The linter's cache has
+    /// independent validity and is invalidated by document config changes.
+    fn format_is_current_for(&self, dir: &Path) -> bool {
+        self.format_error.is_none()
+            && find_format_stamp(dir).is_ok_and(|stamp| stamp == self.fmt_config)
     }
 }
 
-fn config_stamp(
-    path: Option<PathBuf>,
-    tool: &str,
-) -> std::result::Result<Option<ConfigStamp>, ToolConfigError> {
-    path.map(|path| ConfigStamp::of(path, tool)).transpose()
+fn find_format_stamp(dir: &Path) -> std::result::Result<Option<ConfigStamp>, ToolConfigError> {
+    let path = rumoca_tool_fmt::find_config(dir)
+        .map_err(|error| ToolConfigError::load(dir, "formatter", error))?;
+    path.map(|path| ConfigStamp::of(path, "formatter"))
+        .transpose()
+}
+
+fn find_lint_stamp(dir: &Path) -> std::result::Result<Option<ConfigStamp>, ToolConfigError> {
+    let path = rumoca_tool_lint::find_config(dir)
+        .map_err(|error| ToolConfigError::load(dir, "linter", error))?;
+    path.map(|path| ConfigStamp::of(path, "linter")).transpose()
 }
 
 fn load_format_overrides(
@@ -106,29 +114,36 @@ fn load_lint_options(path: &Path) -> std::result::Result<LintOptions, ToolConfig
         .map_err(|error| ToolConfigError::load(path, "linter", error))
 }
 
-/// Load the formatter/linter configuration that applies to `dir`.
-pub(super) fn resolve_editor_tool_options(
-    dir: &Path,
-) -> std::result::Result<ToolConfigEntry, ToolConfigError> {
-    let fmt_config_path = rumoca_tool_fmt::find_config(dir);
-    let format_overrides = match fmt_config_path.as_deref() {
-        Some(path) => load_format_overrides(path)?,
-        None => PartialFormatOptions::default(),
-    };
-    let lint_config_path = rumoca_tool_lint::find_config(dir);
-    let lint = match lint_config_path.as_deref() {
-        Some(path) => load_lint_options(path)?,
-        None => LintOptions::default(),
-    };
+/// Load each profile independently. Failure in one tool cannot erase the
+/// valid options of the other, and the failed profile carries its own error.
+fn load_profile<T: Default>(
+    stamp: std::result::Result<Option<ConfigStamp>, ToolConfigError>,
+    load: impl FnOnce(&Path) -> std::result::Result<T, ToolConfigError>,
+) -> (Option<ConfigStamp>, T, Option<ToolConfigError>) {
+    match stamp {
+        Ok(Some(stamp)) => match load(&stamp.path) {
+            Ok(options) => (Some(stamp), options, None),
+            Err(error) => (Some(stamp), T::default(), Some(error)),
+        },
+        Ok(None) => (None, T::default(), None),
+        Err(error) => (None, T::default(), Some(error)),
+    }
+}
 
-    Ok(ToolConfigEntry {
+pub(super) fn resolve_editor_tool_options(dir: &Path) -> ToolConfigEntry {
+    let (fmt_config, format_overrides, format_error) =
+        load_profile(find_format_stamp(dir), load_format_overrides);
+    let (lint_config, lint, lint_error) = load_profile(find_lint_stamp(dir), load_lint_options);
+    ToolConfigEntry {
         options: Arc::new(EditorToolOptions {
             format_overrides,
             lint,
         }),
-        fmt_config: config_stamp(fmt_config_path, "formatter")?,
-        lint_config: config_stamp(lint_config_path, "linter")?,
-    })
+        fmt_config,
+        lint_config,
+        format_error,
+        lint_error,
+    }
 }
 
 /// The directory a document's tool config is resolved from.
@@ -148,54 +163,59 @@ impl ModelicaLanguageServer {
         uri_path: &str,
     ) -> std::result::Result<Arc<EditorToolOptions>, ToolConfigError> {
         let dir = config_dir_for_document(uri_path);
-        if let Some(entry) = self.tool_config_cache.read().await.get(&dir) {
-            return Ok(Arc::clone(&entry.options));
+        let cached = self.tool_config_cache.read().await.get(&dir).cloned();
+        let entry = match cached {
+            Some(entry) => entry,
+            None => self.resolve_and_cache_tool_options(dir).await,
+        };
+        match entry.lint_error {
+            Some(error) => Err(error),
+            None => Ok(entry.options),
         }
-        self.resolve_and_cache_tool_options(dir).await
     }
 
-    /// Tool options for a document, revalidating the recorded config files
-    /// first. Used by user-initiated requests (formatting), where one `stat`
-    /// per config file is far cheaper than serving a stale profile.
+    /// User-initiated formatting only depends on the formatter's validity.
     pub(super) async fn refreshed_tool_options_for_document(
         &self,
         uri_path: &str,
     ) -> std::result::Result<Arc<EditorToolOptions>, ToolConfigError> {
         let dir = config_dir_for_document(uri_path);
         let cached = self.tool_config_cache.read().await.get(&dir).cloned();
-        if let Some(entry) = cached
-            && entry.is_current_for(&dir)?
-        {
-            return Ok(Arc::clone(&entry.options));
+        let entry = match cached {
+            Some(entry) if entry.format_is_current_for(&dir) => entry,
+            _ => self.resolve_and_cache_tool_options(dir).await,
+        };
+        match entry.format_error {
+            Some(error) => Err(error),
+            None => Ok(entry.options),
         }
-        self.resolve_and_cache_tool_options(dir).await
     }
 
-    async fn resolve_and_cache_tool_options(
-        &self,
-        dir: PathBuf,
-    ) -> std::result::Result<Arc<EditorToolOptions>, ToolConfigError> {
-        let entry = resolve_editor_tool_options(&dir)?;
+    async fn resolve_and_cache_tool_options(&self, dir: PathBuf) -> ToolConfigEntry {
+        let entry = resolve_editor_tool_options(&dir);
         self.clear_tool_config_diagnostics(&entry).await;
-        let options = Arc::clone(&entry.options);
-        self.tool_config_cache.write().await.insert(dir, entry);
-        Ok(options)
+        for error in [&entry.format_error, &entry.lint_error]
+            .into_iter()
+            .flatten()
+        {
+            self.publish_tool_config_error(error).await;
+        }
+        self.tool_config_cache
+            .write()
+            .await
+            .insert(dir, entry.clone());
+        entry
     }
 
-    /// Continue lint/compile diagnostics with defaults only after publishing
-    /// the configuration failure. Failed loads are never cached, so repairing
-    /// the file takes effect on the next request.
+    /// Continue compile/lint diagnostics with defaults after reporting the
+    /// linter's own configuration failure, not an unrelated formatter error.
     pub(super) async fn tool_options_for_document_or_default(
         &self,
         uri_path: &str,
     ) -> Arc<EditorToolOptions> {
-        match self.tool_options_for_document(uri_path).await {
-            Ok(options) => options,
-            Err(error) => {
-                self.publish_tool_config_error(&error).await;
-                Arc::new(EditorToolOptions::default())
-            }
-        }
+        self.tool_options_for_document(uri_path)
+            .await
+            .unwrap_or_default()
     }
 
     async fn publish_tool_config_error(&self, error: &ToolConfigError) {
@@ -222,10 +242,13 @@ impl ModelicaLanguageServer {
     }
 
     async fn clear_tool_config_diagnostics(&self, entry: &ToolConfigEntry) {
-        for stamp in [&entry.fmt_config, &entry.lint_config]
-            .into_iter()
-            .flatten()
-        {
+        for (stamp, error) in [
+            (&entry.fmt_config, &entry.format_error),
+            (&entry.lint_config, &entry.lint_error),
+        ] {
+            let (Some(stamp), None) = (stamp, error) else {
+                continue;
+            };
             let Ok(uri) = Url::from_file_path(&stamp.path) else {
                 continue;
             };
@@ -305,7 +328,7 @@ mod tests {
         )
         .expect("write lint config");
 
-        let entry = resolve_editor_tool_options(&dir).expect("valid tool configs");
+        let entry = resolve_editor_tool_options(&dir);
         assert_eq!(
             entry.options.format_overrides.profile,
             Some(rumoca_tool_fmt::FormatProfile::Canonical)
@@ -321,14 +344,14 @@ mod tests {
             entry.options.lint.disabled_rules
         );
         assert!(
-            entry.is_current_for(&dir).expect("config stamps"),
+            entry.format_is_current_for(&dir),
             "freshly resolved entry is current"
         );
 
         std::fs::remove_file(dir.join(".rumoca_fmt.toml")).expect("cleanup fmt");
         std::fs::remove_file(dir.join(".rumoca_lint.toml")).expect("cleanup lint");
         assert!(
-            !entry.is_current_for(&dir).expect("removed configs"),
+            !entry.format_is_current_for(&dir),
             "removing the config files must invalidate the entry"
         );
     }
@@ -341,11 +364,40 @@ mod tests {
         std::fs::write(&path, "profile = [\n").expect("write malformed config");
 
         let error = resolve_editor_tool_options(&dir)
-            .expect_err("malformed formatter config must not become cached defaults");
+            .format_error
+            .expect("malformed formatter config must have its own error");
 
         assert!(error.to_string().contains("formatter configuration"));
         assert!(error.to_string().contains(&path.display().to_string()));
         std::fs::remove_file(path).expect("cleanup config");
+    }
+
+    #[test]
+    fn failed_tool_profile_cannot_discard_the_other_profile() {
+        let dir = std::env::temp_dir().join("rumoca_lsp_independent_tool_config");
+        std::fs::create_dir_all(&dir).unwrap();
+        let fmt = dir.join(".rumoca_fmt.toml");
+        let lint = dir.join(".rumoca_lint.toml");
+        std::fs::write(&fmt, "profile = [").unwrap();
+        std::fs::write(&lint, "disabled_rules = [\"naming-convention\"]").unwrap();
+        let entry = resolve_editor_tool_options(&dir);
+        assert!(entry.format_error.is_some() && entry.lint_error.is_none());
+        assert!(
+            entry
+                .options
+                .lint
+                .disabled_rules
+                .contains(&"naming-convention".to_string())
+        );
+        std::fs::write(&fmt, "profile = \"canonical\"").unwrap();
+        std::fs::write(&lint, "disabled_rules = [").unwrap();
+        let entry = resolve_editor_tool_options(&dir);
+        assert!(entry.format_error.is_none() && entry.lint_error.is_some());
+        assert_eq!(
+            entry.options.format_overrides.profile,
+            Some(rumoca_tool_fmt::FormatProfile::Canonical)
+        );
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

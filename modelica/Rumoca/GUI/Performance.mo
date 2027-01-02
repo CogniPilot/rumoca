@@ -208,4 +208,10 @@ package Performance "Timeline projections for committed presentations and measur
     valid = noEvent(if spanMs > 0 then 1 else 0);
     perFrameMs = noEvent(if spanMs > 0 then durationMs/spanMs*targetMs else 0);
   end TimingCost;
+  annotation(Documentation(info="<html>
+<p>Read presentation gaps separately from changes of displayed state. A redraw can repeat a
+state. A running job can affect the peak before it finishes, while deadline statistics use
+completed jobs. See <a href=\"modelica://Rumoca.GUI.FrameRate\">FrameRate</a> for the interval
+counters.</p>
+</html>"));
 end Performance;

@@ -1,5 +1,8 @@
 //! Compile-time source provenance for CLI and binding artifacts.
 
+#[cfg(test)]
+mod build_identity_tests;
+
 include!(concat!(env!("OUT_DIR"), "/build_identity.rs"));
 
 /// The identity of the source state this crate was built from.
@@ -27,6 +30,3 @@ pub fn build_identity() -> Option<&'static str> {
 pub fn build_merge_parents() -> Option<&'static [&'static str]> {
     BUILD_MERGE_PARENTS
 }
-
-#[cfg(test)]
-mod build_identity_tests;

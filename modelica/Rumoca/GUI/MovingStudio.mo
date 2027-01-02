@@ -211,4 +211,9 @@ package MovingStudio "Inspection views and controls for the Moving Company labor
     distance = noEvent(if allCells>0 then max((width+.1*depth)/max(aspect,.0001),depth+.1*width)*1.78+.25*depth
       elseif inspect>0 then 4.2 else 41);
   end FleetView;
+  annotation(Documentation(info="<html>
+<p>The inspection views share a layout with the training grid. Convert pointer motion in
+logical pixels for view changes. A ground-plane selection must fall in an occupied cell,
+outside the margin.</p>
+</html>"));
 end MovingStudio;

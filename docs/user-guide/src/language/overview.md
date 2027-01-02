@@ -1,45 +1,52 @@
 # Modeling with Equations
 
-This chapter explains the core ideas of equation-based modeling as Rumoca
-implements them. It is not a full Modelica tutorial — the
-[Modelica Language Specification](https://specification.modelica.org/) is the
-authority — but it covers what you need to write and read most models.
+Start with the [cooling model](../getting-started/first-model.md).
+The same equation can describe a measured trajectory or predict a new one.
+The [Modelica Language Specification](https://specification.modelica.org/)
+defines the language. See [support status](./support-status.md) for current limits.
 
 ## Equations, Not Assignments
 
-A Modelica `equation` declares a relationship that must hold at every instant.
-The compiler — not you — decides which variable each equation solves for,
-in what order, and which variables become integrator states. This is why you
-can write `m * der(v) = f` instead of `der(v) := f / m`, and why models stay
-readable as they grow: adding a component adds equations, and the compiler
-re-sorts the whole system.
+The equation `m * der(v) = f` relates mass, acceleration and force. A known
+force and positive mass determine acceleration. A prescribed acceleration
+and known mass determine the required force. The surrounding equations and
+known inputs determine which quantity to solve for.
 
-A model is *balanced* when it has exactly one equation per unknown. Rumoca
-checks this during compilation and reports counts when they disagree.
+In an `algorithm` section, `:=` assigns a value and statement order matters.
+In an `equation` section, `=` states a relation. Count scalar equations and
+unknowns after expanding components and connections. Matching counts are
+necessary for balance, but two copies of the same equation can still leave
+an unknown undetermined.
 
 ## Variability
 
-Every variable has a *variability* that tells the compiler how it can change:
+Variability describes when a quantity can change. Input and output prefixes
+separately describe the direction of information across an interface.
 
 | Declaration | Meaning |
 |---|---|
-| `constant Real c = 2.0` | Fixed forever, usable in types and array sizes |
-| `parameter Real k = 1.0` | Fixed during a run, settable between runs |
+| `constant Real c = 2.0` | Known during translation. Use an Integer for a numeric array extent |
+| `parameter Real k = 1.0` | Fixed during a run. Structural values can require recompilation |
 | `discrete Real u` | Changes only at events, holds its value between them |
 | `Real x` | Continuous-time variable |
-| `input Real f` / `output Real y` | Causal connectors for the model boundary; interactive simulation routes signals to `input`s |
+| `input Real f` / `output Real y` | Boundary signals. A host can supply an input and read an output |
 
 ## States and Initial Values
 
-A continuous variable that appears under `der(...)` becomes a *state*. Give
-states an initial value with the `start` attribute:
+In a simple ODE, a variable such as `x` in `der(x) = -x` is a state.
+A solver needs a consistent initial state. This declaration supplies a
+starting guess for an ordinary continuous Real.
 
 ```modelica,fragment,context-state
 Real x(start = 1.0);
 ```
 
-Variables without `der()` are *algebraic*: solved from the equation system
-at each step rather than integrated.
+To require `x = 1` at initialization, use `Real x(start=1, fixed=true)`
+or supply an equivalent `initial equation`. Avoid specifying the same
+condition twice. In a constrained system the compiler may choose other
+independent states. A quantity such as the spring force in
+[HangingMass](../getting-started/first-model.md#adding-a-second-state)
+comes from the algebraic equations.
 
 ## A Worked Example
 
@@ -109,7 +116,7 @@ Modelica organizes code in classes:
 - `connector` — interface definitions used by `connect(...)`.
 
 Classes compose by *instantiation* (declaring a component of another class)
-and *inheritance* (`extends`). Modifications customize an instance in place:
+and *inheritance* (`extends`). A modification such as `area = 2.0` customizes one instance.
 
 Here is a minimal ideal tank and its hydraulic connector. Unconnected ports
 have zero flow. Connected ports have equal head, and their flows sum to zero:
@@ -132,8 +139,11 @@ equation
 end Tank;
 ```
 
-The following composition uses that `Tank` definition. Compile both blocks
-together. With no external inflow, their initial common head remains constant.
+Save both blocks in `TwoTanks.mo` and run
+`rumoca sim TwoTanks.mo --model TwoTanks -o tanks.csv`.
+The direct connection forces equal heads. Both start at 1 and stay there
+with zero flow. To see gradual equalization from unequal heads, you would
+need a flow resistance between the tanks.
 
 ```modelica,fragment,context-tanks
 model TwoTanks
@@ -150,17 +160,17 @@ modeling works without manually wiring every force and current.
 
 ## What the Compiler Does With Your Equations
 
-When you press run, Rumoca:
+A simulation involves several compiler stages.
 
-1. parses and resolves the model and everything it references,
-2. type-checks and instantiates components with their modifications,
-3. flattens the class hierarchy and `connect` sets into one equation system,
-4. sorts and analyzes the system structurally (matching equations to
-   unknowns, finding simultaneous blocks, tearing algebraic loops),
-5. hands the prepared system to a numerical solver.
+1. Rumoca parses the source and resolves names.
+2. It instantiates components with their modifications and checks types.
+3. It flattens the class hierarchy and `connect` sets into one equation system.
+4. It sorts and analyzes the system structurally (matching equations to
+   unknowns, finding simultaneous blocks, tearing algebraic loops).
+5. It hands the prepared system to a numerical solver.
 
-You can watch each stage with `rumoca compile --emit <stage>` and
-`--inspect structure` — see
+Inspect selected stages with `rumoca compile TwoTanks.mo --model TwoTanks --emit flat-mo` or
+replace `--emit flat-mo` with `--inspect structure` — see
 [Inspecting and Debugging Models](../simulation/inspect.md). The full
 pipeline is documented for contributors in the
 [Rumoca Dev Guide](https://cognipilot.github.io/rumoca/dev-guide/) book.

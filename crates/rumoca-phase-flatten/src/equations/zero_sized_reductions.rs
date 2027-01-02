@@ -1,152 +1,60 @@
 use super::*;
 
-// SPEC_0021: Exception - exhaustive expression-tree rewrite over AST variants.
-#[allow(clippy::too_many_lines)]
 pub(super) fn simplify_zero_sized_reductions(
     ctx: &Context,
     expr: &ast::Expression,
     prefix: &ast::QualifiedName,
 ) -> ast::Expression {
+    use ast::Expression;
+    let child = |value: &ast::Expression| simplify_zero_sized_reductions(ctx, value, prefix);
     match expr {
-        ast::Expression::FunctionCall {
-            comp,
-            args,
-            is_partial_application,
-            span,
-        } => {
-            if args.len() == 1
-                && expression_is_statically_zero_sized(ctx, &args[0], prefix)
-                && let Some(neutral) = zero_sized_reduction_neutral(comp, *span)
-            {
-                return neutral;
-            }
-
-            ast::Expression::FunctionCall {
-                comp: comp.clone(),
-                args: args
-                    .iter()
-                    .map(|arg| simplify_zero_sized_reductions(ctx, arg, prefix))
-                    .collect(),
-                is_partial_application: *is_partial_application,
-                span: *span,
-            }
+        Expression::FunctionCall {
+            comp, args, span, ..
+        } if let [argument] = args.as_slice()
+            && expression_is_statically_zero_sized(ctx, argument, prefix)
+            && let Some(neutral) = zero_sized_reduction_neutral(comp, *span) =>
+        {
+            return neutral;
         }
-        ast::Expression::Binary { op, lhs, rhs, span } => ast::Expression::Binary {
-            op: op.clone(),
-            lhs: Arc::new(simplify_zero_sized_reductions(ctx, lhs, prefix)),
-            rhs: Arc::new(simplify_zero_sized_reductions(ctx, rhs, prefix)),
-            span: *span,
-        },
-        ast::Expression::Unary { op, rhs, span } => ast::Expression::Unary {
-            op: op.clone(),
-            rhs: Arc::new(simplify_zero_sized_reductions(ctx, rhs, prefix)),
-            span: *span,
-        },
-        ast::Expression::Parenthesized { inner, span } => ast::Expression::Parenthesized {
-            inner: Arc::new(simplify_zero_sized_reductions(ctx, inner, prefix)),
-            span: *span,
-        },
-        ast::Expression::If {
-            branches,
-            else_branch,
-            span,
-        } => ast::Expression::If {
-            branches: branches
-                .iter()
-                .map(|(condition, value)| {
-                    (
-                        simplify_zero_sized_reductions(ctx, condition, prefix),
-                        simplify_zero_sized_reductions(ctx, value, prefix),
-                    )
-                })
-                .collect(),
-            else_branch: Arc::new(simplify_zero_sized_reductions(ctx, else_branch, prefix)),
-            span: *span,
-        },
-        ast::Expression::Array {
-            elements,
-            kind,
-            span,
-        } => ast::Expression::Array {
-            elements: elements
-                .iter()
-                .map(|element| simplify_zero_sized_reductions(ctx, element, prefix))
-                .collect(),
-            kind: *kind,
-            span: *span,
-        },
-        ast::Expression::Tuple { elements, span } => ast::Expression::Tuple {
-            elements: elements
-                .iter()
-                .map(|element| simplify_zero_sized_reductions(ctx, element, prefix))
-                .collect(),
-            span: *span,
-        },
-        ast::Expression::Range {
-            start,
-            step,
-            end,
-            span,
-        } => ast::Expression::Range {
-            start: Arc::new(simplify_zero_sized_reductions(ctx, start, prefix)),
-            step: step
-                .as_ref()
-                .map(|step| Arc::new(simplify_zero_sized_reductions(ctx, step, prefix))),
-            end: Arc::new(simplify_zero_sized_reductions(ctx, end, prefix)),
-            span: *span,
-        },
-        ast::Expression::ArrayComprehension {
+        // A comprehension that survives expansion retains its binders. Only
+        // the body and filter are values in this pass, never the index domains.
+        Expression::ArrayComprehension {
             expr,
             indices,
             filter,
             span,
-        } => ast::Expression::ArrayComprehension {
-            expr: Arc::new(simplify_zero_sized_reductions(ctx, expr, prefix)),
-            indices: indices.clone(),
-            filter: filter
-                .as_ref()
-                .map(|filter| Arc::new(simplify_zero_sized_reductions(ctx, filter, prefix))),
-            span: *span,
-        },
-        ast::Expression::ArrayIndex {
-            base,
-            subscripts,
-            span,
-        } => ast::Expression::ArrayIndex {
-            base: Arc::new(simplify_zero_sized_reductions(ctx, base, prefix)),
-            subscripts: subscripts.clone(),
-            span: *span,
-        },
-        ast::Expression::FieldAccess {
-            base,
-            field,
-            field_def_id,
-            span,
-        } => ast::Expression::FieldAccess {
-            base: Arc::new(simplify_zero_sized_reductions(ctx, base, prefix)),
-            field: field.clone(),
-            field_def_id: *field_def_id,
-            span: *span,
-        },
-        ast::Expression::NamedArgument { name, value, span } => ast::Expression::NamedArgument {
-            name: name.clone(),
-            value: Arc::new(simplify_zero_sized_reductions(ctx, value, prefix)),
-            span: *span,
-        },
-        ast::Expression::Modification {
+        } => {
+            return Expression::ArrayComprehension {
+                expr: Arc::new(child(expr)),
+                indices: indices.clone(),
+                filter: filter.as_deref().map(child).map(Arc::new),
+                span: *span,
+            };
+        }
+        Expression::NamedArgument { name, value, span } => {
+            return Expression::NamedArgument {
+                name: name.clone(),
+                value: Arc::new(child(value)),
+                span: *span,
+            };
+        }
+        Expression::Modification {
             target,
             value,
             span,
-        } => ast::Expression::Modification {
-            target: target.clone(),
-            value: Arc::new(simplify_zero_sized_reductions(ctx, value, prefix)),
-            span: *span,
-        },
-        ast::Expression::ClassModification { .. }
-        | ast::Expression::ComponentReference(_)
-        | ast::Expression::Terminal { .. }
-        | ast::Expression::Empty { .. } => expr.clone(),
+        } => {
+            return Expression::Modification {
+                target: target.clone(),
+                value: Arc::new(child(value)),
+                span: *span,
+            };
+        }
+        _ => {}
     }
+    let Ok(mapped) = array_rewrite::map_values(expr, expr.span(), |value| {
+        Ok::<_, std::convert::Infallible>(child(value))
+    });
+    mapped
 }
 
 fn expression_is_statically_zero_sized(
@@ -369,6 +277,65 @@ mod tests {
             return None;
         };
         Some(token.text.as_ref())
+    }
+
+    #[test]
+    fn array_passes_preserve_their_distinct_conditional_spans() {
+        let source = rumoca_core::SourceId::from_source_name("array_passes.mo");
+        let enclosing = rumoca_core::Span::from_offsets(source, 3, 80);
+        let inner = rumoca_core::Span::from_offsets(source, 10, 60);
+        let ctx = Context::new();
+        let prefix = ast::QualifiedName::from_dotted("tank");
+        let expr = ast::Expression::If {
+            branches: vec![(var_ref(&["enabled"]), var_ref(&["a"]))],
+            else_branch: Arc::new(var_ref(&["b"])),
+            span: inner,
+        };
+        let expanded = expand_array_comprehensions_in_expression(&ctx, &expr, &prefix, enclosing)
+            .expect("scalar conditional");
+        assert_eq!(expanded.span(), enclosing);
+        assert_eq!(
+            simplify_zero_sized_reductions(&ctx, &expr, &prefix).span(),
+            inner
+        );
+    }
+
+    #[test]
+    fn zero_size_rewrite_visits_values_but_preserves_index_domains() {
+        let mut ctx = Context::new();
+        ctx.values
+            .dimensions_mut()
+            .insert("tank.topPorts".to_string(), vec![0]);
+        let prefix = ast::QualifiedName::from_dotted("tank");
+        let reduction = call("sum", vec![var_ref(&["topPorts", "m_flow"])]);
+        let value = ast::Expression::NamedArgument {
+            name: Token {
+                text: Arc::from("flow"),
+                ..Token::default()
+            },
+            value: Arc::new(reduction.clone()),
+            span: reduction.span(),
+        };
+        let expr = ast::Expression::ArrayIndex {
+            base: Arc::new(call("g", vec![value])),
+            subscripts: vec![ast::Subscript::Expression(reduction.clone())],
+            span: reduction.span(),
+        };
+        let lowered = simplify_zero_sized_reductions(&ctx, &expr, &prefix);
+        let ast::Expression::ArrayIndex {
+            base, subscripts, ..
+        } = lowered
+        else {
+            unreachable!("the indexed expression remains indexed")
+        };
+        assert_eq!(subscripts, vec![ast::Subscript::Expression(reduction)]);
+        let ast::Expression::FunctionCall { args, .. } = &*base else {
+            unreachable!("g remains a call")
+        };
+        let [ast::Expression::NamedArgument { value, .. }] = args.as_slice() else {
+            unreachable!("the named argument retains its name")
+        };
+        assert_eq!(literal_text(value), Some("0"));
     }
 
     #[test]

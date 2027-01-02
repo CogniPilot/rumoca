@@ -2,6 +2,7 @@
 use crate::kernel;
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
+// SPEC_0021: Exception - only compiler-generated Rust is included; template complexity is governed at its emitter.
 #[allow(
     dead_code,
     unexpected_cfgs,

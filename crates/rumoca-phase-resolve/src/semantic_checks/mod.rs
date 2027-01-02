@@ -4,14 +4,6 @@
 //! that can be validated purely from the AST without needing type information
 //! or instance data.
 
-use rumoca_core::{DefId, SourceId, Span};
-use rumoca_core::{Diagnostic, PrimaryLabel, SourceMap};
-use rumoca_ir_ast as ast;
-use rumoca_ir_ast::{
-    Visitor, walk_equation_default, walk_expression_default, walk_statement_default,
-};
-use std::collections::{BTreeSet, HashMap, HashSet};
-
 mod annotations;
 mod builtin_calls;
 mod clocks;
@@ -27,6 +19,15 @@ mod state_machines;
 mod streams;
 mod type_roots;
 mod visibility;
+
+use rumoca_core::{DefId, SourceId, Span};
+use rumoca_core::{Diagnostic, PrimaryLabel, SourceMap};
+use rumoca_ir_ast as ast;
+use rumoca_ir_ast::{
+    Visitor, walk_equation_default, walk_expression_default, walk_statement_default,
+};
+use std::collections::{BTreeSet, HashMap, HashSet};
+
 use annotations::*;
 use builtin_calls::*;
 use clocks::*;
@@ -976,7 +977,7 @@ fn effective_partial(class: &ClassDef, def: &StoredDefinition) -> bool {
             && current.initial_equations.is_empty()
             && current.algorithms.is_empty()
             && current.initial_algorithms.is_empty()
-            && current.enum_literals.is_empty()
+            && !current.is_enumeration()
             && current.extends.len() == 1;
         if !is_alias {
             return false;

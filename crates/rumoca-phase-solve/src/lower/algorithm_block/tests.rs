@@ -2,6 +2,7 @@ mod bounded_selection;
 mod bounded_store;
 mod coverage_regressions;
 mod row_contraction;
+mod startup_reads;
 
 use super::*;
 use rumoca_core::SourceId;

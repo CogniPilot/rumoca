@@ -1,5 +1,8 @@
+mod file_budget;
+
 use anyhow::{Context, Result, bail};
 use clap::Args;
+use proc_macro2::{Delimiter, TokenTree};
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::fs;
@@ -55,102 +58,66 @@ struct ReviewAudit {
 struct ReviewRule {
     id: &'static str,
     severity: &'static str,
-    needles: fn() -> Vec<String>,
+    trigger: Trigger,
+}
+
+enum Trigger {
+    Text(&'static [&'static str]),
+    UnsafeBlock,
 }
 
 const REVIEW_RULES: &[ReviewRule] = &[
     ReviewRule {
         id: "silent-default",
         severity: "high",
-        needles: silent_default_needles,
+        trigger: Trigger::Text(&["unwrap_or(0.0)", "unwrap_or_default()", "Value::UNDEFINED"]),
     },
     ReviewRule {
         id: "source-provenance",
         severity: "high",
-        needles: source_provenance_needles,
+        trigger: Trigger::Text(&["SourceId(0)", "Span::DUMMY"]),
     },
     ReviewRule {
         id: "panic-discipline",
         severity: "medium",
-        needles: panic_discipline_needles,
+        trigger: Trigger::Text(&[
+            concat!("panic", "!("),
+            concat!("todo", "!("),
+            concat!("unimplemented", "!("),
+        ]),
     },
     ReviewRule {
         id: "unsafe-added",
         severity: "high",
-        needles: unsafe_needles,
+        trigger: Trigger::UnsafeBlock,
     },
     ReviewRule {
         id: "expect-audit",
         severity: "medium",
-        needles: expect_needles,
+        trigger: Trigger::Text(&[".expect("]),
     },
     ReviewRule {
         id: "unordered-collection-audit",
         severity: "low",
-        needles: unordered_collection_needles,
+        trigger: Trigger::Text(&[
+            "HashMap<",
+            "HashSet<",
+            "std::collections::HashMap",
+            "std::collections::HashSet",
+        ]),
     },
     ReviewRule {
         id: "float-epsilon-audit",
         severity: "low",
-        needles: float_epsilon_needles,
+        trigger: Trigger::Text(&["f64::EPSILON"]),
     },
 ];
 
-fn silent_default_needles() -> Vec<String> {
-    ["unwrap_or(0.0)", "unwrap_or_default()", "Value::UNDEFINED"]
-        .into_iter()
-        .map(str::to_string)
-        .collect()
-}
-
-fn source_provenance_needles() -> Vec<String> {
-    ["SourceId(0)", "Span::DUMMY"]
-        .into_iter()
-        .map(str::to_string)
-        .collect()
-}
-
-fn panic_discipline_needles() -> Vec<String> {
-    [
-        concat!("panic", "!("),
-        concat!("todo", "!("),
-        concat!("unimplemented", "!("),
-    ]
-    .into_iter()
-    .map(str::to_string)
-    .collect()
-}
-
-fn unsafe_needles() -> Vec<String> {
-    [concat!("unsafe", " {")]
-        .into_iter()
-        .map(str::to_string)
-        .collect()
-}
-
-fn expect_needles() -> Vec<String> {
-    [".expect("].into_iter().map(str::to_string).collect()
-}
-
-fn unordered_collection_needles() -> Vec<String> {
-    [
-        "HashMap<",
-        "HashSet<",
-        "std::collections::HashMap",
-        "std::collections::HashSet",
-    ]
-    .into_iter()
-    .map(str::to_string)
-    .collect()
-}
-
-fn float_epsilon_needles() -> Vec<String> {
-    ["f64::EPSILON"].into_iter().map(str::to_string).collect()
-}
-
 pub(crate) fn run(args: ReviewScanArgs, repo_root: &Path) -> Result<()> {
     let files = changed_rust_files(repo_root, &args.base, &args.head)?;
-    let findings = scan_files(repo_root, &files)?;
+    let budget = file_budget::Budget::for_review(repo_root, &args.base, &args.head)?;
+    let mut findings = budget.changes();
+    findings.extend(scan_files(repo_root, &files, &budget)?);
     if let Some(out) = args.audit_out.as_ref() {
         write_audit(repo_root, out)?;
     }
@@ -240,13 +207,18 @@ fn build_repo_audit(repo_root: &Path) -> Result<ReviewAudit> {
     Ok(audit)
 }
 
+// Number before filtering so both reports refer to the original source.
+fn review_lines(content: &str) -> impl Iterator<Item = (usize, &str)> {
+    content
+        .lines()
+        .enumerate()
+        .filter(|(_, line)| !line.trim_start().starts_with("//"))
+        .map(|(index, line)| (index + 1, line))
+}
+
 fn audit_metrics_for_content(content: &str) -> AuditMetrics {
     let mut metrics = AuditMetrics::default();
-    for line in content.lines() {
-        let trimmed = line.trim_start();
-        if trimmed.starts_with("//") {
-            continue;
-        }
+    for (_, line) in review_lines(content) {
         metrics.expect_calls += line.matches(".expect(").count();
         metrics.hashmap_mentions += line.matches("HashMap").count();
         metrics.hashset_mentions += line.matches("HashSet").count();
@@ -291,7 +263,8 @@ fn is_forbidden_finding(finding: &ReviewFinding) -> bool {
         "boundary-target-encoder"
         | "boundary-eval-dae-backend"
         | "boundary-ir-behavior"
-        | "file-size-hard-limit" => true,
+        | "file-size-hard-limit"
+        | "file-size-ceiling-growth" => true,
         "unsafe-added" => !is_allowed_unsafe_boundary_path(&finding.path),
         _ => false,
     }
@@ -328,78 +301,75 @@ fn changed_rust_files(repo_root: &Path, base: &str, head: &str) -> Result<Vec<Pa
         .collect())
 }
 
-fn scan_files(repo_root: &Path, files: &[PathBuf]) -> Result<Vec<ReviewFinding>> {
+fn scan_files(
+    repo_root: &Path,
+    files: &[PathBuf],
+    budget: &file_budget::Budget,
+) -> Result<Vec<ReviewFinding>> {
     let mut findings = Vec::new();
     for rel_path in files {
         let path = repo_root.join(rel_path);
         let content = fs::read_to_string(&path)
             .with_context(|| format!("failed to read {}", path.display()))?;
-        findings.extend(scan_content(&rel_path.to_string_lossy(), &content));
-        findings.extend(scan_file_size(&rel_path.to_string_lossy(), &content));
+        let name = rel_path.to_string_lossy().replace('\\', "/");
+        findings.extend(scan_content(&name, &content)?);
+        findings.extend(scan_file_size(&name, &content, budget.ceiling(&name)));
     }
     Ok(findings)
 }
 
-fn scan_content(path: &str, content: &str) -> Vec<ReviewFinding> {
+fn unsafe_block_lines(path: &str, content: &str) -> Result<Vec<usize>> {
+    if !path.ends_with(".rs") || !content.contains("unsafe") {
+        return Ok(Vec::new());
+    }
+    let blocks = crate::rust_source::matching_groups(
+        content,
+        Delimiter::Brace,
+        |prefix, _| matches!(prefix, TokenTree::Ident(ident) if ident == "unsafe"),
+    )
+    .with_context(|| format!("review unsafe blocks in {path}"))?;
+    Ok(blocks.into_iter().map(|(line, _)| line).collect())
+}
+
+fn scan_content(path: &str, content: &str) -> Result<Vec<ReviewFinding>> {
+    let blocks = unsafe_block_lines(path, content)?;
     let mut findings = Vec::new();
-    for (line_idx, line) in content.lines().enumerate() {
-        let trimmed = line.trim_start();
-        if trimmed.starts_with("//") {
-            continue;
-        }
+    for (number, line) in review_lines(content) {
+        let mut report = |severity, rule| {
+            findings.push(ReviewFinding {
+                severity,
+                rule,
+                path: path.to_string(),
+                line: number,
+                excerpt: line.trim().to_string(),
+            });
+        };
         for rule in REVIEW_RULES {
-            let needles = (rule.needles)();
-            if needles.iter().any(|needle| line.contains(needle)) {
-                findings.push(ReviewFinding {
-                    severity: rule.severity,
-                    rule: rule.id,
-                    path: path.to_string(),
-                    line: line_idx + 1,
-                    excerpt: line.trim().to_string(),
-                });
+            let triggered = match rule.trigger {
+                Trigger::Text(needles) => needles.iter().any(|needle| line.contains(needle)),
+                Trigger::UnsafeBlock => blocks.binary_search(&number).is_ok(),
+            };
+            if triggered {
+                report(rule.severity, rule.id);
             }
         }
         if line_trips_target_encoder_boundary(path, line) {
-            findings.push(ReviewFinding {
-                severity: "high",
-                rule: "boundary-target-encoder",
-                path: path.to_string(),
-                line: line_idx + 1,
-                excerpt: line.trim().to_string(),
-            });
+            report("high", "boundary-target-encoder");
         }
         if line_trips_eval_dae_backend_boundary(path, line) {
-            findings.push(ReviewFinding {
-                severity: "high",
-                rule: "boundary-eval-dae-backend",
-                path: path.to_string(),
-                line: line_idx + 1,
-                excerpt: line.trim().to_string(),
-            });
+            report("high", "boundary-eval-dae-backend");
         }
         if line_trips_facade_export_boundary(path, line) {
-            findings.push(ReviewFinding {
-                severity: "medium",
-                rule: "boundary-facade-export",
-                path: path.to_string(),
-                line: line_idx + 1,
-                excerpt: line.trim().to_string(),
-            });
+            report("medium", "boundary-facade-export");
         }
         if line_trips_ir_behavior_boundary(path, line) {
-            findings.push(ReviewFinding {
-                severity: "high",
-                rule: "boundary-ir-behavior",
-                path: path.to_string(),
-                line: line_idx + 1,
-                excerpt: line.trim().to_string(),
-            });
+            report("high", "boundary-ir-behavior");
         }
     }
-    findings
+    Ok(findings)
 }
 
-fn scan_file_size(path: &str, content: &str) -> Vec<ReviewFinding> {
+fn scan_file_size(path: &str, content: &str, ceiling: Option<usize>) -> Vec<ReviewFinding> {
     if !path.ends_with(".rs")
         || !is_line_count_checked_rust_source(path)
         || is_test_rust_source(path)
@@ -408,7 +378,7 @@ fn scan_file_size(path: &str, content: &str) -> Vec<ReviewFinding> {
     }
     let line_count = content.lines().count();
     let (severity, rule) = if line_count > 2000 {
-        if has_spec_0021_file_size_exception(content) {
+        if ceiling == Some(line_count) && has_spec_0021_file_size_exception(content) {
             return Vec::new();
         }
         ("high", "file-size-hard-limit")
@@ -497,6 +467,33 @@ mod tests {
     use super::*;
 
     #[test]
+    fn unsafe_blocks_follow_rust_tokens_including_macros_and_split_lines() {
+        let text = r##"const LABEL: &str = "unsafe {";
+const EXAMPLE: &str = r#"
+unsafe { }
+"#;
+fn block() {
+    /* nested /* unsafe { */ comment */ unsafe/* gap */{}
+    let _ = "str"; // unsafe {
+    unsafe
+    { }
+}
+macro_rules! example { () => { unsafe{} } }
+fn twice() { unsafe {} unsafe {} }
+"##;
+        let findings = scan_content("crates/example/src/lib.rs", text).unwrap();
+        assert_eq!(
+            findings.iter().map(|f| f.line).collect::<Vec<_>>(),
+            [6, 8, 11, 12]
+        );
+        assert_eq!(forbidden_finding_count(&findings), 4);
+        let allowed = scan_content("crates/rumoca-allocator/src/lib.rs", text).unwrap();
+        assert_eq!(high_severity_count(&allowed), 4);
+        assert_eq!(forbidden_finding_count(&allowed), 0);
+        assert!(scan_content("bad.rs", "fn f() { unsafe {").is_err());
+    }
+
+    #[test]
     fn scan_content_reports_review_gate_needles() {
         let findings = scan_content(
             "crates/example/src/lib.rs",
@@ -508,12 +505,30 @@ fn g() {
     panic!("bad");
 }
 "#,
-        );
+        )
+        .unwrap();
 
         assert_eq!(findings.len(), 2);
         assert_eq!(findings[0].rule, "silent-default");
         assert_eq!(findings[0].line, 3);
         assert_eq!(findings[1].rule, "panic-discipline");
+    }
+
+    #[test]
+    fn changed_lines_report_each_rule_once_but_audit_counts_occurrences() {
+        let line = "a.expect(\"one\"); b.expect(\"two\"); f64::EPSILON;";
+        let source = format!("  // {line}\r\n\r\n  {line}  ");
+        let findings = scan_content("crates/example/src/lib.rs", &source).unwrap();
+        assert_eq!(findings.len(), 2);
+        assert_eq!(findings[0].rule, "expect-audit");
+        assert_eq!(findings[1].rule, "float-epsilon-audit");
+        for finding in findings {
+            assert_eq!(finding.line, 3);
+            assert_eq!(finding.excerpt, line);
+        }
+        let metrics = audit_metrics_for_content(&source);
+        assert_eq!(metrics.expect_calls, 2);
+        assert_eq!(metrics.f64_epsilon_mentions, 1);
     }
 
     #[test]
@@ -524,7 +539,8 @@ fn g() {
 [dependencies]
 wasm-encoder = "0.0"
 "#,
-        );
+        )
+        .unwrap();
         assert!(
             phase_findings
                 .iter()
@@ -537,7 +553,8 @@ wasm-encoder = "0.0"
 [dependencies]
 rumoca-eval-dae = { workspace = true }
 "#,
-        );
+        )
+        .unwrap();
         assert!(
             backend_findings
                 .iter()
@@ -547,7 +564,8 @@ rumoca-eval-dae = { workspace = true }
         let export_findings = scan_content(
             "crates/rumoca-phase-solve/src/lib.rs",
             "pub use rumoca_phase_dae::lower;",
-        );
+        )
+        .unwrap();
         assert!(
             export_findings
                 .iter()
@@ -557,7 +575,8 @@ rumoca-eval-dae = { workspace = true }
         let ir_findings = scan_content(
             "crates/rumoca-ir-dae/src/lib.rs",
             "pub fn lower_expression() {}",
-        );
+        )
+        .unwrap();
         assert!(
             ir_findings
                 .iter()
@@ -567,26 +586,38 @@ rumoca-eval-dae = { workspace = true }
 
     #[test]
     fn scan_file_size_reports_near_and_hard_limits() {
-        let near = scan_file_size("crates/example/src/lib.rs", &"x\n".repeat(1800));
+        let near = scan_file_size("crates/example/src/lib.rs", &"x\n".repeat(1800), None);
         assert_eq!(near[0].rule, "file-size-near-limit");
         assert_eq!(near[0].severity, "low");
 
-        let hard = scan_file_size("crates/example/src/lib.rs", &"x\n".repeat(2001));
+        let hard = scan_file_size("crates/example/src/lib.rs", &"x\n".repeat(2001), None);
         assert_eq!(hard[0].rule, "file-size-hard-limit");
         assert_eq!(hard[0].severity, "high");
 
-        let test_file = scan_file_size("crates/example/src/tests.rs", &"x\n".repeat(2001));
+        let test_file = scan_file_size("crates/example/src/tests.rs", &"x\n".repeat(2001), None);
         assert!(test_file.is_empty());
 
         let planned = format!(
             "// SPEC_0021 file-size exception; split plan: extract helpers\n{}",
             "x\n".repeat(2000)
         );
-        assert!(scan_file_size("crates/example/src/lib.rs", &planned).is_empty());
+        let path = "crates/example/src/lib.rs";
+        assert!(scan_file_size(path, &planned, Some(2001)).is_empty());
+        for ceiling in [None, Some(2000), Some(2002)] {
+            assert_eq!(
+                scan_file_size(path, &planned, ceiling)[0].rule,
+                "file-size-hard-limit"
+            );
+        }
+        assert_eq!(
+            scan_file_size(path, &"x\n".repeat(2001), Some(2001))[0].rule,
+            "file-size-hard-limit"
+        );
 
         let generated_file = scan_file_size(
             "crates/example/src/generated/parser.rs",
             &"x\n".repeat(2001),
+            None,
         );
         assert!(generated_file.is_empty());
     }
@@ -600,7 +631,8 @@ fn nearly_zero(value: f64) -> bool {
     value.abs() <= f64::EPSILON
 }
 "#,
-        );
+        )
+        .unwrap();
 
         assert_eq!(findings.len(), 1);
         assert_eq!(findings[0].rule, "float-epsilon-audit");

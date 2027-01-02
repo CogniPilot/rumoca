@@ -17,7 +17,7 @@ use crate::source_root_cache::{
     HashedSourceRootFile, resolve_source_root_cache_dir, source_root_cache_compiler_version,
 };
 
-const PARSED_ARTIFACT_CACHE_SCHEMA_VERSION: u32 = 13;
+const PARSED_ARTIFACT_CACHE_SCHEMA_VERSION: u32 = 14;
 const MAX_IN_MEMORY_PARSED_ARTIFACTS: usize = 256;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

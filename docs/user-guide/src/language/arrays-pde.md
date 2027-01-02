@@ -1,20 +1,22 @@
 # Arrays and Discretized PDEs
 
-Modelica has no built-in partial differential equations, but array variables
-plus `for`-equations make *method of lines* discretizations natural: slice
-the spatial domain into cells, give each cell a state, and let the compiler
-unroll the equations.
+The *method of lines* replaces spatial derivatives by a finite set of
+coupled equations in time. Here a vector of shell temperatures and a
+matrix of membrane displacements illustrate the same idea. The compiler
+can retain regular array operations or expand individual equations.
 
 ## Cooking a Turkey
 
-A turkey in the oven is (approximately!) a sphere heated from the outside —
-the 1-D radial heat equation. We split the sphere into `N` concentric
-shells, write an energy balance for each shell, and drive the outer surface
-with oven convection and radiation.
+Approximate the heated object as a uniform sphere split into `N`
+concentric shells. Heat enters at the surface by convection and radiation
+and moves inward by conduction. The model ignores evaporation, irregular
+geometry and changes in material properties. The animation's threshold
+is a plot marker only. Do not use this simulation to decide food safety.
 
-Press **▶ Simulate**, then press play on the cross-section: colors show the
-temperature field conducting inward over four hours of cooking. Drag the
-slider to scrub through time.
+Press **Simulate** to compare the outer and inner shells over four hours.
+For a numerical check, save the code as `Turkey.mo` and run
+`rumoca sim Turkey.mo --dt 60 -o heat.csv`. Time is in seconds and all
+temperatures in kelvin. Start by comparing `T[1]` and `T[10]`.
 
 ```modelica,interactive,viz-radial
 model Turkey "Roasting a turkey: 1-D spherical heat equation, method of lines"
@@ -104,36 +106,40 @@ api.addAnimation(times, (frame) => {
 api.addColorbar(vMin, vMax, api.heatColor);
 ```
 
-The poultry-safe core temperature is 347 K (74 °C / 165 °F). Watch `T[1]`
-(the center) in the plot: with these parameters a 5 kg bird is not done
-after four hours at 177 °C — try a hotter oven, a smaller turkey, or a
-longer `StopTime` in the experiment annotation.
+With ten shells, the native run starts at 277 K throughout. At 14,400 s
+the innermost shell is about 370 K and the outermost about 437 K.
+These are shell averages. The oven stays at 450 K. Try changing `N`
+and comparing `T[1]` at the same time to study spatial resolution.
+A `WD001` warning means the size is fixed during translation. Edit `N`
+in the source and compile again.
 
 ## What to Notice in the Model
 
-- **One state per cell.** `Real T[N](each start = 277.0)` declares `N`
-  states at once; `each` applies the modification to every element.
-- **`for`-equations are unrolled at compile time.** The loop range must be
-  known structurally, which is why `N` is a `parameter Integer`. After
-  flattening, the compiler sees `5 * N + 4` plain scalar equations — press
-  **Show DAE** to look at them.
-- **Energy balances, not finite-difference formulas.** Writing
-  `m_shell[i] * cp * der(T[i]) = Q_cond[i] - Q_cond[i+1]` per shell, with an
-  explicit interface flux array, conserves energy exactly by construction
-  and reads like the physics. (This formulation follows the
-  [Dyad turkey demo](https://github.com/DyadLang/DyadDemos/tree/main/TurkeyDemo).)
-- **Mixed boundary condition.** The surface shell receives both convection
-  (`h·A·ΔT`) and radiation (`ε·σ·A·(T⁴_oven − T⁴)`) — the `T⁴` terms make
-  the system nonlinear, which the solver handles without any special
-  treatment.
+- **One state per shell.** `each start` supplies the same initial guess
+  for all elements. The structural parameter `N` sets the size of the
+  temperature array. The `N + 1` interfaces include the centre and the surface.
+- **Energy balance.** Sum the shell equations. Each internal heat flow
+  appears once with each sign, leaving only `Q_surf` to change the total
+  thermal energy. This cancellation is an equation-level check. Numerical
+  integration can still introduce error. The formulation follows the
+  [Dyad turkey demo](https://github.com/DyadLang/DyadDemos/tree/main/TurkeyDemo).
+- **Boundary conditions.** Symmetry gives zero flux at the centre.
+  Convection depends on a temperature difference and radiation on a
+  difference of fourth powers. Use absolute temperatures for radiation.
 
 ## 2-D Fields: A Vibrating Membrane
 
-The same technique extends to two dimensions with matrix states and nested
-`for`-equations. This is the 2-D wave equation on a square membrane with
-clamped edges, started from a Gaussian pluck in the center. The grid
-resolution is the `N` parameter — edit it (try 8 to 20 on CPU, or larger
-with GPU enabled) and re-run:
+Here two matrices store displacement `u` and velocity `w`. A Gaussian
+pluck starts a wave in a square membrane. Edge points have zero initial
+velocity and acceleration, so their tiny initial displacements stay fixed.
+`N` counts **points** per side, giving `N - 1` intervals over one metre.
+
+Save the model as `Wave2D.mo` and run
+`rumoca sim Wave2D.mo --t-end 0.05 --dt 0.01 -o wave.csv`.
+With 20 points per side the centre lies between grid points. Check
+`u[10,10]` near 0.758 initially and 0.371 after 0.05 s. Reducing `N`
+changes how closely the grid samples the peak as well as how it
+approximates spatial derivatives.
 
 ```modelica,interactive,gpu
 model Wave2D "2-D wave equation on a square membrane, method of lines"

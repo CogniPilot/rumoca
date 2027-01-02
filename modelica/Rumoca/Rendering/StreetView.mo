@@ -286,4 +286,9 @@ package StreetView "Deterministic street activity at the current simulation time
     fz=z*(1-.11*waist)+ease*nz-.0032*ocular-.003*lash;
     covered=noEvent(if garmentMargin(x,y,outfit)>0 then 1 else 0);
   end WalkerFabric;
+  annotation(Documentation(info="<html>
+<p>Within one generation, <code>Admission</code> requires an increasing tick and nondecreasing
+simulation time. A newer generation starts fresh interpolation history, even when its clock
+starts again at zero.</p>
+</html>"));
 end StreetView;

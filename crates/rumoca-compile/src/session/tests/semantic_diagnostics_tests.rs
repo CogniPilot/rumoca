@@ -590,3 +590,92 @@ fn a_document_edit_drops_the_strict_compile_warnings() {
         rebuilt.diagnostics
     );
 }
+
+#[test]
+fn unit_warning_keeps_its_place_and_span_on_fresh_cached_and_retained_checks() {
+    let source = COMPILED_WARNINGS_SOURCE.replace("Real y;", r#"Real y(unit="bad volts");"#);
+    for mode in [
+        SemanticDiagnosticsMode::Standard,
+        SemanticDiagnosticsMode::Save,
+    ] {
+        for precompile in [false, true] {
+            let mut session = Session::new(SessionConfig {
+                unit_metadata_policy: UnitMetadataPolicy::Warn,
+                ..SessionConfig::default()
+            });
+            session.add_document("test.mo", &source).unwrap();
+            if precompile {
+                session
+                    .compile_model_dae_strict_reachable_uncached_with_recovery("P.M")
+                    .unwrap();
+                session.clear_policy_warnings("P.M");
+            }
+            for _ in 0..2 {
+                let result = session.semantic_diagnostics_query("P.M", mode);
+                assert!(!result.global_resolution_failure);
+                let codes = result
+                    .diagnostics
+                    .iter()
+                    .map(|d| d.code.as_deref().unwrap())
+                    .collect::<Vec<_>>();
+                assert_eq!(codes, ["WI013", "ET010", "WD001"]);
+                let unit = &result.diagnostics[1];
+                assert_eq!(unit.severity, rumoca_core::DiagnosticSeverity::Warning);
+                let span = unit.labels[0].span;
+                assert_eq!(
+                    span.source,
+                    rumoca_core::SourceId::from_source_name("test.mo")
+                );
+                assert_eq!(&source[span.start.0..span.end.0], r#""bad volts""#);
+            }
+            assert!(
+                session
+                    .update_document("test.mo", &source.replace("bad volts", "V"))
+                    .is_none()
+            );
+            let clean = session.semantic_diagnostics_query("P.M", mode);
+            assert!(
+                clean
+                    .diagnostics
+                    .iter()
+                    .all(|d| d.code.as_deref() != Some("ET010"))
+            );
+        }
+    }
+}
+
+#[test]
+fn failed_typecheck_keeps_its_original_warning_and_error_stream() {
+    for policy in [UnitMetadataPolicy::Strict, UnitMetadataPolicy::Warn] {
+        let mut session = Session::new(SessionConfig {
+            unit_metadata_policy: policy,
+            ..SessionConfig::default()
+        });
+        session
+            .add_document("M.mo", r#"model M Real x(unit="bad volts")=true; end M;"#)
+            .unwrap();
+        for mode in [
+            SemanticDiagnosticsMode::Standard,
+            SemanticDiagnosticsMode::Save,
+        ] {
+            let result = session.semantic_diagnostics_query("M", mode);
+            assert!(!result.global_resolution_failure);
+            let severity = match policy {
+                UnitMetadataPolicy::Strict => rumoca_core::DiagnosticSeverity::Error,
+                UnitMetadataPolicy::Warn => rumoca_core::DiagnosticSeverity::Warning,
+            };
+            let diagnostics = result
+                .diagnostics
+                .iter()
+                .map(|d| (d.code.as_deref(), d.severity))
+                .collect::<Vec<_>>();
+            assert_eq!(
+                diagnostics,
+                [
+                    (Some("ET010"), severity),
+                    (Some("ET002"), rumoca_core::DiagnosticSeverity::Error)
+                ]
+            );
+        }
+    }
+}

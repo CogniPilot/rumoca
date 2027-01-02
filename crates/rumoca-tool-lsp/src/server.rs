@@ -1,6 +1,21 @@
 //! LSP server implementation (native only, behind "server" feature).
 
-use std::collections::{HashMap, HashSet};
+mod completion;
+mod diagnostics;
+mod document_sources;
+mod lanes;
+mod navigation;
+mod preview;
+mod preview_cache;
+mod scenario_commands;
+mod simulation_jobs;
+mod source_root_runtime;
+mod support;
+#[cfg(test)]
+mod tests;
+mod tool_config;
+
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -15,11 +30,10 @@ use rumoca_compile::parsing::{
     ast, collect_compile_unit_source_files, collect_model_names, parse_source_to_ast,
 };
 use rumoca_compile::scenario::{
-    EffectiveSimulationConfig, ScenarioConfig, ScenarioConfigFile, ScenarioTask,
-    clear_model_simulation_preset, load_codegen_config_for_model, load_plot_views_for_model,
-    load_simulation_snapshot_for_model, load_source_roots_for_model_task,
-    write_codegen_config_for_model, write_model_simulation_preset, write_plot_views_for_model,
-    write_source_roots_for_model_task,
+    EffectiveSimulationConfig, ScenarioConfig, ScenarioTask, clear_model_simulation_preset,
+    load_codegen_config_for_model, load_plot_views_for_model, load_simulation_snapshot_for_model,
+    load_source_roots_for_model_task, write_codegen_config_for_model,
+    write_model_simulation_preset, write_plot_views_for_model, write_source_roots_for_model_task,
 };
 use rumoca_compile::source_roots::{
     PackageLayoutError, SourceRootCacheStatus, SourceRootCacheTiming, canonical_path_key,
@@ -47,17 +61,7 @@ use crate::completion_metrics::extract_import_completion_prefix;
 use crate::completion_metrics::extract_namespace_completion_prefix;
 use crate::handlers;
 use crate::helpers::get_word_at_position;
-mod completion;
-mod diagnostics;
-mod lanes;
-mod navigation;
-mod preview;
-mod preview_cache;
-mod scenario_commands;
-mod simulation_jobs;
-mod source_root_runtime;
-mod support;
-mod tool_config;
+
 use completion::*;
 use lanes::*;
 use preview::render_flattened_preview;
@@ -119,6 +123,22 @@ fn source_file_start_diagnostic(uri: &Url, source: &str, code: &str) -> Value {
     })
 }
 
+/// A newer version can be reserved while its text is waiting on indexing.
+/// Only a committed version can identify the text of a versionless didSave.
+struct TrackedDocument {
+    revision: Arc<i32>,
+    applied: bool,
+}
+
+impl TrackedDocument {
+    fn pending(revision: &Arc<i32>) -> Self {
+        Self {
+            revision: revision.clone(),
+            applied: false,
+        }
+    }
+}
+
 /// Modelica Language Server.
 #[derive(Clone)]
 pub struct ModelicaLanguageServer {
@@ -127,10 +147,22 @@ pub struct ModelicaLanguageServer {
     work_lanes: Arc<ServerWorkLanes>,
     initial_source_root_paths: Arc<RwLock<Vec<String>>>,
     source_root_paths: Arc<RwLock<Vec<String>>>,
+    // A semantic session belongs to one exact effective source-root identity.
+    // The root instance owns live overlays; scoped views own independent caches.
+    scoped_source_views: Arc<
+        tokio::sync::Mutex<
+            BTreeMap<source_root_runtime::SourceViewKey, source_root_runtime::ScopedSourceView>,
+        >,
+    >,
+    // An unscoped workspace with no ambient roots can host one exact profile.
+    // Once claimed, other requests always use independent compiler sessions.
+    primary_lens_roots: Arc<std::sync::OnceLock<Vec<String>>>,
+    is_source_view: bool,
     /// Effective `rumoca.inlayHints.parameterNames` setting, read once from the
     /// client's initialization options. Defaults to `None` (hints off).
     parameter_name_hint_mode: Arc<RwLock<handlers::ParameterNameHintMode>>,
-    document_versions: Arc<RwLock<HashMap<String, i32>>>,
+    document_versions: Arc<RwLock<HashMap<String, TrackedDocument>>>,
+    diagnostic_version_support: Arc<std::sync::OnceLock<bool>>,
     completion_mutation_epoch: Arc<AtomicU64>,
     source_root_load_diagnostics: Arc<RwLock<HashMap<String, Vec<Diagnostic>>>>,
     source_root_load_diagnostic_uris: Arc<RwLock<HashMap<String, HashSet<String>>>>,
@@ -187,10 +219,14 @@ impl ModelicaLanguageServer {
             work_lanes: Arc::new(ServerWorkLanes::default()),
             initial_source_root_paths: Arc::new(RwLock::new(Vec::new())),
             source_root_paths: Arc::new(RwLock::new(Vec::new())),
+            scoped_source_views: Default::default(),
+            primary_lens_roots: Default::default(),
+            is_source_view: false,
             parameter_name_hint_mode: Arc::new(RwLock::new(
                 handlers::ParameterNameHintMode::default(),
             )),
             document_versions: Arc::new(RwLock::new(HashMap::new())),
+            diagnostic_version_support: Arc::default(),
             completion_mutation_epoch: Arc::new(AtomicU64::new(0)),
             source_root_load_diagnostics: Arc::new(RwLock::new(HashMap::new())),
             source_root_load_diagnostic_uris: Arc::new(RwLock::new(HashMap::new())),
@@ -393,22 +429,50 @@ impl ModelicaLanguageServer {
         }
     }
 
-    async fn record_open_document_version(&self, uri_path: &str, version: i32) {
+    // The allocation identifies this particular version of this open document.
+    // A client can restart its version counter after closing the same URI.
+    async fn record_open_document_version(&self, uri_path: &str, version: i32) -> Arc<i32> {
+        let revision = Arc::new(version);
         self.document_versions
             .write()
             .await
-            .insert(uri_path.to_string(), version);
+            .insert(uri_path.to_string(), TrackedDocument::pending(&revision));
+        revision
     }
 
-    async fn try_accept_document_version(&self, uri_path: &str, version: i32) -> bool {
+    async fn try_accept_document_version(&self, uri_path: &str, version: i32) -> Option<Arc<i32>> {
         let mut versions = self.document_versions.write().await;
-        if versions
-            .get(uri_path)
-            .is_some_and(|current| version <= *current)
-        {
-            return false;
+        if let Some(current) = versions.get_mut(uri_path) {
+            if version <= *current.revision {
+                return None;
+            }
+            // Reuse storage only when no pending notification owns this revision.
+            *Arc::make_mut(&mut current.revision) = version;
+            current.applied = false;
+            return Some(current.revision.clone());
         }
-        versions.insert(uri_path.to_string(), version);
+        let revision = Arc::new(version);
+        versions.insert(uri_path.to_string(), TrackedDocument::pending(&revision));
+        Some(revision)
+    }
+
+    async fn apply_current_document_text(
+        &self,
+        uri_path: &str,
+        revision: &Arc<i32>,
+        text: &str,
+    ) -> bool {
+        let mut versions = self.document_versions.write().await;
+        let Some(document) = versions
+            .get_mut(uri_path)
+            .filter(|document| Arc::ptr_eq(&document.revision, revision))
+        else {
+            return false;
+        };
+        let mut change = SessionChange::default();
+        change.set_file_text(uri_path, text);
+        self.session.write().await.apply_change(change);
+        document.applied = true;
         true
     }
 
@@ -483,22 +547,30 @@ impl ModelicaLanguageServer {
     fn simulation_options_from_settings(
         settings: &SimulationRequestSettings,
         compiled: &rumoca_compile::compile::DaeCompilationResult,
-    ) -> SimOptions {
+    ) -> std::result::Result<SimOptions, Value> {
         let mut opts = SimOptions {
             t_end: settings.t_end,
             dt: settings.dt,
             solver_mode: SimSolverMode::from_external_name(&settings.solver),
             ..SimOptions::default()
         };
+        if let Some(atol) = settings.atol {
+            opts.atol = atol;
+        }
+        if let Some(rtol) = settings.rtol {
+            opts.rtol = rtol;
+        }
         if let Some(start_time) = compiled.experiment_start_time
             && start_time.is_finite()
         {
             opts.t_start = start_time;
         }
         if opts.t_end <= opts.t_start {
-            opts.t_end = opts.t_start + 1.0;
+            return Err(Self::simulation_error_value(
+                "simulation tEnd must be later than StartTime",
+            ));
         }
-        opts
+        Ok(opts)
     }
 
     fn simulation_success_value(payload: Value, metrics: Value) -> Value {
@@ -606,7 +678,7 @@ impl ModelicaLanguageServer {
         settings: &SimulationRequestSettings,
         request_token: AnalysisRequestToken,
     ) -> AnalysisRequestToken {
-        let loaded_source_roots = if settings.source_root_paths.is_empty() {
+        let loaded_source_roots = if self.is_source_view || settings.source_root_paths.is_empty() {
             let source_root_paths = self.source_root_paths.read().await.clone();
             self.ensure_source_roots_loaded_with_paths(source, uri_path, &source_root_paths)
                 .await
@@ -636,8 +708,16 @@ impl ModelicaLanguageServer {
         }
 
         let config_source = self.open_document_source_for_uri(uri).await?;
-        let config = toml::from_str::<ScenarioConfigFile>(&config_source)
+        let config = rumoca_compile::scenario::parse_scenario_config_file(&config_source)
             .map_err(|error| format!("failed to parse scenario config: {error}"))?;
+        self.simulation_focus_for_config(uri, &config).await
+    }
+
+    async fn simulation_focus_for_config(
+        &self,
+        uri: &Url,
+        config: &rumoca_compile::scenario::ScenarioConfigFile,
+    ) -> std::result::Result<(Url, String, String), String> {
         let model_file = config
             .model
             .file
@@ -732,91 +812,6 @@ impl ModelicaLanguageServer {
         Ok((sim, sim_start.elapsed().as_secs_f64()))
     }
 
-    async fn execute_simulate_model(
-        &self,
-        params: Option<Value>,
-        request_token: Option<AnalysisRequestToken>,
-    ) -> Option<Value> {
-        let mut request_token = request_token.unwrap_or(self.begin_analysis_request().await);
-        let params_value = params?;
-        let obj = params_value.as_object()?;
-        let uri = obj.get("uri").and_then(Value::as_str)?;
-        let uri = Url::parse(uri).ok()?;
-        let model = obj.get("model").and_then(Value::as_str)?.trim().to_string();
-        if model.is_empty() {
-            return Some(Self::simulation_error_value("model is required"));
-        }
-        let Some(settings) = parse_simulation_request_settings(obj.get("settings")) else {
-            return Some(Self::simulation_error_value(
-                "invalid simulation settings payload",
-            ));
-        };
-        let (focus_uri, uri_path, source) = match self.simulation_focus_for_uri(&uri).await {
-            Ok(focus) => focus,
-            Err(error) => return Some(Self::simulation_error_value(error)),
-        };
-
-        if self
-            .wait_for_simulation_prewarm_if_current(&model, &uri_path)
-            .await
-        {
-            request_token = self.refresh_analysis_request_revision(request_token).await;
-        }
-
-        request_token = self
-            .ensure_simulation_source_roots_loaded(&source, &uri_path, &settings, request_token)
-            .await;
-        if let Some(response) = self.stale_simulation_response(request_token).await {
-            return Some(response);
-        }
-
-        let _strict_lane = self.work_lanes.strict.lock().await;
-        let compile_start = std::time::Instant::now();
-        let compile_before = compile_phase_timing_stats();
-        let stats_before = session_cache_stats();
-        let compiled = match self.compile_model_for_simulation(&model, &uri_path).await {
-            Ok(result) => result,
-            Err(error) => {
-                return Some(
-                    self.simulation_compile_failure_response(&focus_uri, &source, &uri_path, error)
-                        .await,
-                );
-            }
-        };
-        if let Some(response) = self.stale_simulation_response(request_token).await {
-            return Some(response);
-        }
-        let compile_after = compile_phase_timing_stats();
-        let stats_after = session_cache_stats();
-        let stats_delta = stats_after.delta_since(stats_before);
-        let compile_elapsed = compile_start.elapsed().as_secs_f64();
-
-        let opts = Self::simulation_options_from_settings(&settings, &compiled.compiled);
-        let (sim, sim_elapsed) =
-            match Self::simulate_compiled_result(&compiled, &opts, &settings.parameter_overrides)
-                .await
-            {
-                Ok(result) => result,
-                Err(response) => return Some(response),
-            };
-        if let Some(response) = self.stale_simulation_response(request_token).await {
-            return Some(response);
-        }
-        let mut metrics = Self::simulation_metrics(
-            &compiled,
-            compile_elapsed,
-            compile_before,
-            compile_after,
-            stats_delta,
-        );
-        metrics.sim_elapsed = sim_elapsed;
-        let report_request = Self::simulation_request_summary(&settings, &opts);
-        let report_metrics = Self::simulation_report_metrics(metrics);
-        let payload = build_simulation_payload(&sim, &report_request, &report_metrics);
-        let metrics_value = build_simulation_metrics_value(&sim, &report_metrics);
-        Some(Self::simulation_success_value(payload, metrics_value))
-    }
-
     async fn execute_model_parameter_metadata(&self, params: Option<Value>) -> Option<Value> {
         let request_token = self.begin_analysis_request().await;
         let params_value = params?;
@@ -849,16 +844,13 @@ impl ModelicaLanguageServer {
             )
         };
 
-        let settings =
-            parse_simulation_request_settings(obj.get("fallback")).unwrap_or_else(|| {
-                SimulationRequestSettings {
-                    solver: "auto".to_string(),
-                    t_end: 10.0,
-                    dt: None,
-                    source_root_paths: Vec::new(),
-                    parameter_overrides: Vec::new(),
-                }
-            });
+        let Some(settings) =
+            parse_simulation_request_settings(obj.get("fallback").or(Some(&json!({}))))
+        else {
+            return Some(Self::simulation_error_value(
+                "invalid simulation settings payload",
+            ));
+        };
         let request_token = self
             .ensure_simulation_source_roots_loaded(&source, &uri_path, &settings, request_token)
             .await;
@@ -876,7 +868,10 @@ impl ModelicaLanguageServer {
                 );
             }
         };
-        let opts = Self::simulation_options_from_settings(&settings, &compiled.compiled);
+        let opts = match Self::simulation_options_from_settings(&settings, &compiled.compiled) {
+            Ok(opts) => opts,
+            Err(response) => return Some(response),
+        };
         match rumoca_sim::lower_dae_for_simulation(&compiled.compiled.dae, &opts) {
             Ok(solve_model) => {
                 match build_tunable_parameter_meta(&compiled.compiled.dae, &solve_model) {
@@ -895,175 +890,19 @@ impl ModelicaLanguageServer {
         }
     }
 
-    async fn ensure_completion_source_roots(
-        &self,
-        source: &str,
-        position: Position,
-        current_document_path: &str,
-    ) {
-        let Some(completion_prefix) = extract_namespace_completion_prefix(source, position) else {
-            maybe_log_completion_debug(&self.client, "no namespace completion prefix detected")
-                .await;
-            return;
-        };
-        maybe_log_completion_debug(
-            &self.client,
-            format!("completion prefix={completion_prefix} doc={current_document_path}"),
-        )
-        .await;
-        let source_root_paths = self.source_root_paths.read().await.clone();
-        maybe_log_completion_debug(
-            &self.client,
-            format!(
-                "configured source root paths={}",
-                source_root_paths.join(" | ")
-            ),
-        )
-        .await;
-        let (progress_messages, load_errors) = self
-            .load_completion_source_roots(&source_root_paths, current_document_path)
-            .await;
-        for message in progress_messages {
-            self.client.log_message(MessageType::INFO, message).await;
-        }
-        for err in load_errors {
-            self.client.log_message(MessageType::WARNING, err).await;
-        }
-    }
-
-    async fn load_completion_source_roots(
-        &self,
-        source_root_paths: &[String],
-        current_document_path: &str,
-    ) -> (Vec<String>, Vec<String>) {
-        let (already_loaded, mut source_root_state_epoch) = {
-            let session = self.session.read().await;
-            (
-                session.loaded_source_root_path_keys(),
-                session.source_root_state_epoch(),
-            )
-        };
-        let load_plan = plan_source_root_loads(source_root_paths, &already_loaded);
-        let mut progress_messages = load_plan
-            .duplicate_root_skips
-            .iter()
-            .map(|skipped| {
-                format!(
-                    "[rumoca] Skipping source root {} (duplicate root '{}' already loaded from {})",
-                    skipped.source_root_path, skipped.root_name, skipped.provider_path
-                )
-            })
-            .collect::<Vec<_>>();
-        let mut load_errors = Vec::new();
-
-        for source_root_path in &load_plan.load_paths {
-            if let Some(message) = self
-                .load_completion_source_root(
-                    source_root_path,
-                    current_document_path,
-                    &mut source_root_state_epoch,
-                    &mut load_errors,
-                )
-                .await
-            {
-                progress_messages.push(message);
-            }
-        }
-
-        (progress_messages, load_errors)
-    }
-
-    async fn load_completion_source_root(
-        &self,
-        source_root_path: &str,
-        current_document_path: &str,
-        source_root_state_epoch: &mut u64,
-        load_errors: &mut Vec<String>,
-    ) -> Option<String> {
-        let path_key = canonical_path_key(source_root_path);
-        maybe_log_completion_debug(&self.client, format!("loading {source_root_path}")).await;
-        let source_set_id = source_root_source_set_key(source_root_path);
-        let loaded = match self
-            .load_source_root_if_current(
-                source_root_path,
-                &path_key,
-                &source_set_id,
-                Some(current_document_path),
-                *source_root_state_epoch,
-                SourceRootIndexingReason::CompletionImports,
-            )
-            .await
-        {
-            Ok(Some(loaded)) => loaded,
-            Ok(None) => {
-                maybe_log_completion_debug(
-                    &self.client,
-                    format!("load for {source_root_path} returned no-op"),
-                )
-                .await;
-                return None;
-            }
-            Err(err) => {
-                maybe_log_completion_debug(
-                    &self.client,
-                    format!("load for {source_root_path} failed: {err}"),
-                )
-                .await;
-                load_errors.push(err);
-                return None;
-            }
-        };
-        maybe_log_completion_debug(
-            &self.client,
-            format!(
-                "loaded {source_root_path}: inserted={} indexed={} cache={:?}",
-                loaded.inserted_file_count, loaded.parsed_file_count, loaded.cache_status
-            ),
-        )
-        .await;
-        *source_root_state_epoch = self.session.read().await.source_root_state_epoch();
-        Some(completion_source_root_progress_message(
-            source_root_path,
-            &loaded,
-        ))
-    }
-
     async fn should_reload_config_for_document(&self, uri: &Url, uri_path: &str) -> bool {
-        if is_scenario_config_uri(uri) {
+        let workspace_config = Path::new(uri_path)
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(rumoca_compile::workspace::is_workspace_config_filename);
+        if is_scenario_config_uri(uri) || workspace_config {
+            self.scoped_source_views.lock().await.clear();
             return true;
         }
-        self.workspace_root
-            .read()
-            .await
-            .as_ref()
-            .is_some_and(|workspace_root| Path::new(uri_path).starts_with(workspace_root))
+        // Workspace initialization and config events refresh the catalogue.
+        // A regular edit only changes overlays. Retry failed initial discovery.
+        self.scenario_config.read().await.is_none() && self.workspace_root.read().await.is_some()
     }
-}
-
-fn completion_source_root_progress_message(
-    source_root_path: &str,
-    loaded: &SourceRootLoadOutcome,
-) -> String {
-    loaded
-        .status
-        .as_ref()
-        .map(render_source_root_status_message)
-        .unwrap_or_else(|| {
-            let status = match loaded.cache_status {
-                SourceRootCacheStatus::Hit => "cache hit",
-                SourceRootCacheStatus::Miss => "cache miss",
-                SourceRootCacheStatus::Disabled => "cache disabled",
-            };
-            format!(
-                "[rumoca] Source root {} ({}) — {} files, {} inserted [key={}, cache={}]",
-                source_root_path,
-                status,
-                loaded.parsed_file_count,
-                loaded.inserted_file_count,
-                loaded.cache_key,
-                loaded.cache_path
-            )
-        })
 }
 
 #[tower_lsp::async_trait]
@@ -1071,6 +910,15 @@ impl LanguageServer for ModelicaLanguageServer {
     async fn initialize(&self, params: InitializeParams) -> Result<InitializeResult> {
         let initialize_started = Instant::now();
         let parse_init_started = Instant::now();
+        self.diagnostic_version_support.get_or_init(|| {
+            params
+                .capabilities
+                .text_document
+                .as_ref()
+                .and_then(|caps| caps.publish_diagnostics.as_ref())
+                .and_then(|caps| caps.version_support)
+                .unwrap_or(false)
+        });
         let paths = params
             .initialization_options
             .as_ref()
@@ -1169,30 +1017,40 @@ impl LanguageServer for ModelicaLanguageServer {
         let uri = params.text_document.uri;
         let uri_path = session_document_uri_key(&uri);
         self.invalidate_tool_config_for_uri(&uri).await;
-        self.record_open_document_version(&uri_path, params.text_document.version)
+        let revision = self
+            .record_open_document_version(&uri_path, params.text_document.version)
             .await;
+        // A workspace edit advances the session revision. Let the pending root
+        // snapshot merge first, while it still belongs to the current revision.
+        self.wait_for_source_root_read_prewarm_if_pending().await;
         let text = params.text_document.text;
         let stats_before = session_cache_stats();
+        if !self
+            .apply_current_document_text(&uri_path, &revision, &text)
+            .await
         {
-            let mut session = self.session.write().await;
-            let mut change = SessionChange::default();
-            change.set_file_text(&uri_path, &text);
-            session.apply_change(change);
+            return;
         }
         if self
             .should_reload_config_for_document(&uri, &uri_path)
             .await
         {
             self.reload_scenario_config().await;
+            self.wait_for_source_root_read_prewarm_if_pending().await;
         }
         self.clear_simulation_compile_cache().await;
         self.completion_mutation_epoch
             .fetch_add(1, Ordering::AcqRel);
-        self.wait_for_source_root_read_prewarm_if_pending().await;
         self.spawn_background_document_source_root_read_prewarm(&uri_path)
             .await;
-        self.publish_diagnostics(uri.clone(), &text, DiagnosticsTrigger::Open, stats_before)
-            .await;
+        self.publish_diagnostics(
+            uri.clone(),
+            &text,
+            DiagnosticsTrigger::Open,
+            stats_before,
+            Some(&revision),
+        )
+        .await;
         self.prewarm_document_semantic_queries(&uri_path).await;
         self.wait_for_document_source_root_read_prewarm(&uri_path)
             .await;
@@ -1202,21 +1060,21 @@ impl LanguageServer for ModelicaLanguageServer {
         let uri = params.text_document.uri;
         let uri_path = session_document_uri_key(&uri);
         self.invalidate_tool_config_for_uri(&uri).await;
-        if !self
+        let Some(revision) = self
             .try_accept_document_version(&uri_path, params.text_document.version)
             .await
-        {
+        else {
             return;
-        }
+        };
         if let Some(change) = params.content_changes.into_iter().last() {
             self.wait_for_document_source_root_read_prewarm(&uri_path)
                 .await;
             let stats_before = session_cache_stats();
+            if !self
+                .apply_current_document_text(&uri_path, &revision, &change.text)
+                .await
             {
-                let mut session = self.session.write().await;
-                let mut session_change = SessionChange::default();
-                session_change.set_file_text(&uri_path, &change.text);
-                session.apply_change(session_change);
+                return;
             }
             if self
                 .should_reload_config_for_document(&uri, &uri_path)
@@ -1225,8 +1083,14 @@ impl LanguageServer for ModelicaLanguageServer {
                 self.reload_scenario_config().await;
             }
             self.clear_simulation_compile_cache().await;
-            self.publish_diagnostics(uri, &change.text, DiagnosticsTrigger::Live, stats_before)
-                .await;
+            self.publish_diagnostics(
+                uri,
+                &change.text,
+                DiagnosticsTrigger::Live,
+                stats_before,
+                Some(&revision),
+            )
+            .await;
             self.completion_mutation_epoch
                 .fetch_add(1, Ordering::AcqRel);
             self.spawn_background_document_source_root_read_prewarm(&uri_path)
@@ -1246,11 +1110,15 @@ impl LanguageServer for ModelicaLanguageServer {
             .remove(&uri_path);
         self.wait_for_document_source_root_read_prewarm(&uri_path)
             .await;
-        let mut session = self.session.write().await;
-        let mut change = SessionChange::default();
-        change.remove_file(&uri_path);
-        session.apply_change(change);
-        drop(session);
+        {
+            let versions = self.document_versions.read().await;
+            if versions.contains_key(&uri_path) {
+                return;
+            }
+            let mut change = SessionChange::default();
+            change.remove_file(&uri_path);
+            self.session.write().await.apply_change(change);
+        }
         if self
             .should_reload_config_for_document(&uri, &uri_path)
             .await
@@ -1264,29 +1132,46 @@ impl LanguageServer for ModelicaLanguageServer {
 
     async fn did_save(&self, params: DidSaveTextDocumentParams) {
         let uri = params.text_document.uri;
-        if is_scenario_config_uri(&uri) {
+        if is_scenario_config_uri(&uri)
+            || Path::new(&session_document_uri_key(&uri))
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(rumoca_compile::workspace::is_workspace_config_filename)
+        {
+            self.scoped_source_views.lock().await.clear();
             self.reload_scenario_config().await;
         }
         self.invalidate_tool_config_for_uri(&uri).await;
-        if let Some(text) = params.text {
-            self.publish_diagnostics(uri, &text, DiagnosticsTrigger::Save, session_cache_stats())
-                .await;
-        } else {
-            let uri_path = session_document_uri_key(&uri);
-            if let Some(doc) = self.document_snapshot(&uri_path).await {
-                let text = doc.content.clone();
-                self.publish_diagnostics(
-                    uri,
-                    &text,
-                    DiagnosticsTrigger::Save,
-                    session_cache_stats(),
-                )
-                .await;
-            }
+        let uri_path = session_document_uri_key(&uri);
+        let (snapshot, revision) = {
+            let versions = self.document_versions.read().await;
+            let revision = versions
+                .get(&uri_path)
+                .filter(|document| document.applied)
+                .map(|document| document.revision.clone());
+            (self.document_snapshot(&uri_path).await, revision)
+        };
+        let current = snapshot.as_ref().map(|document| document.content.as_ref());
+        if let Some(text) = params.text.as_deref().or(current) {
+            self.publish_diagnostics(
+                uri,
+                text,
+                DiagnosticsTrigger::Save,
+                session_cache_stats(),
+                revision.as_ref().filter(|_| current == Some(text)),
+            )
+            .await;
         }
     }
 
     async fn hover(&self, params: HoverParams) -> Result<Option<Hover>> {
+        if let Some(view) = self
+            .source_view_for_uri(&params.text_document_position_params.text_document.uri)
+            .await
+            .map_err(tower_lsp::jsonrpc::Error::invalid_params)?
+        {
+            return Box::pin(view.hover(params)).await;
+        }
         let request_started = Instant::now();
         let stats_before = session_cache_stats();
         let request_token = self.begin_analysis_request().await;
@@ -1366,6 +1251,13 @@ impl LanguageServer for ModelicaLanguageServer {
     }
 
     async fn completion(&self, params: CompletionParams) -> Result<Option<CompletionResponse>> {
+        if let Some(view) = self
+            .source_view_for_uri(&params.text_document_position.text_document.uri)
+            .await
+            .map_err(tower_lsp::jsonrpc::Error::invalid_params)?
+        {
+            return Box::pin(view.completion(params)).await;
+        }
         let completion_started = Instant::now();
         let mut request_token = self.begin_analysis_request().await;
         let uri = &params.text_document_position.text_document.uri;
@@ -1464,6 +1356,13 @@ impl LanguageServer for ModelicaLanguageServer {
         &self,
         params: DocumentSymbolParams,
     ) -> Result<Option<DocumentSymbolResponse>> {
+        if let Some(view) = self
+            .source_view_for_uri(&params.text_document.uri)
+            .await
+            .map_err(tower_lsp::jsonrpc::Error::invalid_params)?
+        {
+            return Box::pin(view.document_symbol(params)).await;
+        }
         let request_token = self.begin_analysis_request().await;
         let uri = &params.text_document.uri;
         let uri_path = session_document_uri_key(uri);
@@ -1503,6 +1402,13 @@ impl LanguageServer for ModelicaLanguageServer {
         &self,
         params: GotoDefinitionParams,
     ) -> Result<Option<GotoDefinitionResponse>> {
+        if let Some(view) = self
+            .source_view_for_uri(&params.text_document_position_params.text_document.uri)
+            .await
+            .map_err(tower_lsp::jsonrpc::Error::invalid_params)?
+        {
+            return Box::pin(view.goto_definition(params)).await;
+        }
         let request_started = Instant::now();
         let stats_before = session_cache_stats();
         let request_token = self.begin_analysis_request().await;
@@ -1573,6 +1479,13 @@ impl LanguageServer for ModelicaLanguageServer {
     }
 
     async fn references(&self, params: ReferenceParams) -> Result<Option<Vec<Location>>> {
+        if let Some(view) = self
+            .source_view_for_uri(&params.text_document_position.text_document.uri)
+            .await
+            .map_err(tower_lsp::jsonrpc::Error::invalid_params)?
+        {
+            return Box::pin(view.references(params)).await;
+        }
         navigation::references(self, params).await
     }
 
@@ -1580,10 +1493,24 @@ impl LanguageServer for ModelicaLanguageServer {
         &self,
         params: TextDocumentPositionParams,
     ) -> Result<Option<PrepareRenameResponse>> {
+        if let Some(view) = self
+            .source_view_for_uri(&params.text_document.uri)
+            .await
+            .map_err(tower_lsp::jsonrpc::Error::invalid_params)?
+        {
+            return Box::pin(view.prepare_rename(params)).await;
+        }
         navigation::prepare_rename(self, params).await
     }
 
     async fn rename(&self, params: RenameParams) -> Result<Option<WorkspaceEdit>> {
+        if let Some(view) = self
+            .source_view_for_uri(&params.text_document_position.text_document.uri)
+            .await
+            .map_err(tower_lsp::jsonrpc::Error::invalid_params)?
+        {
+            return Box::pin(view.rename(params)).await;
+        }
         navigation::rename(self, params).await
     }
 
@@ -1649,6 +1576,13 @@ impl LanguageServer for ModelicaLanguageServer {
     }
 
     async fn signature_help(&self, params: SignatureHelpParams) -> Result<Option<SignatureHelp>> {
+        if let Some(view) = self
+            .source_view_for_uri(&params.text_document_position_params.text_document.uri)
+            .await
+            .map_err(tower_lsp::jsonrpc::Error::invalid_params)?
+        {
+            return Box::pin(view.signature_help(params)).await;
+        }
         let uri = &params.text_document_position_params.text_document.uri;
         let uri_path = session_document_uri_key(uri);
         let pos = params.text_document_position_params.position;
@@ -1690,6 +1624,13 @@ impl LanguageServer for ModelicaLanguageServer {
     }
 
     async fn code_lens(&self, params: CodeLensParams) -> Result<Option<Vec<CodeLens>>> {
+        if let Some(view) = self
+            .source_view_for_uri(&params.text_document.uri)
+            .await
+            .map_err(tower_lsp::jsonrpc::Error::invalid_params)?
+        {
+            return Box::pin(view.code_lens(params)).await;
+        }
         let uri = &params.text_document.uri;
         let uri_path = session_document_uri_key(uri);
         let Some(doc_snapshot) = self.document_snapshot(&uri_path).await else {
@@ -1724,18 +1665,18 @@ impl LanguageServer for ModelicaLanguageServer {
         let Ok(uri) = Url::parse(&data.uri) else {
             return Ok(params);
         };
+        if let Some(view) = self
+            .source_view_for_request(&uri, Some(&data.model_name))
+            .await
+            .map_err(tower_lsp::jsonrpc::Error::invalid_params)?
+        {
+            return Box::pin(view.code_lens_resolve(params)).await;
+        }
         let uri_path = session_document_uri_key(&uri);
         let Some(doc_snapshot) = self.document_snapshot(&uri_path).await else {
             return Ok(params);
         };
-        let settings = self
-            .simulation_request_settings_for_model_prewarm(&data.model_name)
-            .await;
-        let source_root_paths = if settings.source_root_paths.is_empty() {
-            self.source_root_paths.read().await.clone()
-        } else {
-            settings.source_root_paths
-        };
+        let source_root_paths = self.source_root_paths.read().await.clone();
         let loaded_any = self
             .ensure_source_roots_loaded_with_paths(
                 &doc_snapshot.content,
@@ -1815,6 +1756,37 @@ impl LanguageServer for ModelicaLanguageServer {
             Some(args.remove(0))
         };
 
+        if !self.is_source_view
+            && matches!(
+                params.command.as_str(),
+                "rumoca.scenario.simulate"
+                    | "rumoca.scenario.startSimulation"
+                    | "rumoca.scenario.prepareSimulationModels"
+                    | "rumoca.model.parameterMetadata"
+                    | "rumoca.workspace.renderTarget"
+                    | "rumoca.scenario.getSimulationModels"
+                    | "rumoca.scenario.setSelectedSimulationModel"
+            )
+            && let Some(uri) = arg0
+                .as_ref()
+                .and_then(|arg| arg.get("uri"))
+                .and_then(Value::as_str)
+            && let Ok(uri) = Url::parse(uri)
+        {
+            match self.source_view_for_uri(&uri).await {
+                Ok(Some(view)) => {
+                    let arguments = arg0.into_iter().chain(args).collect();
+                    return Box::pin(view.execute_command(ExecuteCommandParams {
+                        command: params.command,
+                        arguments,
+                        work_done_progress_params: params.work_done_progress_params,
+                    }))
+                    .await;
+                }
+                Ok(None) => {}
+                Err(error) => return Ok(Some(Self::simulation_error_value(error))),
+            }
+        }
         let response = match params.command.as_str() {
             "rumoca.scenario.getSimulationConfig" => self.execute_get_simulation_config(arg0).await,
             "rumoca.scenario.setSimulationPreset" => self.execute_set_simulation_preset(arg0).await,
@@ -1909,5 +1881,3 @@ pub async fn run_server_with_timing_paths(timing_paths: LspTimingPaths) {
         .serve(service)
         .await;
 }
-#[cfg(test)]
-mod tests;

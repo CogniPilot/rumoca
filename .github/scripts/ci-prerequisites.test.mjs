@@ -125,3 +125,42 @@ test('the macOS/Windows clippy step runs after setup-python with its interpreter
   assert.match(step, /PYO3_PYTHON: \$\{\{ steps\.python\.outputs\.python-path \}\}/);
   assert.match(step, /run: cargo xtask verify clippy/);
 });
+
+test('Linux x86_64 Python jobs retry only the Nix archive and require its pinned bytes', () => {
+  const workflow = readFileSync(new URL('../workflows/ci.yml', import.meta.url), 'utf8');
+  const steps = workflow.split('\n  build-python-wheels:\n')[1].split('\n  build-python-sdist:\n')[0]
+    .split('\n      - name: ');
+  const at = steps.findIndex(step => step.startsWith('Fetch the pinned Linux x86_64 Nix archive\n'));
+  assert.ok(at > 0);
+  const [fetch, install, verify, other] = steps.slice(at, at + 4);
+  for (const step of [fetch, install, verify]) {
+    assert.match(step, /^        if: matrix.nix_system == 'x86_64-linux'$/m);
+    assert.doesNotMatch(step, /continue-on-error|always\(\)/);
+  }
+  assert.match(other, /if: runner.os != 'Windows' && matrix.nix_system != 'x86_64-linux'/);
+  assert.match(install, /determinate: false/);
+  assert.ok(install.includes('nix-package-url: file://${{ runner.temp }}/nix-2.36.1-x86_64-linux.tar.xz'));
+  const command = fetch.split('        run: |\n')[1].replace(/^          /gm, '');
+  assert.match(command, /--connect-timeout 15 --max-time 90 --retry 3 --retry-max-time 180/);
+  assert.doesNotMatch(command, /--retry-all-errors/);
+  const dir = mkdtempSync(join(tmpdir(), 'nix-archive-'));
+  try {
+    // curl owns transient retries. Its final failure must stop the step even
+    // when the output file already contains the expected fixture bytes.
+    writeFileSync(join(dir, 'curl'), `#!/bin/bash
+set -eu
+while [[ "$1" != --output ]]; do shift; done
+test "$2" = nix-2.36.1-x86_64-linux.tar.xz
+test "$3" = "https://releases.nixos.org/nix/nix-2.36.1/$2"
+printf abc > "$2"
+exit "$TRANSFER_STATUS"
+`, { mode: 0o755 });
+    const run = (body, status) => spawnSync('bash', ['-c', body], { encoding: 'utf8',
+      env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, RUNNER_TEMP: dir, TRANSFER_STATUS: String(status) } });
+    assert.notEqual(run(command, 0).status, 0, 'wrong bytes');
+    const fixture = command.replace('f2e2db957cdd61d1553e1080e984044413cf46c714ce06ba2e2cc9b84297e678',
+      'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
+    assert.equal(run(fixture, 0).status, 0);
+    for (const status of [22, 28, 60]) assert.equal(run(fixture, status).status, status);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

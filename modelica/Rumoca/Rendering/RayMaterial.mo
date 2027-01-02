@@ -92,4 +92,9 @@ package RayMaterial "Surface and water response at a ray intersection"
     x = noEvent(if z>=0 then u else if u>=0 then 1-abs(v) else abs(v)-1);
     y = noEvent(if z>=0 then v else if v>=0 then 1-abs(u) else abs(u)-1);
   end RayNormal;
+  annotation(Documentation(info="<html>
+<p>At a surface hit, combine texture, instance color and decal with <code>RayTint</code>.
+Inspect <code>RayExposure</code> separately when daylight changes the brightness of the same
+material.</p>
+</html>"));
 end RayMaterial;

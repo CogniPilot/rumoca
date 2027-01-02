@@ -1,7 +1,7 @@
 within Rumoca.SLAM.Localization;
 // Ordinary acquisition publication retains the authoritative corrected pose view.
 // This owner never reconstructs a post-correction state from raw captures.
-package RGBDLocalizationProcessing
+package RGBDLocalizationProcessing "Retain corrected poses across camera updates"
   import RGBDGraphCaptureLedger = Rumoca.SLAM.PoseGraph.RGBDGraphCaptureLedger;
   import RGBDGraphEstimatorCommit = Rumoca.SLAM.PoseGraph.RGBDGraphEstimatorCommit;
   import RGBDGraphProcessing = Rumoca.SLAM.PoseGraph.RGBDGraphProcessing;
@@ -190,4 +190,9 @@ package RGBDLocalizationProcessing
       end if;
     end if;
   end Publish;
+  annotation(Documentation(info="<html>
+<p>Pass the previous graph state and the proposed estimator from the current localization call
+to <code>Publish</code>. Rebuilding from the original images would discard pose corrections
+made since capture.</p>
+</html>"));
 end RGBDLocalizationProcessing;

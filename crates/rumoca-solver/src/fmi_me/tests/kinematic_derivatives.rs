@@ -80,7 +80,8 @@ fn assemble(fixture: Fixture<'_>) -> solve::SolveModel {
                 continuous: solve::ContinuousSolveArtifacts {
                     implicit_jacobian_v: solve::ComputeBlock::from_scalar_program_block(
                         fixture.implicit_jvp.clone(),
-                    ),
+                    )
+                    .into(),
                     implicit_jacobian_v_scalar: fixture.implicit_jvp,
                     full_jacobian_v: fixture.derivative_jvp,
                     ..Default::default()

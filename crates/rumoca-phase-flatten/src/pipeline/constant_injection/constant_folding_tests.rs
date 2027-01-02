@@ -377,3 +377,25 @@ fn scalar_record_alias_keeps_scoped_fields_and_dimensions() {
         Some(&vec![2])
     );
 }
+
+#[test]
+fn literal_alias_does_not_copy_source_attributes_as_record_fields() {
+    let mut ctx = Context::new();
+    ctx.constant_values.insert(
+        "source".into(),
+        rumoca_core::Expression::Literal {
+            value: rumoca_core::Literal::Real(7.0),
+            span: test_span(),
+        },
+    );
+    ctx.values.reals_mut().insert("source.min".into(), 1.0);
+    ctx.values.reals_mut().insert("medium.data.min".into(), 0.0);
+    crate::constant_extraction::materialize_record_constant_alias_fields(
+        &mut ctx,
+        "medium",
+        "data",
+        "medium.data",
+        "source",
+    );
+    assert_eq!(ctx.values.reals().get("medium.data.min"), Some(&0.0));
+}

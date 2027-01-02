@@ -20,11 +20,7 @@ use rumoca_solver::{
 
 use crate::SimulationDiagnosticError;
 use crate::me_backend::{default_output_dt, default_step_size};
-use crate::prepared_vectors::settle_prepared_vectors;
-use crate::solve_lowering::{
-    ExcludedParameter, ParameterClassification, lower_for_simulation_with_overrides,
-    select_sensitivity_parameters,
-};
+use crate::solve_lowering::{ExcludedParameter, lower_correlated_for_simulation_with_overrides};
 
 impl From<TrajectoryError> for SimulationDiagnosticError {
     fn from(error: TrajectoryError) -> Self {
@@ -101,20 +97,23 @@ impl TrajectorySession {
         opts: &SimOptions,
         requested: &[String],
     ) -> Result<Self, SimulationDiagnosticError> {
-        let solve_model = lower_for_simulation_with_overrides(model, opts)?;
-        let classification = select_sensitivity_parameters(model, &solve_model.problem);
-        let names = requested_names(&classification, requested);
-        let construction =
-            solve::SensitivityProblem::construct(&solve_model.problem, &names, &classification)
-                .map_err(TrajectoryError::from)?;
-        let runtime = Rc::new(SolveRuntime::new(&solve_model).map_err(|error| {
-            SimulationDiagnosticError::RuntimePreparation {
+        let lowered = lower_correlated_for_simulation_with_overrides(model, opts)?;
+        let admission = lowered
+            .into_trajectory_sensitivity(requested)
+            .map_err(TrajectoryError::from)?;
+        let names = admission
+            .parameters()
+            .iter()
+            .map(|parameter| parameter.name.clone())
+            .collect();
+        let excluded = admission.excluded().to_vec();
+        let source = admission.source().clone();
+        let runtime = Rc::new(SolveRuntime::new_from_sensitivity_source(source).map_err(
+            |error| SimulationDiagnosticError::RuntimePreparation {
                 message: error.to_string(),
                 span: None,
-            }
-        })?);
-        let (y0, params) =
-            settle_prepared_vectors(&runtime, opts.t_start, solve_model.parameters.to_vec())?;
+            },
+        )?);
         let config = TrajectoryConfig {
             t_start: opts.t_start,
             t_end: opts.t_end,
@@ -123,17 +122,11 @@ impl TrajectorySession {
             initial_step: Some(default_step_size(opts)),
             checkpoint_budget_bytes: opts.checkpoint_budget_bytes,
         };
-        let problem = Rc::new(TrajectoryProblem::new(
-            runtime,
-            y0,
-            params,
-            construction,
-            config,
-        )?);
+        let problem = Rc::new(TrajectoryProblem::new(runtime, admission, config)?);
         Ok(Self {
             problem,
             names,
-            excluded: classification.excluded().to_vec(),
+            excluded,
             opts: opts.clone(),
         })
     }
@@ -162,14 +155,8 @@ impl TrajectorySession {
     /// The same session at new values of the differentiated parameters,
     /// re-settled from the already lowered runtime.
     pub fn with_parameter_values(&self, values: &[f64]) -> Result<Self, SimulationDiagnosticError> {
-        let mut params = self.problem.base_parameters().to_vec();
-        for (slot, value) in self.problem.parameter_slots().zip(values) {
-            params[slot] = *value;
-        }
-        let (y0, params) =
-            settle_prepared_vectors(self.problem.runtime(), self.opts.t_start, params)?;
         Ok(Self {
-            problem: Rc::new(self.problem.at_point(y0, params)?),
+            problem: Rc::new(self.problem.with_parameter_values(values)?),
             names: self.names.clone(),
             excluded: self.excluded.clone(),
             opts: self.opts.clone(),
@@ -215,17 +202,6 @@ impl TrajectorySession {
             forward_objective_gradient(&self.problem, &build, objective)
         }?;
         Ok(gradient)
-    }
-}
-
-/// The parameters to differentiate: the request when given, otherwise every
-/// selected parameter. A requested name is judged by the construction against
-/// the same classification, which refuses it by name with its reason.
-fn requested_names(classification: &ParameterClassification, requested: &[String]) -> Vec<String> {
-    if requested.is_empty() {
-        classification.selected().to_vec()
-    } else {
-        requested.to_vec()
     }
 }
 

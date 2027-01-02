@@ -1,7 +1,7 @@
 within Rumoca.SLAM.LoopClosure;
 // Selection only: every camera observation still passes the processing barrier.
 // The estimated pose determines motion; sensor identity never comes from time.
-package RGBDKeyframePolicy
+package RGBDKeyframePolicy "Choose which fresh images to keep as keyframes"
   import RGBDKeyframes = Rumoca.SLAM.LoopClosure.RGBDKeyframes;
   import RGBDMapAnchors = Rumoca.SLAM.Mapping.RGBDMapAnchors;
 
@@ -110,4 +110,9 @@ package RGBDKeyframePolicy
       end if;
     end if;
   end Select;
+  annotation(Documentation(info="<html>
+<p><code>Select</code> uses elapsed time, estimated motion and feature count. The default
+minimum and maximum intervals are 0.5 and 2 s, the rotation threshold is 0.25 rad and the
+minimum feature count is 12. Images skipped for storage still need processing.</p>
+</html>"));
 end RGBDKeyframePolicy;

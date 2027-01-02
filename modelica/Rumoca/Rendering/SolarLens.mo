@@ -40,4 +40,9 @@ package SolarLens "Project a solar direction and attenuate camera flare by the c
     green=attenuation*(1-exp(-0.58*glare.green));
     blue=attenuation*(1-exp(-0.58*glare.blue));
   end Flare;
+  annotation(Documentation(info="<html>
+<p>Use positive viewport height and nonzero projection scales. <code>Projection</code>
+subtracts the camera shift before the visibility test. A direction behind the camera gives
+zero visibility even if its horizontal offset is small.</p>
+</html>"));
 end SolarLens;

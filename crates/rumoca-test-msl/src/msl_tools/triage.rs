@@ -1,3 +1,5 @@
+mod balance_cohort;
+
 use super::common::{MslPaths, get_git_commit, unix_timestamp_seconds, write_pretty_json};
 use anyhow::{Context, Result, bail};
 use clap::Args as ClapArgs;
@@ -8,7 +10,6 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-mod balance_cohort;
 use balance_cohort::{
     BALANCE_ERROR_CODE, BalanceCohort, balance_record_from_scalar_columns, collect_balance_cohort,
     is_balance_failure, push_balance_cohort, short_error_code,
@@ -211,16 +212,7 @@ fn build_report(
         trace.map_or_else(Vec::new, |payload| collect_worst_traces(payload, top));
     let missing_trace_models = trace.map_or_else(Vec::new, collect_missing_traces);
     let mut reason_counts = BTreeMap::new();
-    add_reason_counts(&mut reason_counts, &compile_failures);
-    add_reason_counts(&mut reason_counts, &balance_failures);
-    add_reason_counts(&mut reason_counts, &simulation_failures);
-    add_missing_trace_reason_counts(&mut reason_counts, &missing_trace_models);
-    let taxonomy_coverage = build_taxonomy_coverage(
-        &compile_failures,
-        &balance_failures,
-        &simulation_failures,
-        &missing_trace_models,
-    );
+    let mut model_records = 0;
     let mut failure_bucket_counts = BTreeMap::new();
     let mut owner_category_counts = BTreeMap::new();
     for record in compile_failures
@@ -228,6 +220,8 @@ fn build_report(
         .chain(&balance_failures)
         .chain(&simulation_failures)
     {
+        model_records += 1;
+        *reason_counts.entry(record.reason.clone()).or_default() += 1;
         if let Some(bucket) = record.failure_bucket {
             *failure_bucket_counts
                 .entry(bucket.as_str().to_string())
@@ -239,6 +233,13 @@ fn build_report(
                 .or_insert(0) += 1;
         }
     }
+    // Missing traces have a reason but no producer bucket. Only the model
+    // failure records belong in the denominator for typed coverage.
+    for record in &missing_trace_models {
+        *reason_counts.entry(record.reason.clone()).or_default() += 1;
+    }
+    let taxonomy_coverage =
+        build_taxonomy_coverage(&reason_counts, &failure_bucket_counts, model_records);
     TriageReport {
         generated_at_unix_seconds: unix_timestamp_seconds(),
         git_commit: get_git_commit(&MslPaths::current().repo_root),
@@ -796,64 +797,26 @@ fn collect_missing_traces(trace: &Value) -> Vec<MissingTraceRecord> {
     records
 }
 
-fn add_reason_counts(counts: &mut BTreeMap<String, usize>, records: &[TriageRecord]) {
-    for record in records {
-        *counts.entry(record.reason.clone()).or_default() += 1;
-    }
-}
-
-fn add_missing_trace_reason_counts(
-    counts: &mut BTreeMap<String, usize>,
-    records: &[MissingTraceRecord],
-) {
-    for record in records {
-        *counts.entry(record.reason.clone()).or_default() += 1;
-    }
-}
-
 fn build_taxonomy_coverage(
-    compile_failures: &[TriageRecord],
-    balance_failures: &[TriageRecord],
-    simulation_failures: &[TriageRecord],
-    missing_trace_models: &[MissingTraceRecord],
+    reason_counts: &BTreeMap<String, usize>,
+    failure_bucket_counts: &BTreeMap<String, usize>,
+    model_records: usize,
 ) -> TaxonomyCoverage {
-    let reasons = compile_failures
+    let total: usize = reason_counts.values().sum();
+    let unknown_records = reason_counts
         .iter()
-        .chain(balance_failures)
-        .chain(simulation_failures)
-        .map(|record| record.reason.as_str())
-        .chain(
-            missing_trace_models
-                .iter()
-                .map(|record| record.reason.as_str()),
-        );
-    let (classified_records, unknown_records) =
-        reasons.fold((0, 0), |(classified, unknown), reason| {
-            if reason_is_unknown(reason) {
-                (classified, unknown + 1)
-            } else {
-                (classified + 1, unknown)
-            }
-        });
-    let total = classified_records + unknown_records;
-    let typed_total = compile_failures.len() + balance_failures.len() + simulation_failures.len();
-    let typed_records = compile_failures
-        .iter()
-        .chain(balance_failures)
-        .chain(simulation_failures)
-        .filter(|record| record.failure_bucket.is_some())
-        .count();
+        .filter(|(reason, _)| reason.ends_with(".unknown"))
+        .map(|(_, count)| count)
+        .sum();
+    let classified_records = total - unknown_records;
+    let typed_records = failure_bucket_counts.values().sum();
     TaxonomyCoverage {
         classified_records,
         unknown_records,
         classified_percent: percent(classified_records, total),
         typed_records,
-        typed_percent: percent(typed_records, typed_total),
+        typed_percent: percent(typed_records, model_records),
     }
-}
-
-fn reason_is_unknown(reason: &str) -> bool {
-    reason.ends_with(".unknown")
 }
 
 fn percent(numerator: usize, denominator: usize) -> f64 {
@@ -877,7 +840,7 @@ fn render_markdown(report: &TriageReport) -> String {
     let mut out = String::new();
     out.push_str("# MSL Triage Report\n\n");
     push_summary_table(&mut out, &report.summary, &report.taxonomy_coverage);
-    push_reason_counts(&mut out, &report.reason_counts);
+    push_keyed_counts(&mut out, "Reason Counts", "Reason", &report.reason_counts);
     push_keyed_counts(
         &mut out,
         "Failure Bucket Counts",
@@ -968,15 +931,6 @@ fn push_keyed_counts(
     out.push_str(&format!("| {key_label} | Count |\n|---|---:|\n"));
     for (key, count) in counts {
         out.push_str(&format!("| `{}` | {} |\n", escape_md(key), count));
-    }
-    out.push('\n');
-}
-
-fn push_reason_counts(out: &mut String, counts: &BTreeMap<String, usize>) {
-    out.push_str("## Reason Counts\n\n");
-    out.push_str("| Reason | Count |\n|---|---:|\n");
-    for (reason, count) in counts {
-        out.push_str(&format!("| `{}` | {} |\n", escape_md(reason), count));
     }
     out.push('\n');
 }
@@ -1318,6 +1272,9 @@ mod tests {
             Some("missing rumoca trace")
         );
         assert_eq!(report.summary.trace_high_plus_near_percent, Some(30.0));
+        assert_eq!(report.taxonomy_coverage.classified_records, 5);
+        assert_eq!(report.taxonomy_coverage.typed_records, 1);
+        assert_eq!(report.taxonomy_coverage.typed_percent, 25.0);
         assert_eq!(report.taxonomy_coverage.unknown_records, 0);
         assert_eq!(report.taxonomy_coverage.classified_percent, 100.0);
         assert_eq!(report.reason_counts.get("trace.missing_channel"), Some(&1));

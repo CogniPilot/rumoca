@@ -64,4 +64,13 @@ package Projection "Newton projection and selection of regular local state coord
     prefer := candidate > improvement*current and candidate >= regularBound(threshold,multiple)
       and (not found or candidate > best);
   end preferChart;
+  annotation(Documentation(info="<html>
+<p>Near a fold, coordinates that previously described the state may cease to determine it
+locally.
+<a href=\"modelica://Rumoca.DifferentialEquations.Projection.assessChart\">assessChart</a>
+examines the current basis.
+<a href=\"modelica://Rumoca.DifferentialEquations.Projection.preferChart\">preferChart</a>
+uses hysteresis when choosing a regular alternative so small changes need not force
+repeated switches.</p>
+</html>"));
 end Projection;

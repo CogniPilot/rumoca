@@ -14,6 +14,7 @@ impl TypeChecker {
         comp: &rumoca_ir_ast::ComponentReference,
         args: &[Expression],
         type_table: &TypeTable,
+        value_required: bool,
     ) {
         let Some(name) = (comp.parts.len() == 1).then(|| comp.parts[0].ident.text.as_ref()) else {
             return;
@@ -22,6 +23,9 @@ impl TypeChecker {
             return;
         }
 
+        if value_required && let [arg] = args {
+            self.check_real_domain(comp, name, arg, type_table);
+        }
         self.check_builtin_arity(comp, name, args);
         self.check_array_builtin_shapes(comp, name, args, type_table);
         self.check_elementary_builtin_argument_types(comp, name, args, type_table);

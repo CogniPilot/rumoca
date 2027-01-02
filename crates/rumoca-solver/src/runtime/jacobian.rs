@@ -239,15 +239,16 @@ impl SolveRuntime {
     }
 
     /// Model-parameter P-slots as `(slot, name)` in slot order, excluding
-    /// rumoca-internal `__`-prefixed slots (event/pre memory etc.). The first
+    /// non-Real and non-parameter storage (input/event/pre memory). The first
     /// name bound to a slot wins.
     fn model_parameter_slots(&self) -> Vec<(usize, String)> {
         let n = self.model().problem.layout.p_scalars();
+        let typed_slots = self.model().problem.solve_layout.real_parameter_slots();
         let mut by_slot: Vec<Option<String>> = vec![None; n];
         for (name, slot) in self.model().problem.layout.scalar_bindings() {
             if let ScalarSlot::P { index, .. } = slot
                 && index < n
-                && !name.as_str().starts_with("__")
+                && typed_slots.contains(slot)
                 && by_slot[index].is_none()
             {
                 by_slot[index] = Some(name);

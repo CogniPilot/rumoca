@@ -82,6 +82,24 @@
 //! is not judged for lack of evidence — and the scope of the `EF027`/`EF028`
 //! rejections it raises.
 
+mod active;
+#[cfg(test)]
+mod endpoint_subscript_tests;
+mod endpoint_subscripts;
+mod equation_generation;
+#[cfg(test)]
+mod family_view_tests;
+mod member_matching;
+mod member_pairing;
+mod path_index;
+#[cfg(test)]
+mod scalar_count_tests;
+#[cfg(test)]
+mod stream_mixing_tests;
+mod stream_operators;
+#[cfg(test)]
+mod tests;
+
 use rumoca_core::{ProvenanceSpan, Span, TypeId};
 use rumoca_ir_ast as ast;
 use rumoca_ir_ast::AstIndexMap as IndexMap;
@@ -91,13 +109,6 @@ use rustc_hash::FxHashMap;
 use crate::errors::FlattenError;
 use crate::path_utils::{segments as path_segments_of, strip_array_index};
 
-mod active;
-mod endpoint_subscripts;
-mod equation_generation;
-mod member_matching;
-mod member_pairing;
-mod path_index;
-mod stream_operators;
 pub(crate) use active::active_connections;
 use endpoint_subscripts::*;
 #[cfg(test)]
@@ -268,7 +279,6 @@ impl ConnectionVarIndex {
 /// Built once for `(path_b, subs_b)` and reused for each sub-variable from the
 /// opposite connector to avoid repeated scans in hot loops.
 struct ConnectionSubMatchIndex {
-    path_explicit_index_count: usize,
     exact_by_suffix: FxHashMap<String, rumoca_core::VarName>,
     by_suffix_and_indices: FxHashMap<String, rumoca_core::VarName>,
 }
@@ -276,10 +286,6 @@ struct ConnectionSubMatchIndex {
 impl ConnectionSubMatchIndex {
     fn new(path: &str, subs: &[rumoca_core::VarName], var_index: &ConnectionVarIndex) -> Self {
         let path_segments = path_segments_of(path);
-        let path_explicit_index_count = path_segments
-            .iter()
-            .filter(|segment| extract_array_index(segment).is_some())
-            .count();
 
         let mut exact_by_suffix: FxHashMap<String, rumoca_core::VarName> = FxHashMap::default();
         let mut by_suffix_and_indices: FxHashMap<String, rumoca_core::VarName> =
@@ -305,11 +311,9 @@ impl ConnectionSubMatchIndex {
                 &fallback_parts
             };
 
-            let Some((suffix, normalized_indices)) = extract_suffix_and_indices_for_path(
-                b_parts,
-                &path_segments,
-                path_explicit_index_count,
-            ) else {
+            let Some((suffix, normalized_indices)) =
+                extract_suffix_and_indices_for_path(b_parts, &path_segments)
+            else {
                 continue;
             };
 
@@ -319,7 +323,6 @@ impl ConnectionSubMatchIndex {
         }
 
         Self {
-            path_explicit_index_count,
             exact_by_suffix,
             by_suffix_and_indices,
         }
@@ -328,12 +331,6 @@ impl ConnectionSubMatchIndex {
     fn find_match(&self, suffix: &str, normalized_indices_a: &str) -> Option<rumoca_core::VarName> {
         if let Some(var) = self.exact_by_suffix.get(suffix) {
             return Some(var.clone());
-        }
-
-        // If A has no indices and B path is also not explicitly indexed, there is
-        // nothing else to match beyond the exact-name check above.
-        if normalized_indices_a.is_empty() && self.path_explicit_index_count == 0 {
-            return None;
         }
 
         self.by_suffix_and_indices
@@ -390,39 +387,46 @@ fn declared_array_element<'flat>(
     var: &rumoca_core::VarName,
     flat: &'flat flat::Model,
 ) -> Option<(rumoca_core::VarName, &'flat flat::Variable, Vec<i64>)> {
-    let (base_name, groups) = split_trailing_index_groups(var.as_str())?;
-    let base = rumoca_core::VarName::new(&base_name);
+    // A trailing index selects from a declaration that may itself belong to
+    // an already materialized outer array. Prefer this exact base; do not
+    // fall back to an unrelated index-free declaration if it is present but
+    // the index is invalid.
+    if let Some((base_name, groups)) = split_trailing_index_groups(var.as_str()) {
+        let base = rumoca_core::VarName::new(&base_name);
+        if let Some(base_var) = flat.variables.get(&base) {
+            let indices = literal_indices(&groups)?;
+            return selection_within_dimensions(&base_var.dims, &indices)
+                .then_some((base, base_var, indices));
+        }
+    }
+    // A collapsed aggregate field may carry its element index on an inner
+    // path segment. Its exact declaration still retains all leading extents.
+    let base = rumoca_core::VarName::new(strip_embedded_array_indices(var.as_str())?);
     let base_var = flat.variables.get(&base)?;
-    let indices: Option<Vec<i64>> = groups
+    let groups = crate::path_utils::segments(var.as_str())
+        .iter()
+        .filter_map(|part| split_trailing_index_groups(part))
+        .flat_map(|(_, groups)| groups)
+        .collect::<Vec<_>>();
+    let indices = literal_indices(&groups)?;
+    selection_within_dimensions(&base_var.dims, &indices).then_some((base, base_var, indices))
+}
+
+fn literal_indices(groups: &[String]) -> Option<Vec<i64>> {
+    let indices = groups
         .iter()
         .map(|group| parse_literal_index_group_values(group))
-        .collect::<Option<Vec<_>>>()
-        .map(|groups| groups.into_iter().flatten().collect());
-    let indices = indices?;
+        .collect::<Option<Vec<_>>>()?;
+    Some(indices.into_iter().flatten().collect())
+}
 
-    if base_var.dims.is_empty() {
-        // Collapsed connector-array fields may lose explicit dimensions in flat::Variable.
-        // Accept positive scalar indices and map to the base variable.
-        if indices.iter().all(|index| *index >= 1) {
-            return Some((base, base_var, indices));
-        }
-        return None;
-    }
-
-    if indices.len() > base_var.dims.len() {
-        return None;
-    }
-
-    let in_bounds = indices
-        .iter()
-        .zip(base_var.dims.iter())
-        .all(|(index, dim)| *dim >= 1 && *index >= 1 && *index <= *dim);
-
-    if in_bounds {
-        Some((base, base_var, indices))
-    } else {
-        None
-    }
+fn selection_within_dimensions(dims: &[i64], indices: &[i64]) -> bool {
+    !indices.is_empty()
+        && indices.len() <= dims.len()
+        && indices
+            .iter()
+            .zip(dims)
+            .all(|(index, dim)| *index >= 1 && index <= dim)
 }
 
 fn subscripted_base_var_with_rank(
@@ -447,9 +451,6 @@ fn connection_endpoint_dims(flat: &flat::Model, var: &rumoca_core::VarName) -> O
         return Some(declared.dims.clone());
     }
     let (_, base_var, indices) = declared_array_element(var, flat)?;
-    if indices.len() >= base_var.dims.len() {
-        return Some(Vec::new());
-    }
     Some(base_var.dims[indices.len()..].to_vec())
 }
 
@@ -938,10 +939,9 @@ fn validate_expanded_connector_connection(
         let Some((suffix_a, indices_a)) = extract_suffix(sub_a.as_str(), ctx.path_a) else {
             continue;
         };
-        let normalized_indices_a = strip_explicit_path_indices(&indices_a, ctx.path_a);
 
         let Some(var_b_match) =
-            find_matching_var_b_indexed(&suffix_a, &normalized_indices_a, &sub_match_index)
+            find_matching_var_b_indexed(&suffix_a, &indices_a, &sub_match_index)
         else {
             continue;
         };
@@ -975,7 +975,6 @@ fn count_expanded_connector_matches(
             let Some((suffix, indices)) = extract_suffix(member.as_str(), source_path) else {
                 return false;
             };
-            let indices = strip_explicit_path_indices(&indices, source_path);
             find_matching_var_b_indexed(&suffix, &indices, &target_index).is_some()
         })
         .count()
@@ -1423,11 +1422,9 @@ fn connect_sub_variable(
     let Some((suffix_a, indices_a)) = extract_suffix(sub_a.as_str(), path_a) else {
         return Ok(false);
     };
-    let normalized_indices_a = strip_explicit_path_indices(&indices_a, path_a);
 
     // Find matching variable in B with same suffix and array indices
-    let Some(var_b_match) =
-        find_matching_var_b_indexed(&suffix_a, &normalized_indices_a, sub_match_index)
+    let Some(var_b_match) = find_matching_var_b_indexed(&suffix_a, &indices_a, sub_match_index)
     else {
         return Ok(false);
     };
@@ -1439,9 +1436,7 @@ fn connect_sub_variable(
     // element pairing by applying A's trailing element indices to B.
     //
     // This keeps per-element connection sets separate for array connect() expansions.
-    let path_a_has_index = path_has_explicit_index(path_a);
     let path_b_has_index = path_has_explicit_index(path_b);
-    let a_missing_last_seg_index = missing_index_on_last_prefix_segment(sub_a.as_str(), path_a);
     if !indices_a.is_empty() && !path_b_has_index {
         let b_dims = ctx
             .flat
@@ -1452,18 +1447,15 @@ fn connect_sub_variable(
         let dims_len = b_dims.len();
         let scalar_size = scalar_size_from_dims(&b_dims);
 
-        // Some flattened connector-array members arrive with missing dims.
-        // If A carries an index only on the last connector segment relative to
-        // its prefix, project one trailing element index from A.
-        //
+        // Project only where B's declaration proves that its array has
+        // the corresponding coordinates; a missing extent is not a scalar
+        // declaration to which an index can be fabricated.
         // Guardrails:
         // - Only project for actual multi-element arrays (scalar_size > 1).
         // - Validate projected indices are in-range for B's dimensions.
         // This prevents invalid projections like `starpoints.pin[2]` onto `pin[1]`.
         let projected_dims_len = if dims_len > 0 {
             if scalar_size > 1 { dims_len } else { 0 }
-        } else if !path_a_has_index && a_missing_last_seg_index {
-            1
         } else {
             0
         };
@@ -1475,8 +1467,7 @@ fn connect_sub_variable(
             } else {
                 &b_dims[..]
             };
-            let index_in_bounds = projected_dims.is_empty()
-                || projected_indices_within_dims(&idx_suffix, projected_dims);
+            let index_in_bounds = projected_indices_within_dims(&idx_suffix, projected_dims);
             let idx_already_present = path_segments_of(conn_b.as_str())
                 .iter()
                 .filter_map(|part| extract_array_index(part))
@@ -1894,6 +1885,7 @@ fn require_flat_variable_provenance(
 }
 
 /// Create a component reference expression for a variable name.
+#[cfg(test)]
 fn var_to_expr(var_name: &rumoca_core::VarName, span: ProvenanceSpan) -> rumoca_core::Expression {
     rumoca_core::Expression::VarRef {
         name: var_name.clone().into(),
@@ -1902,26 +1894,23 @@ fn var_to_expr(var_name: &rumoca_core::VarName, span: ProvenanceSpan) -> rumoca_
     }
 }
 
-/// Materialize one connection-set member as a Flat expression.
-///
-/// Connection sets are keyed by rendered path, so a member that is one element
-/// of a declared array connector arrives as `base[i]`. Emitting that key as a
-/// reference *name* would name a coordinate no Flat declaration owns — every
-/// consumer that resolves references against the declared variable set rejects
-/// it (`ED008` at the Flat/DAE boundary). Resolving the element back to its
-/// declaration keeps the reference on the declared coordinate and moves the
-/// selection into structured subscripts, and lets the member carry the exact
-/// occurrence identity the declaration already proved.
+/// Materialize an exact connection member selection. The rendered set path
+/// is display/boundary data; the expression carries the declaration occurrence
+/// and the validated index coordinates it actually denotes.
 fn connection_member_expr(
     flat: &flat::Model,
     var_name: &rumoca_core::VarName,
     span: ProvenanceSpan,
-) -> rumoca_core::Expression {
-    if flat.variables.contains_key(var_name) {
-        return var_to_expr(var_name, span);
-    }
-    let Some((base, declaration, indices)) = declared_array_element(var_name, flat) else {
-        return var_to_expr(var_name, span);
+) -> Result<rumoca_core::Expression, FlattenError> {
+    let (base, declaration, indices) = if let Some(declaration) = flat.variables.get(var_name) {
+        (var_name.clone(), declaration, Vec::new())
+    } else {
+        declared_array_element(var_name, flat).ok_or_else(|| {
+            FlattenError::unsupported_equation(
+                format!("connection member `{var_name}` has no proven variable selection"),
+                span.span(),
+            )
+        })?
     };
     let name = match declaration.component_ref.clone() {
         Some(component_ref) => {
@@ -1929,14 +1918,14 @@ fn connection_member_expr(
         }
         None => rumoca_core::Reference::from_var_name(base),
     };
-    rumoca_core::Expression::VarRef {
+    Ok(rumoca_core::Expression::VarRef {
         name: name.with_instance_id(declaration.instance_id),
         subscripts: indices
             .into_iter()
             .map(|value| rumoca_core::Subscript::generated_index_with_provenance(value, span))
             .collect(),
         span: span.span(),
-    }
+    })
 }
 
 /// Create a residual expression: lhs - rhs (for equation lhs = rhs).
@@ -1980,14 +1969,3 @@ fn create_sum(
 
     result
 }
-
-#[cfg(test)]
-mod endpoint_subscript_tests;
-#[cfg(test)]
-mod family_view_tests;
-#[cfg(test)]
-mod scalar_count_tests;
-#[cfg(test)]
-mod stream_mixing_tests;
-#[cfg(test)]
-mod tests;

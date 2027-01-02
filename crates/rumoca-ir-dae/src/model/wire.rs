@@ -67,7 +67,7 @@ struct DaeWire {
     source_map: SourceMap,
     storage: StorageWire,
     external_tables: Vec<ExternalTableData>,
-    partial_root: Option<super::PartialRoot>,
+    root_kind: DaeRootKind,
 }
 
 impl Serialize for FrozenStorage {
@@ -229,12 +229,13 @@ impl<'de> Deserialize<'de> for Dae {
                 },
             ));
         }
-        Dae::construct(wire.source_map, |dae| reconstruct(&wire.storage, dae))
-            .map(|dae| {
-                dae.with_external_tables(wire.external_tables)
-                    .with_partial_root(wire.partial_root)
-            })
-            .map_err(serde::de::Error::custom)
+        Dae::construct_with_metadata(
+            wire.source_map,
+            wire.root_kind,
+            wire.external_tables,
+            |dae| reconstruct(&wire.storage, dae),
+        )
+        .map_err(serde::de::Error::custom)
     }
 }
 

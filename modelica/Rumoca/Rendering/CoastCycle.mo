@@ -218,4 +218,9 @@ package CoastCycle "Breaking-wave timing and surface displacement in the local c
   equation
     height=beach+gain*(activity/(.19+activity)-.34*behind/(.19+behind));
   end WindRise;
+  annotation(Documentation(info="<html>
+<p><code>CrestPattern</code> combines moving wave groups in coastal coordinates. Supply the
+same time in seconds and phase to adjoining patches so that a group can pass from one patch to
+the next.</p>
+</html>"));
 end CoastCycle;

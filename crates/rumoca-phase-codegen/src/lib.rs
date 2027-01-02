@@ -1,7 +1,7 @@
 //! Template-based code generation phase for the Rumoca compiler.
 //!
-//! This crate implements code generation from AST/Flat/DAE IR to various
-//! target languages using the minijinja template engine.
+//! MiniJinja templates consume the representation declared by the target.
+//! The manifest separately identifies the compiler stages the target reads.
 //!
 //! # Design Philosophy
 //!
@@ -11,9 +11,8 @@
 //!
 //! # Template Loading
 //!
-//! Every render function in this crate takes template **source text**, never a
-//! path: loading is the caller's, so that one renderer serves both a built-in
-//! target and a user's directory target without a second code path.
+//! Callers supply template **source text** so embedded bundles and user
+//! directories can share the same renderer without filesystem access here.
 //!
 //! The compiler's own path is the built-in target bundles that `build.rs`
 //! embeds from `src/templates/`. A bundle names its templates, its manifest,
@@ -53,6 +52,24 @@
 //! {% endfor %}
 //! ```
 //!
+//! # Symbol lookup
+//!
+//! `symbol_index(rows)` builds an ordered map from a sequence of
+//! `[source, spelling]` pairs. Both strings must be nonempty. Source keys
+//! must be strictly increasing in case-sensitive string order. An empty
+//! sequence gives an empty map. Invalid rows fail the render before the
+//! map becomes available. Building the map takes O(n log n) comparisons
+//! and O(n) entries. A lookup takes O(log n) comparisons.
+//!
+//! ```jinja
+//! {% set names = symbol_index([["A", "first"], ["a", "second"]]) %}
+//! {{ symbol(names, "a") }}
+//! ```
+//!
+//! `symbol(map, key)` requires a match. For `render_expr`, use `symbols`
+//! for exhaustive lookup or `literal_symbols` for optional literal names.
+//! When both maps are present, only `symbols` is consulted.
+//!
 //! # Custom Filters
 //!
 //! - `sanitize` - Replace dots with underscores: `{{ name | sanitize }}`
@@ -79,9 +96,9 @@ pub use codegen::{
     render_ast_template_with_name, render_checked_algorithm_block_template_with_artifact,
     render_checked_algorithm_block_template_with_solve,
     render_checked_algorithm_block_template_with_sources, render_flat_template_with_dae,
-    render_flat_template_with_name, render_solve_template_with_name, render_template,
-    render_template_for_input, render_template_with_name, render_template_with_name_for_input,
-    render_wgsl_value_function,
+    render_flat_template_with_name, render_refined_algorithm_block_template,
+    render_solve_template_with_name, render_template, render_template_for_input,
+    render_template_with_name, render_template_with_name_for_input, render_wgsl_value_function,
 };
 pub use cuda_map_launch::{
     BucketOrder, CudaMapLaunch, CudaMapTiming, CudaPairLaunch, CudaPullback, CudaPullbackTiming,

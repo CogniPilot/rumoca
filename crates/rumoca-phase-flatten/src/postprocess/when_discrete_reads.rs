@@ -1,3 +1,6 @@
+#[cfg(test)]
+mod tests;
+
 use std::collections::BTreeSet;
 
 use rumoca_core::{
@@ -215,6 +218,3 @@ impl ExpressionVisitor for ParameterReads<'_> {
         }
     }
 }
-
-#[cfg(test)]
-mod tests;

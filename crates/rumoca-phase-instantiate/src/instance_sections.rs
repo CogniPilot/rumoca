@@ -1,7 +1,6 @@
 use rumoca_eval_ast::eval_instantiate::{InstantiateEvalCtx, evaluate_component_condition};
 use rumoca_ir_ast as ast;
 
-use super::connections;
 use super::inheritance::required_location_to_span;
 use super::source_scope::location_source_scope;
 use super::{InstantiateContext, InstantiateError, InstantiateResult};
@@ -47,7 +46,7 @@ pub(super) fn equations_to_instance_cloned(
     source_map: &rumoca_core::SourceMap,
     eval_ctx: Option<&InstantiateEvalCtx<'_>>,
 ) -> InstantiateResult<Vec<ast::InstanceEquation>> {
-    equations_to_instance(ctx, equations, origin, source_map, eval_ctx, false)
+    equations_to_instance(ctx, equations, origin, source_map, eval_ctx, None)
 }
 
 /// Convert non-connection equations to instance equations in one pass.
@@ -57,8 +56,16 @@ pub(super) fn equations_to_instance_without_connections(
     origin: &ast::QualifiedName,
     source_map: &rumoca_core::SourceMap,
     eval_ctx: Option<&InstantiateEvalCtx<'_>>,
+    selections: &mut Vec<ast::ComponentReference>,
 ) -> InstantiateResult<Vec<ast::InstanceEquation>> {
-    equations_to_instance(ctx, equations, origin, source_map, eval_ctx, true)
+    equations_to_instance(
+        ctx,
+        equations,
+        origin,
+        source_map,
+        eval_ctx,
+        Some(selections),
+    )
 }
 
 fn equations_to_instance(
@@ -67,7 +74,7 @@ fn equations_to_instance(
     origin: &ast::QualifiedName,
     source_map: &rumoca_core::SourceMap,
     eval_ctx: Option<&InstantiateEvalCtx<'_>>,
-    remove_connections: bool,
+    selections: Option<&mut Vec<ast::ComponentReference>>,
 ) -> InstantiateResult<Vec<ast::InstanceEquation>> {
     let mut instances = Vec::new();
     append_instance_equations(
@@ -77,7 +84,7 @@ fn equations_to_instance(
         origin,
         source_map,
         eval_ctx,
-        remove_connections,
+        selections,
     )?;
     Ok(instances)
 }
@@ -89,7 +96,7 @@ fn append_instance_equations(
     origin: &ast::QualifiedName,
     source_map: &rumoca_core::SourceMap,
     eval_ctx: Option<&InstantiateEvalCtx<'_>>,
-    remove_connections: bool,
+    mut selections: Option<&mut Vec<ast::ComponentReference>>,
 ) -> InstantiateResult<()> {
     for equation in equations {
         if let Some(selected) = select_structural_if_branch(equation, eval_ctx) {
@@ -100,11 +107,21 @@ fn append_instance_equations(
                 origin,
                 source_map,
                 eval_ctx,
-                remove_connections,
+                selections.as_deref_mut(),
             )?;
             continue;
         }
-        if remove_connections && connections::is_connect_equation(equation) {
+        if let Some(endpoints) = selections.as_deref_mut()
+            && let ast::Equation::Connect { lhs, rhs } = equation
+        {
+            // Nested loops still reside in the equation list. Save only
+            // selections that would otherwise disappear during extraction.
+            endpoints.extend(
+                [lhs, rhs]
+                    .into_iter()
+                    .filter(|reference| reference.parts.iter().any(|part| part.subs.is_some()))
+                    .cloned(),
+            );
             continue;
         }
         let location = equation.get_location();

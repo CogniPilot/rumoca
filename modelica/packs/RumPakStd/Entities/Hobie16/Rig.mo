@@ -228,4 +228,9 @@ package Rig "Sail attachment coordinates shared by water and land placements"
       end for;
     end for;
   end tapePaths;
+  annotation(Documentation(info="<html>
+<p>The first pivot row locates the mast and the second the forestay. When preparing the jib,
+<code>cutClew</code> expects 24 three-coordinate panel vertices in mesh order and returns 25
+vertices after trimming the corner.</p>
+</html>"));
 end Rig;

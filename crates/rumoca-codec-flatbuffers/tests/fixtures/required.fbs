@@ -1,0 +1,5 @@
+namespace sample;
+struct Point { x:int; }
+table Payload { point:Point (required); count:int; }
+root_type Payload;
+file_identifier "REQD";

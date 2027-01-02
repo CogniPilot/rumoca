@@ -153,4 +153,10 @@ package SceneFrame "ENU render rows, optical axes and mesh bindings in the Y-up 
     linkPaint=22*65536+24*256+27;
     linkRoughness=.9;
   end Fallback;
+  annotation(Documentation(info="<html>
+<p>Use <a href=\"modelica://Rumoca.Rendering.SceneFrame.Direction\">Direction</a> to map east,
+north and up to <code>{east,up,-north}</code>. For example, one metre north lies along
+negative scene Z. <a href=\"modelica://Rumoca.Rendering.SceneFrame.Enu\">Enu</a> reverses the
+change of basis.</p>
+</html>"));
 end SceneFrame;

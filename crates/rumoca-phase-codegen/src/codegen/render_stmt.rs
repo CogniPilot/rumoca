@@ -141,12 +141,20 @@ pub(crate) fn render_statements(stmts: &Value, cfg: &ExprConfig, indent: &str) -
 
 /// Render a single statement to a string.
 pub(crate) fn render_statement(stmt: &Value, cfg: &ExprConfig, indent: &str) -> RenderResult {
+    let exit = |keyword: &str| {
+        let end = if matches!(cfg.if_style, IfStyle::Modelica) {
+            ";"
+        } else {
+            ""
+        };
+        Ok(format!("{indent}{keyword}{end}"))
+    };
     // Unit variants serialize as strings (e.g., "Empty")
     if let Some(s) = stmt.as_str() {
         return match s {
             "Empty" => Ok(String::new()),
-            "Return" => Ok(format!("{indent}return")),
-            "Break" => Ok(format!("{indent}break")),
+            "Return" => exit("return"),
+            "Break" => exit("break"),
             _ => Err(render_err(format!("unhandled statement variant: {s}"))),
         };
     }
@@ -160,13 +168,11 @@ pub(crate) fn render_statement(stmt: &Value, cfg: &ExprConfig, indent: &str) -> 
     if let Ok(assign) = get_field(stmt, "Assignment") {
         return render_assignment(&assign, cfg, indent);
     }
-    if let Ok(ret) = get_field(stmt, "Return") {
-        let _ = ret;
-        return Ok(format!("{indent}return"));
+    if get_field(stmt, "Return").is_ok() {
+        return exit("return");
     }
-    if let Ok(brk) = get_field(stmt, "Break") {
-        let _ = brk;
-        return Ok(format!("{indent}break"));
+    if get_field(stmt, "Break").is_ok() {
+        return exit("break");
     }
     if let Ok(for_stmt) = get_field(stmt, "For") {
         return render_for_statement(&for_stmt, cfg, indent);
@@ -262,21 +268,58 @@ fn try_extract_array_elements(
 
 /// Render a for loop statement.
 fn render_for_statement(for_stmt: &Value, cfg: &ExprConfig, indent: &str) -> RenderResult {
+    const STEP: &str = "    ";
+    let indices = required_attr(for_stmt, "indices", "for statement")?;
+    // MLS §11.2.2.3: one nested loop per iterator, outermost first.
+    // Later ranges can read earlier indices and break exits the innermost loop.
+    let depth = match cfg.if_style {
+        IfStyle::Modelica => indices
+            .len()
+            .filter(|n| *n > 0)
+            .ok_or_else(|| render_err("for statement first iterator is missing"))?,
+        IfStyle::Ternary | IfStyle::Function => 1,
+    };
+
     let mut result = String::new();
+    let mut prefix = indent.to_owned();
+    for position in 0..depth {
+        let index = indices.get_item_by_index(position)?;
+        let (name, range) = extract_for_loop_index(&index, cfg)?;
+        write_for_header(&mut result, cfg, &prefix, &name, &range);
+        prefix.push_str(STEP);
+    }
+    let body = required_attr(for_stmt, "equations", "for statement")?;
+    result.push_str(&render_statements(&body, cfg, &prefix)?);
+    for _ in 0..depth {
+        prefix.truncate(prefix.len() - STEP.len());
+        let indent = &prefix;
+        match cfg.if_style {
+            IfStyle::Ternary => {
+                result.push_str(&format!("\n{indent}}}"));
+            }
+            IfStyle::Function => {
+                // Python doesn't need closing brace
+            }
+            IfStyle::Modelica => {
+                result.push_str(&format!("\n{indent}end for;"));
+            }
+        }
+    }
+    Ok(result)
+}
 
-    // Get indices (loop variables)
-    let indices = for_stmt.get_attr("indices").ok();
-    let equations = for_stmt.get_attr("equations").ok();
-
-    // This scalar-loop renderer consumes the lowered iterator entry.
-    let (loop_var, range_parts) = extract_for_loop_index(&indices, cfg)?;
-
-    // Generate for loop header based on config
+fn write_for_header(
+    result: &mut String,
+    cfg: &ExprConfig,
+    indent: &str,
+    loop_var: &str,
+    range_parts: &ForRange,
+) {
     match cfg.if_style {
         IfStyle::Ternary => {
             // C-style for loop: Modelica `for i in start:end` → `for (int i = start; i <= end; i++)`
             // Modelica `for i in start:step:end` → `for (int i = start; i <= end; i += step)`
-            match &range_parts {
+            match range_parts {
                 ForRange::StartEnd { start, end } => {
                     result.push_str(&format!(
                         "{indent}for (int {loop_var} = {start}; {loop_var} <= {end}; {loop_var}++) {{\n"
@@ -297,7 +340,7 @@ fn render_for_statement(for_stmt: &Value, cfg: &ExprConfig, indent: &str) -> Ren
         IfStyle::Function => {
             // Python-style for loop: Modelica `for i in start:end` → `for i in range(start, end + 1)`
             // Python range() is exclusive on the upper bound, so end+1.
-            match &range_parts {
+            match range_parts {
                 ForRange::StartEnd { start, end } => {
                     result.push_str(&format!(
                         "{indent}for {loop_var} in range({start}, {end} + 1):\n"
@@ -314,7 +357,7 @@ fn render_for_statement(for_stmt: &Value, cfg: &ExprConfig, indent: &str) -> Ren
             }
         }
         IfStyle::Modelica => {
-            let range_str = match &range_parts {
+            let range_str = match range_parts {
                 ForRange::StartEnd { start, end } => format!("{start}:{end}"),
                 ForRange::StartStepEnd { start, step, end } => {
                     format!("{start}:{step}:{end}")
@@ -324,27 +367,6 @@ fn render_for_statement(for_stmt: &Value, cfg: &ExprConfig, indent: &str) -> Ren
             result.push_str(&format!("{indent}for {loop_var} in {range_str} loop\n"));
         }
     }
-
-    let next_indent = format!("{indent}    ");
-    if let Some(ref eqs) = equations {
-        let body = render_statements(eqs, cfg, &next_indent)?;
-        result.push_str(&body);
-    }
-
-    // Close the loop
-    match cfg.if_style {
-        IfStyle::Ternary => {
-            result.push_str(&format!("\n{indent}}}"));
-        }
-        IfStyle::Function => {
-            // Python doesn't need closing brace
-        }
-        IfStyle::Modelica => {
-            result.push_str(&format!("\n{indent}end for;"));
-        }
-    }
-
-    Ok(result)
 }
 
 /// Structured representation of a for-loop range.
@@ -361,51 +383,23 @@ enum ForRange {
     Raw(String),
 }
 
-/// Extract loop variable and structured range from for loop indices.
+/// Flat supplies a string identifier and AST supplies a token with text.
 fn extract_for_loop_index(
-    indices: &Option<Value>,
+    index: &Value,
     cfg: &ExprConfig,
 ) -> Result<(String, ForRange), minijinja::Error> {
-    let Some(indices_val) = indices else {
-        return Err(render_err("for statement missing iterator indices"));
-    };
-    let first = indices_val.get_item(&Value::from(0)).map_err(|err| {
-        render_err(format!(
-            "for statement first iterator is inaccessible: {err}"
-        ))
-    })?;
-    if first.is_none() || first.is_undefined() {
-        return Err(render_err("for statement first iterator is missing"));
-    }
-
-    let ident = first
-        .get_attr("ident")
-        .map_err(|err| render_err(format!("for iterator missing identifier: {err}")))
-        .and_then(|i| {
-            // Try AST Token form (ident.text) first
-            if let Ok(text) = i.get_attr("text") {
-                let s = text.to_string();
-                if !s.is_empty() {
-                    return Ok(s);
-                }
-            }
-            // Fall back to DAE string form (plain String value)
-            let s = i.to_string();
-            let trimmed = s.trim_matches('"').to_string();
-            if trimmed.is_empty() {
-                Err(render_err("for iterator identifier rendered empty"))
-            } else {
-                Ok(trimmed)
-            }
-        })?;
-
-    let range = if let Ok(range_val) = first.get_attr("range") {
-        extract_for_range(&range_val, cfg)?
+    let ident = required_attr(index, "ident", "for iterator")?;
+    let text = if ident.as_str().is_some() {
+        ident
     } else {
-        return Err(render_err("for iterator missing range"));
+        required_attr(&ident, "text", "for iterator token")?
     };
-
-    Ok((ident, range))
+    let name = text
+        .as_str()
+        .filter(|name| !name.is_empty())
+        .ok_or_else(|| render_err("for iterator identifier rendered empty"))?;
+    let range = required_attr(index, "range", "for iterator")?;
+    Ok((name.to_owned(), extract_for_range(&range, cfg)?))
 }
 
 /// Try to decompose a range expression into structured ForRange parts.

@@ -4098,9 +4098,11 @@ dependencies = [
  "rumoca-phase-typecheck",
  "serde",
  "serde_json",
+ "sha1",
  "tempfile",
  "thiserror 2.0.18",
  "toml",
+ "walkdir",
 ]
 
 [[package]]
@@ -4466,6 +4468,8 @@ dependencies = [
 name = "rumoca-opt"
 version = "0.12.0"
 dependencies = [
+ "bincode",
+ "blake3",
  "indexmap 2.14.0",
  "rumoca",
  "rumoca-eval-solve",
@@ -4763,6 +4767,7 @@ dependencies = [
  "rumoca-exec-wasm",
  "rumoca-ir-solve",
  "rumoca-mat",
+ "rumoca-phase-solve",
  "rustc-hash 2.1.3",
  "serde",
  "serde_json",
@@ -7344,6 +7349,7 @@ dependencies = [
  "lsp-types",
  "num_cpus",
  "object",
+ "proc-macro2",
  "quick-xml 0.37.5",
  "rumoca-msl-quality",
  "rustc-demangle",

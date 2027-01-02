@@ -34,4 +34,9 @@ algorithm
     h := xor32(h, mix);
   end for;
   hash := integer(if h >= 2147483648.0 then h - 4294967296.0 else h);
+  annotation(Documentation(info="<html>
+<p>Supply each byte as an integer from 0 through 255 in source order. To reproduce a seed
+from text, use the same encoding and byte order across runs. The result is signed and
+may be negative.</p>
+</html>"));
 end hashAP;

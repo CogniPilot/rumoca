@@ -67,6 +67,11 @@ package MultiBodyLie "MSL MultiBody rewritten on articulated-body connectors (la
     frame_b.v = zeros(3);
     frame_b.a = zeros(6);
     frame_b.dI = zeros(21);
+    annotation(Documentation(info="<html>
+<p>The default uniform gravity is 9.80665 m/s² along negative y. For a z-up model set
+<code>n = {0,0,-1}</code>. Choose one gravity convention for the whole assembly. The
+animation parameters are present for interface compatibility and do not create a view.</p>
+</html>"));
   end World;
 
   package Frames
@@ -152,12 +157,25 @@ package MultiBodyLie "MSL MultiBody rewritten on articulated-body connectors (la
     algorithm
       T := {e_x, cross(e_z, e_x), e_z};
     end from_nxyT;
+    annotation(Documentation(info="<html>
+<p>The matrix <code>T</code> maps world components into frame coordinates. Use
+<a href=\"modelica://Rumoca.MultiBodyLie.Frames.resolve2\">resolve2</a> to express a
+world vector in the frame and
+<a href=\"modelica://Rumoca.MultiBodyLie.Frames.resolve1\">resolve1</a> for the reverse
+direction. Angular velocity in <code>Orientation.w</code> is already in frame
+coordinates.</p>
+</html>"));
   end Frames;
 
   package Types
     type GravityTypes = enumeration(NoGravity "No gravity field", UniformGravity "Uniform gravity field", PointGravity "Point gravity field");
     type ResolveInFrameB = enumeration(world "Resolve in world frame", frame_b "Resolve in frame_b", frame_resolve "Resolve in frame_resolve (unsupported)");
     type RotationTypes = enumeration(RotationAxis "Rotating frame_a around an angle with a fixed axis", TwoAxesVectors "Resolve two vectors of frame_b in frame_a", PlanarRotationSequence "Planar rotation sequence") "MSL Types.RotationTypes";
+    annotation(Documentation(info="<html>
+<p>These enumerations select the gravity field, force coordinates and fixed rotation
+convention. For external loads choose world or <code>frame_b</code> coordinates. The
+<code>frame_resolve</code> option is unsupported.</p>
+</html>"));
   end Types;
 
   package Interfaces
@@ -180,6 +198,13 @@ package MultiBodyLie "MSL MultiBody rewritten on articulated-body connectors (la
       input Real r[3](each unit = "m") "Position from the world frame to the point, world";
       output Real gravity[3](each unit = "m/s2") "Gravity acceleration at r, world";
     end partialGravityAcceleration;
+    annotation(Documentation(info="<html>
+<p>In <a href=\"modelica://Rumoca.MultiBodyLie.Interfaces.Frame\">Frame</a> the origin is
+given in world coordinates, while cut force and torque use frame axes. Connect frames
+at a common point. Use
+<a href=\"modelica://Rumoca.MultiBodyLie.Parts.FixedTranslation\">FixedTranslation</a>
+to model a nonzero offset.</p>
+</html>"));
   end Interfaces;
 
   package Math
@@ -472,6 +497,12 @@ package MultiBodyLie "MSL MultiBody rewritten on articulated-body connectors (la
       acceleration := Rumoca.LinearAlgebra.SymmetricMatrix.solveDenseVector(massMatrix, effort - bias);
       annotation(Documentation(info = "<html><p>Free-root tree dynamics by the composite rigid-body and recursive Newton-Euler algorithms (Featherstone, <i>Rigid Body Dynamics Algorithms</i>, 2008). It reuses this package's spatial transforms and cross products; it does not change the component dynamics or select an integrator.</p><p>Body 1 is free, and each following body has one revolute joint. The generalized ordering is root angular velocity, root linear velocity, then joints in body order. Root velocities and their coordinate derivatives are resolved in the root body. Thus world linear acceleration is <code>transpose(T)*(acceleration[4:6] + cross(w,v))</code>, where T maps world to root coordinates. Fixed rotations map the joint-mount frame to the parent body; offsets are resolved in the parent body. Spatial inertia is about each body's frame origin, as returned by <a href=\"modelica://Rumoca.MultiBodyLie.Math.spatialInertia\">spatialInertia</a>.</p><p>The first six effort entries are a wrench at the root origin. Joint effort is applied shaft torque before reflected armature acceleration, not the component's net <code>tau</code>. Other body loads and contacts are absent. Inputs require a topologically ordered tree, valid rotations and positive-definite physical inertia; no regularization or invented inertia is supplied. The dense mass output is intended for subsequent contact construction, not as a replacement for the existing articulated-body component pass.</p></html>"));
     end floatingTreeDynamics;
+    annotation(Documentation(info="<html>
+<p>Spatial motion vectors store angular velocity first and linear velocity second. The
+matching wrench order is torque then force. For a change of frame use
+<a href=\"modelica://Rumoca.MultiBodyLie.Math.motionTransform\">motionTransform</a> with
+the child origin expressed in parent coordinates and a rotation from parent to child.</p>
+</html>"));
   end Math;
 
   package Parts
@@ -771,6 +802,14 @@ package MultiBodyLie "MSL MultiBody rewritten on articulated-body connectors (la
       connect(frame_b, frameTranslation.frame_b);
       connect(frame_a, body.frame_a);
     end BodyCylinder;
+    annotation(Documentation(info="<html>
+<p>Choose
+<a href=\"modelica://Rumoca.MultiBodyLie.Parts.FixedTranslation\">FixedTranslation</a>
+for a rigid offset with no change of orientation. Use
+<a href=\"modelica://Rumoca.MultiBodyLie.Parts.BodyShape\">BodyShape</a> when the two
+frames also carry a mass and inertia. Keep the centre of mass distinct from the second
+attachment point.</p>
+</html>"));
   end Parts;
 
   package Joints
@@ -961,6 +1000,13 @@ rotor. Both connection-root directions use the same relative coordinate.</p>
       pa = pAc + Symmetric.mulVec(Ia,c) + U * (u / D);
       a = (u - U * (ap + c)) / D;
     end Prismatic;
+    annotation(Documentation(info="<html>
+<p>A <a href=\"modelica://Rumoca.MultiBodyLie.Joints.Revolute\">Revolute</a> joint turns
+about its axis in radians. A
+<a href=\"modelica://Rumoca.MultiBodyLie.Joints.Prismatic\">Prismatic</a> joint moves
+along the axis in metres. Choose a nonzero axis and check its direction before
+comparing positive motion with a measured displacement.</p>
+</html>"));
   end Joints;
 
   package Forces
@@ -975,6 +1021,11 @@ rotor. Both connection-root directions use the same relative coordinate.</p>
                    else if gravityType == Types.GravityTypes.PointGravity then -(mu / (r * r)) * (r / sqrt(r * r))
                    else zeros(3);
       end standardGravityAcceleration;
+      annotation(Documentation(info="<html>
+<p>The gravity helper selects a constant vector, a central inverse-square field or zero
+acceleration. The point field uses distance from the world origin. Keep the evaluation
+point away from the origin where this acceleration is undefined.</p>
+</html>"));
     end Internal;
 
     model WorldForce "External force acting at frame_b (MSL names; resolveInFrame world or frame_b)"
@@ -1112,6 +1163,9 @@ for this situation:
       tension:=if distance>freeLength then max(0,stiffness*(distance-freeLength)+damping*(velocity*axis)) else 0;
       force:=-tension*axis;
     end tensionOnlyLine;
+    annotation(Documentation(info="<html>
+<a href=\"modelica://Rumoca.MultiBodyLie.Forces.WorldForce\">WorldForce</a> applies a force in newtons at the connected origin. Use <a href=\"modelica://Rumoca.MultiBodyLie.Forces.WorldForceAndTorque\">WorldForceAndTorque</a> to add a moment in newton metres. Both take world components by default. Choose <code>frame_b</code> for a load whose coordinates move with the body.
+</html>"));
   end Forces;
 
   annotation(preferredView="info", Documentation(info="<html>

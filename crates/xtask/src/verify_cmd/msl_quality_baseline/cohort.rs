@@ -11,6 +11,9 @@
 //! The baseline ratchet ([`super::ratchet`]) applies the same comparison; the
 //! cases in `testdata/cohort-cases.json` pin its verdicts.
 
+#[cfg(test)]
+mod tests;
+
 use anyhow::{Result, ensure};
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -586,6 +589,3 @@ fn median(mut values: Vec<f64>) -> f64 {
         _ => values[middle - 1] + (values[middle] - values[middle - 1]) / 2.0,
     }
 }
-
-#[cfg(test)]
-mod tests;

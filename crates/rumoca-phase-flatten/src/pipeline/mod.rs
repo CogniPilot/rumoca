@@ -1,5 +1,3 @@
-use super::*;
-
 mod captured_constants;
 mod class_modifiers;
 mod component_alias_injection;
@@ -19,6 +17,8 @@ mod import_scopes;
 mod instance_identity;
 mod parameter_limits;
 mod type_alias_packages;
+
+use super::*;
 
 pub(crate) use captured_constants::{CapturedConstants, ConstantReads};
 pub(crate) use component_alias_injection::*;

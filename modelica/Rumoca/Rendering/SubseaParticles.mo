@@ -234,4 +234,8 @@ package SubseaParticles "Survey vehicle viewport and suspended matter in the lam
     blue=.77;
     alpha=brightness*(1-edge.fraction);
   end SiltPixel;
+  annotation(Documentation(info="<html>
+<p>Use <code>ParticleLayout</code> to choose the pool for the viewing device. Keep the input
+to <code>SiltSeed</code> fixed when comparing two views of the same suspended sediment.</p>
+</html>"));
 end SubseaParticles;

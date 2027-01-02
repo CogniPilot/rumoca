@@ -81,4 +81,12 @@ package MicroDuckWalkingHessian "One entry of the padded MicroDuck Newton matrix
       value := previous + delta;
     end if;
   end update;
+  annotation(Documentation(info="<html>
+<p><a href=\"modelica://Rumoca.Benchmarks.MuJoCo.Examples.MicroDuckWalkingHessian.inertiaEntry\">inertiaEntry</a>
+reads the upper triangle for the 21 physical velocity coordinates. Beyond those axes
+the inertia padding is an identity block. Include that padding when comparing the
+replay matrix with a dense reference.</p>
+<p><a href=\"modelica://Rumoca.Benchmarks.MuJoCo.Examples.MicroDuckWalkingHessian.cell\">cell</a>
+adds the constraint contributions. The inertia entry alone gives the starting value.</p>
+</html>"));
 end MicroDuckWalkingHessian;

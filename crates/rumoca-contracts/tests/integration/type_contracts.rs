@@ -2,6 +2,8 @@
 //!
 //! Tests for the 36 type contracts defined in SPEC_0022.
 
+mod declared_interfaces;
+
 use rumoca_compile::compile::FailedPhase;
 use rumoca_contracts::test_support::{
     expect_balanced, expect_failure_in_phase_reporting_code, expect_failure_in_phase_with_code,
@@ -55,6 +57,12 @@ fn type_011_dimension_match() {
 
 #[test]
 fn type_013_enumeration_basic() {
+    // MLS §6.7 permits distinct declarations with the same ordered literals.
+    expect_success(
+        "type StateA=enumeration(Off, On); type StateB=enumeration(Off, On);
+         model Test StateA a; StateB b; equation a=b; b=StateB.On; end Test;",
+        "Test",
+    );
     expect_success(
         r#"
         type Color = enumeration(Red, Green, Blue);
@@ -73,7 +81,7 @@ fn type_013_enumeration_mismatch_fails() {
     expect_failure_in_phase_with_code(
         r#"
         type StateA = enumeration(Off, On);
-        type StateB = enumeration(Off, On);
+        type StateB = enumeration(On, Off);
         model Test
             StateA a;
             StateB b;
@@ -1067,10 +1075,7 @@ fn type_020_sibling_function_extra_input_with_default_accepted() {
 // non-replaceable
 // =============================================================================
 
-#[test]
-fn type_022_replacement_with_replaceable_member_rejected() {
-    expect_failure_in_phase_with_code(
-        r#"
+const TYPE_022_REPLACEMENT: &str = r#"
         model M
             block Common
                 Real y = 1;
@@ -1090,11 +1095,18 @@ fn type_022_replacement_with_replaceable_member_rejected() {
             end Use;
             Use u;
         end M;
-    "#,
-        "M",
-        FailedPhase::Instantiate,
-        "EI027",
-    );
+    "#;
+
+#[test]
+fn type_022_an_extra_replaceable_member_leaves_the_reference_fixed() {
+    // The new component has a binding and does not replace a required field.
+    expect_balanced(TYPE_022_REPLACEMENT, "M");
+}
+
+#[test]
+fn type_022_replacement_with_replaceable_member_rejected() {
+    let changed = TYPE_022_REPLACEMENT.replace("block Base", "block Base Real extra = 1;");
+    expect_failure_in_phase_with_code(&changed, "M", FailedPhase::Instantiate, "EI027");
 }
 
 // =============================================================================

@@ -158,4 +158,11 @@ package GMRES "Restarted generalized minimal residual iteration with a matrix-fr
       end for;
     end if;
   end correct;
+  annotation(Documentation(info="<html>
+<p>These functions support a restarted iterative linear solve. The caller computes
+matrix-vector products. Pass the current product and a nonzero right-hand-side norm to
+<a href=\"modelica://Rumoca.LinearAlgebra.GMRES.residual\">residual</a>. Check validity
+separately from convergence before using the normalized basis vector for another
+cycle.</p>
+</html>"));
 end GMRES;

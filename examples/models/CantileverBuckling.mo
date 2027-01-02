@@ -11,6 +11,7 @@ algorithm
   determinant := 12*k22 - 36;
   mixedTerm := 48 + 36*k22 - 36;
   eigenvalue := 2*determinant/(mixedTerm + sqrt(mixedTerm^2 - 540*determinant));
+  annotation(Documentation(info="<html><p>Pass the tip spring stiffness scaled by beam length over flexural rigidity. The smaller dimensionless eigenvalue sets the first buckling load of this one-element approximation. Use zero for a free tip rotation.</p></html>"));
 end weakAxisRoot;
 
 model CantileverBuckling "One-element weak-axis cantilever buckling"

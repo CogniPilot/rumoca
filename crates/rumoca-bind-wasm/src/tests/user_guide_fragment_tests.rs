@@ -94,11 +94,17 @@ fn annotated_decay_context() -> String {
     let source = model_source("SympyDecay");
     assert_eq!(source.matches("Real x(start=1);").count(), 1);
     let source = source.replacen("Real x(start=1);", fragment("state").source.trim(), 1);
-    source.replacen(
-        "end SympyDecay;",
-        &format!("{}end SympyDecay;", fragment("experiment").source),
-        1,
-    )
+    // Modelica permits one class annotation. Keep the model's Documentation
+    // alongside the experiment from the guide (MLS §18.1).
+    let experiment = fragment("experiment");
+    let annotation = experiment
+        .source
+        .trim()
+        .strip_suffix(");")
+        .expect("complete experiment annotation");
+    let documentation = "annotation(Documentation(";
+    assert_eq!(source.matches(documentation).count(), 1);
+    source.replacen(documentation, &format!("{annotation}, Documentation("), 1)
 }
 
 #[test]

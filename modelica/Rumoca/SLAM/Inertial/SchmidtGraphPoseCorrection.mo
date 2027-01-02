@@ -3,7 +3,7 @@ within Rumoca.SLAM.Inertial;
 // Source-owned first-order math. Not selected by the production browser runtime.
 // Dependencies: GraphGaugeUncertainty, RGBDUncertaintyProper/Skew,
 // SLAMCovariancePSDCheck. No optimizer damping is interpreted as covariance.
-package SchmidtGraphPoseCorrection
+package SchmidtGraphPoseCorrection "Fuse correlated pose estimates with a retained reference"
   import GraphGaugeUncertainty = Rumoca.SLAM.PoseGraph.GraphGaugeUncertainty;
   import RGBDUncertaintyProper = Rumoca.SLAM.Localization.RGBDUncertaintyProper;
   import RGBDUncertaintySkew = Rumoca.SLAM.Localization.RGBDUncertaintySkew;
@@ -406,4 +406,10 @@ package SchmidtGraphPoseCorrection
       end if;
     end if;
   end Correct;
+  annotation(Documentation(info="<html>
+<p>The filter carries 15 current error coordinates and six reference errors. The graph
+estimate can share image data with the filter, so treating it as an independent observation
+would count evidence twice. This is a numerical method outside the production browser
+path.</p>
+</html>"));
 end SchmidtGraphPoseCorrection;

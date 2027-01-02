@@ -132,4 +132,11 @@ package PlaneConvex "Plane contact with a convex mesh in the pinned Pollen deplo
       end if;
     end for;
   end horizontal;
+  annotation(Documentation(info="<html>
+<p><a href=\"modelica://Rumoca.Benchmarks.MuJoCo.Warp.PlaneConvex.horizontal\">horizontal</a>
+checks a convex shape against the plane z = 0 with upward normal. It returns up to
+four contacts at strictly negative distances from the plane.</p>
+<p>Read column 5 first. A collision identifier of −1 marks an unused row, while zero is a
+valid identifier. Column 1 gives signed distance and columns 2 through 4 the midpoint.</p>
+</html>"));
 end PlaneConvex;

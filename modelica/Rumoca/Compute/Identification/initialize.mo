@@ -18,4 +18,9 @@ algorithm
     end for;
   end for;
   covariance := identity(32)/penalty;
+  annotation(Documentation(info="<html>
+<p>Choose a positive ridge penalty. The 31 by 13 projection repeats for a new fit, with a bias
+and twelve slopes in each row. The initial 32 by 32 covariance is diagonal with entries equal
+to the reciprocal penalty.</p>
+</html>"));
 end initialize;

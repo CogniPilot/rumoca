@@ -53,6 +53,37 @@ impl NumericInitialValues<super::Scalar> {
         values.absent = Some(0);
         values
     }
+    /// Admit exact discrete source values to the scalar Solver ABI, rather
+    /// than rounding Integer/Enumeration payloads through the Real projection.
+    /// Repeat runs are checked once and kept compact.
+    pub fn checked_scalar_values(
+        &self,
+        kind: rumoca_ir_dae::ScalarType,
+        span: rumoca_core::Span,
+    ) -> Result<NumericInitialValues, super::NumericEvaluationError> {
+        if matches!(
+            kind,
+            rumoca_ir_dae::ScalarType::Integer | rumoca_ir_dae::ScalarType::Enumeration
+        ) {
+            let representable = |value: super::Scalar| {
+                value
+                    .integer()
+                    .is_some_and(|integer| integer as f64 as i128 == i128::from(integer))
+            };
+            if !self.runs().all(|run| match run {
+                NumericInitialRun::Repeat { value, .. } => representable(value),
+                NumericInitialRun::Literal(values) => values.iter().copied().all(representable),
+            }) {
+                return Err(super::failure(
+                    super::NumericEvaluationErrorKind::UnsupportedOperation,
+                    "Integer initial value is not exactly representable in the scalar Solver ABI",
+                    span,
+                ));
+            }
+        }
+        Ok(self.numerical_values())
+    }
+
     /// Exact Integer attributes share this one checked numerical projection.
     pub fn numerical_attribute_values(
         &self,

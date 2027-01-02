@@ -327,3 +327,34 @@ fn a_read_inside_the_writing_loop_may_see_a_carried_value() {
     infer_function_integer_bounds(&statements, &mut shapes);
     assert_eq!(shapes.proven_integer_bounds(&variable("selected")), None);
 }
+
+fn table(elements: Vec<Expression>) -> Expression {
+    Expression::Array {
+        elements,
+        kind: rumoca_core::ArrayConstructor::Array,
+        span: span(),
+    }
+}
+
+#[test]
+fn indexed_loop_limits_bound_all_reachable_elements_on_each_axis() {
+    let mut shapes = ShapeEnvironment::with_capacity(2);
+    let column = Subscript::expr(Box::new(variable("i")), span());
+    let index = Expression::Index {
+        base: Box::new(table(vec![
+            table(vec![integer(99), integer(0), integer(0), integer(0)]),
+            table(vec![integer(42), integer(1), integer(8), integer(3)]),
+        ])),
+        subscripts: vec![Subscript::index(2, span()), column],
+        span: span(),
+    };
+    assert_eq!(shapes.proven_integer_bounds(&index), None);
+    shapes.bind_integer_bounds(VarName::new("i"), 2, 4);
+    assert_eq!(shapes.proven_integer_bounds(&index), Some((1, 8)));
+    assert_eq!(shapes.settled_value(&index), None);
+    for (lo, hi) in [(0, 3), (3, 5), (i64::MIN, i64::MAX)] {
+        let mut outside = ShapeEnvironment::with_capacity(1);
+        outside.bind_integer_bounds(VarName::new("i"), lo, hi);
+        assert_eq!(outside.proven_integer_bounds(&index), None);
+    }
+}

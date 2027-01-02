@@ -224,6 +224,45 @@ impl ProjectionJacobianOutputs {
     }
 }
 
+/// Capability that the exact retained directional sources cover every edge
+/// used by the block's coloring. No detached relation can mint it directly.
+#[derive(Clone, Debug)]
+pub(super) struct DirectionalCoverage {
+    source: ScalarProgramBlock,
+    full: Option<ScalarProgramBlock>,
+    rows: Box<[usize]>,
+    columns: Box<[usize]>,
+}
+impl DirectionalCoverage {
+    fn issue(
+        source: &ScalarProgramBlock,
+        full: Option<&ScalarProgramBlock>,
+        block: &AlgebraicProjectionBlock,
+    ) -> Self {
+        Self {
+            source: source.clone(),
+            full: full.cloned(),
+            rows: block.rows.as_slice().into(),
+            columns: block.y_indices.as_slice().into(),
+        }
+    }
+    pub(super) fn matches(
+        &self,
+        source: Option<&ScalarProgramBlock>,
+        full: Option<&ScalarProgramBlock>,
+        block: &AlgebraicProjectionBlock,
+    ) -> bool {
+        self.rows.as_ref() == block.rows.as_slice()
+            && self.columns.as_ref() == block.y_indices.as_slice()
+            && source.is_none_or(|source| self.source.shares_program_owner(source))
+            && match (&self.full, full) {
+                (Some(a), Some(b)) => a.shares_program_owner(b),
+                (None, None) => true,
+                _ => false,
+            }
+    }
+}
+
 impl ContinuousStructuralArtifacts {
     /// Install only a specialization derived from this exact issued application.
     pub fn bind_algebraic_jacobian_application(
@@ -258,11 +297,19 @@ impl ContinuousStructuralArtifacts {
         directional: &ScalarProgramBlock,
     ) -> Self {
         let outputs = ProgramOutputCatalog::new(directional);
+        let coverage = projection_application::ProjectionSeedCoverage::new(directional);
         for (structure, block) in self
             .manifold_projection
             .iter_mut()
             .zip(plan.blocks.scalar_blocks())
         {
+            structure.structure.directional_coverage = None;
+            if !coverage.covers(structure.pattern(), block) {
+                structure.structure.output_evaluations = Box::default();
+                continue;
+            }
+            structure.structure.directional_coverage =
+                Some(DirectionalCoverage::issue(directional, None, block));
             structure.structure.output_evaluations = color_rows(structure, block)
                 .into_iter()
                 .map(|rows| ProjectionJacobianOutputs {
@@ -286,6 +333,8 @@ impl ContinuousStructuralArtifacts {
         let primal_outputs = ProgramOutputCatalog::new(primal);
         let y_outputs = ProgramOutputCatalog::new(solver_y);
         let full_outputs = ProgramOutputCatalog::new(full);
+        let y_coverage = projection_application::ProjectionSeedCoverage::new(solver_y);
+        let full_coverage = projection_application::ProjectionSeedCoverage::new(full);
         self.algebraic_jacobian_source = Some(solver_y.clone());
         let application_source = self
             .algebraic_projection
@@ -297,6 +346,22 @@ impl ContinuousStructuralArtifacts {
             .zip(plan.blocks.scalar_blocks())
             .enumerate()
         {
+            // A raw relation from a foreign source cannot issue an execution
+            // application, even if its shape and coloring are self-consistent.
+            // The exact scalar owner takes the proof fast path; materialized
+            // sources get one compact seed dependency proof per source.
+            structure.structure.directional_coverage = None;
+            if !y_coverage.covers(structure.pattern(), block)
+                || !full_coverage.covers(structure.pattern(), block)
+            {
+                structure.structure.output_evaluations = Box::default();
+                structure.structure.jacobian_application = None;
+                structure.structure.affine_elimination = None;
+                structure.structure.linearization_repeatable = false;
+                continue;
+            }
+            structure.structure.directional_coverage =
+                Some(DirectionalCoverage::issue(solver_y, Some(full), block));
             structure.structure.linearization_repeatable = structure.pattern().rows() as usize
                 == block.rows.len()
                 && structure.pattern().columns() as usize == block.y_indices.len()

@@ -620,4 +620,14 @@ package Boardwalk "Finite walking surfaces of the Ocean island boardwalk"
     159, 160, 161, 162, 164, 157, 158, 160};
   constant Real cellPlanes[size(cellFirst,1)-1,4] =
     Rumoca.Collision.TriangulatedDeck.prepareCellPlanes(facets,gridMinimum,cellSize,cells,cellFirst,cellFacets);
+  annotation(Documentation(info="<html>
+<p>The 368 plank triangles and 27 bridge triangles form a finite walking surface. Their
+coordinates are relative to <code>origin</code>, given in east, north, up metres.
+Subtract this origin from a world position before comparing its elevation with the
+local <code>heightRange</code>.</p>
+<p>For the corresponding survey coordinates see
+<a href=\"modelica://RumPakStd.Worlds.Ocean.Harbor.StartSites\">StartSites</a>. For
+support beyond the edge of a tread see
+<a href=\"modelica://RumPakStd.Worlds.Ocean.Harbor.WalkingSurface.Support\">Support</a>.</p>
+</html>"));
 end Boardwalk;

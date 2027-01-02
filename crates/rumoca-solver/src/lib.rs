@@ -71,6 +71,8 @@ pub use runtime::pre_params::{
     commit_pre_params_after_event_at, update_slot, write_pre_params_from_sources,
 };
 #[cfg(not(kani))]
+pub use runtime::prepared_vectors::settle_prepared_runtime_vectors;
+#[cfg(not(kani))]
 pub use runtime::report::{
     DRIVER_TRACE_TARGET, RuntimeProgressSnapshot, RuntimeTraceContext, runtime_progress_snapshot,
     trace_runtime_done, trace_runtime_progress, trace_runtime_start, trace_runtime_step_fail,

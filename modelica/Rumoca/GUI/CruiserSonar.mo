@@ -289,4 +289,9 @@ package CruiserSonar "Surface cruiser imaging display and the registered depth c
     top = y-height/2;
     textY = y+height/2+16;
   end SonarWreck;
+  annotation(Documentation(info="<html>
+<p>The fan display uses slant range and angles in the vessel frame. The chart uses local east
+and north positions. A forward-looking display and a north-up chart therefore show different
+orientations of the same return.</p>
+</html>"));
 end CruiserSonar;

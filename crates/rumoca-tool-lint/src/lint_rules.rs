@@ -4,11 +4,11 @@
 //! expressions rather than raw source lines, so keywords or numbers that appear
 //! inside comments and string literals never produce findings.
 
+mod ast_rules;
+
 use serde::{Deserialize, Serialize};
 
 use crate::lint_context::LintContext;
-
-mod ast_rules;
 
 pub(crate) use ast_rules::{
     ExternalPurityRule, MagicNumberRule, MissingDocumentationRule, NamingConventionRule,

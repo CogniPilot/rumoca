@@ -279,4 +279,13 @@ package KeeperHouse "Lighthouse and keeper's house survey. Local +y runs in from
     start=distance/.54;
     finish=next/.54;
   end Cloth;
+  annotation(Documentation(info="<html>
+<p>The local positive y axis points inward from the threshold. Use
+<a href=\"modelica://RumPakStd.Worlds.Ocean.Harbor.KeeperHouse.Stairs\">Stairs</a> for
+the straight flight and
+<a href=\"modelica://RumPakStd.Worlds.Ocean.Harbor.KeeperHouse.Spiral\">Spiral</a> for
+the tower. The tower's 60 steps at 20 steps per turn span three turns.</p>
+<p>For the collision surfaces of the floors and roof, see
+<a href=\"modelica://RumPakStd.Worlds.Ocean.Harbor.KeeperStructure\">KeeperStructure</a>.</p>
+</html>"));
 end KeeperHouse;

@@ -1,7 +1,7 @@
 source_roots = [
-  "examples/reinforcement_learning/NeuralNetwork.mo",
+  "../../../examples/reinforcement_learning/NeuralNetwork.mo",
   "../../../modelica/Rumoca",
-  "examples/reinforcement_learning/cartpole/CartPole.mo",
+  "../../../examples/reinforcement_learning/cartpole/CartPole.mo",
 ]
 
 [rumoca]
@@ -64,6 +64,7 @@ reset_session = true
 reset_locals = true
 
 [transport.http]
+port = 8080
 scene = "cartpole_scene.js"
 
 [viewer]

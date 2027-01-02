@@ -107,4 +107,11 @@ package EmbeddedMethods "Explicit embedded pairs with the last stage at the acce
     factor := if errorNorm > 0 then min(upper,max(lower,safetyFactor*base^exponent))
       else upper;
   end stepFactor;
+  annotation(Documentation(info="<html>
+<p>An embedded pair estimates local error from two endpoints computed with shared stages.
+Divide the absolute difference by a positive scale for each coordinate and take the
+largest ratio.
+<a href=\"modelica://Rumoca.DifferentialEquations.EmbeddedMethods.accepted\">accepted</a>
+accepts a normalized error of exactly 1. This test concerns one step.</p>
+</html>"));
 end EmbeddedMethods;

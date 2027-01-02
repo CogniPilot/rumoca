@@ -165,11 +165,11 @@ fn dae_model_outcome_and_warnings_with_options(
             DaeModelOutcome::Success(artifact),
             Some((synthesized_inners, synthesized_inner_messages)),
         ) => Some(StrictCompileWarnings {
+            unit_metadata: unit_metadata.clone(),
             synthesized_inners,
             synthesized_inner_messages,
             structural_selections: artifact.structural_selections.clone(),
             unevaluated_calls: artifact.unevaluated_calls.clone(),
-            package_constant_ambiguities: artifact.flat.package_constant_ambiguities.clone(),
             ignored_call_equations: artifact.flat.ignored_call_equations.clone(),
         }),
         _ => None,

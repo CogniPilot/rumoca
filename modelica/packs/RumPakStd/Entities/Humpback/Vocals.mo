@@ -53,4 +53,8 @@ package Vocals "Nearby submerged calls and surface events"
     decay=noEvent(if impact>.5 then 0 else max(.001,peak*.22));
     decayTime=.29;
   end Noise;
+  annotation(Documentation(info="<html>
+<p><code>Mix</code> requires an active simulation, positive depth and a distance strictly
+below the limit. At the surface or exactly at the range limit the gain is zero.</p>
+</html>"));
 end Vocals;

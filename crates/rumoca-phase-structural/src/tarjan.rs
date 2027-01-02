@@ -225,6 +225,7 @@ mod tests {
         // VERBATIM copy of the pre-change recursive Tarjan. Its nesting is what
         // the explicit-stack rewrite removed; refactoring it here would weaken
         // the equivalence assertion below.
+        // SPEC_0021: Exception - independent verbatim recursive reference is retained for equivalence.
         #![allow(
             clippy::excessive_nesting,
             reason = "verbatim copy of the pre-change recursive Tarjan, kept unmodified so the equivalence assertion is meaningful"

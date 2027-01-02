@@ -11,9 +11,11 @@ mod component_refs;
 mod dimensions;
 mod equation_shape;
 mod expression_types;
+mod index_value;
 mod modifier_spans;
 mod operator_checks;
 mod parameter_branches;
+mod real_domain;
 mod subscript_types;
 mod type_resolution;
 mod variability;
@@ -61,8 +63,9 @@ impl TypeCheckTraversalCallbacks for TypeChecker {
         &mut self,
         comp: &rumoca_ir_ast::ComponentReference,
         context: rumoca_ir_ast::ComponentReferenceContext,
+        value_required: bool,
         type_table: &TypeTable,
-    ) {
+    ) -> Vec<TypeId> {
         if !matches!(
             context,
             rumoca_ir_ast::ComponentReferenceContext::Expression
@@ -71,16 +74,51 @@ impl TypeCheckTraversalCallbacks for TypeChecker {
                 | rumoca_ir_ast::ComponentReferenceContext::AssignmentTarget
                 | rumoca_ir_ast::ComponentReferenceContext::ReinitTarget
         ) {
-            return;
+            return Vec::new();
         }
-        self.validate_component_reference(comp, type_table);
-        self.check_component_subscript_types(comp, type_table);
+        let domains = self.component_subscript_domains(comp, type_table);
+        self.validate_component_reference(comp, type_table, value_required.then_some(&domains));
         if matches!(
             context,
             rumoca_ir_ast::ComponentReferenceContext::Expression
         ) {
             self.queue_constant_binding(comp);
         }
+        domains
+    }
+
+    fn on_array_index(
+        &mut self,
+        base: &Expression,
+        subscripts: &[rumoca_ir_ast::Subscript],
+        value_required: bool,
+        types: &TypeTable,
+    ) -> Vec<TypeId> {
+        let domains = self.expression_index_domains(base, types);
+        // Grouped references and array-valued expressions share rank and
+        // bounds checks. A constructor has a source location but no path.
+        if let Some(mut shape) = index_value::SourceOperand::new(self, types).shape(base)
+            && let Some(location) = base.get_location()
+        {
+            let path = rumoca_ir_ast::expression_component_path(base);
+            self.validate_subscript_group(
+                path.as_ref(),
+                &mut shape,
+                subscripts,
+                location,
+                value_required.then_some(&domains),
+                types,
+            );
+        }
+        domains
+    }
+
+    fn replace_index_domain(&mut self, domain: Option<TypeId>) -> Option<TypeId> {
+        std::mem::replace(&mut self.current_index_domain, domain)
+    }
+
+    fn on_subscript(&mut self, expr: &Expression, domain: TypeId, types: &TypeTable) {
+        self.check_subscript_type(expr, domain, types);
     }
 
     fn on_field_access(&mut self, base: &Expression, field: &str, type_table: &TypeTable) {
@@ -104,7 +142,6 @@ impl TypeCheckTraversalCallbacks for TypeChecker {
 
     fn on_expression(&mut self, expression: &Expression, type_table: &TypeTable) {
         self.check_expression_operator_types(expression, type_table);
-        self.check_array_index_types(expression, type_table);
     }
 
     fn push_iterator(&mut self, index: &rumoca_ir_ast::ForIndex, types: &TypeTable) {
@@ -123,10 +160,19 @@ impl TypeCheckTraversalCallbacks for TypeChecker {
         comp: &rumoca_ir_ast::ComponentReference,
         args: &[Expression],
         type_table: &TypeTable,
+        value_required: bool,
     ) {
         self.queue_function_bindings(comp);
-        self.check_builtin_function_call(comp, args, type_table);
+        self.check_builtin_function_call(comp, args, type_table, value_required);
         self.check_user_function_call_argument_types(comp, args, type_table);
+    }
+
+    fn iteration_nonempty(&self, range: &Expression, types: &TypeTable) -> Option<bool> {
+        self.iteration_has_element(range, types)
+    }
+
+    fn translation_condition(&self, condition: &Expression, types: &TypeTable) -> Option<bool> {
+        self.parameter_condition_value(condition, types)
     }
 
     /// MLS §8.3.4: a parameter if-equation contributes only its selected
@@ -134,9 +180,9 @@ impl TypeCheckTraversalCallbacks for TypeChecker {
     fn select_if_equation_branch(
         &mut self,
         cond_blocks: &[rumoca_ir_ast::EquationBlock],
-        _type_table: &TypeTable,
+        types: &TypeTable,
     ) -> Option<usize> {
-        self.select_parameter_if_branch(cond_blocks)
+        self.select_parameter_if_branch(cond_blocks, types)
     }
 
     /// MLS §8.3.5: the condition of a when-equation must be a Boolean

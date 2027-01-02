@@ -42,6 +42,7 @@ use rumoca_ir_solve::SensitivityParameter;
 use crate::fmi_me::MeIntegratorBackend;
 use crate::fmi_me::MeNumericalSetup;
 use crate::fmi_me::ode_driver::{ContinuousOde, OdeDriveError, OdeRun, integrate_ode};
+use crate::runtime::prepared_vectors::settle_prepared_runtime_vectors;
 use crate::runtime::solve_ops::RuntimeSolveError;
 use crate::runtime::solve_runtime::{AlgebraicLinearization, AlgebraicSettle, SolveRuntime};
 use crate::runtime::trajectory_initial::initial_state_sensitivity;
@@ -106,15 +107,37 @@ pub struct TrajectoryProblem {
 }
 
 impl TrajectoryProblem {
-    /// Prepare `runtime` at the settled initial point `(y0, params)` for the
-    /// proved `construction`.
+    /// Prepare the exact immutable source issued by the phase. No arbitrary
+    /// caller-supplied solver Y or history P vectors enter this constructor.
+    #[cfg(feature = "trajectory-sensitivity")]
     pub fn new(
         runtime: Rc<SolveRuntime>,
-        y0: Vec<f64>,
+        admission: rumoca_phase_solve::TrajectorySensitivityAdmission,
+        config: TrajectoryConfig,
+    ) -> Result<Self, TrajectoryError> {
+        let plan = admission.into_plan();
+        let params = plan.source().model().parameters.to_vec();
+        Self::from_plan(runtime, params, plan, config)
+    }
+
+    fn from_plan(
+        runtime: Rc<SolveRuntime>,
         params: Vec<f64>,
         construction: solve::SensitivityProblem,
         config: TrajectoryConfig,
     ) -> Result<Self, TrajectoryError> {
+        if !construction.admits_source(&runtime.sensitivity_source()) {
+            return Err(invalid_request(
+                "sensitivity proof belongs to a different runtime source",
+            ));
+        }
+        if params.len() != runtime.model().problem.layout.p_scalars()
+            || params.iter().any(|p| !p.is_finite())
+        {
+            return Err(invalid_request(
+                "parameter point does not match the finite runtime layout",
+            ));
+        }
         if !(config.t_start.is_finite()
             && config.t_end.is_finite()
             && config.t_end > config.t_start)
@@ -124,13 +147,10 @@ impl TrajectoryProblem {
                 config.t_start, config.t_end
             )));
         }
-        if y0.len() != runtime.solver_count() {
-            return Err(invalid_request(format!(
-                "the initial point has {} entries for {} solver variables",
-                y0.len(),
-                runtime.solver_count()
-            )));
-        }
+        let (y0, params) = settle_prepared_runtime_vectors(&runtime, config.t_start, params)
+            .map_err(|error| TrajectoryError::Initialization {
+                reason: error.to_string(),
+            })?;
         let settle = construction.settle();
         let settle = AlgebraicSettle {
             tol: settle.tolerance,
@@ -153,12 +173,32 @@ impl TrajectoryProblem {
         })
     }
 
-    /// The same model and construction at new parameter values and the
-    /// correspondingly re-settled initial point; nothing is lowered again.
-    pub fn at_point(&self, y0: Vec<f64>, params: Vec<f64>) -> Result<Self, TrajectoryError> {
-        Self::new(
+    /// Re-settle this exact root at a complete tuple of requested parameter
+    /// values. Non-requested parameters, inputs, history and initial guesses
+    /// always come from the immutable lowered source.
+    ///
+    /// ```compile_fail
+    /// # use rumoca_solver::TrajectoryProblem;
+    /// fn forge_point(problem: &TrajectoryProblem) {
+    ///     // The old API accepted arbitrary solver Y and history P vectors.
+    ///     let _ = problem.at_point(vec![123.0], vec![456.0]);
+    /// }
+    /// ```
+    pub fn with_parameter_values(&self, values: &[f64]) -> Result<Self, TrajectoryError> {
+        let admitted = self.construction.parameters();
+        if values.len() != admitted.len() || values.iter().any(|value| !value.is_finite()) {
+            return Err(invalid_request(format!(
+                "expected {} finite parameter values, got {}",
+                admitted.len(),
+                values.len()
+            )));
+        }
+        let mut params = self.construction.source().model().parameters.to_vec();
+        for (parameter, value) in admitted.iter().zip(values) {
+            params[parameter.slot] = *value;
+        }
+        Self::from_plan(
             Rc::clone(&self.runtime),
-            y0,
             params,
             self.construction.clone(),
             self.config,

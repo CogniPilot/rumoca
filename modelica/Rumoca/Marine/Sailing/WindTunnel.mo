@@ -385,4 +385,14 @@ package WindTunnel "Yacht Research Unit wind tunnel and AC33 pressure experiment
     turnZ=0.23+row*0.024;
     endZ=0.196;
   end PressureLine;
+  annotation(Documentation(info="<html>
+<p>The AC33 rigid-sail experiment has four rows of pressure taps on each sail, ordered
+from foot to head. <a href=\"modelica://Rumoca.Marine.Sailing.WindTunnel.Taps\">Taps</a>
+gives the count at each station. The counts sum to 47 on the mainsail and 41 on the
+genoa.</p>
+<p><a href=\"modelica://Rumoca.Marine.Sailing.WindTunnel.PressureRun\">PressureRun</a> and
+<a href=\"modelica://Rumoca.Marine.Sailing.WindTunnel.PressureLine\">PressureLine</a>
+describe tubing routes between the sail and the manifold. Their coordinates describe
+the apparatus.</p>
+</html>"));
 end WindTunnel;

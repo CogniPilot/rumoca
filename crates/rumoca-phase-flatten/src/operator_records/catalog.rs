@@ -242,7 +242,7 @@ impl<'tree> OperatorCatalog<'tree> {
             let Some(class) = self.classes.get(current) else {
                 return numeric_type_name(declared_type_leaf(current_name));
             };
-            if class.class_type != ClassType::Type || !class.enum_literals.is_empty() {
+            if class.class_type != ClassType::Type || class.is_enumeration() {
                 return OperandType::Other;
             }
             let [extend] = class.extends.as_slice() else {

@@ -27,9 +27,9 @@
     </SourceFiles>
   </CoSimulation>
   <UnitDefinitions>
-    <Unit name="s">
-      <BaseUnit s="1"/>
-    </Unit>
+{%- for unit in fmi.unit_definitions %}
+    <Unit name="{{ unit.name | xml_escape }}">{% if unit.base %}<BaseUnit {{ unit.base }}="1"/>{% elif unit.name == "1" %}<BaseUnit/>{% endif %}</Unit>
+{%- endfor %}
   </UnitDefinitions>
 {%- if fmi.enumerations|length > 0 %}
   <TypeDefinitions>
@@ -60,7 +60,7 @@
     <ScalarVariable name="{{ variable.scalar_names[scalar] | xml_escape }}" valueReference="{{ index.vr }}" causality="{{ "calculatedParameter" if variable.causality == "calculated_parameter" else variable.causality }}" variability="{{ variable.variability }}"{% if variable.initial %} initial="{{ variable.initial }}"{% endif %}{% if variable.description %} description="{{ variable.description | xml_escape }}"{% endif %}>
 {%- set kind = variable.value_kind %}
 {%- if kind == "Real" %}
-      <Real{% if variable.start is defined %} start="{{ variable.start[scalar] }}"{% endif %}{% if variable.minimum %} min="{{ variable.minimum[scalar] }}"{% endif %}{% if variable.maximum %} max="{{ variable.maximum[scalar] }}"{% endif %}{% if variable.nominal %} nominal="{{ variable.nominal[scalar] }}"{% endif %}/>
+      <Real{% if variable.unit %} unit="{{ variable.unit | xml_escape }}"{% endif %}{% if variable.start is defined %} start="{{ variable.start[scalar] }}"{% endif %}{% if variable.minimum %} min="{{ variable.minimum[scalar] }}"{% endif %}{% if variable.maximum %} max="{{ variable.maximum[scalar] }}"{% endif %}{% if variable.nominal %} nominal="{{ variable.nominal[scalar] }}"{% endif %}/>
 {%- elif kind == "Enumeration" %}
       <Enumeration declaredType="{{ variable.enumeration.name | xml_escape }}"{% if variable.start is defined %} start="{{ variable.start[scalar] | int }}"{% endif %}{% if variable.minimum %} min="{{ variable.minimum[scalar] | int }}"{% endif %}{% if variable.maximum %} max="{{ variable.maximum[scalar] | int }}"{% endif %}/>
 {%- elif kind == "Integer" %}

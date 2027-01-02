@@ -38,6 +38,7 @@
 # Architecture Reference
 
 - [Crate Map](./architecture/crate-boundaries.md)
+- [Rust-first compiler assurance](./architecture/assurance-evidence.md)
 - [Target Template Layout Proposal](./architecture/target-template-layout-proposal.md)
 - [Predicting execution time for GPU training](./architecture/execution-time-model.md)
 - [Learning a cost model for the scheduler](./architecture/compute-identification.md)

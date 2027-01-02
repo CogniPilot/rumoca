@@ -113,11 +113,13 @@ dest = "schemas/"
 # registered representation's `@checksum` is the SHA-1 of its rendered manifest.
 [[files]]
 id = "alg"
+structured_reference = true
 path = "AlgorithmCode/{{ model_name }}.alg"
 template = "model.alg.jinja"
 
 [[files]]
 id = "ac_manifest"
+structured_reference = true
 path = "AlgorithmCode/manifest.xml"
 template = "ac_manifest.xml.jinja"
   # File/@checksum edge: the AC manifest embeds the SHA-1 of the `.alg` bytes.

@@ -183,7 +183,7 @@ end Observed;
         &opts,
     );
     let (backend, calls) = counted(&fixture.model);
-    let source = solve::SolveExecutionSource::new(fixture.model.clone());
+    let source = solve::SolveExecutionSource::new(fixture.model.clone()).unwrap();
     let mut checked = 0;
     for index in 0..fixture.model.problem.events.action_conditions.row_count() {
         let program = source

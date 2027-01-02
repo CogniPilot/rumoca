@@ -87,4 +87,7 @@ package LocalMap "Small-area equirectangular maps and Web Mercator imagery"
     north=atan2((exp(upper)-exp(-upper))/2,1)/degree;
     south=atan2((exp(lower)-exp(-lower))/2,1)/degree;
   end TileCell;
+  annotation(Documentation(info="<html>
+<a href=\"modelica://Rumoca.Geodesy.LocalMap.GeoPoint\">GeoPoint</a> and <a href=\"modelica://Rumoca.Geodesy.LocalMap.GeoOffset\">GeoOffset</a> relate local metres to degrees on a small equirectangular map. Both use a mean radius of 6371008.8 m and the cosine of the origin latitude. Avoid polar origins, where longitude becomes ill-conditioned. The tile functions use Web Mercator coordinates.
+</html>"));
 end LocalMap;

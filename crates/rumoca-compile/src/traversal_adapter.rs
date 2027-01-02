@@ -328,6 +328,7 @@ impl<'tree, 'index, 'name> ClassDependencyCollector<'tree, 'index, 'name> {
         // imported definitions into the class scope. Use the resolved scope
         // imports rather than Name::def_id so the dependency graph tracks the
         // imported classes instead of only the package path.
+        self.collect_resolved_path(import.base_path());
         match import {
             ast::Import::Qualified { path, .. } => {
                 if !self.add_resolved_import_dep(path, scope_imports) {
@@ -411,11 +412,30 @@ impl<'tree, 'index, 'name> ClassDependencyCollector<'tree, 'index, 'name> {
         found
     }
 
+    /// A lexical parent is retained with its child. Making it an independent
+    /// dependency would also hash every unrelated sibling in the package.
+    /// Keep each non-lexical step (aliases, inherited exposures) and the leaf.
+    fn collect_resolved_path(&mut self, name: &ast::Name) {
+        let mut path = name.resolved_path.iter().copied().peekable();
+        while let Some(id) = path.next() {
+            if path
+                .peek()
+                .is_some_and(|&next| self.class_index.parent_def_id(next) == Some(id))
+            {
+                continue;
+            }
+            self.add_class_dep_by_def_id(id);
+        }
+    }
+
     fn add_class_dep_from_name(&mut self, name: &ast::Name) {
+        self.collect_resolved_path(name);
         let Some(def_id) = name.def_id else {
             return;
         };
-        self.add_qualified_name_head_dep(name, def_id);
+        if name.resolved_path.is_empty() {
+            self.add_qualified_name_head_dep(name, def_id);
+        }
         self.add_class_dep_by_def_id(def_id);
         self.add_deferred_name_deps(name, def_id);
     }
@@ -433,6 +453,11 @@ impl<'tree, 'index, 'name> ClassDependencyCollector<'tree, 'index, 'name> {
             return;
         };
         let head = rumoca_core::ComponentPath::from_flat_path(head.text.as_ref());
+        let scope = if name.absolute {
+            rumoca_core::ScopeId::GLOBAL
+        } else {
+            scope
+        };
         let Some(head) = self.tree.scope_tree.lookup(scope, &head) else {
             return;
         };

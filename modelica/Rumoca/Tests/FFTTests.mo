@@ -18,6 +18,11 @@ model FFTTests "Fast Fourier transforms against the direct DFT"
         xi[k + 1] := xi[k + 1] + im[j + 1]*cos(angle) - re[j + 1]*sin(angle);
       end for;
     end for;
+    annotation(Documentation(info="<html>
+<p>Supply equal-length real and imaginary vectors. Output index 1 holds the sum of the
+samples. For real input {1,−1} and zero imaginary parts, the two bins are 0 and 2 up to
+rounding.</p>
+</html>"));
   end directDFT;
 
   function signal "A deterministic, non-symmetric test sequence"
@@ -28,9 +33,14 @@ model FFTTests "Fast Fourier transforms against the direct DFT"
     for j in 1:n loop
       x[j] := sin(0.7*j + phase) + 0.3*cos(2.1*j*j + phase) + 0.01*j;
     end for;
+    annotation(Documentation(info="<html>
+<p>Use different phases to generate reproducible real and imaginary parts. The quadratic
+cosine argument and linear trend break simple symmetries that could mask an indexing
+error.</p>
+</html>"));
   end signal;
 
-  function maxDifference
+  function maxDifference "Largest real or imaginary component error"
     input Real ar[:];
     input Real ai[size(ar, 1)];
     input Real br[size(ar, 1)];
@@ -41,6 +51,11 @@ model FFTTests "Fast Fourier transforms against the direct DFT"
     for k in 1:size(ar, 1) loop
       difference := max(difference, max(abs(ar[k] - br[k]), abs(ai[k] - bi[k])));
     end for;
+    annotation(Documentation(info="<html>
+<p>Supply two complex vectors as four equal-length real arrays. The result takes the largest
+absolute component error. A single discrepancy of 3 + 4i therefore contributes 4, even though
+its complex magnitude is 5.</p>
+</html>"));
   end maxDifference;
 
   function complexMatches "complexForward agrees with the direct DFT"
@@ -56,6 +71,12 @@ model FFTTests "Fast Fourier transforms against the direct DFT"
     (fr, fi) := FFT.complexForward(re, im);
     (dr, di) := directDFT(re, im);
     matches := maxDifference(fr, fi, dr, di) < 1e-9*size(re, 1);
+    annotation(Documentation(info="<html>
+<p>Compare the forward transform to
+<a href=\"modelica://Rumoca.Tests.FFTTests.directDFT\">directDFT</a> with the same real and
+imaginary inputs. The test requires the largest component error to be below 10<sup>−9</sup>
+times the sample count.</p>
+</html>"));
   end complexMatches;
 
   function realMatches "realForward and amplitudesAndPhases agree with the direct DFT"
@@ -83,6 +104,11 @@ model FFTTests "Fast Fourier transforms against the direct DFT"
         and (sqrt(dr[k]^2 + di[k]^2) < 1e-6
           or abs(sin(phases[k] - atan2(di[k], dr[k]))) < 1e-9*n);
     end for;
+    annotation(Documentation(info="<html>
+<p>For n real samples the check uses the first floor(n/2)+1 bins of the direct transform. It
+checks amplitudes and skips the phase comparison when the reference magnitude is below
+10<sup>−6</sup>.</p>
+</html>"));
   end realMatches;
 
   function roundTrips "The inverses return what the forward transforms took"
@@ -106,6 +132,12 @@ model FFTTests "Fast Fourier transforms against the direct DFT"
       w := FFT.realInverse(hr, hi);
       matches := matches and maxDifference(w, zeros(size(u, 1)), u, zeros(size(u, 1))) < 1e-12*size(u, 1);
     end if;
+    annotation(Documentation(info="<html>
+<p>Check the complex transform and its inverse at every length. Even lengths also exercise the
+real pair. Use this to check normalization after inversion.
+<a href=\"modelica://Rumoca.Tests.FFTTests.complexMatches\">complexMatches</a> supplies a
+separate check of the forward sign convention.</p>
+</html>"));
   end roundTrips;
 
   function powerOfTwoMatches "powerOfTwo returns what mixedRadix returns, over tables of stride 1 and 2"
@@ -135,6 +167,10 @@ model FFTTests "Fast Fourier transforms against the direct DFT"
     (dr, di) := FFT.mixedRadix(re, im, vr, vi, 2);
     // Exactly equal: the same operations on the same values.
     matches := maxDifference(ar, ai, br, bi) <= 0 and maxDifference(cr, ci, dr, di) <= 0;
+    annotation(Documentation(info="<html>
+<p>Compare the specialized transform with the mixed-radix result for the same signal. The two
+table strides exercise coefficient indexing independently of the signal length.</p>
+</html>"));
   end powerOfTwoMatches;
 
   function factorsMultiplyBack "The stage radices of n multiply back to n"
@@ -151,9 +187,13 @@ model FFTTests "Fast Fourier transforms against the direct DFT"
       product := product*radix[stage];
     end for;
     matches := product == n;
+    annotation(Documentation(info="<html>
+<p>The product of the stage radices must equal the requested transform length. This check can
+detect a missing stage before considering the numerical error in a transform.</p>
+</html>"));
   end factorsMultiplyBack;
 
-  function run
+  function run "Check transforms across a range of factorizations"
     output Boolean passed;
   protected
     Integer info;
@@ -231,8 +271,18 @@ model FFTTests "Fast Fourier transforms against the direct DFT"
     (info, amplitudes, phases) := FFT.amplitudesAndPhases({1.0, 2.0, 3.0});
     assert(info == 1, "An odd length must report info = 1");
     passed := true;
+    annotation(Documentation(info="<html>
+<p>Run the fixed set of transform checks together. It includes small primes and composite
+sizes for direct comparison, and powers of two for the specialized path. An assertion
+identifies the first failed comparison.</p>
+</html>"));
   end run;
 
   parameter Boolean passed = run();
 equation
+  annotation(Documentation(info="<html>
+<p>The reference sum uses the negative exponential convention. Compare complex and real
+transforms with that direct sum, then check the inverse separately. A round trip alone could
+hide a sign convention shared by both transforms.</p>
+</html>"));
 end FFTTests;

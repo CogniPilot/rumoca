@@ -2,26 +2,31 @@ within Rumoca;
 
 package NeuralNetworks "Shape-static neural-network inference primitives"
   annotation(Documentation(info = "<html>
-    <h4>Run trained networks without a framework runtime</h4>
-<p>This package provides deterministic Modelica inference operators for trained
-neural networks. Spatial tensors use row, column, channel ordering. Kernel
-tensors use row, column, input-channel, output-channel ordering. All extents are
-fixed when the model is translated, allowing Rumoca to preserve convolution
-stencils, maps and matrix products for native, embedded and accelerator
-backends.</p>
-<p>Both convolution functions return the input extent divided by stride,
-rounded up. An odd amount of zero padding places the extra row or column at
-the bottom or right (SAME_UPPER).</p>
-<p>The package owns inference math only. Training and interchange tools may
-populate parameter arrays, but deployed execution does not require Python,
-ONNX, TensorFlow or PyTorch. Use <code>depthwiseConv2DSame</code> followed by a
-1-by-1 <code>conv2DSame</code> to express MobileNet blocks without expanding a
-dense convolution. MobileNetV3 squeeze/excitation blocks use
-<code>globalAveragePool</code>, <code>dense</code>, <code>hardSigmoid</code> and
-<code>scaleChannels</code>. Exporters should fold inference batch normalization
-into the preceding convolution weights and bias.</p>
-<p>Inputs and weights are ordinary <code>Real</code> arrays in this first
-profile. Quantized storage and fused integer kernels belong in a subsequent
-profile with explicit scale and zero-point contracts.</p>
-    </html>"));
+<h4>Start with two inputs</h4>
+<p>Evaluate a linear layer and normalize its scores. The rows of the weight matrix
+select the first input, the second input and their sum.</p>
+<pre>model Scores
+  Real logits[3] = Rumoca.NeuralNetworks.dense({1,2}, [1,0; 0,1; 1,1]);
+  Real p[3] = Rumoca.NeuralNetworks.softmax(logits);
+end Scores;</pre>
+<p>The scores are {1,2,3}. The probabilities are approximately {0.0900,0.2447,0.6652}.
+They sum to one up to rounding. The same input appears in
+<a href=\"modelica://Rumoca.Tests.NeuralTests\">NeuralTests</a>.</p>
+<h4>Working with images</h4>
+<p>Use Real arrays with axes in row, column and channel order.
+<a href=\"modelica://Rumoca.NeuralNetworks.conv2DSame\">conv2DSame</a> adds input and output channel axes to its two spatial
+kernel axes. <a href=\"modelica://Rumoca.NeuralNetworks.depthwiseConv2DSame\">depthwiseConv2DSame</a> uses a rank-three kernel with
+one filter per input channel. Set the array dimensions when translating the model.</p>
+<p>Both convolutions round each spatial extent up after division by the stride.
+When padding is uneven, the bottom or right receives the extra zero (SAME_UPPER).
+<a href=\"modelica://Rumoca.NeuralNetworks.maxPool2D\">maxPool2D</a> drops incomplete windows.</p>
+<p>For a MobileNet block, follow depthwise filtering with a 1 by 1 convolution
+to mix channels. For squeeze and excitation, use <a href=\"modelica://Rumoca.NeuralNetworks.globalAveragePool\">globalAveragePool</a>,
+<a href=\"modelica://Rumoca.NeuralNetworks.dense\">dense</a>, <a href=\"modelica://Rumoca.NeuralNetworks.hardSigmoid\">hardSigmoid</a> and <a href=\"modelica://Rumoca.NeuralNetworks.scaleChannels\">scaleChannels</a>.
+Fold inference batch normalization into the preceding weights and bias when
+preparing parameters.</p>
+<p>These operators evaluate supplied parameters. They need no external training
+framework and provide no integer quantization or checkpoint importer. For a
+sampling example with explicit inputs, load the Modelica Standard Library and see <a href=\"modelica://Rumoca.NeuralNetworks.Examples.Trellis2.SamplerCheck\">SamplerCheck</a>.</p>
+</html>"));
 end NeuralNetworks;

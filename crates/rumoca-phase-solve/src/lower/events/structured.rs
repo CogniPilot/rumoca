@@ -693,8 +693,11 @@ fn domain_point_offsets(
         .iter()
         .enumerate()
         .map(|(dimension, binder)| {
-            isize::try_from((point[dimension] - base[dimension]) / binder.step)
-                .map_err(|_| LowerError::contract("structured B.1c domain offset overflow", span))
+            isize::try_from(
+                (i128::from(point[dimension]) - i128::from(base[dimension]))
+                    / i128::from(binder.step),
+            )
+            .map_err(|_| LowerError::contract("structured B.1c domain offset overflow", span))
         })
         .collect()
 }

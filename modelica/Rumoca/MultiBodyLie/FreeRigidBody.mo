@@ -73,4 +73,13 @@ The function selects the local branch with an increment below a right angle.
 On failure the caller can retry with a smaller step.</p>
 </html>"));
   end variationalStep;
+  annotation(Documentation(info="<html>
+<p>For torque-free rotation about the centre of mass, use
+<a href=\"modelica://Rumoca.MultiBodyLie.FreeRigidBody.variationalStep\">variationalStep</a>.
+Give a scalar-first unit quaternion from principal axes to world and angular momentum
+in those principal axes (kg m²/s). Specify the positive principal moments in kg m² and
+the signed time increment in seconds.</p>
+<p>Check <code>accepted</code> before advancing time. An unsuccessful solve returns the
+original orientation and momentum. The default iteration limit is eight.</p>
+</html>"));
 end FreeRigidBody;

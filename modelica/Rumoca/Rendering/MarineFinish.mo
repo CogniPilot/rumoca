@@ -194,4 +194,9 @@ package MarineFinish "Surface finishes for marine fabrics, the towing basin and 
     g=irradiance*diffuseG;
     b=irradiance*diffuseB;
   end BasinDiffuse;
+  annotation(Documentation(info="<html>
+<p><code>DenticleColor</code> modulates each base channel independently. A detail value of
+zero gives 0.92 times the base value, while one gives 1.20 times the base. Bright input colors
+can therefore exceed one.</p>
+</html>"));
 end MarineFinish;

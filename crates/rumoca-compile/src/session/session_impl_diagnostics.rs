@@ -468,8 +468,10 @@ impl Session {
 
         record_body_semantic_diagnostics_cache_miss();
         record_body_semantic_diagnostics_build();
-        let typed = self.typed_model_query(tree, mode.resolve_build_mode(), model_name);
-        let outcome = build_model_diagnostics_for_typed_model(tree, model_name, typed);
+        let (typed, unit_warnings) =
+            self.typed_model_with_warnings(tree, mode.resolve_build_mode(), model_name, false);
+        let outcome =
+            build_model_diagnostics_for_typed_model(tree, model_name, typed, unit_warnings);
         self.insert_body_semantic_diagnostics(
             model_name.to_string(),
             mode,
@@ -530,10 +532,11 @@ impl Session {
                 .unwrap_or_else(|| default_tree_span(&tree.source_map));
             let body = model_diagnostics_for_tree(
                 tree,
-                synthesized_inner_diagnostics(
+                successful_body_warnings(
                     &compiled.synthesized_inners,
                     &compiled.synthesized_inner_messages,
                     model_span,
+                    compiled.unit_metadata,
                 ),
             );
             if interface
@@ -548,10 +551,6 @@ impl Session {
                 structural_selection_warnings(&compiled.structural_selections)
                     .into_iter()
                     .chain(unevaluated_call_warnings(&compiled.unevaluated_calls))
-                    .chain(package_constant_ambiguity_warnings(
-                        &compiled.package_constant_ambiguities,
-                        model_span,
-                    ))
                     .chain(ignored_call_equation_warnings(
                         &compiled.ignored_call_equations,
                     ))
@@ -594,6 +593,7 @@ fn build_model_diagnostics_for_typed_model(
     tree: &ast::ClassTree,
     model_name: &str,
     typed: TypedModelOutcome,
+    unit_warnings: &[CommonDiagnostic],
 ) -> BodySemanticDiagnosticsResult {
     let mut collected = Vec::new();
     let model_span =
@@ -638,11 +638,12 @@ fn build_model_diagnostics_for_typed_model(
         }
     };
 
-    collected.extend(synthesized_inner_diagnostics(
+    let collected = successful_body_warnings(
         &overlay.synthesized_inners,
         &overlay.synthesized_inner_messages,
         model_span,
-    ));
+        unit_warnings.iter().cloned(),
+    );
 
     BodySemanticDiagnosticsResult {
         diagnostics: model_diagnostics_for_tree(tree, collected),
@@ -739,34 +740,6 @@ fn unevaluated_call_warnings(
         .collect()
 }
 
-/// One WF001 warning per package constant read by its declaration alone while
-/// packages expose it with different values (MLS 3.7 §7.3): the value used is
-/// the last exposure recorded, which may not be the package the read meant.
-fn package_constant_ambiguity_warnings(
-    ambiguities: &[rumoca_ir_flat::PackageConstantAmbiguity],
-    model_span: Span,
-) -> Vec<CommonDiagnostic> {
-    ambiguities
-        .iter()
-        .map(|ambiguity| {
-            CommonDiagnostic::warning(
-                "WF001",
-                format!(
-                    "the value of `{}` depends on which package it is read through: {} expose \
-                     different values, and no package could be determined for this read, so the \
-                     value of {} is used (MLS 3.7 §7.3)",
-                    ambiguity.constant,
-                    ambiguity.packages.join(", "),
-                    ambiguity.used,
-                ),
-                // A read without a source location is reported at the model.
-                PrimaryLabel::new(ambiguity.span.unwrap_or(model_span))
-                    .with_message("package constant read without its package"),
-            )
-        })
-        .collect()
-}
-
 fn ignored_call_equation_warnings(
     calls: &[rumoca_ir_flat::IgnoredCallEquation],
 ) -> impl Iterator<Item = CommonDiagnostic> + '_ {
@@ -829,10 +802,6 @@ fn build_model_diagnostics_for_dae_model(
                 &artifact.structural_selections,
             ));
             collected.extend(unevaluated_call_warnings(&artifact.unevaluated_calls));
-            collected.extend(package_constant_ambiguity_warnings(
-                &artifact.flat.package_constant_ambiguities,
-                model_span,
-            ));
             collected.extend(ignored_call_equation_warnings(
                 &artifact.flat.ignored_call_equations,
             ));
@@ -892,6 +861,19 @@ impl SynthesizedInners {
             .unwrap_or_else(|| default_tree_span(&tree.source_map));
         synthesized_inner_diagnostics(&self.names, &self.messages, model_span)
     }
+}
+
+/// Keep the same phase order on fresh checks and retained Save proofs.
+/// Failed typechecks already carry their complete diagnostic stream.
+fn successful_body_warnings(
+    inners: &[String],
+    messages: &[String],
+    model_span: Span,
+    unit_warnings: impl IntoIterator<Item = CommonDiagnostic>,
+) -> Vec<CommonDiagnostic> {
+    let mut warnings = synthesized_inner_diagnostics(inners, messages, model_span);
+    warnings.extend(unit_warnings);
+    warnings
 }
 
 fn synthesized_inner_diagnostics(

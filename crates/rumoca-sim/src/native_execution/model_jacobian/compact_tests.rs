@@ -151,13 +151,13 @@ fn compact_node_compiles_natively_and_matches_the_scalarized_model_bitwise() {
     );
     assert!(has_compact_node(&compact) && !has_compact_node(&reference));
     let parameters = compact.parameters.clone();
-    let compact = match prepare(SolveExecutionSource::new(compact)).unwrap() {
+    let compact = match prepare(SolveExecutionSource::new(compact).unwrap()).unwrap() {
         ModelStateJacobianPreparation::Compiled(code) => code,
         ModelStateJacobianPreparation::Unsupported { reason } => {
             panic!("an in-bound compact node must compile natively: {reason}")
         }
     };
-    let reference = match prepare(SolveExecutionSource::new(reference)).unwrap() {
+    let reference = match prepare(SolveExecutionSource::new(reference).unwrap()).unwrap() {
         ModelStateJacobianPreparation::Compiled(code) => code,
         ModelStateJacobianPreparation::Unsupported { reason } => panic!("{reason}"),
     };
@@ -242,7 +242,7 @@ fn compact_nodes_over_the_native_bound_decline_without_failing_preparation() {
             nodes: vec![cube(0), cube(150)],
         },
     );
-    match prepare(SolveExecutionSource::new(model)) {
+    match prepare(SolveExecutionSource::new(model).unwrap()) {
         Ok(ModelStateJacobianPreparation::Unsupported { reason }) => {
             assert!(reason.contains("expansion bound"), "{reason}");
         }

@@ -36,7 +36,16 @@
 {%- macro zero(ty) -%}{% if ty.scalar.kind == "real" %}0.0f64{% elif ty.scalar.kind == "integer" %}0i64{% else %}false{% endif %}{%- endmacro %}
 {%- macro zeros(ty) -%}{% if small(ty) %}[{{ zero(ty) }}; {{ ty.scalar_count }}]{% else %}vec![{{ zero(ty) }}; {{ ty.scalar_count }}]{% endif %}{%- endmacro %}
 {%- macro el(name, ty, k="k") -%}{% if ty.dimensions|length > 0 %}{{ name }}[{{ k }}]{% else %}{{ name }}{% endif %}{%- endmacro %}
-{%- macro fault() -%}SolveError::FunctionFault{%- endmacro %}
+{%- macro fault() -%}{% if fixed_scalar_fault|default(false) %}SolveError{% else %}SolveError::FunctionFault{% endif %}{%- endmacro %}
+
+{#- A scalar register as the checked value of an owner input of type `ty`:
+    an Integer input must be integral and in range, a Boolean input 0 or 1,
+    as the C target's typed functions check them. -#}
+{%- macro scalar_input(expr, ty) -%}
+{%- if ty.scalar.kind == "real" %}{{ expr }}
+{%- elif ty.scalar.kind == "integer" %}{ let x = {{ expr }}; if x.trunc() != x || !(x >= -9223372036854775808.0 && x < 9223372036854775808.0) { return Err({{ fault() }}); } x as i64 }
+{%- else %}{ let x = {{ expr }}; if x != 0.0 && x != 1.0 { return Err({{ fault() }}); } x != 0.0 }{% endif -%}
+{%- endmacro %}
 
 {#- An owned value of register `id` at operation `at`: moved at its last
     read, else copied, or copied out of a borrow. -#}
@@ -49,11 +58,11 @@
 
 {%- macro real_lit(value) -%}f64::from_bits({{ value.kind.bits }}u64){%- endmacro %}
 
-{%- macro unary(o, a, ty) -%}
+{%- macro unary(o, a, ty, operand) -%}
 {%- if o == "negate" %}{% if ty.scalar.kind == "integer" %}{{ a }}.checked_neg().ok_or({{ fault() }})?{% else %}(-{{ a }}){% endif %}
 {%- elif o == "not" %}(!{{ a }})
 {%- elif o == "abs" %}{% if ty.scalar.kind == "real" %}{{ a }}.abs(){% else %}{{ a }}.checked_abs().ok_or({{ fault() }})?{% endif %}
-{%- elif o == "sign" %}(if {{ a }} > {{ zero(ty) }} { 1 as {{ scal(ty) }} } else if {{ a }} < {{ zero(ty) }} { -1 as {{ scal(ty) }} } else { {{ zero(ty) }} })
+{%- elif o == "sign" %}(if {{ a }} > {{ zero(operand) }} { 1 as {{ scal(ty) }} } else if {{ a }} < {{ zero(operand) }} { -1 as {{ scal(ty) }} } else { {{ zero(ty) }} })
 {%- elif o == "ceiling" %}{{ a }}.ceil()
 {%- elif o == "truncate" %}{{ a }}.trunc()
 {%- elif o in ["sqrt", "floor", "sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh", "tanh", "exp", "log10"] and ty.scalar.kind == "real" %}{{ a }}.{{ o }}()
@@ -186,7 +195,7 @@ let mut {{ p.names[slot.id] }}: {{ rty(slot.value_type) }} = Default::default();
 let {{ pn }}r{{ op.destination }}: {{ scal(ty) }} = {% if op.value.kind.kind == "real64" %}{{ real_lit(op.value) }}{% elif op.value.kind.kind == "integer" %}{{ op.value.kind.bits }}i64{% else %}{{ "true" if op.value.kind.bits else "false" }}{% endif %};
 {% elif kind in ["unary", "binary", "compare", "convert", "broadcast_binary", "scale"] -%}
 {% set ty = types[op.destination] -%}
-{% if kind == "unary" -%}{% set e = unary(op.operator, el(pn ~ "r" ~ op.operand, types[op.operand]), ty) -%}
+{% if kind == "unary" -%}{% set e = unary(op.operator, el(pn ~ "r" ~ op.operand, types[op.operand]), ty, types[op.operand]) -%}
 {% elif kind == "binary" -%}{% set e = binary(op.operator, el(pn ~ "r" ~ op.lhs, types[op.lhs]), el(pn ~ "r" ~ op.rhs, types[op.rhs]), ty) -%}
 {% elif kind == "compare" -%}{% set e = compare(op.operator, el(pn ~ "r" ~ op.lhs, types[op.lhs]), el(pn ~ "r" ~ op.rhs, types[op.rhs])) -%}
 {% elif kind == "convert" -%}{% set x = el(pn ~ "r" ~ op.operand, types[op.operand]) -%}{% if op.operator == "integer_to_real" %}{% set e = "(" ~ x ~ " as f64)" %}{% elif op.operator in ["real_to_integer_toward_zero", "real_to_integer_toward_negative_infinity"] %}{% set e = "{ let v = (" ~ x ~ ")." ~ ("trunc" if op.operator == "real_to_integer_toward_zero" else "floor") ~ "(); if !v.is_finite() || v < -9223372036854775808.0 || v >= 9223372036854775808.0 { return Err(" ~ fault() ~ "); } v as i64 }" %}{% else %}{{ fail("unsupported-feature:rust-ode.typed.convert." ~ op.operator) }}{% endif -%}

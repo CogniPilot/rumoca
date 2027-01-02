@@ -29,4 +29,9 @@ package MatchedMechanics "Opt-in mechanical constraints for reference-model qual
     combined := parentInertia + transpose(transform)*childInertia*transform;
     annotation(Documentation(info="<html><p>This is rigid-body inertia addition at a fixed attachment: X maps the parent's spatial velocity to the child's. It introduces no velocity coordinate, armature, solver or integration choice. The caller must have an actual fixed relative pose; a zero-target hinge does not satisfy this condition.</p></html>"));
   end weldedSpatialInertia;
+  annotation(Documentation(info="<html>
+<p>For a fixed child, <code>weldedSpatialInertia</code> folds the mass properties into its
+parent. Keeping the same inertia on an independently moving child as well would count its
+contribution twice.</p>
+</html>"));
 end MatchedMechanics;

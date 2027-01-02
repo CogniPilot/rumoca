@@ -35,11 +35,22 @@ two-dimensional transforms and real Fourier-series synthesis.</li>
 <code>x[j + 1]</code> holding x[j]. Lengths whose prime factors are 2, 3 and
 5 cost O(n log n). Any other prime factor p is a direct DFT of length p, so
 a prime length costs O(n<sup>2</sup>).</p>
+<h4>Four samples of a cosine</h4>
+<p>With the Rumoca library loaded, evaluate this model and inspect the three
+nonnegative frequency bins. Expect <code>re = {0,2,0}</code> and
+<code>im = {0,0,0}</code> up to roundoff. The middle bin represents one cycle
+in the four-sample window.</p>
+<pre>model SpectrumCheck
+  Real re[3], im[3];
+equation
+  (re, im) = Rumoca.FFT.realForward({1.0, 0.0, -1.0, 0.0});
+end SpectrumCheck;</pre>
 <h4>Where to call it</h4>
 <p>Call a transform in a <code>when</code> clause or an algorithm on
 sampled data, as <code>Modelica.Blocks.Math.RealFFT</code> does. In a
-continuous-time equation every output depends on every input, and
-structural analysis of that dense call grows as n<sup>2</sup>: setup passes
-10&nbsp;s above about 512 points.</p>
+continuous-time equation the transform can introduce dense dependencies
+between inputs and outputs. For sampled measurements, choose the window
+length and sample interval explicitly. See <a href=\"modelica://Rumoca.FFT.realForward\">realForward</a>
+for a four-sample frequency check.</p>
 </html>"));
 end FFT;

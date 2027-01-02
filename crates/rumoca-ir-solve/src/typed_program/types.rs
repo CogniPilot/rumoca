@@ -209,6 +209,39 @@ impl SolveScalarType {
     }
 }
 
+/// Target-neutral presentation of an exact Real scalar. The decimal is numeric
+/// data, never a target-language expression or a literal suffix.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "class", rename_all = "snake_case")]
+pub enum SolveRealLiteralFacts {
+    Finite { decimal: String },
+    Infinity { negative: bool },
+    Nan,
+}
+
+impl SolveValueKind {
+    /// Present a Real without losing the original bits. NaN payloads must
+    /// remain exact-bit constants; no decimal spelling can carry them.
+    pub fn real_literal_facts(self) -> Option<SolveRealLiteralFacts> {
+        let value = match self {
+            Self::Real32(bits) => f64::from(f32::from_bits(bits)),
+            Self::Real64(bits) => f64::from_bits(bits),
+            _ => return None,
+        };
+        Some(if value.is_nan() {
+            SolveRealLiteralFacts::Nan
+        } else if value.is_infinite() {
+            SolveRealLiteralFacts::Infinity {
+                negative: value.is_sign_negative(),
+            }
+        } else {
+            SolveRealLiteralFacts::Finite {
+                decimal: format!("{value:?}"),
+            }
+        })
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
 pub struct SolveValueType {
     scalar: SolveScalarType,
@@ -596,5 +629,37 @@ mod tests {
         )
         .expect_err("wire cannot put Integer bits in Boolean storage");
         assert!(error.to_string().contains("does not match"));
+    }
+}
+
+#[cfg(test)]
+mod real_literal_facts_tests {
+    use super::*;
+
+    #[test]
+    fn real_presentations_keep_bits_and_class_without_target_syntax() {
+        for bits in [
+            0u32,
+            (-0.0f32).to_bits(),
+            1,
+            0.1f32.to_bits(),
+            f32::MAX.to_bits(),
+        ] {
+            let Some(SolveRealLiteralFacts::Finite { decimal }) =
+                SolveValueKind::Real32(bits).real_literal_facts()
+            else {
+                panic!("finite Real32")
+            };
+            assert_eq!(decimal.parse::<f64>().unwrap() as f32, f32::from_bits(bits));
+            assert_eq!((decimal.parse::<f64>().unwrap() as f32).to_bits(), bits);
+        }
+        assert_eq!(
+            SolveValueKind::Real64(f64::NEG_INFINITY.to_bits()).real_literal_facts(),
+            Some(SolveRealLiteralFacts::Infinity { negative: true })
+        );
+        assert_eq!(
+            SolveValueKind::Real32(0x7fc01234).real_literal_facts(),
+            Some(SolveRealLiteralFacts::Nan)
+        );
     }
 }

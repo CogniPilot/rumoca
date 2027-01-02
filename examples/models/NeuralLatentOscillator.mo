@@ -80,5 +80,6 @@ equation
       + residualGain * latentResidual[2 * k];
   end for;
   latentEnergy = sum(latent[i] * latent[i] for i in 1:nLatent);
-  annotation(experiment(StopTime = 16.0, Interval = 0.04, Solver = "rk-like"));
+  annotation(experiment(StopTime = 16.0, Interval = 0.04, Solver = "rk-like"),
+    Documentation(info="<html><p>Eight continuous states combine damped oscillations with a network residual. Compare the three decoded channels as residualGain changes. The default hidden width of 128 gives 19,339 prescribed coefficients. This run does not fit them to data.</p></html>"));
 end NeuralLatentOscillator;

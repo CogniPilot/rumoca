@@ -54,4 +54,9 @@ package Quaternion
   algorithm
     element.q := LieGroups.SO3.Quat.from_DCM(R);
   end from_Matrix;
+  annotation(Documentation(info="<html>
+<p>The orientation field <code>q</code> holds a unit Hamilton quaternion, scalar first.
+Use the identity operation for zero rotation. When comparing orientations, remember
+that opposite quaternion signs represent the same rotation.</p>
+</html>"));
 end Quaternion;

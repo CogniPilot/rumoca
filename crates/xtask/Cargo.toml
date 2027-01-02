@@ -39,6 +39,7 @@ tempfile = { workspace = true }
 ureq = { workspace = true }
 walkdir = { workspace = true }
 syn = { workspace = true }
+proc-macro2 = { workspace = true, features = ["span-locations"] }
 zip = { version = "2.4", default-features = false, features = ["deflate"] }
 
 [lints]

@@ -20,4 +20,9 @@ algorithm
   little:=order<>">";
   assert(h.first-1<=length and ((width==0 and length==h.first-1) or
     (width>0 and div(length-h.first+1,max(1,width))==h.count and mod(length-h.first+1,max(1,width))==0)),"NPY payload does not match shape and dtype");
+  annotation(Documentation(info="<html>
+<p>Supply the header and total buffer length in bytes. The function checks the scalar type and
+payload length against the element count. Unicode width is reported in bytes, four per code
+point. The Boolean result indicates little-endian storage.</p>
+</html>"));
 end encoding;

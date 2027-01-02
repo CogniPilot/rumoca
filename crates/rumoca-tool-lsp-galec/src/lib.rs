@@ -13,11 +13,11 @@
 
 pub mod diagnostics;
 pub mod navigation;
+#[cfg(feature = "server")]
+mod server;
 mod text_position;
 
 pub use diagnostics::compute_diagnostics;
 
-#[cfg(feature = "server")]
-mod server;
 #[cfg(feature = "server")]
 pub use server::{GalecLanguageServer, run_server};

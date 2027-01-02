@@ -5,11 +5,20 @@ package Core "The domain-neutral ECS core: identity, Rendered, Commanded, a bare
   record Pose "A position and orientation in the world's display frame"
     Real r[3] "Position in the display frame (for an Earth world, ENU metres)";
     Real q[4] "Unit quaternion, scalar first, rotating the body's display axes into the display frame";
+    annotation(Documentation(info="<html>
+<p>The three components of r use the world’s display coordinates. In an Earth world they give
+east, north and up in metres. The four components of q form a unit quaternion in scalar-first
+order. The identity rotation is {1,0,0,0}.</p>
+</html>"));
   end Pose;
 
   partial connector PartialComponent "Marker: one half of an ECS Component's connector pair; the connector's own name says which Component"
     constant Integer version "Changes when the members change";
-    annotation(__rumoca(ECS="component"));
+    annotation(__rumoca(ECS="component"),
+      Documentation(info="<html>
+<p>Each port and its matching slot share a component revision. The revision describes the
+connector layout so both sides can agree on fields and dimensions before exchanging data.</p>
+</html>"));
   end PartialComponent;
 
   connector RenderedPort "Entity side of the Rendered Component: what the world draws"
@@ -88,6 +97,12 @@ package Core "The domain-neutral ECS core: identity, Rendered, Commanded, a bare
       input Real data[:];
       output Real values[size(points,1)];
     end ScalarSamples;
+    annotation(Documentation(info="<html>
+<p>These function interfaces let a world answer a field query at a position and time using its
+own data. A scalar can represent terrain height and a vector can represent water velocity. See
+<a href=\"modelica://Rumoca.Simulation.Examples.CurrentWorld.uniformCurrent\">uniformCurrent</a>
+for a constant vector field.</p>
+</html>"));
   end Fields;
 
   model World "The bare world: the data its fields read, and nothing physical"
@@ -99,4 +114,10 @@ and set <code>data</code> to whatever they read. Entities reach it through <code
 where they need them.</p></html>"));
   end World;
 
+  annotation(Documentation(info="<html>
+<p>An entity publishes data through a port. A system receives it through a slot with a
+matching layout. Start with
+<a href=\"modelica://Rumoca.Simulation.Examples.TwoBuoys\">TwoBuoys</a> to follow a position
+and quaternion from each entity to a common rendering system.</p>
+</html>"));
 end Core;

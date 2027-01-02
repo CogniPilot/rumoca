@@ -12,6 +12,12 @@ pub trait Trajectory {
     /// The value of continuous variable `name` at `time`, or `None` when this
     /// trajectory says nothing about that name.
     fn value_at(&self, name: &str, time: f64) -> Option<f64>;
+
+    /// Whether the trajectory promises a finite monotone value on an interval.
+    /// The default is no proof; the reference refuses continuous guards then.
+    fn monotone_on(&self, _name: &str, _start: f64, _end: f64) -> bool {
+        false
+    }
 }
 
 /// A model with no continuous state.
@@ -71,6 +77,15 @@ impl Ramps {
 }
 
 impl Trajectory for Ramps {
+    fn monotone_on(&self, name: &str, start: f64, end: f64) -> bool {
+        self.entries
+            .iter()
+            .find(|entry| entry.name == name)
+            .is_some_and(|entry| entry.slope.is_finite())
+            && self.value_at(name, start).is_some_and(f64::is_finite)
+            && self.value_at(name, end).is_some_and(f64::is_finite)
+    }
+
     fn value_at(&self, name: &str, time: f64) -> Option<f64> {
         self.entries
             .iter()

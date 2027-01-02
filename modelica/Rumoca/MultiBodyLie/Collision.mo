@@ -61,4 +61,13 @@ package Collision "Collision shapes, the scene tables and contact points between
   // sceneWrench is the shapes of a body against the planes of the world. bodiesWrench is the shapes of
   // one body against the shapes of another. The models that apply them to multibody frames, with the
   // scene they share, are in Simulation.Robotics: Scene, BodyShapes, BodyPair and WorldContacts.
+  annotation(Documentation(info="<html>
+<p><a href=\"modelica://Rumoca.MultiBodyLie.Collision.boxBoxSupport\">boxBoxSupport</a>
+forwards the box query to
+<a href=\"modelica://Rumoca.Collision.orientedBoxSupport\">orientedBoxSupport</a>. The
+seven results are a signed axis gap, the three components of the normal from B to A,
+and a point on A. The default early exit for gaps above 0.003 m makes this a proximity
+test. For multiple contact points see
+<a href=\"modelica://Rumoca.Collision.BoxManifold\">BoxManifold</a>.</p>
+</html>"));
 end Collision;

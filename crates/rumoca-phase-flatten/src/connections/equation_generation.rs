@@ -10,14 +10,6 @@ pub(super) type InterfaceStreamEndpointsByScope =
 type InterfaceConnectorRootSet = IndexSet<rumoca_core::ComponentPath>;
 pub(super) type InterfaceConnectorRootsByScope = IndexMap<String, InterfaceConnectorRootSet>;
 
-/// Compute scalar count from variable dimensions.
-///
-/// For array variables, scalar_count = product of dimensions.
-/// For scalars (empty dims), returns 1.
-fn compute_var_scalar_count(var: &flat::Variable) -> usize {
-    scalar_count_of_dims(&var.dims)
-}
-
 fn add_connection_equation(
     flat: &mut flat::Model,
     equation: flat::Equation,
@@ -36,68 +28,39 @@ fn add_connection_equation(
     Ok(())
 }
 
-/// Scalar leaves denoted by one connection-set member.
-///
-/// MLS §9.2 generates one scalar equation per matched leaf and MLS §4.8 counts
-/// those scalars when balancing the model, so an element or slice endpoint
-/// contributes the leaves of what it *denotes* (MLS §10.5), not one leaf per
-/// subscripted path.
-///
-/// A member whose subscript sits on an inner path segment (`a[1].e`) has no
-/// declaration of its own and is not a trailing element of one either, so
-/// [`connection_endpoint_dims`] cannot answer for it. It is still measured by
-/// what MLS §10.5 says it denotes: the declaration its index-free path names,
-/// with one leading dimension consumed per literal subscript the path carries.
-/// Returning a constant 1 instead is the same defect the trailing-subscript
-/// case had — it silently shrinks the generated equation to one scalar and
-/// leaves the rest of the connected array unconstrained (MLS §4.8).
-///
-/// When the index-free path names no declaration either, the answer is `None`
-/// (unknown), never 1: callers distinguish "denotes one scalar" from "no
-/// evidence", and a fabricated 1 is what makes a mixed scalar/array flow set
-/// collapse to a single Kirchhoff equation in [`generate_flow_equation`].
+/// Scalar leaves denoted by a proven connection member selection (MLS §9.2,
+/// §10.5). An unknown declaration/selection or invalid component extent is
+/// not one scalar and supplies no equation cardinality.
 pub(super) fn resolve_var_scalar_count(
     flat: &flat::Model,
     var: &rumoca_core::VarName,
 ) -> Option<usize> {
-    if let Some(dims) = connection_endpoint_dims(flat, var) {
-        return Some(scalar_count_of_dims(&dims));
-    }
-    let index_free = strip_embedded_array_indices(var.as_str())?;
-    let dims = connection_endpoint_dims(flat, &rumoca_core::VarName::new(index_free))?;
-    let consumed = literal_subscript_count(var.as_str());
-    if consumed >= dims.len() {
-        // Every declared dimension is selected away (or the declaration lost
-        // its dimensions to connector-array collapsing, which this phase
-        // cannot distinguish from a scalar member): the member denotes one
-        // scalar, exactly as before.
-        return Some(1);
-    }
-    Some(scalar_count_of_dims(&dims[consumed..]))
+    scalar_count_of_dims(&connection_endpoint_dims(flat, var)?)
 }
 
-/// Number of scalar subscripts a connection member path carries, over all of
-/// its segments. MLS §10.5 consumes one leading declared dimension per
-/// subscript, so this is how many of the index-free declaration's dimensions
-/// the member selects away.
-fn literal_subscript_count(path: &str) -> usize {
-    crate::path_utils::segments(path)
-        .iter()
-        .filter_map(|part| split_trailing_index_groups(part))
-        .flat_map(|(_, groups)| groups)
-        .map(|group| group.split(',').count())
-        .sum()
+fn scalar_count_of_dims(dims: &[i64]) -> Option<usize> {
+    if dims.iter().any(|extent| *extent < 0) {
+        return None;
+    }
+    if dims.contains(&0) {
+        return Some(0);
+    }
+    dims.iter().try_fold(1usize, |count, extent| {
+        count.checked_mul(usize::try_from(*extent).ok()?)
+    })
 }
 
-/// Scalar count of a dimension list, sharing one clamp with
-/// [`compute_var_scalar_count`] so a declaration and one of its elements can
-/// never be counted by two different rules.
-fn scalar_count_of_dims(dims: &[i64]) -> usize {
-    if dims.is_empty() {
-        1
-    } else {
-        dims.iter().copied().map(|d| d.max(0)).product::<i64>() as usize
-    }
+fn required_var_scalar_count(
+    flat: &flat::Model,
+    var: &rumoca_core::VarName,
+    span: rumoca_core::Span,
+) -> Result<usize, FlattenError> {
+    resolve_var_scalar_count(flat, var).ok_or_else(|| {
+        FlattenError::unsupported_equation(
+            format!("connection member `{var}` has no proven finite scalar cardinality"),
+            span,
+        )
+    })
 }
 
 pub(super) fn strip_embedded_array_indices(path: &str) -> Option<String> {
@@ -157,13 +120,13 @@ fn generate_outside_stream_equations(
 ) -> Result<(), FlattenError> {
     for endpoints in endpoints_by_scope.values() {
         for (stream, span) in endpoints {
-            let scalar_count = resolve_var_scalar_count(flat, stream).unwrap_or(1);
+            let scalar_count = required_var_scalar_count(flat, stream, *span)?;
             if scalar_count == 0 {
                 continue;
             }
             let provenance =
                 require_connection_provenance(*span, "outside stream connection equation")?;
-            let stream_expr = connection_member_expr(flat, stream, provenance);
+            let stream_expr = connection_member_expr(flat, stream, provenance)?;
             // A connector that reached interface discovery without joining a
             // stream connection set at that scope is the MLS §15.2 unconnected
             // case; it keeps the conceptual `inStream()` right-hand side.
@@ -547,18 +510,16 @@ pub(super) fn generate_equality_equations(
         // subscripts leave, so both sides are measured by what they denote.
         let lhs_dims = connection_endpoint_dims(flat, var_a);
         let rhs_dims = connection_endpoint_dims(flat, var_b);
-        let lhs_size = lhs_dims.as_deref().map(scalar_count_of_dims);
-        let rhs_size = rhs_dims.as_deref().map(scalar_count_of_dims);
-        if let (Some(lhs_size), Some(rhs_size)) = (lhs_size, rhs_size)
-            && lhs_size != rhs_size
-        {
+        let lhs_size = required_var_scalar_count(flat, var_a, span)?;
+        let rhs_size = required_var_scalar_count(flat, var_b, span)?;
+        if lhs_size != rhs_size || lhs_dims != rhs_dims {
             return Err(FlattenError::incompatible_connectors(
                 var_a.as_str(),
                 var_b.as_str(),
                 span,
             ));
         }
-        let scalar_count = lhs_size.or(rhs_size).unwrap_or(1);
+        let scalar_count = lhs_size;
 
         // Skip empty arrays (Real[0]) — no equations needed
         if scalar_count == 0 {
@@ -570,8 +531,8 @@ pub(super) fn generate_equality_equations(
         mark_connected(flat, var_b);
 
         // Create residual: var_a - var_b = 0
-        let expr_a = connection_member_expr(flat, var_a, provenance);
-        let expr_b = connection_member_expr(flat, var_b, provenance);
+        let expr_a = connection_member_expr(flat, var_a, provenance)?;
+        let expr_b = connection_member_expr(flat, var_b, provenance)?;
         let residual = create_equality_residual(expr_a, expr_b, provenance);
 
         let origin = rumoca_ir_flat::EquationOrigin::Connection {
@@ -581,7 +542,7 @@ pub(super) fn generate_equality_equations(
         let preferred_dims = lhs_dims
             .into_iter()
             .chain(rhs_dims)
-            .find(|dims| scalar_count_of_dims(dims) == scalar_count);
+            .find(|dims| scalar_count_of_dims(dims) == Some(scalar_count));
         let eq = flat::Equation::new_array(residual, span, origin, scalar_count);
         add_connection_equation(flat, eq, preferred_dims.as_deref())?;
     }
@@ -697,25 +658,29 @@ pub(super) fn generate_flow_equation(
     // Get scalar count from the first variable's dimensions (MLS §8.4)
     // All variables in a flow connection set should have the same dimensions.
     // First check for empty arrays (Real[0]) which have scalar_count=0.
-    let first_count = variables
+    let flow_sizes = variables
         .iter()
-        .find_map(|var| resolve_var_scalar_count(flat, var));
-    if first_count == Some(0) {
+        .map(|var| required_var_scalar_count(flat, var, span))
+        .collect::<Result<Vec<_>, _>>()?;
+    if flow_sizes.iter().all(|&count| count == 0) {
         return Ok(());
     }
-    let flow_sizes: Vec<usize> = variables
-        .iter()
-        .filter_map(|var| resolve_var_scalar_count(flat, var))
-        .collect();
+    if flow_sizes.contains(&0) {
+        return Err(FlattenError::unsupported_equation(
+            "zero-sized and nonempty flow members cannot share a connection set",
+            span,
+        ));
+    }
     let has_scalar_flow = flow_sizes.contains(&1);
-    let array_sizes: Vec<usize> = flow_sizes.iter().copied().filter(|&c| c > 1).collect();
+    let array_sizes: Vec<usize> = flow_sizes
+        .iter()
+        .copied()
+        .filter(|&count| count > 1)
+        .collect();
     let array_var_sizes: Vec<_> = variables
         .iter()
-        .filter_map(|var| {
-            resolve_var_scalar_count(flat, var)
-                .filter(|&count| count > 1)
-                .map(|count| (var, count))
-        })
+        .zip(flow_sizes.iter().copied())
+        .filter(|(_, count)| *count > 1)
         .collect();
     if let Some((first_var, first_size)) = array_var_sizes.first()
         && let Some((other_var, _)) = array_var_sizes.iter().find(|(_, size)| size != first_size)
@@ -732,8 +697,11 @@ pub(super) fn generate_flow_equation(
     // If multiple array terms are present, keep array-sized scalarization.
     let scalar_count = if has_scalar_flow && array_sizes.len() == 1 {
         1
+    } else if let Some(size) = array_sizes.first() {
+        *size
     } else {
-        array_sizes.into_iter().next().unwrap_or(1)
+        // Every member has already been proven scalar.
+        1
     };
 
     // Mark all variables as connected
@@ -743,23 +711,25 @@ pub(super) fn generate_flow_equation(
 
     // Create sum expression with proper signs per MLS §9.2
     // Inside connectors: +f, Outside connectors: -f
-    let flow_exprs: Vec<rumoca_core::Expression> = variables
+    let flow_exprs = variables
         .iter()
         .map(|var| {
-            let expr = connection_member_expr(flat, var, provenance);
-            if is_outside_flow_var_for_scope(var, scope, interface_flow_vars_by_scope) {
-                // Outside connector: negate (sign = -1)
-                rumoca_core::Expression::Unary {
-                    op: rumoca_core::OpUnary::Minus,
-                    rhs: Box::new(expr),
-                    span: provenance.span(),
-                }
-            } else {
-                // Inside connector: positive (sign = +1)
-                expr
-            }
+            let expr = connection_member_expr(flat, var, provenance)?;
+            Ok(
+                if is_outside_flow_var_for_scope(var, scope, interface_flow_vars_by_scope) {
+                    // Outside connector: negate (sign = -1)
+                    rumoca_core::Expression::Unary {
+                        op: rumoca_core::OpUnary::Minus,
+                        rhs: Box::new(expr),
+                        span: provenance.span(),
+                    }
+                } else {
+                    // Inside connector: positive (sign = +1)
+                    expr
+                },
+            )
         })
-        .collect();
+        .collect::<Result<Vec<_>, FlattenError>>()?;
     let sum = create_sum(flow_exprs, provenance);
 
     let signed_vars: Vec<String> = variables
@@ -778,7 +748,7 @@ pub(super) fn generate_flow_equation(
     let preferred_dims = variables
         .iter()
         .filter_map(|name| connection_endpoint_dims(flat, name))
-        .find(|dims| scalar_count_of_dims(dims) == scalar_count);
+        .find(|dims| scalar_count_of_dims(dims) == Some(scalar_count));
     let eq = flat::Equation::new_array(sum, span, origin, scalar_count);
     add_connection_equation(flat, eq, preferred_dims.as_deref())?;
 
@@ -916,6 +886,21 @@ pub(crate) fn process_connections_with_connector_quantity_policy(
     let var_index = ConnectionVarIndex::new(flat);
     let endpoint_index = ConnectionEndpointIndex::new(overlay);
 
+    // The ordinary connection scalar view above is the first point where
+    // every compact family coordinate is available. Admit each against the
+    // same authoritative extents used by Typecheck, before path matching can
+    // mistake an absent out-of-bounds occurrence for an absent connection.
+    let extents = ast::instance::ConnectionIndexExtents::from_overlay(overlay);
+    for connection in &all_connections {
+        for endpoint in [&connection.a, &connection.b] {
+            extents.validate(endpoint).map_err(|error| {
+                FlattenError::unsupported_equation(
+                    format!("connect endpoint `{endpoint}`: {error}"),
+                    connection.span,
+                )
+            })?;
+        }
+    }
     // MLS §10.5: an endpoint subscript must select along a declared dimension.
     // Checked before any path matching, because path matching normalizes
     // indices away and would otherwise connect the whole component the
@@ -1037,8 +1022,13 @@ fn generate_unconnected_flow_equations(flat: &mut flat::Model) -> Result<(), Fla
         .variables
         .iter()
         .filter(|(_, var)| var.flow && !var.connected)
-        .map(|(name, var)| (name.clone(), compute_var_scalar_count(var)))
-        .collect();
+        .map(|(name, var)| {
+            Ok((
+                name.clone(),
+                required_var_scalar_count(flat, name, var.source_span)?,
+            ))
+        })
+        .collect::<Result<_, FlattenError>>()?;
 
     for (var_name, scalar_count) in unconnected_flows {
         // Skip empty arrays (Real[0]) — no equations needed
@@ -1055,7 +1045,7 @@ fn generate_unconnected_flow_equations(flat: &mut flat::Model) -> Result<(), Fla
         // Create equation: flow_var = 0 (in residual form: flow_var - 0 = flow_var)
         let provenance =
             require_flat_variable_provenance(flat, &var_name, "unconnected flow equation")?;
-        let var_expr = var_to_expr(&var_name, provenance);
+        let var_expr = connection_member_expr(flat, &var_name, provenance)?;
 
         let origin = rumoca_ir_flat::EquationOrigin::UnconnectedFlow {
             variable: var_name.as_str().to_string(),
@@ -1361,7 +1351,7 @@ fn generate_external_unconnected_flow_equations(
         interface_connector_roots_by_scope,
     );
     let need_flow_zero =
-        find_unconnected_interface_flows(&interface_flow_vars_by_scope, flow_vars_at_scope, flat);
+        find_unconnected_interface_flows(&interface_flow_vars_by_scope, flow_vars_at_scope, flat)?;
 
     for (var_name, scalar_count) in need_flow_zero {
         // Skip empty arrays (Real[0]) — no equations needed
@@ -1381,7 +1371,7 @@ fn generate_external_unconnected_flow_equations(
             .get(&var_name)
             .map(|variable| variable.dims.clone());
         let eq = flat::Equation::new_array(
-            var_to_expr(&var_name, provenance),
+            connection_member_expr(flat, &var_name, provenance)?,
             provenance.span(),
             origin,
             scalar_count,
@@ -1397,7 +1387,7 @@ fn find_unconnected_interface_flows(
     interface_flows: &IndexMap<String, FlowVarSet>,
     flow_vars_at_scope: &IndexMap<String, FlowVarSet>,
     flat: &flat::Model,
-) -> IndexMap<rumoca_core::VarName, usize> {
+) -> Result<IndexMap<rumoca_core::VarName, usize>, FlattenError> {
     let mut result: IndexMap<rumoca_core::VarName, usize> = IndexMap::default();
 
     for (scope, interface_vars) in interface_flows {
@@ -1412,12 +1402,15 @@ fn find_unconnected_interface_flows(
                 !scope.is_empty() && is_at_ancestor_scope(var_name, scope, flow_vars_at_scope);
 
             if !connected_externally && let Some(var) = flat.variables.get(var_name) {
-                result.insert(var_name.clone(), compute_var_scalar_count(var));
+                result.insert(
+                    var_name.clone(),
+                    required_var_scalar_count(flat, var_name, var.source_span)?,
+                );
             }
         }
     }
 
-    result
+    Ok(result)
 }
 
 /// MLS §9.3: "Constants or parameters in connected components yield the
@@ -1439,8 +1432,8 @@ fn assert_connected_structural_members(
         let span = provenance.span();
         let condition = rumoca_core::Expression::Binary {
             op: rumoca_core::OpBinary::Eq,
-            lhs: Box::new(super::connection_member_expr(flat, a, provenance)),
-            rhs: Box::new(super::connection_member_expr(flat, b, provenance)),
+            lhs: Box::new(super::connection_member_expr(flat, a, provenance)?),
+            rhs: Box::new(super::connection_member_expr(flat, b, provenance)?),
             span,
         };
         let message = rumoca_core::Expression::Literal {

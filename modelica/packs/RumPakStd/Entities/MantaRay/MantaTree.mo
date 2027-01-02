@@ -24,4 +24,9 @@ package MantaTree "Floating trunk and independent lateral pectoral hinges"
       [1,0,0;-1,0,0],angle,cat(1,omega,v,rate),inertia,{.1,.1},zeros(3),cat(1,moment,force,hingeLoad));
     acceleration:=cat(1,a[1:3],rotation*(a[4:6]+cross(omega,v)),a[7:8]);
   end solve;
+  annotation(Documentation(info="<html>
+<p>Each of three rows contains mass, three local centre coordinates and three principal
+moments. Read the eight accelerations in groups of three body angular, three world linear and
+two fin hinge components.</p>
+</html>"));
 end MantaTree;

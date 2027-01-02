@@ -13,8 +13,11 @@ pub const CONFIG_FILE_NAMES: &[&str] = &[".rumoca_fmt.toml", "rumoca_fmt.toml"];
 type ConfigError = rumoca_core::tool_config::ToolConfigError<toml::de::Error>;
 
 /// Find a configuration file by searching the given directory and its parents.
-pub fn find_config(start_dir: &Path) -> Option<PathBuf> {
-    rumoca_core::tool_config::find_nearest_named_config(start_dir, CONFIG_FILE_NAMES)
+pub fn find_config(start_dir: &Path) -> Result<Option<PathBuf>, ConfigError> {
+    Ok(rumoca_core::tool_config::find_nearest_named_config(
+        start_dir,
+        CONFIG_FILE_NAMES,
+    )?)
 }
 
 /// Load configuration from a specific file path.
@@ -33,7 +36,7 @@ pub fn load_config_overrides(path: &Path) -> Result<PartialFormatOptions, Config
 
 /// Load configuration from a directory, searching parent directories.
 pub fn load_config_from_dir(dir: &Path) -> Result<Option<FormatOptions>, ConfigError> {
-    match find_config(dir) {
+    match find_config(dir)? {
         Some(path) => Ok(Some(load_config(&path)?)),
         None => Ok(None),
     }
@@ -43,7 +46,7 @@ pub fn load_config_from_dir(dir: &Path) -> Result<Option<FormatOptions>, ConfigE
 pub fn load_config_overrides_from_dir(
     dir: &Path,
 ) -> Result<Option<PartialFormatOptions>, ConfigError> {
-    match find_config(dir) {
+    match find_config(dir)? {
         Some(path) => Ok(Some(load_config_overrides(&path)?)),
         None => Ok(None),
     }

@@ -6,7 +6,8 @@ package LinearKalman
 <code>x[k+1] = F x[k] + w</code> and <code>z = H x + v</code>, with
 <code>Cov(w) = Q</code> and <code>Cov(v) = R</code>. Call
 <code>predict</code> once per filter step and <code>update</code> when a
-measurement arrives; the covariance grows by <code>Q</code> at each predict
-and shrinks at each update.</p>
+measurement arrives; prediction transforms the covariance by <code>F</code> before adding
+<code>Q</code>. An accepted measurement can reduce uncertainty in observed
+directions. A rejected update leaves the predicted estimate and covariance intact.</p>
 </html>"));
 end LinearKalman;

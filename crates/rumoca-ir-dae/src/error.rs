@@ -12,6 +12,8 @@ use crate::{DaeProvenanceOrigin, ScalarType, ValueType, VariableRole};
 /// Failure to construct or decode the DAE.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum DaeConstructionError {
+    #[error("invalid or duplicate external table descriptor {table_id}")]
+    InvalidExternalTableMetadata { table_id: u64 },
     #[error("model expression escaped its construction-issued conditional arm")]
     InvalidModelActivationScope { span: Span },
     #[error("missing source provenance for {origin}")]
@@ -448,6 +450,7 @@ impl DaeConstructionError {
             Self::ConflictingEffectiveType { attempted, .. } => Some(attempted.span()),
             Self::DuplicateTopology { span, .. } => *span,
             Self::ConflictingPredefinedStringRegistration { .. }
+            | Self::InvalidExternalTableMetadata { .. }
             | Self::InvalidSchemaVersion { .. }
             | Self::MalformedWire { .. } => None,
         }

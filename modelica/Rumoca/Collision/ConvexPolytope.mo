@@ -88,6 +88,13 @@ for the expanding polytope algorithm used to recover penetration witnesses.</p>
     (gap, pointA, pointB, normal, converged, featureA, featureB) :=
       signedDistanceWithFeatures(verticesA, verticesB, centerDifference, tolerance, maxIterations,
         requireSeparationDistance = false);
+    annotation(Documentation(info="<html>
+<p>A positive gap can be a lower bound on separation. Use
+<a href=\"modelica://Rumoca.Collision.ConvexPolytope.distance\">distance</a> if the
+actual clearance matters. For a converged negative gap the two witnesses lie on their
+respective hulls and the normal points from B to A. The centre difference is a search
+hint, usually A minus B.</p>
+</html>"));
   end contact;
 
   function signedDistanceWithFeatures "Also return the two supporting features for manifold clipping"
@@ -729,4 +736,16 @@ protected
       end if;
     end for;
   end epa;
+  annotation(Documentation(info="<html>
+<p>Supply both vertex clouds in one coordinate frame. Use
+<a href=\"modelica://Rumoca.Collision.ConvexPolytope.distance\">distance</a> for
+nonnegative separation or
+<a href=\"modelica://Rumoca.Collision.ConvexPolytope.signedDistance\">signedDistance</a>
+to distinguish penetration from touching. For an overlap test that can stop once
+separation is established, see
+<a href=\"modelica://Rumoca.Collision.ConvexPolytope.contact\">contact</a>.</p>
+<p>Check <code>converged</code> before reading the witnesses. The absolute tolerance has
+the same units as the vertices, so changing the length unit changes the physical
+meaning of the default.</p>
+</html>"));
 end ConvexPolytope;

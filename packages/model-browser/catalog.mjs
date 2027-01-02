@@ -177,6 +177,12 @@ function render() {
   $('count').textContent = count ? count+' '+(count===1?gui.count.label:gui.count.activeLabel) : gui.cards.activeLabel;
   for (const b of $('types').children) b.setAttribute('aria-pressed',String(b.value===category));
   controls.clearFilters.hidden=!(tag || category || queries[0] || controls.ready.checked);
+
+  // Each visit has its own filters, even when two entries share a fragment.
+  // Replace the current entry so Back never steps through individual keystrokes.
+  const rumocaCatalog={tab:tab.id,search:controls.search.value,tag,category,
+    sort:controls.sort.value,ready:controls.ready.checked};
+  history.replaceState({...history.state,rumocaCatalog},'');
 }
 
 function filters() {
@@ -237,7 +243,16 @@ function selectTab() {
   controls.ready.parentElement.hidden=!config||tab.requiresService==='reference';
   const tags=new Set(items.filter(i=>i.kind===tab.choiceSource).flatMap(displayTags));
   controls.tag.replaceChildren(new Option(gui.tag.activeLabel,''),...[...tags].sort().map(t=>new Option(t,t)));
-  reset();
+
+  const saved=history.state?.rumocaCatalog;
+  if (saved?.tab!==tab.id) return reset();
+  // The available tags, types and placement service can change on reload.
+  controls.search.value=saved.search;
+  controls.tag.value=tags.has(saved.tag)?saved.tag:'';
+  category=!$('types').hidden && [...$('types').children].some(b=>b.value===saved.category) ? saved.category : '';
+  controls.ready.checked=!controls.ready.parentElement.hidden && saved.ready;
+  if ([...controls.sort.options].some(o=>o.value===saved.sort)) controls.sort.value=saved.sort;
+  render();
 }
 
 async function init() {
@@ -265,13 +280,14 @@ async function init() {
   const model=address.searchParams.get('model');
   const selected=items.find(item=>item.id===model || item.model===model);
   const owner=selected && tabs.find(t=>t.choiceSource===selected.kind);
-  if (owner) history.replaceState(null,'','#'+owner.id);
+  // A model link sets the initial tab. A later tab visit keeps the query on reload.
+  if (owner && !history.state?.rumocaCatalog) history.replaceState(history.state,'','#'+owner.id);
   selectTab();
   // Render before the browser restores the previous scroll position on Back or Forward.
   window.addEventListener('popstate',()=>{
     selectTab();
     window.scrollTo(0,0);
   });
-  if (selected) details(selected);
+  if (selected && (!owner || owner===tab)) details(selected);
 }
 init().catch(error=>{ ($('count')??$('training')).textContent=error.message;console.error(error); });

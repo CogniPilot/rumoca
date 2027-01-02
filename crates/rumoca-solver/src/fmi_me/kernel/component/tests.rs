@@ -134,7 +134,8 @@ fn steep_algebraic_time_event_model() -> solve::SolveModel {
                 continuous: solve::ContinuousSolveArtifacts {
                     implicit_jacobian_v: solve::ComputeBlock::from_scalar_program_block(
                         implicit_jvp.clone(),
-                    ),
+                    )
+                    .into(),
                     implicit_jacobian_v_scalar: implicit_jvp,
                     full_jacobian_v: derivative_jvp,
                     ..Default::default()
@@ -911,4 +912,31 @@ fn the_relation_pass_records_itself_on_the_schedule() {
         .expect("the boundary and its relation pass");
     assert!(outcome.right_limit_t.is_some(), "the relation pass ran");
     assert_eq!(owes(&kernel), Some(false));
+}
+
+pub(super) fn event_entry_left_bit_eq(
+    left: &Option<(f64, Vec<f64>)>,
+    right: &Option<(f64, Vec<f64>)>,
+) -> bool {
+    match (left, right) {
+        (Some((a, av)), Some((b, bv))) => a.to_bits() == b.to_bits() && float_slice_bit_eq(av, bv),
+        (None, None) => true,
+        _ => false,
+    }
+}
+
+pub(super) fn pending_basis_change_bit_eq(
+    left: &Option<super::super::dynamic_chart::PendingBasisChange>,
+    right: &Option<super::super::dynamic_chart::PendingBasisChange>,
+) -> bool {
+    match (left, right) {
+        (Some(a), Some(b)) => {
+            a.target == b.target
+                && a.target_reference.to_bits() == b.target_reference.to_bits()
+                && a.active_conditioning.to_bits() == b.active_conditioning.to_bits()
+                && float_slice_bit_eq(&a.physical_solver_y, &b.physical_solver_y)
+        }
+        (None, None) => true,
+        _ => false,
+    }
 }

@@ -4,10 +4,61 @@ use crate::text_position::{
     char_column_to_utf16_column, line_text, position_to_byte_offset, span_to_range,
     utf16_column_to_byte_column,
 };
-use lsp_types::{Position, Range};
+use lsp_types::{Position, Range, Url};
 use rumoca_compile::parsing::ast;
 use rumoca_core;
 use rumoca_core::DefId;
+use std::path::{Path, PathBuf};
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn file_path_from_url(uri: &Url) -> Option<PathBuf> {
+    uri.to_file_path().ok()
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn file_path_from_url(uri: &Url) -> Option<PathBuf> {
+    if uri.scheme() != "file" {
+        return None;
+    }
+    let path = uri.path();
+    if path.is_empty() {
+        return None;
+    }
+    Some(PathBuf::from(path))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn url_from_file_path(path: impl AsRef<Path>) -> Option<Url> {
+    Url::from_file_path(path).ok()
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn url_from_file_path(path: impl AsRef<Path>) -> Option<Url> {
+    let raw = path.as_ref().to_string_lossy();
+    if raw.is_empty() {
+        return None;
+    }
+    let mut normalized = raw.replace('\\', "/");
+    if !normalized.starts_with('/') {
+        normalized.insert(0, '/');
+    }
+    Url::parse(&format!("file://{}", normalized)).ok()
+}
+
+/// Session keys are absolute native paths or complete editor URIs. Prefer
+/// the path conversion so Windows drive letters are never parsed as schemes.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn session_document_url(key: &str) -> Option<Url> {
+    url_from_file_path(key).or_else(|| Url::parse(key).ok())
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn session_document_url(key: &str) -> Option<Url> {
+    if key.contains("://") {
+        return Url::parse(key).ok();
+    }
+    url_from_file_path(key)
+}
 
 /// Convert a Modelica source location to an LSP [`Range`] (0-indexed, UTF-16
 /// columns) against the text the location was produced from.

@@ -316,7 +316,7 @@ fn composition_time(
         })
         .collect();
     schedule(&groups)
-        .map(|plan| plan.makespan_ns)
+        .map(|plan| plan.makespan_ns())
         .map_err(|error| CodegenError::template(error.to_string()))
 }
 

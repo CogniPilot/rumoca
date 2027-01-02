@@ -87,4 +87,15 @@ package ImagingSonar "Forward imaging sonar, bearing and two-way travel-time bin
     profile:={slant[1+integer(floor((i-1)*(bearings-1)/48+.5))] for i in 1:49};
   end formEcho;
 
+  annotation(Documentation(info="<html>
+<p>For a simulated underwater survey,
+<a href=\"modelica://Rumoca.Marine.Sensors.ImagingSonar.formEcho\">formEcho</a> takes an
+array of slant ranges in metres. Each of the 65 rows is a bearing and the 15 columns
+sample elevation. Use
+<a href=\"modelica://Rumoca.Marine.Sensors.ImagingSonar.rayDirection\">rayDirection</a>
+for the corresponding direction in the mount frame.</p>
+<p>The image packs four range cells per word, nearest first in the low byte. The separate
+49-entry profile reports the strongest echo's range per sampled bearing. Zero in that
+profile means no detection.</p>
+</html>"));
 end ImagingSonar;

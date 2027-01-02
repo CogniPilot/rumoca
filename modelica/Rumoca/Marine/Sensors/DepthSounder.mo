@@ -43,4 +43,10 @@ equation
   rendered.nLinks=0;
   sensed.pose.r=rendered.pose.r;
   sensed.pose.q=rendered.pose.q;
+  annotation(Documentation(info="<html>
+<p>The fan defaults to 25 beams ordered port to starboard with a half-angle of &pi;/3
+radians. Four additional beams determine <code>below</code>. The model projects their
+mean slant range vertically only when all four are positive. Otherwise it reports
+zero, so check the individual beams before using that value.</p>
+</html>"));
 end DepthSounder;

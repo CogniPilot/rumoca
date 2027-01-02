@@ -8,6 +8,9 @@
 //! and judging a run against its pin in both directions. Plus one test that the
 //! checked-in manifest is the roster it claims to be.
 
+#[cfg(unix)]
+mod source_roots;
+
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -24,9 +27,6 @@ use super::record::propose_entry;
 use super::selected_manifest;
 use super::trace::{Trace, split_csv_record};
 use super::verdict::judge;
-
-#[cfg(unix)]
-mod source_roots;
 
 fn workspace_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))

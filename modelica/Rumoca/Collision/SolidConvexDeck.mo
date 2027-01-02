@@ -214,4 +214,11 @@ protected
       offsets[i+1] := used;
     end for;
   end incidentTopology;
+  annotation(Documentation(info="<html>
+<p>Use <a href=\"modelica://Rumoca.Collision.SolidConvexDeck.contacts\">contacts</a> for a
+moving collection of convex hulls over fixed convex pieces. The returned owner
+identifies the body for each point. Reserve enough rows for all active pairs. Capacity
+exhaustion and failed penetration queries trigger assertions before the function can
+return a partial result.</p>
+</html>"));
 end SolidConvexDeck;

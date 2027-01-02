@@ -12,4 +12,9 @@ package SkateWheels "Passive Pollen inline skate wheels for the island MicroDuck
     pose=cat(1,centre,toWorld[1,:],toWorld[2,:],toWorld[3,:]);
     normal=normalForce;
   end Wheel;
+  annotation(Documentation(info="<html>
+<p>The wheel reports ground normal load in newtons. Supply any internal contact load as world
+force and moment about the axle. The twelve pose entries hold position followed by the
+rotation matrix in row order.</p>
+</html>"));
 end SkateWheels;

@@ -1,8 +1,9 @@
+mod navigation;
+
 use super::reachability::select_model_closure;
 use super::session_impl_diagnostics::resolve_diagnostic_in_target_files;
 use super::session_impl_symbols::*;
 use super::strict_compile_diagnostics::collect_target_class_sources;
-mod navigation;
 pub(crate) use navigation::*;
 
 use super::*;

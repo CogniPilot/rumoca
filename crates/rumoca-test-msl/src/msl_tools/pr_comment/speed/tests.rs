@@ -1,4 +1,5 @@
 use super::*;
+use std::fs;
 
 /// A (high, 5 equations) is faster than OMC everywhere; B (near, 12
 /// equations) is slower than OMC in simulation; C is in the

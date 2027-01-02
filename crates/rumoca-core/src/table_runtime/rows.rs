@@ -89,3 +89,32 @@ impl ExternalTableData {
         Ok(slot.get_or_init(|| Box::new(read)))
     }
 }
+
+/// Check one immutable external table catalog at an IR construction boundary.
+/// Returns the offending handle identity; callers provide the stage-specific
+/// diagnostic. Numeric interpolation still checks its selected query domain.
+pub fn validate_table_catalog(tables: &[ExternalTableData]) -> Result<(), u64> {
+    let mut table_ids = std::collections::BTreeSet::new();
+    for table in tables {
+        let width = table.data.first().map(Vec::len).unwrap_or(0);
+        let clock_finite = match table.axis {
+            crate::TableAxis::Time { start, shift } => start.is_finite() && shift.is_finite(),
+            _ => true,
+        };
+        if !table_ids.insert(table.id)
+            || width == 0
+            || !clock_finite
+            || table
+                .data
+                .iter()
+                .any(|row| row.len() != width || row.iter().any(|value| !value.is_finite()))
+            || table
+                .columns
+                .iter()
+                .any(|&column| column == 0 || column > width)
+        {
+            return Err(table.id);
+        }
+    }
+    Ok(())
+}

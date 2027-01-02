@@ -73,13 +73,6 @@ fn lower_conditional<'p>(
         .iter()
         .map(|&id| scope.variable(id).value_type.clone())
         .collect::<Vec<_>>();
-    let definite_true = else_ifs
-        .iter()
-        .map(|branch| definite_writes(scope, &branch.body))
-        .fold(true_body.definite(scope), |acc, set| {
-            acc.intersection(&set).copied().collect()
-        });
-    let definite_false = false_body.definite(scope);
     let rebinds = status_positions(scope, &captures);
     let arms = else_ifs
         .iter()
@@ -144,13 +137,10 @@ fn lower_conditional<'p>(
         }
         env.values.insert(id, value);
     }
-    env.definite
-        .extend(definite_true.intersection(&definite_false).copied());
     Ok(())
 }
 
-/// A top-level `if` lowered split (see [`lower_if_split`]), recording what
-/// it definitely writes.
+/// A top-level `if` lowered split (see [`lower_if_split`]).
 pub(super) fn lower_top_level_split<'p>(
     builder: &mut TypedProgramBuilder<'p>,
     scope: &MethodScope<'_>,
@@ -158,11 +148,7 @@ pub(super) fn lower_top_level_split<'p>(
     if_statement: &IfStatement,
     span: Span,
 ) -> Result<(), SolveProgramConstructionError> {
-    lower_if_split(builder, scope, env, if_statement, None, span)?;
-    env.definite.extend(
-        Body::Chain(&if_statement.branches, if_statement.else_body.as_deref()).definite(scope),
-    );
-    Ok(())
+    lower_if_split(builder, scope, env, if_statement, None, span)
 }
 
 /// A top-level `if` chain under an optional enclosing `guard`: each condition
@@ -273,7 +259,6 @@ pub(super) fn lower_guard<'r>(
     let mut env = Env {
         values: BTreeMap::new(),
         slots: None,
-        definite: BTreeSet::new(),
     };
     let mut entered = Vec::with_capacity(captures.len());
     for (&id, &input) in captures.iter().zip(inputs) {
@@ -310,7 +295,6 @@ fn lower_branch<'r>(
     let mut env = Env {
         values: BTreeMap::new(),
         slots: None,
-        definite: BTreeSet::new(),
     };
     for (&id, &input) in captures.iter().zip(inputs) {
         let value = region.load(input, span)?;

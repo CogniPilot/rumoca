@@ -67,7 +67,7 @@ reader time. Counting the conversion twice produces a spurious 10 µs cost
 and chooses the wrong producer. If the conversion costs 6 µs, the dense
 producer wins. These are illustrative numbers.
 
-[`rumoca-phase-schedule::layout`](../../../../crates/rumoca-phase-schedule/src/layout.rs)
+[`rumoca-phase-schedule::layout`](https://github.com/CogniPilot/rumoca/blob/main/crates/rumoca-phase-schedule/src/layout.rs)
 uses dynamic programming in region order. At each boundary it remembers which earlier
 values still have readers, their producing variants and which conversions
 have already been paid for. It discards dead values. If two prefixes reach
@@ -108,9 +108,9 @@ times across simultaneously active streams can reverse the ranking.
 
 ### Ordered inertia product
 
-The [AgiBot entry](../../../../examples/benchmarks/agibot_speed/Agibot089NewtonRows.mo)
-uses [`massProductRow`](../../../../modelica/Rumoca/Benchmarks/MuJoCo/Warp/NewtonArithmetic.mo).
-The [MicroDuck layout](../../../../modelica/Rumoca/Benchmarks/MuJoCo/Examples/MicroDuckLayout.mo)
+The [AgiBot entry](https://github.com/CogniPilot/rumoca/blob/main/examples/benchmarks/agibot_speed/Agibot089NewtonRows.mo)
+uses [`massProductRow`](https://github.com/CogniPilot/rumoca/blob/main/modelica/Rumoca/Benchmarks/MuJoCo/Warp/NewtonArithmetic.mo).
+The [MicroDuck layout](https://github.com/CogniPilot/rumoca/blob/main/modelica/Rumoca/Benchmarks/MuJoCo/Examples/MicroDuckLayout.mo)
 also gathers a packed symmetric matrix. The following counts use the
 AgiBot 089 implicitfast capture and MicroDuck's constant tables. Entries
 in the product count both uses of an off-diagonal coefficient.
@@ -149,13 +149,13 @@ its support. Cross-branch contacts can invalidate that assumption.
 
 ## Integration and acceptance
 
-In Solve, [packed call contexts](../../../../crates/rumoca-phase-solve/src/packed_substitution/call_paths.rs)
-identify the specific invocation. [Factor admission](../../../../crates/rumoca-phase-solve/src/packed_substitution/ancestry_factor.rs)
+In Solve, [packed call contexts](https://github.com/CogniPilot/rumoca/blob/main/crates/rumoca-phase-solve/src/packed_substitution/call_paths.rs)
+identify the specific invocation. [Factor admission](https://github.com/CogniPilot/rumoca/blob/main/crates/rumoca-phase-solve/src/packed_substitution/ancestry_factor.rs)
 checks candidate programs. A useful extension is to retain all proved
-alternatives with identical obligations. The [ancestry root fronts](../../../../crates/rumoca-ir-solve/src/ancestry_elimination/chains.rs)
+alternatives with identical obligations. The [ancestry root fronts](https://github.com/CogniPilot/rumoca/blob/main/crates/rumoca-ir-solve/src/ancestry_elimination/chains.rs)
 already expose dense cells and descendant pivots. Use those witnesses for
 candidate boundaries. Codegen can supply device prices as it does for
-[Map launches](../../../../crates/rumoca-phase-codegen/src/cuda_map_launch.rs)
+[Map launches](https://github.com/CogniPilot/rumoca/blob/main/crates/rumoca-phase-codegen/src/cuda_map_launch.rs)
 and render the chosen program. Preserve the normal fallback when no legal
 candidate fits. The resident training templates currently bind arithmetic
 owners directly. They would need to consume the chosen implementation to
@@ -163,7 +163,7 @@ change GPU execution.
 
 Run `cargo test --locked -p rumoca-phase-schedule layout` for selection
 checks. Separately measure prediction errors and the penalty of the chosen
-plan against the best measured legal plan. The [RTX 3090 profiles](../../../../examples/benchmarks/gpu_execution_time/README.md)
+plan against the best measured legal plan. The [RTX 3090 profiles](https://github.com/CogniPilot/rumoca/blob/main/examples/benchmarks/gpu_execution_time/README.md)
 exercise one PPO kernel and warmed graph submissions. They do not calibrate
 inertia or contact layout costs. Require stage and rollout parity, guarded
 memory bounds, unchanged workload and independently repeated end-to-end
@@ -259,7 +259,7 @@ also checks the AgiBot product against active rows of the archived solver.
 The probe computes every row, independent of any solver retirement mask.
 
 Run in the CUDA development shell with the compiler, MSL and CUDA
-toolchain paths from the [AgiBot benchmark](../../../../examples/benchmarks/agibot_speed/README.md).
+toolchain paths from the [AgiBot benchmark](https://github.com/CogniPilot/rumoca/blob/main/examples/benchmarks/agibot_speed/README.md).
 For AgiBot, supply a staged 24-tick solver fixture with `M.bin`,
 `Ma_initial_vector.bin`, `Ma_initial.bin`, the row starts and gather.
 The probe cycles those 24 matrix/vector pairs across 369 lanes. For
@@ -313,6 +313,6 @@ outside that support, so the solver still factors a dense triangle.
 The deployment tuner times these choices together with scheduling
 parameters on a complete physics graph. The objective includes the cost of
 the cache, register pressure and their effect on other operations. The
-[paired G1 study](../../../../examples/benchmarks/robot-training/README.md)
+[paired G1 study](https://github.com/CogniPilot/rumoca/blob/main/examples/benchmarks/robot-training/README.md)
 records the winning configuration and measures a separate comparison with
 PPO included.

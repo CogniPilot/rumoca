@@ -2,9 +2,21 @@ within Rumoca.Tests.LieGroupTests;
 model ModularRepresentations
   "Replaceable rotation representations produce equivalent SE(3) and SE_2(3) behavior"
   package SE3B232 = LieGroups.SE3.Generic(
-    redeclare package Rotation = LieGroups.SO3.EulerSequences.B232);
+    redeclare package Rotation = LieGroups.SO3.EulerSequences.B232)
+    "Rigid transforms using the B232 Euler sequence"
+    annotation(Documentation(info="<html>
+<p>The test passes the same six-component tangent to this Euler representation and to the
+quaternion representation. Compare the resulting transforms because equivalent rotations can
+have different angle coordinates.</p>
+</html>"));
   package SE23S123 = LieGroups.SE23.Generic(
-    redeclare package Rotation = LieGroups.SO3.EulerSequences.S123);
+    redeclare package Rotation = LieGroups.SO3.EulerSequences.S123)
+    "Extended poses using the S123 Euler sequence"
+    annotation(Documentation(info="<html>
+<p>Use the nine entries of <code>se23Tangent</code> for the extended pose. The S123 choice
+changes the internal rotation coordinates, so compare the resulting motion with the other
+representations in the test.</p>
+</html>"));
   constant Real se3Tangent[6] = {0.4, -0.2, 0.3, 0.08, -0.04, 0.06};
   constant Real se23Tangent[9] = {
     0.3, -0.1, 0.2, -0.05, 0.08, 0.12, 0.06, -0.03, 0.04};

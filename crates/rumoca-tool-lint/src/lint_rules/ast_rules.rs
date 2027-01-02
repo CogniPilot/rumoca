@@ -3,6 +3,9 @@
 //! Every rule walks the parsed tree with [`ast::Visitor`], so comments and
 //! string literals are structurally invisible to them.
 
+#[cfg(test)]
+mod tests;
+
 use std::ops::ControlFlow::{self, Continue};
 
 use rumoca_compile::parsing::{TerminalType, ast};
@@ -326,6 +329,3 @@ impl LintRule for MagicNumberRule {
         visitor.messages
     }
 }
-
-#[cfg(test)]
-mod tests;

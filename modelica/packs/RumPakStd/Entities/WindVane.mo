@@ -15,4 +15,9 @@ equation
   force=Rumoca.RigidBody.Aerodynamics.drag({axial,normal,0},{0,dragArea,0});
   der(tailAngle)=yawRate;
   inertia*der(yawRate)=tailArm*force[2]-bearingDamping*yawRate;
+  annotation(Documentation(info="<html>
+<p>Supply east and north wind components in m/s. The tail angle is measured counterclockwise
+from east in radians and points downwind. With the default zero wind and zero initial yaw rate
+the vane remains at rest.</p>
+</html>"));
 end WindVane;

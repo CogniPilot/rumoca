@@ -1,0 +1,4 @@
+namespace sample;
+table Record { value:double; mode:int=7; optional:int; weight:float=1.25; }
+root_type Record;
+file_identifier "TEST";

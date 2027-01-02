@@ -798,3 +798,57 @@ fn transform_arc_preserves_nested_subtrees() {
     );
     assert_eq!(collect_component_refs(&end)[0].to_string(), "renamed");
 }
+
+#[test]
+fn owned_rewrite_visits_binding_and_binder_children_in_source_order() {
+    struct Trace(Vec<String>);
+    impl ExpressionTransformer for Trace {
+        fn transform_component_reference(&mut self, cr: ComponentReference) -> Expression {
+            self.0.push(cr.to_string());
+            Expression::ComponentReference(cr)
+        }
+    }
+    let span = test_span();
+    let body = Expression::If {
+        branches: vec![(make_var("condition"), make_var("selected"))],
+        else_branch: Arc::new(make_var("fallback")),
+        span,
+    };
+    let expr = Expression::ClassModification {
+        target: make_comp_ref_with_subscript("x", make_var("selector")),
+        modifications: vec![Expression::ArrayComprehension {
+            expr: Arc::new(body),
+            indices: vec![ForIndex {
+                binder: None,
+                ident: Token {
+                    text: Arc::from("i"),
+                    ..Token::default()
+                },
+                range: make_var("domain"),
+            }],
+            filter: Some(Arc::new(make_var("filter"))),
+            span,
+        }],
+        each_flags: vec![true],
+        final_flags: vec![false],
+        redeclare_flags: vec![true],
+        binding: Some(Arc::new(make_var("binding"))),
+        span,
+    };
+    let mut trace = Trace(Vec::new());
+    let transformed = trace.transform_expression(expr.clone());
+    assert_eq!(
+        trace.0,
+        [
+            "selector",
+            "condition",
+            "selected",
+            "fallback",
+            "domain",
+            "filter",
+            "binding"
+        ]
+    );
+    assert_eq!(transformed, expr);
+    assert_eq!(transformed.span(), span);
+}

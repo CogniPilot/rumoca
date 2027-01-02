@@ -59,6 +59,21 @@ pub(super) fn model_with_one_state_run(delay_bearing: bool) -> solve::SolveModel
         solve::SolveVariableValueKind::Real,
     )];
     model.problem.solve_layout.state_scalar_count = 2;
+    // The fixture represents two stationary states. Their implicit FMI
+    // nominals are one, and each state owns a derivative output.
+    model.solver_nominals = vec![1.0; 2];
+    let rhs = solve::ScalarProgramBlock::with_source_span(
+        vec![vec![
+            solve::LinearOp::Const { dst: 0, value: 0.0 },
+            solve::LinearOp::StoreOutput { src: 0 },
+            solve::LinearOp::StoreOutput { src: 0 },
+        ]],
+        fixture_span()
+            .require_provenance("two-state FMI projection fixture")
+            .unwrap(),
+    )
+    .unwrap();
+    model.problem.continuous.derivative_rhs = solve::ComputeBlock::from_scalar_program_block(rhs);
     if delay_bearing {
         model.problem.events.delays = solve::SolveDelayPartition {
             source_rhs: one_row_block(),
@@ -94,6 +109,45 @@ pub(super) fn state_input() -> solve::fmi::FmiVariableInput {
         text_start: None,
         enumeration: None,
     }
+}
+
+#[test]
+fn fmi_state_fixture_requires_both_derivatives_and_nominals() {
+    use solve::SolveProblemShapeContractError as Shape;
+    use solve::fmi::{FmiComponent, FmiComponentError};
+
+    let mut model = model_with_one_state_run(false);
+    model.problem.continuous.derivative_rhs = solve::ComputeBlock::default();
+    assert!(matches!(
+        model.problem.validate(),
+        Err(Shape::DerivativeStateStorage { .. })
+    ));
+    assert!(!super::me_projection::me_refresh_admissible(&model.problem));
+    assert!(matches!(
+        FmiComponent::construct(model, vec![state_input()]),
+        Err(FmiComponentError::InvalidSolve(_))
+    ));
+
+    let mut model = model_with_one_state_run(false);
+    model.solver_nominals.clear();
+    assert!(matches!(model.validate(), Err(Shape::SolverStorage { .. })));
+    assert!(matches!(
+        FmiComponent::construct(model, vec![state_input()]),
+        Err(FmiComponentError::InvalidSolve(_))
+    ));
+
+    let mut model = model_with_one_state_run(false);
+    model.solver_nominals[1] = 3.0;
+    assert!(matches!(
+        FmiComponent::construct(model, vec![state_input()]),
+        Err(FmiComponentError::NominalMismatch { scalar: 1, .. })
+    ));
+    let mut input = state_input();
+    input.nominal = Some(vec![1.0, 3.0].into());
+    let mut model = model_with_one_state_run(false);
+    model.solver_nominals[1] = 3.0;
+    FmiComponent::construct(model, vec![input])
+        .expect("both state derivatives and the declared scales agree");
 }
 
 fn component(delay_bearing: bool) -> solve::fmi::FmiComponent {

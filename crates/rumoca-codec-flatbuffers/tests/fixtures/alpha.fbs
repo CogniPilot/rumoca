@@ -1,0 +1,5 @@
+namespace demo.alpha;
+struct Pair { x:double; y:int; }
+table Sample { value:double; pair:Pair; }
+root_type Sample;
+file_identifier "ALPH";

@@ -59,7 +59,6 @@ impl PredefinedIds {
 
 #[derive(Clone, Copy)]
 pub struct PredefinedIntrinsicIds {
-    identities: [Option<DefId>; rumoca_core::BuiltinFunction::PREDEFINED_IDENTITY_REQUIRED.len()],
     /// The predefined declaration of every intrinsic's own spelling (`exp`),
     /// so a call whose name resolves to another declaration (an imported
     /// `Modelica.ComplexMath.exp`) calls that declaration.
@@ -68,22 +67,32 @@ pub struct PredefinedIntrinsicIds {
     assertion: Option<DefId>,
     termination: Option<DefId>,
     array_function: Option<DefId>,
+    graph_operators: [Option<DefId>; 5],
+    cardinality: Option<DefId>,
+    instance_name: Option<DefId>,
+    integer_type: Option<DefId>,
 }
 
 impl Default for PredefinedIntrinsicIds {
     fn default() -> Self {
         Self {
-            identities: Default::default(),
             spellings: [None; rumoca_core::BuiltinFunction::ALL.len()],
             array_constructors: Default::default(),
             assertion: None,
             termination: None,
             array_function: None,
+            graph_operators: [None; 5],
+            cardinality: None,
+            instance_name: None,
+            integer_type: None,
         }
     }
 }
 
 impl PredefinedIntrinsicIds {
+    const GRAPH_OPERATORS: [&'static str; 5] =
+        ["root", "branch", "potentialRoot", "isRoot", "rooted"];
+
     const ARRAY_CONSTRUCTORS: [rumoca_core::BuiltinFunction; 6] = [
         rumoca_core::BuiltinFunction::Zeros,
         rumoca_core::BuiltinFunction::Ones,
@@ -95,12 +104,6 @@ impl PredefinedIntrinsicIds {
 
     fn from_tree(tree: &ClassTree) -> Self {
         Self {
-            identities: std::array::from_fn(|index| {
-                tree.scope_tree
-                    .predefined_member(&ComponentPath::from_flat_path(
-                        rumoca_core::BuiltinFunction::PREDEFINED_IDENTITY_REQUIRED[index].name(),
-                    ))
-            }),
             spellings: std::array::from_fn(|index| {
                 tree.scope_tree
                     .predefined_member(&ComponentPath::from_flat_path(
@@ -119,10 +122,57 @@ impl PredefinedIntrinsicIds {
             termination: tree
                 .scope_tree
                 .predefined_member(&ComponentPath::from_flat_path("terminate")),
+            graph_operators: Self::GRAPH_OPERATORS.map(|operator| {
+                tree.scope_tree
+                    .predefined_member(&ComponentPath::from_parts(["Connections", operator]))
+            }),
+            cardinality: tree
+                .scope_tree
+                .predefined_member(&ComponentPath::from_flat_path("cardinality")),
+            integer_type: tree
+                .scope_tree
+                .predefined_member(&ComponentPath::from_flat_path("Integer")),
+            instance_name: tree
+                .scope_tree
+                .predefined_member(&ComponentPath::from_flat_path("getInstanceName")),
             array_function: tree
                 .scope_tree
                 .predefined_member(&ComponentPath::from_flat_path("array")),
         }
+    }
+
+    /// The graph operator identified by Resolve, never by the call's spelling.
+    pub fn graph_operator(self, target: Option<DefId>) -> Option<&'static str> {
+        let target = target?;
+        self.graph_operators
+            .into_iter()
+            .zip(Self::GRAPH_OPERATORS)
+            .find_map(|(identity, operator)| (identity == Some(target)).then_some(operator))
+    }
+
+    /// Match a predefined function's declaration even when its name is
+    /// shadowed in the lexical source scope.
+    pub fn is_predefined(
+        self,
+        builtin: rumoca_core::BuiltinFunction,
+        target: Option<DefId>,
+    ) -> bool {
+        let Some(target) = target else {
+            return false;
+        };
+        rumoca_core::BuiltinFunction::ALL
+            .iter()
+            .position(|candidate| *candidate == builtin)
+            .is_some_and(|index| self.spellings[index] == Some(target))
+    }
+
+    /// The predefined instance-name operator, independent of lexical spelling.
+    pub fn is_instance_name(self, target: Option<DefId>) -> bool {
+        self.instance_name.is_some() && self.instance_name == target
+    }
+
+    pub fn is_cardinality(self, target: Option<DefId>) -> bool {
+        self.cardinality.is_some() && self.cardinality == target
     }
 
     pub fn array_constructor(self, target: Option<DefId>) -> Option<rumoca_core::BuiltinFunction> {
@@ -135,9 +185,12 @@ impl PredefinedIntrinsicIds {
 
     pub fn resolve(self, target: Option<DefId>) -> Option<rumoca_core::BuiltinFunction> {
         let target = target?;
-        self.identities
+        if self.integer_type == Some(target) {
+            return Some(rumoca_core::BuiltinFunction::Integer);
+        }
+        self.spellings
             .into_iter()
-            .zip(rumoca_core::BuiltinFunction::PREDEFINED_IDENTITY_REQUIRED)
+            .zip(rumoca_core::BuiltinFunction::ALL)
             .find_map(|(identity, intrinsic)| (identity == Some(target)).then_some(*intrinsic))
     }
 
@@ -151,14 +204,18 @@ impl PredefinedIntrinsicIds {
         spelling: &str,
         target: Option<DefId>,
     ) -> bool {
-        let predefined = rumoca_core::BuiltinFunction::ALL
-            .iter()
-            .position(|candidate| *candidate == builtin)
-            .and_then(|index| self.spellings[index]);
-        match (predefined, target) {
-            (Some(predefined), Some(target)) => spelling == builtin.name() && target != predefined,
-            _ => false,
-        }
+        let predefined =
+            if builtin == rumoca_core::BuiltinFunction::Integer && spelling == "Integer" {
+                self.integer_type
+            } else if spelling == builtin.name() {
+                rumoca_core::BuiltinFunction::ALL
+                    .iter()
+                    .position(|candidate| *candidate == builtin)
+                    .and_then(|index| self.spellings[index])
+            } else {
+                None
+            };
+        matches!((predefined, target), (Some(predefined), Some(target)) if target != predefined)
     }
 
     pub fn is_assertion(self, target: Option<DefId>) -> bool {
@@ -195,6 +252,8 @@ mod tests {
             ("exp", exp),
             ("sample", sample),
             ("String", string),
+            ("Integer", DefId::new(10)),
+            ("integer", DefId::new(11)),
             ("time", time),
             ("Connections", connections),
         ] {
@@ -216,7 +275,14 @@ mod tests {
         assert_eq!(predefined.string(), Some(string));
         let intrinsics = predefined.intrinsics();
         let builtin = rumoca_core::BuiltinFunction::Exp;
+        assert_eq!(intrinsics.resolve(Some(exp)), Some(builtin));
+        assert_eq!(intrinsics.resolve(Some(user_exp)), None);
         assert!(intrinsics.shadowed(builtin, "exp", Some(user_exp)));
         assert!(!intrinsics.shadowed(builtin, "exp", Some(exp)));
+        let integer = rumoca_core::BuiltinFunction::Integer;
+        assert_eq!(intrinsics.resolve(Some(DefId::new(10))), Some(integer));
+        assert_eq!(intrinsics.resolve(Some(DefId::new(11))), Some(integer));
+        assert!(intrinsics.shadowed(integer, "Integer", Some(user_exp)));
+        assert!(!intrinsics.shadowed(integer, "Integer", Some(DefId::new(10))));
     }
 }

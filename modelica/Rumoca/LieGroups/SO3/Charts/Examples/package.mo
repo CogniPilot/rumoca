@@ -16,6 +16,14 @@ package Examples "Models written against a replaceable chart"
   model RigidBodyInChart
     "Rigid body with orientation in a replaceable chart about a fixed base; linearize it to get A, B in that chart"
     replaceable package Chart = LieGroups.SO3.Charts.Exp
+      annotation(Documentation(info="<html>
+<p>In
+<a href=\"modelica://Rumoca.LieGroups.SO3.Charts.Examples.RigidBodyInChart\">RigidBodyInChart</a>,
+the default <a href=\"modelica://Rumoca.LieGroups.SO3.Charts.Exp\">Exp</a> represents
+the offset from the fixed base <code>q0</code> as a rotation vector in radians. Its
+inverse is unique for lengths below π. To compare different chart choices, compare the
+reconstructed quaternion <code>q</code> up to sign.</p>
+</html>"))
       constrainedby LieGroups.SO3.Charts.PartialChart "Orientation chart";
     parameter Real q0[4] = {1, 0, 0, 0} "Base orientation {w,x,y,z}, body to world";
     parameter Real inertia[3](each unit = "kg.m2") = {1.0, 1.5, 2.0} "Principal moments of inertia, body frame";
@@ -41,6 +49,15 @@ package Examples "Models written against a replaceable chart"
   model RigidBodyRecentered
     "Rigid body in a replaceable chart whose base is recentered by an event, so the chart stays small for all time"
     replaceable package Chart = LieGroups.SO3.Charts.Exp
+      annotation(Documentation(info="<html>
+<p>With the default <a href=\"modelica://Rumoca.LieGroups.SO3.Charts.Exp\">Exp</a>, the 0.5
+rad threshold in
+<a href=\"modelica://Rumoca.LieGroups.SO3.Charts.Examples.RigidBodyRecentered\">RigidBodyRecentered</a>
+is a physical rotation angle. After replacing the chart, check the meaning of the
+coordinate norm and keep the threshold inside its domain. Monitor
+<code>recenterCount</code> to distinguish a coordinate reset from a change in body
+motion.</p>
+</html>"))
       constrainedby LieGroups.SO3.Charts.PartialChart "Orientation chart";
     parameter Real q_start[4] = {1, 0, 0, 0} "Initial orientation {w,x,y,z}, body to world";
     parameter Real inertia[3](each unit = "kg.m2") = {1.0, 1.5, 2.0} "Principal moments of inertia, body frame";
@@ -92,4 +109,13 @@ package Examples "Models written against a replaceable chart"
       Use it for fixed-step targets; use RigidBodyRecentered or RigidBodyInChart with a variable-step solver.</p>
     </html>"));
   end RigidBodyLieEuler;
+  annotation(Documentation(info="<html>
+<p>Compare
+<a href=\"modelica://Rumoca.LieGroups.SO3.Charts.Examples.RigidBodyInChart\">RigidBodyInChart</a>
+with
+<a href=\"modelica://Rumoca.LieGroups.SO3.Charts.Examples.RigidBodyRecentered\">RigidBodyRecentered</a>.
+The latter moves its base when the local increment grows beyond a radius of 0.5 rad by
+default. Compare physical orientations across a reset because the local coordinates
+change with the base.</p>
+</html>"));
 end Examples;

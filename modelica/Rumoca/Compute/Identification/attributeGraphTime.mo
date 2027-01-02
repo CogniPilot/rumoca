@@ -24,4 +24,9 @@ algorithm
   else
     targets := {ratios[1]*graph/profile,ratios[2]*graph/profile};
   end if;
+  annotation(Documentation(info="<html>
+<p>Supply positive duration ratios relative to the same reference. When only the second stage
+changes, a graph ratio of 1.2 and a first-stage share of 0.5 give <code>{1,1.4}</code>. The
+outputs are ratios before taking logarithms.</p>
+</html>"));
 end attributeGraphTime;

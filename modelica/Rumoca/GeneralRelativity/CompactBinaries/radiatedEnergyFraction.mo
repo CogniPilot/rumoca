@@ -9,8 +9,8 @@ algorithm
   e := (1.0 - eIsco) * eta + 4.0 * eta^2 * (4.0 * p0 + eIsco - 1.0);
   annotation(Documentation(info="<html>
 <p>E. Barausse, V. Morozova and L. Rezzolla, <i>Astrophys. J.</i> 758, 63 (2012), with zero progenitor
-spin: <code>E/M = (1 &minus; &Etilde;<sub>ISCO</sub>)&eta; + 4&eta;&sup2;(4p<sub>0</sub> + &Etilde;<sub>ISCO</sub> &minus; 1)</code>,
-<code>&Etilde;<sub>ISCO</sub> = &radic;(8/9)</code>, <code>p<sub>0</sub> = 0.04827</code>. Equal masses radiate 4.8% of
+spin: <code>E/M = (1 &minus; &#7868;<sub>ISCO</sub>)&eta; + 4&eta;&sup2;(4p<sub>0</sub> + &#7868;<sub>ISCO</sub> &minus; 1)</code>,
+<code>&#7868;<sub>ISCO</sub> = &radic;(8/9)</code>, <code>p<sub>0</sub> = 0.04827</code>. Equal masses radiate 4.8% of
 their mass; the remnant mass is <code>M(1 &minus; E/M)</code>.</p>
 </html>"));
 end radiatedEnergyFraction;

@@ -380,8 +380,8 @@ impl TypeChecker {
         }
 
         for (modifier_name, modifier_expr) in &comp.modifications {
-            if matches!(modifier_name.as_str(), "unit" | "displayUnit") {
-                self.validate_unit_modifier_syntax(comp_name, modifier_name, modifier_expr);
+            if let Some(attribute) = crate::unit_metadata::UnitAttribute::from_name(modifier_name) {
+                self.check_declared_unit(comp_name, comp.def_id, attribute, modifier_expr);
             }
             if !Self::is_allowed_builtin_modifier(modifier_name) {
                 continue;
@@ -440,43 +440,6 @@ impl TypeChecker {
             "modifier value here",
             span,
         ));
-    }
-
-    /// MLS Chapter 19: a non-empty `unit`/`displayUnit` string literal must
-    /// match the unit-expression grammar. Under
-    /// [`crate::UnitMetadataPolicy::Warn`] a mismatch is reported as a warning.
-    fn validate_unit_modifier_syntax(
-        &mut self,
-        comp_name: &str,
-        modifier_name: &str,
-        modifier_expr: &Expression,
-    ) {
-        let Expression::Terminal {
-            terminal_type: rumoca_ir_ast::TerminalType::String,
-            token,
-            ..
-        } = modifier_expr
-        else {
-            return;
-        };
-        let unit = token.text.trim_matches('"');
-        if let Err(error) = crate::unit_syntax::validate_unit_expression(unit) {
-            let Some(span) = self.diagnostic_location_span(&token.location, "unit modifier syntax")
-            else {
-                return;
-            };
-            let mut diagnostic = TypeCheckError::phase_diagnostic(
-                "ET010",
-                format!("invalid {modifier_name} for `{comp_name}`: {error}"),
-                "unit string here",
-                span,
-            )
-            .to_diagnostic();
-            if self.unit_metadata_policy == crate::UnitMetadataPolicy::Warn {
-                diagnostic.severity = rumoca_core::DiagnosticSeverity::Warning;
-            }
-            self.diagnostics.emit(diagnostic);
-        }
     }
 
     pub(crate) fn builtin_modifier_expected_type(

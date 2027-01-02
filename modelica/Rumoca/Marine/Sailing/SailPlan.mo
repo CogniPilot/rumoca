@@ -16,4 +16,10 @@ package SailPlan "Hobie 16 pocket endpoints and leech widths, measured from tack
     output String navigation[13]={"buoyancy","vane","navE","navN","courseEstimate","speedE",
       "speedN","cupSpeed","p11","fixE","fixN","drumAngle","payout"};
   end Telemetry;
+  annotation(Documentation(info="<html>
+<p>Locate batten pocket ends by their fractions along the luff and leech, measured from
+the tack toward the head. Pair entries by index within each sail. The main has eight
+pairs and the jib has four followed by four zero padding entries. The main girth
+values describe sail width separately.</p>
+</html>"));
 end SailPlan;

@@ -416,3 +416,67 @@ fn user_guide_rhs_fit_uses_the_authored_neural_model() {
         assert!(after.is_finite() && after != before[index]);
     }
 }
+
+#[test]
+fn trainables_cannot_be_used_with_foreign_same_shape_model() {
+    let a = linear_model();
+    let mut b = linear_model();
+    let set = TrainableSet::all(&a).unwrap();
+    let objective = RhsMseObjective::new(0.0, vec![5.0]);
+    let before = b.parameters().to_vec();
+    for mode in [GradientMode::Forward, GradientMode::Reverse] {
+        assert!(matches!(
+            rhs_mse_value_and_gradient(&b, &objective, &set, mode),
+            Err(OptError::ForeignModel)
+        ));
+        assert!(matches!(
+            GradientDescent::new(1.0, 1)
+                .with_gradient_mode(mode)
+                .optimize_rhs_mse(&mut b, &objective, &set),
+            Err(OptError::ForeignModel)
+        ));
+    }
+    assert_eq!(b.parameters(), before);
+}
+
+#[test]
+fn trajectory_fit_refuses_different_dae_even_with_same_parameter_names() {
+    let a = Compiler::new()
+        .model("LinearFit")
+        .compile_str(LINEAR_FIT, "LinearFit.mo")
+        .unwrap();
+    let source = LINEAR_FIT.replace("a * x + b", "a * x - b");
+    let b = Compiler::new()
+        .model("LinearFit")
+        .compile_str(&source, "LinearFit.mo")
+        .unwrap();
+    let opts = SimOptions::default();
+    let mut model = DifferentiableModel::from_dae_default(&a.dae, &opts).unwrap();
+    let set = TrainableSet::all(&model).unwrap();
+    let before = model.parameters().to_vec();
+    let fit = TrajectoryFit::new(opts, Vec::new());
+    assert!(matches!(
+        GradientDescent::new(1.0, 1).fit_trajectory(&b.dae, &mut model, &fit, &set),
+        Err(OptError::ForeignModel)
+    ));
+    assert_eq!(model.parameters(), before);
+}
+
+#[test]
+fn failed_rhs_candidate_retains_the_last_accepted_parameter_point() {
+    let source = Compiler::new()
+        .model("OverflowGradient")
+        .compile_str(OVERFLOW_GRADIENT, "OverflowGradient.mo")
+        .unwrap();
+    let mut model =
+        DifferentiableModel::from_dae_default(&source.dae, &SimOptions::default()).unwrap();
+    let trainables = TrainableSet::all(&model).unwrap();
+    let before = model.parameters().to_vec();
+    let fail = GradientDescent::new(1e150, 1).optimize_rhs_mse(
+        &mut model,
+        &RhsMseObjective::new(0.0, vec![-1.0]),
+        &trainables,
+    );
+    assert!(fail.is_err());
+    assert_eq!(model.parameters(), before);
+}

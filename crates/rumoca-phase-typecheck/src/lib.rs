@@ -1,9 +1,5 @@
 //! Type checking phase for the Rumoca compiler.
 //!
-//! SPEC_0021 file-size exception: this facade still owns late type inference,
-//! modifier validation, and scoped instance assembly. split plan: move those
-//! concerns behind focused modules as follow-up compiler hardening work.
-//!
 //! This phase has two entry points. `typecheck` walks a resolved `ClassTree`
 //! and returns a `TypedTree`. The production compiled-model pipeline uses
 //! `typecheck_instanced` after instantiation so modifier-dependent dimensions
@@ -40,7 +36,10 @@ mod modifier_targets;
 mod path_utils;
 mod record_interfaces;
 mod semantic_scope;
+#[cfg(test)]
+mod tests;
 mod typechecker;
+mod unit_metadata;
 pub mod unit_syntax;
 
 use rumoca_core::{
@@ -266,6 +265,8 @@ pub struct TypeChecker {
     current_instance_scope: Option<ComponentPath>,
     /// The path of every scope the instance tree being checked was written in.
     instance_scope_paths: rumoca_ir_ast::InstanceScopePaths,
+    /// MLS §10.5.2: type of the nearest enclosing subscript's upper bound.
+    current_index_domain: Option<TypeId>,
     /// Lexically active `for` iterators retain their range element types, not
     /// component references, and may shadow a component with the same name.
     current_iterators: Vec<(Option<rumoca_core::IndexBinderProvenance>, String, TypeId)>,
@@ -334,6 +335,7 @@ impl TypeChecker {
             current_instance_scope: None,
             instance_scope_paths: rumoca_ir_ast::InstanceScopePaths::default(),
             current_iterators: Vec::new(),
+            current_index_domain: None,
             current_instance_domain_shape: Vec::new(),
             component_modifier_targets: HashMap::new(),
             component_modifier_member_types: HashMap::new(),
@@ -687,7 +689,7 @@ impl TypeChecker {
                 continue;
             };
 
-            if !class.enum_literals.is_empty() {
+            if class.is_enumeration() {
                 let id = Self::register_enumeration_type(&mut type_table, qualified_name, class);
                 type_ids_by_def_id.insert(def_id, id);
                 continue;
@@ -711,9 +713,7 @@ impl TypeChecker {
             let Some(class) = tree.get_class_by_def_id(def_id) else {
                 continue;
             };
-            if !matches!(class.class_type, rumoca_core::ClassType::Type)
-                || !class.enum_literals.is_empty()
-            {
+            if !matches!(class.class_type, rumoca_core::ClassType::Type) || class.is_enumeration() {
                 continue;
             }
 
@@ -733,9 +733,7 @@ impl TypeChecker {
             let Some(class) = tree.get_class_by_def_id(def_id) else {
                 continue;
             };
-            if !matches!(class.class_type, rumoca_core::ClassType::Type)
-                || !class.enum_literals.is_empty()
-            {
+            if !matches!(class.class_type, rumoca_core::ClassType::Type) || class.is_enumeration() {
                 continue;
             }
 
@@ -794,11 +792,16 @@ impl TypeChecker {
         if let Some(existing) = type_table.lookup(qualified_name) {
             return existing;
         }
-        let literals = class
-            .enum_literals
-            .iter()
-            .map(|lit| lit.ident.text.to_string())
-            .collect();
+        let literals = match &class.enumeration {
+            Some(rumoca_ir_ast::EnumDefinition::Explicit(literals)) => Some(
+                literals
+                    .iter()
+                    .map(|lit| lit.ident.text.to_string())
+                    .collect(),
+            ),
+            Some(rumoca_ir_ast::EnumDefinition::Wildcard) => None,
+            None => unreachable!("only enumeration declarations are registered here"),
+        };
         type_table.add_type(Type::Enumeration(EnumerationType {
             name: qualified_name.to_string(),
             literals,
@@ -1067,7 +1070,7 @@ impl TypeChecker {
             && class.initial_equations.is_empty()
             && class.algorithms.is_empty()
             && class.initial_algorithms.is_empty()
-            && class.enum_literals.is_empty()
+            && !class.is_enumeration()
     }
 
     fn is_class_alias_wrapper(class: &ClassDef) -> bool {
@@ -1091,54 +1094,6 @@ impl TypeChecker {
     ) {
         ctx.functions = build_function_defs_for_eval(tree);
         ctx.function_names = std::sync::Arc::new(function_names_by_declaration(tree));
-    }
-
-    /// Collect the enclosing class and all its ancestors via extends chains.
-    ///
-    /// Tracks resolution context so that relative extends names are resolved
-    /// relative to the package where the parent class was found.
-    fn collect_ancestor_classes<'a>(tree: &'a ClassTree, class_name: &str) -> Vec<&'a ClassDef> {
-        let mut result = Vec::new();
-        // Queue entries: (extends_name, resolution_context)
-        let mut queue: Vec<(String, String)> =
-            vec![(class_name.to_string(), class_name.to_string())];
-        let mut visited = std::collections::HashSet::new();
-        while let Some((name, context)) = queue.pop() {
-            if !visited.insert(name.clone()) {
-                continue;
-            }
-            let (class_def, resolved_qname) =
-                Self::resolve_class_name_with_qname(tree, &name, &context);
-            let Some(class_def) = class_def else { continue };
-            let qname = resolved_qname.unwrap_or_else(|| name.clone());
-            for ext in &class_def.extends {
-                queue.push((ext.base_name.to_string(), qname.clone()));
-            }
-            result.push(class_def);
-        }
-        result
-    }
-
-    /// Resolve a potentially relative class name using scope-based lookup.
-    /// Returns the class definition and the resolved qualified name.
-    fn resolve_class_name_with_qname<'a>(
-        tree: &'a ClassTree,
-        name: &str,
-        context: &str,
-    ) -> (Option<&'a ClassDef>, Option<String>) {
-        // Try fully qualified first
-        if let Some(cls) = tree.get_class_by_qualified_name(name) {
-            return (Some(cls), Some(name.to_string()));
-        }
-        // Try prepending the context class and its enclosing classes,
-        // walked through the scope tree.
-        for scope in std::iter::once(context).chain(tree.enclosing_class_names_of(context)) {
-            let qualified = format!("{scope}.{name}");
-            if let Some(cls) = tree.get_class_by_qualified_name(&qualified) {
-                return (Some(cls), Some(qualified));
-            }
-        }
-        (None, None)
     }
 
     /// Multi-pass dimension evaluation for all dimension types (MLS §10.1).
@@ -1299,6 +1254,3 @@ impl Default for TypeChecker {
         Self::new()
     }
 }
-
-#[cfg(test)]
-mod tests;
