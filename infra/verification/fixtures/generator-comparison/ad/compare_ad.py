@@ -387,7 +387,6 @@ def main():
                 HERE.parent / "compare.py",
                 HERE.parent / "metrics.py",
                 Path(replay_efmu.__file__),
-                Path(replay_efmu.__file__),
                 *sorted(HERE.glob("*.*")),
             ]
             if p.is_file()
