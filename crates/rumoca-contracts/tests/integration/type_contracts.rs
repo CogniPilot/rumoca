@@ -3,6 +3,7 @@
 //! Tests for the 36 type contracts defined in SPEC_0022.
 
 mod declared_interfaces;
+mod fixed_interfaces;
 
 use rumoca_compile::compile::FailedPhase;
 use rumoca_contracts::test_support::{
@@ -587,16 +588,15 @@ fn type_024_redeclared_connector_flow_mismatch_rejected() {
 // TYPE-008: If B is not replaceable then A shall not be replaceable
 // =============================================================================
 
-#[test]
-fn type_008_redeclared_class_dropped_replaceable_rejected() {
-    expect_failure_in_phase_with_code(
+fn type_008_model(required: &str, replacement: &str) -> String {
+    format!(
         r#"
         model M
             block Base
-                replaceable Real y = 1;
+                {required}
             end Base;
             block Bad
-                Real y = 1;
+                {replacement}
             end Bad;
             model Holder
                 replaceable Base b;
@@ -606,7 +606,22 @@ fn type_008_redeclared_class_dropped_replaceable_rejected() {
             end Use;
             Use u;
         end M;
-    "#,
+    "#
+    )
+}
+
+#[test]
+fn type_008_redeclared_class_may_fix_replaceable_member() {
+    expect_success(
+        &type_008_model("replaceable Real y = 1;", "Real y = 1;"),
+        "M",
+    );
+}
+
+#[test]
+fn type_008_redeclared_class_added_replaceable_rejected() {
+    expect_failure_in_phase_with_code(
+        &type_008_model("Real y = 1;", "replaceable Real y = 1;"),
         "M",
         FailedPhase::Instantiate,
         "EI027",

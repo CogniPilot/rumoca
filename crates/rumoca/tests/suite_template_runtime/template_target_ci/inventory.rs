@@ -8,6 +8,10 @@ const SUPPORT_PARTIALS: &[(&str, &str)] = &[
         "modelica-flat-enumerations.jinja",
     ),
     (
+        "base-modelica/equations.jinja",
+        "modelica-flat-equations.jinja",
+    ),
+    (
         "base-modelica/functions.jinja",
         "modelica-flat-functions.jinja",
     ),

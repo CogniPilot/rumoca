@@ -1,58 +1,19 @@
-{#- BaseModelica output — flat model in the BaseModelica interchange format.
-    Ref: Modelica Association BaseModelica specification (2021+).
+{#- Base Modelica interchange output. MCP-0031 grammar B2 and B3 place
+    the flattened class last in its package. Both use the quoted root.
 
-    Differences from flat_modelica.mo.jinja:
-    - Emits `model` class keyword (not `class`), matching BaseModelica §2
-    - Sections are labelled with explicit comments for toolchain interop
-    - State variable derivatives are declared as explicit Real variables
-      (der_x) alongside the state x, per BaseModelica convention
-    - No `protected` section, and `fill` in place of `each` (MCP-0031 grammar, B22 and B25)
-    - Function bodies are included where available
+    The class retains a supported source restriction. Derivatives remain
+    expressions in the equations. A function declares its locals without
+    a protected section (B22). Where a scalar modifier applies to each
+    element of an array, the target writes fill(value, dims) (B25).
+    The checked DAE supplies that shape distinction. The Flat view owns
+    the variable declarations, function bodies and equation rows.
+    The version header identifies the experimental interchange format.
 -#}
 {%- from "modelica-flat-enumerations.jinja" import enum_types, enum_names, literal_symbols -%}
 {%- from "modelica-flat-functions.jinja" import class_name, qname, functions -%}
 {%- from "modelica-flat-variables.jinja" import var_prefix, var_type, dims, fixed_value, binding, var_desc -%}
+{%- from "modelica-flat-equations.jinja" import cfg, equation_rows, render_assert_eq -%}
 {%- set root = class_name(model_name, always_quote=true) -%}
-{%- set cfg = {
-  "power": "^",
-  "and_op": "and",
-  "or_op": "or",
-  "not_op": "not ",
-  "true_val": "true",
-  "false_val": "false",
-  "array_start": "{",
-  "array_end": "}",
-  "if_style": "modelica",
-  "sanitize_dots": false,
-  "quote_dotted": true,
-  "quote_function_names": true,
-  "quote_names": flat.variables,
-  "literal_symbols": literal_symbols,
-  "one_based_index": true,
-  "modelica_builtins": true
-} %}
-
-
-{#- ── Macros (shared with flat_modelica) ─────────────────────────────────────#}
-{#- Macro: a flattened hierarchical name as a quoted Modelica identifier -#}
-{#- Macro: one equation partition, each unmaterialized `for` family as a loop -#}
-{%- macro equation_rows(rows) -%}
-{%- for row in rows %}
-{%- if "loop" in row %}
-{%- for header in row.loop.headers %}
-  {{ header }}
-{%- endfor %}
-{%- for eq in row.loop.equations %}
-    {{ render_flat_equation(eq, cfg) }};
-{%- endfor %}
-{%- for _ in row.loop.headers %}
-  end for;
-{%- endfor %}
-{%- else %}
-  {{ render_flat_equation(row.equation, cfg) }};
-{%- endif %}
-{%- endfor %}
-{%- endmacro -%}
 {#- Macro: one attribute modifier. Base Modelica has no `each`, so one value for
     every element of an array variable is written as `fill(value, dims)`. -#}
 {%- macro attribute_mod(var, key, value, each) -%}{{ key ~ " = " ~ (("fill(" ~ value ~ ", " ~ (var.dims | join(", ")) ~ ")") if each and var.dims | length > 0 else value) }}{%- endmacro -%}
@@ -74,10 +35,6 @@
 {%- if var.fixed is not none -%}{%- set ns.parts = ns.parts ~ (", " if ns.parts else "") ~ attribute_mod(var, "fixed", fixed_value(var), false not in var.fixed or true not in var.fixed) -%}{%- endif -%}
 {%- if var.nominal is not none -%}{%- set ns.parts = ns.parts ~ (", " if ns.parts else "") ~ attribute_mod(var, "nominal", render_expr(var.nominal, cfg), "nominal" in each) -%}{%- endif -%}
 {%- if ns.parts %}({{ ns.parts }}){% endif -%}
-{%- endmacro %}
-
-{%- macro render_assert_eq(a) -%}
-assert({{ render_expr(a.condition, cfg) }}, {{ render_expr(a.message, cfg) }}{% if a.level is not none %}, {{ render_expr(a.level, cfg) }}{% endif %})
 {%- endmacro %}
 
 {#- ── Determine class keyword from flat model class_type ─────────────────────#}

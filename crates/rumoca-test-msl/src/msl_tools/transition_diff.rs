@@ -579,6 +579,9 @@ fn collect_model_states(
             },
         );
     }
+    if let Some(report) = comparison {
+        report.check_attempts(|name| states.get(name).map(|state| state.sim_status.as_str()))?;
+    }
     Ok(states)
 }
 
@@ -1049,6 +1052,17 @@ mod tests {
             let error = collect_model_states(&results, None).unwrap_err();
             assert!(error.to_string().contains("duplicate MSL result `Alpha`"));
         }
+    }
+
+    #[test]
+    fn failed_attempt_cannot_record_an_agreement_improvement() {
+        let results = results_payload(&[("A", "sim_solver_fail")]);
+        let trace = json!({"models": {"A": trace_metric("A", 8, 0, 0)}});
+        let error = collect_model_states(&results, Some(&trace)).unwrap_err();
+        assert!(error.to_string().contains("sim_solver_fail"));
+        let retry = results_payload(&[("A", "sim_ok")]);
+        let states = collect_model_states(&retry, Some(&trace)).unwrap();
+        assert_eq!(states["A"].trace_band, Some(BandLabel::High));
     }
 
     #[test]

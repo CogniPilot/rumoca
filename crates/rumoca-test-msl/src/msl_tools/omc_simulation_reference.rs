@@ -1,4 +1,5 @@
-use super::band_table::{TraceExitKind, TraceExitRecord};
+pub use super::band_table::trace_exit::is_trace_candidate;
+use super::band_table::{TraceExitKind, TraceExitMap, TraceExitRecord};
 use super::common::{
     AUTO_WORKERS_DEFAULT, BATCH_SIZE_OMC_SIMULATION_DEFAULT, BATCH_TIMEOUT_SECONDS_DEFAULT,
     BatchElapsedStats, BatchTimingDetail, MSL_VERSION, MslPaths, OMC_SERVICES_DIR,
@@ -1157,11 +1158,6 @@ fn rumoca_model_is_trace_candidate(result: &SimModelResult) -> bool {
     is_trace_candidate(result.rumoca_status.as_deref())
 }
 
-/// Simulation status that admits a model to the comparator's candidate cohort.
-pub fn is_trace_candidate(status: Option<&str>) -> bool {
-    status == Some("sim_ok")
-}
-
 /// Count the shapes of the channels retained in the report's model metrics.
 pub fn trace_shape_counts<'a>(
     metrics: impl IntoIterator<Item = &'a ModelDeviationMetric>,
@@ -1391,14 +1387,10 @@ fn quantify_trace_differences(
                 // Every candidate the comparator did not compare lands in the map
                 // its kind names, so a policy exclusion and a comparator failure
                 // are never merged into one bucket.
-                let map = match exit.kind {
-                    TraceExitKind::PolicyExcluded
-                    | TraceExitKind::ComparatorFailed
-                    | TraceExitKind::NoComparableSamples => &mut report.skipped,
-                    TraceExitKind::TraceNonidentifiable => &mut report.trace_nonidentifiable,
-                    TraceExitKind::RumocaTraceMissing
-                    | TraceExitKind::OmcTraceMissing
-                    | TraceExitKind::TightReferenceMissing => &mut report.missing_trace,
+                let map = match exit.kind.outcome_map() {
+                    TraceExitMap::Skipped => &mut report.skipped,
+                    TraceExitMap::Nonidentifiable => &mut report.trace_nonidentifiable,
+                    TraceExitMap::MissingTrace => &mut report.missing_trace,
                 };
                 map.insert(model_name.clone(), exit);
             }

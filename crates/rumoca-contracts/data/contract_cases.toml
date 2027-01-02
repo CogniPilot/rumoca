@@ -3449,7 +3449,14 @@ outcome = 'Reject'
 
 [[cases]]
 contract_id = 'TYPE-008'
-case_id = 'type_008_redeclared_class_dropped_replaceable_rejected'
+case_id = 'type_008_redeclared_class_may_fix_replaceable_member'
+test_file = 'tests/integration/type_contracts.rs'
+kind = 'Compile'
+outcome = 'Accept'
+
+[[cases]]
+contract_id = 'TYPE-008'
+case_id = 'type_008_redeclared_class_added_replaceable_rejected'
 test_file = 'tests/integration/type_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'

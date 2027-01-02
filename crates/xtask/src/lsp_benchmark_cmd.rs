@@ -1,4 +1,5 @@
 mod msl_completion;
+mod publication;
 mod render;
 mod runtime;
 mod stdio;
@@ -183,11 +184,10 @@ fn run_completion_probe(
     let document_uri = file_url(&document_path)?;
     let workspace_uri = directory_url(msl_archive_root)?;
     let (source, position) = load_probe_source(&document_path, probe)?;
-    let timing_path = unique_timing_path(report_dir, probe.probe_name);
+    let timing_path = report_dir.join(format!("{}.jsonl", probe.probe_name));
     let diagnostics_path =
         unique_timing_path(report_dir, &format!("{}-diagnostics", probe.probe_name));
     let progress_path = unique_timing_path(report_dir, &format!("{}-progress", probe.probe_name));
-    let stable_timing_path = report_dir.join(format!("{}.jsonl", probe.probe_name));
 
     println!("Benchmarking {}...", probe.probe_name);
     let mut client = LspStdioClient::spawn(
@@ -235,7 +235,6 @@ fn run_completion_probe(
         &live_edit,
         &timings,
     )?;
-    stage_timing_artifact(&timing_path, &stable_timing_path)?;
     Ok(build_completion_probe_report(
         probe,
         document_key,
@@ -392,18 +391,6 @@ fn ensure_edited_probe_reuse(
         "edited completion for {} should not rebuild model query stages",
         probe_name
     );
-    Ok(())
-}
-
-fn stage_timing_artifact(timing_path: &Path, stable_timing_path: &Path) -> Result<()> {
-    fs::copy(timing_path, stable_timing_path).with_context(|| {
-        format!(
-            "failed to stage {} as {}",
-            timing_path.display(),
-            stable_timing_path.display()
-        )
-    })?;
-    let _ = fs::remove_file(timing_path);
     Ok(())
 }
 
@@ -771,6 +758,7 @@ fn build_warm_latency_measurement(
         request_path,
         semantic_layer: semantic_layer.map(str::to_string),
         samples: samples.len(),
+        raw_samples_ms: samples.to_vec(),
         p50_ms,
         p95_ms,
         budget_ms,
@@ -1162,6 +1150,7 @@ mod tests {
             Some("class_interface")
         );
         assert_eq!(measurement.samples, 4);
+        assert_eq!(measurement.raw_samples_ms, [5, 8, 11, 42]);
         assert_eq!(measurement.p50_ms, 8);
         assert_eq!(measurement.p95_ms, 42);
         assert_eq!(measurement.budget_ms, 30);

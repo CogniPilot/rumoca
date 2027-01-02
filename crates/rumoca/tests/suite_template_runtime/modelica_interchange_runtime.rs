@@ -93,6 +93,50 @@ fn artifact_stem_round_trips_as_one_modelica_identifier() {
     }
 }
 
+#[test]
+fn artifact_direct_flat_render_accepts_a_qualified_model() {
+    let source = "package P model M Real x=time; end M; end P;";
+    let printed = flat_modelica("P.M", source);
+    assert_eq!(flat_modelica("'P.M'", &printed), printed);
+}
+
+/// Placeholder cells are not the family body (SPEC_0043 §6c). Both
+/// equation partitions must preserve the loops in a standalone document.
+#[test]
+fn equation_families_survive_both_interchange_partitions() {
+    let source = "model Grid
+      Real x[6];
+    initial equation
+      for i in 1:6 loop der(x[i])=i*time; end for;
+    equation
+      for i in 1:6 loop der(x[i])=-x[i]; end for;
+    end Grid;";
+    let input = Compiler::new()
+        .model("Grid")
+        .compile_str(source, "Grid.mo")
+        .expect("compile derivative families");
+    let check = |model: &rumoca::CompilationResult| {
+        for families in [
+            &model.flat.structured_equations,
+            &model.flat.initial_structured_equations,
+        ] {
+            assert_eq!(families.len(), 1);
+            assert!(!families[0].interiors_materialized());
+            assert_eq!(families[0].domain.extents().unwrap(), [6]);
+        }
+    };
+    check(&input);
+    for target in ["flat-modelica", "base-modelica"] {
+        let files = render_target_files(&input, "Grid", target, None).expect("render");
+        assert_eq!(files.len(), 1);
+        let output = Compiler::new()
+            .model(&rendered_class(target, "Grid"))
+            .compile_str(&files[0].content, &files[0].path)
+            .unwrap_or_else(|err| panic!("{target}: {err:#}"));
+        check(&output);
+    }
+}
+
 /// MLS §11.2.2.3 and §11.2.4. Dropping an unused index can silently
 /// change the iteration count even when the exported function recompiles.
 #[test]
@@ -399,6 +443,47 @@ fn flat_modelica(model: &str, source: &str) -> String {
     compiled
         .render_template_str_with_name_and_ir(template, model, rumoca::TemplateIr::Flat)
         .unwrap_or_else(|error| panic!("{model} must print as flat Modelica: {error:#}"))
+}
+
+/// MLS §4.4. A public declaration after a protected section stays public
+/// when the flattened class groups declarations by visibility.
+#[test]
+fn flat_modelica_preserves_visibility_across_section_changes() {
+    let source = "model Slots
+        input Real drive;
+      protected
+        parameter Real beta=3;
+        Real 'a.b';
+      public
+        output Real y;
+      protected
+        Real z(start=1);
+      equation
+        'a.b' = beta*drive;
+        der(z) = 'a.b' - z;
+        y = z;
+      end Slots;";
+    let printed = flat_modelica("Slots", source);
+    let product = Compiler::new()
+        .model("Slots")
+        .compile_str(&printed, "Slots.mo")
+        .expect("recompile the emitted visibility sections");
+    let visibility: Vec<_> = product
+        .flat
+        .variables
+        .iter()
+        .map(|(name, var)| (name.as_str(), var.is_protected))
+        .collect();
+    assert_eq!(
+        visibility,
+        [
+            ("drive", false),
+            ("y", false),
+            ("beta", true),
+            ("'a.b'", true),
+            ("z", true),
+        ]
+    );
 }
 
 /// String conversions and the event and clock operators print as the Modelica

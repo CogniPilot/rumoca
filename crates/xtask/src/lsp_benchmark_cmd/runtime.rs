@@ -1658,7 +1658,12 @@ pub(crate) fn run_lsp_api_validation(
         "clean exit",
     ));
     ensure_required_lsp_validation_entries(&operations)?;
-    cleanup_validation_timing_paths(&timing_paths);
+    if warm_latency_snapshot.within_budget() {
+        cleanup_validation_timing_paths(&timing_paths);
+    } else {
+        // A later host check can fail before the full report is available.
+        publication::record_budget_miss(report_dir, &warm_latency_snapshot)?;
+    }
     Ok(LspApiValidationReport {
         operations,
         warm_latency_snapshot,

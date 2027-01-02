@@ -81,7 +81,7 @@ mod outcomes;
 mod soundness;
 #[cfg(test)]
 mod tests;
-mod trace_exit;
+pub(super) mod trace_exit;
 mod transitions;
 
 #[cfg(test)]
@@ -89,6 +89,8 @@ use exclusions::exclusions_from;
 use exclusions::tracked_exclusions;
 pub(super) use outcomes::Comparison;
 pub use soundness::{SimulationOutcomes, triage_package};
+pub(super) use trace_exit::TraceExitMap;
+use trace_exit::is_trace_candidate;
 pub use trace_exit::{TraceExitKind, TraceExitRecord};
 pub use transitions::{
     BandChangedModel, BandTransitionCounts, BandTransitions, ChannelBandCounts,
@@ -837,7 +839,7 @@ pub fn derive_band_table(
         .transpose()?
         .unwrap_or_default();
     let mut rows = collect_compared_rows(&comparison, model_results)?;
-    let exits = comparison.exits;
+    let exits = &comparison.exits;
     for (entries, untyped, policy) in [
         (exits.missing, ExitReason::TraceMissingSideUnrecorded, None),
         (
@@ -863,6 +865,9 @@ pub fn derive_band_table(
         ensure_rows_within_cohort(&rows, roster)?;
     }
     let attempts = collect_sim_attempts(model_results)?;
+    if results.is_some() {
+        comparison.check_attempts(|name| attempts.get(name).and_then(|a| a.status.as_deref()))?;
+    }
 
     // Policy exclusions are cohort members or nothing. Without a roster the run's
     // population is unknown, and adding a row per tracked exclusion would invent
@@ -1081,7 +1086,7 @@ fn add_policy_absences(
         }
         let simulated = attempts
             .get(model_name)
-            .is_some_and(|attempt| attempt.status.as_deref() == Some(SIM_OK_STATUS));
+            .is_some_and(|attempt| is_trace_candidate(attempt.status.as_deref()));
         if !simulated && attempts.contains_key(model_name) {
             continue;
         }
@@ -1239,18 +1244,19 @@ pub fn ensure_bound_to_dir(table: &BandTable, results_dir: &Path) -> Result<()> 
             digest_excerpt(&results_digest)
         );
     }
-    outcomes::validate_bound(&trace_bytes, &table.rows)
+    let attempts = results
+        .as_deref()
+        .map(|bytes| bound_attempts(bytes, table))
+        .transpose()
+        .with_context(|| format!("invalid model results in '{}'", results_file.display()))?;
+    outcomes::validate_bound(&trace_bytes, &table.rows, attempts.as_ref())
         .with_context(|| format!("invalid comparison in '{}'", trace_file.display()))?;
-    if let Some(bytes) = results {
-        validate_bound_result_names(&bytes, table)
-            .with_context(|| format!("invalid model results in '{}'", results_file.display()))?;
-    }
     Ok(())
 }
 
 // A matching digest alone does not show that an older table recognized
 // a recorded fallback. Read the fields from the same bytes whose digest matched.
-fn validate_bound_result_names(bytes: &[u8], table: &BandTable) -> Result<()> {
+fn bound_attempts(bytes: &[u8], table: &BandTable) -> Result<BTreeMap<String, Option<String>>> {
     #[derive(Deserialize)]
     struct Snapshot {
         model_results: Vec<Row>,
@@ -1258,6 +1264,7 @@ fn validate_bound_result_names(bytes: &[u8], table: &BandTable) -> Result<()> {
     #[derive(Deserialize)]
     struct Row {
         model_name: String,
+        sim_status: Option<String>,
         projection_fallback_rate: Option<f64>,
     }
     let snapshot: Snapshot = serde_json::from_slice(bytes)?;
@@ -1279,7 +1286,11 @@ fn validate_bound_result_names(bytes: &[u8], table: &BandTable) -> Result<()> {
             );
         }
     }
-    Ok(())
+    Ok(snapshot
+        .model_results
+        .into_iter()
+        .map(|row| (row.model_name, row.sim_status))
+        .collect())
 }
 
 /// Read a results directory's comparator output, naming its absence.

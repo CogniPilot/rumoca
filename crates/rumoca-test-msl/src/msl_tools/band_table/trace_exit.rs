@@ -3,7 +3,12 @@
 use rumoca_sim::sim_trace_compare::TraceCertificationProfile;
 use serde::{Deserialize, Serialize};
 
-use super::ExitReason;
+use super::{ExitReason, SIM_OK_STATUS};
+
+/// Simulation status that admits a model to the comparator's candidate cohort.
+pub fn is_trace_candidate(status: Option<&str>) -> bool {
+    status == Some(SIM_OK_STATUS)
+}
 
 /// How the comparator classified a candidate it did not compare.
 ///
@@ -36,7 +41,27 @@ pub enum TraceExitKind {
     TightReferenceMissing,
 }
 
+/// The comparator writes one of these maps for each non-comparison.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::msl_tools) enum TraceExitMap {
+    Skipped,
+    MissingTrace,
+    Nonidentifiable,
+}
+
 impl TraceExitKind {
+    pub(in crate::msl_tools) fn outcome_map(self) -> TraceExitMap {
+        match self {
+            Self::PolicyExcluded | Self::ComparatorFailed | Self::NoComparableSamples => {
+                TraceExitMap::Skipped
+            }
+            Self::RumocaTraceMissing | Self::OmcTraceMissing | Self::TightReferenceMissing => {
+                TraceExitMap::MissingTrace
+            }
+            Self::TraceNonidentifiable => TraceExitMap::Nonidentifiable,
+        }
+    }
+
     pub(super) fn exit_reason(self) -> ExitReason {
         match self {
             Self::PolicyExcluded => ExitReason::Excluded,

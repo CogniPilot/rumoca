@@ -4,15 +4,15 @@
     class defines exactly the functions its equations call. -#}
 {#- A flattened hierarchical name as a quoted Modelica identifier -#}
 {%- macro qname(name) -%}{{ name | modelica_flat_name }}{%- endmacro -%}
-{#- The artifact stem joins components with underscores. A quoted component
-    can therefore be only part of the stem. Flat retains a lone Q-IDENT
+{#- Direct rendering receives the path. Manifest rendering can join its
+    components with underscores. Flat retains a lone Q-IDENT
     (MLS §2.3.1). Ignore escaped slashes before counting escaped quotes.
     Base always quotes the entire stem as package and class name. -#}
 {%- macro class_name(stem, always_quote=false) -%}
 {%- if not always_quote and ("'" not in stem or
     (stem[:1] == "'" and stem[-1:] == "'" and
      "'" not in stem[1:-1] | replace("\\\\", "") | replace("\\'", ""))) -%}
-{{ stem }}
+{{ qname(stem) }}
 {%- else -%}
 '{{ (stem | modelica_string)[1:-1] | replace("'", "\\'") }}'
 {%- endif -%}

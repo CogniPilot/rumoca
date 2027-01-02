@@ -1028,6 +1028,29 @@ fn a_candidate_cannot_be_both_compared_and_an_exit_or_exit_twice() {
 }
 
 #[test]
+fn policy_counts_use_recognized_kinds_even_without_detail() {
+    let mut trace = json!({
+        "models": {"A": metric("A", 8, 0, 0, 0.0)},
+        "skipped": {
+            "B": {"kind": "policy_excluded"},
+            "C": {"kind": "comparator_failed"},
+            "D": {"kind": "future_kind"},
+            "E": "legacy exit"
+        }
+    });
+    for count in 0..=4 {
+        trace["policy_excluded_models"] = json!(count);
+        let result = derive_band_table(&trace, None, &BTreeMap::new(), meta("counts"));
+        if (1..=3).contains(&count) {
+            result.unwrap();
+        } else {
+            let error = result.unwrap_err();
+            assert!(format!("{error:#}").contains("policy_excluded_models"));
+        }
+    }
+}
+
+#[test]
 fn optional_comparison_counts_must_describe_the_partition_when_present() {
     let mut trace = json!({"models": {"A": metric("A", 8, 0, 0, 0.0)}});
     let derive = |t: &Value| derive_band_table(t, None, &BTreeMap::new(), meta("counts"));
@@ -1065,6 +1088,63 @@ fn a_matching_digest_does_not_make_overlapping_outcomes_comparable() {
     write_pretty_json(&band_table_path(dir), &table).unwrap();
     let err = load_or_derive_band_table(dir).unwrap_err();
     assert!(format!("{err:#}").contains("multiple trace outcomes for `Alpha`"));
+}
+
+#[test]
+fn a_stale_metric_cannot_outlive_a_failed_retry_or_an_unattempted_target() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let mut run = run_a_artifacts();
+    write_run(dir, &run);
+    let mut table = derive_band_table_from_dir(dir, BandTableRunScope::Partial).unwrap();
+    for status in ["sim_timeout", "sim_solver_fail"] {
+        run.results["model_results"][0]["sim_status"] = json!(status);
+        write_run(dir, &run);
+        let error = derive_band_table_from_dir(dir, BandTableRunScope::Partial).unwrap_err();
+        assert!(format!("{error:#}").contains(status));
+        table.source.results_digest = file_digest(&dir.join(MSL_RESULTS_FILE)).unwrap();
+        write_pretty_json(&band_table_path(dir), &table).unwrap();
+        let error = load_or_derive_band_table(dir).unwrap_err();
+        assert!(format!("{error:#}").contains(status));
+    }
+    run.results["model_results"]
+        .as_array_mut()
+        .unwrap()
+        .remove(0);
+    let derive = |run: &RunArtifacts| {
+        derive_band_table(
+            &run.trace,
+            Some(&run.results),
+            &BTreeMap::new(),
+            meta("retry"),
+        )
+    };
+    assert!(derive(&run).is_err());
+    run.trace["models"].as_object_mut().unwrap().remove("Alpha");
+    assert_eq!(
+        derive(&run).unwrap().row("Alpha").unwrap().exit_reason,
+        Some(ExitReason::NotAttempted)
+    );
+}
+
+#[test]
+fn known_exit_kinds_require_their_map_but_legacy_and_future_entries_still_load() {
+    let mut run = run_a_artifacts();
+    let derive = |run: &RunArtifacts| {
+        derive_band_table(
+            &run.trace,
+            Some(&run.results),
+            &BTreeMap::new(),
+            meta("exits"),
+        )
+    };
+    run.trace["skipped"]["Gamma"] = exit("omc_trace_missing", "missing reference");
+    let error = derive(&run).unwrap_err();
+    assert!(error.to_string().contains("Gamma"));
+    for record in [json!("legacy"), exit("future_kind", "unrecognized")] {
+        run.trace["skipped"]["Gamma"] = record;
+        assert!(derive(&run).is_ok());
+    }
 }
 
 /// An artifact whose header claims comparisons its `models` map does not carry

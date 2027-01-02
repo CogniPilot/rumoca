@@ -33,6 +33,45 @@ the Python test environment. See [local prerequisites](https://github.com/CogniP
 and the [suite definition](https://github.com/CogniPilot/rumoca/blob/main/crates/xtask/src/verify_cmd.rs).
 Neither command certifies a release.
 
+### Reading editor benchmark results
+
+Run `cargo xtask verify lsp-msl-completion-timings --part editor` from the
+repository root. It downloads the Modelica Standard Library if the cache is
+incomplete. Add `--require-runtimes` to fail if VS Code smoke prerequisites
+are missing. Check the runtime status before claiming host coverage.
+
+For this invocation, open `attempt.json` in the printed `Timing Dir`.
+An `incomplete` attempt may still be running or have been interrupted.
+A `failed` attempt includes an error. A `budgetMiss` can exit successfully
+because latency budgets are advisory. Inspect `warm-latency.json` in that
+directory for the samples and thresholds.
+
+Under `target/lsp-msl-benchmark`, `latest-attempt.json` points to the most
+recently announced attempt. Only a `complete` run can replace
+`lsp-msl-completion-report.json`. A first run that misses its budget
+leaves no published report. Once a report exists, it can refer to a different
+run from the latest attempt. Read it once and resolve its `runDirectory`
+relative to the benchmark root, including when reading an unpacked CI
+artifact. This Python example prints server times in milliseconds for the
+cold, warm and edited completions. A browser-only run has no editor probes.
+
+```python
+import json
+from pathlib import Path
+
+root = Path("target/lsp-msl-benchmark")
+report = json.loads((root / "lsp-msl-completion-report.json").read_bytes())
+run = root / report["runDirectory"]
+for probe in report["probeResults"]:
+    path = run / (probe["probeName"] + ".jsonl")
+    cold, warm, edited = map(json.loads, path.read_bytes().splitlines())
+    print(probe["probeName"], cold["totalMs"], warm["totalMs"], edited["totalMs"])
+```
+
+Older reports lack `runDirectory`. Their JSONL files sit directly under the
+benchmark root and may have been overwritten independently. Rerun for a
+matched set. Never substitute a leftover root file for a missing run file.
+
 ### The pinned corpus
 
 `verify corpus-pin` compiles the models in

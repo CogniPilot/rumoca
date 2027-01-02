@@ -1,7 +1,3 @@
-function cacheDelta(entry) {
-  return entry?.sessionCacheDelta ?? {};
-}
-
 export function findMslCompletionProbe(sourceText) {
   const preferredProbe = "Modelica.Electrical.Analog.Basic.Ground";
   const preferredOffset = sourceText.indexOf(preferredProbe);
@@ -58,7 +54,12 @@ export function collectDocumentCompletionTimings(rawTimings, documentPath) {
     .filter((entry) => entry.uri === documentPath);
 
   const summary = {};
-  if (timings.length >= 3) {
+  // The suite requests exactly three completions. Same-document rows have no
+  // operation ID, so an extra row makes the stage assignment ambiguous.
+  if (timings.length > 3) {
+    throw new Error(`ambiguous completion timings for ${documentPath}: got ${timings.length}`);
+  }
+  if (timings.length === 3) {
     summary.sourceRootStageTimings = timings[0];
     summary.coldStageTimings = timings[1];
     summary.warmStageTimings = timings[2];
@@ -93,85 +94,41 @@ export function collectDefinitionUris(definitions) {
 }
 
 export function assertMslCompletionCacheProof(summary, documentPath) {
-  const sourceRootLoad = summary.sourceRootStageTimings;
-  const cold = summary.coldStageTimings;
-  const warm = summary.warmStageTimings;
-  if (!cold || !warm) {
-    throw new Error(`expected cold and warm completion timings for ${documentPath}`);
-  }
-  if (
-    cold.uri !== documentPath ||
-    warm.uri !== documentPath ||
-    (sourceRootLoad && sourceRootLoad.uri !== documentPath)
-  ) {
-    throw new Error("timing entries should match the probed document");
-  }
+  // A legacy two-row log can be inspected, but cannot prove all three calls.
+  assertCacheStage(summary.sourceRootStageTimings, documentPath, "source-root load", false);
+  assertCacheStage(summary.coldStageTimings, documentPath, "cold completion", true);
+  assertCacheStage(summary.warmStageTimings, documentPath, "warm completion", true);
+}
 
-  const load = sourceRootLoad ?? cold;
-  const loadDelta = cacheDelta(load);
-  const coldDelta = cacheDelta(cold);
-  const warmDelta = cacheDelta(warm);
-  if ((load.classNameCountAfterEnsure ?? 0) <= 0) {
-    throw new Error("source-root load should populate cached class names");
+function assertCacheStage(entry, documentPath, stage, requireReuse) {
+  if (!entry || entry.uri !== documentPath) {
+    throw new Error(`expected ${stage} timing for ${documentPath}`);
   }
-  if ((loadDelta.namespace_completion_cache_hits ?? 0) < 1) {
-    throw new Error("source-root load should hit the namespace completion cache");
+  if (entry.requestWasStale !== false) {
+    throw new Error(`${stage} requires a fresh completion request`);
   }
-  if ((loadDelta.namespace_completion_cache_misses ?? 0) !== 0) {
-    throw new Error("source-root load should not miss the namespace completion cache");
+  if (!Number.isSafeInteger(entry.classNameCountAfterEnsure) || entry.classNameCountAfterEnsure < 1) {
+    throw new Error(`${stage} should have cached class names available`);
   }
-  if (load.builtResolvedTree) {
-    throw new Error("MSL namespace completion should not build a resolved tree on source-root load");
+  const delta = entry.sessionCacheDelta;
+  const hits = delta?.namespace_completion_cache_hits;
+  if (!Number.isSafeInteger(hits) || hits < 1) {
+    throw new Error(`${stage} should hit the namespace completion cache`);
   }
-  if ((loadDelta.standard_resolved_builds ?? 0) !== 0) {
-    throw new Error("source-root load should avoid standard resolved builds");
+  if (delta.namespace_completion_cache_misses !== 0) {
+    throw new Error(`${stage} should not miss the namespace completion cache`);
   }
-  if ((loadDelta.semantic_navigation_builds ?? 0) !== 0) {
-    throw new Error("source-root load should avoid semantic navigation builds");
+  if (requireReuse && delta.source_root_files_parsed !== 0) {
+    throw new Error(`${stage} should not reparse source-root files`);
   }
-
-  if ((cold.classNameCountAfterEnsure ?? 0) <= 0) {
-    throw new Error("cold completion should keep cached class names available");
+  if (entry.builtResolvedTree !== false) {
+    throw new Error(`${stage} should not build a resolved tree`);
   }
-  if ((coldDelta.namespace_completion_cache_hits ?? 0) < 1) {
-    throw new Error("cold completion should hit the namespace completion cache");
+  if (delta.standard_resolved_builds !== 0) {
+    throw new Error(`${stage} should avoid standard resolved builds`);
   }
-  if ((coldDelta.namespace_completion_cache_misses ?? 0) !== 0) {
-    throw new Error("cold completion should not miss the namespace completion cache");
-  }
-  if ((coldDelta.source_root_files_parsed ?? 0) !== 0) {
-    throw new Error("cold completion should not reparse source-root files");
-  }
-  if (cold.builtResolvedTree) {
-    throw new Error("cold MSL namespace completion should not build a resolved tree");
-  }
-  if ((coldDelta.standard_resolved_builds ?? 0) !== 0) {
-    throw new Error("cold MSL namespace completion should avoid standard resolved builds");
-  }
-  if ((coldDelta.semantic_navigation_builds ?? 0) !== 0) {
-    throw new Error("cold MSL namespace completion should avoid semantic navigation builds");
-  }
-
-  if ((warm.classNameCountAfterEnsure ?? 0) <= 0) {
-    throw new Error("warm completion should keep cached class names available");
-  }
-  if ((warmDelta.namespace_completion_cache_hits ?? 0) < 1) {
-    throw new Error("warm completion should hit the namespace completion cache");
-  }
-  if ((warmDelta.namespace_completion_cache_misses ?? 0) !== 0) {
-    throw new Error("warm completion should not miss the namespace completion cache");
-  }
-  if ((warmDelta.source_root_files_parsed ?? 0) !== 0) {
-    throw new Error("warm completion should not reparse source-root files");
-  }
-  if (warm.builtResolvedTree) {
-    throw new Error("warm MSL namespace completion should not build a resolved tree");
-  }
-  if ((warmDelta.standard_resolved_builds ?? 0) !== 0) {
-    throw new Error("warm MSL namespace completion should avoid standard resolved builds");
-  }
-  if ((warmDelta.semantic_navigation_builds ?? 0) !== 0) {
-    throw new Error("warm MSL namespace completion should avoid semantic navigation builds");
+  if (delta.semantic_navigation_builds !== 0) {
+    throw new Error(`${stage} should avoid semantic navigation builds`);
   }
 }
 

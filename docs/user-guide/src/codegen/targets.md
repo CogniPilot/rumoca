@@ -82,11 +82,18 @@ rumoca compile examples/models/SympyDecay.mo \
 
 Run from the repository root. For this model `c-ode` writes
 `SympyDecay_ode.c` and `SympyDecay_ode.h` into the output directory.
-A raw template can write a single file. Use a separate directory for each
-target so its products stay together. Check the C return status before
+A raw template can write a single file. Check the C return status before
 using the output. A reported helper failure leaves the derivative buffer
 unchanged. Plain scalar operations can still overflow without reporting
 a helper error.
+
+Give each model and target its own `--output` directory outside the source
+directory. For example, `flat-modelica` writes both `A.B` and `A_B` as
+`A_B_flat.mo`. Even dots inside quoted names become underscores. With
+explicit `--model` selections, the CLI refuses to overwrite the first
+model’s file. If you omit `--model`, rebuilding the same source into the
+same directory can replace its previous output. Load the two exports
+separately because their classes can have the same name.
 
 ## Differentiate the same equation in Python
 
