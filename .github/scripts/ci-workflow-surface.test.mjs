@@ -14,12 +14,27 @@ function jobs(text) {
     .map(part => ({ name: part.slice(2, part.indexOf(':')), text: part }));
 }
 
-test('the MicroDuck benchmark runs on demand or against a pinned winner for main', () => {
+test('the workflow inventory includes the scheduled, read-only generator comparison', () => {
   // Helpers fired after CI or on branch deletion add an Actions entry per run;
   // their work now happens inside CI. A fork PR's MSL summary goes to its own
   // job summary, so no workflow_run publisher with a write token is needed.
   const names = readdirSync(workflows).filter(name => /\.ya?ml$/.test(name)).sort();
-  assert.deepEqual(names, ['agibot-native-speed.yml', 'ci.yml', 'microduck-benchmark.yml', 'microduck-native-speed.yml', 'nightly.yml']);
+  assert.deepEqual(names, [
+    'agibot-native-speed.yml',
+    'ci.yml',
+    'generator-comparison.yml',
+    'microduck-benchmark.yml',
+    'microduck-native-speed.yml',
+    'nightly.yml',
+  ]);
+  const comparison = readFileSync(new URL('generator-comparison.yml', workflows), 'utf8');
+  const triggers = comparison.match(/^on:\n((?:[ \t].*\n|\n)+)/m)?.[1];
+  assert.deepEqual(triggers?.match(/^  \S.*$/gm), ['  schedule:', '  workflow_dispatch:']);
+  assert.match(comparison, /^permissions:\n  contents: read\n+jobs:/m);
+  assert.doesNotMatch(comparison, /^ +permissions:/m);
+});
+
+test('the MicroDuck benchmark runs on demand or against a pinned winner for main', () => {
   const agibot = readFileSync(new URL('agibot-native-speed.yml', workflows), 'utf8');
   assert.deepEqual(jobs(agibot).map(job => job.name), ['benchmark']);
   assert.match(agibot, /pull_request:\n    branches: \[main\]/);
