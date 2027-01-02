@@ -256,18 +256,15 @@ fn test_extract_suffix_with_array_indices() {
 }
 
 #[test]
-fn test_extract_suffix_preserves_segment_index_when_name_is_collapsed_array_field() {
+fn test_collapsed_fields_do_not_introduce_free_axes() {
     let result = extract_suffix("s[1].inductance.n.i", "s[1].inductance.n[2]");
-    assert_eq!(result, Some(("i".to_string(), "[1][2]".to_string())));
+    assert_eq!(result, Some(("i".to_string(), String::new())));
 }
 
 #[test]
 fn test_extract_suffix_handles_dot_inside_subscript_expression() {
     let result = extract_suffix("bus[data.medium].pin.i", "bus[data.medium].pin[2]");
-    assert_eq!(
-        result,
-        Some(("i".to_string(), "[data.medium][2]".to_string()))
-    );
+    assert_eq!(result, Some(("i".to_string(), String::new())));
 }
 
 #[test]
@@ -401,16 +398,22 @@ fn test_find_matching_var_b_allows_indexed_b_when_a_has_no_indices() {
 }
 
 #[test]
-fn test_strip_explicit_path_indices() {
+fn project_explicit_indices_at_their_own_segments() {
+    let member = "s[1].inductance.n[2].i";
+    for (path, free) in [
+        ("s[1].inductance.n", "[2]"),
+        ("s[1].inductance.n[2]", ""),
+        ("s.inductance.n[2]", "[1]"),
+    ] {
+        assert_eq!(
+            extract_suffix(member, path),
+            Some(("i".to_owned(), free.to_owned()))
+        );
+    }
     assert_eq!(
-        strip_explicit_path_indices("[1][2]", "s[1].inductance.n"),
-        "[2]"
+        extract_suffix("bus[data.medium].pin[2].i", "bus.pin[2]"),
+        Some(("i".to_owned(), "[data.medium]".to_owned()))
     );
-    assert_eq!(
-        strip_explicit_path_indices("[1][2]", "s[1].inductance.n[2]"),
-        ""
-    );
-    assert_eq!(strip_explicit_path_indices("[2]", "plug_p.pin"), "[2]");
 }
 
 #[test]
