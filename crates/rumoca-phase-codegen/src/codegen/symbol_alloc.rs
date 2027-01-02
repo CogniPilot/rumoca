@@ -132,13 +132,10 @@ const FALLBACK_INDEX_SEPARATOR: &str = "_";
 /// The escape `fallback_base` applies when the numbered family would re-enter
 /// the generated namespace.
 ///
-/// A leading underscore, the same escape `readable_identifier_segment` already
-/// uses for a leading digit, so this introduces no spelling the target could
-/// not emit before. Prepending is what makes it effective: the numbering only
-/// appends, so a character in front of the base cannot be undone by it, and a
-/// prefix that starts with the base no longer starts the escaped spelling.
-/// Whether the escape actually cleared the namespace is checked, not assumed.
-const FALLBACK_BASE_ESCAPE: &str = "_";
+/// Use an alphabetic first character so targets can reserve all leading
+/// underscores. Prepending escapes a family that appending cannot. The
+/// escaped spelling must still pass the policy's namespace checks.
+const FALLBACK_BASE_ESCAPE: &str = "id_";
 
 struct SymbolAllocator {
     used: HashSet<String>,
@@ -243,9 +240,7 @@ impl SymbolAllocator {
             }
             fallback = stripped;
         }
-        // Mirrors the leading-digit rule of `readable_identifier_segment`: a
-        // stripped tail may start with a digit, which no C-like target accepts
-        // as the first character of an identifier.
+        // Stripping a generated prefix can expose a leading digit.
         let fallback = if fallback.starts_with(|ch: char| ch.is_ascii_digit()) {
             format!("{FALLBACK_BASE_ESCAPE}{fallback}")
         } else {

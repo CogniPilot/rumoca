@@ -12,7 +12,7 @@
 				<xs:element ref="FileReference" minOccurs="1" maxOccurs="1"/>
 				<!-- Kind of file is either RelocatableObjectFile or ExecutableObjectFile -->
 				<xs:element name="ForeignSourceFileReference" type="ForeignReference" minOccurs="1" maxOccurs="unbounded"/>
-				<!-- The presence of the actual source files in the Production code container
+				<!-- The presence of the actual source files in the Production code container 
 					is not required. The manifest information, however, is. -->
 			</xs:sequence>
 			<xs:attribute name="id" type="efmiIdentifierType" use="required"/>

@@ -197,8 +197,8 @@ impl<'a, 'dae> ExpressionLowerer<'a, 'dae> {
     /// static case, and [`user_functions::same_index`] settles the case where
     /// both sides are one affine form over one atom, which is what a store and
     /// a read that walk the same iterator look like after projection. Emitting
-    /// `i == i` instead would leave a dead branch, which the MISRA C:2023
-    /// profile in SPEC_0034 GAL-030 does not accept.
+    /// `i == i` instead would leave a dead branch, which the design
+    /// profile in SPEC_0034 GAL-029 excludes.
     fn array_update_index_axis(
         &mut self,
         expression: dae::ExprId<'dae>,

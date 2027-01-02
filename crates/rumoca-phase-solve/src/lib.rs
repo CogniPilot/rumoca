@@ -39,7 +39,8 @@ pub mod status_call_demands;
 pub use error::LowerError;
 pub use layout::build_var_layout;
 pub use lower::algorithm_block::{
-    AlgorithmBlockLowerError, AlgorithmBlockRefinement, lower_algorithm_block,
+    AlgorithmBlockLowerError, AlgorithmBlockRefinement, RefinedAlgorithmBlock,
+    lower_algorithm_block,
 };
 pub use lower::typed_functions::formal_stages::{
     FormalDerivativePrograms, FormalResidualAssertion, FormalResidualProgram, FormalStageProgram,

@@ -13,6 +13,24 @@
 
 {%- macro count(ty) -%}{{ ty.scalar_count if ty.scalar_count > 0 else 1 }}{%- endmacro -%}
 
+{#- C99 permits copying a complete nested array's representation. It does
+    not permit indexing from the first row into the next. The checked
+    method boundary supplies all transfers and fault behavior. -#}
+{%- macro matrix_fields(prog, slots, symbols, action, fault_edge=false) -%}
+{%- for transfer in prog.boundary.arrays -%}
+{%- set id = transfer.slot -%}
+{%- set slot = slots[id] -%}
+{%- set name = symbol(symbols, slot.name) -%}
+{%- if action == "declare" %}
+    {{ "int32_t" if slot.value_type.scalar.kind == "integer" else ctype(slot.value_type) }} rumoca_galec_flat{{ id }}[{{ count(slot.value_type) }}];
+{%- elif action == "load" and (transfer.load or (fault_edge and transfer.store_on_fault)) %}
+    (void)memcpy(ctx->rumoca_galec_flat{{ id }}, &self->{{ name }}, sizeof self->{{ name }});
+{%- elif (action == "store" and transfer.store) or (action == "fault" and transfer.store_on_fault) %}
+    (void)memcpy(&self->{{ name }}, ctx->rumoca_galec_flat{{ id }}, sizeof self->{{ name }});
+{%- endif -%}
+{%- endfor -%}
+{%- endmacro -%}
+
 {#- The C element type of an issued element token. -#}
 {%- macro token_ctype(token) -%}
 {%- if token == "real32" -%}float

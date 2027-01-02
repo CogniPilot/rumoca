@@ -845,6 +845,7 @@ fn render_algorithm_code_source_files(
     compiled: &rumoca_compile::compile::DaeCompilationResult,
     model: &str,
 ) -> anyhow::Result<Vec<RenderedTargetFile>> {
+    manifest.ensure_algorithm_source_preview()?;
     let model_id = model.replace('.', "_");
     let package = rumoca_phase_galec::lower_to_algorithm_code(
         &rumoca_phase_galec::GalecInput::new(compiled.dae.as_ref(), &model_id),

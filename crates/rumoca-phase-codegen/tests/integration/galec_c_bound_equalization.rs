@@ -163,7 +163,7 @@ fn block_passing(argument: &str, other: &str) -> CheckedAlgorithmBlock {
         call_into(state_ref("wide"), "mid", local("feed")),
         call_into(state_ref("narrow"), "short", state("b")),
     ];
-    CheckedAlgorithmBlock::construct(block).expect("bound-clash fixture must be valid GALEC")
+    support::checked_fixture(block).expect("bound-clash fixture must be valid GALEC")
 }
 
 /// The call is handed the local at offset zero, where `short`'s shorter output

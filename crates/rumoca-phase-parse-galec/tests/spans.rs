@@ -14,15 +14,32 @@ input Real u;
 output Real y;
 protected
 public
-method Startup
+function InitializeConstants
+protected
 algorithm
-end Startup;
-method Recalibrate
+end InitializeConstants;
+function InitializeTunableParameters
+protected
 algorithm
-end Recalibrate;
-method DoStep
+end InitializeTunableParameters;
+function InitializeDependentParameters
+protected
 algorithm
-self.y := self.u;
+end InitializeDependentParameters;
+function InitializeInputs
+protected
+algorithm
+block.u := 0.0;
+end InitializeInputs;
+function InitializeStatesAndOutputs
+protected
+algorithm
+block.y := 0.0;
+end InitializeStatesAndOutputs;
+function DoStep
+protected
+algorithm
+block.y := block.u;
 end DoStep;
 end Ctrl;
 ";
@@ -65,23 +82,21 @@ fn statement_span_slices_the_complete_assignment() {
     let parsed = checked.block();
 
     // The statement owner covers its complete source syntax, from the retained
-    // `self` owner token through the retained semicolon.
+    // `block` owner token through the retained semicolon.
     let statement = &parsed.do_step.statements[0];
     assert!(matches!(statement.node, Statement::Assignment { .. }));
-    assert_eq!(slice(SAMPLE, statement.span), "self.y := self.u;");
+    assert_eq!(slice(SAMPLE, statement.span), "block.y := block.u;");
 }
 
 #[test]
 fn syntax_errors_carry_an_in_bounds_source_span() {
     // A statement position that begins with an integer literal is a syntax
-    // error (a statement must start with a name / `self` / `if` / `for` / …).
+    // error (a statement must start with a name / `block` / `if` / `for` / …).
     // `from_parol` must surface it positioned, not span-less.
     let bad = "block Bad\n\
                protected\n\
                public\n\
-               method Startup\nalgorithm\nend Startup;\n\
-               method Recalibrate\nalgorithm\nend Recalibrate;\n\
-               method DoStep\nalgorithm\n1 := 2;\nend DoStep;\n\
+               function InitializeConstants\nprotected\nalgorithm\nend InitializeConstants;\nfunction InitializeTunableParameters\nprotected\nalgorithm\nend InitializeTunableParameters;\nfunction InitializeDependentParameters\nprotected\nalgorithm\nend InitializeDependentParameters;\nfunction InitializeInputs\nprotected\nalgorithm\nend InitializeInputs;\nfunction InitializeStatesAndOutputs\nprotected\nalgorithm\nend InitializeStatesAndOutputs;\nfunction DoStep\nprotected\nalgorithm\n1 := 2;\nend DoStep;\n\
                end Bad;\n";
     let err = parse_document(bad, "bad").expect_err("must fail to parse");
     let GalecSyntaxError::Syntax { span, .. } = err else {
@@ -130,13 +145,13 @@ fn distinct_occurrences_get_distinct_spans() {
 
 #[test]
 fn symbol_at_resolves_a_reference_to_its_declaration() {
-    // `self.y := self.u;` — the cursor on the `u` reference resolves to the
+    // `block.y := block.u;` — the cursor on the `u` reference resolves to the
     // declaration `input Real u`, and hovers its type.
     let text = SAMPLE.replace("Ctrl", "Nav");
     let document = parse_document(&text, "nav").expect("parses");
 
-    // Offset of the `u` in the `self.u` reference (not the `input Real u` decl).
-    let reference_offset = text.find("self.u").expect("self.u present") + "self.".len();
+    // Offset of the `u` in the `block.u` reference (not the `input Real u` decl).
+    let reference_offset = text.rfind("block.u").expect("block.u present") + "block.".len();
     let info = document
         .symbol_at(reference_offset)
         .expect("cursor is on a reference");
@@ -187,12 +202,11 @@ fn production_parse_rejects_semantically_invalid_blocks() {
 
 #[test]
 fn span_of_positions_a_statement_diagnostic() {
-    // `self.y := self.nope;` in DoStep references an undeclared state -> EG014.
+    // `block.y := block.nope;` in DoStep references an undeclared state -> EG014.
     // The statement-granular Location resolves to the statement's span.
     let text = SAMPLE
         .replace("Ctrl", "Ref")
-        .replace("input Real u;\n", "")
-        .replace("self.u", "self.nope");
+        .replace(":= block.u", ":= block.nope");
     let document = parse_document(&text, "ref").expect("parses");
     let unresolved = document
         .diagnostics()
@@ -204,6 +218,6 @@ fn span_of_positions_a_statement_diagnostic() {
     // The statement-granular diagnostic covers the complete represented source
     // statement, while reference-level diagnostics retain their own use spans.
     let sliced = slice(&text, span);
-    assert_eq!(sliced, "self.y := self.nope;");
+    assert_eq!(sliced, "block.y := block.nope;");
     assert!(!span.is_dummy());
 }

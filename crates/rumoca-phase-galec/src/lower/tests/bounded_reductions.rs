@@ -24,8 +24,8 @@ fn scalar_value(expression: &gast::Expression, locals: &HashMap<String, f64>) ->
             let lhs = scalar_value(lhs, locals);
             let rhs = scalar_value(rhs, locals);
             match call.function.lexeme() {
-                "min" => lhs.min(rhs),
-                "max" => lhs.max(rhs),
+                "rmin" => lhs.min(rhs),
+                "rmax" => lhs.max(rhs),
                 name => panic!("unexpected reduction call {name}"),
             }
         }

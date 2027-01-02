@@ -85,7 +85,7 @@ The numbers of the 'Dimension' elements of each 'Dimensions' must be consecutive
 			</xs:element>
 			<xs:element name="Annotations" type="efmiAnnotation" minOccurs="0">
 				<xs:annotation>
-					<xs:documentation>Additional data of the variable,
+					<xs:documentation>Additional data of the variable, 
 e.g., for the dialog menu or the graphical layout</xs:documentation>
 				</xs:annotation>
 			</xs:element>
@@ -97,19 +97,18 @@ e.g., for the dialog menu or the graphical layout</xs:documentation>
 		</xs:attribute>
 		<xs:attribute name="name" type="xs:normalizedString" use="required">
 			<xs:annotation>
-				<xs:documentation>Identifier of variable, e.g. "A_Matrix", "a.b.c".
+				<xs:documentation>Identifier of variable, e.g. "A_Matrix", "a.b.c". 
 "name" must be unique with respect to all other elements of the Variables list</xs:documentation>
 			</xs:annotation>
 		</xs:attribute>
 		<xs:attribute name="description" type="xs:string"/>
 		<xs:attribute name="blockCausality" use="required">
 			<xs:annotation>
-				<xs:documentation>input : provided from environment (public)
-output: provided to environment (public)
-tunableParameter: provided from environment (public)
-dependentParameter: calculated from other parameters (protected)
-constant: Literal or calculated from other constants (protected)
-state: passed between methods (protected)</xs:documentation>
+				<xs:documentation>input : Provided from target environment
+output: Provided to target environment
+tunableParameter: Provided from target environment
+dependentParameter: Provided to target environment
+constant: Provided to target environment</xs:documentation>
 			</xs:annotation>
 			<xs:simpleType>
 				<xs:restriction base="xs:normalizedString">
@@ -118,7 +117,6 @@ state: passed between methods (protected)</xs:documentation>
 					<xs:enumeration value="tunableParameter"/>
 					<xs:enumeration value="dependentParameter"/>
 					<xs:enumeration value="constant"/>
-					<xs:enumeration value="state"/>
 				</xs:restriction>
 			</xs:simpleType>
 		</xs:attribute>
@@ -126,11 +124,11 @@ state: passed between methods (protected)</xs:documentation>
 			<xs:annotation>
 				<xs:documentation>Initial value of the variable as defined by default initialization.
 
-The given string can encode either, a scalar value or a multi-dimensional value with each element value separated by an XML whitespace character.
+The given string can encode either, a scalar value or a multidimensional value with each element value separated by an XML whitespace character.
 
-If the variable is a scalar, the string must encode a scalar value. If the variable is a multi-dimension, the string can either:
- (1) encode a scalar value, meaning that each element of the multi-dimension has the respective scalar value as start value or
- (2) encode a  multi-dimensional value, meaning that the start values of the elements of the multi-dimension are the respective encoded multi-dimensional value.
+If the variable is a scalar, the string must encode a scalar value. If the variable is a multidimension, the string can either:
+ (1) encode a scalar value, meaning that each element of the multidimension has the respective scalar value as start value or
+ (2) encode a  multidimensional value, meaning that the start values of the elements of the multidimension are the respective encoded multidimensional value.
 
 Encoded values must be of the variable's type and each must satisfy its min and max value</xs:documentation>
 			</xs:annotation>

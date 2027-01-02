@@ -67,9 +67,10 @@ fn block(edges: &[&[usize]], roots: &[usize]) -> solve::SolveAlgorithmBlock {
         profile,
         Vec::new(),
         functions,
-        |_, _| Ok(Vec::new()),
-        |_, _| Ok(Vec::new()),
-        |builder, _| {
+        |kind, builder, _| {
+            if kind != solve::SolveBlockMethodKind::DoStep {
+                return Ok(Vec::new());
+            }
             for &root in roots {
                 builder.call(ids[root], &[], span(edges.len() + 1))?;
             }
@@ -83,7 +84,7 @@ fn check(edges: &[&[usize]], roots: &[usize], expected: &[usize]) {
     let block = block(edges, roots);
     let issued = block.call_levels();
     assert_eq!(issued.levels(), expected);
-    let view = super::solve_block_value(&block, &SourceMap::new()).unwrap();
+    let view = super::fixture_block_value(&block, &SourceMap::new()).unwrap();
     let json = serde_json::to_value(view).unwrap();
     assert_eq!(json["call_levels"], serde_json::json!(expected));
     assert_eq!(json["function_levels"], issued.deepest());
@@ -112,4 +113,23 @@ fn an_unreachable_owner_stays_at_level_one() {
 #[test]
 fn no_functions_prints_no_function_level() {
     check(&[], &[], &[]);
+}
+
+#[test]
+fn repeated_calls_share_a_level_without_expanding_every_path() {
+    // Only 63 owners, but enumerating the paths would visit 2^63 - 1
+    // owners. Each callee remains live one level deeper than its caller.
+    let calls: Vec<_> = (0..62).map(|id| [id, id]).collect();
+    let edges: Vec<&[usize]> = std::iter::once(&[][..])
+        .chain(calls.iter().map(<[_; 2]>::as_slice))
+        .collect();
+    let expected: Vec<_> = (1..=edges.len()).rev().collect();
+    check(&edges, &[62], &expected);
+}
+
+#[test]
+fn a_later_deeper_path_reaches_the_whole_shared_subgraph() {
+    // The direct root reaches 1 and 0 first. The indirect root then
+    // increases both levels, even with a duplicate caller.
+    check(&[&[], &[0], &[1, 1], &[2]], &[3, 1], &[4, 3, 2, 1]);
 }

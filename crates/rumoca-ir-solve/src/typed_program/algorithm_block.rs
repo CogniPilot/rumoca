@@ -2,12 +2,11 @@
 //!
 //! A `SolveAlgorithmBlock` is the Solve-side refinement of one checked
 //! Algorithm Code block. It is a distinct root, not a mode of `SolveProblem`
-//! (SOLVE-C32): it carries one block slot table and exactly one Startup,
-//! Recalibrate and DoStep method (SOLVE-C34), each a `TypedProgram` region over
+//! (SOLVE-C32): it carries one block slot table and exactly the six Beta 2 interface functions (SOLVE-C34), each a `TypedProgram` region over
 //! that table plus its own method locals.
 //!
 //! Construction seeds every method builder with the block slots in table
-//! order, so all three methods share one slot identity prefix, and then checks
+//! order, so all six methods share one slot identity prefix, and then checks
 //! that nothing after the prefix is anything but a method local (SOLVE-C35).
 //! Read-before-definition inside a method is already rejected by the typed
 //! program builder. Every block slot and method local carries a backend-neutral
@@ -17,6 +16,7 @@
 
 mod call_levels;
 mod digest;
+mod workspace;
 pub(super) use digest::content_digest;
 #[cfg(test)]
 mod tests;
@@ -31,6 +31,7 @@ use serde::Serialize;
 
 pub use call_levels::SolveBlockCallLevels;
 pub use digest::{SolveAlgorithmBlockDigest, SolveAlgorithmBlockDigestError};
+pub use workspace::SolveBlockWorkspace;
 
 /// What kind of checked Algorithm Code entity a Solve identity refines.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
@@ -39,6 +40,7 @@ pub enum SolveAlgorithmCodeEntityKind {
     Interface,
     CompartmentMember,
     Protected,
+    BlockConstant,
     MethodLocal,
     Function,
     Statement,
@@ -94,9 +96,29 @@ impl SolveAlgorithmCodeRef {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SolveBlockMethodKind {
-    Startup,
-    Recalibrate,
+    InitializeConstants,
+    InitializeTunableParameters,
+    InitializeDependentParameters,
+    InitializeInputs,
+    InitializeStatesAndOutputs,
     DoStep,
+}
+
+impl SolveBlockMethodKind {
+    pub const ALL: [Self; 6] = [
+        Self::InitializeConstants,
+        Self::InitializeTunableParameters,
+        Self::InitializeDependentParameters,
+        Self::InitializeInputs,
+        Self::InitializeStatesAndOutputs,
+        Self::DoStep,
+    ];
+
+    /// Earlier classes must already be bound, possibly by a host override.
+    #[must_use]
+    pub const fn needs(self, initializer: Self) -> bool {
+        (initializer as usize) < (self as usize)
+    }
 }
 
 /// One persistent or interface slot of the block table.
@@ -109,6 +131,33 @@ pub struct SolveBlockSlotDeclaration {
 }
 
 impl SolveBlockSlotDeclaration {
+    /// Constant storage in a numerical program is read-only. An Algorithm
+    /// Code constant instead has one writable initialization phase.
+    #[must_use]
+    pub const fn initializer(&self) -> Option<SolveBlockMethodKind> {
+        use SolveBlockMethodKind as Kind;
+        Some(match self.storage {
+            SolveStorageClass::CalculatedParameter
+                if matches!(
+                    self.source.kind,
+                    SolveAlgorithmCodeEntityKind::BlockConstant
+                ) =>
+            {
+                Kind::InitializeConstants
+            }
+            SolveStorageClass::CalculatedParameter => Kind::InitializeDependentParameters,
+            SolveStorageClass::Input => Kind::InitializeInputs,
+            SolveStorageClass::TunableParameter => Kind::InitializeTunableParameters,
+            SolveStorageClass::Output | SolveStorageClass::PersistentState => {
+                Kind::InitializeStatesAndOutputs
+            }
+            SolveStorageClass::SignalStatus
+            | SolveStorageClass::PreviousState
+            | SolveStorageClass::MethodLocal
+            | SolveStorageClass::Constant => return None,
+        })
+    }
+
     #[must_use]
     pub const fn construct(
         value_type: SolveValueType,
@@ -140,10 +189,77 @@ impl SolveBlockSlotDeclaration {
     }
 }
 
+/// A block array marshalled between a nested interface and flat storage.
+/// Regions operate on captures, so only root operations access these slots.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+struct ArrayTransfer {
+    slot: usize,
+    load: bool,
+    store: bool,
+    store_on_fault: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+struct MethodBoundary {
+    rollback: bool,
+    arrays: Vec<ArrayTransfer>,
+    backup: Vec<usize>,
+}
+
+impl MethodBoundary {
+    fn issue(
+        program: &TypedProgram,
+        slots: &[SolveBlockSlotDeclaration],
+        kind: SolveBlockMethodKind,
+    ) -> Self {
+        use crate::SolveOperation;
+        let rollback = kind == SolveBlockMethodKind::InitializeStatesAndOutputs;
+        let mut access = vec![(false, false); slots.len()];
+        for issued in program.operations() {
+            match issued.operation() {
+                SolveOperation::Load { slot, .. } if slot.index() < slots.len() => {
+                    access[slot.index()].0 = true;
+                }
+                SolveOperation::Store { slot, .. } if slot.index() < slots.len() => {
+                    access[slot.index()].1 = true;
+                }
+                _ => {}
+            }
+        }
+        let mut arrays = Vec::new();
+        let mut backup = Vec::new();
+        for (slot, (load, store)) in access.into_iter().enumerate() {
+            if !load && !store {
+                continue;
+            }
+            if slots[slot].value_type().dimensions().len() > 1 {
+                arrays.push(ArrayTransfer {
+                    slot,
+                    load,
+                    store,
+                    store_on_fault: store && !rollback,
+                });
+            } else if rollback && store && slots[slot].storage() != SolveStorageClass::SignalStatus
+            {
+                backup.push(slot);
+            }
+        }
+        Self {
+            rollback,
+            arrays,
+            backup,
+        }
+    }
+}
+
 /// One lifecycle method: its typed body, the sources of its locals in local
 /// slot order, and the signal status slots it declares may escape.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SolveBlockMethod {
+    // Derived solely from kind, slot declarations and program. Preserve
+    // the canonical program digest and never accept this from a caller.
+    #[serde(skip)]
+    boundary: MethodBoundary,
     kind: SolveBlockMethodKind,
     program: TypedProgram,
     local_sources: Box<[SolveAlgorithmCodeRef]>,
@@ -151,6 +267,14 @@ pub struct SolveBlockMethod {
 }
 
 impl SolveBlockMethod {
+    /// Transfers needed by a flat execution frame. If a fault edge exists,
+    /// every store visible on that edge must also preserve its entry bytes
+    /// for a fault preceding the first store.
+    #[must_use]
+    pub fn boundary(&self) -> &impl Serialize {
+        &self.boundary
+    }
+
     #[must_use]
     pub const fn kind(&self) -> SolveBlockMethodKind {
         self.kind
@@ -220,9 +344,7 @@ pub struct SolveAlgorithmBlock {
     function_sources: Box<[SolveAlgorithmCodeRef]>,
     /// Each function owner's status channels, in owner order.
     status_bindings: Box<[SolveStatusBinding]>,
-    startup: SolveBlockMethod,
-    recalibrate: SolveBlockMethod,
-    do_step: SolveBlockMethod,
+    methods: [SolveBlockMethod; 6],
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -262,6 +384,8 @@ pub enum SolveAlgorithmBlockConstructionError {
     DuplicateSource { provenance: Span },
     /// The function table's arithmetic is not the block's.
     FunctionTableProfile,
+    /// A static loop stride is outside the block's Integer domain.
+    LoopStepOutOfDomain { provenance: Span },
     /// The function table derives directional owners. A block's functions
     /// are issued primal: nothing that executes or prints a block
     /// differentiates them, so the same package and profile always issue
@@ -289,7 +413,8 @@ impl SolveAlgorithmBlockConstructionError {
             | Self::FunctionTableForms
             | Self::FunctionSources
             | Self::EscapeNotSignalStatus { .. } => None,
-            Self::UnsupportedBlockStorage { provenance }
+            Self::LoopStepOutOfDomain { provenance }
+            | Self::UnsupportedBlockStorage { provenance }
             | Self::MethodOwnedBlockStorage { provenance, .. }
             | Self::SourceKindMismatch { provenance }
             | Self::LocalSourceProvenance { provenance, .. }
@@ -331,6 +456,9 @@ impl std::fmt::Display for SolveAlgorithmBlockConstructionError {
             Self::FunctionTableProfile => {
                 formatter.write_str("function table arithmetic differs from the block's")
             }
+            Self::LoopStepOutOfDomain { .. } => {
+                formatter.write_str("loop step exceeds the block's Integer domain")
+            }
             Self::FunctionTableForms => {
                 formatter.write_str("a block's function table derives directional owners")
             }
@@ -352,31 +480,48 @@ impl std::fmt::Display for SolveAlgorithmBlockConstructionError {
 
 impl std::error::Error for SolveAlgorithmBlockConstructionError {}
 
+/// Shared typed programs check the binder endpoints and a nonzero stride.
+/// For Algorithm Code the stride is itself a profile Integer (GAL-028).
+/// In the signed32 profile this also bounds the final, out-of-range
+/// increment of a widened loop counter, even for a single iteration.
+fn require_loop_steps(body: &TypedProgram) -> Result<(), SolveAlgorithmBlockConstructionError> {
+    use super::SolveOperation;
+
+    let integers = body.arithmetic().integer_domain();
+    let mut pending = vec![body];
+    while let Some(program) = pending.pop() {
+        for issued in program.operations() {
+            if let SolveOperation::Fold { domain, .. } | SolveOperation::Map { domain, .. } =
+                issued.operation()
+                && domain
+                    .binders
+                    .iter()
+                    .any(|axis| !integers.contains(axis.step))
+            {
+                return Err(SolveAlgorithmBlockConstructionError::LoopStepOutOfDomain {
+                    provenance: issued.provenance(),
+                });
+            }
+            pending.extend(super::target_admission::regions(issued.operation()));
+        }
+    }
+    Ok(())
+}
+
 impl SolveAlgorithmBlock {
     /// Build one checked block.
     ///
     /// Each method closure receives a builder already holding the block slots
     /// (handles in table order), may declare only `MethodLocal` slots after
     /// them, and returns the source of each local it declared, in order.
-    pub fn construct<S, R, D>(
+    pub fn construct<F>(
         arithmetic: SolveArithmeticProfile,
         slots: Vec<SolveBlockSlotDeclaration>,
-        startup: S,
-        recalibrate: R,
-        do_step: D,
+        build: F,
     ) -> Result<Self, SolveAlgorithmBlockConstructionError>
     where
-        S: for<'p> FnOnce(
-            &mut TypedProgramBuilder<'p>,
-            &[ProgramSlot<'p>],
-        )
-            -> Result<Vec<SolveAlgorithmCodeRef>, SolveProgramConstructionError>,
-        R: for<'p> FnOnce(
-            &mut TypedProgramBuilder<'p>,
-            &[ProgramSlot<'p>],
-        )
-            -> Result<Vec<SolveAlgorithmCodeRef>, SolveProgramConstructionError>,
-        D: for<'p> FnOnce(
+        F: for<'p> FnMut(
+            SolveBlockMethodKind,
             &mut TypedProgramBuilder<'p>,
             &[ProgramSlot<'p>],
         )
@@ -394,35 +539,22 @@ impl SolveAlgorithmBlock {
                 sources: Vec::new(),
                 status_bindings: Vec::new(),
             },
-            startup,
-            recalibrate,
-            do_step,
+            build,
         )
     }
 
     /// [`Self::construct`] with the block's functions: `functions` holds one
     /// pure-call owner per checked function, `function_sources` names them in
     /// owner order, and every method is built able to call them.
-    pub fn construct_with_functions<S, R, D>(
+    pub fn construct_with_functions<F>(
         arithmetic: SolveArithmeticProfile,
         slots: Vec<SolveBlockSlotDeclaration>,
         functions: SolveBlockFunctions,
-        startup: S,
-        recalibrate: R,
-        do_step: D,
+        build: F,
     ) -> Result<Self, SolveAlgorithmBlockConstructionError>
     where
-        S: for<'p> FnOnce(
-            &mut TypedProgramBuilder<'p>,
-            &[ProgramSlot<'p>],
-        )
-            -> Result<Vec<SolveAlgorithmCodeRef>, SolveProgramConstructionError>,
-        R: for<'p> FnOnce(
-            &mut TypedProgramBuilder<'p>,
-            &[ProgramSlot<'p>],
-        )
-            -> Result<Vec<SolveAlgorithmCodeRef>, SolveProgramConstructionError>,
-        D: for<'p> FnOnce(
+        F: for<'p> FnMut(
+            SolveBlockMethodKind,
             &mut TypedProgramBuilder<'p>,
             &[ProgramSlot<'p>],
         )
@@ -451,6 +583,9 @@ impl SolveAlgorithmBlock {
             .filter(|slot| slot.storage == SolveStorageClass::SignalStatus)
             .count();
         require_status_bindings(&functions, &status_bindings, signals)?;
+        for owner in functions.owners() {
+            require_loop_steps(owner.body())?;
+        }
         for slot in &slots {
             let provenance = slot.source.span;
             if matches!(
@@ -466,47 +601,47 @@ impl SolveAlgorithmBlock {
                 slot.source.kind,
                 SolveAlgorithmCodeEntityKind::Interface
                     | SolveAlgorithmCodeEntityKind::CompartmentMember
+                    | SolveAlgorithmCodeEntityKind::BlockConstant
                     | SolveAlgorithmCodeEntityKind::Protected
             );
             let derived = slot.source.kind == SolveAlgorithmCodeEntityKind::ErrorSignalStatus;
-            if !(if signal_status { derived } else { declared }) {
+            let constant = slot.source.kind == SolveAlgorithmCodeEntityKind::BlockConstant;
+            if !(if signal_status { derived } else { declared })
+                || (constant && slot.storage != SolveStorageClass::CalculatedParameter)
+            {
                 return Err(SolveAlgorithmBlockConstructionError::SourceKindMismatch {
                     provenance,
                 });
             }
         }
-        let startup = build_method(
-            arithmetic,
-            &functions,
-            &slots,
-            SolveBlockMethodKind::Startup,
-            startup,
-        )?;
-        let recalibrate = build_method(
-            arithmetic,
-            &functions,
-            &slots,
-            SolveBlockMethodKind::Recalibrate,
-            recalibrate,
-        )?;
-        let do_step = build_method(
-            arithmetic,
-            &functions,
-            &slots,
-            SolveBlockMethodKind::DoStep,
-            do_step,
-        )?;
+        let mut build = build;
+        let mut issue = |kind| {
+            build_method(arithmetic, &functions, &slots, kind, |builder, handles| {
+                build(kind, builder, handles)
+            })
+        };
+        let [constants, tunable, dependent, inputs, state, step] = SolveBlockMethodKind::ALL;
+        let methods = [
+            issue(constants)?,
+            issue(tunable)?,
+            issue(dependent)?,
+            issue(inputs)?,
+            issue(state)?,
+            issue(step)?,
+        ];
         let block = Self {
             arithmetic,
             slots: slots.into_boxed_slice(),
             functions,
             function_sources: function_sources.into_boxed_slice(),
             status_bindings: status_bindings.into_boxed_slice(),
-            startup,
-            recalibrate,
-            do_step,
+            methods,
         };
         block.require_injective_sources()?;
+        for method in block.methods() {
+            require_loop_steps(method.program())?;
+            require_lifecycle(method, block.slots())?;
+        }
         Ok(block)
     }
 
@@ -541,18 +676,13 @@ impl SolveAlgorithmBlock {
     }
 
     #[must_use]
-    pub const fn startup(&self) -> &SolveBlockMethod {
-        &self.startup
-    }
-
-    #[must_use]
-    pub const fn recalibrate(&self) -> &SolveBlockMethod {
-        &self.recalibrate
+    pub const fn method(&self, kind: SolveBlockMethodKind) -> &SolveBlockMethod {
+        &self.methods[kind as usize]
     }
 
     #[must_use]
     pub const fn do_step(&self) -> &SolveBlockMethod {
-        &self.do_step
+        self.method(SolveBlockMethodKind::DoStep)
     }
 
     /// Record the declared escape set of `method`: signal status slots,
@@ -574,19 +704,14 @@ impl SolveAlgorithmBlock {
         }
         escapes.sort_unstable();
         escapes.dedup();
-        let target = match method {
-            SolveBlockMethodKind::Startup => &mut self.startup,
-            SolveBlockMethodKind::Recalibrate => &mut self.recalibrate,
-            SolveBlockMethodKind::DoStep => &mut self.do_step,
-        };
-        target.escapes = escapes.into_boxed_slice();
+        self.methods[method as usize].escapes = escapes.into_boxed_slice();
         Ok(self)
     }
 
-    /// The three methods in lifecycle order.
+    /// The six functions in lifecycle order.
     #[must_use]
-    pub const fn methods(&self) -> [&SolveBlockMethod; 3] {
-        [&self.startup, &self.recalibrate, &self.do_step]
+    pub fn methods(&self) -> [&SolveBlockMethod; 6] {
+        self.methods.each_ref()
     }
 
     fn require_injective_sources(&self) -> Result<(), SolveAlgorithmBlockConstructionError> {
@@ -635,8 +760,8 @@ where
                     )
                 })
                 .collect::<Result<Vec<_>, _>>()?;
-            if kind != SolveBlockMethodKind::Startup {
-                for (handle, slot) in handles.iter().zip(slots) {
+            for (handle, slot) in handles.iter().zip(slots) {
+                if slot.initializer().is_some_and(|owner| kind.needs(owner)) {
                     builder.assume_slot_initialized(*handle, slot.source.span)?;
                 }
             }
@@ -684,11 +809,52 @@ where
         );
     }
     Ok(SolveBlockMethod {
+        boundary: MethodBoundary::issue(&program, slots, kind),
         kind,
         program,
         local_sources: local_sources.into_boxed_slice(),
         escapes: Box::default(),
     })
+}
+
+/// Host-initialized storage in a generic program is not necessarily
+/// available to an interface function. Recheck the issued operations in
+/// order. Nested programs can access block slots only through captures.
+fn require_lifecycle(
+    method: &SolveBlockMethod,
+    slots: &[SolveBlockSlotDeclaration],
+) -> Result<(), SolveAlgorithmBlockConstructionError> {
+    use crate::SolveOperation;
+    let kind = method.kind;
+    let invalid = |provenance| SolveAlgorithmBlockConstructionError::Program {
+        method: kind,
+        error: SolveProgramConstructionError::UninitializedSlot { provenance },
+    };
+    let mut defined = vec![false; slots.len()];
+    for issued in method.program().operations() {
+        let (index, write) = match issued.operation() {
+            SolveOperation::Load { slot, .. } => (slot.index(), false),
+            SolveOperation::Store { slot, .. } => (slot.index(), true),
+            _ => continue,
+        };
+        let Some(owner) = slots
+            .get(index)
+            .and_then(SolveBlockSlotDeclaration::initializer)
+        else {
+            continue;
+        };
+        if owner == kind && write {
+            defined[index] = true;
+        } else if !kind.needs(owner) && !defined[index] {
+            return Err(invalid(issued.provenance()));
+        }
+    }
+    for (slot, initialized) in slots.iter().zip(defined) {
+        if slot.initializer() == Some(kind) && !initialized {
+            return Err(invalid(slot.source.span));
+        }
+    }
+    Ok(())
 }
 
 fn require_block_prefix(

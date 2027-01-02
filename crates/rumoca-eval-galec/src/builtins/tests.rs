@@ -58,7 +58,7 @@ fn pivot_conversion_rejects_host_and_target_overflow() {
 }
 
 #[test]
-fn integer_conversion_returns_the_beta_1_defined_zero_and_signals() {
+fn integer_conversion_returns_zero_and_signals() {
     let block = checked_block();
     let mut evaluator =
         Evaluator::new(&block, IntegerDomain::signed_32()).expect("create evaluator");
@@ -82,13 +82,10 @@ fn sign_matches_the_emitted_c_helper_at_zero_and_nan() {
     let mut evaluator =
         Evaluator::new(&block, IntegerDomain::signed_32()).expect("create evaluator");
 
-    for (input, expected) in [
-        (2.5, 1.0),
-        (-2.5, -1.0),
-        (0.0, 0.0),
-        (-0.0, 0.0),
-        (f64::NAN, 0.0),
-    ] {
+    assert!(
+        real(scalar_builtin(&mut evaluator, "sign", vec![Value::Real(f64::NAN)]).unwrap()).is_nan()
+    );
+    for (input, expected) in [(2.5, 1.0), (-2.5, -1.0), (0.0, 0.0), (-0.0, 0.0)] {
         assert_eq!(
             scalar_builtin(&mut evaluator, "sign", vec![Value::Real(input)]),
             Ok(Value::Real(expected)),
@@ -133,7 +130,7 @@ fn real_min_max_use_galec_relational_selection() {
     assert_eq!(
         scalar_builtin(
             &mut evaluator,
-            "min",
+            "rmin",
             vec![Value::Real(3.0), Value::Real(2.0)]
         ),
         Ok(Value::Real(2.0))
@@ -141,7 +138,7 @@ fn real_min_max_use_galec_relational_selection() {
     assert_eq!(
         scalar_builtin(
             &mut evaluator,
-            "max",
+            "rmax",
             vec![Value::Real(3.0), Value::Real(2.0)]
         ),
         Ok(Value::Real(3.0))
@@ -149,7 +146,7 @@ fn real_min_max_use_galec_relational_selection() {
     assert_eq!(
         scalar_builtin(
             &mut evaluator,
-            "min",
+            "rmin",
             vec![Value::Real(2.0), Value::Real(2.0)]
         ),
         Ok(Value::Real(2.0))
@@ -157,7 +154,7 @@ fn real_min_max_use_galec_relational_selection() {
     assert_eq!(
         scalar_builtin(
             &mut evaluator,
-            "max",
+            "rmax",
             vec![Value::Real(2.0), Value::Real(2.0)]
         ),
         Ok(Value::Real(2.0))
@@ -165,19 +162,19 @@ fn real_min_max_use_galec_relational_selection() {
 }
 
 #[test]
-fn real_min_max_preserve_galec_nan_operand_order() {
+fn real_min_max_propagate_nan_from_either_operand() {
     let block = checked_block();
     let mut evaluator =
         Evaluator::new(&block, IntegerDomain::signed_32()).expect("create evaluator");
 
-    for name in ["min", "max"] {
+    for name in ["rmin", "rmax"] {
         let lhs_nan = scalar_builtin(
             &mut evaluator,
             name,
             vec![Value::Real(f64::NAN), Value::Real(2.0)],
         )
         .expect("builtin evaluation");
-        assert_eq!(lhs_nan, Value::Real(2.0));
+        assert!(real(lhs_nan).is_nan());
 
         let rhs_nan = scalar_builtin(
             &mut evaluator,
@@ -203,7 +200,7 @@ fn lifted_real_min_max_share_scalar_nan_selection() {
     let mut evaluator =
         Evaluator::new(&block, IntegerDomain::signed_32()).expect("create evaluator");
 
-    for name in ["min", "max"] {
+    for name in ["rmin", "rmax"] {
         let result = lift_builtin(
             &mut evaluator,
             name,
@@ -216,7 +213,7 @@ fn lifted_real_min_max_share_scalar_nan_selection() {
         let Value::Array(values) = result else {
             panic!("expected lifted Real array");
         };
-        assert_eq!(values[0], Value::Real(3.0));
+        assert!(real(values[0].clone()).is_nan());
         assert!(real(values[1].clone()).is_nan());
     }
 }
@@ -300,4 +297,133 @@ fn failed_lu_solve_signals_and_returns_only_nan() {
             .active_signals()
             .contains("SOLVE_LINEAR_EQUATIONS_FAILED")
     );
+}
+
+#[test]
+fn numeric_signals_use_exact_range_and_precision() {
+    let block = checked_block();
+    let mut evaluator = Evaluator::new(&block, IntegerDomain::signed_32()).unwrap();
+    for value in [f64::from(i32::MAX) + 0.5, f64::from(i32::MIN) - 0.5] {
+        evaluator.active_signals.clear();
+        assert_eq!(
+            scalar_builtin(&mut evaluator, "integer", vec![Value::Real(value)]),
+            Ok(Value::Integer(0))
+        );
+        assert!(evaluator.active_signals().contains("OVERFLOW"));
+    }
+    let mut eval = Evaluator::new(&block, IntegerDomain::new(i64::MIN, i64::MAX).unwrap()).unwrap();
+    let value = (1_i64 << 53) + 1;
+    assert_eq!(
+        scalar_builtin(&mut eval, "real", vec![Value::Integer(value)]),
+        Ok(Value::Real(value as f64))
+    );
+    assert!(eval.active_signals().contains("OVERFLOW"));
+}
+
+#[test]
+fn integer_division_reports_signals_instead_of_host_faults() {
+    let block = checked_block();
+    for (a, b, signal) in [
+        (0, 0, "NAN"),
+        (5, 0, "OVERFLOW"),
+        (i64::from(i32::MIN), -1, "OVERFLOW"),
+    ] {
+        for (op, expected) in [("divisionTowardZero", 0), ("remainderTowardZero", a)] {
+            let mut eval = Evaluator::new(&block, IntegerDomain::signed_32()).unwrap();
+            assert_eq!(
+                scalar_builtin(&mut eval, op, vec![Value::Integer(a), Value::Integer(b)]),
+                Ok(Value::Integer(expected))
+            );
+            assert!(eval.active_signals().contains(signal));
+        }
+    }
+}
+
+#[test]
+fn lifted_conversion_walks_both_axes_and_accumulates_signals() {
+    let checked = checked_block();
+    let mut evaluator = Evaluator::new(&checked, IntegerDomain::signed_32()).unwrap();
+    let result = lift_builtin(
+        &mut evaluator,
+        "integer",
+        vec![matrix(&[&[2.5, f64::NAN], &[f64::INFINITY, -3.5]])],
+    )
+    .unwrap();
+    assert_eq!(
+        result,
+        Value::Array(vec![
+            Value::Array(vec![Value::Integer(2), Value::Integer(0)]),
+            Value::Array(vec![Value::Integer(0), Value::Integer(-3)])
+        ])
+    );
+    assert!(evaluator.active_signals().contains("NAN"));
+    assert!(evaluator.active_signals().contains("OVERFLOW"));
+}
+
+#[test]
+fn atan2_negative_axis_and_origin_return_quiet_nan_without_signaling() {
+    use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, PI};
+    let block = checked_block();
+    let mut evaluator = Evaluator::new(&block, IntegerDomain::signed_32()).unwrap();
+    let mut atan2 = |y, x| {
+        real(
+            scalar_builtin(
+                &mut evaluator,
+                "atan2",
+                vec![Value::Real(y), Value::Real(x)],
+            )
+            .unwrap(),
+        )
+    };
+    for zero in [0.0, -0.0] {
+        for x in [0.0, -0.0, -1.0, f64::NEG_INFINITY, f64::NAN] {
+            assert!(atan2(zero, x).is_nan());
+        }
+        assert_eq!(atan2(zero, 1.0), 0.0);
+        assert_eq!(atan2(1.0, zero), FRAC_PI_2);
+    }
+    for sign in [1.0, -1.0] {
+        let infinity = sign * f64::INFINITY;
+        assert_eq!(atan2(sign, f64::INFINITY), 0.0);
+        assert_eq!(atan2(sign, f64::NEG_INFINITY), sign * PI);
+        assert_eq!(atan2(infinity, f64::INFINITY), sign * FRAC_PI_4);
+        assert_eq!(atan2(infinity, f64::NEG_INFINITY), sign * 3.0 * FRAC_PI_4);
+        assert!(atan2(f64::NAN, sign).is_nan());
+        assert!(atan2(sign, f64::NAN).is_nan());
+    }
+    assert!(evaluator.active_signals().is_empty());
+}
+
+#[test]
+fn transcendental_limits_do_not_raise_error_signals() {
+    use std::f64::consts::{FRAC_PI_2, PI};
+    let block = checked_block();
+    let mut evaluator = Evaluator::new(&block, IntegerDomain::signed_32()).unwrap();
+    let mut eval =
+        |name, x| real(scalar_builtin(&mut evaluator, name, vec![Value::Real(x)]).unwrap());
+    for sign in [1.0, -1.0] {
+        let infinity = sign * f64::INFINITY;
+        for name in ["sin", "cos", "tan", "asin", "acos"] {
+            assert!(eval(name, infinity).is_nan());
+            assert!(eval(name, f64::NAN).is_nan());
+        }
+        assert_eq!(eval("atan", infinity), sign * FRAC_PI_2);
+        assert_eq!(eval("sinh", infinity), infinity);
+        assert_eq!(eval("cosh", infinity), f64::INFINITY);
+        assert_eq!(eval("tanh", infinity), sign);
+        assert_eq!(eval("asinSafe", infinity), sign * FRAC_PI_2);
+        assert_eq!(
+            eval("acosSafe", infinity),
+            if sign < 0.0 { PI } else { 0.0 }
+        );
+        assert!(eval("tan", sign * FRAC_PI_2).is_finite());
+        assert_eq!(eval("tanSafe", sign * FRAC_PI_2), infinity);
+        assert_eq!(eval("tanSafe", infinity), infinity);
+        for name in [
+            "tanSafe", "asinSafe", "acosSafe", "atan", "sinh", "cosh", "tanh",
+        ] {
+            assert!(eval(name, f64::NAN).is_nan());
+        }
+    }
+    assert!(evaluator.active_signals().is_empty());
 }

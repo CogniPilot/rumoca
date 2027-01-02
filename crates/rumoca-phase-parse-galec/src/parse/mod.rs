@@ -5,7 +5,7 @@
 //! an opaque document that exposes only positioned diagnostics/navigation.
 //! This phase never parses Modelica or constructs DAE/Solve.
 //!
-//! The only overridden trait method is the start symbol `block`; every other
+//! Semantic actions verify explicit operator dimensions. Each nested
 //! nonterminal is converted purely by `%nt_type` + a `TryFrom` builder. Because
 //! parol 4.2.2 emits child conversions as
 //! `.try_into().map_err(parol_runtime::ParolError::UserError)?`, every builder
@@ -16,6 +16,7 @@ mod block;
 mod errors;
 mod expr;
 pub(crate) mod generated;
+mod operators;
 mod refs;
 mod span;
 mod stmt;
@@ -23,11 +24,12 @@ mod token;
 
 pub use errors::GalecSyntaxError;
 
-use generated::galec_grammar_trait;
+use generated::galec_grammar_trait as g;
 
 /// User grammar struct: collects the single top-level [`rumoca_ir_galec::ast::Block`].
 #[derive(Debug, Default)]
 pub(crate) struct GalecGrammar {
+    operators: operators::Operators,
     /// The parsed block, populated by the `block` semantic action.
     pub(crate) block: Option<rumoca_ir_galec::ast::Block>,
     /// When set, the `name_headed_statement` action records the right-hand side
@@ -41,16 +43,63 @@ pub(crate) struct GalecGrammar {
     captured_rhs: Option<rumoca_ir_galec::ast::Expression>,
 }
 
-impl galec_grammar_trait::GalecGrammarTrait for GalecGrammar {
+impl g::GalecGrammarTrait for GalecGrammar {
     /// The start symbol receives the raw generated struct (auto-conversion only
     /// fires for a nonterminal consumed as a child; the root has no parent), so
     /// convert manually and bridge the builder error via parol's user channel.
-    fn block(&mut self, arg: &galec_grammar_trait::Block) -> parol_runtime::Result<()> {
-        self.block = Some(
-            arg.try_into()
-                .map_err(parol_runtime::ParolError::UserError)?,
-        );
+    fn block(&mut self, arg: &g::Block) -> parol_runtime::Result<()> {
+        let block = arg
+            .try_into()
+            .map_err(parol_runtime::ParolError::UserError)?;
+        self.operators.finish(&block)?;
+        self.block = Some(block);
         Ok(())
+    }
+
+    fn state_entity_declaration(
+        &mut self,
+        arg: &g::StateEntityDeclaration,
+    ) -> parol_runtime::Result<()> {
+        self.operators.declare(&arg.variable_declaration, false);
+        Ok(())
+    }
+    fn local_variable_declaration(
+        &mut self,
+        arg: &g::LocalVariableDeclaration,
+    ) -> parol_runtime::Result<()> {
+        self.operators.declare(&arg.variable_declaration, true);
+        Ok(())
+    }
+    fn parameter_declaration(
+        &mut self,
+        arg: &g::ParameterDeclaration,
+    ) -> parol_runtime::Result<()> {
+        self.operators.declare(&arg.variable_declaration, true);
+        Ok(())
+    }
+    fn function_declaration(&mut self, _: &g::FunctionDeclaration) -> parol_runtime::Result<()> {
+        self.operators.end_function();
+        Ok(())
+    }
+    fn neg(&mut self, arg: &g::Neg) -> parol_runtime::Result<()> {
+        self.operators.neg(arg)
+    }
+    fn power_expr(&mut self, arg: &g::PowerExpr) -> parol_runtime::Result<()> {
+        self.operators.power(arg)
+    }
+    fn additive_expr(&mut self, arg: &g::AdditiveExpr) -> parol_runtime::Result<()> {
+        self.operators.chain(
+            &arg.multiplicative_expr,
+            arg.additive_expr_list.iter().map(operators::additive),
+        )
+    }
+    fn multiplicative_expr(&mut self, arg: &g::MultiplicativeExpr) -> parol_runtime::Result<()> {
+        self.operators.chain(
+            &arg.power_expr,
+            arg.multiplicative_expr_list
+                .iter()
+                .map(operators::multiplicative),
+        )
     }
 
     /// Capture the right-hand side of a `name := expr` assignment when
@@ -60,16 +109,12 @@ impl galec_grammar_trait::GalecGrammarTrait for GalecGrammar {
     /// disabled, this fires only for the wrapper's single well-formed
     /// assignment, so no garbage is captured on malformed input.
     #[cfg(test)]
-    fn name_headed_statement(
-        &mut self,
-        arg: &galec_grammar_trait::NameHeadedStatement,
-    ) -> parol_runtime::Result<()> {
+    fn name_headed_statement(&mut self, arg: &g::NameHeadedStatement) -> parol_runtime::Result<()> {
         if !self.capture_rhs {
             return Ok(());
         }
-        if let galec_grammar_trait::NameHeadedStatementGroup::NameHeadedStatementOptColonEquExpression(
-            assignment,
-        ) = &arg.name_headed_statement_group
+        if let g::NameHeadedStatementGroup::NameHeadedStatementOptColonEquExpression(assignment) =
+            &arg.name_headed_statement_group
         {
             self.captured_rhs = Some(assignment.expression.clone());
         }
@@ -108,7 +153,7 @@ pub(crate) fn parse_expression(
     file_name: &str,
 ) -> Result<rumoca_ir_galec::ast::Expression, GalecSyntaxError> {
     let wrapped = format!(
-        "block ExprProbe\nprotected\npublic\nmethod DoStep\nalgorithm\nprobe := {source};\nend DoStep;\nend ExprProbe;\n"
+        "block ExprProbe\nprotected\npublic\nfunction DoStep\nprotected\nalgorithm\nprobe := {source};\nend DoStep;\nend ExprProbe;\n"
     );
     let mut grammar = GalecGrammar {
         capture_rhs: true,

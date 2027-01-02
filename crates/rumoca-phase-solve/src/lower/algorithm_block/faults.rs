@@ -1,6 +1,6 @@
 //! Fault-visible state.
 //!
-//! When Recalibrate or DoStep faults, the GALEC interpreter keeps every block
+//! When a non-atomic function faults, the GALEC interpreter keeps every block
 //! write and raised signal evaluated before the fault, and the block stays
 //! started. Top-level statements store as they go, so the Solve evaluator
 //! keeps those too. A value-only region (an `if` or `for` body, a lazy
@@ -724,8 +724,12 @@ fn call_summary(scope: &MethodScope<'_>, ctx: &Ctx, call: &FunctionCall) -> Summ
         }
     } else {
         match Builtin::of(call) {
-            Some(Builtin::IntegerDivision(_)) => FAULT,
-            Some(Builtin::ToInteger) => EFFECT,
+            Some(Builtin::ToReal)
+                if super::check::real_conversion_may_signal(scope.scope.arithmetic) =>
+            {
+                EFFECT
+            }
+            Some(Builtin::IntegerDivision(_) | Builtin::ToInteger) => EFFECT,
             Some(_) => NOTHING,
             None => FAULT.or(EFFECT),
         }

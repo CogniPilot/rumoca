@@ -11,8 +11,8 @@
 						<xs:choice minOccurs="1" maxOccurs="unbounded">
 							<xs:element ref="ObjectFile" minOccurs="1" maxOccurs="1"/>
 							<xs:element ref="SourceFileReference" minOccurs="0" maxOccurs="unbounded"/>
-							<!-- This source file Reference is related to simulation code, tool
-								specific code, etc. in opposite to the ObjectFile element the presence of
+							<!-- This source file Reference is related to simulation code, tool 
+								specific code, etc. in opposite to the ObjectFile element the presence of 
 								the files in the Production code Manifest are MANDATORY -->
 						</xs:choice>
 						<xs:attribute name="id" type="efmiIdentifierType" use="required"/>

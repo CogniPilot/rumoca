@@ -3,7 +3,7 @@
 	<xs:include schemaLocation="efmiModelRepresentationKind.xsd"/>
 	<xs:include schemaLocation="efmiIdentifierType.xsd"/>
 	<xs:include schemaLocation="efmiManifestAttributes.xsd"/>
-
+	
 	<xs:element name="Content">
 		<xs:complexType>
 			<xs:sequence>

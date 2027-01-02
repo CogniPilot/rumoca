@@ -325,6 +325,7 @@ fn render_algorithm_code_source_files(
     dae: &Dae,
     model_name: &str,
 ) -> anyhow::Result<Vec<RenderedTargetFile>> {
+    manifest.ensure_algorithm_source_preview()?;
     let capabilities = manifest
         .capabilities
         .as_ref()

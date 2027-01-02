@@ -511,10 +511,22 @@ fn galec_target_renders_alg_and_wellformed_manifest_for_discrete_fixture() {
     // the root `__content.xml` registry through the declarative checksum web
     // (contract §9 WI-5).
     let alg = find_rendered_file(&files, &format!("AlgorithmCode/{DISCRETE_SMOKE_MODEL}.alg"));
-    assert!(
-        alg.content.contains("method DoStep"),
-        "galec .alg output must contain the DoStep method:\n{}",
-        alg.content
+    let functions: Vec<_> = alg
+        .content
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("function "))
+        .collect();
+    assert_eq!(
+        functions,
+        [
+            "InitializeConstants",
+            "InitializeTunableParameters",
+            "InitializeDependentParameters",
+            "InitializeInputs",
+            "InitializeStatesAndOutputs",
+            "DoStep",
+        ],
+        "Beta 2 lifecycle for the discrete fixture"
     );
 
     let manifest = find_rendered_file(&files, "AlgorithmCode/manifest.xml");

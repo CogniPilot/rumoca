@@ -1,0 +1,64 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Rumoca generated-output review, ProductGraph host profile",
+  "description": "A configuration and trace index for independent review. Replay checks the particular fixture, artifact set and relationships.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "format", "credit", "reported_revision", "dirty", "compiler_sha256",
+    "inputs_sha256", "artifacts_sha256", "solve_blake3", "reference_solve_blake3",
+    "profile", "choices", "trace", "results", "open"
+  ],
+  "properties": {
+    "format": {"const": "rumoca.host-evidence.v1"},
+    "credit": {"const": "none"},
+    "reported_revision": {"type": "string", "pattern": "^[a-f0-9]{40}$"},
+    "dirty": {"type": "boolean"},
+    "compiler_sha256": {"$ref": "#/$defs/digest"},
+    "inputs_sha256": {
+      "$ref": "#/$defs/files",
+      "required": ["Cargo.lock", "driver.c", "ProductGraph.mo", "assurance.schema.json", "assurance_replay.py"]
+    },
+    "artifacts_sha256": {
+      "$ref": "#/$defs/files",
+      "required": ["report.json", "host/compiler.log", "host/target/target.toml", "host/step.elf", "host/test"]
+    },
+    "solve_blake3": {"$ref": "#/$defs/digest"},
+    "reference_solve_blake3": {"$ref": "#/$defs/digest"},
+    "profile": {"type": "string", "minLength": 1},
+    "choices": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"enum": ["portable", "scalar", "tiled"]}},
+    "trace": {"type": "array", "minItems": 3, "maxItems": 3, "uniqueItems": true, "items": {"$ref": "#/$defs/link"}},
+    "results": {
+      "description": "JSON pointers into report.json for the operational requirement examples.",
+      "const": {
+        "G1.step": "/replays/host/rebuild/oracle_and_nonfinite_recovery_passed",
+        "G2": "/replays/host/rebuild/graph",
+        "G2.reject": "/negative_controls",
+        "V1": "/replays/host/rebuild/workspace"
+      }
+    },
+    "open": {
+      "const": [
+        "independent-review", "read-sets-and-initialization", "fault-rollback",
+        "coverage", "target-integration", "MISRA", "eFMI", "tool-qualification-decision"
+      ]
+    }
+  },
+  "$defs": {
+    "digest": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "files": {"type": "object", "additionalProperties": {"$ref": "#/$defs/digest"}},
+    "link": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["requirement", "model_anchor", "site", "c_lines", "test", "result"],
+      "properties": {
+        "requirement": {"enum": ["PG-01", "PG-02", "PG-03"]},
+        "model_anchor": {"type": "string", "pattern": "^ProductGraph\\.mo:[0-9]+:[0-9]+-[0-9]+:[0-9]+$"},
+        "site": {"type": ["string", "null"], "pattern": "^f[0-9]+\\.d[0-9]+$"},
+        "c_lines": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "integer", "minimum": 1}},
+        "test": {"const": "driver.c:check"},
+        "result": {"const": "G1.step"}
+      }
+    }
+  }
+}

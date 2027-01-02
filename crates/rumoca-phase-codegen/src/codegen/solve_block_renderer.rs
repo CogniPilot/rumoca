@@ -4,11 +4,12 @@
 //! The Algorithm Code view still supplies the header ABI and the C symbol
 //! policy, so the block struct, its field names and the method signatures are
 //! the ones the GALEC-derived export already ships. The Solve view supplies
-//! what the method bodies execute: the block slot table, the three method
+//! what the method bodies execute: the block slot table, the six method
 //! programs and the function owners.
 
 #[cfg(test)]
 mod call_level_tests;
+mod frame;
 #[cfg(test)]
 mod frame_member_tests;
 #[cfg(test)]
@@ -16,15 +17,17 @@ mod nan_payload_tests;
 #[cfg(test)]
 mod nested_carry_tests;
 mod pass_through;
+use frame::place_frame;
 
 use std::collections::{BTreeMap, HashSet};
 
 use minijinja::Value;
 use rumoca_ir_galec::package::AlgorithmCodePackage;
 use rumoca_ir_solve::{
-    SolveAlgorithmBlock, SolveAlgorithmBlockDigest, SolveArithmeticProfile, SolvePureCallTable,
-    SolveStorageClass, SolveValueType, TypedProgram,
+    SolveAlgorithmBlock, SolveAlgorithmBlockDigest, SolveArithmeticProfile, SolveBlockMethodKind,
+    SolveBlockWorkspace, SolvePureCallTable, SolveStorageClass, SolveValueType, TypedProgram,
 };
+use rumoca_phase_solve::RefinedAlgorithmBlock;
 use serde::Serialize;
 
 use super::{CodegenError, render_inline};
@@ -50,8 +53,11 @@ struct SolveBlockView<'a> {
     /// Each function owner's status slots in its body, in signal order
     /// (#483 EL007): a fault stores them to its status outputs.
     status_slots: Vec<Vec<usize>>,
-    startup: &'a TypedProgram,
-    recalibrate: &'a TypedProgram,
+    initialize_constants: &'a TypedProgram,
+    initialize_tunable_parameters: &'a TypedProgram,
+    initialize_dependent_parameters: &'a TypedProgram,
+    initialize_inputs: &'a TypedProgram,
+    initialize_states_and_outputs: &'a TypedProgram,
     do_step: &'a TypedProgram,
     functions: &'a SolvePureCallTable,
     /// Same-root issued levels, indexed by dense function owner id.
@@ -66,20 +72,46 @@ pub struct SolveBlockTemplateRenderer {
     context: Value,
 }
 
+/// Only the issuing Solve phase can certify a source/executable pair.
+pub(super) fn require_refinement(
+    source: &rumoca_ir_galec::package::CheckedAlgorithmBlock,
+    issued: &rumoca_phase_solve::RefinedAlgorithmBlock,
+) -> Result<(), CodegenError> {
+    if !issued.refines(source) {
+        return Err(CodegenError::template(
+            "Solve refinement does not match checked Algorithm Code",
+        ));
+    }
+    Ok(())
+}
+
+pub(super) fn require_deployment(
+    package: &AlgorithmCodePackage,
+    issued: &RefinedAlgorithmBlock,
+) -> Result<(), CodegenError> {
+    require_refinement(package.checked_block(), issued)?;
+    if !issued.refines_package(package) {
+        return Err(CodegenError::template(
+            "Solve refinement does not match the issued deployment policy or product choices",
+        ));
+    }
+    Ok(())
+}
+
 impl SolveBlockTemplateRenderer {
     /// `block` must be the refinement of `package`.
     pub fn new(
         package: &AlgorithmCodePackage,
-        block: &SolveAlgorithmBlock,
+        block: &rumoca_phase_solve::RefinedAlgorithmBlock,
         sources: &rumoca_core::SourceMap,
     ) -> Result<Self, CodegenError> {
-        let issued = super::verify_refinement(package.checked_block(), block)?;
+        require_deployment(package, block)?;
         let algorithm_code = crate::views::algorithm_code::AlgorithmCodeView::new(package, sources)
             .map_err(CodegenError::template)?;
         Ok(Self {
             context: minijinja::context! {
                 algorithm_code => Value::from_serialize(algorithm_code),
-                solve_block => solve_block_value(&issued, sources)?,
+                solve_block => solve_block_value(block, sources)?,
                 ir_kind => "solve_algorithm_block",
             },
         })
@@ -117,8 +149,45 @@ fn render_direct_fixture(context: &Value, name: &str) -> String {
 /// The template view of a refined Solve block, with the Modelica trace of
 /// every operation's provenance (SPEC_0034 GAL-032) keyed `source:start:end`.
 pub(super) fn solve_block_value(
+    block: &RefinedAlgorithmBlock,
+    sources: &rumoca_core::SourceMap,
+) -> Result<Value, CodegenError> {
+    let sharing = if block.shared_calls().is_empty() {
+        None
+    } else {
+        let logical = block.logical_program().digest().map_err(|error| {
+            CodegenError::template(format!("logical Solve block digest: {error}"))
+        })?;
+        Some(Sharing {
+            logical_digest: logical.to_string(),
+            representatives: block.shared_calls().iter().map(|entry| entry.2).collect(),
+        })
+    };
+    project_block(block, sources, block.workspace(), sharing)
+}
+
+#[cfg(test)]
+fn fixture_block_value(
     block: &SolveAlgorithmBlock,
     sources: &rumoca_core::SourceMap,
+) -> Result<Value, CodegenError> {
+    let plan = block
+        .workspace_layout(false)
+        .map_err(CodegenError::template)?;
+    project_block(block, sources, &plan, None)
+}
+
+#[derive(Serialize)]
+struct Sharing {
+    logical_digest: String,
+    representatives: Vec<usize>,
+}
+
+fn project_block(
+    block: &SolveAlgorithmBlock,
+    sources: &rumoca_core::SourceMap,
+    workspace: &SolveBlockWorkspace,
+    sharing: Option<Sharing>,
 ) -> Result<Value, CodegenError> {
     let mut status_bits = 0..;
     let slots = block
@@ -135,13 +204,26 @@ pub(super) fn solve_block_value(
                 .flatten(),
         })
         .collect();
-    let call_levels = block.call_levels();
+    let call_levels = workspace.levels();
     let view = SolveBlockView {
         arithmetic: block.arithmetic(),
         slots,
-        startup: block.startup().program(),
-        recalibrate: block.recalibrate().program(),
-        do_step: block.do_step().program(),
+        initialize_constants: block
+            .method(SolveBlockMethodKind::InitializeConstants)
+            .program(),
+        initialize_tunable_parameters: block
+            .method(SolveBlockMethodKind::InitializeTunableParameters)
+            .program(),
+        initialize_dependent_parameters: block
+            .method(SolveBlockMethodKind::InitializeDependentParameters)
+            .program(),
+        initialize_inputs: block
+            .method(SolveBlockMethodKind::InitializeInputs)
+            .program(),
+        initialize_states_and_outputs: block
+            .method(SolveBlockMethodKind::InitializeStatesAndOutputs)
+            .program(),
+        do_step: block.method(SolveBlockMethodKind::DoStep).program(),
         functions: block.functions(),
         call_levels: call_levels.levels(),
         function_levels: call_levels.deepest(),
@@ -172,32 +254,14 @@ pub(super) fn solve_block_value(
     collect_traces(&json, &resolver, &mut traces);
     collect_literals(&json, &mut literals);
     mark_aliased_loads(&mut json);
-    pass_through::mark_pass_through(&mut json);
-    for (owner, program) in [
-        ("/startup", block.startup().program()),
-        ("/recalibrate", block.recalibrate().program()),
-        ("/do_step", block.do_step().program()),
-    ] {
-        if let Some(owner) = json.pointer_mut(owner) {
-            place_frame(owner, program)?;
-        }
-    }
-    if let Some(owners) = json
-        .pointer_mut("/functions/owners")
-        .and_then(serde_json::Value::as_array_mut)
-    {
-        for (owner, issued) in owners.iter_mut().zip(block.functions().owners()) {
-            if let Some(body) = owner.get_mut("body") {
-                place_frame(body, issued.body())?;
-            }
-        }
-    }
+    place_block_frames(&mut json, block, workspace)?;
     mark_region_links(&mut json);
     let digest = block
         .digest()
         .map_err(|error| CodegenError::template(format!("Solve block digest: {error}")))?;
     Ok(Value::from_serialize(TracedView {
         view: json,
+        sharing,
         traces,
         literals,
         digest: digest.to_string(),
@@ -205,8 +269,52 @@ pub(super) fn solve_block_value(
     }))
 }
 
+/// Place only the frames and lifecycle boundaries issued by Solve.
+fn place_block_frames(
+    json: &mut serde_json::Value,
+    block: &SolveAlgorithmBlock,
+    workspace: &SolveBlockWorkspace,
+) -> Result<(), CodegenError> {
+    for ((path, method), frame) in [
+        "/initialize_constants",
+        "/initialize_tunable_parameters",
+        "/initialize_dependent_parameters",
+        "/initialize_inputs",
+        "/initialize_states_and_outputs",
+        "/do_step",
+    ]
+    .into_iter()
+    .zip(block.methods())
+    .zip(workspace.methods())
+    {
+        let owner = json
+            .pointer_mut(path)
+            .ok_or_else(|| CodegenError::template(format!("missing Solve method at {path}")))?;
+        owner["boundary"] = serde_json::to_value(method.boundary())
+            .map_err(|error| CodegenError::template(error.to_string()))?;
+        place_frame(owner, frame, workspace.compact())?;
+    }
+    let owners = json
+        .pointer_mut("/functions/owners")
+        .and_then(serde_json::Value::as_array_mut)
+        .ok_or_else(|| CodegenError::template("missing Solve function owners"))?;
+    if owners.len() != workspace.functions().len() {
+        return Err(CodegenError::template(
+            "Solve function frame count mismatch",
+        ));
+    }
+    for (owner, frame) in owners.iter_mut().zip(workspace.functions()) {
+        let body = owner
+            .get_mut("body")
+            .ok_or_else(|| CodegenError::template("missing Solve function body"))?;
+        place_frame(body, frame, workspace.compact())?;
+    }
+    Ok(())
+}
+
 #[derive(Serialize)]
 struct TracedView {
+    sharing: Option<Sharing>,
     #[serde(flatten)]
     view: serde_json::Value,
     traces: BTreeMap<String, crate::views::source_trace::SourceTrace>,
@@ -524,49 +632,6 @@ fn mark_fold_in_place(program: &mut serde_json::Map<String, serde_json::Value>) 
             }
         }
     }
-}
-
-/// Copy an owner's issued frame (Solve IR's `TypedProgram::frame_layout`) onto
-/// its serialized form, where the templates read it: `pools` and
-/// `frame_members` on the owner, and `pool_of` on the owner and on every
-/// program nested in it. Nothing is decided here.
-fn place_frame(owner: &mut serde_json::Value, program: &TypedProgram) -> Result<(), CodegenError> {
-    let issued = program.frame_layout().map_err(CodegenError::template)?;
-    let form = |error: serde_json::Error| CodegenError::template(format!("frame layout: {error}"));
-    for pooled in issued.programs() {
-        let pointer: String = pooled
-            .path()
-            .iter()
-            .map(|step| {
-                format!(
-                    "/operations/{}/operation/{}/body",
-                    step.operation(),
-                    step.region().field()
-                )
-            })
-            .collect();
-        let nested = owner
-            .pointer_mut(&pointer)
-            .and_then(serde_json::Value::as_object_mut)
-            .ok_or_else(|| {
-                CodegenError::template(format!("frame pools: no program at {pointer}"))
-            })?;
-        nested.insert(
-            "pool_of".to_owned(),
-            serde_json::to_value(pooled.pool_of()).map_err(form)?,
-        );
-    }
-    if let Some(fields) = owner.as_object_mut() {
-        fields.insert(
-            "pools".to_owned(),
-            serde_json::to_value(issued.pools()).map_err(form)?,
-        );
-        fields.insert(
-            "frame_members".to_owned(),
-            serde_json::to_value(issued.members()).map_err(form)?,
-        );
-    }
-    Ok(())
 }
 
 /// Borrow checked typed Real bit patterns from the serialized value view.

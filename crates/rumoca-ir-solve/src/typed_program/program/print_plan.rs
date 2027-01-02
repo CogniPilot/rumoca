@@ -267,6 +267,8 @@ pub struct SolvePrintPlan {
     static_axis_ends: BTreeMap<usize, Vec<Option<i64>>>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     assigned_dispatches: BTreeMap<usize, region_dispatch::AssignedDispatch>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    matrix_products: BTreeMap<usize, tensor::MatrixProduct>,
     #[serde(skip_serializing_if = "matrix_rows::MatrixRows::is_empty")]
     matrix_rows: matrix_rows::MatrixRows,
     #[serde(skip_serializing_if = "row_updates::RowUpdates::is_empty")]
@@ -454,6 +456,10 @@ impl SolvePrintPlan {
                 .filter_map(|(i, op)| {
                     Some((i, region_dispatch::AssignedDispatch::of(op.operation())?))
                 })
+                .collect(),
+            matrix_products: operations
+                .iter()
+                .filter_map(|op| tensor::matrix_product(op.operation(), register_types))
                 .collect(),
             matrix_rows: matrix_rows::MatrixRows::of(register_types, operations),
             row_updates: storage.fusion().row_updates().clone(),

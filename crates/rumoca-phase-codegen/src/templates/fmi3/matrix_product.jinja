@@ -1,12 +1,9 @@
 {#- Follows the whitespace convention stated in `typed_arithmetic.jinja`. -#}
 {#- The dense matrix product every typed tensor `matrix_multiply` calls.
 
-    Each element sums its products in inner order from zero, exactly as a
-    dot product would, on every path: the vector tile keeps one lane per
-    element, and the edge rows and columns accumulate the same way. Only the
-    loop order differs, so every build and every backend agrees bit for bit
-    when contraction is off, which the pragmas below hold for this kernel as
-    for the other generated kernels. -#}
+    The first product seeds each ordered sum. Adding it to +0 would lose
+    the sign of a negative zero. The vector tile keeps one lane per element
+    and uses the same inner order as the edge rows and columns. -#}
 {%- macro matrix_product(device) -%}
 {% from "fmi-c-kernel.jinja" import device_qualifier -%}
 {#- A CUDA device unit (`device` other than the c-ode host unit) prints
@@ -37,8 +34,8 @@ typedef double RmcProductVector __attribute__((vector_size(8 * RMC_PRODUCT_LANES
 #endif
 #endif
 #define RMC_PRODUCT_EDGE(T, row, first) \
-    for (size_t j=(first); j<columns; ++j) c[(row)*columns+j]=0; \
-    for (size_t k=0; k<inner; ++k) { \
+    for (size_t j=(first); j<columns; ++j) c[(row)*columns+j]=inner ? a[(row)*inner]*b[j] : (T)0; \
+    for (size_t k=1; k<inner && (first)<columns; ++k) { \
         const T scale=a[(row)*inner+k]; \
         for (size_t j=(first); j<columns; ++j) c[(row)*columns+j]+=scale*b[k*columns+j]; \
     }
@@ -61,10 +58,17 @@ __attribute__((unused))
                 memcpy(&b0, &b[k*columns+j0], sizeof b0);
                 memcpy(&b1, &b[k*columns+j0+RMC_PRODUCT_LANES], sizeof b1);
                 const double a0=a[i*inner+k], a1=a[(i+1)*inner+k], a2=a[(i+2)*inner+k], a3=a[(i+3)*inner+k];
-                c00+=a0*b0; c01+=a0*b1;
-                c10+=a1*b0; c11+=a1*b1;
-                c20+=a2*b0; c21+=a2*b1;
-                c30+=a3*b0; c31+=a3*b1;
+                if (k==0) {
+                    c00=a0*b0; c01=a0*b1;
+                    c10=a1*b0; c11=a1*b1;
+                    c20=a2*b0; c21=a2*b1;
+                    c30=a3*b0; c31=a3*b1;
+                } else {
+                    c00+=a0*b0; c01+=a0*b1;
+                    c10+=a1*b0; c11+=a1*b1;
+                    c20+=a2*b0; c21+=a2*b1;
+                    c30+=a3*b0; c31+=a3*b1;
+                }
             }
             memcpy(&c[i*columns+j0], &c00, sizeof c00); memcpy(&c[i*columns+j0+RMC_PRODUCT_LANES], &c01, sizeof c01);
             memcpy(&c[(i+1)*columns+j0], &c10, sizeof c10); memcpy(&c[(i+1)*columns+j0+RMC_PRODUCT_LANES], &c11, sizeof c11);

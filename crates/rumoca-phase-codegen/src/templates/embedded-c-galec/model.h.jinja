@@ -2,8 +2,8 @@
     `model.h.jinja`'s declarations, names, types and order, then the status
     word; the instance-owned working memory that follows is generated from
     the Solve programs (one frame per method, overlaid in a union because the
-    three methods never run together on one State, one frame per function,
-    and the Startup backup). Nothing is on the stack except scalar
+    six functions never run together on one State, one frame per function,
+    and the InitializeStatesAndOutputs backup). Nothing is on the stack except scalar
     temporaries. -#}
 {%- import "galec-c-symbols.jinja" as c_symbol_policy -%}
 {%- import "galec-solve-c.jinja" as solve_c -%}
@@ -23,7 +23,7 @@
  * GALEC-derived embedded C export (SPEC_0034 GAL-024), printed from the
  * refined Solve block (DAE -> GALEC -> Solve IR -> C).
  * NOT an eFMI Production Code container.
- * Designed for the MISRA C:2023 assurance profile in SPEC_0034 GAL-029/030.
+ * Designed for the MISRA C:2025 assurance profile in SPEC_0034 GAL-029/030.
  * MISRA compliance and DO-178C compliance are not claimed.
  * Target syntax and layout are owned by this template. */{% endblock %}
 /* Solve program digest ({{ solve_block.digest_algorithm }}): {{ solve_block.digest }}
@@ -43,6 +43,9 @@
 /* Instance-owned working memory: every Solve register and temporary array. */
 {%- for owner in solve_block.functions.owners %}
 
+{%- if owner.body.workspace is defined %}
+/* Solve workspace fn{{ owner.id }} {{ owner.body.workspace_json }} */
+{% endif -%}
 struct {{ c_model }}RumocaGalecFn{{ owner.id }} {
     bool rumoca_galec_unused;
 {{- solve_c.members(owner.body, "rumoca_galec_") }}
@@ -50,20 +53,26 @@ struct {{ c_model }}RumocaGalecFn{{ owner.id }} {
 };
 {%- endfor %}
 
-/* What a failed Startup restores. */
+/* What a failed InitializeStatesAndOutputs restores. */
 struct {{ c_model }}RumocaGalecBackup {
     bool rumoca_galec_unused;
-{%- for variable in algorithm_code.variables %}
-    {{ c_type(variable.kind) }} {{ symbol(c_state_symbols, variable.name) }}{% for size in variable.dimensions %}[{{ size }}]{% endfor %};
+{%- for id in solve_block.initialize_states_and_outputs.boundary.backup %}
+{%- set slot = solve_block.slots[id] %}
+    {{ "int32_t" if slot.value_type.scalar.kind == "integer" else solve_c.ctype(slot.value_type) }} {{ symbol(c_state_symbols, slot.name) }}{% for size in slot.value_type.dimensions %}[{{ size }}]{% endfor %};
 {%- endfor %}
 };
-{%- for method, prog in [("startup", solve_block.startup), ("recalibrate", solve_block.recalibrate), ("dostep", solve_block.do_step)] %}
+{%- set lifecycle = [("initialize_constants", solve_block.initialize_constants), ("initialize_tunable_parameters", solve_block.initialize_tunable_parameters), ("initialize_dependent_parameters", solve_block.initialize_dependent_parameters), ("initialize_inputs", solve_block.initialize_inputs), ("initialize_states_and_outputs", solve_block.initialize_states_and_outputs), ("dostep", solve_block.do_step)] %}
+{%- for method, prog in lifecycle %}
 
+{%- if prog.workspace is defined %}
+/* Solve workspace {{ method }} {{ prog.workspace_json }} */
+{% endif -%}
 struct {{ c_model }}RumocaGalec{{ method | capitalize }} {
     bool rumoca_galec_st[6]; /* the method's six signal status bits */
-{%- if method == "startup" %}
-    struct {{ c_model }}RumocaGalecBackup backup; /* only Startup restores */
+{%- if prog.boundary.rollback %}
+    struct {{ c_model }}RumocaGalecBackup backup; /* only InitializeStatesAndOutputs restores */
 {%- endif %}
+{{- solve_c.matrix_fields(prog, solve_block.slots, c_state_symbols, "declare") }}
 {{- solve_c.members(prog, "rumoca_galec_") }}
 {{- solve_c.pools(prog) }}
 };
@@ -71,9 +80,9 @@ struct {{ c_model }}RumocaGalec{{ method | capitalize }} {
 
 typedef struct {
     union {
-        struct {{ c_model }}RumocaGalecStartup startup;
-        struct {{ c_model }}RumocaGalecRecalibrate recalibrate;
-        struct {{ c_model }}RumocaGalecDostep dostep;
+{%- for method, prog in lifecycle %}
+        struct {{ c_model }}RumocaGalec{{ method | capitalize }} {{ method }};
+{%- endfor %}
     } methods;
 {#- One union per call level: a call chain climbs levels strictly, so the
     frames of one level are never live together. #}
@@ -97,15 +106,21 @@ typedef struct {{ c_model }}StateTag {
 
 #define RUMOCA_{{ c_model | upper }}_SCRATCH_BYTES ((uint32_t)sizeof({{ c_model }}Scratch))
 
-/* Call order and preconditions (SPEC_0034 GAL-020 and the Solve contract):
- * set every input and tunable parameter in the state before calling
- * _startup; it defines everything else it publishes and, like every method,
- * saturates each declared range at its return, inputs included. A method
- * that faults sets RUMOCA_GALEC_FAULT in rumoca_galec_error_signal_status:
- * a failed _startup restores the state it found except the signals it raised,
- * the other methods keep what they stored before the fault. */
+/* Pass a valid, aligned State pointer with exclusive access for each call.
+ * Initialize the instance with {0} before its first lifecycle sequence so
+ * even a first-call rollback has defined entry values. Initialize host
+ * overrides before any method that consumes them.
+ * Default initialization order, followed by sampling. A host may supply
+ * all tunable parameters or all inputs instead of their default initializer.
+ * Check rumoca_galec_error_signal_status after each call before continuing.
+ * After tuning, recompute dependent parameters before the next sample. */
+{%- for method, prog in lifecycle %}
+void {{ c_model }}_{{ method }}({{ c_model }}State *self);
+{%- endfor %}
+
+/* Non-interface convenience functions. Supply inputs before _startup.
+ * _recalibrate recomputes dependent parameters only. */
 void {{ c_model }}_startup({{ c_model }}State *self);
 void {{ c_model }}_recalibrate({{ c_model }}State *self);
-void {{ c_model }}_dostep({{ c_model }}State *self);
 
 #endif

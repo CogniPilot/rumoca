@@ -6,13 +6,9 @@
 //! grammar (literal positive indices, no whitespace), declaration
 //! uniqueness per namespace, and block-interface ordering.
 //!
-//! Two reserved surfaces apply (S-2.5): declarations in the function
-//! namespace (functions, compartments, parameters, locals, error signals,
-//! iterators, closures) must avoid builtins (ordinary functions, S-2.9),
-//! Appendix C reservations, and the predefined signal names; state entities
-//! are a SEPARATE namespace always accessed via `self.` (S-2.5 R-2) and MAY
-//! share those names — only the lexical surface (keywords, reserved
-//! keywords, `__` prefix) binds them.
+//! Beta 2 §3.7 requires block variables and functions to have distinct
+//! names. Locals can shadow block variables, never functions. Iterator
+//! names can be reused in sibling loops, never nested loops.
 //!
 //! Reference sites are NOT name-checked here — they legitimately name
 //! reserved things (builtin calls, predefined signals) and are covered by
@@ -36,7 +32,7 @@ enum ReservedSurface {
     /// The function namespace: keywords plus builtins, Appendix C names,
     /// and predefined signals.
     Full,
-    /// State entities: keywords, reserved keywords, and `__` only.
+    /// Legacy compartments, rejected separately in the lifecycle check.
     Lexical,
 }
 
@@ -110,9 +106,7 @@ fn check_identifier(
     }
 }
 
-/// Full `quoted-identifier` grammar check (G-1.21..G-1.24): content is
-/// `previous(scalarized)`, nested `derivative(…)`, or a scalarized
-/// reference; fixed dimensions are literal POSITIVE integers; no whitespace.
+/// Check quoted names against §3.2, including groups and dimensions.
 fn check_quoted(content: &str, location: &Location, diags: &mut Vec<GalecError>) {
     if let Some(reason) = quoted_content_error(content) {
         diags.push(GalecError::MalformedQuotedIdentifier {
@@ -136,76 +130,59 @@ fn quoted_content_error(content: &str) -> Option<&'static str> {
     check_quoted_form(content)
 }
 
-fn check_quoted_form(content: &str) -> Option<&'static str> {
-    if let Some(inner) = wrapped(content, "previous") {
-        return check_scalarized(inner);
+/// Parse nested qualifiers iteratively. A closing parenthesis completes
+/// an element, which can itself carry dimensions or end a containing group.
+fn check_quoted_form(mut rest: &str) -> Option<&'static str> {
+    let mut depth = 0usize;
+    loop {
+        let end = rest.find(['(', '[', '.', ',', ')']).unwrap_or(rest.len());
+        let (part, tail) = rest.split_at(end);
+        let body = part.trim_start_matches('_');
+        if !body.is_empty() && plain_identifier_shape_error(body).is_some() {
+            return Some("invalid name in quoted qualifier");
+        }
+        if let Some(inner) = tail.strip_prefix('(') {
+            depth += 1;
+            rest = inner;
+            continue;
+        }
+        if part.is_empty() {
+            return Some("empty element in quoted qualifier");
+        }
+        match quoted_suffix(tail, depth) {
+            Ok(next) => (rest, depth) = next,
+            Err(reason) => return Some(reason),
+        }
+        if rest.is_empty() {
+            return (depth != 0).then_some("unterminated group in quoted qualifier");
+        }
+        if !rest.starts_with('.') && !(depth > 0 && rest.starts_with(',')) {
+            return Some("unexpected separator in quoted qualifier");
+        }
+        rest = &rest[1..];
     }
-    if let Some(inner) = wrapped(content, "derivative") {
-        return check_higher_order(inner);
-    }
-    check_scalarized(content)
 }
 
-fn check_higher_order(content: &str) -> Option<&'static str> {
-    match wrapped(content, "derivative") {
-        Some(inner) => check_higher_order(inner),
-        None => check_scalarized(content),
-    }
-}
-
-/// `<keyword>(inner)` unwrapping; scalarized references contain no
-/// parentheses, so the prefix test cannot misfire.
-fn wrapped<'c>(content: &'c str, keyword: &str) -> Option<&'c str> {
-    let rest = content.strip_prefix(keyword)?;
-    let rest = rest.strip_prefix('(')?;
-    rest.strip_suffix(')')
-}
-
-/// Separator between the segments of a scalarized reference (GAL-015).
-const SCALARIZED_SEGMENT_SEPARATOR: char = '.';
-
-/// The single boundary parser for the GAL-015 dot-separated scalarized-
-/// reference convention inside quoted identifiers. The content is GALEC's
-/// own language surface (already-flattened text), not Modelica IR structure,
-/// so segmenting it here is legitimate — but only through this helper.
-fn scalarized_segments(content: &str) -> std::str::Split<'_, char> {
-    content.split(SCALARIZED_SEGMENT_SEPARATOR)
-}
-
-fn check_scalarized(content: &str) -> Option<&'static str> {
-    if content.is_empty() {
-        return Some("empty scalarized reference");
-    }
-    for segment in scalarized_segments(content) {
-        let (name_part, dims) = match segment.find('[') {
-            Some(open) => {
-                let closed = segment
-                    .strip_suffix(']')
-                    .map(|trimmed| &trimmed[open + 1..]);
-                let Some(dims) = closed else {
-                    return Some("unterminated `[` in scalarized reference");
-                };
-                (&segment[..open], Some(dims))
+/// Consume dimensions and closing groups for the just-completed element.
+fn quoted_suffix(mut rest: &str, mut depth: usize) -> Result<(&str, usize), &'static str> {
+    loop {
+        if let Some(dims) = rest.strip_prefix('[') {
+            let (indices, tail) = dims
+                .split_once(']')
+                .ok_or("unterminated dimensions in quoted qualifier")?;
+            if !indices.split(',').all(is_positive_integer) {
+                return Err("indices must be literal positive integers");
             }
-            None => (segment, None),
+            rest = tail;
+        }
+        let Some(tail) = rest.strip_prefix(')') else {
+            return Ok((rest, depth));
         };
-        if let Some(reason) = scalarized_segment_name_error(name_part) {
-            return Some(reason);
-        }
-        if let Some(dims) = dims
-            && !dims.split(',').all(is_positive_integer)
-        {
-            return Some("indices must be literal positive integers");
-        }
+        depth = depth
+            .checked_sub(1)
+            .ok_or("unmatched closing parenthesis in quoted qualifier")?;
+        rest = tail;
     }
-    None
-}
-
-/// Segment names are `identifier | keyword`: a plain identifier, or the
-/// `__`-prefixed keyword space (whose body is itself a plain identifier).
-fn scalarized_segment_name_error(name: &str) -> Option<&'static str> {
-    let body = name.strip_prefix("__").unwrap_or(name);
-    plain_identifier_shape_error(body).map(|_| "segment is not an identifier or keyword")
 }
 
 fn is_positive_integer(text: &str) -> bool {
@@ -232,9 +209,7 @@ fn check_interface(ctx: &BlockContext<'_>, diags: &mut Vec<GalecError>) {
     }
 }
 
-/// Interface + protected state entities share one namespace (S-2.5; it is
-/// separate from functions/compartments/builtins — those MAY share entity
-/// names, so only the lexical surface applies).
+/// Block variables and functions share one namespace (§3.7).
 fn check_state_entities(ctx: &BlockContext<'_>, diags: &mut Vec<GalecError>) {
     let mut seen: Vec<String> = Vec::new();
     let decls = ctx
@@ -245,7 +220,7 @@ fn check_state_entities(ctx: &BlockContext<'_>, diags: &mut Vec<GalecError>) {
         .chain(ctx.block.protected.iter().map(|e| &e.decl));
     for decl in decls {
         let location = variable_location(ctx, decl);
-        check_name(&decl.name, &location, ReservedSurface::Lexical, diags);
+        check_name(&decl.name, &location, ReservedSurface::Full, diags);
         note_duplicate(
             &mut seen,
             lexeme(&decl.name),
@@ -313,7 +288,7 @@ fn check_error_signals(ctx: &BlockContext<'_>, diags: &mut Vec<GalecError>) {
     }
 }
 
-/// Functions and compartments share one namespace (S-2.5).
+/// Include block variables in collision checks for user functions.
 fn check_functions(ctx: &BlockContext<'_>, diags: &mut Vec<GalecError>) {
     let mut seen: Vec<String> = ctx
         .block
@@ -321,6 +296,7 @@ fn check_functions(ctx: &BlockContext<'_>, diags: &mut Vec<GalecError>) {
         .iter()
         .map(|c| lexeme(&c.name))
         .collect();
+    seen.extend(ctx.entities.keys().cloned());
     let functions = ctx
         .block
         .protected_functions
@@ -332,7 +308,7 @@ fn check_functions(ctx: &BlockContext<'_>, diags: &mut Vec<GalecError>) {
         note_duplicate(
             &mut seen,
             lexeme(&function.name),
-            "functions and compartments",
+            "block variables and functions",
             &location,
             diags,
         );
@@ -372,12 +348,14 @@ fn check_body_names(
         }
         note_duplicate(&mut seen, name, "parameters and locals", &location, diags);
     }
-    check_statement_declarations(body.statements, &base, diags);
+    seen.extend(ctx.functions.keys().cloned());
+    check_statement_declarations(body.statements, &base, &mut seen, diags);
 }
 
 fn check_statement_declarations(
     statements: &[Spanned<Statement>],
     base: &[PathSegment],
+    seen: &mut Vec<String>,
     diags: &mut Vec<GalecError>,
 ) {
     for (index, statement) in statements.iter().enumerate() {
@@ -385,7 +363,15 @@ fn check_statement_declarations(
         path.push(PathSegment::Statement(index));
         match &statement.node {
             Statement::For(for_loop) => {
+                let outer = seen.len();
                 if let Some(iterator) = &for_loop.iterator {
+                    note_duplicate(
+                        seen,
+                        lexeme(iterator),
+                        "loop scope",
+                        &Location::at(path.clone()),
+                        diags,
+                    );
                     check_name(
                         iterator,
                         &Location::at(path.clone()),
@@ -393,10 +379,11 @@ fn check_statement_declarations(
                         diags,
                     );
                 }
-                check_statement_declarations(&for_loop.body, &path, diags);
+                check_statement_declarations(&for_loop.body, &path, seen, diags);
+                seen.truncate(outer);
             }
             Statement::If(if_statement) => {
-                check_if_declarations(if_statement, &path, diags);
+                check_if_declarations(if_statement, &path, seen, diags);
             }
             Statement::Assignment { .. }
             | Statement::MultiAssignment { .. }
@@ -411,6 +398,7 @@ fn check_statement_declarations(
 fn check_if_declarations(
     if_statement: &crate::ast::IfStatement,
     path: &[PathSegment],
+    seen: &mut Vec<String>,
     diags: &mut Vec<GalecError>,
 ) {
     for (branch_index, branch) in if_statement.branches.iter().enumerate() {
@@ -428,12 +416,12 @@ fn check_if_declarations(
                 diags,
             );
         }
-        check_statement_declarations(&branch.body, &branch_path, diags);
+        check_statement_declarations(&branch.body, &branch_path, seen, diags);
     }
     if let Some(else_body) = &if_statement.else_body {
         let mut else_path = path.to_vec();
         else_path.push(PathSegment::Else);
-        check_statement_declarations(else_body, &else_path, diags);
+        check_statement_declarations(else_body, &else_path, seen, diags);
     }
 }
 
@@ -444,7 +432,13 @@ fn note_duplicate(
     location: &Location,
     diags: &mut Vec<GalecError>,
 ) {
-    if seen.contains(&name) {
+    // GALEC distinguishes x from 'x', while the execution and export
+    // tables key entries on unquoted content. Refuse ambiguous spellings
+    // in the same active namespace before any table can shadow a binding.
+    if seen
+        .iter()
+        .any(|prior| prior.trim_matches('\'') == name.trim_matches('\''))
+    {
         diags.push(GalecError::DuplicateName {
             location: location.clone(),
             name,

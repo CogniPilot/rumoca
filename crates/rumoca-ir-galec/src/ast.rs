@@ -1,17 +1,17 @@
-//! Array-native GALEC AST (eFMI 1.0.0 Beta 1, §3.2) per SPEC_0034 GAL-026.
+//! Array-native GALEC AST (eFMI 1.0.0 Beta 2, §3.2) per SPEC_0034 GAL-026.
 //!
 //! The AST covers the full fixed-sample discrete subset of GALEC plus the
 //! error-signal machinery (GAL-018). Shapes that the grammar makes illegal are
 //! made unrepresentable where cheap:
 //!
-//! - the three block-interface methods are dedicated [`Block`] fields, so a
-//!   block always has exactly `Startup`/`Recalibrate`/`DoStep` and
+//! - the six block-interface methods are dedicated [`Block`] fields, so a
+//!   block always has exactly the six interface functions and
 //!   [`BlockMethod`] has no parameter list (trap T1);
 //! - unary minus takes a [`Reference`], not an expression (trap T4); use
 //!   [`Expression::negated_real`] / [`Expression::negated_integer`] to negate
 //!   arbitrary expressions;
 //! - if-expressions have a mandatory `else` branch (trap T12);
-//! - block-interface methods expose only [`PredefinedSignal`]s (§3.2.5 §1.3).
+//! - block-interface methods expose only [`PredefinedSignal`]s (§3.10 §1.3).
 //!
 //! Everything else (name legality, typing, escape-set dataflow, dimensional
 //! analysis) is the future validator's job and is deliberately *not* encoded
@@ -181,7 +181,7 @@ pub enum Dimension {
     Expr(Expression),
 }
 
-/// Modelica-style `(min = …, max = …)` declaration attributes (Beta-1 grammar
+/// Modelica-style `(min = …, max = …)` declaration attributes (Beta 2 grammar
 /// gap adopted per SPEC_0034 D7; semantics: saturation ranges, trap T3).
 #[derive(Debug, Clone, PartialEq, Default, Serialize)]
 pub struct RangeAttributes {
@@ -226,7 +226,7 @@ impl VariableDeclaration {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 pub enum InterfaceKind {
-    /// `input Real u;` — control-input, read-only inside the block.
+    /// `input Real u;` — writable only in InitializeInputs.
     Input,
     /// `output Real y;` — control-output.
     Output,
@@ -239,9 +239,9 @@ pub enum InterfaceKind {
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 pub enum ProtectedKind {
     /// `parameter` after `protected` — dependent parameter, recomputed in
-    /// `Recalibrate`.
+    /// `InitializeDependentParameters`.
     DependentParameter,
-    /// `constant` — value never changes after `Startup`.
+    /// `constant` — value never changes after initialization.
     Constant,
     /// Plain declaration — discrete state (e.g. `'previous(x)'`, trap T2).
     State,
@@ -252,9 +252,9 @@ pub enum ProtectedKind {
 pub struct InterfaceVariable {
     pub kind: InterfaceKind,
     pub decl: VariableDeclaration,
-    /// Manifest-bound start value mirroring the `Startup` assignment
+    /// Manifest-bound start value mirroring the initialization assignment
     /// (GAL-020). Row-major for arrays. Not part of `.alg` concrete syntax
-    /// and not read by this crate's validator; the start-mirrors-Startup
+    /// and not read by this crate's validator; the start-mirrors-initialization
     /// cross-check (GAL-017/GAL-020) is owned by the projection and
     /// manifest layers (`rumoca-phase-codegen::galec`).
     pub start: Option<Expression>,
@@ -283,7 +283,7 @@ pub struct StateCompartment {
 }
 
 /// The six predefined error signals with their normative 32-bit encoding
-/// positions (§3.2.5 §1.6). Block-interface methods may expose only these.
+/// positions (§3.10 §1.6). Block-interface methods may expose only these.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 pub enum PredefinedSignal {
@@ -334,22 +334,45 @@ impl PredefinedSignal {
     }
 }
 
-/// The three mandatory block-interface method kinds (§3.1.3).
+/// The six mandatory block-interface method kinds (§3.4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 pub enum BlockMethodKind {
-    Startup,
-    Recalibrate,
+    InitializeConstants,
+    InitializeTunableParameters,
+    InitializeDependentParameters,
+    InitializeInputs,
+    InitializeStatesAndOutputs,
     DoStep,
 }
 
 impl BlockMethodKind {
-    /// The method's fixed GALEC name.
+    /// Whether a value from this initializer is already defined on entry.
+    #[must_use]
+    pub fn initialized_on_entry(self, initializer: Self) -> bool {
+        Self::ALL
+            .into_iter()
+            .take_while(|kind| *kind != self)
+            .any(|kind| kind == initializer)
+    }
+
+    /// The default initialization sequence, followed by sampling.
+    pub const ALL: [Self; 6] = [
+        Self::InitializeConstants,
+        Self::InitializeTunableParameters,
+        Self::InitializeDependentParameters,
+        Self::InitializeInputs,
+        Self::InitializeStatesAndOutputs,
+        Self::DoStep,
+    ];
     #[must_use]
     pub const fn name(self) -> &'static str {
         match self {
-            Self::Startup => "Startup",
-            Self::Recalibrate => "Recalibrate",
+            Self::InitializeConstants => "InitializeConstants",
+            Self::InitializeTunableParameters => "InitializeTunableParameters",
+            Self::InitializeDependentParameters => "InitializeDependentParameters",
+            Self::InitializeInputs => "InitializeInputs",
+            Self::InitializeStatesAndOutputs => "InitializeStatesAndOutputs",
             Self::DoStep => "DoStep",
         }
     }
@@ -357,7 +380,7 @@ impl BlockMethodKind {
 
 /// A block-interface method body. Parameter-free by construction (trap T1);
 /// its name is fixed by its position in [`Block`]. Exposable signals are
-/// restricted to the six predefined ones by construction (§3.2.5 §1.3).
+/// restricted to the six predefined ones by construction (§3.10 §1.3).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct BlockMethod {
     /// `signals …;` clause; must equal the computed escape set (validator).
@@ -427,7 +450,7 @@ pub struct Parameter {
     pub decl: VariableDeclaration,
 }
 
-/// A user-defined function (everything except the three block methods).
+/// A user-defined function (everything except the six block functions).
 /// Must be transitively called from `DoStep` (S-2.11; validator).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct UserFunction {
@@ -446,7 +469,7 @@ pub struct UserFunction {
 ///
 /// Section order follows G-2.1: interface variables, `protected`,
 /// compartments, protected entities, error signals, protected functions,
-/// `public`, `Startup`/`Recalibrate`/`DoStep` plus other public functions.
+/// `public`, the six interface functions and no other public functions.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Block {
     pub name: Name,
@@ -461,20 +484,85 @@ pub struct Block {
     pub error_signals: Vec<Identifier>,
     /// Functions declared in the protected section.
     pub protected_functions: Vec<UserFunction>,
-    /// Mandatory initialization method (builtin calls only; validator).
-    pub startup: BlockMethod,
-    /// Mandatory recalibration method (emitted even when empty, GAL-017).
-    pub recalibrate: BlockMethod,
-    /// Mandatory control-cycle method.
+    pub initialize_constants: BlockMethod,
+    pub initialize_tunable_parameters: BlockMethod,
+    pub initialize_dependent_parameters: BlockMethod,
+    pub initialize_inputs: BlockMethod,
+    pub initialize_states_and_outputs: BlockMethod,
     pub do_step: BlockMethod,
-    /// Additional public functions after the three methods.
+    /// Additional public functions after the six methods.
     pub public_functions: Vec<UserFunction>,
     /// Source span of the whole `block … end …;` (D11).
     pub span: Span,
 }
 
 impl Block {
-    /// A block with the given name, empty sections, and the three mandatory
+    #[must_use]
+    pub const fn method(&self, kind: BlockMethodKind) -> &BlockMethod {
+        match kind {
+            BlockMethodKind::InitializeConstants => &self.initialize_constants,
+            BlockMethodKind::InitializeTunableParameters => &self.initialize_tunable_parameters,
+            BlockMethodKind::InitializeDependentParameters => &self.initialize_dependent_parameters,
+            BlockMethodKind::InitializeInputs => &self.initialize_inputs,
+            BlockMethodKind::InitializeStatesAndOutputs => &self.initialize_states_and_outputs,
+            BlockMethodKind::DoStep => &self.do_step,
+        }
+    }
+
+    pub const fn method_mut(&mut self, kind: BlockMethodKind) -> &mut BlockMethod {
+        match kind {
+            BlockMethodKind::InitializeConstants => &mut self.initialize_constants,
+            BlockMethodKind::InitializeTunableParameters => &mut self.initialize_tunable_parameters,
+            BlockMethodKind::InitializeDependentParameters => {
+                &mut self.initialize_dependent_parameters
+            }
+            BlockMethodKind::InitializeInputs => &mut self.initialize_inputs,
+            BlockMethodKind::InitializeStatesAndOutputs => &mut self.initialize_states_and_outputs,
+            BlockMethodKind::DoStep => &mut self.do_step,
+        }
+    }
+
+    /// Materialize projected starts in their causality-specific initializers.
+    /// The projection replaces dependent starts with their live binding program.
+    pub fn initialize_from_starts(&mut self) {
+        use BlockMethodKind as K;
+        let public = self.interface.iter().map(|var| {
+            let kind = match var.kind {
+                InterfaceKind::Input => K::InitializeInputs,
+                InterfaceKind::TunableParameter => K::InitializeTunableParameters,
+                InterfaceKind::Output => K::InitializeStatesAndOutputs,
+            };
+            (kind, &var.decl, var.start.as_ref())
+        });
+        let protected = self.protected.iter().map(|var| {
+            let kind = match var.kind {
+                ProtectedKind::Constant => K::InitializeConstants,
+                ProtectedKind::DependentParameter => K::InitializeDependentParameters,
+                ProtectedKind::State => K::InitializeStatesAndOutputs,
+            };
+            (kind, &var.decl, var.start.as_ref())
+        });
+        let assignments = public
+            .chain(protected)
+            .filter_map(|(kind, decl, start)| {
+                let value = start?.clone();
+                let target = Reference::State(vec![RefPart {
+                    name: decl.name.clone(),
+                    subscripts: Vec::new(),
+                    span: decl.span,
+                }]);
+                Some((
+                    kind,
+                    Spanned::new(Statement::Assignment { target, value }, decl.span),
+                ))
+            })
+            .collect::<Vec<_>>();
+        for (kind, statement) in assignments {
+            self.method_mut(kind).statements.push(statement);
+        }
+    }
+
+    /// A block with the given name, empty sections, and the six mandatory
     /// (initially empty) block-interface methods.
     pub fn new(name: Name) -> Self {
         Self {
@@ -484,8 +572,11 @@ impl Block {
             protected: Vec::new(),
             error_signals: Vec::new(),
             protected_functions: Vec::new(),
-            startup: BlockMethod::default(),
-            recalibrate: BlockMethod::default(),
+            initialize_constants: BlockMethod::default(),
+            initialize_tunable_parameters: BlockMethod::default(),
+            initialize_dependent_parameters: BlockMethod::default(),
+            initialize_inputs: BlockMethod::default(),
+            initialize_states_and_outputs: BlockMethod::default(),
             do_step: BlockMethod::default(),
             public_functions: Vec::new(),
             span: Span::DUMMY,
@@ -516,14 +607,14 @@ impl RefPart {
 }
 
 /// A reference. Local references are a single part (grammar `local-reference`);
-/// state references are `self.` followed by one or more parts — the split is
+/// state references are `block.` followed by one or more parts — the split is
 /// structural so an illegal dotted local reference cannot be represented.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 pub enum Reference {
     /// `name[subs]` — function parameter, local variable, or loop iterator.
     Local(RefPart),
-    /// `self.a[subs].b[subs]…` — block state access (always via `self.`).
+    /// `block.a[subs]` — block state access (always via `block.`).
     State(Vec<RefPart>),
 }
 
@@ -533,7 +624,7 @@ impl Reference {
         Self::Local(RefPart::plain(name))
     }
 
-    /// Unsubscripted single-part state reference `self.<name>`.
+    /// Unsubscripted single-part state reference `block.<name>`.
     pub fn state(name: Name) -> Self {
         Self::State(vec![RefPart::plain(name)])
     }
@@ -906,7 +997,7 @@ impl Expression {
 }
 
 /// Branch condition of an if-statement: Boolean expression or error-signal
-/// check (§3.2.5 §1.4).
+/// check (§3.10 §1.4).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 pub enum Condition {
@@ -1286,6 +1377,16 @@ impl Statement {
 }
 
 impl ForLoop {
+    /// Beta 2 §3.5(3) chooses the direction from the inclusive endpoints.
+    /// Equal endpoints run once in the descending direction. An explicit
+    /// step must have the same sign as the inferred step.
+    #[must_use]
+    pub fn iteration_step(start: i64, stop: i64, explicit: Option<i64>) -> Option<i64> {
+        let direction = if start < stop { 1 } else { -1 };
+        let step = explicit.unwrap_or(direction);
+        (step.signum() == direction).then_some(step)
+    }
+
     /// An ordinary bounded loop, with no stronger operation beside it.
     #[must_use]
     pub fn new(
@@ -1323,15 +1424,13 @@ impl ForLoop {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 pub enum LimitTarget {
-    /// `limit self;` — limit all ranged state variables.
+    /// `limit block;` — excluded where the write set is not proven.
     SelfState,
     /// Limit one referenced entity (variable or component).
     Reference(Reference),
 }
 
-/// GALEC statements, including the error-signal statement (a 7th statement
-/// kind per SPEC_0034 D7 — Beta-1 defines it in §3.2.5 but omits it from the
-/// `statement` alternatives).
+/// GALEC statements, including error signaling (§3.10).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 pub enum Statement {

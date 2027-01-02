@@ -80,6 +80,7 @@ heavy-solve-tests = []
 tracing = ["dep:tracing-subscriber", "rumoca-compile/tracing", "rumoca-sim/tracing"]
 
 [dependencies]
+sha2 = { workspace = true }
 # Internal crates: CLI consumes high-level facades plus the phase-owned
 # ResolvedTree proof exposed by its library API.
 # rumoca-compile wraps all compilation phases.
@@ -95,6 +96,7 @@ rumoca-ir-galec = { workspace = true }
 rumoca-phase-codegen = { workspace = true }
 rumoca-phase-galec = { workspace = true }
 rumoca-phase-resolve = { workspace = true }
+rumoca-phase-schedule = { workspace = true }
 rumoca-sim = { workspace = true, default-features = false, features = ["native-solvers","session-image"] }
 rumoca-tool-fmt = { workspace = true }
 rumoca-tool-lint = { workspace = true }
@@ -209,8 +211,6 @@ rumoca-mat = { workspace = true }
 wasmi = { version = "0.46", default-features = false, features = ["std"] }
 # Function-to-owner map of the emitted module.
 wasmparser = "0.241"
-# Fixture authoring verifies its actual executable and exact source bytes.
-sha2 = "0.10"
 # Validates generated WGSL shaders.
 naga = { version = "27", features = ["wgsl-in"] }
 rumoca-exec-wasm = { workspace = true, features = ["component-build"] }

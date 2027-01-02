@@ -476,6 +476,7 @@ int main(void) {
     row("recalibrate", &state);
     for (step = 0; step < 5; ++step) {
         state.u = driven[step];
+        EntryClampSmoke_recalibrate(&state);
         EntryClampSmoke_dostep(&state);
         snprintf(label, sizeof label, "%d", step);
         row(label, &state);

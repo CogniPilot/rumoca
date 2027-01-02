@@ -259,6 +259,197 @@ reverse_ns = 500
 }
 
 #[test]
+fn structured_reference_files_are_resolved_before_graph_validation() {
+    let source = super::super::templates::builtin_target("galec-production")
+        .unwrap()
+        .manifest;
+    let graph = "\n[product_graph]\nmode = \"probe\"\nchoices = []\n";
+    let inherited = source.replace("structured_reference = true", "");
+    for text in [source, &inherited] {
+        let manifest = parse_target_manifest(&format!("{text}{graph}")).unwrap();
+        let references: Vec<_> = manifest
+            .files
+            .iter()
+            .filter(|file| file.structured_reference)
+            .map(|file| file.template.as_str())
+            .collect();
+        assert_eq!(references, ["model.alg.jinja", "ac_manifest.xml.jinja"]);
+    }
+    let wrong_role = source.replacen(
+        "structured_reference = true",
+        "structured_reference = false",
+        1,
+    );
+    expect_target_error(&wrong_role, "inconsistent structured_reference");
+}
+
+#[test]
+fn inline_policy_is_typed_and_exclusive_to_algorithm_block() {
+    use super::super::TargetInlinePolicy;
+
+    let manifest = |ir: &str, policy: &str| {
+        let stage = super::stage_of(ir);
+        format!(
+            r#"version = 1
+ir = "{ir}"
+reads = ["{stage}"]
+{policy}
+[capabilities]
+[[files]]
+path = "model.out"
+template = "model.jinja"
+"#
+        )
+    };
+    let parse = |policy: &str| parse_target_manifest(&manifest("algorithm-block", policy));
+    assert_eq!(parse("").unwrap().inline_policy, None);
+    for (value, expected) in [
+        ("none", TargetInlinePolicy::None),
+        ("annotated", TargetInlinePolicy::Annotated),
+        ("cost-model", TargetInlinePolicy::CostModel),
+        ("all", TargetInlinePolicy::All),
+    ] {
+        let parsed = parse(&format!("inline_policy = \"{value}\"")).unwrap();
+        assert_eq!(parsed.inline_policy, Some(expected));
+    }
+    for invalid in [
+        "inline_policy = \"cost_model\"",
+        "inline_policy = \"automatic\"",
+        "inline_policy = true",
+        "inline_policy = 1",
+        "scalarize_policy = \"all\"",
+        "emission_policy = \"flat\"",
+    ] {
+        assert!(parse(invalid).is_err(), "accepted {invalid}");
+    }
+    for ir in ["algorithm-code", "solve", "fmi", "dae", "flat", "ast"] {
+        expect_target_error(&manifest(ir, "inline_policy = \"none\""), "inline_policy");
+    }
+}
+
+const SCHEDULE: &str = r#"version = 1
+ir = "algorithm-block"
+reads = ["solve"]
+[capabilities]
+[[files]]
+path = "model.c"
+template = "model.c.jinja"
+[embedded_schedule]
+profile = "example-c99"
+objective = "flash"
+max_flash_bytes = 2048
+max_scratch_bytes = 64
+max_stack_bytes = 32
+max_ram_bytes = 256
+"#;
+
+const CANDIDATE: &str = r#"[[embedded_schedule.candidates]]
+inline_policy = "none"
+solve_blake3 = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+step_sha256 = "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"
+flash_bytes = 1024
+scratch_bytes = 32
+nonstack_ram_bytes = 128
+stack_bound_bytes = 16
+"#;
+
+#[test]
+fn embedded_schedule_checks_objectives_and_distinguishes_step_from_instance_costs() {
+    use super::super::EmbeddedObjective;
+    let second = CANDIDATE
+        .replace("\"none\"", "\"all\"")
+        .replace("scratch_bytes = 32", "scratch_bytes = 24")
+        .replace("nonstack_ram_bytes = 128", "nonstack_ram_bytes = 120");
+    for (name, objective) in [
+        ("flash", EmbeddedObjective::Flash),
+        ("scratch", EmbeddedObjective::Scratch),
+        ("stack", EmbeddedObjective::Stack),
+        ("ram", EmbeddedObjective::Ram),
+        ("preference", EmbeddedObjective::Preference),
+    ] {
+        let header = SCHEDULE.replace("\"flash\"", &format!("\"{name}\""));
+        let manifest = parse_target_manifest(&format!("{header}{CANDIDATE}{second}")).unwrap();
+        let schedule = manifest.embedded_schedule.unwrap();
+        assert_eq!(schedule.objective, objective);
+        assert_eq!(schedule.candidates.len(), 2);
+        assert_eq!(schedule.candidates[1].nonstack_ram_bytes, 120);
+    }
+    for cost in ["flash_bytes = 1024", "stack_bound_bytes = 16"] {
+        let conflicting = second.replace(cost, &format!("{cost}0"));
+        expect_target_error(
+            &format!("{SCHEDULE}{CANDIDATE}{conflicting}"),
+            "identical step_sha256",
+        );
+    }
+}
+
+#[test]
+fn embedded_schedule_rejects_mixed_policies_invalid_evidence_and_unknown_costs() {
+    let valid = format!("{SCHEDULE}{CANDIDATE}");
+    for (from, to, reason) in [
+        ("algorithm-block", "algorithm-code", "algorithm-block"),
+        ("example-c99", "  ", "nonempty profile"),
+        (
+            "max_flash_bytes = 2048",
+            "max_flash_bytes = 0",
+            "max_flash_bytes",
+        ),
+        ("flash_bytes = 1024", "flash_bytes = 0", "flash_bytes"),
+        ("scratch_bytes = 32", "scratch_bytes = 129", "scratch_bytes"),
+        ("solve_blake3 = \"0", "solve_blake3 = \"A", "solve_blake3"),
+        ("step_sha256 = \"abc", "step_sha256 = \"a", "step_sha256"),
+        ("step_sha256 = \"a", "step_sha256 = \"z", "step_sha256"),
+    ] {
+        expect_target_error(&valid.replace(from, to), reason);
+    }
+    expect_target_error(&format!("inline_policy = \"none\"\n{valid}"), "conflicts");
+    expect_target_error(&format!("{valid}{CANDIDATE}"), "duplicate");
+    expect_target_error(&format!("{SCHEDULE}{}", CANDIDATE.repeat(5)), "one to four");
+    expect_target_error(&format!("{SCHEDULE}candidates = []"), "one to four");
+    for malformed in [
+        valid.replace("\"flash\"", "\"latency\""),
+        valid.replace("stack_bound_bytes = 16", "time_ns = 16"),
+        valid.replace("max_ram_bytes = 256", "max_ram_bytes = -1"),
+        valid.replace(
+            "max_ram_bytes = 256",
+            "max_ram_bytes = 256\nmax_time_ns = 32",
+        ),
+        format!("{valid}time_ns = 123"),
+    ] {
+        assert!(
+            parse_target_manifest(&malformed).is_err(),
+            "accepted {malformed}"
+        );
+    }
+}
+
+#[test]
+fn dense_tiles_are_a_distinct_algorithm_block_schedule() {
+    let tiled = format!("{CANDIDATE}tile_contractions = true\n");
+    let both = format!("{SCHEDULE}{CANDIDATE}{tiled}");
+    let schedule = parse_target_manifest(&both)
+        .unwrap()
+        .embedded_schedule
+        .unwrap();
+    assert!(!schedule.candidates[0].tile_contractions);
+    assert!(schedule.candidates[1].tile_contractions);
+    expect_target_error(&format!("{both}{tiled}"), "duplicate");
+    expect_target_error(&format!("tile_contractions = false\n{both}"), "conflicts");
+    let fixed = format!(
+        "tile_contractions = true\n{}",
+        SCHEDULE.split_once("[embedded_schedule]").unwrap().0
+    );
+    assert_eq!(
+        parse_target_manifest(&fixed).unwrap().tile_contractions,
+        Some(true)
+    );
+    expect_target_error(
+        &fixed.replace("algorithm-block", "algorithm-code"),
+        "algorithm-block",
+    );
+}
+
+#[test]
 fn fixed_scalar_calls_require_the_standalone_scalar_plan() {
     let source = |ir: &str, table: &str, options: &str| {
         format!(

@@ -1,4 +1,4 @@
-//! The complete GALEC builtin catalog (eFMI 1.0.0 Beta 1, §3.2.6) as data,
+//! The checked GALEC builtin subset (eFMI 1.0.0 Beta 2, §3.11) as data,
 //! plus the Appendix C reserved-name list and the keyword/reserved-word
 //! lists.
 //!
@@ -8,9 +8,7 @@
 //! authored independently from the standard's catalog
 //! description (no standard text is reproduced).
 //!
-//! Only four builtins can signal (trap T14): `integer` (`NAN`, `OVERFLOW`)
-//! and the three linear-solver builtins (`SOLVE_LINEAR_EQUATIONS_FAILED`).
-//! Everything else relies on quiet-NaN propagation.
+//! Unimplemented signatures remain reserved, never callable.
 
 use crate::ast::PredefinedSignal;
 
@@ -63,18 +61,22 @@ pub struct Builtin {
 }
 
 impl Builtin {
-    /// True when `C_builtin4` implicitly defines element-wise `<name>1D` and
-    /// `<name>2D` variants: one or two scalar inputs and one scalar output.
+    /// Only §3.11 entries explicitly marked for lifting have array variants.
     #[must_use]
     pub fn is_lifted(&self) -> bool {
         let scalar_inputs =
             matches!(self.inputs.len(), 1 | 2) && self.inputs.iter().all(|p| p.ty.is_scalar());
         let scalar_output = self.outputs.len() == 1 && self.outputs[0].ty.is_scalar();
-        scalar_inputs && scalar_output
+        scalar_inputs
+            && scalar_output
+            && !matches!(
+                self.name,
+                "isNan" | "isInfinite" | "isFinite" | "divisionTowardZero" | "remainderTowardZero"
+            )
     }
 }
 
-use BuiltinType::{Boolean, Integer, IntegerVector, Real, RealArray3, RealMatrix, RealVector};
+use BuiltinType::{Boolean, Integer, Real, RealMatrix, RealVector};
 
 const R_TO_R: &[BuiltinParam] = &[param("x", Real)];
 const R_OUT: &[BuiltinParam] = &[param("y", Real)];
@@ -98,9 +100,7 @@ const fn simple(
     }
 }
 
-/// The complete mandatory builtin catalog (`C_builtin1..3`), in the
-/// standard's presentation order. `C_builtin4` lifted variants are derived,
-/// not listed — see [`Builtin::is_lifted`] and [`all_builtin_names`].
+/// Checked subset of §3.11. See [`Builtin::is_lifted`] for array variants.
 pub const BUILTINS: &[Builtin] = &[
     // Properties of Integer.
     simple("minInteger", NO_PARAMS, I_OUT),
@@ -111,16 +111,21 @@ pub const BUILTINS: &[Builtin] = &[
     simple("posMinReal", NO_PARAMS, R_OUT),
     simple("epsReal", NO_PARAMS, R_OUT),
     simple("nan", NO_PARAMS, R_OUT),
-    simple("isNaN", R_TO_R, B_OUT),
+    simple("isNan", R_TO_R, B_OUT),
     simple("minusInfinite", NO_PARAMS, R_OUT),
     simple("plusInfinite", NO_PARAMS, R_OUT),
     simple("isInfinite", R_TO_R, B_OUT),
     simple("isFinite", R_TO_R, B_OUT),
     // Multi-dimensional properties of Real.
-    simple("hasNaN1D", &[param("r", RealVector)], B_OUT),
-    simple("hasNaN2D", &[param("r", RealMatrix)], B_OUT),
+    simple("hasNan1D", &[param("r", RealVector)], B_OUT),
+    simple("hasNan2D", &[param("r", RealMatrix)], B_OUT),
     // Numeric type conversions.
-    simple("real", &[param("i", Integer)], R_OUT),
+    Builtin {
+        name: "real",
+        inputs: &[param("i", Integer)],
+        outputs: R_OUT,
+        signals: &[PredefinedSignal::Overflow],
+    },
     Builtin {
         name: "integer",
         inputs: &[param("r", Real)],
@@ -134,25 +139,20 @@ pub const BUILTINS: &[Builtin] = &[
     // Relational.
     simple("imin", II_TO_I, I_OUT),
     simple("imax", II_TO_I, I_OUT),
-    simple("min", RR_TO_R, R_OUT),
-    simple("max", RR_TO_R, R_OUT),
+    simple("rmin", RR_TO_R, R_OUT),
+    simple("rmax", RR_TO_R, R_OUT),
     // Mathematical constants and functions.
     simple("euler", NO_PARAMS, R_OUT),
     simple("sign", R_TO_R, R_OUT),
     simple("absolute", R_TO_R, R_OUT),
-    simple("fractional", R_TO_R, R_OUT),
+    simple("fractionalPart", R_TO_R, R_OUT),
     simple("sqrt", R_TO_R, R_OUT),
     simple("exp", R_TO_R, R_OUT),
     simple("ln", R_TO_R, R_OUT),
     simple("lg", R_TO_R, R_OUT),
-    simple(
-        "safe_posdiv",
-        &[param("xn", Real), param("xd", Real), param("eps", Real)],
-        R_OUT,
-    ),
-    simple("safe_sqrt", R_TO_R, R_OUT),
-    simple("safe_ln", R_TO_R, R_OUT),
-    simple("safe_lg", R_TO_R, R_OUT),
+    simple("sqrtSafe", R_TO_R, R_OUT),
+    simple("lnSafe", R_TO_R, R_OUT),
+    simple("lgSafe", R_TO_R, R_OUT),
     // Trigonometric constants and functions.
     simple("pi", NO_PARAMS, R_OUT),
     simple("sin", R_TO_R, R_OUT),
@@ -169,9 +169,9 @@ pub const BUILTINS: &[Builtin] = &[
     simple("sinh", R_TO_R, R_OUT),
     simple("cosh", R_TO_R, R_OUT),
     simple("tanh", R_TO_R, R_OUT),
-    simple("safe_tan", R_TO_R, R_OUT),
-    simple("safe_asin", R_TO_R, R_OUT),
-    simple("safe_acos", R_TO_R, R_OUT),
+    simple("tanSafe", R_TO_R, R_OUT),
+    simple("asinSafe", R_TO_R, R_OUT),
+    simple("acosSafe", R_TO_R, R_OUT),
     // Systems of linear equations.
     Builtin {
         name: "solveLinearEquations",
@@ -180,84 +180,17 @@ pub const BUILTINS: &[Builtin] = &[
         signals: SOLVE_SIGNALS,
     },
     Builtin {
-        name: "luFactorize",
-        inputs: &[param("A", RealMatrix)],
-        outputs: &[param("LU", RealMatrix), param("pivots", IntegerVector)],
-        signals: SOLVE_SIGNALS,
+        name: "divisionTowardZero",
+        inputs: &[param("dividend", Integer), param("divisor", Integer)],
+        outputs: &[param("quotient", Integer)],
+        signals: &[PredefinedSignal::Nan, PredefinedSignal::Overflow],
     },
     Builtin {
-        name: "luSolve",
-        inputs: &[
-            param("LU", RealMatrix),
-            param("pivots", IntegerVector),
-            param("b", RealVector),
-        ],
-        outputs: &[param("x", RealVector)],
-        signals: SOLVE_SIGNALS,
+        name: "remainderTowardZero",
+        inputs: &[param("dividend", Integer), param("divisor", Integer)],
+        outputs: &[param("remainder", Integer)],
+        signals: &[PredefinedSignal::Nan, PredefinedSignal::Overflow],
     },
-    // Interpolation.
-    simple(
-        "interpolation1D",
-        &[
-            param("x1", Real),
-            param("x1_data", RealVector),
-            param("nx1", Integer),
-            param("y_data", RealVector),
-            param("interpolation", Integer),
-            param("extrapolation", Integer),
-        ],
-        R_OUT,
-    ),
-    simple(
-        "interpolation2D",
-        &[
-            param("x1", Real),
-            param("x2", Real),
-            param("x1_data", RealVector),
-            param("nx1", Integer),
-            param("x2_data", RealVector),
-            param("nx2", Integer),
-            param("y_data", RealMatrix),
-            param("interpolation", Integer),
-            param("extrapolation", Integer),
-        ],
-        R_OUT,
-    ),
-    simple(
-        "interpolation3D",
-        &[
-            param("x1", Real),
-            param("x2", Real),
-            param("x3", Real),
-            param("x1_data", RealVector),
-            param("nx1", Integer),
-            param("x2_data", RealVector),
-            param("nx2", Integer),
-            param("x3_data", RealVector),
-            param("nx3", Integer),
-            param("y_data", RealArray3),
-            param("interpolation", Integer),
-            param("extrapolation", Integer),
-        ],
-        R_OUT,
-    ),
-    // Integer division/remainder (C_builtin2).
-    simple(
-        "divisionTowardsZero",
-        &[param("dividend", Integer), param("divisor", Integer)],
-        &[param("quotient", Integer)],
-    ),
-    simple(
-        "remainderTowardsZero",
-        &[param("dividend", Integer), param("divisor", Integer)],
-        &[param("remainder", Integer)],
-    ),
-    // Real remainder (C_builtin3).
-    simple(
-        "realRemainderTowardsZero",
-        &[param("dividend", Real), param("divisor", Real)],
-        &[param("remainder", Real)],
-    ),
 ];
 
 /// Active GALEC keywords (G-1.19), excluding the future-reserved words.
@@ -268,7 +201,10 @@ pub const KEYWORDS: &[&str] = &[
     "end",
     "record",
     "function",
-    "method",
+    "parameter",
+    "constant",
+    "true",
+    "false",
     "signals",
     "algorithm",
     "input",
@@ -289,17 +225,36 @@ pub const KEYWORDS: &[&str] = &[
     "or",
     "not",
     "size",
-    "self",
 ];
 
 /// Keywords reserved for future extensions (G-1.19); anything starting with
 /// `__` is also reserved — see [`is_reserved_name`].
 pub const RESERVED_KEYWORDS: &[&str] = &["while", "do", "until", "break", "return", "enumeration"];
 
-/// Appendix C reserved builtin names: designed but not yet standard; users
-/// must not reuse them and emitters must not call them (e.g. Modelica `mod`
-/// maps to reserved `remainderDown` and is therefore unlowerable, trap T8).
+/// Reserved extensions and Beta 2 names outside the executable subset.
+/// Keeping these names unavailable prevents user functions shadowing a builtin.
 pub const APPENDIX_C_RESERVED: &[&str] = &[
+    "allFinite1D",
+    "allFinite2D",
+    "hasInfinite1D",
+    "hasInfinite2D",
+    "anyTrue1D",
+    "anyTrue2D",
+    "allTrue1D",
+    "allTrue2D",
+    "divisionSafe",
+    "solveUnivariatePolynomial",
+    "interpolation1D",
+    "interpolation2D",
+    "interpolation3D",
+    "luFactorize",
+    "luSolve",
+    "realRemainderTowardsZero",
+    "safe_posdiv",
+    "roundTowardZero",
+    "roundHalfTowardZero",
+    "divisionHalfTowardZero",
+    "remainderHalfTowardZero",
     // Reserved rounding (appended to C_builtin1).
     "roundTowardsZero",
     "roundAwayZero",
@@ -377,14 +332,13 @@ pub fn is_appendix_c_reserved(name: &str) -> bool {
         .strip_suffix("1D")
         .or_else(|| name.strip_suffix("2D"))
         .unwrap_or(name);
-    APPENDIX_C_RESERVED.contains(&base) || REFERENCED_UNDEFINED_NAMES.contains(&base)
+    APPENDIX_C_RESERVED.contains(&name)
+        || REFERENCED_UNDEFINED_NAMES.contains(&name)
+        || APPENDIX_C_RESERVED.contains(&base)
+        || REFERENCED_UNDEFINED_NAMES.contains(&base)
 }
 
-/// True when `name` is lexically unusable as ANY identifier: keywords,
-/// future-reserved keywords, and the `__` prefix space. This is the only
-/// surface that applies to state entities, which are a separate namespace
-/// always accessed via `self.` and MAY share names with functions and
-/// builtins (S-2.5 R-2).
+/// Reserved words and prefixes, independent of namespace.
 #[must_use]
 pub fn is_lexically_reserved(name: &str) -> bool {
     KEYWORDS.contains(&name) || RESERVED_KEYWORDS.contains(&name) || name.starts_with("__")
@@ -399,6 +353,9 @@ pub fn is_lexically_reserved(name: &str) -> bool {
 #[must_use]
 pub fn is_reserved_name(name: &str) -> bool {
     is_lexically_reserved(name)
+        || crate::ast::BlockMethodKind::ALL
+            .iter()
+            .any(|kind| kind.name() == name)
         || is_builtin_name(name)
         || is_appendix_c_reserved(name)
         || PredefinedSignal::ALL.iter().any(|s| s.name() == name)

@@ -118,11 +118,7 @@ pub fn span_of(block: &Block, location: &Location) -> Option<Span> {
 
 /// The block-interface method for a kind.
 fn block_method(block: &Block, kind: BlockMethodKind) -> &BlockMethod {
-    match kind {
-        BlockMethodKind::Startup => &block.startup,
-        BlockMethodKind::Recalibrate => &block.recalibrate,
-        BlockMethodKind::DoStep => &block.do_step,
-    }
+    block.method(kind)
 }
 
 /// A user function by lexeme, protected then public (declaration order).

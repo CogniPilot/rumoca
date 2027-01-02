@@ -1,0 +1,6 @@
+# Rounded-down caller workspace allocation for the small voltage example.
+objective = "ram"
+flash = 512
+scratch = 32
+stack = 160
+ram = 192

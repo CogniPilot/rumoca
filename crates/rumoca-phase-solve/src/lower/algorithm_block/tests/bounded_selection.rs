@@ -31,7 +31,7 @@ fn table_lookup(declared: i64, extent: u32, index: Expression) -> Block {
         decl: dims(real_decl(n("table")), &[declared]),
         start: None,
     }];
-    block.startup.statements = vec![
+    block.initialize_states_and_outputs.statements = vec![
         plain(
             state("table"),
             Expression::Array((1..=declared).map(|i| r(10.0 * i as f64)).collect()),
@@ -51,15 +51,14 @@ fn lower_matching_the_checked_chain(block: Block, ks: &[i64]) -> String {
     use rumoca_eval_galec::{Evaluator, IntegerDomain, Value};
     use rumoca_ir_solve::SolveBlockMethodKind;
 
-    let package = AlgorithmCodePackage::construct(block, vec![None; 4], "period")
-        .expect("the lookup validates");
+    let package = try_package(block).expect("the lookup validates");
     let solve = lower_algorithm_block(&package, binary64()).expect("refined");
     let checked =
         rumoca_ir_galec::package::CheckedAlgorithmBlock::construct(package.block().clone())
             .unwrap();
     let mut oracle = Evaluator::new(&checked, IntegerDomain::signed_32()).unwrap();
     let names = ["k", "y", "period"];
-    let mut state = vec![None; solve.slots().len()];
+    let mut state = initialized_constants(&solve);
     let set_k = |state: &mut Vec<Option<rumoca_eval_solve::TypedValue>>,
                  oracle: &mut Evaluator<'_>,
                  k: i64| {
@@ -77,8 +76,12 @@ fn lower_matching_the_checked_chain(block: Block, ks: &[i64]) -> String {
     oracle.set_state("period", Value::Real(0.01)).unwrap();
     state[2] = Some(real64(0.01));
     oracle.startup().unwrap();
-    rumoca_eval_solve::eval_algorithm_method(&solve, SolveBlockMethodKind::Startup, &mut state)
-        .unwrap();
+    rumoca_eval_solve::eval_algorithm_method(
+        &solve,
+        SolveBlockMethodKind::InitializeStatesAndOutputs,
+        &mut state,
+    )
+    .unwrap();
     for &k in ks {
         set_k(&mut state, &mut oracle, k);
         oracle.do_step().unwrap();
@@ -127,9 +130,7 @@ fn a_bounded_selection_over_part_of_an_aggregate_keeps_the_checked_chain() {
 #[test]
 fn a_one_candidate_selection_is_refused_before_solve() {
     let index = bin(BinaryOp::Div, Expression::Integer(10), sref("k"));
-    let Err(error) =
-        AlgorithmCodePackage::construct(table_lookup(1, 1, index), vec![None; 4], "period")
-    else {
+    let Err(error) = try_package(table_lookup(1, 1, index)) else {
         panic!("a branchless if-expression must be refused");
     };
     assert!(error.to_string().contains("EG009"), "{error}");

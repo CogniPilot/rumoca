@@ -403,23 +403,22 @@ fn refine<'a>(
 
 /// The package of an edited `.alg` block: its clock reference is the
 /// `clockSamplePeriod<n>` constant the projection appends, else its first
-/// constant or tunable parameter.
+/// scalar Real constant.
 fn edited_package(
     checked: &rumoca_ir_galec::package::CheckedAlgorithmBlock,
 ) -> Result<rumoca_ir_galec::package::AlgorithmCodePackage, String> {
-    use rumoca_ir_galec::ast::{InterfaceKind, ProtectedKind};
+    use rumoca_ir_galec::ast::{ProtectedKind, ScalarType, TypeRef};
     let block = checked.block().clone();
-    let constants = block
+    let candidates = block
         .protected
         .iter()
-        .filter(|entity| matches!(entity.kind, ProtectedKind::Constant))
-        .map(|entity| entity.decl.name.lexeme().to_owned());
-    let tunables = block
-        .interface
-        .iter()
-        .filter(|variable| matches!(variable.kind, InterfaceKind::TunableParameter))
-        .map(|variable| variable.decl.name.lexeme().to_owned());
-    let candidates = constants.chain(tunables).collect::<Vec<_>>();
+        .filter(|entity| {
+            entity.kind == ProtectedKind::Constant
+                && matches!(entity.decl.ty, TypeRef::Primitive(ScalarType::Real))
+                && entity.decl.dimensions.is_empty()
+        })
+        .map(|entity| entity.decl.name.lexeme().to_owned())
+        .collect::<Vec<_>>();
     let clock = candidates
         .iter()
         .rfind(|name| name.starts_with("clockSamplePeriod"))
@@ -438,10 +437,7 @@ fn edited_package(
 #[cfg(test)]
 mod tests {
     use super::*;
-    const EMBEDDED_C_GALEC_CONFORMANCE_LINES: &[&str] = &["GALEC-derived embedded C export"];
-    const PRODUCTION_CONFORMANCE_LINES: &[&str] = &["eFMI Production Code export"];
-    const PRODUCTION_CONFORMANCE_SUMMARY: &str = "eFMI Production Code export";
-
+    const PRODUCTION_BANNER: &str = "Experimental eFMI Production Code representation (Beta 2)";
     /// Fixed-sample discrete model admissible for GALEC projection (mirrors
     /// the `rumoca-compile` galec facade fixture).
     const DISCRETE_SOURCE: &str = r#"
@@ -657,7 +653,7 @@ end GalecWasmDemo;
         assert!(header.contains("GalecWasmDemoState"), "{header}");
         assert!(source.contains("_dostep("), "{source}");
         assert!(
-            header.contains(EMBEDDED_C_GALEC_CONFORMANCE_LINES[0]),
+            header.contains("NOT an eFMI Production Code container"),
             "embedded-c header must self-describe as NOT a container: {header}"
         );
     }
@@ -673,14 +669,14 @@ end GalecWasmDemo;
         assert_c_preview(&value, true);
         let header = value["c_header"].as_str().expect("c_header string");
         let source = value["c_source"].as_str().expect("c_source string");
-        assert!(
-            header.contains(PRODUCTION_CONFORMANCE_LINES[0]),
-            "production header must claim the PC representation: {header}"
-        );
-        assert!(
-            source.contains(PRODUCTION_CONFORMANCE_SUMMARY),
-            "production source must carry the PC summary: {source}"
-        );
+        for unit in [header, source] {
+            assert!(unit.contains(PRODUCTION_BANNER), "{unit}");
+            assert!(unit.contains("No eFMI conformance claim."), "{unit}");
+            assert!(
+                unit.contains("MISRA compliance and DO-178C compliance are not claimed."),
+                "{unit}"
+            );
+        }
         assert!(
             !header.contains("NOT an eFMI Production Code container"),
             "the embedded-c NOT-a-container claim must not leak into production: {header}"
@@ -731,7 +727,7 @@ end GalecWasmDemo;
                 .is_some_and(Vec::is_empty),
             "generated GALEC must diagnose cleanly"
         );
-        let (line, character) = line_character_for(alg, "self.count :=", "self.".len());
+        let (line, character) = line_character_for(alg, "block.count :=", "block.".len());
 
         let hover = parse(&galec_hover(alg, "GalecWasmDemo.alg", line, character));
         assert!(
@@ -803,10 +799,13 @@ end GalecWasmDemo;
             .as_str()
             .expect("alg string")
             .replace(
-                "self.y := self.gain * real(self.count);",
-                "self.y := self.gain ^ 2;",
+                "block.y := block.gain * real(block.count);",
+                "block.y := block.gain ^ 2;",
             );
-        assert!(alg.contains("self.gain ^ 2"), "the edit must apply:\n{alg}");
+        assert!(
+            alg.contains("block.gain ^ 2"),
+            "the edit must apply:\n{alg}"
+        );
         let value = parse(&render_galec_c_from_alg(
             &alg,
             "GalecWasmDemo.alg",

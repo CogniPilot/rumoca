@@ -158,7 +158,7 @@ fn whole_carry_copies_inside_loops(source: &str) -> usize {
     let mut loops: Vec<usize> = Vec::new();
     let mut copies = 0;
     for line in source.lines() {
-        if line.contains("for (size_t k = 0; k < 21; ++k) {") && !loops.is_empty() {
+        if line.contains("for (size_t k = 0; k < 21u; ++k) {") && !loops.is_empty() {
             copies += 1;
         }
         if line.contains("for (") && line.contains("_b0[0] = INT64_C(") {

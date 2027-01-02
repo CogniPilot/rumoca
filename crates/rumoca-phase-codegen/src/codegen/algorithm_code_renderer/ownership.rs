@@ -11,7 +11,7 @@ use fixture::{MODEL, paired_fixture, u_times_or_plus};
 /// artifact facts and the renderer's default options.
 fn paired_render(
     package: &rumoca_ir_galec::package::AlgorithmCodePackage,
-    refined: &rumoca_ir_solve::SolveAlgorithmBlock,
+    refined: &rumoca_phase_solve::RefinedAlgorithmBlock,
     template: &str,
 ) -> String {
     let sources = rumoca_core::SourceMap::new();

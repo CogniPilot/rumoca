@@ -1,12 +1,4 @@
-//! Termination analysis (S-2.10/S-2.11, GAL-017): the static function call
-//! graph must be cycle-free (no direct or mutual recursion); every user
-//! function must be transitively called from `DoStep` (dead functions are
-//! illegal); `Startup` may call builtins only.
-//!
-//! `Recalibrate` presence and the exactly-three-methods rule are guaranteed
-//! by construction ([`crate::ast::Block`] has the three methods as dedicated
-//! fields), so they need no checks here. Calls to unknown targets are
-//! reported by the type analysis (EG015).
+//! Beta 2 §3.8 requires acyclic calls and reachability from any interface function.
 
 use std::collections::{HashMap, HashSet};
 
@@ -16,35 +8,11 @@ use crate::diagnostic::{GalecError, Location, PathSegment};
 use super::context::{BlockContext, Callee, lexeme, reference_parts, resolve_call};
 
 pub(super) fn check(ctx: &BlockContext<'_>, diags: &mut Vec<GalecError>) {
-    startup_builtins_only(ctx, diags);
     let graph = user_call_graph(ctx);
     report_cycles(ctx, &graph, diags);
     report_unreachable(ctx, &graph, diags);
 }
 
-fn startup_builtins_only(ctx: &BlockContext<'_>, diags: &mut Vec<GalecError>) {
-    let base = vec![
-        PathSegment::Block(lexeme(&ctx.block.name)),
-        PathSegment::Method(crate::ast::BlockMethodKind::Startup),
-    ];
-    for_each_call(
-        &ctx.block.startup.statements,
-        &base,
-        &mut |call, location| {
-            if matches!(resolve_call(ctx, &call.function), Some(Callee::User(_))) {
-                diags.push(GalecError::StartupCallsUserFunction {
-                    location,
-                    name: lexeme(&call.function),
-                });
-            }
-        },
-    );
-}
-
-/// Edges between user functions, in declaration order for determinism.
-/// Method bodies contribute reachability roots but are not graph nodes
-/// (they are not callable: `Startup`/`Recalibrate`/`DoStep` are not in the
-/// function namespace).
 pub(super) fn user_call_graph(ctx: &BlockContext<'_>) -> HashMap<String, Vec<String>> {
     let mut graph = HashMap::new();
     for function in user_functions(ctx) {
@@ -129,7 +97,10 @@ fn report_unreachable(
     diags: &mut Vec<GalecError>,
 ) {
     let mut reached: HashSet<String> = HashSet::new();
-    let mut frontier = user_callees(ctx, &ctx.block.do_step.statements);
+    let mut frontier = crate::ast::BlockMethodKind::ALL
+        .into_iter()
+        .flat_map(|kind| user_callees(ctx, &ctx.block.method(kind).statements))
+        .collect::<Vec<_>>();
     while let Some(name) = frontier.pop() {
         if reached.insert(name.clone())
             && let Some(callees) = graph.get(&name)
@@ -248,7 +219,7 @@ fn condition_calls(
 
 /// Calls inside reference subscripts. Such calls are invalid GALEC (dims
 /// rejects non-builtin/signaling calls in static positions), but walking
-/// them keeps this analysis' reachability and Startup checks precise
+/// them keeps this analysis' reachability checks precise
 /// instead of misdiagnosing (e.g. EG027 for a function only called from a
 /// subscript).
 fn reference_calls(

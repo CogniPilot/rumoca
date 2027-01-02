@@ -13,6 +13,7 @@ mod integer_call_bounds;
 mod integer_division_domain;
 mod scoped_function_branches;
 mod slice_value_bounds;
+mod static_call_permission;
 
 #[test]
 fn identity_element_is_integer_and_diagonal_by_index_equality() {
@@ -1302,7 +1303,9 @@ fn scalar_conditional_branches_do_not_share_materialized_calls() {
             ExpressionLowerer::with_do_step_effects(view, &definitions, &variables, &previous);
         lowerer.lower(conditional).unwrap();
         let prefix = lowerer.take_prefix_statements();
-        let gast::Statement::If(selection) = &prefix[0].node else {
+        let (guard, defaults) = prefix.split_last().unwrap();
+        assert_eq!(count_named_multi_calls(&prefix, "f"), 2);
+        let gast::Statement::If(selection) = &guard.node else {
             panic!("the conditional must dominate both function calls")
         };
         let gast::Statement::MultiAssignment {
@@ -1320,6 +1323,22 @@ fn scalar_conditional_branches_do_not_share_materialized_calls() {
             panic!("the fallback branch must materialize its call")
         };
         assert_ne!(branch_targets, fallback_targets);
+        // Only fresh memo slots may be initialized outside the branch.
+        assert_eq!(defaults.len(), 2);
+        for (default, targets) in defaults.iter().zip([branch_targets, fallback_targets]) {
+            let gast::Statement::Assignment {
+                target: gast::Reference::Local(slot),
+                value: gast::Expression::Real(0.0),
+            } = &default.node
+            else {
+                panic!("expected an inactive result initializer")
+            };
+            let [gast::Reference::Local(called)] = targets.as_slice() else {
+                panic!("expected one local call result")
+            };
+            assert!(slot.subscripts.is_empty());
+            assert_eq!(slot.name.lexeme(), called.name.lexeme());
+        }
     });
 }
 

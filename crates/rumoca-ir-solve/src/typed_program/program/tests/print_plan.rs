@@ -144,3 +144,60 @@ fn a_print_plan_issues_every_spelled_value() {
         plan.body()
     );
 }
+
+#[test]
+fn matrix_product_print_plan_preserves_rank_and_precision() {
+    use serde_json::{json, to_value};
+
+    assert!(
+        to_value(spelled_program().print_plan())
+            .unwrap()
+            .get("matrix_products")
+            .is_none()
+    );
+    for format in [SolveRealFormat::Binary32, SolveRealFormat::Binary64] {
+        let arithmetic = SolveArithmeticProfile::construct(format, crate::SolveIntegerDomain::FULL);
+        let real = SolveScalarType::real(arithmetic);
+        assert_eq!(
+            SolveValueType::tensor(real, vec![0, 3]),
+            Err(SolveTypeConstructionError::ZeroTensorExtent)
+        );
+        let program = TypedProgram::construct(arithmetic, |b| {
+            let mut inputs = Vec::new();
+            for dimensions in [vec![3], vec![2, 3], vec![3, 1], vec![3, 4]] {
+                let slot = b.declare_slot(
+                    SolveValueType::tensor(real, dimensions).unwrap(),
+                    SolveStorageClass::Input,
+                    SolveSlotAccess::ReadOnly,
+                    span(0),
+                )?;
+                inputs.push(b.load(slot, span(1))?);
+            }
+            b.matrix_multiply(inputs[0], inputs[0], span(2))?;
+            b.matrix_multiply(inputs[1], inputs[0], span(3))?;
+            b.matrix_multiply(inputs[1], inputs[2], span(4))?;
+            b.matrix_multiply(inputs[0], inputs[3], span(5))?;
+            b.matrix_multiply(inputs[1], inputs[3], span(6))?;
+            Ok(())
+        })
+        .unwrap();
+        let plan = to_value(program.host_print_view()).unwrap();
+        assert_eq!(
+            plan["print"]["matrix_products"],
+            json!({
+                "4": {"rows": 1, "inner": 3, "columns": 1, "kernel": "column"},
+                "5": {"rows": 2, "inner": 3, "columns": 1, "kernel": "column"},
+                "6": {"rows": 2, "inner": 3, "columns": 1, "kernel": "column"},
+                "7": {"rows": 1, "inner": 3, "columns": 4, "kernel": "dense"},
+                "8": {"rows": 2, "inner": 3, "columns": 4, "kernel": "dense"}
+            })
+        );
+        for ty in &program.register_types()[4..] {
+            assert_eq!(ty.element_type(), real);
+        }
+        let wire = to_value(program.wire_inputs()).unwrap();
+        assert!(wire.get("print").is_none());
+        let replayed: TypedProgram = serde_json::from_value(wire).unwrap();
+        assert_eq!(replayed.print_plan(), program.print_plan());
+    }
+}

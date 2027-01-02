@@ -4,6 +4,7 @@ mod device_arithmetic;
 mod fmi_device_pass_schedule;
 #[cfg(feature = "fmi")]
 mod fmi_diagnostics;
+mod product_helpers;
 
 use rumoca_compile::codegen::targets::validate_solve_tensor_inventory;
 
@@ -967,4 +968,53 @@ fn package_targets_refuse_each_files() {
         format!("{error:#}").contains("per-item `each`"),
         "{error:#}"
     );
+}
+
+#[test]
+fn product_api_keeps_scalar_workspace_compact_without_enabling_tile_candidates() {
+    use rumoca_ir_galec::package::ProductChoice;
+    use rumoca_phase_galec::AlgorithmCodeProjections;
+
+    let source = r#"
+within;
+function pair
+  input Real A[3,3];
+  input Real B[3,3];
+  output Real C[3,3];
+protected
+  Real X[3,3];
+algorithm
+  X := A * B;
+  C := X * A;
+  annotation(Inline=false);
+end pair;
+block ProductApi
+  parameter Real samplePeriod = 0.01;
+  input Real A[3,3];
+  input Real B[3,3];
+  output Real C[3,3](each start=0.0, each fixed=true);
+algorithm
+  when sample(0.0, samplePeriod) then
+    C := pair(A,B);
+  end when;
+end ProductApi;
+"#;
+    let result = Compiler::new()
+        .model("ProductApi")
+        .compile_str(source, "ProductApi.mo")
+        .unwrap();
+    let input = GalecInput::new(&result.dae, "ProductApi");
+    let lower = |choices: &[ProductChoice]| {
+        AlgorithmCodeProjections::lower_products(&input, &GalecOptions::default(), choices)
+    };
+    let choices = [ProductChoice::Scalar; 2];
+    let (pair, sites) = lower(&choices).unwrap();
+    assert_eq!(sites.len(), 2);
+    assert!(sites.iter().all(|site| site.scalar && !site.tiled));
+    assert_eq!(pair.production().product_choices(), choices);
+    assert!(pair.production().emission_policy().tile_contractions);
+    assert!(pair.reference().product_choices().is_empty());
+    assert!(!pair.reference().emission_policy().tile_contractions);
+    assert!(lower(&[ProductChoice::Tiled; 2]).is_err());
+    assert!(lower(&[ProductChoice::Scalar]).is_err());
 }

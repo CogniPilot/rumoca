@@ -97,7 +97,7 @@ fn interface(
     }
 }
 
-/// Inputs `flag`, `x`, `k`, `j`; output `y`; tunable `period`; state `count`.
+/// Inputs `flag`, `x`, `k`, `j`; output `y`; constant `period`; state `count`.
 fn block(
     startup: impl FnOnce(&mut Spans) -> Vec<Spanned<Statement>>,
     do_step: impl FnOnce(&mut Spans) -> Vec<Spanned<Statement>>,
@@ -116,18 +116,21 @@ fn block(
         interface(InterfaceKind::Input, ScalarType::Integer, "k", &mut spans),
         interface(InterfaceKind::Input, ScalarType::Integer, "j", &mut spans),
         interface(InterfaceKind::Output, ScalarType::Real, "y", &mut spans),
-        InterfaceVariable {
-            kind: InterfaceKind::TunableParameter,
+    ];
+    block.protected = vec![
+        ProtectedEntity {
+            kind: ProtectedKind::Constant,
             decl: decl(ScalarType::Real, "period", &mut spans),
             start: Some(Expression::Real(0.01)),
         },
+        ProtectedEntity {
+            kind: ProtectedKind::State,
+            decl: decl(ScalarType::Integer, "count", &mut spans),
+            start: Some(Expression::Integer(0)),
+        },
     ];
-    block.protected = vec![ProtectedEntity {
-        kind: ProtectedKind::State,
-        decl: decl(ScalarType::Integer, "count", &mut spans),
-        start: Some(Expression::Integer(0)),
-    }];
-    block.startup.statements = startup(&mut spans);
+    block.initialize_from_starts();
+    block.initialize_states_and_outputs.statements = startup(&mut spans);
     block.do_step.statements = do_step(&mut spans);
     block
 }
@@ -272,7 +275,7 @@ fn cases() -> Vec<Case> {
                     assign(
                         "count",
                         Expression::Call(FunctionCall {
-                            function: Name::ident("divisionTowardsZero"),
+                            function: Name::ident("divisionTowardZero"),
                             arguments: vec![sref("k"), sref("j")],
                         }),
                         spans,
@@ -322,12 +325,12 @@ fn evaluator_trace(block: &SolveAlgorithmBlock, inputs: Inputs) -> String {
     state[5] = Some(scalar(SolveValue::real(profile, 0.01)));
     let mut trace = String::new();
     for (method, at) in [
-        (SolveBlockMethodKind::Startup, "startup"),
+        (SolveBlockMethodKind::InitializeStatesAndOutputs, "startup"),
         (SolveBlockMethodKind::DoStep, "dostep"),
     ] {
         let failed = eval_algorithm_method(block, method, &mut state).is_err();
         trace.push_str(&format!("{at} {}\n", snapshot(block, &state, failed)));
-        if failed && method == SolveBlockMethodKind::Startup {
+        if failed && method == SolveBlockMethodKind::InitializeStatesAndOutputs {
             break;
         }
     }
@@ -407,19 +410,10 @@ int main(void) {
 
 fn c_trace(
     case: &Case,
-    block: &SolveAlgorithmBlock,
+    block: &rumoca_phase_solve::RefinedAlgorithmBlock,
     package: &AlgorithmCodePackage,
     dir: &Path,
 ) -> String {
-    let sources = SourceMap::default();
-    let renderer = SolveBlockTemplateRenderer::new(package, block, &sources).expect("renderer");
-    for (template, file) in [("model.h.jinja", "Faults.h"), ("model.c.jinja", "Faults.c")] {
-        let source =
-            rumoca_phase_codegen::templates::builtin_template_source("embedded-c-galec", template)
-                .expect("bundled");
-        let rendered = renderer.render_with_name(source, "Faults").expect("render");
-        fs::write(dir.join(file), rendered).expect("write");
-    }
     let inputs = case.inputs;
     let x = if inputs.x.is_nan() {
         "NAN".to_owned()
@@ -435,6 +429,24 @@ fn c_trace(
         "#include <string.h>",
         "#include <math.h>\n#include <string.h>",
     );
+    run_driver(block, package, dir, &driver)
+}
+
+fn run_driver(
+    block: &rumoca_phase_solve::RefinedAlgorithmBlock,
+    package: &AlgorithmCodePackage,
+    dir: &Path,
+    driver: &str,
+) -> String {
+    let sources = SourceMap::default();
+    let renderer = SolveBlockTemplateRenderer::new(package, block, &sources).expect("renderer");
+    for (template, file) in [("model.h.jinja", "Faults.h"), ("model.c.jinja", "Faults.c")] {
+        let source =
+            rumoca_phase_codegen::templates::builtin_template_source("embedded-c-galec", template)
+                .expect("bundled");
+        let rendered = renderer.render_with_name(source, "Faults").expect("render");
+        fs::write(dir.join(file), rendered).expect("write");
+    }
     fs::write(dir.join("driver.c"), driver).expect("write driver");
     let exe = dir.join("run");
     let output = cc_support::cc()
@@ -455,8 +467,7 @@ fn c_trace(
         .expect("cc");
     assert!(
         output.status.success(),
-        "{}: {}",
-        case.name,
+        "{}",
         String::from_utf8_lossy(&output.stderr)
     );
     let run = std::process::Command::new(&exe).output().expect("run");
@@ -476,7 +487,19 @@ fn solve_c_fault_paths_match_the_solve_evaluator() {
         let expected = evaluator_trace(&block, case.inputs);
         let actual = c_trace(&case, &block, &package, &dir);
         assert_eq!(actual, expected, "{}", case.name);
-        assert!(expected.contains("8000"), "{}: the case faults", case.name);
+        let final_step = actual.lines().last().expect("a lifecycle trace");
+        let word = final_step.split_whitespace().next_back().unwrap();
+        let status = u32::from_str_radix(word, 16).unwrap();
+        if case.name == "store_then_division_by_zero" {
+            // Beta 2 returns quotient zero and signals OVERFLOW for 3/0.
+            // The method still completes with the earlier output store.
+            assert!(
+                final_step.ends_with("40a00000 3c23d70a 00000000 00000002"),
+                "{actual}"
+            );
+        } else {
+            assert_ne!(status & 0x8000_0000, 0, "{}: fault bit", case.name);
+        }
     }
 }
 
@@ -552,7 +575,7 @@ fn nested_mixed(depth: i64) -> Expression {
 const LOWERING_STACK_BYTES: usize = 8 * 1024 * 1024;
 
 /// `package` lowered on a thread with `LOWERING_STACK_BYTES` of stack.
-fn lower_deep(package: &AlgorithmCodePackage) -> SolveAlgorithmBlock {
+fn lower_deep(package: &AlgorithmCodePackage) -> rumoca_phase_solve::RefinedAlgorithmBlock {
     std::thread::scope(|scope| {
         std::thread::Builder::new()
             .name("nested-conditional-lowering".into())
@@ -642,7 +665,7 @@ fn a_guard_nesting_elseif_chains_lowers_once_per_level() {
     let deep = nested_case(24);
     let package = AlgorithmCodePackage::construct(deep.block.clone(), vec![None; 7], "period")
         .expect("package");
-    let block = lower_algorithm_block(&package, profile()).expect("lower");
+    let block = lower_deep(&package);
     let trace = evaluator_trace(&block, deep.inputs);
     let y = trace
         .lines()
@@ -763,4 +786,76 @@ fn deep_chains_in_sibling_regions_both_print() {
         fs::create_dir_all(&dir).expect("case directory");
         assert_eq!(c_trace(&case, &block, &package, &dir), expected, "{name}");
     }
+}
+
+/// A stale frame from the last call must not change a later partial failure.
+#[test]
+fn matrix_stores_follow_the_method_fault_contract() {
+    use rumoca_ir_galec::ast::Dimension;
+    let matrix =
+        |value| Expression::Array(vec![Expression::Array(vec![Expression::Real(value); 2]); 2]);
+    let overflow = |input: &str, spans: &mut Spans| {
+        assign(
+            "count",
+            bin(BinaryOp::Add, sref(input), Expression::Integer(1)),
+            spans,
+        )
+    };
+    let mut raw = block(
+        |spans| {
+            vec![
+                assign("y", Expression::Real(2.0), spans),
+                assign("values", matrix(3.0), spans),
+                overflow("k", spans),
+            ]
+        },
+        |spans| {
+            vec![
+                overflow("k", spans),
+                assign("values", matrix(4.0), spans),
+                overflow("j", spans),
+            ]
+        },
+    );
+    let mut declaration = decl(ScalarType::Real, "values", &mut Spans(400));
+    declaration.dimensions = vec![Dimension::Expr(Expression::Integer(2)); 2];
+    raw.interface.push(InterfaceVariable {
+        kind: InterfaceKind::Output,
+        decl: declaration,
+        start: Some(Expression::Array(vec![Expression::Real(0.0); 4])),
+    });
+    let package = AlgorithmCodePackage::construct(raw, vec![None; 8], "period").unwrap();
+    let refined = lower_algorithm_block(&package, profile()).unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let result = run_driver(
+        &refined,
+        &package,
+        root.path(),
+        r#"
+#include "Faults.h"
+#include <stdio.h>
+int main(void) {
+    FaultsState s = {0};
+    Faults_startup(&s);
+    if (s.values[1][1] != 3.0f || s.rumoca_galec_error_signal_status != 0u) return 1;
+    s.y = 9.0f;
+    s.values[1][1] = 7.0f;
+    s.k = INT32_MAX;
+    Faults_initialize_states_and_outputs(&s);
+    if (s.y != 9.0f || s.values[1][1] != 7.0f ||
+        !(s.rumoca_galec_error_signal_status & RUMOCA_GALEC_FAULT)) return 2;
+    Faults_dostep(&s);
+    if (s.values[1][1] != 7.0f ||
+        !(s.rumoca_galec_error_signal_status & RUMOCA_GALEC_FAULT)) return 3;
+    s.k = 0;
+    s.j = INT32_MAX;
+    Faults_dostep(&s);
+    if (s.values[1][1] != 4.0f ||
+        !(s.rumoca_galec_error_signal_status & RUMOCA_GALEC_FAULT)) return 4;
+    puts("ok");
+    return 0;
+}
+"#,
+    );
+    assert_eq!(result, "ok\n");
 }

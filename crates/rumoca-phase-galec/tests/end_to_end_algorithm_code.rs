@@ -3,13 +3,13 @@
 //!
 //! Every other test in this crate reaches a private helper, so the suite can
 //! be green while the *assembled* package — interface ordering, protected
-//! state, the clock constant, `Startup`/`Recalibrate`/`DoStep` bodies, and the
+//! state, the clock constant, the six interface bodies, and the
 //! nominal/ordinal correlations — is wrong. These tests drive the public
 //! function on a checked DAE and assert on the whole returned package.
 //!
 //! The assertion is a rendering of the complete block rather than a spot
 //! check: [`render_block`] walks every declaration and every statement of all
-//! three methods and panics on any construct it does not know, so a statement
+//! six interface functions and panics on any construct it does not know, so a statement
 //! kind that stops being emitted, an extra statement, an inverted guard, or a
 //! reordered interface all change the compared text.
 
@@ -515,8 +515,27 @@ fn render_block(package: &AlgorithmCodePackage) -> String {
             function.name.lexeme()
         ));
     }
-    render_method("startup", &block.startup, &mut out);
-    render_method("recalibrate", &block.recalibrate, &mut out);
+    render_method(
+        "initialize_constants",
+        &block.initialize_constants,
+        &mut out,
+    );
+    render_method(
+        "initialize_tunable_parameters",
+        &block.initialize_tunable_parameters,
+        &mut out,
+    );
+    render_method(
+        "initialize_dependent_parameters",
+        &block.initialize_dependent_parameters,
+        &mut out,
+    );
+    render_method("initialize_inputs", &block.initialize_inputs, &mut out);
+    render_method(
+        "initialize_states_and_outputs",
+        &block.initialize_states_and_outputs,
+        &mut out,
+    );
     render_method("do_step", &block.do_step, &mut out);
     out.join("\n")
 }
@@ -547,11 +566,15 @@ block TickOrder
   output Real y;
   state Real level = 0.0;
   constant Real samplePeriod = 1.0;
-  startup:
+  initialize_constants:
+    self.samplePeriod := 1.0;
+  initialize_tunable_parameters:
+  initialize_dependent_parameters:
+  initialize_inputs:
+    self.u := 0.0;
+  initialize_states_and_outputs:
     self.y := 0.0;
     self.level := 0.0;
-    self.samplePeriod := 1.0;
-  recalibrate:
   do_step:
     self.level := self.u;
     if self.level > 0.5 then
@@ -574,9 +597,9 @@ fn dependent_parameter_binding_is_recomputed_during_recalibrate() {
         variable.kind == gast::ProtectedKind::DependentParameter
             && variable.decl.name.lexeme() == "derived"
     }));
-    assert_eq!(block.recalibrate.statements.len(), 1);
+    assert_eq!(block.initialize_dependent_parameters.statements.len(), 1);
     assert!(matches!(
-        &block.recalibrate.statements[0].node,
+        &block.initialize_dependent_parameters.statements[0].node,
         gast::Statement::Assignment { target, value }
             if render_reference(target) == "self.derived"
                 && render_expression(value).contains("self.gain")
@@ -794,4 +817,17 @@ fn assertion_guard_reduction_checkpoints_are_declared_do_step_locals() {
             }
         }
     }
+}
+
+#[test]
+fn structured_and_production_views_are_issued_from_one_projection_input() {
+    let model = tick_order_model();
+    let input = GalecInput::new(&model, "TickOrder");
+    let pair =
+        rumoca_phase_galec::AlgorithmCodeProjections::lower(&input, &GalecOptions::default())
+            .unwrap();
+    assert_eq!(
+        render_block(pair.production()),
+        render_block(pair.reference())
+    );
 }

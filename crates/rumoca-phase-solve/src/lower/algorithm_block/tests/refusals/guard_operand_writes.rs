@@ -140,7 +140,7 @@ fn function_block(statements: Vec<Spanned<Statement>>, calls_li: bool) -> Block 
         real_io(InterfaceKind::Output, "y", None),
         real_io(InterfaceKind::TunableParameter, "period", Some(r(0.01))),
     ];
-    block.startup.statements = vec![plain(state("y"), r(0.0))];
+    block.initialize_states_and_outputs.statements = vec![plain(state("y"), r(0.0))];
     block.do_step.statements = vec![
         Spanned::dummy(Statement::MultiAssignment {
             targets: vec![local("w")],
@@ -171,12 +171,12 @@ fn function_block(statements: Vec<Spanned<Statement>>, calls_li: bool) -> Block 
     block
 }
 
-fn lower(block: Block) -> Result<SolveAlgorithmBlock, AlgorithmBlockLowerError> {
+fn lower(block: Block) -> Result<RefinedAlgorithmBlock, AlgorithmBlockLowerError> {
     lower_algorithm_block(&package(block), binary64())
 }
 
 fn refused(block: Block, why: &str) {
-    let Err(error) = lower(block) else {
+    let Err(error) = prove_defined(block) else {
         panic!("{why}");
     };
     assert_eq!(error.code(), EL007_UNSUPPORTED_ALGORITHM_CODE);
@@ -332,7 +332,7 @@ fn an_earlier_fact_under_the_same_guard_holds_until_its_arm_ends() {
             when_positive(vec![plain(y(1), r(-1.0)), read_e()], None),
         ]
     };
-    lower(function_block(defined_then_read(), false))
+    prove_defined(function_block(defined_then_read(), false))
         .expect("the second evaluation repeats the first, so e is assigned in its arm");
     let mut statements = defined_then_read();
     statements.push(when_positive(vec![read_e()], None));

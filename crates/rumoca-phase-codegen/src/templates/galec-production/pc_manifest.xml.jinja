@@ -12,7 +12,7 @@
 {%- macro type_id(kind) -%}{% if kind == "real" %}TD_F32{% elif kind == "integer" %}TD_I32{% elif kind == "boolean" %}TD_BOOL{% else %}{{ fail_closed_scalar_type }}{% endif %}{%- endmacro -%}
 {#- The block's instance-owned working memory is deliberately ABSENT from the
     manifest's logical state projection. `LogicalData` maps Algorithm Code
-    inputs, outputs, parameters and states onto code; one generated function's
+    inputs, outputs, parameters and constants onto code; one generated function's
     intermediate row buffer is none of those. There is no Algorithm Code
     variable behind a scratch slot for a `DataReference` to name, and no
     consumer may bind to one. The generated C header remains the authoritative
@@ -42,7 +42,7 @@
     <File id="F_KC" name="rumoca_galec_kernels.c" path="./" needsChecksum="true"{{ attr("checksum", artifact.checksums.c_kernels_source_sha1) }} role="Code"/>
     <File id="F_FMT" name=".clang-format" path="./" needsChecksum="true"{{ attr("checksum", artifact.checksums.c_format_sha1) }} role="other" description="clang-format configuration the generated C already satisfies; reformatting with any other style invalidates the code-file checksums above"/>
   </Files>
-  <CodeContainer language="C" standard="C99" platform="Legacy" floatPrecision="32-bit">
+  <CodeContainer language="C" languageStandard="1999" platform="Legacy" floatPrecision="32-bit">
     <Target>Generic</Target>
     <TargetTypes>
       <TargetType id="TT_F32" kind="efmiFloat32" codedType="float"/>
@@ -88,17 +88,20 @@
       </CodeFile>
       <CodeFile id="CF_C" fileType="ProductionCode" codeType="SourceFile">
         <FileReference fileRefId="F_C"/>
-        <Includes><Include codeFileRefId="CF_H"/><Include codeFileRefId="CF_KH"/></Includes>
+        <Includes><Include codeFileRefId="CF_H"/></Includes>
         <Functions>
-{{ function("FN_STARTUP", c_model ~ "_startup", "RP_STARTUP", "FP_STARTUP_SELF") }}
-{{ function("FN_RECALIBRATE", c_model ~ "_recalibrate", "RP_RECALIBRATE", "FP_RECALIBRATE_SELF") }}
+{{ function("FN_INITIALIZE_CONSTANTS", c_model ~ "_initialize_constants", "RP_INITIALIZE_CONSTANTS", "FP_INITIALIZE_CONSTANTS_SELF") }}
+{{ function("FN_INITIALIZE_TUNABLE_PARAMETERS", c_model ~ "_initialize_tunable_parameters", "RP_INITIALIZE_TUNABLE_PARAMETERS", "FP_INITIALIZE_TUNABLE_PARAMETERS_SELF") }}
+{{ function("FN_INITIALIZE_DEPENDENT_PARAMETERS", c_model ~ "_initialize_dependent_parameters", "RP_INITIALIZE_DEPENDENT_PARAMETERS", "FP_INITIALIZE_DEPENDENT_PARAMETERS_SELF") }}
+{{ function("FN_INITIALIZE_INPUTS", c_model ~ "_initialize_inputs", "RP_INITIALIZE_INPUTS", "FP_INITIALIZE_INPUTS_SELF") }}
+{{ function("FN_INITIALIZE_STATES_AND_OUTPUTS", c_model ~ "_initialize_states_and_outputs", "RP_INITIALIZE_STATES_AND_OUTPUTS", "FP_INITIALIZE_STATES_AND_OUTPUTS_SELF") }}
 {{ function("FN_DOSTEP", c_model ~ "_dostep", "RP_DOSTEP", "FP_DOSTEP_SELF") }}
         </Functions>
       </CodeFile>
     </CodeFiles>
     <LogicalData>
       <DataReferences>
-{%- for variable in algorithm_code.variables %}
+{%- for variable in algorithm_code.variables if variable.causality != "state" %}
         <DataReference>
           <ForeignVariableReference manifestReferenceRefId="MR_AC"{{ attr("foreignRefId", "V" ~ variable.ordinal) }}/>
           <FormalParameter formalParameterRefId="FP_DOSTEP_SELF"{{ attr("componentIdentifier", symbol(c_state_symbols, variable.name)) }}/>
@@ -110,9 +113,12 @@
         </DataReference>
       </DataReferences>
       <FunctionReferences>
-        <FunctionReference><ForeignFunctionReference manifestReferenceRefId="MR_AC" foreignRefId="BM_STARTUP"/><GlobalFunction functionRefId="FN_STARTUP"/></FunctionReference>
-        <FunctionReference><ForeignFunctionReference manifestReferenceRefId="MR_AC" foreignRefId="BM_RECALIBRATE"/><GlobalFunction functionRefId="FN_RECALIBRATE"/></FunctionReference>
-        <FunctionReference><ForeignFunctionReference manifestReferenceRefId="MR_AC" foreignRefId="BM_DOSTEP"/><GlobalFunction functionRefId="FN_DOSTEP"/></FunctionReference>
+        <FunctionReference><ForeignFunctionReference manifestReferenceRefId="MR_AC" foreignRefId="AC_INITIALIZE_CONSTANTS"/><GlobalFunction functionRefId="FN_INITIALIZE_CONSTANTS"/></FunctionReference>
+        <FunctionReference><ForeignFunctionReference manifestReferenceRefId="MR_AC" foreignRefId="AC_INITIALIZE_TUNABLE_PARAMETERS"/><GlobalFunction functionRefId="FN_INITIALIZE_TUNABLE_PARAMETERS"/></FunctionReference>
+        <FunctionReference><ForeignFunctionReference manifestReferenceRefId="MR_AC" foreignRefId="AC_INITIALIZE_DEPENDENT_PARAMETERS"/><GlobalFunction functionRefId="FN_INITIALIZE_DEPENDENT_PARAMETERS"/></FunctionReference>
+        <FunctionReference><ForeignFunctionReference manifestReferenceRefId="MR_AC" foreignRefId="AC_INITIALIZE_INPUTS"/><GlobalFunction functionRefId="FN_INITIALIZE_INPUTS"/></FunctionReference>
+        <FunctionReference><ForeignFunctionReference manifestReferenceRefId="MR_AC" foreignRefId="AC_INITIALIZE_STATES_AND_OUTPUTS"/><GlobalFunction functionRefId="FN_INITIALIZE_STATES_AND_OUTPUTS"/></FunctionReference>
+        <FunctionReference><ForeignFunctionReference manifestReferenceRefId="MR_AC" foreignRefId="AC_DOSTEP"/><GlobalFunction functionRefId="FN_DOSTEP"/></FunctionReference>
       </FunctionReferences>
     </LogicalData>
   </CodeContainer>

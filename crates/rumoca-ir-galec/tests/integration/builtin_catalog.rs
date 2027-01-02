@@ -1,4 +1,4 @@
-//! §3.2.6 builtin catalog integrity: exact name set, signaling set (trap
+//! §3.11 builtin catalog integrity: exact name set, signaling set (trap
 //! T14), lifting rules, and the reserved-name collision surface (GAL-015).
 
 use rumoca_ir_galec::ast::PredefinedSignal;
@@ -7,39 +7,36 @@ use rumoca_ir_galec::builtins::{
     is_reserved_name,
 };
 
-/// The complete mandatory §3.2.6 base catalog, alphabetized.
+/// The supported §3.11 base catalog, alphabetized.
 const EXPECTED_NAMES: &[&str] = &[
     "absolute",
     "acos",
+    "acosSafe",
     "asin",
+    "asinSafe",
     "atan",
     "atan2",
     "cos",
     "cosh",
-    "divisionTowardsZero",
+    "divisionTowardZero",
     "epsReal",
     "euler",
     "exp",
-    "fractional",
-    "hasNaN1D",
-    "hasNaN2D",
+    "fractionalPart",
+    "hasNan1D",
+    "hasNan2D",
     "imax",
     "imin",
     "integer",
-    "interpolation1D",
-    "interpolation2D",
-    "interpolation3D",
     "isFinite",
     "isInfinite",
-    "isNaN",
+    "isNan",
     "lg",
+    "lgSafe",
     "ln",
-    "luFactorize",
-    "luSolve",
-    "max",
+    "lnSafe",
     "maxInteger",
     "maxReal",
-    "min",
     "minInteger",
     "minReal",
     "minusInfinite",
@@ -48,36 +45,32 @@ const EXPECTED_NAMES: &[&str] = &[
     "plusInfinite",
     "posMinReal",
     "real",
-    "realRemainderTowardsZero",
-    "remainderTowardsZero",
+    "remainderTowardZero",
+    "rmax",
+    "rmin",
     "roundDown",
     "roundHalfToEven",
     "roundUp",
-    "safe_acos",
-    "safe_asin",
-    "safe_lg",
-    "safe_ln",
-    "safe_posdiv",
-    "safe_sqrt",
-    "safe_tan",
     "sign",
     "sin",
     "sinh",
     "solveLinearEquations",
     "sqrt",
+    "sqrtSafe",
     "tan",
+    "tanSafe",
     "tanh",
 ];
 
 #[test]
-fn base_catalog_matches_normative_name_set() {
+fn base_catalog_matches_supported_name_set() {
     let mut names: Vec<&str> = BUILTINS.iter().map(|b| b.name).collect();
     names.sort_unstable();
     assert_eq!(names, EXPECTED_NAMES);
 }
 
 #[test]
-fn only_four_builtins_signal() {
+fn checked_builtins_signal() {
     let signaling: Vec<&str> = BUILTINS
         .iter()
         .filter(|b| !b.signals.is_empty())
@@ -85,20 +78,27 @@ fn only_four_builtins_signal() {
         .collect();
     assert_eq!(
         signaling,
-        ["integer", "solveLinearEquations", "luFactorize", "luSolve"]
+        [
+            "real",
+            "integer",
+            "solveLinearEquations",
+            "divisionTowardZero",
+            "remainderTowardZero"
+        ]
     );
     let integer = find_builtin("integer").expect("integer is a builtin");
     assert_eq!(
         integer.signals,
         [PredefinedSignal::Nan, PredefinedSignal::Overflow]
     );
-    for solver in ["solveLinearEquations", "luFactorize", "luSolve"] {
-        let builtin = find_builtin(solver).expect("solver is a builtin");
-        assert_eq!(
-            builtin.signals,
-            [PredefinedSignal::SolveLinearEquationsFailed]
-        );
-    }
+    assert_eq!(
+        find_builtin("real").unwrap().signals,
+        [PredefinedSignal::Overflow]
+    );
+    assert_eq!(
+        find_builtin("solveLinearEquations").unwrap().signals,
+        [PredefinedSignal::SolveLinearEquationsFailed]
+    );
 }
 
 #[test]
@@ -108,32 +108,37 @@ fn exact_signatures_spot_checks() {
     assert_eq!(atan2.inputs[0].name, "y", "argument order is (y, x)");
     assert_eq!(atan2.inputs[1].name, "x");
 
-    let lu_factorize = find_builtin("luFactorize").expect("luFactorize exists");
-    assert_eq!(lu_factorize.outputs.len(), 2, "multi-output builtin");
-
-    let interpolation3d = find_builtin("interpolation3D").expect("interpolation3D exists");
-    assert_eq!(interpolation3d.inputs.len(), 12);
-
-    let safe_posdiv = find_builtin("safe_posdiv").expect("safe_posdiv exists");
-    assert_eq!(safe_posdiv.inputs.len(), 3);
+    for excluded in [
+        "luFactorize",
+        "luSolve",
+        "divisionSafe",
+        "interpolation3D",
+        "isNaN",
+        "min",
+        "max",
+    ] {
+        assert!(find_builtin(excluded).is_none());
+    }
 }
 
 #[test]
-fn lifting_follows_scalar_signature_rule() {
-    // One or two scalar inputs, one scalar output: lifted.
-    for lifted in ["sqrt", "integer", "min", "imax", "atan2", "sign", "isNaN"] {
+fn lifting_follows_explicit_catalog_permissions() {
+    for lifted in ["sqrt", "integer", "rmin", "imax", "atan2", "sign", "real"] {
         let builtin = find_builtin(lifted).expect("base builtin exists");
         assert!(builtin.is_lifted(), "{lifted} must be lifted");
         assert!(is_builtin_name(&format!("{lifted}1D")));
         assert!(is_builtin_name(&format!("{lifted}2D")));
         assert!(find_lifted_base(&format!("{lifted}2D")).is_some());
     }
-    // Nullary, three-input, and array-parameter builtins: not lifted.
     for unlifted in [
         "pi",
         "nan",
-        "safe_posdiv",
-        "hasNaN1D",
+        "isNan",
+        "isFinite",
+        "isInfinite",
+        "divisionTowardZero",
+        "remainderTowardZero",
+        "hasNan1D",
         "solveLinearEquations",
     ] {
         let builtin = find_builtin(unlifted).expect("base builtin exists");
@@ -145,7 +150,16 @@ fn lifting_follows_scalar_signature_rule() {
 #[test]
 fn reserved_name_surface() {
     // Keywords and future-reserved keywords.
-    for name in ["block", "self", "size", "while", "return", "enumeration"] {
+    for name in [
+        "block",
+        "parameter",
+        "constant",
+        "true",
+        "size",
+        "while",
+        "return",
+        "enumeration",
+    ] {
         assert!(is_reserved_name(name), "{name} must be reserved");
     }
     // The `__` prefix space.

@@ -5,9 +5,7 @@
 //!
 //! - interface `parameter` (before `protected`) vs protected `parameter`
 //!   (after) is disambiguated purely by which section repetition it came from;
-//! - the three fixed public methods (`Startup`/`Recalibrate`/`DoStep`) are
-//!   routed by name into their dedicated [`rumoca_ir_galec::ast::Block`] fields, every
-//!   other `function`/`method` becomes a [`rumoca_ir_galec::ast::UserFunction`];
+//! - public functions are routed into dedicated lifecycle fields;
 //! - a fixed method that declares parameters, a duplicate method, a missing
 //!   method, an unknown predefined signal, and an `end <Name>;` mismatch are
 //!   each a typed [`crate::parse::errors::GalecSyntaxError`] (fail-early,
@@ -68,85 +66,42 @@ impl TryFrom<&g::Block> for Block {
     }
 }
 
-/// Route the public-section functions: fixed methods (by name) into their
-/// dedicated fields, everything else into `public_functions`; then enforce that
-/// all three mandatory methods appeared exactly once (contract §4.3 points 2–3).
+/// Beta 2 §3.4 admits exactly the six named, parameter-free functions.
 fn route_public_functions(block: &mut Block, items: &[g::BlockList4]) -> anyhow::Result<()> {
-    let mut seen_startup = false;
-    let mut seen_recalibrate = false;
-    let mut seen_do_step = false;
+    let mut seen = std::collections::HashSet::new();
     for item in items {
         let fd = &item.function_declaration;
-        match method_kind(&fd.name) {
-            Some(BlockMethodKind::Startup) => {
-                assign_method(&mut seen_startup, &mut block.startup, fd, "Startup")?;
+        let kind = BlockMethodKind::ALL
+            .into_iter()
+            .find(|kind| matches!(&fd.name, Name::Ident(id, _) if id.as_str() == kind.name()))
+            .ok_or_else(|| {
+                GalecSyntaxError::syntax(format!(
+                    "unknown block-interface function `{}`",
+                    name_text(&fd.name)
+                ))
+                .into_anyhow()
+            })?;
+        if !seen.insert(kind) {
+            return Err(GalecSyntaxError::DuplicateMethod {
+                name: kind.name().into(),
             }
-            Some(BlockMethodKind::Recalibrate) => {
-                assign_method(
-                    &mut seen_recalibrate,
-                    &mut block.recalibrate,
-                    fd,
-                    "Recalibrate",
-                )?;
+            .into_anyhow());
+        }
+        *block.method_mut(kind) = block_method(fd)?;
+    }
+    for kind in BlockMethodKind::ALL {
+        if !seen.contains(&kind) {
+            return Err(GalecSyntaxError::MissingMethod {
+                name: kind.name().into(),
             }
-            Some(BlockMethodKind::DoStep) => {
-                assign_method(&mut seen_do_step, &mut block.do_step, fd, "DoStep")?;
-            }
-            None => block.public_functions.push(user_function(fd)?),
+            .into_anyhow());
         }
     }
-    require_method(seen_startup, "Startup")?;
-    require_method(seen_recalibrate, "Recalibrate")?;
-    require_method(seen_do_step, "DoStep")?;
     Ok(())
-}
-
-/// Fill a fixed-method slot, rejecting a second occurrence (trap T1 duplicate).
-fn assign_method(
-    seen: &mut bool,
-    slot: &mut BlockMethod,
-    fd: &g::FunctionDeclaration,
-    name: &str,
-) -> anyhow::Result<()> {
-    if *seen {
-        return Err(GalecSyntaxError::DuplicateMethod {
-            name: name.to_string(),
-        }
-        .into_anyhow());
-    }
-    *seen = true;
-    *slot = block_method(fd)?;
-    Ok(())
-}
-
-/// A mandatory method that never appeared is a fail-early parse error.
-fn require_method(seen: bool, name: &str) -> anyhow::Result<()> {
-    if seen {
-        Ok(())
-    } else {
-        Err(GalecSyntaxError::MissingMethod {
-            name: name.to_string(),
-        }
-        .into_anyhow())
-    }
-}
-
-/// The fixed block-method a `function`/`method` header names, if any (plain
-/// identifier only — a quoted name never denotes a fixed method).
-fn method_kind(name: &Name) -> Option<BlockMethodKind> {
-    let Name::Ident(id, _) = name else {
-        return None;
-    };
-    match id.as_str() {
-        "Startup" => Some(BlockMethodKind::Startup),
-        "Recalibrate" => Some(BlockMethodKind::Recalibrate),
-        "DoStep" => Some(BlockMethodKind::DoStep),
-        _ => None,
-    }
 }
 
 /// Build a fixed [`BlockMethod`]: parameter-free (trap T1) with only predefined
-/// signals in its `signals` clause (§3.2.5 §1.3).
+/// signals in its `signals` clause (§3.10 §1.3).
 fn block_method(fd: &g::FunctionDeclaration) -> anyhow::Result<BlockMethod> {
     check_terminator(&fd.name, &fd.name0)?;
     if !fd.function_declaration_list.is_empty() {
@@ -159,20 +114,16 @@ fn block_method(fd: &g::FunctionDeclaration) -> anyhow::Result<BlockMethod> {
         signals: predefined_signals(fd)?,
         locals: locals(fd),
         statements: function_statements(fd),
-        // `method DoStep … end DoStep` — header name to `end` name (D11).
+        // `function DoStep … end DoStep` — header name to `end` name (D11).
         span: union(fd.name.span(), fd.name0.span()),
     })
 }
 
-/// Build a user-defined `function` (stateless) or `method` (stateful).
+/// Build a protected function of the checked, side-effect-free subset.
 fn user_function(fd: &g::FunctionDeclaration) -> anyhow::Result<UserFunction> {
     check_terminator(&fd.name, &fd.name0)?;
-    let kind = match &fd.function_declaration_group {
-        g::FunctionDeclarationGroup::Function(_) => FunctionKind::Stateless,
-        g::FunctionDeclarationGroup::Method(_) => FunctionKind::Stateful,
-    };
     Ok(UserFunction {
-        kind,
+        kind: FunctionKind::Stateless,
         name: fd.name.clone(),
         signals: signal_idents(fd),
         parameters: parameters(fd),
@@ -241,20 +192,16 @@ fn parameters(fd: &g::FunctionDeclaration) -> Vec<Parameter> {
 
 /// `[ 'protected' { local_variable_declaration } ]` → the method-local variables.
 fn locals(fd: &g::FunctionDeclaration) -> Vec<VariableDeclaration> {
-    match &fd.function_declaration_opt0 {
-        None => Vec::new(),
-        Some(opt) => opt
-            .function_declaration_opt0_list
-            .iter()
-            .map(|item| item.local_variable_declaration.variable_declaration.clone())
-            .collect(),
-    }
+    fd.function_declaration_list0
+        .iter()
+        .map(|item| item.local_variable_declaration.variable_declaration.clone())
+        .collect()
 }
 
 /// `'algorithm' { statement }` → the body statements, each wrapped with its
 /// reconstructed span (D11).
 fn function_statements(fd: &g::FunctionDeclaration) -> Vec<Spanned<Statement>> {
-    fd.function_declaration_list0
+    fd.function_declaration_list1
         .iter()
         .map(|item| item.statement.0.clone())
         .collect()

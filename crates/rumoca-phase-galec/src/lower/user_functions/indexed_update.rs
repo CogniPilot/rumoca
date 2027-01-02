@@ -162,8 +162,12 @@ fn lower_indexed_function_update_expression<'a, 'dae>(
     let mut statements = Vec::new();
     for write in updates.in_execution_order() {
         let (value, subscripts, region) = (write.value, write.subscripts, write.region);
+        // A later selector or RHS may call a function that faults. Keep each
+        // write's prefixes at its own position, leaving the enclosing prefix
+        // (for example a guard evaluation) for the caller.
+        let prefix_start = lowerer.pending_prefix_statements.len();
         if !region.is_element() {
-            statements.extend(lower_region_write(
+            let body = lower_region_write(
                 lowerer,
                 RegionWrite {
                     target: value_name(target)?,
@@ -173,7 +177,9 @@ fn lower_indexed_function_update_expression<'a, 'dae>(
                     scalar: scalar_type,
                     span,
                 },
-            )?);
+            )?;
+            statements.extend(lowerer.pending_prefix_statements.split_off(prefix_start));
+            statements.extend(body);
             continue;
         }
         let mut lowered_subscripts = Vec::with_capacity(subscripts.len());
@@ -188,7 +194,7 @@ fn lower_indexed_function_update_expression<'a, 'dae>(
             lowered_subscripts.push(index);
         }
         let value = coerce(lowerer.lower(value)?, scalar_type, span)?;
-        statements.extend(lower_element_write(
+        let body = lower_element_write(
             lowerer,
             ElementWrite {
                 target: value_name(target)?,
@@ -198,7 +204,9 @@ fn lower_indexed_function_update_expression<'a, 'dae>(
                 scalar: scalar_type,
                 span,
             },
-        )?);
+        )?;
+        statements.extend(lowerer.pending_prefix_statements.split_off(prefix_start));
+        statements.extend(body);
     }
     Ok(Some(statements))
 }
@@ -212,6 +220,37 @@ struct RegionWrite<'r, 'dae> {
     value: dae::ExprId<'dae>,
     scalar: gast::ScalarType,
     span: Span,
+}
+
+/// A direct aggregate RHS is one DAE call, before the projection loop even
+/// exists. Materialize its owner at this write, after the selectors and
+/// inside any enclosing guard. InPlaceUpdates proves the nonempty ranges and
+/// unchanged reads. Leave lazy or element-dependent expressions to lower_at.
+/// The existing call memo and assigned-value facts still own reuse.
+fn lower_region_value<'dae>(
+    lowerer: &mut ExpressionLowerer<'_, 'dae>,
+    value: dae::ExprId<'dae>,
+    indices: &[gast::Expression],
+    before: &mut Vec<gast::Spanned<gast::Statement>>,
+) -> Result<TypedExpression, GalecTargetError> {
+    let node = lowerer
+        .view
+        .expression(value)
+        .expect("checked region value");
+    if let dae::ExpressionOperation::Call { function, .. } = node.operation()
+        && lowerer.materialize_function_values
+        && !node.value_type().dimensions().is_empty()
+        && is_directly_lowerable(lowerer.view, function)
+        && lowerer
+            .assigned_primitive_expressions
+            .read(value.index(), &lowerer.conditional_activation_path)
+            .is_none()
+    {
+        let start = lowerer.pending_prefix_statements.len();
+        lowerer.materialize_eager_call(value)?;
+        before.extend(lowerer.pending_prefix_statements.split_off(start));
+    }
+    lowerer.lower_at(value, indices)
 }
 
 /// Emit a region write as one bounded loop nest over exactly the coordinates
@@ -301,7 +340,7 @@ fn lower_region_write<'dae>(
     }
     lowerer.temporary_counter += 1;
     let prefix_start = lowerer.pending_prefix_statements.len();
-    let value = lowerer.lower_at(write.value, &value_indices);
+    let value = lower_region_value(lowerer, write.value, &value_indices, &mut selectors);
     let mut body = lowerer.pending_prefix_statements.split_off(prefix_start);
     let lowered = value
         .and_then(|value| coerce(value, write.scalar, span))
@@ -471,10 +510,8 @@ impl ExpressionLowerer<'_, '_> {
     /// Bind one element write's value to a local, and return the binding
     /// statement together with the reference the branches store from.
     ///
-    /// The binding is returned rather than queued as a prefix statement so it
-    /// stays at the write's own position: a chain of writes has its prefixes
-    /// hoisted ahead of all of them, which would compute a later write's value
-    /// before an earlier write has stored.
+    /// Keep the binding with the branches so it runs once, after the
+    /// selector and value prefixes of this write.
     fn bind_element_write_value(
         &mut self,
         write: &ElementWrite<'_>,

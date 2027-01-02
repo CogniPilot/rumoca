@@ -124,6 +124,7 @@ fn fused_matrix_rows_preserve_rounded_order_and_checked_reads() {
             )
             .unwrap();
         assert_eq!(device.matches("row_values[4];").count(), 4);
+        assert!(device.contains("sum=row_values[0]*r"));
         source.push_str(
             r#"
 int main(void) {
@@ -147,27 +148,50 @@ int main(void) {
 }
 "#,
         );
-        let width = match format {
-            solve::SolveRealFormat::Binary32 => "-DRMC_FMI_CALL_REAL_BITS=32",
-            solve::SolveRealFormat::Binary64 => "-DRMC_FMI_CALL_REAL_BITS=64",
-        };
-        super::super::assertion_carrier::compile_and_execute_with_flags(
-            &source,
-            &["-O2", "-ffp-contract=off", width],
-        );
-        // The four-lane tile, where the host can run it.
-        #[cfg(target_arch = "x86_64")]
-        if std::arch::is_x86_feature_detected!("avx") {
-            super::super::assertion_carrier::compile_and_execute_with_flags(
-                &source,
-                &["-O2", "-ffp-contract=off", width, "-mavx"],
-            );
-        }
+        run_product_checks(&source, format);
     }
 }
 
-/// The printed product sums each element's products in `k` order from zero,
-/// as a dot product does, whatever loop order it uses to get there.
+fn run_product_checks(source: &str, format: solve::SolveRealFormat) {
+    let width = match format {
+        solve::SolveRealFormat::Binary32 => "-DRMC_FMI_CALL_REAL_BITS=32",
+        solve::SolveRealFormat::Binary64 => "-DRMC_FMI_CALL_REAL_BITS=64",
+    };
+    super::super::assertion_carrier::compile_and_execute_with_flags(
+        source,
+        &["-O2", "-ffp-contract=off", width],
+    );
+    // The four-lane tile, where the host can run it.
+    #[cfg(target_arch = "x86_64")]
+    if std::arch::is_x86_feature_detected!("avx") {
+        super::super::assertion_carrier::compile_and_execute_with_flags(
+            source,
+            &["-O2", "-ffp-contract=off", width, "-mavx"],
+        );
+    }
+}
+
+// The same (-0, +1) inputs are checked with signbit in the generated C below.
+fn check_evaluator_signs(table: &solve::SolvePureCallTable) {
+    use rumoca_eval_solve::{TypedValue, eval_pure_call};
+
+    let negative_zero = solve::SolveValue::real(table.arithmetic(), -0.0).kind();
+    let one = solve::SolveValue::real(table.arithmetic(), 1.0).kind();
+    for owner in table.owners() {
+        let arguments = owner
+            .inputs()
+            .iter()
+            .zip([negative_zero, one])
+            .map(|(ty, value)| {
+                TypedValue::construct(ty.clone(), vec![value; ty.scalar_count() as usize]).unwrap()
+            })
+            .collect::<Vec<_>>();
+        let result = eval_pure_call(table, owner.id(), &arguments).unwrap();
+        assert!(result[0].elements().iter().all(|&v| v == negative_zero));
+    }
+}
+
+/// Each dot starts at the first product, then sums the remaining terms in order.
 #[test]
 fn matrix_product_sums_each_element_in_inner_order() {
     for format in [
@@ -182,9 +206,12 @@ fn matrix_product_sums_each_element_in_inner_order() {
             product(table, 1695, [&[3, 5], &[5], &[3]])?;
             // A tile of four rows and two vector widths, then edge rows and a column.
             product(table, 1696, [&[6, 5], &[5, 9], &[6, 9]])?;
+            product(table, 1697, [&[6, 1], &[1, 9], &[6, 9]])?;
+            product(table, 1698, [&[6, 1], &[1], &[6]])?;
             Ok(())
         })
         .unwrap();
+        check_evaluator_signs(&table);
         let families = PureCallFamilies::new(&table).unwrap();
         let mut env = crate::codegen::create_environment();
         env.add_template("matrix_product", EMIT).unwrap();
@@ -197,8 +224,12 @@ fn matrix_product_sums_each_element_in_inner_order() {
             solve::SolveRealFormat::Binary32 => "\n#define REFERENCE float\n",
             solve::SolveRealFormat::Binary64 => "\n#define REFERENCE double\n",
         });
-        source.push_str(
-            r#"
+        source.push_str(PRODUCT_CHECKS);
+        run_product_checks(&source, format);
+    }
+}
+
+const PRODUCT_CHECKS: &str = r#"
 int main(void) {
     /* Each row cancels a large pair around small terms, so any other
        summation order rounds differently. */
@@ -212,14 +243,14 @@ int main(void) {
     double out[12];
     assert(rumoca_scalar_pure_0(args,out,NULL)==0);
     for (int i=0; i<3; ++i) for (int j=0; j<4; ++j) {
-        REFERENCE sum=0;
-        for (int k=0; k<5; ++k) sum+=(REFERENCE)left[i*5+k]*(REFERENCE)right[k*4+j];
+        REFERENCE sum=(REFERENCE)left[i*5]*(REFERENCE)right[j];
+        for (int k=1; k<5; ++k) sum+=(REFERENCE)left[i*5+k]*(REFERENCE)right[k*4+j];
         assert((double)sum==out[i*4+j]);
     }
     assert(rumoca_scalar_pure_1(args,out,NULL)==0);
     for (int i=0; i<3; ++i) {
-        REFERENCE sum=0;
-        for (int k=0; k<5; ++k) sum+=(REFERENCE)left[i*5+k]*(REFERENCE)right[k];
+        REFERENCE sum=(REFERENCE)left[i*5]*(REFERENCE)right[0];
+        for (int k=1; k<5; ++k) sum+=(REFERENCE)left[i*5+k]*(REFERENCE)right[k];
         assert((double)sum==out[i]);
     }
     double wide_left[30], wide_right[45], wide[54];
@@ -228,21 +259,35 @@ int main(void) {
     const double* wide_args[]={wide_left,wide_right};
     assert(rumoca_scalar_pure_2(wide_args,wide,NULL)==0);
     for (int i=0; i<6; ++i) for (int j=0; j<9; ++j) {
-        REFERENCE sum=0;
-        for (int k=0; k<5; ++k) sum+=(REFERENCE)wide_left[i*5+k]*(REFERENCE)wide_right[k*9+j];
+        REFERENCE sum=(REFERENCE)wide_left[i*5]*(REFERENCE)wide_right[j];
+        for (int k=1; k<5; ++k) sum+=(REFERENCE)wide_left[i*5+k]*(REFERENCE)wide_right[k*9+j];
         assert((double)sum==wide[i*9+j]);
+    }
+
+    /* A one-term -0 times positive one must stay negative. Repeat with
+       five negative zero terms to check tile, edge and column accumulators. */
+    for (int k=0; k<30; ++k) wide_left[k]=-0.0;
+    for (int k=0; k<45; ++k) wide_right[k]=1.0;
+    assert(rumoca_scalar_pure_3(wide_args,wide,NULL)==0);
+    for (int i=0; i<54; ++i) assert(wide[i]==0.0 && signbit(wide[i]));
+    assert(rumoca_scalar_pure_4(wide_args,wide,NULL)==0);
+    for (int i=0; i<6; ++i) assert(wide[i]==0.0 && signbit(wide[i]));
+    assert(rumoca_scalar_pure_2(wide_args,wide,NULL)==0);
+    for (int i=0; i<54; ++i) assert(wide[i]==0.0 && signbit(wide[i]));
+    assert(rumoca_scalar_pure_1(wide_args,wide,NULL)==0);
+    for (int i=0; i<3; ++i) assert(wide[i]==0.0 && signbit(wide[i]));
+    assert(rumoca_scalar_pure_0(wide_args,wide,NULL)==0);
+    for (int i=0; i<12; ++i) assert(wide[i]==0.0 && signbit(wide[i]));
+
+    /* Typed tensors exclude empty extents. The generic C helpers still
+       accept an empty inner range without dereferencing either input. */
+    float zeros[54];
+    rmc_matmul_f64(wide,NULL,NULL,6,0,9);
+    rmc_matmul_f32(zeros,NULL,NULL,6,0,9);
+    for (int i=0; i<54; ++i) {
+        assert(wide[i]==0.0 && !signbit(wide[i]));
+        assert(zeros[i]==0.0f && !signbit(zeros[i]));
     }
     return 0;
 }
-"#,
-        );
-        let width = match format {
-            solve::SolveRealFormat::Binary32 => "-DRMC_FMI_CALL_REAL_BITS=32",
-            solve::SolveRealFormat::Binary64 => "-DRMC_FMI_CALL_REAL_BITS=64",
-        };
-        super::super::assertion_carrier::compile_and_execute_with_flags(
-            &source,
-            &["-O2", "-ffp-contract=off", width],
-        );
-    }
-}
+"#;

@@ -1,6 +1,6 @@
 %start block
-%title "GALEC grammar (eFMI 1.0.0 Beta 1, §3.2)"
-%comment "GALEC for parol 4.2.2; encodes the normative G-x.y EBNF. See spec/SPEC_0034_GALEC_EFMI_EXPORT.md"
+%title "GALEC grammar (eFMI 1.0.0 Beta 2, checked subset)"
+%comment "GALEC for parol 4.2.2; checked export subset. See spec/SPEC_0034_GALEC_EFMI_EXPORT.md"
 %block_comment "/\*" "\*/"
 %t_type crate::parse::token::ParserToken
 %nt_type block                = rumoca_ir_galec::ast::Block
@@ -30,7 +30,7 @@
 %%
 
 // =============================================================================
-// Block & declarations (§3.5)
+// Block & declarations (§3.3)
 // =============================================================================
 
 block
@@ -55,10 +55,10 @@ state_compartment_declaration
     ;
 
 function_declaration
-    : ( 'function' | 'method' ) name
+    : 'function'^ name
       [ signal_interface ]
       { parameter_declaration }
-      [ 'protected'^ { local_variable_declaration } ]
+      'protected'^ { local_variable_declaration }
       'algorithm'^ { statement }
       'end'^ name ';'^
     ;
@@ -104,7 +104,7 @@ range_attr
     ;
 
 // =============================================================================
-// Statements (§3.4)
+// Statements (§3.5)
 // =============================================================================
 
 statement
@@ -161,12 +161,12 @@ limit_statement
     ;
 
 limit_target
-    : 'self'^ [ state_reference_tail ]
+    : 'block'^ [ state_reference_tail ]
     | local_reference
     ;
 
 // =============================================================================
-// References (§3.4)
+// References (§3.6)
 // =============================================================================
 
 reference
@@ -174,7 +174,7 @@ reference
     ;
 
 state_reference
-    : 'self'@owner state_reference_tail
+    : 'block'@owner state_reference_tail
     ;
 
 state_reference_tail
@@ -234,7 +234,7 @@ multiplicative_expr
     ;
 
 power_expr
-    : unary_expr { '^' unary_expr }
+    : unary_expr { power_operator unary_expr }
     ;
 
 unary_expr
@@ -242,7 +242,7 @@ unary_expr
     ;
 
 neg
-    : '-'^ reference
+    : neg_operator reference
     ;
 
 not_expr
@@ -289,11 +289,35 @@ constant
     ;
 
 add_operator
-    : '+' | '-'
+    : add_plus | add_minus
     ;
 
 mul_operator
-    : '*' | '/'
+    : mul_times | mul_divide
+    ;
+
+neg_operator
+    : '-' | '-.'
+    ;
+
+add_plus
+    : '+' | '.+' | '+.' | '.+.'
+    ;
+
+add_minus
+    : '-' | '.-' | '-.' | '.-.'
+    ;
+
+mul_times
+    : '*' | '.*' | '*.' | '.*.'
+    ;
+
+mul_divide
+    : '/' | './' | '/.' | './.'
+    ;
+
+power_operator
+    : '^' | '.^' | '^.' | '.^.'
     ;
 
 relational_operator
@@ -305,7 +329,7 @@ equality_operator
     ;
 
 // =============================================================================
-// Lexemes (§3.6)
+// Lexemes (§3.2)
 // =============================================================================
 
 name

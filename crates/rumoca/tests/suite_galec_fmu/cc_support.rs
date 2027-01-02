@@ -38,6 +38,7 @@ pub(super) fn assurance_c99_cc() -> Command {
     command.args([
         "-O2",
         "-std=c99",
+        "-ffp-contract=off",
         "-pedantic",
         "-Wall",
         "-Wextra",
@@ -48,6 +49,7 @@ pub(super) fn assurance_c99_cc() -> Command {
         "-Wcast-qual",
         "-Wstrict-prototypes",
         "-Wmissing-prototypes",
+        "-Wvla",
         "-Werror",
     ]);
     command

@@ -118,3 +118,62 @@ impl<'a, 'dae> ExpressionLowerer<'a, 'dae> {
         std::mem::take(&mut self.consumed_scheduled_calls)
     }
 }
+
+/// Separate consumers prove the same activation but definite assignment
+/// also needs a definition on the inactive path. Initialize only fresh memo
+/// results, in declaration order, without evaluating any inactive argument.
+pub(super) fn inactive_results(
+    lowerer: &ExpressionLowerer<'_, '_>,
+    first_local: usize,
+) -> Option<Vec<gast::Spanned<gast::Statement>>> {
+    let results = lowerer
+        .materialized_function_calls
+        .values()
+        .flatten()
+        .map(gast::Name::lexeme)
+        .collect::<HashSet<_>>();
+    lowerer.temporary_locals[first_local..]
+        .iter()
+        .filter(|local| results.contains(local.name.lexeme()))
+        .map(inactive_result)
+        .collect()
+}
+
+/// Define a fresh result slot on the path where it has no consumers. Keep
+/// the initialization bounded in source size even for large tensor results.
+fn inactive_result(local: &gast::VariableDeclaration) -> Option<gast::Spanned<gast::Statement>> {
+    let gast::TypeRef::Primitive(scalar) = local.ty else {
+        return None;
+    };
+    let value = match scalar {
+        gast::ScalarType::Boolean => gast::Expression::Bool(false),
+        gast::ScalarType::Integer => gast::Expression::Integer(0),
+        gast::ScalarType::Real => gast::Expression::Real(0.0),
+    };
+    let span = local.span;
+    let mut part = gast::RefPart::plain(local.name.clone());
+    part.span = span;
+    let mut axes = Vec::new();
+    for (axis, dimension) in local.dimensions.iter().enumerate() {
+        let gast::Dimension::Expr(gast::Expression::Integer(extent)) = dimension else {
+            return None;
+        };
+        let index = gast::Name::ident(format!("rumoca_inactive_axis_{axis}"));
+        part.subscripts
+            .push(gast::Expression::Ref(gast::Reference::local(index.clone())));
+        axes.push((index, *extent));
+    }
+    let target = gast::Reference::Local(part);
+    let mut body = gast::Spanned::new(gast::Statement::Assignment { target, value }, span);
+    for (index, extent) in axes.into_iter().rev() {
+        let loop_ = gast::ForLoop::new(
+            Some(index),
+            gast::Expression::Integer(1),
+            None,
+            gast::Expression::Integer(extent),
+            vec![body],
+        );
+        body = gast::Spanned::new(gast::Statement::for_loop(loop_), span);
+    }
+    Some(body)
+}

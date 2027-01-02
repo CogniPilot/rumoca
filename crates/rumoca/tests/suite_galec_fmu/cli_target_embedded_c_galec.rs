@@ -99,10 +99,10 @@ int main(void) {
             return 1;
         }
     }
-    /* `max(NaN, 1.0)` selects 1.0 relationally. */
+    /* Beta 2 rmax propagates a quiet NaN from either operand. */
     state.u = NAN;
     EmbeddedGalecSquare_dostep(&state);
-    if (state.y != 1.0f) {
+    if (!isnan(state.y) || state.rumoca_galec_error_signal_status != 0u) {
         return 2;
     }
     return 0;
@@ -119,7 +119,7 @@ equation
 end EmbeddedGalecContinuous;
 ";
 
-/// Driver exercising the generated block: startup, recalibrate, then three
+/// Driver exercising all five default initializers and three
 /// dostep ticks of `y = gain * (pre(y) + 1)` with `gain = 2`, `y0 = 0`
 /// (expected 2, 6, 14).
 const DRIVER_MAIN: &str = "\
@@ -127,11 +127,20 @@ const DRIVER_MAIN: &str = "\
 #include \"EmbeddedGalecSmoke.h\"
 
 int main(void) {
-    EmbeddedGalecSmokeState state;
-    EmbeddedGalecSmoke_startup(&state);
-    EmbeddedGalecSmoke_recalibrate(&state);
+    EmbeddedGalecSmokeState state = {0};
+    EmbeddedGalecSmoke_initialize_constants(&state);
+    if (state.rumoca_galec_error_signal_status != 0u) { return 1; }
+    EmbeddedGalecSmoke_initialize_tunable_parameters(&state);
+    if (state.rumoca_galec_error_signal_status != 0u) { return 2; }
+    EmbeddedGalecSmoke_initialize_dependent_parameters(&state);
+    if (state.rumoca_galec_error_signal_status != 0u) { return 3; }
+    EmbeddedGalecSmoke_initialize_inputs(&state);
+    if (state.rumoca_galec_error_signal_status != 0u) { return 4; }
+    EmbeddedGalecSmoke_initialize_states_and_outputs(&state);
+    if (state.rumoca_galec_error_signal_status != 0u) { return 5; }
     for (int step = 0; step < 3; ++step) {
         EmbeddedGalecSmoke_dostep(&state);
+        if (state.rumoca_galec_error_signal_status != 0u) { return 6; }
         printf(\"%.1f\\n\", state.y);
     }
     return 0;
@@ -169,13 +178,13 @@ int main(void) {
     if (state.lo != 2.0f || state.hi != 2.0f) {
         return 2;
     }
-    /* Relational selection: a NaN first operand loses, a NaN second wins. */
+    /* Beta 2 rmin and rmax propagate either NaN without signaling. */
     step(qnan, 2.0f);
-    if (state.lo != 2.0f || state.hi != 2.0f) {
+    if (!isnan(state.lo) || !isnan(state.hi) || state.rumoca_galec_error_signal_status != 0u) {
         return 3;
     }
     step(2.0f, qnan);
-    if (!isnan(state.lo) || !isnan(state.hi)) {
+    if (!isnan(state.lo) || !isnan(state.hi) || state.rumoca_galec_error_signal_status != 0u) {
         return 4;
     }
     return 0;
@@ -202,7 +211,7 @@ fn build_sources(work_dir: &Path, out_dir: &Path) -> String {
 }
 
 #[test]
-fn real_min_max_use_order_sensitive_relational_nan_semantics() {
+fn real_min_max_propagate_nan_from_either_argument_without_signaling() {
     let dir = tempdir().expect("tempdir");
     let out_dir = dir.path().join("out");
     let file = write_fixture(dir.path(), MIN_MAX_MODEL, MIN_MAX_FIXTURE);
@@ -371,6 +380,44 @@ fn emitted_c_compiles_links_and_reproduces_the_discrete_dynamics() {
     );
 }
 
+#[test]
+fn generated_c_rejects_builds_that_discard_ieee_semantics() {
+    let dir = tempdir().expect("tempdir");
+    let out = dir.path().join("out");
+    build_sources(dir.path(), &out);
+    // Model an incompatible float implementation without requiring a
+    // separate compiler or redefining implementation-owned macros.
+    let incompatible = dir.path().join("incompatible");
+    fs::create_dir(&incompatible).expect("include directory");
+    fs::write(
+        incompatible.join("float.h"),
+        "#define FLT_RADIX 2\n#define FLT_MANT_DIG 53\n#define FLT_MIN_EXP (-1021)\n#define FLT_MAX_EXP 1024\n#define FLT_EVAL_METHOD 0\n",
+    ).expect("incompatible float header");
+    for (flags, expected) in [
+        (vec!["-ffast-math"], "GALEC requires signed zero"),
+        (vec!["-ffinite-math-only"], "GALEC requires signed zero"),
+        (
+            vec!["-I", incompatible.to_str().unwrap()],
+            "GALEC requires binary32",
+        ),
+    ] {
+        for source in [
+            format!("{MODEL}.c"),
+            super::cc_support::GALEC_KERNEL_LIBRARY.to_owned(),
+        ] {
+            let output = assurance_c99_cc()
+                .args(&flags)
+                .arg("-fsyntax-only")
+                .arg(out.join(&source))
+                .output()
+                .expect("run cc");
+            let diagnostic = String::from_utf8_lossy(&output.stderr);
+            assert!(!output.status.success(), "accepted {flags:?} for {source}");
+            assert!(diagnostic.contains(expected), "{flags:?}: {diagnostic}");
+        }
+    }
+}
+
 /// GAL-024/GAL-029 honesty: target scope and assurance claims stay explicit.
 #[test]
 fn export_self_describes_as_not_an_efmi_production_code_container() {
@@ -385,8 +432,11 @@ fn export_self_describes_as_not_an_efmi_production_code_container() {
     );
     for api_name in [
         "EmbeddedGalecSmokeState",
-        "EmbeddedGalecSmoke_startup",
-        "EmbeddedGalecSmoke_recalibrate",
+        "EmbeddedGalecSmoke_initialize_constants",
+        "EmbeddedGalecSmoke_initialize_tunable_parameters",
+        "EmbeddedGalecSmoke_initialize_dependent_parameters",
+        "EmbeddedGalecSmoke_initialize_inputs",
+        "EmbeddedGalecSmoke_initialize_states_and_outputs",
         "EmbeddedGalecSmoke_dostep",
     ] {
         assert!(
@@ -1137,40 +1187,6 @@ equation
 end EmbeddedGalecFromQuat;
 ";
 
-/// Drives the emitted block with unit quaternions for a pure 0.5 rad rotation
-/// about each axis, then one at exactly +90 degrees pitch to enter the
-/// gimbal-lock branch. `%.2f` is the tolerance: the block computes in `float`,
-/// and `asin` at the clamp is a worst case for it, so the printed value is
-/// compared at a precision `float` carries on any conforming libm.
-const FROM_QUAT_DRIVER: &str = "\
-#include <stdio.h>
-#include <math.h>
-#include \"EmbeddedGalecFromQuat.h\"
-
-static void probe(float w, float x, float y, float z) {
-    EmbeddedGalecFromQuatState state;
-    EmbeddedGalecFromQuat_startup(&state);
-    EmbeddedGalecFromQuat_recalibrate(&state);
-    state.q[0] = w;
-    state.q[1] = x;
-    state.q[2] = y;
-    state.q[3] = z;
-    EmbeddedGalecFromQuat_dostep(&state);
-    printf(\"%.2f %.2f %.2f\\n\",
-           (double)state.yaw, (double)state.pitch, (double)state.roll);
-}
-
-int main(void) {
-    const float h = 0.25f;             /* half of 0.5 rad */
-    const float q = 0.78539816f;       /* half of pi/2   */
-    probe(cosf(h), 0.0f, sinf(h), 0.0f);
-    probe(cosf(h), 0.0f, 0.0f, sinf(h));
-    probe(cosf(h), sinf(h), 0.0f, 0.0f);
-    probe(cosf(q), 0.0f, sinf(q), 0.0f);
-    return 0;
-}
-";
-
 /// Compile `fixture` to embedded C, build it with `driver`, run it, and return
 /// the generated C source together with the program's stdout.
 pub(super) fn build_and_run(model: &str, fixture: &str, driver: &str) -> (String, String) {
@@ -1255,15 +1271,21 @@ fn partially_overlapping_branch_write_sets_keep_untouched_elements() {
     );
 }
 
-/// The quaternion-to-Euler conversion the erasure was found in produces all
-/// three angles, on the ordinary path and in gimbal lock.
+/// The original regression has unrestricted atan2 arguments inside
+/// a helper. Preserve the input and refuse it until its domain can be
+/// proved. The adjacent array-write controls still exercise both branches.
 #[test]
-fn from_quat_shaped_conversion_computes_yaw_pitch_and_roll() {
-    let (_, stdout) = build_and_run(FROM_QUAT_MODEL, FROM_QUAT_FIXTURE, FROM_QUAT_DRIVER);
-    assert_eq!(
-        stdout, "0.00 0.50 0.00\n0.50 0.00 0.00\n0.00 0.00 0.50\n0.00 1.57 0.00\n",
-        "pitch, yaw and roll must each be recovered, gimbal-lock branch included"
+fn unproved_atan2_in_a_reachable_helper_refuses_the_whole_export() {
+    let dir = tempdir().expect("tempdir");
+    let file = write_fixture(dir.path(), FROM_QUAT_MODEL, FROM_QUAT_FIXTURE);
+    let out = dir.path().join("out");
+    let output = run_compile_embedded_c_galec(&file, &out);
+    let stderr = strip_ansi(&String::from_utf8_lossy(&output.stderr));
+    assert!(
+        !output.status.success() && stderr.contains("EGT017") && stderr.contains("`atan2-domain`"),
+        "{stderr}"
     );
+    assert!(!out.exists());
 }
 
 // ---------------------------------------------------------------------------
@@ -1636,6 +1658,25 @@ int main(void) {
 }
 "#;
 
+/// Beta 2 real(k) can raise OVERFLOW on binary32. A loop cannot publish
+/// that signal from an earlier iteration when a later v[i] access faults.
+#[test]
+fn a_potentially_lossy_conversion_in_a_faulting_loop_is_refused() {
+    let source = super::galec_solve_refinement::pub_signals::DISTINCT_SIGNALS_ACROSS_A_REGION_CALL
+        .replace("Real k;", "Integer k;");
+    let dir = tempdir().expect("tempdir");
+    let file = write_fixture(dir.path(), DISTINCT_SIGNALS_MODEL, &source);
+    let out = dir.path().join("out");
+    let result = run_compile_embedded_c_galec(&file, &out);
+    let error = strip_ansi(&String::from_utf8_lossy(&result.stderr));
+    assert!(!result.status.success());
+    assert!(
+        error.contains("EL007") && error.contains("fault after"),
+        "{error}"
+    );
+    assert!(!out.exists());
+}
+
 /// #483 EL007 in C: the caller's NAN raised at its top level and the
 /// callee's OVERFLOW raised before its fault inside a region both reach the
 /// status word with the fault bit, as in the GALEC oracle.
@@ -1759,4 +1800,79 @@ fn a_raise_before_a_fault_in_a_function_if_reaches_the_c_status() {
         "DoStep 3's status word {:#x} must keep NAN with the fault bit",
         statuses[2]
     );
+}
+
+/// Traversing a nested array with a pointer into the first row is undefined
+/// in C99. An execution test alone cannot reliably detect that misuse.
+#[test]
+fn nested_state_arrays_cross_row_and_plane_boundaries_in_flat_storage() {
+    let dir = tempdir().unwrap();
+    let out = dir.path().join("out");
+    let model = "NestedStorage";
+    let fixture = write_fixture(
+        dir.path(),
+        model,
+        r#"
+model NestedStorage
+  input Real a[2,3];
+  input Real b[2,3,2];
+  discrete output Real y[2,3](each start=0.0);
+  discrete output Real z[2,3,2](each start=0.0);
+algorithm
+  when sample(0.0, 0.1) then
+    y := a;
+    z := b;
+  end when;
+end NestedStorage;
+"#,
+    );
+    let result = run_compile_embedded_c_galec(&fixture, &out);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let source = out.join("NestedStorage.c");
+    let text = fs::read_to_string(&source).unwrap();
+    for field in ["a", "b", "y", "z"] {
+        assert!(!text.contains(&format!("&self->{field}[0][0]")), "{text}");
+        assert!(text.contains(&format!("sizeof self->{field}")), "{text}");
+    }
+    let driver = out.join("rows.c");
+    fs::write(
+        &driver,
+        r#"
+#include "NestedStorage.h"
+int main(void) {
+    NestedStorageState s = {0};
+    NestedStorage_startup(&s);
+    s.a[0][2] = 1.0f;
+    s.a[1][0] = 2.0f;
+    s.b[0][2][1] = 3.0f;
+    s.b[1][0][0] = 4.0f;
+    s.b[1][2][1] = 5.0f;
+    NestedStorage_dostep(&s);
+    if (s.y[0][2] != 1.0f || s.y[1][0] != 2.0f) { return 1; }
+    if (s.z[0][2][1] != 3.0f || s.z[1][0][0] != 4.0f || s.z[1][2][1] != 5.0f) { return 2; }
+    return s.rumoca_galec_error_signal_status != 0u;
+}
+"#,
+    )
+    .unwrap();
+    let binary = out.join("rows");
+    let result = assurance_c99_cc()
+        .arg(driver)
+        .arg(source)
+        .arg(out.join(super::cc_support::GALEC_KERNEL_LIBRARY))
+        .arg("-lm")
+        .arg("-o")
+        .arg(&binary)
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert!(Command::new(binary).status().unwrap().success());
 }

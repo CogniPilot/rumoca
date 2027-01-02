@@ -13,7 +13,7 @@ use rumoca_ir_galec::package::{AlgorithmCodePackage, CheckedAlgorithmBlock};
 use rumoca_ir_solve::{SolveArithmeticProfile, SolveIntegerDomain, SolveRealFormat};
 
 /// The name the package's clock reference uses when a fixture declares no
-/// tunable parameter or constant of its own.
+/// scalar Real constant of its own.
 pub(crate) const FIXTURE_PERIOD: &str = "rumoca_fixture_period";
 
 /// Refine `block` and render `template` for `model`, with `sources` resolving
@@ -55,7 +55,13 @@ pub(crate) fn fixture_facts() -> serde_json::Value {
 /// binary32/signed32 profile.
 pub(crate) fn refine(
     block: &CheckedAlgorithmBlock,
-) -> Result<(AlgorithmCodePackage, rumoca_ir_solve::SolveAlgorithmBlock), String> {
+) -> Result<
+    (
+        AlgorithmCodePackage,
+        rumoca_phase_solve::RefinedAlgorithmBlock,
+    ),
+    String,
+> {
     let package = package(block)?;
     let profile = SolveArithmeticProfile::construct(
         SolveRealFormat::Binary32,
@@ -67,21 +73,21 @@ pub(crate) fn refine(
     Ok((package, refined))
 }
 
-/// The package a fixture block refines from: its first tunable parameter or
-/// constant is the clock reference, or an added constant when it has none.
+/// Use a scalar Real constant as the fixture clock, adding one if needed.
 pub(crate) fn package(block: &CheckedAlgorithmBlock) -> Result<AlgorithmCodePackage, String> {
     let mut raw = block.block().clone();
     let clock = raw
-        .interface
+        .protected
         .iter()
-        .find(|variable| matches!(variable.kind, galec::InterfaceKind::TunableParameter))
-        .map(|variable| variable.decl.name.lexeme().to_owned())
-        .or_else(|| {
-            raw.protected
-                .iter()
-                .find(|variable| matches!(variable.kind, galec::ProtectedKind::Constant))
-                .map(|variable| variable.decl.name.lexeme().to_owned())
-        });
+        .find(|entity| {
+            entity.kind == galec::ProtectedKind::Constant
+                && matches!(
+                    entity.decl.ty,
+                    galec::TypeRef::Primitive(galec::ScalarType::Real)
+                )
+                && entity.decl.dimensions.is_empty()
+        })
+        .map(|entity| entity.decl.name.lexeme().to_owned());
     let clock = clock.unwrap_or_else(|| {
         let mut decl = galec::VariableDeclaration::scalar(
             galec::ScalarType::Real,
@@ -93,6 +99,12 @@ pub(crate) fn package(block: &CheckedAlgorithmBlock) -> Result<AlgorithmCodePack
             decl,
             start: Some(galec::Expression::Real(0.01)),
         });
+        raw.initialize_constants
+            .statements
+            .push(galec::Spanned::dummy(galec::Statement::Assignment {
+                target: galec::Reference::state(galec::Name::ident(FIXTURE_PERIOD)),
+                value: galec::Expression::Real(0.01),
+            }));
         FIXTURE_PERIOD.to_owned()
     });
     complete_startup(&mut raw);
@@ -124,11 +136,8 @@ fn fill_dummy_spans(block: &mut galec::Block) {
     for entity in &mut block.protected {
         fresh(&mut entity.decl.span);
     }
-    for method in [
-        &mut block.startup,
-        &mut block.recalibrate,
-        &mut block.do_step,
-    ] {
+    for kind in galec::BlockMethodKind::ALL {
+        let method = block.method_mut(kind);
         fresh(&mut method.span);
         for local in &mut method.locals {
             fresh(&mut local.span);
@@ -173,59 +182,13 @@ fn fill_statements(
     }
 }
 
-/// Solve requires Startup to define every output, calculated parameter and
-/// state, as the DAE projection always does. A hand-built fixture that
-/// leaves one to the caller gets the assignment the projection would emit:
-/// its declared start, else zero of its shape. DoStep semantics are
-/// untouched.
+/// A checked fixture already owns its initializers. Fill only the row-major
+/// package metadata omitted by hand-written parser fixtures.
 fn complete_startup(block: &mut galec::Block) {
-    let assigned: Vec<String> = block
-        .startup
-        .statements
-        .iter()
-        .filter_map(|statement| match &statement.node {
-            galec::Statement::Assignment {
-                target: galec::Reference::State(parts),
-                ..
-            } if parts.len() == 1 && parts[0].subscripts.is_empty() => {
-                Some(parts[0].name.lexeme().to_owned())
-            }
-            _ => None,
-        })
-        .collect();
-    let needed = block
-        .interface
-        .iter()
-        .filter(|variable| matches!(variable.kind, galec::InterfaceKind::Output))
-        .map(|variable| (variable.decl.clone(), variable.start.clone()))
-        .chain(
-            block
-                .protected
-                .iter()
-                .map(|entity| (entity.decl.clone(), entity.start.clone())),
-        )
-        .filter(|(decl, _)| !assigned.iter().any(|name| name == decl.name.lexeme()))
-        .collect::<Vec<_>>();
-    // The package view states every interface start (GAL-020): row-major.
     for variable in &mut block.interface {
         if variable.start.is_none() {
             variable.start = flat_zero(&variable.decl);
         }
-    }
-    for (decl, start) in needed {
-        let Some(value) = start
-            .map(|start| reshape(start, &extents(&decl)))
-            .or_else(|| zero(&decl))
-        else {
-            continue;
-        };
-        block
-            .startup
-            .statements
-            .push(galec::Spanned::dummy(galec::Statement::Assignment {
-                target: galec::Reference::state(decl.name.clone()),
-                value,
-            }));
     }
 }
 
@@ -239,22 +202,6 @@ fn extents(decl: &galec::VariableDeclaration) -> Vec<usize> {
             _ => None,
         })
         .collect()
-}
-
-/// A row-major start nested to the declaration's shape.
-fn reshape(start: galec::Expression, extents: &[usize]) -> galec::Expression {
-    let galec::Expression::Array(flat) = start else {
-        return start;
-    };
-    if extents.len() < 2 {
-        return galec::Expression::Array(flat);
-    }
-    let inner: usize = extents[1..].iter().product();
-    galec::Expression::Array(
-        flat.chunks(inner.max(1))
-            .map(|chunk| reshape(galec::Expression::Array(chunk.to_vec()), &extents[1..]))
-            .collect(),
-    )
 }
 
 fn zero(decl: &galec::VariableDeclaration) -> Option<galec::Expression> {
@@ -271,7 +218,7 @@ fn zero(decl: &galec::VariableDeclaration) -> Option<galec::Expression> {
     }))
 }
 
-fn flat_zero(decl: &galec::VariableDeclaration) -> Option<galec::Expression> {
+pub(super) fn flat_zero(decl: &galec::VariableDeclaration) -> Option<galec::Expression> {
     let element = zero(&galec::VariableDeclaration {
         dimensions: Vec::new(),
         ..decl.clone()
@@ -301,7 +248,8 @@ fn first_real_span(block: &galec::Block) -> Option<rumoca_core::Span> {
             }
         })
     }
-    [&block.startup, &block.recalibrate, &block.do_step]
+    galec::BlockMethodKind::ALL
+        .map(|kind| block.method(kind))
         .into_iter()
         .find_map(|method| in_statements(&method.statements))
 }

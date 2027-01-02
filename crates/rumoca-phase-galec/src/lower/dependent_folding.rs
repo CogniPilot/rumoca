@@ -1,21 +1,9 @@
 //! Dependent parameters bound to Modelica function calls.
 //!
-//! # Why a fold rather than a call
-//!
-//! SPEC_0034 GAL-017 lets `Startup` call builtins only, and a function that
-//! only `Startup` calls is unreachable from `DoStep`. A dependent parameter
-//! bound to a function call therefore has no admissible emission as a call:
-//! the flight allocation matrix `wrenchToRotorThrust = quadrotorWrenchToThrust(
-//! geometry...)` refuses with EG028 and EG027 together.
-//!
-//! When every input the binding reads is frozen at generation time, the call
-//! has exactly one value and that value is a literal. Folding it is not an
-//! optimization: it is the only emission that satisfies GAL-017 while
-//! preserving the model's meaning. `Recalibrate` keeps running the same
-//! statement, which stays correct precisely because a frozen input cannot
-//! change between `Startup` and `Recalibrate`. That is what `first_unfrozen`
-//! proves, and why a binding that reads a tunable parameter or an input is
-//! refused rather than folded.
+//! The projection folds a user call only after proving all of its
+//! dependencies frozen. Beta 2 permits calls from initialization functions,
+//! but this projection still declines dynamic calls for dependent bindings
+//! whose preconditions cannot be established at projection time.
 //!
 //! # Which evaluation produces the value
 //!
@@ -47,10 +35,7 @@ use crate::diagnostic::GalecTargetError;
 
 /// Largest dependent parameter, in scalars, the projection will fold.
 ///
-/// A folded value is emitted as a literal in both `Startup` and `Recalibrate`,
-/// so its scalars are paid for twice in the generated code's text. The cap
-/// keeps a large table from silently trading an embedded target's whole text
-/// budget for a matrix its designer expected to stay a call.
+/// Bound literal payload size in the dependent-parameter initializer.
 const FOLD_SCALAR_CAP: usize = 1024;
 
 /// One value a binding reads that is not fixed when the code is generated.
@@ -65,7 +50,7 @@ struct Unfrozen {
     remedy: &'static str,
 }
 
-/// Lower every dependent parameter in `order` into `Startup`/`Recalibrate`.
+/// Lower every dependent parameter in `order` into `InitializeDependentParameters`.
 ///
 /// `order` is the topological order over dependent parameters, so a parameter
 /// is reached only after everything it reads has been decided. That order is
@@ -96,16 +81,14 @@ pub(super) fn append_dependent_parameters<'dae>(
             }
         }
         if let Some(statement) = fold(view, classified, unfrozen, parts)? {
-            parts.startup.push(statement.clone());
-            parts.recalibrate.push(statement);
+            parts.dependent_statements.push(statement);
             continue;
         }
         let lowered = dependent_assignment(lowering, classified)?;
-        parts.startup.extend(lowered.statements.iter().cloned());
-        parts.recalibrate.extend(lowered.statements);
-        parts.startup_locals.extend(lowered.locals);
+        parts.dependent_statements.extend(lowered.statements);
+        parts.dependent_locals.extend(lowered.locals);
         parts
-            .startup_called_user_functions
+            .dependent_called_user_functions
             .extend(lowered.called_user_functions);
     }
     Ok(())
@@ -243,9 +226,7 @@ fn defining_expression<'dae>(classified: &ClassifiedVariable<'dae>) -> Option<da
 
 /// Name the Modelica function a dependent-parameter binding calls, if any.
 ///
-/// A call is exactly the construct GAL-017 forbids `Startup` from emitting, so
-/// its presence is what selects the fold. Builtins are a separate DAE
-/// operation and stay callable from `Startup`.
+/// Builtins are a separate DAE operation and use ordinary lowering.
 fn called_function<'dae>(
     view: dae::DaeView<'dae>,
     expression: dae::ExprId<'dae>,
@@ -304,7 +285,7 @@ const fn class_remedy(class: VariableClass) -> &'static str {
 /// its arguments, which is how a model states a precondition on geometry or
 /// tuning that only holds for admissible parameter values. Those assertions are
 /// captured here and emitted ahead of the assignment, so an inadmissible
-/// parameter raises the eFMI error signal from `Startup`/`Recalibrate` instead
+/// parameter raises the eFMI error signal from `InitializeDependentParameters` instead
 /// of being rejected at projection time. The returned vector is therefore the
 /// assertion guards followed by the assignment itself.
 pub(super) fn dependent_assignment<'dae>(
@@ -328,18 +309,10 @@ pub(super) fn dependent_assignment<'dae>(
             reason: "dependent parameter has no defining expression".to_owned(),
             span: Some(classified.variable.declaration().span()),
         })?;
-    // Materialize calls instead of inlining them. A dependent parameter may be
-    // bound by a real algorithm: the rotor allocation matrix of a multirotor is
-    // a dense solve of the rotor effectiveness tensor. Inlining unrolls that
-    // solve into one expression, and because each array update names the array
-    // the previous update produced, the expression grows multiplicatively with
-    // the number of updates rather than additively. Emitting a call keeps
-    // Startup proportional to the function, and keeps the function's own
-    // locals, which is also what makes the generated C worth embedding.
     // Every dependent parameter gets its own lowerer, so every one of them
     // restarts the temporary counter at zero. Their locals are not scoped per
     // parameter, though: `append_dependent_parameters` merges them all into the
-    // single `startup_locals` list that both Startup and Recalibrate declare.
+    // single `dependent_locals` list that InitializeDependentParameters declares.
     // Under the shared default namespace two parameters that each materialize a
     // conditional would both mint `rumoca_value_conditional_0` and collide as a
     // duplicate declaration (EG012). Naming the namespace after the parameter
@@ -390,7 +363,7 @@ pub(super) fn dependent_assignment<'dae>(
     })
 }
 
-/// One dependent parameter's contribution to `Startup` and `Recalibrate`.
+/// One dependent parameter's contribution to `InitializeDependentParameters`.
 pub(super) struct DependentParameterLowering {
     pub(super) statements: Vec<gast::Spanned<gast::Statement>>,
     pub(super) locals: Vec<gast::VariableDeclaration>,

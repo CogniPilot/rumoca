@@ -1,4 +1,4 @@
-//! Signal analysis (§3.2.5 §1.5 static signal propagation, GAL-018, trap
+//! Signal analysis (§3.10 §1.5 static signal propagation, GAL-018, trap
 //! T10): compute each body's escape set (the out-reachable-signals-set an
 //! imaginary statement after its last statement would have) and require the
 //! declared `signals` clause to EXACTLY equal it — both directions are
@@ -8,8 +8,7 @@
 //! only predefined signals (guaranteed structurally by
 //! [`crate::ast::BlockMethod::signals`] being `Vec<PredefinedSignal>`).
 //!
-//! Dataflow reading choices (documented deviations-free interpretations of
-//! Beta-1 §1.5):
+//! Interpretation of the signal analysis in §3.10:
 //!
 //! - "union of out-sets of all preceding statements (control-flow)" is read
 //!   as the control-flow-graph predecessor: in a statement list each
@@ -32,30 +31,32 @@
 
 use crate::ast::{
     BinaryOp, Condition, Expression, FunctionCall, Identifier, IfStatement, PrecedenceClass,
-    PredefinedSignal, ScalarType, SignalCheck, Spanned, Statement,
+    PredefinedSignal, ScalarType, SignalCheck, SignalTest, Spanned, Statement,
 };
 use crate::diagnostic::{GalecError, PathSegment};
 
 use super::context::{BlockContext, BodyView, Cursor, SignalSet, SignalTable, resolve_call};
 use super::types::ExpressionTypes;
 
-/// User-defined signal budget in the 32-bit encoding (§3.2.5 §1.6).
+/// User-defined signal budget in the 32-bit encoding (§3.10 §1.6).
 const MAX_USER_SIGNALS: usize = 16;
 
 pub(super) fn check(
     ctx: &BlockContext<'_>,
     expression_types: &ExpressionTypes,
     diags: &mut Vec<GalecError>,
-) {
+) -> Vec<SignalTest> {
     if ctx.signals.user_count() > MAX_USER_SIGNALS {
         diags.push(GalecError::TooManyUserSignals {
             location: Cursor::for_block(ctx).here(),
             count: ctx.signals.user_count(),
         });
     }
+    let mut tests = Vec::new();
     for body in ctx.bodies() {
-        check_body(ctx, expression_types, &body, diags);
+        check_body(ctx, expression_types, &body, diags, &mut tests);
     }
+    tests
 }
 
 fn check_body(
@@ -63,6 +64,7 @@ fn check_body(
     expression_types: &ExpressionTypes,
     body: &BodyView<'_>,
     diags: &mut Vec<GalecError>,
+    tests: &mut Vec<SignalTest>,
 ) {
     let mut walker = SignalWalker {
         ctx,
@@ -70,6 +72,7 @@ fn check_body(
         cursor: Cursor::for_body(ctx, body),
         closures: Vec::new(),
         diags,
+        tests: Some(tests),
     };
     let declared = walker.declared_set(body);
     let computed = walker.statements(body.statements, SignalSet::default());
@@ -90,11 +93,11 @@ fn check_body(
     }
 }
 
-/// Exact predefined escape clauses for the three block methods.
+/// Exact predefined escape clauses for the six block methods.
 pub(super) fn method_signal_clauses(
     ctx: &BlockContext<'_>,
     expression_types: &ExpressionTypes,
-) -> [Vec<PredefinedSignal>; 3] {
+) -> [Vec<PredefinedSignal>; 6] {
     let bodies = ctx.bodies();
     std::array::from_fn(|index| {
         let body = &bodies[index];
@@ -105,6 +108,7 @@ pub(super) fn method_signal_clauses(
             cursor: Cursor::for_body(ctx, body),
             closures: Vec::new(),
             diags: &mut diagnostics,
+            tests: None,
         };
         let computed = walker.statements(body.statements, SignalSet::default());
         PredefinedSignal::ALL
@@ -123,7 +127,7 @@ pub(super) fn user_signal_clause(
     let body = ctx
         .bodies()
         .into_iter()
-        .nth(function_index + 3)
+        .nth(function_index + crate::ast::BlockMethodKind::ALL.len())
         .expect("checked user-function index resolves");
     let mut diagnostics = Vec::new();
     let mut walker = SignalWalker {
@@ -132,6 +136,7 @@ pub(super) fn user_signal_clause(
         cursor: Cursor::for_body(ctx, &body),
         closures: Vec::new(),
         diags: &mut diagnostics,
+        tests: None,
     };
     walker
         .statements(body.statements, SignalSet::default())
@@ -147,6 +152,7 @@ struct SignalWalker<'a, 'd> {
     /// Signal-closures in scope: (name, statically captured set), LIFO.
     closures: Vec<(String, SignalSet)>,
     diags: &'d mut Vec<GalecError>,
+    tests: Option<&'d mut Vec<SignalTest>>,
 }
 
 impl<'a> SignalWalker<'a, '_> {
@@ -155,11 +161,7 @@ impl<'a> SignalWalker<'a, '_> {
     fn declared_set(&mut self, body: &BodyView<'_>) -> SignalSet {
         let mut declared = SignalSet::default();
         if let Some(method) = body.method {
-            let signals = match method {
-                crate::ast::BlockMethodKind::Startup => &self.ctx.block.startup.signals,
-                crate::ast::BlockMethodKind::Recalibrate => &self.ctx.block.recalibrate.signals,
-                crate::ast::BlockMethodKind::DoStep => &self.ctx.block.do_step.signals,
-            };
+            let signals = &self.ctx.block.method(method).signals;
             for signal in signals {
                 declared.insert(SignalTable::predefined_bit(*signal));
             }
@@ -278,6 +280,19 @@ impl<'a> SignalWalker<'a, '_> {
     ) -> (SignalSet, Option<(String, SignalSet)>) {
         self.cursor.push(PathSegment::Condition);
         let test_set = self.test_set(check, in_set);
+        // §3.10 §1.4 resolves unrestricted and negated tests from the
+        // static in-set, including flags that are clear on the current path.
+        if check.test.as_ref().is_none_or(|test| test.negated)
+            && let Some(tests) = self.tests.as_mut()
+        {
+            tests.push(SignalTest {
+                negated: false,
+                signals: test_set
+                    .iter()
+                    .map(|bit| Identifier::new(self.ctx.signals.name(bit)))
+                    .collect(),
+            });
+        }
         let mut out = in_set.clone();
         out.remove_all(&test_set);
         if let Some(fallback) = &check.fallback {
@@ -385,9 +400,9 @@ impl<'a> SignalWalker<'a, '_> {
     }
 
     /// The signal-set of a call is the callee's declared signal-set plus
-    /// the argument expressions' sets. Only `integer()` and the three
-    /// linear-solver builtins signal (trap T14); unknown callees contribute
-    /// nothing (reported as EG015 by the type analysis).
+    /// the argument expressions' sets. The checked built-in catalog owns
+    /// the predefined clauses. Unknown callees contribute nothing here
+    /// and are reported as EG015 by the type analysis.
     fn call_signals(&mut self, call: &FunctionCall) -> SignalSet {
         let mut set = match resolve_call(self.ctx, &call.function) {
             Some(callee) => callee.signal_set(&self.ctx.signals),
@@ -399,7 +414,7 @@ impl<'a> SignalWalker<'a, '_> {
         set
     }
 
-    /// Under full Beta-1 semantics, Real relational and equality comparisons
+    /// Real relational and equality comparisons
     /// signal `NAN` for qNaN operands. A valid comparison has equal operand
     /// types, so the proven left type is sufficient.
     fn relational_signal_set(&self, op: BinaryOp, lhs: &Expression, rhs: &Expression) -> SignalSet {

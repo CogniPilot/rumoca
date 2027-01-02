@@ -2,7 +2,7 @@
 <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema" elementFormDefault="qualified" attributeFormDefault="unqualified">
 	<xs:simpleType name="efmiFloatingPointPrecision">
         <xs:annotation>
-            <xs:documentation>Floating-point precisions supported by the
+        	<xs:documentation>Floating-point precisions supported by the
 eFMI® Standard according to IEEE 754-2019.</xs:documentation>
         </xs:annotation>
         <xs:restriction base="xs:normalizedString">

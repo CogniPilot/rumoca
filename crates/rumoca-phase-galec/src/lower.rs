@@ -90,7 +90,7 @@ impl<'dae> ClassifiedVariables<'dae> {
     }
 }
 
-/// The block-wide facts every DoStep/Startup lowering step reads.
+/// The block-wide facts every lifecycle lowering step reads.
 ///
 /// These five travel together through the whole projection: the checked DAE,
 /// its causal definitions, the classified block variables keyed by identity,
@@ -119,13 +119,10 @@ struct ProjectionParts {
     interface_outputs: Vec<gast::InterfaceVariable>,
     interface_parameters: Vec<gast::InterfaceVariable>,
     protected: Vec<gast::ProtectedEntity>,
-    startup: Vec<gast::Spanned<gast::Statement>>,
-    recalibrate: Vec<gast::Spanned<gast::Statement>>,
-    /// Locals of the dependent-parameter statements, which Startup and
-    /// Recalibrate both run and therefore both declare.
-    startup_locals: Vec<gast::VariableDeclaration>,
+    dependent_statements: Vec<gast::Spanned<gast::Statement>>,
+    dependent_locals: Vec<gast::VariableDeclaration>,
     /// User functions reached from dependent-parameter bindings.
-    startup_called_user_functions: HashSet<u32>,
+    dependent_called_user_functions: HashSet<u32>,
     do_step_locals: Vec<gast::VariableDeclaration>,
     /// Generation-time value of each dependent parameter, by DAE variable
     /// index, which is what a folded binding is emitted as.
@@ -139,21 +136,14 @@ impl ProjectionParts {
         ProtectedDeclarations {
             nominals: &mut self.nominals,
             protected: &mut self.protected,
-            startup: &mut self.startup,
         }
     }
 }
 
-/// The three parallel outputs one protected declaration contributes to a
-/// GALEC block.
-///
-/// A protected entity, the Startup assignment that seeds it, and its nominal
-/// are appended together for every state a lowering pass declares, so the
-/// three vectors stay index-aligned only when they are extended as a unit.
+/// The protected declarations and their correlated nominal values.
 struct ProtectedDeclarations<'a> {
     nominals: &'a mut Vec<Option<f64>>,
     protected: &'a mut Vec<gast::ProtectedEntity>,
-    startup: &'a mut Vec<gast::Spanned<gast::Statement>>,
 }
 
 /// Lower one checked DAE into validated eFMI Algorithm Code.
@@ -161,20 +151,25 @@ pub fn lower_to_algorithm_code(
     input: &GalecInput<'_>,
     options: &GalecOptions,
 ) -> Result<AlgorithmCodePackage, Vec<GalecTargetError>> {
-    // Expanding a tensor operation into per-element statements is not built.
-    // A setting that asks for it must say so, because the alternative is an
-    // artifact that silently keeps every structure the caller asked to trade
-    // away and a header that then claims a tradeoff the code did not make.
-    if !options.emission_policy.is_certifiable() {
+    lower_projection(input, options, None)
+}
+
+pub(crate) fn lower_projection(
+    input: &GalecInput<'_>,
+    options: &GalecOptions,
+    products: Option<&mut crate::ProductPlan<'_>>,
+) -> Result<AlgorithmCodePackage, Vec<GalecTargetError>> {
+    // A bounded product schedule does not authorize global scalarization.
+    if !options.emission_policy.keeps_tensors() {
         // No span: the setting came from the command line, not from the model,
         // so there is no source position to point a reader at and inventing one
         // would be worse than saying so.
         return Err(vec![GalecTargetError::UnsupportedFeature {
             feature: "scalarize-policy".to_owned(),
             detail: format!(
-                "`--scalarize-policy {}` is not implemented: this projection never expands a \
-                 tensor operation into per-element statements. Use `never` (the default), which \
-                 keeps every index set, symmetry and bandedness the model carried",
+                "`--scalarize-policy {}` is not implemented for general tensor operations. \
+                 Use `never` (the default). Only the scoped product schedule may expand \
+                 individually admitted matrix products",
                 options.emission_policy.scalarize.as_str()
             ),
             span: None,
@@ -183,7 +178,7 @@ pub fn lower_to_algorithm_code(
     input.dae.inspect(|view| {
         let definitions = rumoca_phase_structural::CausalDefinitions::derive(view);
         let clock = check_admissibility_view(view, &definitions)?;
-        lower_view(input, options, view, &definitions, clock)
+        lower_view(input, options, view, &definitions, clock, products)
     })
 }
 
@@ -193,6 +188,7 @@ fn lower_view<'dae>(
     view: dae::DaeView<'dae>,
     definitions: &rumoca_phase_structural::CausalDefinitions<'dae>,
     clock: AdmittedClock,
+    products: Option<&mut crate::ProductPlan<'_>>,
 ) -> Result<AlgorithmCodePackage, Vec<GalecTargetError>> {
     let clock_id = admitted_clock_id(view, &clock).map_err(single)?;
     validate_clocks(&clock, view).map_err(single)?;
@@ -252,7 +248,7 @@ fn lower_view<'dae>(
         &mut do_step,
     )?;
     let mut called_user_functions = clocked.called_user_functions;
-    called_user_functions.extend(parts.startup_called_user_functions.iter().copied());
+    called_user_functions.extend(parts.dependent_called_user_functions.iter().copied());
     called_user_functions.extend(
         causal_outputs::append_causal_assignments(
             lowering,
@@ -275,32 +271,33 @@ fn lower_view<'dae>(
         .chain(parts.interface_parameters)
         .collect();
     block.protected = parts.protected;
-    // Startup and Recalibrate run the same dependent-parameter statements, so
-    // they declare the same locals.
-    block.startup.locals = parts.startup_locals.clone();
-    block.startup.statements = parts.startup;
-    block.recalibrate.locals = parts.startup_locals;
-    block.recalibrate.statements = parts.recalibrate;
-    block.protected_functions = user_functions::lower_reachable(
+    block.initialize_from_starts();
+    block.initialize_dependent_parameters.locals = parts.dependent_locals;
+    block.initialize_dependent_parameters.statements = parts.dependent_statements;
+    let projection = user_functions::reachable::lower_with_products(
         view,
         definitions,
         called_user_functions,
         lowering.emission,
+        products,
     )
     .map_err(single)?;
+    block.protected_functions = projection.functions;
     block.do_step.locals = parts.do_step_locals;
     block.do_step.statements = do_step;
-    AlgorithmCodePackage::construct(block, parts.nominals, &period_ref)
-        .map(|package| {
-            package
-                .with_constant_folded_parameters(parts.constant_folded)
-                .with_emission_policy(lowering.emission.policy)
-        })
-        .map_err(|error| {
-            vec![GalecTargetError::LoweringInternal {
-                detail: format!("lowering produced an invalid Algorithm Code package: {error}"),
-            }]
-        })
+    AlgorithmCodePackage::construct_projection(
+        block,
+        parts.nominals,
+        &period_ref,
+        lowering.emission.policy,
+        projection.sources,
+    )
+    .map(|package| package.with_constant_folded_parameters(parts.constant_folded))
+    .map_err(|error| {
+        vec![GalecTargetError::LoweringInternal {
+            detail: format!("lowering produced an invalid Algorithm Code package: {error}"),
+        }]
+    })
 }
 
 fn build_variable_parts<'dae>(
@@ -321,10 +318,9 @@ fn build_variable_parts<'dae>(
         interface_outputs: Vec::new(),
         interface_parameters: Vec::new(),
         protected: Vec::new(),
-        startup: Vec::new(),
-        recalibrate: Vec::new(),
-        startup_locals: Vec::new(),
-        startup_called_user_functions: HashSet::new(),
+        dependent_statements: Vec::new(),
+        dependent_locals: Vec::new(),
+        dependent_called_user_functions: HashSet::new(),
         do_step_locals: Vec::new(),
         dependent_starts: HashMap::new(),
         constant_folded: Vec::new(),
@@ -374,17 +370,15 @@ fn append_variable<'dae>(
             parts.interface_outputs.push(gast::InterfaceVariable {
                 kind: gast::InterfaceKind::Output,
                 decl: declaration,
-                start: Some(start.clone()),
+                start: Some(start),
             });
-            parts.startup.push(initial_assignment(classified, start));
         }
         VariableClass::TunableParameter => {
             parts.interface_parameters.push(gast::InterfaceVariable {
                 kind: gast::InterfaceKind::TunableParameter,
                 decl: declaration,
-                start: Some(start.clone()),
+                start: Some(start),
             });
-            parts.startup.push(initial_assignment(classified, start));
         }
         VariableClass::DependentParameter => {
             parts
@@ -405,9 +399,8 @@ fn append_variable<'dae>(
                     gast::ProtectedKind::State
                 },
                 decl: declaration,
-                start: Some(start.clone()),
+                start: Some(start),
             });
-            parts.startup.push(initial_assignment(classified, start));
         }
     }
     parts.nominals.push(projected.nominal);
@@ -446,7 +439,7 @@ fn validate_clocks(clock: &AdmittedClock, view: dae::DaeView<'_>) -> Result<(), 
         }
         // A phase is admitted only as a whole number of base periods
         // (`AdmittedClockDomain::delay`), which the block counts itself:
-        // the Beta-1 `<Clock>` carries a period alone.
+        // the `<Clock>` carries a period alone.
     }
     Ok(())
 }
@@ -584,7 +577,7 @@ impl ParameterDependencyProof {
     ///
     /// A parameter is dependent when it is a calculated parameter or when its
     /// binding reads another parameter; those are the two forms that must be
-    /// recomputed in Recalibrate rather than frozen at Startup.
+    /// recomputed during InitializeDependentParameters.
     fn collect_dependencies<'dae>(
         view: dae::DaeView<'dae>,
         parameter_ids: &HashSet<u32>,
@@ -873,27 +866,6 @@ fn declaration(
     }
 }
 
-fn initial_assignment(
-    classified: &ClassifiedVariable<'_>,
-    value: gast::Expression,
-) -> gast::Spanned<gast::Statement> {
-    gast::Spanned::new(
-        gast::Statement::Assignment {
-            target: state_reference(
-                classified.name.clone(),
-                classified.variable.declaration().span(),
-            ),
-            value,
-        },
-        classified
-            .variable
-            .start()
-            .map_or(classified.variable.declaration().span(), |_| {
-                classified.variable.declaration().span()
-            }),
-    )
-}
-
 fn build_pre_names<'dae>(
     referenced: &[dae::VariableId<'dae>],
     by_id: &HashMap<u32, ClassifiedVariable<'dae>>,
@@ -945,11 +917,8 @@ fn append_previous_states<'dae>(
         declarations.protected.push(gast::ProtectedEntity {
             kind: gast::ProtectedKind::State,
             decl,
-            start: Some(start.clone()),
+            start: Some(start),
         });
-        declarations
-            .startup
-            .push(initial_assignment(&previous, start));
         declarations.nominals.push(projected.nominal);
     }
     Ok(())
@@ -992,13 +961,6 @@ fn append_clock_period(
         decl: declaration,
         start: Some(gast::Expression::Real(clock.period_seconds)),
     });
-    declarations.startup.push(gast::Spanned::new(
-        gast::Statement::Assignment {
-            target: state_reference(name.clone(), span),
-            value: gast::Expression::Real(clock.period_seconds),
-        },
-        span,
-    ));
     Ok(name.lexeme().to_owned())
 }
 

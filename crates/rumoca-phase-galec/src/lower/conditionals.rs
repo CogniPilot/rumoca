@@ -53,7 +53,21 @@ impl<'a, 'dae> ExpressionLowerer<'a, 'dae> {
             activation_operands: conditional_activation_operands(operands),
             span,
         };
+        let first_local = self.temporary_locals.len();
         let statements = self.lower_materialized_conditional_branch(&conditional, 0)?;
+        // The first coordinate may materialize an array in either arm.
+        // Later coordinates reuse it under the same activation, in separate
+        // conditionals. Define only the new memo slots before the outermost
+        // branch. Never evaluate an inactive call or reset an earlier result.
+        if self.conditional_depth == 1 && self.temporary_locals.len() > first_local {
+            let defaults =
+                shared_call_memo::inactive_results(self, first_local).ok_or_else(|| {
+                    GalecTargetError::LoweringInternal {
+                        detail: "conditional result requires a fixed primitive shape".to_owned(),
+                    }
+                })?;
+            self.pending_prefix_statements.extend(defaults);
+        }
         self.pending_prefix_statements.extend(statements);
         Ok(gast::Expression::Ref(gast::Reference::local(name)))
     }

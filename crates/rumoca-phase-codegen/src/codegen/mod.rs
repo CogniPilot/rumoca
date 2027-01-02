@@ -737,29 +737,6 @@ pub fn render_checked_algorithm_block_template_with_sources<T: Serialize>(
     })
 }
 
-/// As [`render_checked_algorithm_block_template_with_sources`] for a C target:
-/// `refined` is `block`'s Solve refinement, and the method bodies print from it
-/// (#483). For a standalone edited block, which carries no start values.
-pub fn render_checked_algorithm_block_template_with_solve<T: Serialize>(
-    block: &rumoca_ir_galec::package::CheckedAlgorithmBlock,
-    refined: &rumoca_ir_solve::SolveAlgorithmBlock,
-    sources: &rumoca_core::SourceMap,
-    artifact: &T,
-    template: &str,
-    model_name: &str,
-) -> Result<String, CodegenError> {
-    let verified = verify_refinement(block, refined)?;
-    render_bound_block(block, &verified, sources, artifact, template, model_name)
-}
-
-fn verify_refinement(
-    source: &rumoca_ir_galec::package::CheckedAlgorithmBlock,
-    claimed: &solve::SolveAlgorithmBlock,
-) -> Result<solve::SolveAlgorithmBlock, CodegenError> {
-    rumoca_phase_solve::AlgorithmBlockRefinement::verify_detached(source, claimed)
-        .map_err(|error| CodegenError::template(error.to_string()))
-}
-
 /// Print an edited block directly from the compiler-issued source and Solve
 /// product. Multiple templates can borrow it without lowering it again.
 pub fn render_refined_algorithm_block_template<T: Serialize>(
@@ -769,7 +746,7 @@ pub fn render_refined_algorithm_block_template<T: Serialize>(
     template: &str,
     model_name: &str,
 ) -> Result<String, CodegenError> {
-    render_bound_block(
+    render_checked_algorithm_block_template_with_solve(
         refinement.package().checked_block(),
         refinement.root(),
         sources,
@@ -779,14 +756,18 @@ pub fn render_refined_algorithm_block_template<T: Serialize>(
     )
 }
 
-fn render_bound_block<T: Serialize>(
+/// As [`render_checked_algorithm_block_template_with_sources`] for a C target:
+/// `refined` is `block`'s Solve refinement, and the method bodies print from it
+/// (#483). For a standalone edited block, which carries no start values.
+pub fn render_checked_algorithm_block_template_with_solve<T: Serialize>(
     block: &rumoca_ir_galec::package::CheckedAlgorithmBlock,
-    refined: &solve::SolveAlgorithmBlock,
+    refined: &rumoca_phase_solve::RefinedAlgorithmBlock,
     sources: &rumoca_core::SourceMap,
     artifact: &T,
     template: &str,
     model_name: &str,
 ) -> Result<String, CodegenError> {
+    solve_block_renderer::require_refinement(block, refined)?;
     render_inline(template, |tmpl| {
         let view = crate::views::algorithm_code::CheckedAlgorithmBlockView::new(block, sources)
             .map_err(CodegenError::template)?;
@@ -911,6 +892,7 @@ fn register_template_filters(env: &mut Environment<'static>) {
     env.add_filter("modelica_flat_name", modelica_flat_name);
     env.add_test("modelica_top_level", modelica_top_level);
     env.add_filter("xs_double", xs_double_filter);
+    env.add_filter("canonical_real", canonical_real_filter);
     env.add_filter("c_hex_real", c_hex_real);
     env.add_filter("binary32_nibbles", binary32_nibbles);
     // Declared-range decisions in a target's own numeric domain: a template
@@ -1269,7 +1251,7 @@ fn modelica_string_filter(value: String) -> String {
 /// Render a finite `f64` as a portable real literal with explicit decimal
 /// places and a signed lowercase exponent when scientific notation is needed.
 ///
-/// The result is valid both as `xs:double` and as a GALEC Real token. Keeping
+/// The result is a portable `xs:double`. Keeping
 /// this as a documented template filter avoids target-language rendering in
 /// semantic IR or lowering crates.
 pub(crate) fn xs_double_str(value: f64) -> Result<String, minijinja::Error> {
@@ -1296,6 +1278,27 @@ fn ensure_real_decimal(mut text: String) -> String {
         text.push_str(".0");
     }
     text
+}
+
+/// Shortest round-tripping normalized decimal. Keep signed zero visible to
+/// the template, which owns the target's spelling of that special case.
+fn canonical_real_filter(value: f64) -> Result<String, minijinja::Error> {
+    if !value.is_finite() {
+        return Err(render_err("non-finite value has no portable real literal"));
+    }
+    let scientific = format!("{value:e}");
+    let (mantissa, exponent) = scientific
+        .split_once('e')
+        .expect("LowerExp for f64 contains an exponent");
+    let mut result = ensure_real_decimal(mantissa.to_owned());
+    if exponent != "0" {
+        result.push('e');
+        if !exponent.starts_with('-') {
+            result.push('+');
+        }
+        result.push_str(exponent);
+    }
+    Ok(result)
 }
 
 fn xs_double_filter(value: f64) -> Result<String, minijinja::Error> {

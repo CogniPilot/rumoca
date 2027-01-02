@@ -232,6 +232,70 @@ fn movement<'o>(
     })
 }
 
+/// Ordered Real product for a printer sharing the two floating-point ABIs.
+/// The register retains the precision. Shapes and dispatch are derived only
+/// from the issued product, and never enter the semantic wire or digest.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(super) struct MatrixProduct {
+    rows: u32,
+    inner: u32,
+    columns: u32,
+    kernel: MatrixKernel,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum MatrixKernel {
+    Column,
+    Dense,
+}
+
+/// Keyed by the unique destination register. Typed construction has already
+/// proved the common inner extent and excluded empty tensor dimensions.
+pub(super) fn matrix_product(
+    operation: &SolveOperation,
+    types: &[SolveValueType],
+) -> Option<(usize, MatrixProduct)> {
+    let SolveOperation::MatrixMultiply {
+        destination,
+        lhs,
+        rhs,
+    } = operation
+    else {
+        return None;
+    };
+    if !matches!(
+        types.get(destination.index())?.element_type(),
+        SolveScalarType::Real { .. }
+    ) {
+        return None;
+    }
+    let (rows, inner) = match *types.get(lhs.index())?.dimensions() {
+        [inner] => (1, inner),
+        [rows, inner] => (rows, inner),
+        _ => return None,
+    };
+    let columns = match *types.get(rhs.index())?.dimensions() {
+        [_] => 1,
+        [_, columns] => columns,
+        _ => return None,
+    };
+    let kernel = if columns == 1 {
+        MatrixKernel::Column
+    } else {
+        MatrixKernel::Dense
+    };
+    Some((
+        destination.index(),
+        MatrixProduct {
+            rows,
+            inner,
+            columns,
+            kernel,
+        },
+    ))
+}
+
 /// Binary64 scaling and matrix and cross products.
 fn products<'o>(
     operation: &'o SolveOperation,
@@ -260,24 +324,15 @@ fn products<'o>(
             rhs,
         } => {
             binary64(value_type(destination)?)?;
-            let (rows, inner) = match *value_type(lhs)?.dimensions() {
-                [inner] => (1, inner),
-                [rows, inner] => (rows, inner),
-                _ => return None,
-            };
-            let columns = match *value_type(rhs)?.dimensions() {
-                [_] => 1,
-                [_, columns] => columns,
-                _ => return None,
-            };
+            let (_, product) = matrix_product(operation, register_types)?;
             (
                 destination,
                 SolveTensorKernel::MatrixMultiply {
                     lhs: lhs.index(),
                     rhs: rhs.index(),
-                    rows,
-                    inner,
-                    columns,
+                    rows: product.rows,
+                    inner: product.inner,
+                    columns: product.columns,
                 },
             )
         }

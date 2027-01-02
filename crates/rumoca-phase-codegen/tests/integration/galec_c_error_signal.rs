@@ -1,6 +1,7 @@
 //! The emitted `ErrorSignalStatus` surface must obey SPEC_0034 GAL-040:
 //! cleared exactly once per method, otherwise only ever OR-ed with a
-//! compile-time-constant mask, and never read.
+//! compile-time-constant mask, and never read within a method. A host
+//! wrapper can inspect the published result between completed calls.
 //!
 //! That contract is what licenses hoisting a repeated signal-raising guard down
 //! to one evaluation, and `rumoca_ir_galec::signal_effect` mints the permission
@@ -17,7 +18,7 @@
 //!    it does appear here. This is the instrument that catches a new kernel.
 //! 2. [`every_status_write_in_rendered_c_is_a_reset_or_a_constant_or`] scans
 //!    RENDERED C, proving the shapes the first test accepts are the shapes that
-//!    actually reach a compiler, and pinning the three method resets.
+//!    actually reach a compiler, and pinning the six method resets.
 
 use rumoca_ir_galec::ast as galec;
 use rumoca_ir_galec::package::CheckedAlgorithmBlock;
@@ -163,7 +164,16 @@ fn constant_or_mask(rest: &str) -> Result<(), String> {
 /// publishes) it contains.
 fn scan(unit: &str, label: &str) -> usize {
     let mut writes = 0;
+    let mut host_wrapper = false;
     for (index, line) in unit.lines().enumerate() {
+        if line.starts_with("void ") {
+            host_wrapper = line.contains("_startup(") && line.ends_with(" {");
+        } else if line == "}" {
+            host_wrapper = false;
+        }
+        if host_wrapper && line.trim() == format!("if (self->{STATUS_FIELD} == 0u) {{") {
+            continue;
+        }
         if !mentions_status(line) {
             continue;
         }
@@ -187,7 +197,7 @@ fn every_status_write_in_the_template_is_a_reset_or_a_constant_or() {
             };
             let writes = scan(source, &format!("{target}/{path}"));
             if path == "model.c.jinja" && source.contains("{%- macro method(") {
-                // One `method` macro serves all three methods: it publishes the
+                // One `method` macro serves all six methods: it publishes the
                 // word once on the normal exit and once on the fault exit.
                 assert_eq!(
                     writes, 2,
@@ -206,10 +216,17 @@ fn every_status_write_in_rendered_c_is_a_reset_or_a_constant_or() {
     let header = render(&block, "model.h.jinja");
 
     // Each method resets its six status bits on entry and publishes the word
-    // whole on each of its two exits: once per invocation, never read back.
+    // once on every exit. Only methods containing a fault edge have two exits.
+    let fault_exits = source.matches("rumoca_galec_fault:").count();
+    let methods = galec::BlockMethodKind::ALL.len();
+    assert!(fault_exits > 0 && fault_exits < methods, "{source}");
+    assert!(
+        !source.contains("if (rumoca_galec_status != 0u)"),
+        "{source}"
+    );
     assert_eq!(
         scan(&source, "rendered model.c"),
-        6,
+        methods + fault_exits,
         "rendered C must write the word exactly once per method exit:\n{source}"
     );
     assert_eq!(scan(&header, "rendered model.h"), 0);
@@ -219,7 +236,7 @@ fn every_status_write_in_rendered_c_is_a_reset_or_a_constant_or() {
         compact
             .matches("for (size_t k = 0; k < 6u; ++k) { ctx->rumoca_galec_st[k] = false; }")
             .count(),
-        3,
+        methods,
         "every method must start from cleared status bits:\n{source}"
     );
 
@@ -230,7 +247,7 @@ fn every_status_write_in_rendered_c_is_a_reset_or_a_constant_or() {
         "the fixture must exercise a NaN-checked comparison:\n{source}"
     );
     assert!(
-        source.contains("9223372036854775808.0"),
+        source.contains("(rumoca_galec_value >= -0x1p63f) && (rumoca_galec_value < 0x1p63f)"),
         "the fixture must exercise integer()'s domain test:\n{source}"
     );
 }
@@ -319,7 +336,7 @@ fn status_stores(
         target: galec::Reference::state(galec::Name::ident("result")),
         value,
     })];
-    let block = CheckedAlgorithmBlock::construct(block).expect("valid status fixture");
+    let block = support::checked_fixture(block).expect("valid status fixture");
     let (_, refined) = support::refine(&block).expect("status fixture refines");
     let program = serde_json::to_value(refined.do_step().program()).expect("serializable");
     let slots = program["slots"].as_array().expect("slots");
@@ -391,7 +408,7 @@ fn signal_surface_fixture() -> CheckedAlgorithmBlock {
             }),
         }),
     ];
-    CheckedAlgorithmBlock::construct(block).expect("signal-surface fixture must be valid GALEC")
+    support::checked_fixture(block).expect("signal-surface fixture must be valid GALEC")
 }
 
 fn scalar_interface(

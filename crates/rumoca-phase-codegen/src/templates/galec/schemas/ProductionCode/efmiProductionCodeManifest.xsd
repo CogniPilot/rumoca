@@ -15,7 +15,7 @@
 	<xs:include schemaLocation="efmiCodeFiles.xsd"/>
 	<xs:include schemaLocation="efmiTechnicalLookUps.xsd"/>
 	<xs:include schemaLocation="efmiLogicalData.xsd"/>
-
+	
 	<xs:element name="Manifest">
 		<xs:complexType>
 			<xs:sequence>
@@ -41,7 +41,11 @@
 							<xs:element ref="LogicalData" minOccurs="1" maxOccurs="1"/>
 						</xs:sequence>
 						<xs:attribute name="language" type="efmiSupportedLanguages" use="required"/>
-						<xs:attribute name="standard" type="xs:normalizedString" use="required"/>
+						<xs:attribute name="languageStandard" type="xs:normalizedString" use="optional"/>
+						<xs:attribute name="guidelines" type="xs:normalizedString" use="optional">
+							<xs:annotation>
+								<xs:documentation>Semicolon separated list of guidelines the source code of the production code container is compliant with.</xs:documentation>
+							</xs:annotation></xs:attribute>
 						<xs:attribute name="platform" type="efmiSupportedPlatforms" use="required"/>
 						<xs:attribute name="floatPrecision" type="efmiFloatingPointPrecision" use="required"/>
 						<xs:attribute name="description" type="xs:string" use="optional"/>

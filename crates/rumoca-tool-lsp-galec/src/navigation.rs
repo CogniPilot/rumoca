@@ -65,23 +65,40 @@ input Real u;
 output Real y;
 protected
 public
-method Startup
+function InitializeConstants
+protected
 algorithm
-end Startup;
-method Recalibrate
+end InitializeConstants;
+function InitializeTunableParameters
+protected
 algorithm
-end Recalibrate;
-method DoStep
+end InitializeTunableParameters;
+function InitializeDependentParameters
+protected
 algorithm
-self.y := self.u;
+end InitializeDependentParameters;
+function InitializeInputs
+protected
+algorithm
+block.u := 0.0;
+end InitializeInputs;
+function InitializeStatesAndOutputs
+protected
+algorithm
+block.y := 0.0;
+end InitializeStatesAndOutputs;
+function DoStep
+protected
+algorithm
+block.y := block.u;
 end DoStep;
 end Nav;
 "
     }
 
-    /// The line/column of the `u` in the `self.u` reference.
+    /// The line/column of the `u` in the `block.u` reference.
     fn reference_position(source: &str) -> Position {
-        let offset = source.find("self.u").expect("self.u present") + "self.".len();
+        let offset = source.rfind("block.u").expect("block.u present") + "block.".len();
         byte_offset_to_position(source, offset)
     }
 

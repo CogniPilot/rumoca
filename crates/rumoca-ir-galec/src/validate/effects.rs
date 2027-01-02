@@ -26,6 +26,7 @@ pub(super) fn check(ctx: &BlockContext<'_>, diags: &mut Vec<GalecError>) {
             ctx,
             scope: FunctionScope::new(&body),
             cursor: Cursor::for_body(ctx, &body),
+            initializing_inputs: body.method == Some(crate::ast::BlockMethodKind::InitializeInputs),
             stateless: body.kind == FunctionKind::Stateless,
             diags,
         };
@@ -56,6 +57,7 @@ struct EffectChecker<'a, 'd> {
     ctx: &'a BlockContext<'a>,
     scope: FunctionScope<'a>,
     cursor: Cursor,
+    initializing_inputs: bool,
     stateless: bool,
     diags: &'d mut Vec<GalecError>,
 }
@@ -164,7 +166,7 @@ impl<'a> EffectChecker<'a, '_> {
                         target: reference_lexeme(target),
                     });
                 }
-                if root_kind == EntityKind::Input {
+                if root_kind == EntityKind::Input && !self.initializing_inputs {
                     self.read_only("control-input", target);
                 }
             }

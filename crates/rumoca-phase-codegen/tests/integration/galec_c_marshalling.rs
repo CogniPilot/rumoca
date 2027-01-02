@@ -206,7 +206,7 @@ fn block_of(
     block.protected_functions = functions;
     block.do_step.locals = locals;
     block.do_step.statements = statements;
-    CheckedAlgorithmBlock::construct(block).expect("marshalling fixture must be valid GALEC")
+    support::checked_fixture(block).expect("marshalling fixture must be valid GALEC")
 }
 
 fn render(block: &CheckedAlgorithmBlock, path: &str) -> String {
@@ -383,7 +383,7 @@ fn the_checked_algorithm_code_still_spells_every_marshalling_copy() {
         "the checked Algorithm Code must still spell the read-back copy:\n{algorithm}"
     );
     assert!(
-        algorithm.contains("(produced) := scale3(staged);"),
+        algorithm.contains("produced := scale3(staged);"),
         "the checked Algorithm Code must still call through the temporaries:\n{algorithm}"
     );
 }

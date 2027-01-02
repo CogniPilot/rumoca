@@ -12,7 +12,7 @@
 //! keep their stable `EG0xx` codes regardless.
 //!
 //! Error codes use the stable `EG0xx` range (**G**ALEC language). Runtime
-//! error *signals* (§3.2.5) are language machinery modeled in the AST, not
+//! error *signals* (§3.10) are language machinery modeled in the AST, not
 //! diagnostics (GAL-018) — nothing here describes runtime behavior.
 
 use crate::ast::BlockMethodKind;
@@ -26,7 +26,7 @@ pub enum PathSegment {
     Compartment(String),
     /// A block-level variable (interface or protected), by name.
     Variable(String),
-    /// One of the three block-interface methods.
+    /// One of the six block-interface functions.
     Method(BlockMethodKind),
     /// A user-defined function, by name.
     Function(String),
@@ -128,14 +128,20 @@ impl std::fmt::Display for TypeMismatchDetail {
 
 /// GALEC language errors with stable `EG0xx` codes.
 ///
-/// Structural closure emits EG001–EG009 before the six semantic analyses add
-/// EG010–EG042. Every finding reuses [`Location`].
+/// Structural closure emits EG001–EG009 and EG045 before the six semantic analyses add
+/// EG010–EG045. Every finding reuses [`Location`].
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum GalecError {
     /// GAL-019 / trap T7: only finite Real literals have a conformant
     /// spelling.
     #[error("{location}: Real literal `{value}` is not finite and has no GALEC spelling [EG001]")]
     NonFiniteRealLiteral { location: Location, value: f64 },
+
+    /// Restricted range syntax keeps initialization and saturation call-free.
+    #[error(
+        "{location}: checked GALEC ranges require ordered, finite numeric literals matching the declaration type, excluding negative zero [EG045]"
+    )]
+    InvalidRange { location: Location },
 
     /// Identifiers must be non-empty; an empty name is a lowering bug.
     #[error("{location}: empty identifier [EG002]")]
@@ -150,7 +156,7 @@ pub enum GalecError {
         reason: &'static str,
     },
 
-    /// The error-signal statement must set at least one signal (§3.2.5 §1.2).
+    /// The error-signal statement must set at least one signal (§3.10 §1.2).
     #[error("{location}: error-signal statement with no signals [EG004]")]
     EmptySignalStatement { location: Location },
 
@@ -272,6 +278,13 @@ pub enum GalecError {
         reason: &'static str,
     },
 
+    /// A GALEC loop cannot be empty. Its explicit step must agree with
+    /// the order of the bounds, including singleton ranges.
+    #[error(
+        "{location}: explicit loop step must be provably positive for ascending bounds and negative otherwise [EG044]"
+    )]
+    InvalidLoopDirection { location: Location },
+
     /// Subscript count must match the declared dimensionality (whole-array
     /// references carry no subscripts).
     #[error("{location}: `{name}` has {declared} dimension(s) but {found} subscript(s) [EG023]")]
@@ -314,15 +327,18 @@ pub enum GalecError {
     #[error("{location}: recursive call cycle: {cycle} [EG026]")]
     RecursiveCall { location: Location, cycle: String },
 
-    /// Every user function must be transitively called from `DoStep` (dead
+    /// Every user function must be reachable from an interface function (dead
     /// functions are illegal).
-    #[error("{location}: function `{name}` is not transitively reachable from DoStep [EG027]")]
+    #[error("{location}: function `{name}` is not reachable from any interface function [EG027]")]
     UnreachableFunction { location: Location, name: String },
 
-    /// `Startup` may call builtins only.
-    #[error("{location}: Startup may call builtins only, but calls user function `{name}` [EG028]")]
-    StartupCallsUserFunction { location: Location, name: String },
-
+    /// A Beta 2 interface or initialization obligation failed.
+    #[error("{location}: {reason} `{name}` [EG043]")]
+    InterfaceEffect {
+        location: Location,
+        reason: &'static str,
+        name: String,
+    },
     #[error("{location}: stateless function writes state `{target}` [EG029]")]
     StatelessWritesState { location: Location, target: String },
 
@@ -363,7 +379,7 @@ pub enum GalecError {
     UnknownSignal { location: Location, name: String },
 
     /// At most 16 user-defined error signals fit the 32-bit encoding
-    /// (§3.2.5 §1.6).
+    /// (§3.10 §1.6).
     #[error(
         "{location}: {count} user-defined error signals declared; at most 16 are allowed [EG035]"
     )]
@@ -395,7 +411,7 @@ pub enum GalecError {
     )]
     UntestableSignal { location: Location, signal: String },
 
-    /// The signal-test-set of a check must be non-empty (§3.2.5 §1.4).
+    /// The signal-test-set of a check must be non-empty (§3.10 §1.4).
     #[error("{location}: signal check has an empty signal-test-set [EG039]")]
     EmptySignalTestSet { location: Location },
 }
@@ -427,13 +443,15 @@ impl GalecError {
             Self::ComponentTypedDeclaration { .. } => "EG020",
             Self::ComponentValueUse { .. } => "EG021",
             Self::NonStaticExpression { .. } => "EG022",
+            Self::InvalidLoopDirection { .. } => "EG044",
+            Self::InvalidRange { .. } => "EG045",
             Self::SubscriptArity { .. } => "EG023",
             Self::BlockDimensionNotLiteral { .. } => "EG024",
             Self::DerivedDimensionOutsideInput { .. } => "EG025",
             Self::SubscriptOutOfBounds { .. } => "EG040",
             Self::RecursiveCall { .. } => "EG026",
             Self::UnreachableFunction { .. } => "EG027",
-            Self::StartupCallsUserFunction { .. } => "EG028",
+            Self::InterfaceEffect { .. } => "EG043",
             Self::StatelessWritesState { .. } => "EG029",
             Self::StatelessCallsStateful { .. } => "EG030",
             Self::StatefulCallNotIsolated { .. } => "EG031",
@@ -476,13 +494,15 @@ impl GalecError {
             | Self::ComponentTypedDeclaration { location, .. }
             | Self::ComponentValueUse { location, .. }
             | Self::NonStaticExpression { location, .. }
+            | Self::InvalidLoopDirection { location, .. }
+            | Self::InvalidRange { location, .. }
             | Self::SubscriptArity { location, .. }
             | Self::BlockDimensionNotLiteral { location, .. }
             | Self::DerivedDimensionOutsideInput { location, .. }
             | Self::SubscriptOutOfBounds { location, .. }
             | Self::RecursiveCall { location, .. }
             | Self::UnreachableFunction { location, .. }
-            | Self::StartupCallsUserFunction { location, .. }
+            | Self::InterfaceEffect { location, .. }
             | Self::StatelessWritesState { location, .. }
             | Self::StatelessCallsStateful { location, .. }
             | Self::StatefulCallNotIsolated { location, .. }

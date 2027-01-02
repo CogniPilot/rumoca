@@ -165,7 +165,7 @@ fn fixture() -> CheckedAlgorithmBlock {
             },
         }),
     ];
-    CheckedAlgorithmBlock::construct(block).expect("defaulted-output fixture must be valid GALEC")
+    support::checked_fixture(block).expect("defaulted-output fixture must be valid GALEC")
 }
 
 fn render(block: &CheckedAlgorithmBlock, target: &str, path: &str) -> String {

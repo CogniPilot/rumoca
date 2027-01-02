@@ -238,9 +238,7 @@ mod tests {
         // A syntactically bad document exercises the parse-error path end to end
         // through the server (analyze -> compute_diagnostics -> publish).
         let text = "block Bad\nprotected\npublic\n\
-                    method Startup\nalgorithm\nend Startup;\n\
-                    method Recalibrate\nalgorithm\nend Recalibrate;\n\
-                    method DoStep\nalgorithm\n1 := 2;\nend DoStep;\n\
+                    function InitializeConstants\nprotected\nalgorithm\nend InitializeConstants;\nfunction InitializeTunableParameters\nprotected\nalgorithm\nend InitializeTunableParameters;\nfunction InitializeDependentParameters\nprotected\nalgorithm\nend InitializeDependentParameters;\nfunction InitializeInputs\nprotected\nalgorithm\nend InitializeInputs;\nfunction InitializeStatesAndOutputs\nprotected\nalgorithm\nend InitializeStatesAndOutputs;\nfunction DoStep\nprotected\nalgorithm\n1 := 2;\nend DoStep;\n\
                     end Bad;\n";
         drive(|server| async move {
             let uri = Url::parse("file:///ctrl.alg").expect("uri");

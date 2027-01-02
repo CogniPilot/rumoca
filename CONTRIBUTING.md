@@ -204,10 +204,12 @@ cargo xtask verify template-runtimes
 
 `cargo xtask verify quick` runs lint, full MSL parity, the pinned real-model
 corpus, architecture gates, and workspace tests. `cargo xtask verify full`
-also runs examples, binary builds, template runtimes, installed-wheel and
-guide tests, coverage, documentation, VS Code, browser/WASM and full-MSL
-editor checks. The full suite expects the same local
-prerequisites that CI installs: `cargo-llvm-cov`, Node 22/npm for package/web
+also runs examples, binary builds, template runtimes, installed-wheel and guide tests, full-MSL editor checks, coverage, documentation,
+VS Code, browser/WASM gates and [Production Code verification](infra/verification/production-assurance.md).
+Run `cargo xtask verify generated-c` to reproduce the C99 build, link and
+inventory step. Public CI also tests the generator assessment ledger with
+synthetic inputs. Guideline review and project acceptance remain separate.
+Other full-suite prerequisites include `cargo-llvm-cov`, Node 22/npm for package/web
 tasks, and the wasm Rust target/tooling. Both suites require the external
 model libraries used by their corpus gates.
 `cargo xtask verify template-runtimes` wraps

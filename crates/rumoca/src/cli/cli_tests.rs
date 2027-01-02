@@ -1194,3 +1194,50 @@ fn the_simulation_end_line_names_a_models_own_terminate() {
          (3 time points, 1 variables)"
     );
 }
+
+#[test]
+fn only_explicit_inline_or_preset_flags_replace_the_target_default() {
+    use rumoca_ir_galec::package::{EmissionPolicy, InlinePolicy};
+    let resolve = |flags: &[&str]| {
+        let base = [
+            "rumoca",
+            "compile",
+            "model.mo",
+            "--target",
+            "embedded-c-galec",
+        ];
+        let cli = Cli::try_parse_from(base.into_iter().chain(flags.iter().copied())).unwrap();
+        let Commands::Compile(args) = cli.command else {
+            panic!("expected compile")
+        };
+        compile_selectors::resolve_emission_policy(
+            &args,
+            EmissionPolicy {
+                inline: InlinePolicy::All,
+                ..EmissionPolicy::reviewable()
+            },
+        )
+    };
+    let target = EmissionPolicy {
+        inline: InlinePolicy::All,
+        ..EmissionPolicy::reviewable()
+    };
+    assert_eq!(resolve(&[]), target);
+    assert_eq!(resolve(&["--scalarize-policy", "never"]), target);
+    assert_eq!(
+        resolve(&["--inline-policy", "none"]),
+        EmissionPolicy::reviewable()
+    );
+    assert_eq!(
+        resolve(&["--inline-policy", "annotated"]).inline,
+        InlinePolicy::Annotated
+    );
+    assert_eq!(
+        resolve(&["--emission-policy", "balanced"]),
+        EmissionPolicy::balanced()
+    );
+    assert_eq!(
+        resolve(&["--emission-policy", "reviewable"]),
+        EmissionPolicy::reviewable()
+    );
+}

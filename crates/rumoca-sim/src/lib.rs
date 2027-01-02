@@ -29,7 +29,8 @@ pub use rumoca_phase_solve::{fmi::finish_fmi_component, lower_solve_package, low
 /// `algorithm-block` target prints its C from (#483).
 pub mod algorithm_block {
     pub use rumoca_phase_solve::{
-        AlgorithmBlockLowerError, AlgorithmBlockRefinement, lower_algorithm_block,
+        AlgorithmBlockLowerError, AlgorithmBlockRefinement, RefinedAlgorithmBlock,
+        lower_algorithm_block,
     };
 }
 

@@ -170,11 +170,13 @@ pub mod codegen {
     pub mod targets {
         pub use crate::codegen_target::{
             AssetBundle, BuiltinTargetDescriptor, ChecksumAlgorithm, ChecksumNeed,
-            EachOutputPattern, RenderedTargetFile, TargetArchive, TargetArchiveFormat,
+            EachOutputPattern, EmbeddedCandidate, EmbeddedObjective, EmbeddedSchedule,
+            ProductGraph, ProductImplementation, ProductLink, ProductMeasurement,
+            ProductOptimization, RenderedTargetFile, TargetArchive, TargetArchiveFormat,
             TargetArchiveRoot, TargetAssetFile, TargetBundle, TargetCapabilities,
             TargetCompatibilityEntry, TargetCompiledInput, TargetFeatureSupport, TargetFile,
-            TargetFileEach, TargetIntegerDomain, TargetManifest, TargetPackage, TargetPartial,
-            TargetStage, TargetTemplateIr, TargetTemplateSource, TensorCapabilities,
+            TargetFileEach, TargetInlinePolicy, TargetIntegerDomain, TargetManifest, TargetPackage,
+            TargetPartial, TargetStage, TargetTemplateIr, TargetTemplateSource, TensorCapabilities,
             TensorCapability, TensorLayoutCapability, TypedOwnerLanguage, bind_template,
             builtin_target_compatibility_matrix, builtin_target_descriptors_for_ir,
             ensure_target_has_rendered_files, parse_target_manifest, render_dae_target_files,

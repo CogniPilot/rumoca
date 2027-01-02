@@ -11,7 +11,11 @@ application needs plain C rather than an eFMU container.
 - Readiness 2: the embedded C product is built and executed by its target gate.
 - Input: the checked Algorithm Code projection of an admissible DAE.
 - Output: C99 header/source with a block-state structure and
-  startup/recalibrate/do-step functions.
+  five initialization functions followed by `_dostep`. The generated header
+  documents their order and the optional host overrides. Check the status
+  word after each call. The `_startup` convenience wrapper expects the host
+  to supply every input before calling it. It initializes tunable parameters
+  to their defaults. The `_recalibrate` wrapper updates dependent parameters.
 - **Any number of block instances per program (GAL-039).** The array
   intermediates the generated bodies work in, and every generated function's
   outputs, are working memory, not interface, and that working memory is a
@@ -20,7 +24,7 @@ application needs plain C rather than an eFMU container.
   step concurrently. The generated header states this; it is not left for a
   reader to discover, and it reports the per-instance cost as
   `RUMOCA_<MODEL>_SCRATCH_BYTES` next to an `AUXILIARY_SCRATCH_BYTES` of zero.
-  Concurrent calls on *one* state object remain forbidden: the three methods
+  Concurrent calls on *one* state object remain forbidden: the six methods
   share that instance's slots, so they require ordinary exclusive mutable
   ownership, which is already true of a block whose methods are its only entry
   points.
@@ -29,7 +33,7 @@ application needs plain C rather than an eFMU container.
   follows an assignment on its executed path and refuses an unproved read with
   EL007. C storage may be zero-initialized, but that zero is never an accepted
   substitute for an unassigned GALEC value.
-- Working memory is **overlaid** by frame. The three method frames are one
+- Working memory is **overlaid** by frame. The six method frames are one
   union, because the methods never run together on one state object. Each user
   function gets its call level, one more than its deepest caller's, and the
   frames of one level are one union: calls do not recurse, so a call chain
@@ -66,21 +70,19 @@ application needs plain C rather than an eFMU container.
 
 ## Safety-assurance status
 
-The emitted subset is designed for analysis against the MISRA C:2023
+The emitted subset is designed for analysis against the MISRA C:2025
 assurance profile in SPEC_0034 GAL-029/030: fixed storage, statically bounded
 control flow, fixed-width integers, no recursion or dynamic allocation, and no
 function-like macros in generated implementation or API code. This is **not a
 MISRA compliance claim**. Such a claim additionally requires the project's
-MISRA Compliance:2020 plan, guideline classification, pinned qualified-capable
-analyzer results, reviewed deviations, and review records.
+MISRA Compliance:2020 plan, guideline classification, generator evidence,
+project integration review, reviewed deviations, and review records.
 
-C99 has one deliberate const-correctness boundary: a writable multidimensional
-array cannot be passed implicitly as a pointer to an array of const elements
-before C23. Rank-one input arrays are const-qualified; higher-rank function
-inputs remain unqualified, while checked Algorithm Code construction proves
-they are never written. The eventual MISRA profile must classify this against
-guideline 8.13 and record a deviation if the selected analyzer requires one;
-the generator will not insert a qualifier-dropping cast.
+Function inputs use const pointers to flat element storage. The generator
+emits fault exits and restoration code only for methods with fault edges.
+Run `cargo xtask verify generated-c` to compile and link both C targets.
+See [Production Code release verification](../../../../../infra/verification/production-assurance.md)
+for generator invariants, open evidence and the contributor preflight.
 
 The target can contribute source and verification evidence to a DO-178C
 project, but neither Rumoca nor its output is DO-178C compliant or a qualified
@@ -119,7 +121,7 @@ external calls, random operations, and runtime event iteration fail closed.
 
 ```sh
 rumoca compile Controller.mo --model Controller --target embedded-c-galec --output generated
-cc -O2 -std=c99 -pedantic -Wall -Wextra -Wconversion -Wsign-conversion \
+cc -O2 -std=c99 -ffp-contract=off -pedantic -Wall -Wextra -Wconversion -Wdouble-promotion -Wsign-conversion \
   -Wshadow -Wundef -Wcast-qual -Wstrict-prototypes -Wmissing-prototypes \
-  -Werror -c generated/Controller.c
+  -Wvla -Werror -c generated/Controller.c generated/rumoca_galec_kernels.c
 ```

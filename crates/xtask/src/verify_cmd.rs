@@ -4,8 +4,10 @@ mod fuzz;
 mod gate;
 #[cfg(test)]
 mod gate_tests;
+mod generator_comparison;
 mod kani;
 mod library_survey;
+mod misra;
 mod msl_cargo_setup_timing;
 mod msl_hotspots;
 mod msl_local_run;
@@ -18,6 +20,7 @@ mod parity_lease;
 mod parity_sweep;
 #[cfg(test)]
 mod parity_sweep_tests;
+mod product_graph;
 mod rf_reference;
 mod robot_import;
 mod template_runtime_groups;
@@ -688,12 +691,14 @@ pub(crate) enum VerifyCommand {
     /// stack and the MSL canary roster, compiled and compared against their
     /// recorded behavior. Fails closed when the corpus is not on the machine.
     CorpusPin(VerifyCorpusPinArgs),
-    /// Size and precision budget for the embedded flight artifacts: every
-    /// emitted translation unit cross-compiled for Cortex-M7 hard float,
-    /// weighed against the ceilings in `infra/verification/embedded-budget.json`
-    /// and read for heap or double-precision symbols. Fails closed when the
-    /// flight models or the ARM toolchain are not on the machine.
+    /// Check Cortex-M7 size, heap and precision limits in infra/verification/embedded-budget.json.
     Embedded(VerifyEmbeddedArgs),
+    /// Compare covariance or battery kernels with CasADi MX/SX, SymForce and C99.
+    GeneratorComparison(generator_comparison::Args),
+    /// Measure and replay matrix product schedules against a Linux host oracle.
+    ProductGraph(product_graph::Args),
+    /// Compile, host-link and inventory generated C99. No MISRA assessment.
+    GeneratedC(misra::VerifyGeneratedCArgs),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -766,6 +771,12 @@ const VERIFY_SUITE_STEPS: &[VerifyStep] = &[
     VerifyStep {
         label: "binary build",
         args: &["verify", "binaries"],
+        include_in_full: true,
+        include_in_quick: false,
+    },
+    VerifyStep {
+        label: "generated C99 build and inventory",
+        args: &["verify", "generated-c"],
         include_in_full: true,
         include_in_quick: false,
     },
@@ -918,6 +929,9 @@ pub(crate) fn run(args: VerifyArgs, root: &Path) -> Result<()> {
         VerifyCommand::Fuzz(args) => fuzz::run(&args, root),
         VerifyCommand::CorpusPin(args) => corpus_pin::run(root, &args),
         VerifyCommand::Embedded(args) => embedded::run(root, &args),
+        VerifyCommand::GeneratorComparison(args) => generator_comparison::run(root, &args),
+        VerifyCommand::ProductGraph(args) => product_graph::run(root, &args),
+        VerifyCommand::GeneratedC(args) => misra::run(root, &args),
     }
 }
 

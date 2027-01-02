@@ -302,11 +302,13 @@ impl Walk<'_> {
                 Some(extent(value_type)),
             );
         }
-        self.push(
-            SolveFrameMemberKind::FoldDone { operation },
-            SolveElementToken::Boolean,
-            None,
-        );
+        if continuation.is_some() {
+            self.push(
+                SolveFrameMemberKind::FoldDone { operation },
+                SolveElementToken::Boolean,
+                None,
+            );
+        }
         let local = layout
             .storage_layout
             .fold_binder_local(operation)

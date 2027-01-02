@@ -1,6 +1,6 @@
 {%- macro attr(name, value) -%}{{ " " }}{{ name }}="{{ value | xml_escape }}"{%- endmacro -%}
 {%- macro variable_element(kind) -%}{% if kind == "real" %}RealVariable{% elif kind == "integer" %}IntegerVariable{% elif kind == "boolean" %}BooleanVariable{% else %}{{ fail_closed_scalar_type }}{% endif %}{%- endmacro -%}
-{%- macro block_causality(value) -%}{% if value == "input" %}input{% elif value == "output" %}output{% elif value == "tunable_parameter" %}tunableParameter{% elif value == "dependent_parameter" %}dependentParameter{% elif value == "constant" %}constant{% elif value == "state" %}state{% else %}{{ fail_closed_causality }}{% endif %}{%- endmacro -%}
+{%- macro block_causality(value) -%}{% if value == "input" %}input{% elif value == "output" %}output{% elif value == "tunable_parameter" %}tunableParameter{% elif value == "dependent_parameter" %}dependentParameter{% elif value == "constant" %}constant{% else %}{{ fail_closed_causality }}{% endif %}{%- endmacro -%}
 {%- macro scalar(kind, value) -%}
 {%- if kind == "real" -%}{{ value | xs_double }}{%- elif kind == "boolean" -%}{% if value %}true{% else %}false{% endif %}{%- else -%}{{ value }}{%- endif -%}
 {%- endmacro -%}
@@ -9,17 +9,17 @@
 {%- else -%}{% for item in value.values %}{{ scalar(value.kind, item) }}{% if not loop.last %} {% endif %}{% endfor %}
 {%- endif -%}
 {%- endmacro -%}
-{%- macro method(id, kind, signals) %}
+{%- macro function(id, name, signals) %}
 {%- if signals|length == 0 %}
-    <BlockMethod{{ attr("id", id) }}{{ attr("kind", kind) }}/>
+    <Function{{ attr("id", id) }}{{ attr("name", name) }}/>
 {%- else %}
-    <BlockMethod{{ attr("id", id) }}{{ attr("kind", kind) }}>
+    <Function{{ attr("id", id) }}{{ attr("name", name) }}>
       <Signals>
 {%- for signal in signals %}
         <Signal{{ attr("value", signal) }}/>
 {%- endfor %}
       </Signals>
-    </BlockMethod>
+    </Function>
 {%- endif %}
 {%- endmacro -%}
 <?xml version="1.0" encoding="UTF-8"?>
@@ -28,15 +28,18 @@
     <File id="F_ALG"{{ attr("name", model_name ~ ".alg") }} path="./" needsChecksum="true"{{ attr("checksum", artifact.checksums.alg_sha1) }} role="Code"/>
   </Files>
   <Clock id="CLK"{{ attr("variableRefId", "V" ~ algorithm_code.package.clock_variable_ordinal) }}/>
-  <BlockMethods>
-{{ method("BM_STARTUP", "Startup", algorithm_code.methods.startup_signals) }}
-{{ method("BM_RECALIBRATE", "Recalibrate", algorithm_code.methods.recalibrate_signals) }}
-{{ method("BM_DOSTEP", "DoStep", algorithm_code.methods.do_step_signals) }}
-  </BlockMethods>
+  <Functions>
+{{ function("AC_INITIALIZE_CONSTANTS", "InitializeConstants", algorithm_code.methods.initialize_constants_signals) }}
+{{ function("AC_INITIALIZE_TUNABLE_PARAMETERS", "InitializeTunableParameters", algorithm_code.methods.initialize_tunable_parameters_signals) }}
+{{ function("AC_INITIALIZE_DEPENDENT_PARAMETERS", "InitializeDependentParameters", algorithm_code.methods.initialize_dependent_parameters_signals) }}
+{{ function("AC_INITIALIZE_INPUTS", "InitializeInputs", algorithm_code.methods.initialize_inputs_signals) }}
+{{ function("AC_INITIALIZE_STATES_AND_OUTPUTS", "InitializeStatesAndOutputs", algorithm_code.methods.initialize_states_and_outputs_signals) }}
+{{ function("AC_DOSTEP", "DoStep", algorithm_code.methods.do_step_signals) }}
+  </Functions>
   <ErrorSignalStatus id="ESS"/>
   <Units/>
   <Variables>
-{%- for variable in algorithm_code.variables %}
+{%- for variable in algorithm_code.variables if variable.causality != "state" %}
     <{{ variable_element(variable.kind) }}{{ attr("id", "V" ~ variable.ordinal) }}{{ attr("name", variable.name) }}{{ attr("blockCausality", block_causality(variable.causality)) }}{{ attr("start", start(variable.start)) }}
 {%- if variable.kind == "real" %}{% if variable.real_min is not none %}{{ attr("min", variable.real_min | xs_double) }}{% endif %}{% if variable.real_max is not none %}{{ attr("max", variable.real_max | xs_double) }}{% endif %}{% if variable.real_nominal is not none %}{{ attr("nominal", variable.real_nominal | xs_double) }}{% endif %}
 {%- elif variable.kind == "integer" %}{% if variable.integer_min is not none %}{{ attr("min", variable.integer_min) }}{% endif %}{% if variable.integer_max is not none %}{{ attr("max", variable.integer_max) }}{% endif %}{% endif -%}

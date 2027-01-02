@@ -1,7 +1,7 @@
 //! #483: every GALEC equivalence fixture refines into a Solve block
 //! (DAE → GALEC → Solve IR) whose lifecycle methods match the
 //! `rumoca-eval-galec` oracle bit for bit: every block slot and the
-//! error-signal status after `Startup`, `Recalibrate` and each `DoStep`.
+//! error-signal status after initialization, recalibration and each `DoStep`.
 //!
 //! Inputs and tunable parameters take their declared literal start, or a
 //! deterministic value that changes every tick, on both sides alike.
@@ -395,6 +395,10 @@ pub(super) fn compare(
             }
             continue;
         }
+        // Intermediate lifecycle observations include only initialized slots.
+        if value.is_none() && oracle.state(source).is_err() {
+            continue;
+        }
         let mut expected = Vec::new();
         oracle_bits(
             oracle
@@ -425,32 +429,40 @@ fn run(
     let step =
         |method, oracle: &mut Evaluator<'_>, state: &mut Vec<Option<TypedValue>>, at: &str| {
             let expected = match method {
-                SolveBlockMethodKind::Startup => oracle.startup(),
-                SolveBlockMethodKind::Recalibrate => oracle.recalibrate(),
+                SolveBlockMethodKind::InitializeConstants => oracle.initialize_constants(),
+                SolveBlockMethodKind::InitializeTunableParameters => {
+                    oracle.initialize_tunable_parameters()
+                }
+                SolveBlockMethodKind::InitializeDependentParameters => {
+                    oracle.initialize_dependent_parameters()
+                }
+                SolveBlockMethodKind::InitializeInputs => oracle.initialize_inputs(),
+                SolveBlockMethodKind::InitializeStatesAndOutputs => {
+                    oracle.initialize_states_and_outputs()
+                }
                 SolveBlockMethodKind::DoStep => oracle.do_step(),
             };
             let actual = eval_algorithm_method(solve, method, state);
             match (expected, actual) {
                 (Ok(()), Ok(())) => compare(name, at, solve, oracle, state),
                 // Both fault and keep what was stored before the fault.
-                (Err(_), Err(_)) if method == SolveBlockMethodKind::Startup => Ok(()),
+                (Err(_), Err(_)) if method == SolveBlockMethodKind::InitializeStatesAndOutputs => {
+                    Ok(())
+                }
                 (Err(_), Err(_)) => compare(name, at, solve, oracle, state),
                 (expected, actual) => Err(format!(
                     "{name} {at}: oracle {expected:?} vs Solve {actual:?}"
                 )),
             }
         };
+    for method in SolveBlockMethodKind::ALL.into_iter().take(5) {
+        step(method, &mut oracle, &mut state, &format!("{method:?}"))?;
+    }
     step(
-        SolveBlockMethodKind::Startup,
+        SolveBlockMethodKind::InitializeDependentParameters,
         &mut oracle,
         &mut state,
-        "Startup",
-    )?;
-    step(
-        SolveBlockMethodKind::Recalibrate,
-        &mut oracle,
-        &mut state,
-        "Recalibrate",
+        "recalibration",
     )?;
     for tick in 1..=TICKS {
         set_external(package, solve, &mut oracle, &mut state, tick);
@@ -561,6 +573,8 @@ pub(super) mod pub_signals {
     /// The region case: the caller publishes NAN at its top level,
     /// then inside an `if` region (with no earlier signal of its own there)
     /// calls a callee that raises OVERFLOW and then faults. Both bits survive.
+    /// Store the integer result as Real before the loop. A conversion inside
+    /// the loop could itself signal before the next iteration faults.
     pub(in super::super) const DISTINCT_SIGNALS_ACROSS_A_REGION_CALL: &str = r#"
 model DistinctSignalsAcrossARegionCall
   parameter Real zero = 0.0;
@@ -570,7 +584,7 @@ model DistinctSignalsAcrossARegionCall
     input Real b;
     output Real X[5];
   protected
-    Integer k;
+    Real k;
   algorithm
     k := integer(b);
     for i in 1:5 loop

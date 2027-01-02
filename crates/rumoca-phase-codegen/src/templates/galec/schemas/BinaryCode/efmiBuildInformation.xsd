@@ -54,7 +54,14 @@
 			<xs:attribute name="targetName" type="xs:normalizedString" use="required"/>
 			<xs:attribute name="chipVersion" type="xs:normalizedString" use="required"/>
 			<xs:attribute name="instructionSetArchitecture" type="xs:normalizedString" use="required"/>
-			<xs:attribute name="endianess" type="xs:normalizedString" use="required"/>
+			<xs:attribute name="endianess" use="required">
+				<xs:simpleType>
+					<xs:restriction base="xs:normalizedString">
+						<xs:enumeration value="little"/>
+						<xs:enumeration value="big"/>
+					</xs:restriction>
+				</xs:simpleType>
+			</xs:attribute>
 			<xs:attribute name="registerWidth" type="xs:integer" use="required"/>
 			<xs:attribute name="addressWidth" type="xs:integer" use="required"/>
 		</xs:complexType>

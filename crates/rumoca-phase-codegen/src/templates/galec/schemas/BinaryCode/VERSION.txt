@@ -20,19 +20,19 @@ Description: <enter description>
 
 Version: 0.12.0
 Revision: b1ffe9f703350f9d08ebb14a3cc27b454b09b0a1
-Description:
+Description: 
 Restricted generationDateAndTime attribute of BinaryModule with pattern according to the eFMI Standard.
 
 Version: 0.11.0
 Revision: eadf724fb964cdadc428a69239c822d61636fd27
           2374f3ba2d6f4f0d7b29036ea3fe8d1ea32310cc
-Description:
+Description: 
 Changed path attribute in File element, thus all manifest schema have to be changed.
 
 Version: 0.10.0
 Revision: 899540adb1fd995eefbc92ebd6c8e340e0d64b79
     0ec4b18f53469f2eb4a1ad9925362a8eab362c42
-Description:
+Description: 
 Michael Hussmann
 Changes decided on PlugFest 2020-11 and succeeding discussions:
 - Aligned vendor annotations with FMI annotations
@@ -46,7 +46,7 @@ Changes decided on October plug-fest
 
 Version: 0.8.0
 Revision: 90931bd800cd7f27d4ea77f59d753442abab190d
-Description:
+Description: 
 Martin Otter
 Manifest attributes for all Manifest files defined in new file efmiManifestAttributes.xsd
 

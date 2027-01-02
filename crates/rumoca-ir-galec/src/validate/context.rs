@@ -25,7 +25,7 @@ pub(super) fn reference_lexeme(reference: &Reference) -> String {
     match reference {
         Reference::Local(part) => lexeme(&part.name),
         Reference::State(parts) => {
-            let mut text = "self".to_string();
+            let mut text = "block".to_string();
             for part in parts {
                 text.push('.');
                 text.push_str(&lexeme(&part.name));
@@ -121,7 +121,7 @@ impl<'a> BlockContext<'a> {
         }
     }
 
-    /// All executable bodies in declaration order: the three block-interface
+    /// All executable bodies in declaration order: the six block-interface
     /// methods, then protected functions, then public functions.
     pub(super) fn bodies(&self) -> Vec<BodyView<'a>> {
         let method = |kind: BlockMethodKind, m: &'a BlockMethod| BodyView {
@@ -144,18 +144,17 @@ impl<'a> BlockContext<'a> {
             statements: &f.statements,
             user: Some(f),
         };
-        let mut bodies = vec![
-            method(BlockMethodKind::Startup, &self.block.startup),
-            method(BlockMethodKind::Recalibrate, &self.block.recalibrate),
-            method(BlockMethodKind::DoStep, &self.block.do_step),
-        ];
+        let mut bodies = BlockMethodKind::ALL
+            .into_iter()
+            .map(|kind| method(kind, self.block.method(kind)))
+            .collect::<Vec<_>>();
         bodies.extend(self.block.protected_functions.iter().map(user));
         bodies.extend(self.block.public_functions.iter().map(user));
         bodies
     }
 }
 
-/// Uniform view over the three block-interface methods and user functions.
+/// Uniform view over the six block-interface methods and user functions.
 pub(super) struct BodyView<'a> {
     pub name: String,
     pub segment: PathSegment,
@@ -317,11 +316,11 @@ fn resolve_state<'a>(
     parts: &'a [RefPart],
 ) -> Result<ResolvedRef<'a>, String> {
     let Some((first, rest)) = parts.split_first() else {
-        return Err("self".to_string());
+        return Err("block".to_string());
     };
     let first_name = lexeme(&first.name);
     let Some(info) = ctx.entities.get(&first_name) else {
-        return Err(format!("self.{first_name}"));
+        return Err(format!("block.{first_name}"));
     };
     let root_kind = info.kind;
     let mut decl = info.decl;
@@ -369,7 +368,7 @@ fn resolve_state<'a>(
 }
 
 fn reference_prefix(bindings: &[PartDims<'_>]) -> String {
-    let mut text = "self".to_string();
+    let mut text = "block".to_string();
     for binding in bindings {
         text.push('.');
         text.push_str(&lexeme(&binding.part.name));
@@ -511,7 +510,7 @@ impl Callee<'_> {
         }
     }
 
-    /// The callee's declared signal-set (§3.2.5 §1.5: the signal-set of a
+    /// The callee's declared signal-set (§3.10 §1.5: the signal-set of a
     /// call is the referred function's DECLARED signal-set; each function's
     /// own declared-equals-computed check makes this sound).
     pub(super) fn signal_set(&self, table: &SignalTable) -> SignalSet {

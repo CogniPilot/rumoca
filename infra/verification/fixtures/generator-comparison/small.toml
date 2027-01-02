@@ -1,0 +1,6 @@
+# Per-step limits in bytes after reserving the application and interrupts.
+objective = "flash"
+flash = 4096
+scratch = 16384
+stack = 1024
+ram = 16384

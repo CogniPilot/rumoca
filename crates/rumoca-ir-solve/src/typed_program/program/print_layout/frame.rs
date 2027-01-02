@@ -13,7 +13,9 @@ use serde::Serialize;
 use super::super::TypedProgram;
 use crate::SolveScalarType;
 
+mod compact;
 mod members;
+mod pass_through;
 mod pools;
 
 pub use members::{SolveFrameMember, SolveFrameMemberKind};
@@ -120,6 +122,8 @@ impl SolveFramePool {
 pub struct SolvePooledProgram {
     path: Box<[SolveRegionStep]>,
     pool_of: Box<[Option<usize>]>,
+    #[serde(skip)]
+    pass: pass_through::PassThrough,
 }
 
 impl SolvePooledProgram {
@@ -143,9 +147,16 @@ pub struct SolveFrameLayout {
     pools: Box<[SolveFramePool]>,
     programs: Box<[SolvePooledProgram]>,
     members: Box<[SolveFrameMember]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    compact: Option<compact::Compact>,
 }
 
 impl SolveFrameLayout {
+    /// Root storage decisions and the closed lifetimes witnessing pool reuse.
+    pub fn workspace(&self) -> impl Serialize + '_ {
+        &self.compact
+    }
+
     /// The owner's pools, in the order a printer declares them.
     #[must_use]
     pub const fn pools(&self) -> &[SolveFramePool] {
@@ -175,12 +186,115 @@ impl TypedProgram {
     /// regions a frame cannot name. It surfaces as the printer's error, never
     /// as a silently different decision.
     pub fn frame_layout(&self) -> Result<SolveFrameLayout, String> {
-        let pools::Allocation { pools, programs } = pools::allocate(self)?;
-        let members = members::of(self, &programs)?;
+        self.layout_with(None)
+    }
+
+    /// As [Self::frame_layout], allowing omission of unread Real array
+    /// locals and uniform literal arrays used only to initialize folds.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same construction errors as [Self::frame_layout].
+    pub fn compact_frame_layout(&self) -> Result<SolveFrameLayout, String> {
+        self.layout_with(Some(compact::Compact::of(self)?))
+    }
+
+    /// Every call must be at the root and every non-scalar return must
+    /// own a pool. The recursive visit counts calls in nested regions too.
+    fn private_root_calls(&self, mut calls: usize) -> Result<bool, String> {
+        let regular = self.frame_layout()?;
+        let root = regular.programs().last().ok_or("missing root program")?;
+        for issued in self.operations() {
+            let super::super::SolveOperation::Call { destinations, .. } = issued.operation() else {
+                continue;
+            };
+            calls -= 1;
+            if destinations.iter().any(|r| {
+                self.register_types()[r.index()].scalar_count() > 1
+                    && root.pool_of()[r.index()].is_none()
+            }) {
+                return Ok(false);
+            }
+        }
+        Ok(calls == 0)
+    }
+
+    fn layout_with(
+        &self,
+        mut compact: Option<compact::Compact>,
+    ) -> Result<SolveFrameLayout, String> {
+        let pools::Allocation { pools, programs } = pools::allocate(self, compact.as_mut())?;
+        let mut members = members::of(self, &programs)?;
+        if let Some(plan) = &compact {
+            members = members
+                .into_vec()
+                .into_iter()
+                .filter(|member| plan.retains(member))
+                .collect();
+        }
         Ok(SolveFrameLayout {
             pools,
             programs,
             members,
+            compact,
         })
+    }
+}
+
+impl crate::SolveAlgorithmBlock {
+    /// Issue private function frames in owner order. With only root calls,
+    /// every array argument and result spans the whole call and a fresh
+    /// result pool cannot alias any argument or sibling. A forwarded result
+    /// inherits that property inductively down the strictly increasing call
+    /// levels. Nested call sites conservatively retain all return copies.
+    ///
+    /// # Errors
+    ///
+    /// Propagates errors constructing the underlying typed frames.
+    pub fn compact_function_frames(&self) -> Result<Vec<SolveFrameLayout>, String> {
+        let levels = self.compact_call_levels();
+        let methods = self.methods().into_iter().map(|m| (m.program(), 0));
+        let functions = self
+            .functions()
+            .owners()
+            .iter()
+            .zip(levels.levels())
+            .map(|(f, level)| (f.body(), *level));
+        let mut private = true;
+        for (program, level) in methods.chain(functions) {
+            let mut calls = 0usize;
+            crate::typed_program::call::visit_calls(program, &mut |owner| {
+                calls += 1;
+                private &= levels
+                    .level(owner.index() as usize)
+                    .is_some_and(|callee| callee > level);
+            });
+            private &= program.private_root_calls(calls)?;
+        }
+        self.functions()
+            .owners()
+            .iter()
+            .map(|owner| {
+                let program = owner.body();
+                let mut plan = compact::Compact::of(program)?;
+                if private {
+                    plan.place_result(program);
+                }
+                program.layout_with(Some(plan))
+            })
+            .collect()
+    }
+}
+
+impl compact::Compact {
+    fn retains(&self, member: &SolveFrameMember) -> bool {
+        !member.path().is_empty()
+            || match member.kind() {
+                SolveFrameMemberKind::Slot { slot } => !self.discard[slot],
+                SolveFrameMemberKind::Register { register } => {
+                    self.uniform[register].is_none() && self.result[register].is_none()
+                }
+                _ => true,
+            }
     }
 }

@@ -15,7 +15,7 @@ use rumoca_ir_solve::{
     SolveScalarType, SolveSlotAccess, SolveStorageClass, SolveValue, SolveValueType,
 };
 
-use super::{render_direct_fixture, solve_block_value};
+use super::{fixture_block_value, render_direct_fixture};
 
 const MODEL: &str = "NanPayloadProbe";
 const PAYLOAD: u32 = 0x7fc0_1234;
@@ -37,21 +37,19 @@ fn nan_block() -> SolveAlgorithmBlock {
     let mut wire = serde_json::to_value(SolveValue::real(profile, 0.0)).expect("typed scalar");
     wire["kind"]["bits"] = serde_json::json!(PAYLOAD);
     let nan: SolveValue = serde_json::from_value(wire).expect("typed exact-bits NaN");
-    SolveAlgorithmBlock::construct(
-        profile,
-        vec![slot],
-        |builder, slots| {
+    SolveAlgorithmBlock::construct(profile, vec![slot], |kind, builder, slots| match kind {
+        rumoca_ir_solve::SolveBlockMethodKind::InitializeStatesAndOutputs => {
             let zero = builder.constant(SolveValue::real(profile, 0.0), span)?;
             builder.store(slots[0], zero, span)?;
             Ok(Vec::new())
-        },
-        |_, _| Ok(Vec::new()),
-        |builder, slots| {
-            let value = builder.constant(nan, span)?;
+        }
+        _ if kind != rumoca_ir_solve::SolveBlockMethodKind::DoStep => Ok(Vec::new()),
+        _ => {
+            let value = builder.constant(nan.clone(), span)?;
             builder.store(slots[0], value, span)?;
             Ok(Vec::new())
-        },
-    )
+        }
+    })
     .expect("checked Solve block")
 }
 
@@ -62,6 +60,7 @@ fn context(block: &SolveAlgorithmBlock) -> Value {
         decl: galec::VariableDeclaration::scalar(galec::ScalarType::Real, galec::Name::ident("y")),
         start: Some(galec::Expression::Real(0.0)),
     });
+    abi.initialize_from_starts();
     let checked = CheckedAlgorithmBlock::construct(abi).expect("finite header fixture");
     let package = crate::codegen::solve_render_fixture_tests::package(&checked)
         .expect("checked header package");
@@ -70,7 +69,7 @@ fn context(block: &SolveAlgorithmBlock) -> Value {
         .expect("header ABI view");
     minijinja::context! {
         algorithm_code => Value::from_serialize(view),
-        solve_block => solve_block_value(block, &sources).expect("typed Solve view"),
+        solve_block => fixture_block_value(block, &sources).expect("typed Solve view"),
         model_name => MODEL,
     }
 }

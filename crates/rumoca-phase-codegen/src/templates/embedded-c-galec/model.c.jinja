@@ -8,12 +8,12 @@
     as `ctx->...`; block slots are struct fields, and regions are inline C
     blocks. Only scalar temporaries live on the stack. Integer values
     compute in int64_t and fault outside the profile's domain; a fault jumps
-    to the method's fault exit, which keeps what was stored (Recalibrate,
-    DoStep) or restores the backup taken in scratch (Startup) and sets bit 31 of the
+    to the method's fault exit, which keeps what was stored (parameter initialization,
+    DoStep) or restores the backup taken in scratch (InitializeStatesAndOutputs) and sets bit 31 of the
     status word. Every identifier this file invents carries the
     `rumoca_galec_` prefix the symbol allocator never hands out. -#}
 {%- import "galec-c-symbols.jinja" as c_symbol_policy -%}
-{%- from "galec-solve-c.jinja" import ctype, count -%}
+{%- from "galec-solve-c.jinja" import ctype, count, matrix_fields -%}
 {%- set c_symbols = c_symbol_policy.symbols -%}
 {%- set c_state_symbols = c_symbol_policy.state_symbols -%}
 {%- set c_model = symbol(c_symbols, algorithm_code.block_name) -%}
@@ -35,7 +35,9 @@
     one in the same C function. -#}
 {%- set trace_root = algorithm_code.traces.root -%}
 {%- macro trace_path(path) -%}
-{%- if trace_root is not none -%}{{ path | replace(trace_root ~ "/", "") }}{%- else -%}{{ path }}{%- endif -%}
+{%- set prefix = (trace_root ~ "/") if trace_root is not none else "" -%}
+{%- set relative = path[prefix|length:] if path[:prefix|length] == prefix else path -%}
+{{ relative | replace("*/", "* /") | replace("/*", "/ *") | replace("??", "? ?") | replace("\n", " ") | replace("\r", " ") }}
 {%- endmacro -%}
 {%- macro trace_text(trace) -%}
 /* Modelica trace: {% if trace.path is not none %}{{ trace_path(trace.path) }}:{{ trace.line }}:{{ trace.column }}-{{ trace.end_line }}:{{ trace.end_column }}{% else %}source-id {{ trace.source_id }}, bytes {{ trace.byte_start }}..{{ trace.byte_end }} (unresolved source){% endif %}. */
@@ -61,7 +63,7 @@
 
 {%- macro each(ty, scoped=false) -%}
 {%- if count(ty)|int > 1 -%}
-for (size_t k = 0; k < {{ count(ty) }}; ++k) {
+for (size_t k = 0; k < {{ count(ty) }}u; ++k) {
 {{ caller() | trim | indent(4, true) }}
 }
 {%- elif scoped -%}
@@ -81,7 +83,7 @@ for (size_t k = 0; k < {{ count(ty) }}; ++k) {
 {%- if ty.scalar.kind == "integer" -%}
 {% call each(ty, true) -%}
 if ({{ dst }}{{ ix(ty) }} < {{ int64(ty.scalar.profile.minimum) }} || {{ dst }}{{ ix(ty) }} > {{ int64(ty.scalar.profile.maximum) }}) {
-    {{ fault }}
+    {% set fault.used = true %}{{ fault.action }}
 }
 {% endcall %}
 {% endif -%}
@@ -93,6 +95,7 @@ if ({{ dst }}{{ ix(ty) }} < {{ int64(ty.scalar.profile.minimum) }} || {{ dst }}{
 {%- if mode == "method" and slot_id < solve_block.slots|length -%}
 {%- set block_slot = solve_block.slots[slot_id] -%}
 {%- if block_slot.status_bit is not none -%}(&ctx->rumoca_galec_st[{{ block_slot.status_bit }}])
+{%- elif block_slot.value_type.dimensions|length > 1 -%}ctx->rumoca_galec_flat{{ slot_id }}
 {%- else -%}(&self->{{ field_names[slot_id] }}{% for _ in block_slot.value_type.dimensions %}[0]{% endfor %}){%- endif -%}
 {%- elif slot.storage in ["input", "output"] -%}
 {%- set position = namespace(index=0) -%}
@@ -121,6 +124,7 @@ if ({{ dst }}{{ ix(ty) }} < {{ int64(ty.scalar.profile.minimum) }} || {{ dst }}{
 {%- elif prog.forward_to[id] is not none -%}{{ slot_base(prog, prog.forward_to[id], mode, P, inputs, outputs) }}
 {%- elif prog.same_as[id] is not none -%}{{ rn(prog, P, prog.same_as[id], mode, inputs, outputs) }}
 {%- elif prog.pass_of is defined and prog.pass_of[id] is not none -%}{{ rn(prog, P, prog.pass_of[id], mode, inputs, outputs) }}
+{%- elif prog.workspace is defined and prog.workspace.result[id] is not none -%}{{ slot_base(prog, prog.workspace.result[id], mode, P, inputs, outputs) }}
 {%- elif prog.pool_of[id] is not none -%}ctx->rumoca_galec_p{{ prog.pool_of[id] }}
 {%- elif count(prog.register_types[id])|int == 1 -%}{{ P | replace("ctx->", "") }}r{{ id }}{%- else -%}{{ P }}r{{ id }}{%- endif -%}
 {%- endmacro -%}
@@ -130,15 +134,16 @@ if ({{ dst }}{{ ix(ty) }} < {{ int64(ty.scalar.profile.minimum) }} || {{ dst }}{
 size_t rumoca_galec_offset = 0;
 {% for index in indices -%}
 if ({{ rn(prog, P, index, mode, inputs, outputs) }}[0] < 1 || {{ rn(prog, P, index, mode, inputs, outputs) }}[0] > {{ dims[loop.index0] }}) {
-    {{ fault }}
+    {% set fault.used = true %}{{ fault.action }}
 }
-rumoca_galec_offset = rumoca_galec_offset * {{ dims[loop.index0] }}u + (size_t)({{ rn(prog, P, index, mode, inputs, outputs) }}[0] - 1);
+rumoca_galec_offset = (rumoca_galec_offset * {{ dims[loop.index0] }}u) + ((size_t){{ rn(prog, P, index, mode, inputs, outputs) }}[0] - 1u);
 {% endfor -%}
 {%- endmacro -%}
 
 {%- macro unary(operator, a, ty) -%}
 {%- if operator == "negate" -%}(-{{ a }})
 {%- elif operator == "not" -%}(!{{ a }})
+{%- elif operator == "sign" and ty.scalar.kind == "real" -%}(({{ a }} > 0.0f) ? 1.0f : (({{ a }} < 0.0f) ? -1.0f : 0.0f))
 {%- elif operator == "sign" -%}(({{ a }} > 0) ? ({{ ctype(ty) }})1 : (({{ a }} < 0) ? ({{ ctype(ty) }})-1 : ({{ ctype(ty) }})0))
 {%- elif operator == "abs" and ty.scalar.kind == "integer" -%}(({{ a }} < 0) ? -{{ a }} : {{ a }})
 {%- elif operator == "abs" -%}{{ f("fabs", ty) }}({{ a }})
@@ -153,7 +158,7 @@ rumoca_galec_offset = rumoca_galec_offset * {{ dims[loop.index0] }}u + (size_t)(
 {{ dst }} = {{ a }} {{ {"add": "+", "subtract": "-", "multiply": "*"}[operator] }} {{ b }};
 {%- elif operator in ["integer_quotient", "integer_remainder", "integer_modulo"] -%}
 if ({{ b }} == 0) {
-    {{ fault }}
+    {% set fault.used = true %}{{ fault.action }}
 }
 {%- if operator == "integer_quotient" %} {{ dst }} = {{ a }} / {{ b }};
 {%- elif operator == "integer_remainder" %} {{ dst }} = {{ a }} % {{ b }};
@@ -226,8 +231,11 @@ if ({{ dst }} != 0 && (({{ dst }} < 0) != ({{ b }} < 0))) {
 {{ operation(issued.operation, prog, P ~ "x" ~ loop.index0 ~ "_", P, mode, inputs, outputs, fault, run) -}}
 {% endfor -%}
 {% endset -%}
+{% if statements | trim | length > 0 -%}
 {{ statements | trim | indent(4, true) }}
-{% if mode == "function" and P == "ctx->rumoca_galec_" -%}@@RUMOCA_GALEC_FAULT_EXIT@@
+{% endif -%}
+{% if mode == "function" and fault.used and run.status|length > 0 -%}{{ run.exit }}
+    return 1;
 {% endif -%}}
 {% endmacro -%}
 
@@ -369,6 +377,8 @@ if ({{ dst }} != 0 && (({{ dst }} < 0) != ({{ b }} < 0))) {
 {% call each(ty) -%}
 {{ rn(prog, P, op.destination, mode, inputs, outputs) }}{{ ix(ty) }} = ({{ ctype(ty) }}){{ slot_base(prog, op.slot, mode, P, inputs, outputs) }}{{ ix(ty) }};
 {% endcall %}
+{% elif kind == "store" and prog.workspace is defined and prog.workspace.discard[op.slot] -%}
+{% elif kind == "store" and prog.workspace is defined and prog.workspace.result[op.source] == op.slot -%}
 {% elif kind == "store" and op.passthrough is defined and op.passthrough -%}
 {% elif kind == "store" and op.redundant is defined and op.redundant -%}
 {% elif kind == "store" and prog.forward_to[op.source] is not none -%}
@@ -420,13 +430,14 @@ const {{ ctype(operand) }} rumoca_galec_rhs = {{ rn(prog, P, op.rhs, mode, input
 {%- set source = prog.register_types[op.operand] -%}
 {% call each(ty, true) -%}
 {{ ctype(source) }} rumoca_galec_value = {{ f("floor" if op.operator == "real_to_integer_toward_negative_infinity" else "trunc", source) }}({{ rn(prog, P, op.operand, mode, inputs, outputs) }}{{ ix(ty) }});
-if (!(rumoca_galec_value >= -9223372036854775808.0 && rumoca_galec_value < 9223372036854775808.0)) {
-    {{ fault }}
+if (!((rumoca_galec_value >= -0x1p63f) && (rumoca_galec_value < 0x1p63f))) {
+    {% set fault.used = true %}{{ fault.action }}
 }
 {{ rn(prog, P, op.destination, mode, inputs, outputs) }}{{ ix(ty) }} = (int64_t)rumoca_galec_value;
 {% endcall %}
 {{ domain_check(rn(prog, P, op.destination, mode, inputs, outputs), ty, fault) -}}
 {% endif -%}
+{% elif kind == "fill" and prog.workspace is defined and prog.workspace.uniform[op.destination] is not none -%}
 {% elif kind == "fill" -%}
 {%- set ty = prog.register_types[op.destination] -%}
 {% call each(ty) -%}
@@ -450,7 +461,7 @@ bool rumoca_galec_in_range = true;
 if ({{ rn(prog, P, index, mode, inputs, outputs) }}[0] < 1 || {{ rn(prog, P, index, mode, inputs, outputs) }}[0] > {{ dims[loop.index0] }}) {
     rumoca_galec_in_range = false;
 }
-rumoca_galec_offset = rumoca_galec_offset * {{ dims[loop.index0] }}u + (rumoca_galec_in_range ? (size_t)({{ rn(prog, P, index, mode, inputs, outputs) }}[0] - 1) : 0u);
+rumoca_galec_offset = (rumoca_galec_offset * {{ dims[loop.index0] }}u) + (rumoca_galec_in_range ? ((size_t){{ rn(prog, P, index, mode, inputs, outputs) }}[0] - 1u) : 0u);
 {% endfor -%}
 {{ rn(prog, P, op.destination, mode, inputs, outputs) }}[0] = rumoca_galec_in_range ? {{ rn(prog, P, op.aggregate, mode, inputs, outputs) }}[rumoca_galec_offset] : {{ rn(prog, P, op.out_of_range, mode, inputs, outputs) }}[0];
 {% endcall %}
@@ -485,10 +496,15 @@ rumoca_galec_offset = rumoca_galec_offset * {{ dims[loop.index0] }}u + (rumoca_g
 {%- for binder in op.domain.binders -%}{%- set names.binders = names.binders + [(child | replace("ctx->", "") if op.binder_local is defined and op.binder_local[loop.index0] else child) ~ "b" ~ loop.index0] -%}{%- endfor %}
 {#- A carry Solve seeds in its own storage (`seeded`) has no seed copy. -#}
 {% for destination in op.destinations -%}
-{% if not (op.seeded is defined and op.seeded[loop.index0]) -%}
+{% if not (op.seeded is defined and op.seeded[loop.index0]) and not (prog.workspace is defined and prog.workspace.handoff[destination] is not none) -%}
 {%- set ty = prog.register_types[destination] -%}
 {% call each(ty) -%}
-{{ rn(prog, P, destination, mode, inputs, outputs) }}{{ ix(ty) }} = {{ rn(prog, P, op.initial[loop.index0], mode, inputs, outputs) }}{{ ix(ty) }};
+{%- set seed = op.initial[loop.index0] -%}
+{% if prog.workspace is defined and prog.workspace.uniform[seed] is not none -%}
+{{ rn(prog, P, destination, mode, inputs, outputs) }}{{ ix(ty) }} = {{ rn(prog, P, prog.workspace.uniform[seed], mode, inputs, outputs) }}[0];
+{% else -%}
+{{ rn(prog, P, destination, mode, inputs, outputs) }}{{ ix(ty) }} = {{ rn(prog, P, seed, mode, inputs, outputs) }}{{ ix(ty) }};
+{% endif -%}
 {% endcall %}
 {% endif -%}
 {% endfor -%}
@@ -497,10 +513,12 @@ rumoca_galec_offset = rumoca_galec_offset * {{ dims[loop.index0] }}u + (rumoca_g
 int64_t {{ names.binders[loop.index0] }}[1];
 {% endif -%}
 {% endfor -%}
+{% if op.continuation -%}
 {{ child }}done = false;
+{% endif -%}
 {% for binder in op.domain.binders -%}
 {%- set b = names.binders[loop.index0] -%}
-{{ " " * (4 * loop.index0) }}for ({{ b }}[0] = {{ int64(binder.lower) }}; {{ "!" ~ child ~ "done && " }}({{ int64(binder.step) }} > 0 ? {{ b }}[0] <= {{ int64(binder.upper) }} : {{ b }}[0] >= {{ int64(binder.upper) }}); {{ b }}[0] += {{ int64(binder.step) }}) {
+{{ " " * (4 * loop.index0) }}for ({{ b }}[0] = {{ int64(binder.lower) }}; {% if op.continuation %}(!{{ child }}done) && {% endif %}({{ b }}[0] {{ "<=" if binder.step > 0 else ">=" }} {{ int64(binder.upper) }}); {{ b }}[0] += {{ int64(binder.step) }}) {
 {% endfor -%}
 {% set iteration -%}
 {% if op.continuation -%}
@@ -529,7 +547,7 @@ if (!{{ child }}done) {
 {% endfor -%}
 {% endcall %}
 {% elif kind == "call" -%}
-if ({{ symbol(c_symbols, solve_block.function_names[op.owner]) }}(scratch,
+if ({{ c_symbol_policy.function_symbol(solve_block.function_names[op.owner]) }}(scratch,
 {%- for register in op.arguments + op.destinations %}
         {{ rn(prog, P, register, mode, inputs, outputs) }}{{ "," if not loop.last else ") != 0) {" }}
 {%- endfor %}
@@ -541,58 +559,68 @@ if ({{ symbol(c_symbols, solve_block.function_names[op.owner]) }}(scratch,
         {{ target }}[0] = true;
     }
 {%- endfor %}
-    {{ fault }}
+    {% set fault.used = true %}{{ fault.action }}
 }
 {% else -%}{{ fail("unsupported-feature:embedded-c-solve:" ~ kind) }}
 {% endif -%}
 {%- endmacro -%}
 
-{%- macro method(name, prog, backup) -%}
+{%- macro method(name, prog) -%}
+{%- set backup = prog.boundary.rollback -%}
+{#- Track the sites that emit a transfer, including nested regions. A method
+    without a fault edge needs neither a dummy branch nor a backup copy. -#}
+{%- set fault = namespace(used=false, action="goto rumoca_galec_fault;") -%}
+{%- set run = namespace(previous="", status=[]) -%}
+{%- for k in range(6) %}{% set run.status = run.status + ["(&ctx->rumoca_galec_st[" ~ k ~ "])"] %}{% endfor -%}
+{%- set body = program(prog, "ctx->rumoca_galec_", "method", [], [], fault, run) -%}
 void {{ c_model }}_{{ name }}({{ c_model }}State *self) {
     {{ c_model }}Scratch *const scratch = &self->rumoca_galec_scratch;
     struct {{ c_model }}RumocaGalec{{ name | capitalize }} *const ctx = &scratch->methods.{{ name }};
     uint32_t rumoca_galec_status = 0u;
+{%- if not (solve_block.sharing and name == "dostep") %}
     for (size_t k = 0; k < 6u; ++k) {
         ctx->rumoca_galec_st[k] = false;
     }
-{%- if backup %}
-{%- for variable in algorithm_code.variables %}
-    memcpy(&scratch->methods.startup.backup.{{ symbol(c_state_symbols, variable.name) }}, &self->{{ symbol(c_state_symbols, variable.name) }}, sizeof self->{{ symbol(c_state_symbols, variable.name) }});
+{%- endif %}
+{%- if backup and fault.used %}
+{%- for id in prog.boundary.backup %}
+{%- set variable = solve_block.slots[id] %}
+    (void)memcpy(&scratch->methods.initialize_states_and_outputs.backup.{{ symbol(c_state_symbols, variable.name) }}, &self->{{ symbol(c_state_symbols, variable.name) }}, sizeof self->{{ symbol(c_state_symbols, variable.name) }});
 {%- endfor %}
 {%- endif %}
-    /* Never taken: keeps the fault exit referenced in a method that cannot fault. */
-    if (rumoca_galec_status != 0u) {
-        goto rumoca_galec_fault;
-    }
-{%- set run = namespace(previous="", status=[]) %}
-{%- for k in range(6) %}{% set run.status = run.status + ["(&ctx->rumoca_galec_st[" ~ k ~ "])"] %}{% endfor %}
-{% filter indent(4, true) %}{{ program(prog, "ctx->rumoca_galec_", "method", [], [], "goto rumoca_galec_fault;", run) }}{% endfilter %}
+{{- matrix_fields(prog, solve_block.slots, c_state_symbols, "load", fault.used) }}
+{{ body | indent(4, true) }}
+{{- matrix_fields(prog, solve_block.slots, c_state_symbols, "store") }}
     for (size_t k = 0; k < 6u; ++k) {
         if (ctx->rumoca_galec_st[k]) {
             rumoca_galec_status |= (uint32_t)1u << k;
         }
     }
     self->rumoca_galec_error_signal_status = rumoca_galec_status;
+{%- if fault.used %}
     return;
 rumoca_galec_fault:
+{{- matrix_fields(prog, solve_block.slots, c_state_symbols, "fault") }}
     for (size_t k = 0; k < 6u; ++k) {
         if (ctx->rumoca_galec_st[k]) {
             rumoca_galec_status |= (uint32_t)1u << k;
         }
     }
 {%- if backup %}
-{%- for variable in algorithm_code.variables %}
-    memcpy(&self->{{ symbol(c_state_symbols, variable.name) }}, &scratch->methods.startup.backup.{{ symbol(c_state_symbols, variable.name) }}, sizeof self->{{ symbol(c_state_symbols, variable.name) }});
+{%- for id in prog.boundary.backup %}
+{%- set variable = solve_block.slots[id] %}
+    (void)memcpy(&self->{{ symbol(c_state_symbols, variable.name) }}, &scratch->methods.initialize_states_and_outputs.backup.{{ symbol(c_state_symbols, variable.name) }}, sizeof self->{{ symbol(c_state_symbols, variable.name) }});
 {%- endfor %}
 {%- endif %}
     self->rumoca_galec_error_signal_status = rumoca_galec_status | RUMOCA_GALEC_FAULT;
+{%- endif %}
 }
 {% endmacro -%}
 
 {% block conformance %}/* {{ algorithm_code.block_name | replace("*/", "* /") | replace("/*", "/ *") }}
  * GALEC-derived embedded C export (SPEC_0034 GAL-024), printed from the
  * refined Solve block (DAE -> GALEC -> Solve IR -> C).
- * Designed for the MISRA C:2023 assurance profile in SPEC_0034 GAL-029/030.
+ * Designed for the MISRA C:2025 assurance profile in SPEC_0034 GAL-029/030.
  * MISRA compliance and DO-178C compliance are not claimed. */{% endblock %}
 /* Solve program digest ({{ solve_block.digest_algorithm }}): {{ solve_block.digest }}
  * The refined Solve algorithm block this file was printed from. */
@@ -613,20 +641,35 @@ rumoca_galec_fault:
 {%- if algorithm_code.emission.recorded and not algorithm_code.emission.fully_structured %}
 /* ---------------------------------------------------------------------------
  * How this block was built
- *   inline policy:    {{ algorithm_code.emission.inline }}
- *   scalarize policy: {{ algorithm_code.emission.scalarize }}
+ *   inline policy:    {{ algorithm_code.emission.inline }}{% if algorithm_code.product_choices %}
+ *   declared compact workspace, ordered products: {{ algorithm_code.product_choices | join(" / ") }}
+ *   See the RUMOCA_GRAPH trace for probe or optimize mode and site identities.{% else %}
+ *   scalarize policy: {{ algorithm_code.emission.scalarize }}{% if algorithm_code.emission.tile_contractions %}
+ *   bounded 3x3 contraction tiles enabled where proved{% endif %}{% endif %}
  *
  * What that produced, in the units the settings act on. Compare these against
  * the same model built with every boundary and every tensor kept; a compiler
  * that took a structural decision and then declined to say what it bought is
  * asking a reviewer to take the decision on faith.
  *   emitted statements: {{ algorithm_code.emission.emitted_statements }}
+{%- if solve_block.sharing %}
+ *   GALEC functions: {{ algorithm_code.emission.emitted_functions }}
+ *   logical Solve digest: {{ solve_block.sharing.logical_digest }}
+ *   static call representatives: {{ solve_block.sharing.representatives | join(",") }}
+{%- else %}
  *   emitted functions:  {{ algorithm_code.emission.emitted_functions }}
+{%- endif %}
 {%- if true %}
  *   working memory:     sizeof({{ c_model }}Scratch), see RUMOCA_{{ c_model | upper }}_SCRATCH_BYTES
 {%- endif %}
  *
-{%- if algorithm_code.emission.certifiable %}
+{%- if solve_block.sharing %}
+ * Experimental static sharing. Call ordinals refer to depth-first entry
+ * order in the logical DoStep, starting at zero. No certification claim.
+{%- elif algorithm_code.emission.tile_contractions %}
+ * Experimental contraction scheduling. Recheck the selected program's
+ * numerical and resource evidence. No certification claim is made.
+{%- elif algorithm_code.emission.certifiable %}
  * ELIGIBLE for the certification path. Inlining moves arithmetic between
  * functions; it does not delete a structural fact. Every substituted statement
  * below still carries the source span of the line that wrote it, and every
@@ -640,10 +683,18 @@ rumoca_galec_fault:
  * against it is an argument about emitted text rather than about the model.
 {%- endif %}
  *
+{%- if solve_block.sharing %}
+ * Arithmetic operand order is preserved. Compare exceptional values under
+ * the target contract. NaN payload and sign identity are unverified.
+{%- elif algorithm_code.emission.tile_contractions %}
+ * Independent cells may be interleaved. Each dot product retains the
+ * original ascending reduction order. Disable floating-point contraction.
+{%- else %}
  * What it computes is unchanged either way. Both transforms move and copy
  * without reordering any floating-point operation, so this file produces
  * bit-identical results to the same model built with every boundary and every
  * tensor kept.
+{%- endif %}
  * ------------------------------------------------------------------------ */
 {%- endif %}
 #include "{{ model_name }}.h"
@@ -656,8 +707,14 @@ rumoca_galec_fault:
 /* Real expressions are written without intermediate temporaries; each
    operation must round to its own type (no excess precision). Build with
    floating-point contraction disabled (-ffp-contract=off). */
+#if FLT_RADIX != 2 || FLT_MANT_DIG != 24 || FLT_MIN_EXP != -125 || FLT_MAX_EXP != 128
+#error "GALEC requires binary32 precision and exponent range"
+#endif
 #if !defined(FLT_EVAL_METHOD) || FLT_EVAL_METHOD != 0
 #error "generated code requires FLT_EVAL_METHOD == 0"
+#endif
+#if defined(__FAST_MATH__) || (defined(__FINITE_MATH_ONLY__) && (__FINITE_MATH_ONLY__ != 0))
+#error "GALEC requires signed zero, NaN and infinity semantics"
 #endif
 {%- if algorithm_code.traces.files|length > 0 %}
 
@@ -689,7 +746,7 @@ rumoca_galec_fault:
 {%- set signature = namespace(parameters=[c_model ~ "Scratch *scratch"]) %}
 {%- for input in owner.inputs %}{% set signature.parameters = signature.parameters + ["const " ~ ctype(input) ~ " *rumoca_galec_in" ~ loop.index0] %}{% endfor %}
 {%- for output in owner.outputs %}{% set signature.parameters = signature.parameters + [ctype(output.value_type) ~ " *rumoca_galec_out" ~ loop.index0] %}{% endfor %}
-static int {{ symbol(c_symbols, solve_block.function_names[owner.id]) }}(
+static int {{ c_symbol_policy.function_symbol(solve_block.function_names[owner.id]) }}(
 {%- for parameter in signature.parameters %}{{ parameter }}{% if not loop.last %},{% if loop.index % 4 == 0 %}
     {% else %} {% endif %}{% endif %}{% endfor %}) {
     struct {{ c_model }}RumocaGalecFn{{ owner.id }} *const ctx = &scratch->level{{ solve_block.call_levels[owner.id] }}.fn{{ owner.id }};
@@ -721,33 +778,59 @@ static int {{ symbol(c_symbols, solve_block.function_names[owner.id]) }}(
     exit inside its body block, where its status locals are in scope: the
     exit stores the bits raised so far to its status outputs (#483
     EL007). The exit is emitted only when some fault site jumps to it. -#}
-{%- set body = program(owner.body, "ctx->rumoca_galec_", "function", [], [], "goto rumoca_galec_fault;" if status_slots|length > 0 else "return 1;", run) %}
-{%- set exits = "goto rumoca_galec_fault;" in body %}
-{% filter indent(4, true) %}{{ body | replace("@@RUMOCA_GALEC_FAULT_EXIT@@", run.exit ~ "\n    return 1;") if exits else body | replace("@@RUMOCA_GALEC_FAULT_EXIT@@\n", "") }}{% endfilter -%}
-{%- if not exits %}
+{%- set fault = namespace(used=false, action=("goto rumoca_galec_fault;" if status_slots|length > 0 else "return 1;")) %}
+{% filter indent(4, true) %}{{ program(owner.body, "ctx->rumoca_galec_", "function", [], [], fault, run) }}{% endfilter -%}
+{%- if not fault.used or status_slots|length == 0 %}
     return 0;
 {%- endif %}
 }
 {% endfor %}
 {% endset -%}
 {%- set method_bodies -%}
-{{ method("startup", solve_block.startup, true) }}
-{{ method("recalibrate", solve_block.recalibrate, false) }}
-{{ method("dostep", solve_block.do_step, false) | trim }}
+{{ method("initialize_constants", solve_block.initialize_constants) }}
+{{ method("initialize_tunable_parameters", solve_block.initialize_tunable_parameters) }}
+{{ method("initialize_dependent_parameters", solve_block.initialize_dependent_parameters) }}
+{{ method("initialize_inputs", solve_block.initialize_inputs) }}
+{{ method("initialize_states_and_outputs", solve_block.initialize_states_and_outputs) }}
+{{ method("dostep", solve_block.do_step) | trim }}
 
 {% endset -%}
 {% if helpers.real32 %}
+
 static inline float rumoca_galec_real32(uint32_t bits) {
-    float value;
-    memcpy(&value, &bits, sizeof value);
-    return value;
+    /* A negative bound rejects unequal bit-copy widths in C99. */
+    float value[(sizeof(float) == sizeof(uint32_t)) ? 1 : -1];
+    (void)memcpy(value, &bits, sizeof value);
+    return value[0];
 }
-{% endif -%}
+{%- endif -%}
 {% if helpers.real64 %}
+
 static inline double rumoca_galec_real64(uint64_t bits) {
-    double value;
-    memcpy(&value, &bits, sizeof value);
-    return value;
+    /* A negative bound rejects unequal bit-copy widths in C99. */
+    double value[(sizeof(double) == sizeof(uint64_t)) ? 1 : -1];
+    (void)memcpy(value, &bits, sizeof value);
+    return value[0];
 }
-{% endif %}
-{{ function_bodies }}{{ method_bodies | trim }}
+{%- endif %}
+
+{% if function_bodies | trim %}{{ function_bodies | trim }}
+
+{% endif %}{{ method_bodies | trim }}
+
+void {{ c_model }}_startup({{ c_model }}State *self) {
+    {{ c_model }}_initialize_constants(self);
+    if (self->rumoca_galec_error_signal_status == 0u) {
+        {{ c_model }}_initialize_tunable_parameters(self);
+    }
+    if (self->rumoca_galec_error_signal_status == 0u) {
+        {{ c_model }}_initialize_dependent_parameters(self);
+    }
+    if (self->rumoca_galec_error_signal_status == 0u) {
+        {{ c_model }}_initialize_states_and_outputs(self);
+    }
+}
+
+void {{ c_model }}_recalibrate({{ c_model }}State *self) {
+    {{ c_model }}_initialize_dependent_parameters(self);
+}

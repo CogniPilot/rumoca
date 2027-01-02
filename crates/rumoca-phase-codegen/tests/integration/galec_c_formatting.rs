@@ -130,7 +130,7 @@ fn fixture_block() -> CheckedAlgorithmBlock {
             span_of("Real limited;"),
         ),
     ];
-    CheckedAlgorithmBlock::construct(block).expect("formatting fixture must be valid GALEC")
+    support::checked_fixture(block).expect("formatting fixture must be valid GALEC")
 }
 
 fn sources() -> rumoca_core::SourceMap {

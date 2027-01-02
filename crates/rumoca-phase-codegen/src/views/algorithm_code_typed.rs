@@ -21,8 +21,11 @@ pub(super) struct TypedBlockView<'a> {
     protected: &'a [ast::ProtectedEntity],
     error_signals: &'a [ast::Identifier],
     protected_functions: Vec<TypedFunctionView<'a>>,
-    startup: TypedMethodView<'a>,
-    recalibrate: TypedMethodView<'a>,
+    initialize_constants: TypedMethodView<'a>,
+    initialize_tunable_parameters: TypedMethodView<'a>,
+    initialize_dependent_parameters: TypedMethodView<'a>,
+    initialize_inputs: TypedMethodView<'a>,
+    initialize_states_and_outputs: TypedMethodView<'a>,
     do_step: TypedMethodView<'a>,
     public_functions: Vec<TypedFunctionView<'a>>,
 }
@@ -206,8 +209,11 @@ pub(super) fn block<'a>(
         .iter()
         .map(|function| shapes.function(function))
         .collect::<Result<Vec<_>, _>>()?;
-    let startup = shapes.method(&block.startup)?;
-    let recalibrate = shapes.method(&block.recalibrate)?;
+    let initialize_constants = shapes.method(&block.initialize_constants)?;
+    let initialize_tunable_parameters = shapes.method(&block.initialize_tunable_parameters)?;
+    let initialize_dependent_parameters = shapes.method(&block.initialize_dependent_parameters)?;
+    let initialize_inputs = shapes.method(&block.initialize_inputs)?;
+    let initialize_states_and_outputs = shapes.method(&block.initialize_states_and_outputs)?;
     let do_step = shapes.method(&block.do_step)?;
     let public_functions = block
         .public_functions
@@ -225,8 +231,11 @@ pub(super) fn block<'a>(
             protected: &block.protected,
             error_signals: &block.error_signals,
             protected_functions,
-            startup,
-            recalibrate,
+            initialize_constants,
+            initialize_tunable_parameters,
+            initialize_dependent_parameters,
+            initialize_inputs,
+            initialize_states_and_outputs,
             do_step,
             public_functions,
         },
@@ -390,8 +399,11 @@ impl<'a> BlockShapes<'a> {
             for argument in argument_shapes {
                 require_equal_shape(shape.clone(), argument, "checked lifted-call arguments")?;
             }
-            if base.outputs.len() == 1 {
-                return Ok(shape);
+            if let [output] = base.outputs {
+                return Ok(ShapeEvidence {
+                    scalar: Some(builtin_scalar(output.ty)),
+                    ..shape
+                });
             }
         }
         let builtin = rumoca_ir_galec::builtins::find_builtin(call.function.lexeme())

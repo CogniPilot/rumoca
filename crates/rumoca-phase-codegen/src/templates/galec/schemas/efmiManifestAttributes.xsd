@@ -61,5 +61,5 @@
 					<xs:documentation>Information on intellectual property licensing for this Manifest and its files, such as “BSD license”, "Proprietary", or "Public Domain"</xs:documentation>
 				</xs:annotation>
 			</xs:attribute>
-    </xs:attributeGroup>
+    </xs:attributeGroup>        
 </xs:schema>

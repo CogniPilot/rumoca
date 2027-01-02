@@ -162,3 +162,36 @@ fn a_captured_array_stays_live_through_the_regions_that_read_it() {
     assert_ne!(result, in_true, "the result is written by the arm");
     assert_ne!(captured, result, "both are read after the conditional");
 }
+
+#[test]
+fn compact_pool_lends_only_a_sufficient_prefix_after_the_last_use() {
+    for (sizes, expected) in [([5, 3], 1), ([3, 5], 2)] {
+        let program = TypedProgram::construct(profile(), |builder| {
+            for n in sizes {
+                let ty = SolveValueType::tensor(SolveScalarType::real(profile()), vec![n]).unwrap();
+                let input = builder.declare_slot(
+                    ty.clone(),
+                    SolveStorageClass::Input,
+                    SolveSlotAccess::ReadOnly,
+                    at(0),
+                )?;
+                let output = builder.declare_slot(
+                    ty,
+                    SolveStorageClass::Output,
+                    SolveSlotAccess::ReadWrite,
+                    at(1),
+                )?;
+                let x = builder.load(input, at(2))?;
+                let y = builder.unary(SolveUnaryOperator::Negate, x, at(3))?;
+                let z = builder.binary(SolveBinaryOperator::Add, y, y, at(4))?;
+                builder.store(output, z, at(5))?;
+            }
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(program.frame_layout().unwrap().pools().len(), 2);
+        let compact = program.compact_frame_layout().unwrap();
+        assert_eq!(compact.pools().len(), expected);
+        assert_eq!(compact.pools()[0].scalar_count(), sizes[0]);
+    }
+}

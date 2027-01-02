@@ -3916,6 +3916,7 @@ dependencies = [
  "rumoca-phase-instantiate",
  "rumoca-phase-parse",
  "rumoca-phase-resolve",
+ "rumoca-phase-schedule",
  "rumoca-phase-solve",
  "rumoca-phase-structural",
  "rumoca-phase-typecheck",

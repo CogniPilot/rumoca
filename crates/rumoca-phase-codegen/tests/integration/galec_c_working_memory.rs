@@ -178,7 +178,7 @@ fn fixture() -> CheckedAlgorithmBlock {
         state_call("result", "outer", "staging"),
         assign(state_ref("result"), sum(state("result"), local("guard"))),
     ];
-    CheckedAlgorithmBlock::construct(block).expect("working-memory fixture must be valid GALEC")
+    support::checked_fixture(block).expect("working-memory fixture must be valid GALEC")
 }
 
 /// Write the shared array-kernel library beside a generated model and return
@@ -636,7 +636,7 @@ fn arm_fixture() -> CheckedAlgorithmBlock {
             Some(arm_body("arm_c", 4.0)),
         ))),
     ];
-    CheckedAlgorithmBlock::construct(block).expect("arm-overlay fixture must be valid GALEC")
+    support::checked_fixture(block).expect("arm-overlay fixture must be valid GALEC")
 }
 
 const ARM_DRIVER: &str = "\
@@ -745,7 +745,7 @@ fn arena_fixture() -> CheckedAlgorithmBlock {
             sum(sum(local("held"), local("second")), local("spanning")),
         ),
     ];
-    CheckedAlgorithmBlock::construct(block).expect("arena fixture must be valid GALEC")
+    support::checked_fixture(block).expect("arena fixture must be valid GALEC")
 }
 
 const ARENA_DRIVER: &str = "\

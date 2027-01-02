@@ -4,16 +4,16 @@
 //! in only one arm is never enough.
 
 use crate::ast::{
-    Block, Condition, Dimension, Expression, IfStatement, InterfaceKind, Name, Reference, Spanned,
-    Statement, TypeRef, VariableDeclaration,
+    Block, BlockMethodKind, Condition, Dimension, Expression, ForLoop, IfStatement, InterfaceKind,
+    Name, ProtectedKind, Reference, Spanned, Statement, TypeRef, VariableDeclaration,
 };
 use crate::package::CheckedAlgorithmBlock;
 use rumoca_core::Span;
 use std::collections::{BTreeMap, BTreeSet};
 
-/// A writable declaration for which Startup has not established full coverage.
+/// A writable declaration whose initializer has not established full coverage.
 #[derive(Debug, thiserror::Error)]
-#[error("block state {name} not definitely assigned by Startup")]
+#[error("block state {name} not definitely assigned by its initializer")]
 pub struct StartupInitializationError {
     pub name: String,
     pub span: Span,
@@ -53,21 +53,43 @@ impl<'a> StartupInitialization<'a> {
         for variable in &block.interface {
             register(
                 &variable.decl,
-                variable.kind == InterfaceKind::Output,
+                match variable.kind {
+                    InterfaceKind::Input => BlockMethodKind::InitializeInputs,
+                    InterfaceKind::TunableParameter => BlockMethodKind::InitializeTunableParameters,
+                    InterfaceKind::Output => BlockMethodKind::InitializeStatesAndOutputs,
+                },
                 &mut shapes,
                 &mut required,
             )?;
         }
         for protected in &block.protected {
-            register(&protected.decl, true, &mut shapes, &mut required)?;
+            register(
+                &protected.decl,
+                match protected.kind {
+                    ProtectedKind::State => BlockMethodKind::InitializeStatesAndOutputs,
+                    ProtectedKind::Constant => BlockMethodKind::InitializeConstants,
+                    ProtectedKind::DependentParameter => {
+                        BlockMethodKind::InitializeDependentParameters
+                    }
+                },
+                &mut shapes,
+                &mut required,
+            )?;
         }
-        let mut iterators = Vec::new();
-        let coverage = collect(&block.startup.statements, &shapes, &mut iterators);
-        for decl in required {
-            let name = key(&decl.name);
-            let rectangles = coverage.get(&name).map_or(&[][..], Vec::as_slice);
-            if !covers(&shapes[&name], rectangles) {
-                return Err(missing(decl));
+        for method in BlockMethodKind::ALL {
+            if method == BlockMethodKind::DoStep {
+                continue;
+            }
+            let coverage = collect(&block.method(method).statements, &shapes, &mut Vec::new());
+            for &(owner, decl) in &required {
+                if owner != method {
+                    continue;
+                }
+                let name = key(&decl.name);
+                let rectangles = coverage.get(&name).map_or(&[][..], Vec::as_slice);
+                if !covers(&shapes[&name], rectangles) {
+                    return Err(missing(decl));
+                }
             }
         }
         Ok(Self { block: checked })
@@ -87,9 +109,9 @@ fn missing(decl: &VariableDeclaration) -> StartupInitializationError {
 
 fn register<'a>(
     decl: &'a VariableDeclaration,
-    writable: bool,
+    owner: BlockMethodKind,
     shapes: &mut Shapes,
-    required: &mut Vec<&'a VariableDeclaration>,
+    required: &mut Vec<(BlockMethodKind, &'a VariableDeclaration)>,
 ) -> Result<(), StartupInitializationError> {
     if !matches!(decl.ty, TypeRef::Primitive(_)) {
         return Err(missing(decl));
@@ -106,9 +128,7 @@ fn register<'a>(
         .collect::<Option<Vec<_>>>()
         .ok_or_else(|| missing(decl))?;
     shapes.insert(key(&decl.name), dims);
-    if writable {
-        required.push(decl);
-    }
+    required.push((owner, decl));
     Ok(())
 }
 
@@ -143,16 +163,14 @@ fn collect(
             }
             Statement::If(statement) => collect_if(&mut result, statement, shapes, iterators),
             Statement::For(loop_) => {
-                let range = constant(&loop_.start, shapes)
-                    .zip(constant(&loop_.stop, shapes))
-                    .zip(
-                        loop_
-                            .step
-                            .as_ref()
-                            .map_or(Some(1), |step| constant(step, shapes)),
-                    );
-                if let (Some(iterator), Some(((first, last), step))) = (&loop_.iterator, range)
-                    && ((step == 1 && first <= last) || (step == -1 && first >= last))
+                if let Some(iterator) = &loop_.iterator
+                    && let Some(first) = constant(&loop_.start, shapes)
+                    && let Some(last) = constant(&loop_.stop, shapes)
+                    && let Some(explicit) = loop_
+                        .step
+                        .as_ref()
+                        .map_or(Some(None), |step| constant(step, shapes).map(Some))
+                    && matches!(ForLoop::iteration_step(first, last, explicit), Some(1 | -1))
                 {
                     iterators.push((key(iterator), (first.min(last), first.max(last))));
                     union(&mut result, collect(&loop_.body, shapes, iterators));
@@ -342,25 +360,16 @@ mod tests {
 
     #[test]
     fn a_written_matrix_row_is_not_a_whole_state_proof() {
-        use crate::ast::{ForLoop, InterfaceVariable, RefPart, ScalarType};
+        use crate::ast::RefPart;
 
-        let mut block = Block::new(Name::ident("G"));
-        let mut decl = VariableDeclaration::scalar(ScalarType::Real, Name::ident("y"));
-        decl.dimensions = vec![
-            Dimension::Expr(Expression::Integer(2)),
-            Dimension::Expr(Expression::Integer(2)),
-        ];
-        block.interface.push(InterfaceVariable {
-            kind: InterfaceKind::Output,
-            decl,
-            start: None,
-        });
-        assert!(
-            StartupInitialization::construct(
-                &CheckedAlgorithmBlock::construct(block.clone()).unwrap()
-            )
-            .is_err()
-        );
+        // The Beta 2 validator already refuses partial block definitions.
+        // Exercise the independent rectangle proof before checked construction.
+        let shapes = Shapes::from([("y".into(), vec![2, 2])]);
+        let complete = |body: &[Spanned<Statement>]| {
+            let proof = collect(body, &shapes, &mut Vec::new());
+            covers(&shapes["y"], proof.get("y").map_or(&[][..], Vec::as_slice))
+        };
+        assert!(!complete(&[]));
         let iterator = |name| Expression::Ref(Reference::local(Name::ident(name)));
         let part = |indices| {
             Reference::State(vec![RefPart {
@@ -384,24 +393,15 @@ mod tests {
                 body,
             )))
         };
-        block.startup.statements =
-            vec![loop_("i", vec![write(vec![iterator("i"), iterator("i")])])];
         assert!(
-            StartupInitialization::construct(
-                &CheckedAlgorithmBlock::construct(block.clone()).unwrap()
-            )
-            .is_err(),
+            !complete(&[loop_("i", vec![write(vec![iterator("i"), iterator("i")])])]),
             "diagonal only"
         );
-        block.startup.statements = vec![loop_(
-            "i",
-            vec![loop_("j", vec![write(vec![iterator("i"), iterator("j")])])],
-        )];
         assert!(
-            StartupInitialization::construct(
-                &CheckedAlgorithmBlock::construct(block.clone()).unwrap()
-            )
-            .is_ok(),
+            complete(&[loop_(
+                "i",
+                vec![loop_("j", vec![write(vec![iterator("i"), iterator("j")])])],
+            )]),
             "entire Cartesian product"
         );
     }

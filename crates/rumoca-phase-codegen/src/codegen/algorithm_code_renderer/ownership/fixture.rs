@@ -10,7 +10,7 @@ pub(super) fn paired_fixture(rhs: galec::Expression) -> CheckedAlgorithmBlock {
     let variable = |kind, name| galec::InterfaceVariable {
         kind,
         decl: galec::VariableDeclaration::scalar(galec::ScalarType::Real, galec::Name::ident(name)),
-        start: None,
+        start: Some(galec::Expression::Real(0.0)),
     };
     let mut block = galec::Block::new(galec::Name::ident(MODEL));
     block.interface = vec![
@@ -24,6 +24,7 @@ pub(super) fn paired_fixture(rhs: galec::Expression) -> CheckedAlgorithmBlock {
         },
         rumoca_core::Span::from_offsets(rumoca_core::SourceId::from_source_name("r.mo"), 0, 1),
     )];
+    block.initialize_from_starts();
     CheckedAlgorithmBlock::construct(block).expect("paired fixture must be valid GALEC")
 }
 

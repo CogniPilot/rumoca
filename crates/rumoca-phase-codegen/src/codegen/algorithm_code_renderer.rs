@@ -50,10 +50,7 @@ impl AlgorithmCodeTemplateRenderer {
         refinement: &AlgorithmBlockRefinement<'_>,
         sources: &rumoca_core::SourceMap,
     ) -> Result<Self, CodegenError> {
-        let view =
-            crate::views::algorithm_code::AlgorithmCodeView::new(refinement.package(), sources)
-                .map_err(CodegenError::template)?;
-        Self::solve_context(view, refinement.root(), sources)
+        Self::with_solve_block(refinement.package(), refinement.root(), sources)
     }
 
     /// [`Self::new`] plus the package's refined Solve block: the context of a
@@ -61,13 +58,13 @@ impl AlgorithmCodeTemplateRenderer {
     /// C). `block` must be the refinement of `package`.
     pub fn with_solve_block(
         package: &AlgorithmCodePackage,
-        block: &rumoca_ir_solve::SolveAlgorithmBlock,
+        block: &rumoca_phase_solve::RefinedAlgorithmBlock,
         sources: &rumoca_core::SourceMap,
     ) -> Result<Self, CodegenError> {
-        let block = super::verify_refinement(package.checked_block(), block)?;
+        super::solve_block_renderer::require_deployment(package, block)?;
         let view = crate::views::algorithm_code::AlgorithmCodeView::new(package, sources)
             .map_err(CodegenError::template)?;
-        Self::solve_context(view, &block, sources)
+        Self::solve_context(view, block, sources)
     }
 
     /// Detached packages cannot attest to two different projections of the
@@ -77,14 +74,13 @@ impl AlgorithmCodeTemplateRenderer {
     pub fn with_solve_block_and_reference(
         reference: &AlgorithmCodePackage,
         package: &AlgorithmCodePackage,
-        block: &rumoca_ir_solve::SolveAlgorithmBlock,
+        block: &rumoca_phase_solve::RefinedAlgorithmBlock,
         sources: &rumoca_core::SourceMap,
     ) -> Result<Self, CodegenError> {
-        if reference.block() != package.block()
-            || reference.variable_nominals() != package.variable_nominals()
+        super::solve_block_renderer::require_deployment(reference, block)?;
+        if reference.variable_nominals() != package.variable_nominals()
             || reference.clock_variable_ordinal() != package.clock_variable_ordinal()
             || reference.constant_folded_parameters() != package.constant_folded_parameters()
-            || reference.emission_policy() != package.emission_policy()
         {
             return Err(CodegenError::template(
                 "different Algorithm Code projections require a common source witness",
@@ -95,7 +91,7 @@ impl AlgorithmCodeTemplateRenderer {
 
     fn solve_context(
         view: crate::views::algorithm_code::AlgorithmCodeView<'_>,
-        block: &rumoca_ir_solve::SolveAlgorithmBlock,
+        block: &rumoca_phase_solve::RefinedAlgorithmBlock,
         sources: &rumoca_core::SourceMap,
     ) -> Result<Self, CodegenError> {
         Ok(Self {

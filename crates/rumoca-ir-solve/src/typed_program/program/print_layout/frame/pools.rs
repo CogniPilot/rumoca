@@ -28,9 +28,12 @@ pub(super) struct Allocation {
 
 /// Assign the array registers of `owner` and of every program nested in it
 /// to pools.
-pub(super) fn allocate(owner: &TypedProgram) -> Result<Allocation, String> {
+pub(super) fn allocate(
+    owner: &TypedProgram,
+    mut compact: Option<&mut super::compact::Compact>,
+) -> Result<Allocation, String> {
     let mut walk = Walk::default();
-    walk.collect(owner, Vec::new(), &Homed::default())?;
+    walk.collect(owner, Vec::new(), &Homed::default(), compact.as_deref())?;
     let Walk {
         mut demands,
         mut programs,
@@ -39,19 +42,55 @@ pub(super) fn allocate(owner: &TypedProgram) -> Result<Allocation, String> {
     demands.sort_by_key(|demand| (demand.first, demand.last));
     let mut pools: Vec<(SolveFramePool, usize)> = Vec::new();
     for demand in demands {
+        if programs[demand.program].path.is_empty()
+            && compact.as_ref().is_some_and(|plan| {
+                plan.uniform[demand.register].is_some() || plan.result[demand.register].is_some()
+            })
+        {
+            continue;
+        }
         let pool = pools
             .iter()
-            .position(|(key, end)| *key == demand.key && *end < demand.first)
+            .position(|(key, end)| {
+                // The printer indexes with the logical extent. An expired
+                // same-element array may lend its prefix, never its tail.
+                *end < demand.first
+                    && key.scalar == demand.key.scalar
+                    && (key.scalar_count == demand.key.scalar_count
+                        || (compact.is_some() && key.scalar_count > demand.key.scalar_count))
+            })
             .unwrap_or_else(|| {
                 pools.push((demand.key.clone(), 0));
                 pools.len() - 1
             });
+        if let Some(plan) = compact.as_mut() {
+            plan.intervals.push(super::compact::Interval {
+                program: demand.program,
+                register: demand.register,
+                first: demand.first,
+                last: demand.last,
+                pool,
+                elements: demand.key.scalar_count,
+                scalar: demand.key.scalar,
+            });
+        }
         pools[pool].1 = demand.last;
         if let Some(entry) = programs
             .get_mut(demand.program)
             .and_then(|program| program.pool_of.get_mut(demand.register))
         {
             *entry = Some(pool);
+        }
+    }
+    // The previous carry and its successor are one continuous demand.
+    if let Some(plan) = compact {
+        plan.root_program = programs.len().checked_sub(1).ok_or("missing frame owner")?;
+        let owner = &mut programs[plan.root_program];
+        for (dest, seed) in plan.handoff.iter().enumerate() {
+            if let Some(seed) = seed {
+                let pool = owner.pool_of[*seed].ok_or("fold handoff needs a private seed")?;
+                owner.pool_of[dest] = Some(pool);
+            }
         }
     }
     Ok(Allocation {
@@ -63,7 +102,8 @@ pub(super) fn allocate(owner: &TypedProgram) -> Result<Allocation, String> {
 /// One array register's storage demand within an owner: its program (an
 /// index into the walk's programs), its id, its live interval in the owner's
 /// depth-first operation order, and the pool it needs: two registers share
-/// only when their scalar type and element count agree.
+/// only with the same scalar type and sufficient capacity. The ordinary
+/// layout additionally requires identical element counts.
 struct Demand {
     program: usize,
     register: usize,
@@ -89,6 +129,7 @@ impl Walk {
         program: &TypedProgram,
         path: Vec<SolveRegionStep>,
         homed: &Homed,
+        compact: Option<&super::compact::Compact>,
     ) -> Result<(), String> {
         let layout = program.print_layout()?;
         let storage = &layout.storage_layout;
@@ -99,7 +140,12 @@ impl Walk {
                 *entry = false;
             }
         }
-        let root = storage_roots(storage.same_as(), register_types.len());
+        let mut root = storage_roots(storage.same_as(), register_types.len());
+        if let Some(plan) = compact {
+            for (dest, seed) in plan.handoff.iter().enumerate() {
+                root[dest] = seed.unwrap_or(root[dest]);
+            }
+        }
         let mut interval: Vec<Option<(usize, usize)>> = vec![None; register_types.len()];
         for (index, issued) in program.operations().iter().enumerate() {
             let start = self.clock;
@@ -112,7 +158,7 @@ impl Walk {
                     operation: index,
                     region,
                 });
-                self.collect(child, path, &homed)?;
+                self.collect(child, path, &homed, None)?;
             }
             let end = self.clock.max(start + 1) - 1;
             let mut referenced = Vec::new();
@@ -130,6 +176,7 @@ impl Walk {
         self.programs.push(SolvePooledProgram {
             path: path.into_boxed_slice(),
             pool_of: vec![None; register_types.len()].into_boxed_slice(),
+            pass: super::pass_through::analyze(program, homed)?,
         });
         for (register, span) in interval.iter().enumerate() {
             if let (true, Some((first, last))) = (pooled[register], span) {

@@ -49,7 +49,7 @@ pub enum GalecSyntaxError {
     /// A block-interface method declared parameters (trap T1).
     #[error("block method `{name}` must not declare parameters [EG052]")]
     MethodHasParameters { name: String },
-    /// A mandatory block method (`Startup`/`Recalibrate`/`DoStep`) is missing.
+    /// A mandatory block-interface function is missing.
     #[error("block is missing mandatory method `{name}` [EG053]")]
     MissingMethod { name: String },
     /// A block method appeared more than once.
