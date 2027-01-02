@@ -14,6 +14,29 @@ def pair(x=0, status=0, recovery=replay.RECOVERY):
 
 
 class SpecialReplay(unittest.TestCase):
+    def test_ci_requires_two_ordered_distinct_plans(self):
+        a = dict(
+            inline_policy="none",
+            representatives=[],
+            solve_blake3="a",
+            benchmark_inputs_sha256={"entry": "a"},
+        )
+        b = dict(
+            a,
+            inline_policy="all",
+            representatives=[0, 1, 2, 3, 4, 5, 6, 7, 2, 3, 4],
+            solve_blake3="b",
+        )
+        replay.require_schedules(a, b)
+        for pair in [
+            (a, a),
+            (b, a),
+            (a, dict(b, solve_blake3="a")),
+            (a, dict(b, benchmark_inputs_sha256={})),
+        ]:
+            with self.assertRaises(ValueError):
+                replay.require_schedules(*pair)
+
     def test_original_input_digest(self):
         data = replay.corpus(replay.WORDS)
         self.assertEqual(

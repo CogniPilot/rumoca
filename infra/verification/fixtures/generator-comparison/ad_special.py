@@ -94,6 +94,8 @@ def artifact(root, compiler, target):
             raise ValueError(f"artifact digest mismatch: {root}/rumoca/{name}")
     return {
         "report_sha256": digest(path),
+        "inline_policy": report.get("inline_policy"),
+        "representatives": report.get("representatives"),
         "benchmark_dirty": report["repository_dirty"],
         "benchmark_commit": report["repository_commit"],
         "benchmark_inputs_sha256": report["sha256"],
@@ -200,6 +202,20 @@ def compare(inputs, before, after):
     }
 
 
+def require_schedules(before, after):
+    if (
+        before["inline_policy"] != "none"
+        or before["representatives"] != []
+        or after["inline_policy"] != "all"
+        or after["representatives"] != [0, 1, 2, 3, 4, 5, 6, 7, 2, 3, 4]
+        or before["solve_blake3"] == after["solve_blake3"]
+        or before["benchmark_inputs_sha256"] != after["benchmark_inputs_sha256"]
+    ):
+        raise ValueError(
+            "expected separate and shared schedules from one matched build"
+        )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("before", type=Path)
@@ -221,6 +237,8 @@ def main():
     compiler = subprocess.check_output(["gcc", "--version"], text=True).splitlines()[0]
     target = subprocess.check_output(["gcc", "-dumpmachine"], text=True).strip()
     a, b = (artifact(root, compiler, target) for root in (args.before, args.after))
+    if args.class_only:
+        require_schedules(a, b)
     for key in (EXPANDED, ALGORITHM):
         if a["sources_sha256"][key] != b["sources_sha256"][key]:
             raise ValueError(f"unmatched input: {key}")
@@ -239,7 +257,7 @@ def main():
         path.write_bytes(data)
         hashes[name] = digest(path)
     report.update(
-        scope="Host MatchedAD differential only. Every changed bit fails. Independent zero-status and recovery checks. No fault rollback or full arithmetic proof.",
+        scope="Host MatchedAD differential only. Strict verdict counts every changed bit. Quiet-class gate permits only quiet NaN sign and payload changes. Zero status and exact recovery required. No fault rollback or full arithmetic proof.",
         host_target=target,
         compiler=compiler,
         options=COMMON + ["-std=c99"],
