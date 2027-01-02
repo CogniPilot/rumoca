@@ -93,6 +93,9 @@ pub struct TargetManifest {
     /// target (`fmi_call_precision` is the earlier FMI-only spelling).
     #[serde(alias = "fmi_call_precision")]
     call_precision: Option<CallPrecision>,
+    /// Selects the standalone scalar printer for retained checked calls.
+    /// Like call_precision this is a renderer choice, not an IR capability.
+    fixed_scalar_calls: Option<bool>,
     /// Opts in to fixed Heun substeps bounded by this duration in seconds.
     pub fmi_fixed_step: Option<rumoca_ir_solve::fmi::FixedCoSimulationStep>,
     pub fmi_co_simulation_accuracy: Option<rumoca_ir_solve::fmi::CoSimulationAccuracy>,
@@ -243,8 +246,6 @@ pub struct TargetCapabilities {
     /// authoritative body instead of blindly iterating placeholder scalar rows.
     pub structured_equation_families: Option<bool>,
     pub scalar_fallback: Option<bool>,
-    /// Prints straight-line scalar typed owners when inlining would lose a checked fault.
-    pub fixed_scalar_calls: Option<bool>,
     pub external_functions: Option<bool>,
     pub external_tables: Option<bool>,
     pub random: Option<bool>,
@@ -317,7 +318,7 @@ pub struct TargetFile {
     /// This file presents the structured Algorithm Code reference, independent
     /// of the policy selected for the emitted executable.
     #[serde(default)]
-    pub structured_reference: Option<bool>,
+    pub structured_reference: bool,
     pub path: String,
     pub template: String,
     /// Shared render-environment name this artifact template is additionally
@@ -814,6 +815,11 @@ fn feature_support(value: Option<bool>) -> TargetFeatureSupport {
 }
 
 impl TargetManifest {
+    /// Whether this standalone Solve printer takes typed scalar call bodies.
+    pub fn fixed_scalar_calls(&self) -> bool {
+        self.fixed_scalar_calls == Some(true)
+    }
+
     /// The latest stage the templates read: how far a compile has to run.
     pub fn latest_stage(&self) -> TargetStage {
         self.reads.iter().copied().fold(self.ir.stage(), Ord::max)
@@ -887,7 +893,7 @@ impl TargetManifest {
 pub fn parse_target_manifest(source: &str) -> Result<TargetManifest> {
     let mut manifest: TargetManifest = toml::from_str(source).context("Parse target.toml")?;
     validate_target_manifest(&manifest)?;
-    projection_roles::resolve(&mut manifest)?;
+    projection_roles::resolve(&mut manifest, source)?;
     Ok(manifest)
 }
 
@@ -1403,9 +1409,17 @@ fn validate_target_manifest(manifest: &TargetManifest) -> Result<()> {
     if let Some(capabilities) = &manifest.capabilities {
         validate_target_capabilities(manifest, capabilities)?;
     }
+    if manifest.fixed_scalar_calls.is_some()
+        && (manifest.ir != TargetTemplateIr::Solve
+            || !manifest.capabilities.as_ref().is_some_and(|caps| {
+                caps.scalar_fallback == Some(true) && caps.typed_owners.is_none()
+            }))
+    {
+        bail!("fixed_scalar_calls requires a standalone Solve target with scalar_fallback = true");
+    }
     validate_fmi_options(manifest)?;
     for file in &manifest.files {
-        if file.structured_reference.is_some()
+        if file.structured_reference
             && (manifest.ir != TargetTemplateIr::AlgorithmBlock || manifest.package.is_none())
         {
             bail!(

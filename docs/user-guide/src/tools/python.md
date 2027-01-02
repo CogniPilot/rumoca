@@ -210,6 +210,12 @@ transformable checked entry point:
 
 ```python
 import jax
+import jax.numpy as jnp
+
+t = 0.0
+x = jnp.asarray(jax_model.default_states)
+u = jnp.zeros(jax_model.n_inputs)  # SympyDecay has no external inputs
+p = jnp.asarray(jax_model.default_parameters)
 error, xdot = jax.jit(jax_model.rhs_checked)(t, x, u, p)
 error.throw()                     # consume status on the host before using xdot
 ```

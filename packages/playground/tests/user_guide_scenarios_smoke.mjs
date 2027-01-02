@@ -137,8 +137,17 @@ try {
           const files = await runtime.renderGalecFilesWithRuntime({ pkgBase,
             workspaceSources: JSON.stringify({ [common.sourcePath]: source }),
             modelName: config.model.name, target: config.codegen.target, sourceRootCacheUrl });
-          if (!Array.isArray(files) || files.length !== 3
-            || files.some((file) => !file.path || !file.content?.trim())) throw new Error("incomplete GALEC production files");
+          const model = config.model.name.replaceAll(".", "_");
+          const expected = new Set([
+            model + ".alg", model + ".h", model + ".c",
+            "rumoca_galec_kernels.h", "rumoca_galec_kernels.c",
+          ]);
+          if (config.codegen.target !== "galec-production" || !Array.isArray(files)
+            || files.length !== expected.size || files[0]?.path !== model + ".alg"
+            || files.some((file) => !expected.delete(file?.path)
+              || typeof file.content !== "string" || !file.content.trim()) || expected.size) {
+            throw new Error("incomplete GALEC production files");
+          }
           return { ...common, kind: "codegen", files: files.map((file) => ({ path: file.path, bytes: file.content.length })) };
         }
         if (config.rumoca.task !== "simulate") throw new Error("unhandled authored scenario task");

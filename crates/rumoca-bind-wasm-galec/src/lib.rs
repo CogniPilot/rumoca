@@ -17,7 +17,7 @@
 use std::collections::BTreeMap;
 
 use lsp_types::{Position, Url};
-use rumoca_compile::codegen::targets::{TargetBundle, TargetTemplateIr, TargetTemplateSource};
+use rumoca_compile::codegen::targets::{TargetBundle, TargetTemplateIr};
 use rumoca_compile::source_roots::decode_source_root_snapshot;
 use rumoca_compile::{Session, SessionConfig};
 use rumoca_core::{PhaseError, SourceMap};
@@ -25,6 +25,8 @@ use rumoca_phase_parse_galec::parse as parse_galec;
 use rumoca_tool_lsp_galec::{compute_diagnostics, navigation};
 use serde_json::{Value, json};
 use wasm_bindgen::prelude::*;
+
+mod preview;
 
 const GALEC_TARGET: &str = "galec";
 const GALEC_PRODUCTION_TARGET: &str = "galec-production";
@@ -57,14 +59,10 @@ pub fn init() {
 /// every other target. `target` is one of `galec`, `galec-production`,
 /// `embedded-c-galec`.
 ///
-/// Success shape:
-/// ```json
-/// { "ok": true, "target": "<target>", "model_identifier": "<id>",
-///   "alg": "<.alg text>", "c_header": "<.h text or empty>",
-///   "c_source": "<.c text or empty>" }
-/// ```
-/// The `c_header`/`c_source` fields are empty strings for the `galec` target
-/// (Algorithm Code only). Failure shape: `{ "ok": false, "error": "<msg>" }`.
+/// On success, `files` is the complete flat source preview, with the opening
+/// document first. The legacy `alg`, `c_header` and `c_source` strings contain
+/// the model files only, or an empty string for absent representations.
+/// Failure shape: `{ "ok": false, "error": "<msg>" }`.
 #[wasm_bindgen]
 pub fn render_galec(workspace_sources: &str, model_name: &str, target: &str) -> String {
     render_galec_response(render_galec_impl(
@@ -191,12 +189,6 @@ fn render_galec_c_from_alg_impl(
         identities: BTreeMap::new(),
         checksums: BTreeMap::new(),
     };
-    let header = bundle
-        .template_source("model.h.jinja")
-        .map_err(|error| error.to_string())?;
-    let source = bundle
-        .template_source("model.c.jinja")
-        .map_err(|error| error.to_string())?;
     // The C targets print from the block's Solve refinement (#483), refused
     // with a typed error before any file is rendered.
     let manifest = bundle.parse_manifest().map_err(|error| error.to_string())?;
@@ -205,21 +197,19 @@ fn render_galec_c_from_alg_impl(
     // An edited block carries no start values, so it renders from the
     // checked-block view (as before) plus its Solve refinement.
     let sources = SourceMap::new();
-    let render = |template: &str| {
-        rumoca_phase_codegen::render_refined_algorithm_block_template(
-            &refined, &sources, &artifact, template, &model_id,
-        )
-        .map_err(|error| error.to_string())
-    };
-    let c_header = render(header.as_ref())?;
-    let c_source = render(source.as_ref())?;
-    Ok(json!({
-        "ok": true,
-        "target": target,
-        "model_identifier": model_id,
-        "c_header": c_header,
-        "c_source": c_source,
-    }))
+    preview::render(
+        &bundle,
+        &manifest,
+        &model_id,
+        target,
+        preview::Selection::EditedC,
+        |template, _| {
+            rumoca_phase_codegen::render_refined_algorithm_block_template(
+                &refined, &sources, &artifact, template, &model_id,
+            )
+            .map_err(|error| error.to_string())
+        },
+    )
 }
 
 fn render_galec_impl(
@@ -266,26 +256,12 @@ fn render_galec_impl(
     //    projects to GALEC, and renders the .alg + C with the target's
     //    conformance header). GALEC identifiers/C names cannot contain dots.
     let model_id = model_name.replace('.', "_");
-    let sources = render_checked_sources(
+    render_checked_sources(
         &result.dae,
         result.source_map.as_ref().unwrap_or(&source_map),
         &model_id,
         target,
-    )?;
-
-    Ok(json!({
-        "ok": true,
-        "target": target,
-        // The file-system-safe identifier the projection and the C `#include`
-        // both use (dots -> underscores). The web layer names the .alg/.h/.c
-        // files with THIS so the generated `#include "<id>.h"` resolves; naming
-        // them by the bare model leaf breaks C compilation for a package-
-        // qualified model (e.g. `MyLib.Demo` -> include `MyLib_Demo.h`).
-        "model_identifier": model_id,
-        "alg": sources.alg,
-        "c_header": sources.c_header,
-        "c_source": sources.c_source,
-    }))
+    )
 }
 
 #[derive(serde::Serialize)]
@@ -294,12 +270,6 @@ struct SourceArtifactFacts {
     generation_tool: &'static str,
     identities: BTreeMap<String, String>,
     checksums: BTreeMap<String, String>,
-}
-
-struct RenderedSources {
-    alg: String,
-    c_header: String,
-    c_source: String,
 }
 
 /// Whether `target` is one of the GALEC codegen targets.
@@ -360,7 +330,7 @@ fn render_checked_sources(
     source_map: &SourceMap,
     model_id: &str,
     target: &str,
-) -> Result<RenderedSources, String> {
+) -> Result<Value, String> {
     if !is_galec_target(target) {
         return Err(unknown_target_error(target));
     }
@@ -378,11 +348,6 @@ fn render_checked_sources(
         identities: BTreeMap::new(),
         checksums: BTreeMap::new(),
     };
-    let mut rendered = RenderedSources {
-        alg: String::new(),
-        c_header: String::new(),
-        c_source: String::new(),
-    };
     // An `algorithm-block` target prints its C from the package's Solve
     // refinement (#483), refused with a typed error before any file is
     // rendered. The manifest's IR decides, not the target's name.
@@ -391,36 +356,24 @@ fn render_checked_sources(
     } else {
         None
     };
-    for file in &manifest.files {
-        let extension = std::path::Path::new(&file.path)
-            .extension()
-            .and_then(|value| value.to_str());
-        if !matches!(extension, Some("alg" | "h" | "c")) {
-            continue;
-        }
-        let source = bundle
-            .template_source(&file.template)
-            .map_err(|error| error.to_string())?;
-        let content = match (&c_renderer, extension) {
-            (Some(renderer), Some("h" | "c")) => {
-                renderer.render_with_name_and_artifact(source.as_ref(), model_id, &artifact)
+    preview::render(
+        &bundle,
+        &manifest,
+        model_id,
+        target,
+        preview::Selection::Model,
+        |template, is_c| {
+            match (&c_renderer, is_c) {
+                (Some(renderer), true) => {
+                    renderer.render_with_name_and_artifact(template, model_id, &artifact)
+                }
+                _ => rumoca_phase_codegen::render_algorithm_code_template_with_artifact(
+                    &package, &artifact, template, model_id,
+                ),
             }
-            _ => rumoca_phase_codegen::render_algorithm_code_template_with_artifact(
-                &package,
-                &artifact,
-                source.as_ref(),
-                model_id,
-            ),
-        }
-        .map_err(|error| error.to_string())?;
-        match extension {
-            Some("alg") => rendered.alg = content,
-            Some("h") => rendered.c_header = content,
-            Some("c") => rendered.c_source = content,
-            _ => {}
-        }
-    }
-    Ok(rendered)
+            .map_err(|error| error.to_string())
+        },
+    )
 }
 
 /// The renderer for a C target: the package's refinement under the target's
@@ -620,6 +573,53 @@ end GalecWasmDemo;
         assert_eq!(value["ok"], true, "{value}");
     }
 
+    fn assert_c_preview(value: &Value, has_alg: bool) {
+        let files = value["files"].as_array().expect("source files");
+        let names: Vec<_> = files
+            .iter()
+            .map(|file| {
+                assert!(!file["content"].as_str().unwrap().trim().is_empty());
+                file["path"].as_str().unwrap()
+            })
+            .collect();
+        assert_eq!(
+            names[0],
+            if has_alg {
+                "GalecWasmDemo.alg"
+            } else {
+                "GalecWasmDemo.c"
+            }
+        );
+        assert_eq!(names.len(), 4 + usize::from(has_alg));
+        for expected in [
+            "GalecWasmDemo.h",
+            "GalecWasmDemo.c",
+            "rumoca_galec_kernels.h",
+            "rumoca_galec_kernels.c",
+        ] {
+            assert!(names.contains(&expected), "{names:?}");
+        }
+    }
+
+    #[test]
+    fn flat_kernel_name_collision_returns_no_files() {
+        let model = "rumoca_galec_kernels";
+        let source = DISCRETE_SOURCE.replace("GalecWasmDemo", model);
+        let value = parse(&render_galec(
+            &workspace("input.mo", &source),
+            model,
+            EMBEDDED_C_GALEC_TARGET,
+        ));
+        assert_eq!(value["ok"], false);
+        assert!(
+            value["error"]
+                .as_str()
+                .unwrap()
+                .contains("Duplicate GALEC source name")
+        );
+        assert!(value.get("files").is_none());
+    }
+
     #[test]
     fn galec_target_returns_alg_only() {
         let value = parse(&render_galec(
@@ -629,6 +629,10 @@ end GalecWasmDemo;
         ));
         assert_eq!(value["ok"], true, "{value}");
         assert_eq!(value["target"], GALEC_TARGET);
+        assert_eq!(
+            value["files"],
+            json!([{"path":"GalecWasmDemo.alg", "content":value["alg"]}])
+        );
         assert!(
             value["alg"]
                 .as_str()
@@ -647,6 +651,7 @@ end GalecWasmDemo;
             EMBEDDED_C_GALEC_TARGET,
         ));
         assert_eq!(value["ok"], true, "{value}");
+        assert_c_preview(&value, false);
         let header = value["c_header"].as_str().expect("c_header string");
         let source = value["c_source"].as_str().expect("c_source string");
         assert!(header.contains("GalecWasmDemoState"), "{header}");
@@ -665,6 +670,7 @@ end GalecWasmDemo;
             GALEC_PRODUCTION_TARGET,
         ));
         assert_eq!(value["ok"], true, "{value}");
+        assert_c_preview(&value, true);
         let header = value["c_header"].as_str().expect("c_header string");
         let source = value["c_source"].as_str().expect("c_source string");
         assert!(
@@ -832,6 +838,7 @@ end GalecWasmDemo;
             EMBEDDED_C_GALEC_TARGET,
         ));
         assert_eq!(c["ok"], true, "{c}");
+        assert_c_preview(&c, false);
         assert!(
             c["c_header"]
                 .as_str()

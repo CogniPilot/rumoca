@@ -14,6 +14,11 @@ pub trait AstScalarContext {
         None
     }
 
+    /// Only an Integer subscript context binds end to an ordinal.
+    fn integer_axis_end(&self) -> Option<i64> {
+        None
+    }
+
     fn lookup_integer(&self, expr: &Expression, scope: &str, depth: usize) -> Option<i64>;
 
     fn lookup_real(&self, _expr: &Expression, _scope: &str, _depth: usize) -> Option<f64> {
@@ -263,18 +268,26 @@ pub fn eval_integer_index(
             OpUnary::Plus | OpUnary::DotPlus => recurse(rhs),
             _ => None,
         },
-        Expression::Binary { op, lhs, rhs, .. } => match op {
-            OpBinary::Add
-            | OpBinary::AddElem
-            | OpBinary::Sub
-            | OpBinary::SubElem
-            | OpBinary::Mul
-            | OpBinary::MulElem => {
-                rumoca_core::eval_ast_integer_binary(op, recurse(lhs)?, recurse(rhs)?)
-            }
-            _ => None,
-        },
+        Expression::Binary { op, lhs, rhs, .. } => {
+            index_binary_operator(op)?(recurse(lhs)?, recurse(rhs)?)
+        }
         _ => resolve(expr),
+    }
+}
+
+/// Only operations that keep Integer operands in the Integer domain
+/// can establish an index, even when a Real result would be integral.
+pub fn index_binary_operator(op: &OpBinary) -> Option<impl FnOnce(i64, i64) -> Option<i64> + '_> {
+    match op {
+        OpBinary::Add
+        | OpBinary::AddElem
+        | OpBinary::Sub
+        | OpBinary::SubElem
+        | OpBinary::Mul
+        | OpBinary::MulElem => {
+            Some(move |lhs, rhs| rumoca_core::eval_ast_integer_binary(op, lhs, rhs))
+        }
+        _ => None,
     }
 }
 
@@ -293,6 +306,10 @@ pub fn eval_integer<C: AstScalarContext>(
     let child_depth = depth.checked_add(1)?;
     let recurse = |expr| eval_integer(expr, ctx, scope, child_depth);
     match expr {
+        Expression::Terminal {
+            terminal_type: TerminalType::End,
+            ..
+        } => ctx.integer_axis_end(),
         Expression::Terminal {
             terminal_type: TerminalType::UnsignedInteger,
             token,

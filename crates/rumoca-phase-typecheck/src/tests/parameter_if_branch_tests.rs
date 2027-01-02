@@ -138,3 +138,64 @@ fn event_bodies_are_typed_without_assuming_a_trigger() {
         assert!(errors.iter().any(|d| d.code.as_deref() == Some("ET002")));
     }
 }
+
+#[test]
+fn grouped_reference_checks_rank_always_and_bounds_only_on_demand() {
+    for (expr, rejected) in [
+        ("((a))[end+1]", true),
+        ("(a)[end]", false),
+        ("(a)[-1]", true),
+        ("sum((a)[end+1:end])", false),
+        ("if false then (a)[3] else 10", false),
+        ("if false then (a)[true] else 10", true),
+        ("if false then (a)[1,1] else 10", true),
+    ] {
+        let tree = parsed_tree(&format!(
+            "model Test Real a[2]; Real y; equation y={expr}; end Test;"
+        ));
+        let mut overlay = overlay_for(&tree, "Test", &["a", "y"]);
+        let result = typecheck_instanced(&tree, &mut overlay, "Test");
+        if rejected {
+            let errors = result.expect_err(expr);
+            assert!(
+                errors.iter().any(|d| d.code.as_deref() == Some("ET009")),
+                "{expr}: {errors:?}"
+            );
+        } else {
+            result.expect(expr);
+        }
+    }
+}
+
+#[test]
+fn constant_index_proofs_bind_the_current_axis_and_instance() {
+    for (expr, rejected) in [
+        ("a[n]", true),
+        ("(a)[n-1]", false),
+        ("a[size(a,1)+1]", true),
+        ("a[size(a,1)]", false),
+        ("a[if true then end+1 else 1]", true),
+        ("a[if flag then 3 else 2]", true),
+        ("a[if false then n else end]", false),
+        ("a[if time>1 then n else 1]", false),
+        ("sum(a[n] for n in 1:2)", false),
+        ("sum(a[n:end])", false),
+        ("a[p]", false),
+    ] {
+        let tree = parsed_tree(&format!(
+            "model Test Real a[2]; constant Integer n=3; constant Boolean flag=true;
+             parameter Integer p=3; Real y; equation y={expr}; end Test;"
+        ));
+        let mut overlay = overlay_for(&tree, "Test", &["a", "n", "flag", "p", "y"]);
+        let result = typecheck_instanced(&tree, &mut overlay, "Test");
+        if rejected {
+            let errors = result.expect_err(expr);
+            assert!(
+                errors.iter().any(|d| d.code.as_deref() == Some("ET009")),
+                "{expr}: {errors:?}"
+            );
+        } else {
+            result.expect(expr);
+        }
+    }
+}

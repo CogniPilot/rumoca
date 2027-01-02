@@ -25,6 +25,7 @@ mod mat_report;
 mod model_resolution;
 mod point_inspection;
 mod projection_report;
+pub(crate) mod scenario_input;
 mod scenario_launch;
 mod scene;
 pub(crate) mod sim_defaults;
@@ -962,67 +963,21 @@ fn run_configured_simulation(args: SimCommandArgs) -> Result<()> {
     let config_path = args.config.as_deref().ok_or_else(|| {
         anyhow::anyhow!("rumoca sim requires MODELICA_FILE or --config <rumoca-scenario.toml>")
     })?;
-    let mut config = scenario_launch::load(config_path)?;
-
+    let selected = scenario_input::Selection {
+        model_file: args.model_file.as_deref(),
+        options: &args.model_options,
+        t_end: args.t_end,
+        dt: args.dt,
+        atol: args.atol,
+        rtol: args.rtol,
+        solver: args.solver,
+    }
+    .resolve(config_path)?;
     let config_dir = parent_dir_or_current(Path::new(config_path));
 
-    // Resolve model file: positional override > config [model].file.
-    let model_path = args
-        .model_file
-        .as_ref()
-        .map(PathBuf::from)
-        .or_else(|| {
-            config
-                .model
-                .as_ref()
-                .map(|m| resolve_path(config_dir, &m.file))
-        })
-        .ok_or_else(|| {
-            anyhow::anyhow!(
-                "no model file specified: provide MODELICA_FILE or a [model].file in the config"
-            )
-        })?;
-    config.sim.t_end = args.t_end.unwrap_or(config.sim.t_end);
-    config.sim.dt = args.dt.unwrap_or(config.sim.dt);
-    config.sim.atol = args.atol.or(config.sim.atol);
-    config.sim.rtol = args.rtol.or(config.sim.rtol);
-    config.validate_simulation_options()?;
-    let model_name = configured_model_name(
-        args.model_options.model.as_deref(),
-        config.model.as_ref(),
-        &model_path,
-    );
-
-    // Explicit flags belong to the caller. Only authored paths are scenario-relative.
-    let source_roots: Vec<PathBuf> = if args.model_options.source_roots.is_empty() {
-        config
-            .source_roots
-            .iter()
-            .map(|root| resolve_path(config_dir, root))
-            .collect()
-    } else {
-        args.model_options
-            .source_roots
-            .iter()
-            .map(PathBuf::from)
-            .collect()
-    };
-    let solver_label = configured_solver_label(args.solver, config.sim.solver.as_ref());
-    let solver_mode = SimSolverMode::from_external_name(&solver_label);
-
-    if !config.requires_scheduled_loop() {
-        let input = ModelInputArgs {
-            model_file: model_path.to_string_lossy().to_string(),
-            options: ModelOptions {
-                model: Some(model_name.clone()),
-                source_roots: source_roots
-                    .iter()
-                    .map(|path| path.to_string_lossy().to_string())
-                    .collect(),
-                retain_parameter_guards: false,
-                numerics: args.model_options.numerics,
-            },
-        };
+    if !selected.config.requires_scheduled_loop() {
+        let (input, param_overrides) = selected.batch_input();
+        let config = selected.config;
         init_debug_tracing(&args.diagnostics)?;
         let (result, compiled_model) =
             compile_dae_with_inferred_model(&input, args.diagnostics.verbose)?;
@@ -1041,19 +996,24 @@ fn run_configured_simulation(args: SimCommandArgs) -> Result<()> {
             dt: Some(config.sim.dt),
             atol: config.sim.atol,
             rtol: config.sim.rtol,
-            solver_mode,
-            solver_label: &solver_label,
+            solver_mode: selected.solver_mode,
+            solver_label: &selected.solver_label,
             output: output.as_deref(),
             matrix: None,
-            param_overrides: config
-                .parameters
-                .iter()
-                .map(|(name, value)| (name.clone(), *value))
-                .collect(),
+            param_overrides,
             workspace_root: workspace_root.as_deref(),
         });
     }
 
+    let scenario_input::Resolved {
+        model_path,
+        model_name,
+        source_roots,
+        solver_mode,
+        solver_label,
+        config,
+        ..
+    } = selected;
     let model_source = std::fs::read_to_string(&model_path)
         .with_context(|| format!("Read model file: {}", model_path.display()))?;
     let (scene_script, scene_asset_dir) = resolve_scene_and_asset_dir(&config, config_dir)?;
@@ -1490,11 +1450,12 @@ fn run_direct_simulation(args: SimCommandArgs) -> Result<()> {
     let result = simulation_input(result);
     let workspace_root = discover_workspace_root_for_model_file(&input.model_file);
     let solver = simulate_solver_or_auto(args.solver, result.experiment_solver.as_deref())?;
-    let window = sim_defaults::checked_run_window(sim_window(&args, &result))?;
-    rumoca_core::scenario_config::validate_scenario_sim_numbers(
-        None, args.dt, args.atol, args.rtol,
-    )
-    .map_err(anyhow::Error::msg)?;
+    let window = sim_defaults::checked_batch_window(
+        sim_window(&args, &result),
+        args.dt,
+        args.atol,
+        args.rtol,
+    )?;
     if args.serve_stdio {
         let mut opts = direct_sim_options(window, args.dt, solver.into(), args.atol, args.rtol);
         if let Some(step) = result.rumoca_solver_fixed_step

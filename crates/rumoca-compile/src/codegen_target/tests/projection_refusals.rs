@@ -23,6 +23,8 @@ fn with_alternate_chart() -> solve::SolveProblem {
 
 fn render_error(problem: solve::SolveProblem) -> String {
     let model = solve::SolveModel {
+        // Both algebraic coordinates have the default unit nominal.
+        solver_nominals: vec![1.0; problem.solve_layout.solver_scalar_count()],
         initial_y: solve::SolveInitialValues::repeat(0.0, problem.layout.y_scalars())
             .expect("fixture initial values fit the layout"),
         parameters: solve::SolveInitialValues::repeat(0.0, problem.layout.p_scalars())

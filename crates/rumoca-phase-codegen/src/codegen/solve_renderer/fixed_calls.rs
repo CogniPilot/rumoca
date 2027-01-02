@@ -47,36 +47,45 @@ fn fixed_rows(
     calls: &solve::SolvePureCallTable,
     owners: &[Option<serde_json::Value>],
 ) -> bool {
-    use solve::LinearOp as Op;
     let mut typed = false;
     for node in &block.nodes {
         let solve::ComputeNode::ScalarPrograms(programs) = node else {
             return false;
         };
         for op in programs.programs().iter().flatten() {
-            match op {
-                Op::PureCall { site, .. }
-                    if calls.matches_site(site)
-                        && owners
-                            .get(site.owner().index() as usize)
-                            .is_some_and(Option::is_some) =>
-                {
-                    typed = true
-                }
-                Op::Const { .. }
-                | Op::LoadTime { .. }
-                | Op::LoadY { .. }
-                | Op::LoadP { .. }
-                | Op::LoadIndexedP { .. }
-                | Op::Move { .. }
-                | Op::Unary { .. }
-                | Op::Binary { .. }
-                | Op::Compare { .. }
-                | Op::Select { .. }
-                | Op::StoreOutput { .. } => {}
-                _ => return false,
+            if !fixed_op(op, calls, owners) {
+                return false;
             }
+            typed |= matches!(op, solve::LinearOp::PureCall { .. });
         }
     }
     typed
+}
+
+fn fixed_op(
+    op: &solve::LinearOp,
+    calls: &solve::SolvePureCallTable,
+    owners: &[Option<serde_json::Value>],
+) -> bool {
+    use solve::LinearOp as Op;
+    match op {
+        Op::PureCall { site, .. } => {
+            calls.matches_site(site)
+                && owners
+                    .get(site.owner().index() as usize)
+                    .is_some_and(Option::is_some)
+        }
+        Op::Const { .. }
+        | Op::LoadTime { .. }
+        | Op::LoadY { .. }
+        | Op::LoadP { .. }
+        | Op::LoadIndexedP { .. }
+        | Op::Move { .. }
+        | Op::Unary { .. }
+        | Op::Binary { .. }
+        | Op::Compare { .. }
+        | Op::Select { .. }
+        | Op::StoreOutput { .. } => true,
+        _ => false,
+    }
 }

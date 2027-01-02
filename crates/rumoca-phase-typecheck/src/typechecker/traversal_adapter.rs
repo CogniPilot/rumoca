@@ -26,7 +26,13 @@ pub(crate) trait TypeCheckTraversalCallbacks {
         Vec::new()
     }
 
-    fn array_index_domains(&self, _base: &Expression, _types: &TypeTable) -> Vec<TypeId> {
+    fn on_array_index(
+        &mut self,
+        _base: &Expression,
+        _subscripts: &[ast::Subscript],
+        _value_required: bool,
+        _types: &TypeTable,
+    ) -> Vec<TypeId> {
         Vec::new()
     }
 
@@ -423,7 +429,12 @@ impl<C: TypeCheckTraversalCallbacks> Visitor for TypeCheckTraversal<'_, C> {
         } = expression
         {
             self.visit_expression(base)?;
-            let domains = self.callbacks.array_index_domains(base, self.type_table);
+            let domains = self.callbacks.on_array_index(
+                base,
+                subscripts,
+                self.value_required,
+                self.type_table,
+            );
             self.visit_indices(subscripts.iter(), &domains)?;
             self.callbacks.on_expression(expression, self.type_table);
             return ControlFlow::Continue(());

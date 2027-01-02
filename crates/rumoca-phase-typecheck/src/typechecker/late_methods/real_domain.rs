@@ -1,7 +1,6 @@
 //! Active scalar calls with statically proven real argument domains.
 use super::*;
 use rumoca_eval_ast::ast_scalar::{self, AstScalarContext};
-use rumoca_eval_ast::eval::VariabilityLevel;
 use rumoca_eval_ast::real_domain::RealDomain;
 use rumoca_ir_ast::ComponentReference;
 
@@ -55,16 +54,7 @@ struct ConstantOperand<'a>(&'a TypeChecker);
 
 impl AstScalarContext for ConstantOperand<'_> {
     fn lookup_real(&self, expr: &Expression, scope: &str, _: usize) -> Option<f64> {
-        let Expression::ComponentReference(reference) = expr else {
-            return None;
-        };
-        if self.0.is_iterator_reference(reference)
-            || reference.parts.iter().any(|part| part.subs.is_some())
-            || !matches!(
-                self.0.lookup_component_reference_variability(reference),
-                SemanticLookup::Found(VariabilityLevel::Constant)
-            )
-        {
+        if !self.0.is_plain_constant(expr) {
             return None;
         }
         rumoca_eval_ast::eval::eval_real_with_scope(expr, &self.0.eval_ctx, scope)

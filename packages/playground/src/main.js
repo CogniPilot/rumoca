@@ -3710,13 +3710,15 @@ async function createCodegenRunForModel(modelName, context) {
             await ensureBuiltInCodegenTemplatesLoaded();
             const selection = resolveCodegenTemplateSelection(context);
             const plan = await workspaceSourcePlanForFocus(context.path);
+            const sources = shared.workspaceSourcesForPlan(workspaceFs.listFiles(), context.modelPath, plan);
             if (GALEC_CODEGEN_TARGETS.has(selection.target)) {
-                const sources = shared.workspaceSourcesForPlan(workspaceFs.listFiles(), context.path, plan);
+                // The addon takes a single map. Supply the selected document explicitly
+                // without promoting its directory to an active source root.
                 return renderGalecCodegenSelection(model, JSON.stringify({
                     ...JSON.parse(sources.sourceRoots), ...JSON.parse(sources.workspaceSources),
+                    [context.modelPath]: context.source,
                 }), selection.target);
             }
-            const sources = shared.workspaceSourcesForPlan(workspaceFs.listFiles(), context.modelPath, plan);
             return renderCodegenSelection(model, context.source, sources, selection);
         }, productHooks(context));
         renderExplorerPane();

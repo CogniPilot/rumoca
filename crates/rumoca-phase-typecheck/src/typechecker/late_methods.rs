@@ -11,6 +11,7 @@ mod component_refs;
 mod dimensions;
 mod equation_shape;
 mod expression_types;
+mod index_value;
 mod modifier_spans;
 mod operator_checks;
 mod parameter_branches;
@@ -86,8 +87,30 @@ impl TypeCheckTraversalCallbacks for TypeChecker {
         domains
     }
 
-    fn array_index_domains(&self, base: &Expression, types: &TypeTable) -> Vec<TypeId> {
-        self.expression_index_domains(base, types)
+    fn on_array_index(
+        &mut self,
+        base: &Expression,
+        subscripts: &[rumoca_ir_ast::Subscript],
+        value_required: bool,
+        types: &TypeTable,
+    ) -> Vec<TypeId> {
+        let domains = self.expression_index_domains(base, types);
+        // Grouping can put the subscript outside the component reference.
+        // Only a path with a known remaining shape proves rank and extents.
+        if let Some(path) = rumoca_ir_ast::expression_component_path(base)
+            && let Some(mut shape) = self.infer_expression_shape(base, types)
+            && let Some(location) = base.get_location()
+        {
+            self.validate_subscript_group(
+                &path,
+                &mut shape,
+                subscripts,
+                location,
+                value_required.then_some(&domains),
+                types,
+            );
+        }
+        domains
     }
 
     fn replace_index_domain(&mut self, domain: Option<TypeId>) -> Option<TypeId> {

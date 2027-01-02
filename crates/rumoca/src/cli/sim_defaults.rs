@@ -42,9 +42,22 @@ pub(super) fn checked_run_window((start, end): (f64, f64)) -> anyhow::Result<(f6
     Ok((start, end))
 }
 
+/// Both batch commands validate resolved settings before solver preparation.
+pub(crate) fn checked_batch_window(
+    window: (f64, f64),
+    dt: Option<f64>,
+    atol: Option<f64>,
+    rtol: Option<f64>,
+) -> anyhow::Result<(f64, f64)> {
+    let window = checked_run_window(window)?;
+    rumoca_core::scenario_config::validate_scenario_sim_numbers(None, dt, atol, rtol)
+        .map_err(anyhow::Error::msg)?;
+    Ok(window)
+}
+
 /// Options of a direct `sim` run. Explicit --atol/--rtol override the backend
 /// default so a host's tolerance policy can be reproduced exactly from the CLI.
-pub(super) fn direct_sim_options(
+pub(crate) fn direct_sim_options(
     window: (f64, f64),
     dt: Option<f64>,
     solver_mode: SimSolverMode,

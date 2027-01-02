@@ -283,7 +283,7 @@ impl TypeChecker {
             return;
         }
         match self.resolve_component_reference_type(comp, type_table) {
-            Ok(_) => self.validate_component_subscripts(comp, active_domains, type_table.integer()),
+            Ok(_) => self.validate_component_subscripts(comp, active_domains, type_table),
             Err(ComponentReferenceTypeError::MissingMember(missing)) => {
                 self.emit_unknown_component_member(missing, type_table);
             }
@@ -308,7 +308,7 @@ impl TypeChecker {
         &mut self,
         comp: &rumoca_ir_ast::ComponentReference,
         mut active_domains: Option<&[TypeId]>,
-        integer: TypeId,
+        types: &TypeTable,
     ) {
         // Absence from the concrete instance-shape index is unknown, not a
         // scalar declaration. A known scalar is represented explicitly as
@@ -372,19 +372,19 @@ impl TypeChecker {
                 subscripts,
                 &part.ident.location,
                 group,
-                integer,
+                types,
             );
         }
     }
 
-    fn validate_subscript_group(
+    pub(super) fn validate_subscript_group(
         &mut self,
         path: &ComponentPath,
         effective_shape: &mut Vec<usize>,
         subscripts: &[rumoca_ir_ast::Subscript],
         location: &rumoca_core::Location,
         active_domains: Option<&[TypeId]>,
-        integer: TypeId,
+        types: &TypeTable,
     ) {
         let Some(span) = self.diagnostic_location_span(location, "component subscript validation")
         else {
@@ -404,7 +404,7 @@ impl TypeChecker {
             return;
         }
         if let Some(domains) = active_domains {
-            self.check_index_bounds(path, effective_shape, subscripts, domains, integer);
+            self.check_index_bounds(path, effective_shape, subscripts, domains, types);
         }
         effective_shape.drain(..subscripts.len());
     }
@@ -415,17 +415,19 @@ impl TypeChecker {
         shape: &[usize],
         subscripts: &[rumoca_ir_ast::Subscript],
         domains: &[TypeId],
-        integer: TypeId,
+        types: &TypeTable,
     ) {
         for ((subscript, &dim), &domain) in subscripts.iter().zip(shape).zip(domains) {
             // Boolean and enumeration end are typed upper bounds, never ordinals.
-            if domain != integer {
+            if domain != types.integer() {
                 continue;
             }
             let rumoca_ir_ast::Subscript::Expression(expr) = subscript else {
                 continue;
             };
-            if let Some((index, span)) = out_of_bounds_index(expr, dim) {
+            if let Some((index, span)) =
+                out_of_bounds_index(expr, dim, &|value| self.index_value(value, dim, types))
+            {
                 self.emit_typecheck_error(TypeCheckError::phase_diagnostic(
                     "ET009",
                     format!(
@@ -464,26 +466,22 @@ impl TypeChecker {
     }
 }
 
-/// Only closed Integer arithmetic proves a position here. In particular, a
-/// name can denote a modified instance or iterator and a nested reference
-/// binds its own end. Neither may borrow the enclosing dimension's value.
-fn out_of_bounds_index(expr: &Expression, extent: usize) -> Option<(i64, rumoca_core::Span)> {
-    let position = |value: &Expression| {
-        rumoca_eval_ast::ast_scalar::eval_integer_index(
-            value,
-            &|| i64::try_from(extent).ok(),
-            &|_| None,
-        )
-    };
+fn out_of_bounds_index(
+    expr: &Expression,
+    extent: usize,
+    position: &impl Fn(&Expression) -> Option<i64>,
+) -> Option<(i64, rumoca_core::Span)> {
     let invalid =
         |index: i64| !matches!(usize::try_from(index), Ok(i) if (1..=extent).contains(&i));
     let index = match expr {
         Expression::Array { elements, .. } => {
             return elements
                 .iter()
-                .find_map(|item| out_of_bounds_index(item, extent));
+                .find_map(|item| out_of_bounds_index(item, extent, position));
         }
-        Expression::Parenthesized { inner, .. } => return out_of_bounds_index(inner, extent),
+        Expression::Parenthesized { inner, .. } => {
+            return out_of_bounds_index(inner, extent, position);
+        }
         Expression::Range {
             start, step, end, ..
         } => {
