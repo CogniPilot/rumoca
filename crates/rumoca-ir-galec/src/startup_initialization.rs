@@ -81,16 +81,7 @@ impl<'a> StartupInitialization<'a> {
                 continue;
             }
             let coverage = collect(&block.method(method).statements, &shapes, &mut Vec::new());
-            for &(owner, decl) in &required {
-                if owner != method {
-                    continue;
-                }
-                let name = key(&decl.name);
-                let rectangles = coverage.get(&name).map_or(&[][..], Vec::as_slice);
-                if !covers(&shapes[&name], rectangles) {
-                    return Err(missing(decl));
-                }
-            }
+            require_method_coverage(method, &required, &shapes, &coverage)?;
         }
         Ok(Self { block: checked })
     }
@@ -98,6 +89,25 @@ impl<'a> StartupInitialization<'a> {
     pub fn block(&self) -> &Block {
         self.block.block()
     }
+}
+
+fn require_method_coverage(
+    method: BlockMethodKind,
+    required: &[(BlockMethodKind, &VariableDeclaration)],
+    shapes: &Shapes,
+    coverage: &Coverage,
+) -> Result<(), StartupInitializationError> {
+    for &(owner, decl) in required {
+        if owner != method {
+            continue;
+        }
+        let name = key(&decl.name);
+        let rectangles = coverage.get(&name).map_or(&[][..], Vec::as_slice);
+        if !covers(&shapes[&name], rectangles) {
+            return Err(missing(decl));
+        }
+    }
+    Ok(())
 }
 
 fn missing(decl: &VariableDeclaration) -> StartupInitializationError {
